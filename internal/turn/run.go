@@ -235,7 +235,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
-		fmt.Fprintln(r.out(), ui.Current().Muted(fmt.Sprintf("recalled %d memories", len(hits))))
+		msg := fmt.Sprintf("recalled %d memories", len(hits))
+		if r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: ui.Current().Muted(msg)})
+		} else {
+			fmt.Fprintln(r.out(), ui.Current().Muted(msg))
+		}
 	}
 	if sessionID == "" && len(history) == 0 {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
@@ -527,7 +532,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			continue
 		}
 		if dec.Intent == intent.Build {
-			printDiffStat(r.out(), root)
+			if lines := diffStatLines(root); len(lines) > 0 {
+				if r.Sink != nil {
+					r.Sink.Emit(event.DiffStat{Files: lines})
+				} else {
+					fmt.Fprintln(r.out(), ui.Dim(strings.Join(lines, "\n")))
+				}
+			}
 		}
 		tok := 0
 		if cfg.Stats != nil {
@@ -769,7 +780,11 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 		fmt.Fprintln(r.errw(), agent.FormatStatsLine(st))
 	}
 	if r.Profile.ShowStatsLine() {
-		agent.PrintSummary(r.errw(), string(dec.Intent), st)
+		if r.Sink != nil {
+			r.Sink.Emit(event.StatsReady{Stats: turnStatsEvent(st, string(dec.Intent))})
+		} else {
+			agent.PrintSummary(r.errw(), string(dec.Intent), st)
+		}
 	}
 	return 0, out, ptok, usedMain, ""
 }
@@ -1043,19 +1058,25 @@ func (g *answerGate) reset() {
 	g.hold.Reset()
 }
 
-func printDiffStat(w io.Writer, root string) {
+func diffStatLines(root string) []string {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
-		return
+		return nil
 	}
 	out, err := exec.Command("git", "-C", root, "diff", "--stat").Output()
 	if err != nil {
-		return
+		return nil
 	}
 	s := strings.TrimRight(string(out), "\n")
 	if s == "" {
-		return
+		return nil
 	}
-	fmt.Fprintln(w, ui.Dim(s))
+	return strings.Split(s, "\n")
+}
+
+func printDiffStat(w io.Writer, root string) {
+	if lines := diffStatLines(root); len(lines) > 0 {
+		fmt.Fprintln(w, ui.Dim(strings.Join(lines, "\n")))
+	}
 }
 
 // greetingSet holds the short greetings the fast model may answer. Anything
@@ -1074,4 +1095,21 @@ var greetingSet = map[string]bool{
 // LooksLikeGreeting reports whether the whole message is a short greeting.
 func LooksLikeGreeting(text string) bool {
 	return greetingSet[foldIdentity(text)]
+}
+
+// turnStatsEvent maps the turn's agent stats onto the typed event payload.
+func turnStatsEvent(st agent.Stats, intentName string) event.Stats {
+	return event.Stats{
+		Steps:            st.Steps,
+		Rejects:          st.Rejects,
+		OutsidePlan:      st.OutsidePlan,
+		MCPCalls:         st.MCPCalls,
+		ReasoningTokens:  st.ReasoningTokens,
+		MaxStep:          st.MaxStep,
+		PromptTokens:     st.PromptTokens,
+		CompletionTokens: st.CompletionTokens,
+		ModelTime:        st.ModelTime,
+		ToolTime:         st.ToolTime,
+		Intent:           intentName,
+	}
 }
