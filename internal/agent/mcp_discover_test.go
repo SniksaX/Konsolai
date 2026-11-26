@@ -12,11 +12,11 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type discoverCaller struct {
@@ -230,12 +230,12 @@ func runDiscoverAgent(t *testing.T, trust, declared string, confirm agentConfirm
 }
 
 type agentConfirmerLike interface {
-	Confirm(string, string) (ui.Decision, string, error)
-	ConfirmForced(string, string) (ui.Decision, string, error)
+	Confirm(string, string) (interaction.Decision, string, error)
+	ConfirmForced(string, string) (interaction.Decision, string, error)
 }
 
 func TestMCPFoundToolIsCallableInTheSameTurn(t *testing.T) {
-	conf := &countingConfirm{d: ui.Approve}
+	conf := &countingConfirm{d: interaction.Approve}
 	out, seen, violations := runDiscoverAgent(t, "ask", `,"tools":["big__danger"]`, conf)
 	if len(violations) != 0 {
 		t.Fatalf("strict provider violations %v", violations)
@@ -259,7 +259,7 @@ func TestMCPFoundToolIsCallableInTheSameTurn(t *testing.T) {
 }
 
 func TestMCPFoundToolOutsidePlanAsksAgain(t *testing.T) {
-	conf := &countingConfirm{d: ui.Approve}
+	conf := &countingConfirm{d: interaction.Approve}
 	out, _, violations := runDiscoverAgent(t, "ask", "", conf)
 	if len(violations) != 0 {
 		t.Fatalf("strict provider violations %v", violations)
@@ -313,7 +313,7 @@ func TestMCPDiscoverDoesNotResurrectUnknownNames(t *testing.T) {
 	client, _, _ := strictDiscoverProvider(t, script, false)
 	var out strings.Builder
 	if err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve}, Out: &out, Err: io.Discard,
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
 	}, "sys", "do it"); err != nil {
 		t.Fatal(err)
