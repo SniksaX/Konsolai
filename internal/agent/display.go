@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"io"
 	"os"
 	"path/filepath"
@@ -399,4 +400,34 @@ func displayMeta(r tools.Result) string {
 		s = s[:i]
 	}
 	return s
+}
+
+// emit sends a typed event when the turn wired a sink. It reports whether the
+// event path handled the output; false means the caller keeps its legacy write.
+func emit(cfg Config, e event.Event) bool {
+	if cfg.Sink == nil {
+		return false
+	}
+	cfg.Sink.Emit(e)
+	return true
+}
+
+// EventStats maps the agent stats onto the typed event payload.
+func EventStats(st Stats, intentName string) event.Stats {
+	return event.Stats{
+		Steps: st.Steps, Rejects: st.Rejects, OutsidePlan: st.OutsidePlan,
+		MCPCalls: st.MCPCalls, ReasoningTokens: st.ReasoningTokens,
+		MaxStep: st.MaxStep, PromptTokens: st.PromptTokens,
+		CompletionTokens: st.CompletionTokens, ModelTime: st.ModelTime,
+		ToolTime: st.ToolTime, Intent: intentName,
+		Serving: eventModel(st.Serving), Pricing: eventPricing(st.Pricing),
+	}
+}
+
+func eventModel(m Model) event.Model {
+	return event.Model{Name: m.Name, ID: m.ID, Role: m.Role, Remote: m.Remote}
+}
+
+func eventPricing(p Pricing) event.Pricing {
+	return event.Pricing{Remote: p.Remote, PriceIn: p.PriceIn, PriceOut: p.PriceOut}
 }
