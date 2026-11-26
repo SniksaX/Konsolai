@@ -14,10 +14,12 @@ import (
 	"github.com/SniksaX/Konsolai/internal/docrender"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
-type exportDocTool struct{ guard *safety.Guard }
+type exportDocTool struct {
+	guard *safety.Guard
+	busy  Busy
+}
 
 func newExportDoc(g *safety.Guard) *exportDocTool { return &exportDocTool{guard: g} }
 
@@ -46,6 +48,7 @@ type exportDocAction struct {
 	existed  bool
 	oldBytes []byte
 	newBytes []byte
+	busy     Busy
 }
 
 func markdownSource(output string) string {
@@ -89,7 +92,7 @@ func (t *exportDocTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: export_doc: read markdown: %w", err)
 	}
-	act := &exportDocAction{path: resolved, display: args.Path, format: format, content: string(body)}
+	act := &exportDocAction{path: resolved, display: args.Path, format: format, content: string(body), busy: t.busy}
 	if b, err := os.ReadFile(resolved); err == nil {
 		act.existed = true
 		act.oldBytes = b
@@ -118,10 +121,12 @@ func (a *exportDocAction) Preview() string {
 func (a *exportDocAction) Kind() ActionKind { return Mutating }
 
 func (a *exportDocAction) Run(ctx context.Context) (Result, error) {
-	stop := ui.Start("exporting")
-	defer stop()
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	if a.busy != nil {
+		stop := a.busy("exporting")
+		defer stop()
 	}
 	fileName := a.display
 	if a.title != "" && firstHeading(a.content) == "" {
@@ -152,6 +157,8 @@ func (a *exportDocAction) Run(ctx context.Context) (Result, error) {
 		Output: fmt.Sprintf("wrote %s (%d bytes)", a.display, len(a.newBytes)),
 		Meta:   fmt.Sprintf("%s · %d diagrams", formatSize(int64(len(a.newBytes))), rendered.Diagrams),
 		Change: ch,
+		Bytes:  len(a.newBytes),
+		Lines:  strings.Count(string(a.newBytes), "\n"),
 	}, nil
 }
 
