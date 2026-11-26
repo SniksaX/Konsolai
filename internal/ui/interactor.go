@@ -1,0 +1,247 @@
+package ui
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+)
+
+// InteractorOptions configures the terminal interactor. Zero values use the
+// process streams and never auto-approve.
+type InteractorOptions struct {
+	// AutoApprove is evaluated per question, so /yes takes effect immediately.
+	AutoApprove func() bool
+	// Out receives the plan-style prompts (default os.Stdout).
+	Out io.Writer
+	// In is the stdin fallback for the line prompts (default os.Stdin).
+	In io.Reader
+	// Err receives the line prompts when no editor reader is installed
+	// (default os.Stderr).
+	Err io.Writer
+	// LineReader overrides the installed prompt line reader (tests).
+	LineReader PromptLineReader
+}
+
+// Interactor is the terminal implementation of interaction.Interactor. Plan
+// prompts go through the historical *ui.Prompter so their bytes, key handling
+// and approve-all memory are unchanged; the remote and private questions use
+// the installed editor line reader, falling back to the historical stdin text.
+type Interactor struct {
+	mu   sync.Mutex
+	p    *Prompter
+	in   *bufio.Reader
+	opts InteractorOptions
+}
+
+// NewInteractor returns the terminal interactor.
+func NewInteractor(opts InteractorOptions) *Interactor { return &Interactor{opts: opts} }
+
+// Reset clears the remembered approve-all answer. Commands use it per
+// invocation to keep the historical per-command scope.
+func (i *Interactor) Reset() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.p != nil {
+		i.p.approveAll = false
+	}
+}
+
+func (i *Interactor) autoApprove() bool {
+	return i.opts.AutoApprove != nil && i.opts.AutoApprove()
+}
+
+func (i *Interactor) prompter() *Prompter {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.p == nil {
+		i.p = &Prompter{out: i.opts.Out}
+	}
+	i.p.autoApprove = i.autoApprove()
+	return i.p
+}
+
+// planAnswer converts a Prompter decision into a neutral answer.
+func planAnswer(d Decision) interaction.Answer {
+	switch d {
+	case Approve:
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	case ApproveAll:
+		return interaction.Answer{Choice: interaction.ChoiceApproveAll}
+	case Reject:
+		return interaction.Answer{Choice: interaction.ChoiceReject}
+	default:
+		return interaction.Answer{Choice: interaction.ChoiceQuit}
+	}
+}
+
+// Ask implements interaction.Interactor.
+func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if err := ctx.Err(); err != nil {
+		return interaction.Answer{}, err
+	}
+	if i.autoApprove() {
+		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+	}
+	switch q.Kind {
+	case interaction.PlanApproval, interaction.OutsidePlan, interaction.RunConfirm,
+		interaction.SetConfirm, interaction.IndexConfirm, interaction.UndoConfirm:
+		p := i.prompter()
+		var d Decision
+		var err error
+		if q.Kind == interaction.OutsidePlan {
+			d, _, err = p.ConfirmForced(q.Title, q.Detail)
+		} else {
+			d, _, err = p.Confirm(q.Title, q.Detail)
+		}
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
+	case interaction.RemoteConfirm:
+		return i.askRemote(ctx, q)
+	case interaction.MCPPrivate:
+		return i.askMCPPrivate(ctx, q)
+	default:
+		return interaction.Answer{}, fmt.Errorf("ui: interactor: unknown question kind %v", q.Kind)
+	}
+}
+
+// promptLine runs one line prompt through the installed editor reader, or the
+// historical stdin fallback, and writes the prompt text first.
+func (i *Interactor) promptLine(ctx context.Context, prompt string) (string, error) {
+	if fn := i.lineReader(); fn != nil {
+		return fn(ctx, prompt)
+	}
+	i.mu.Lock()
+	if i.in == nil {
+		in := i.opts.In
+		if in == nil {
+			in = os.Stdin
+		}
+		i.in = bufio.NewReader(in)
+	}
+	in := i.in
+	i.mu.Unlock()
+	out := i.opts.Err
+	if out == nil {
+		out = os.Stderr
+	}
+	return readPromptLine(ctx, prompt, in, out)
+}
+
+func (i *Interactor) lineReader() PromptLineReader {
+	if i.opts.LineReader != nil {
+		return i.opts.LineReader
+	}
+	return PromptLineFromEditor()
+}
+
+// lineCancelled reports whether a line reader error is a cancellation.
+func lineCancelled(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, io.EOF)
+}
+
+func remoteLinePrompt(title string) string {
+	return title + " [y/N]: "
+}
+
+// askRemote asks the remote-model question twice at most, then fails exactly
+// like the historical prompt when no y/n answer arrives.
+func (i *Interactor) askRemote(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	editor := i.lineReader() != nil
+	if editor {
+		PauseLive()
+		defer ResumeLive()
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		line, err := i.promptLine(ctx, remoteLinePrompt(q.Title))
+		if err != nil {
+			if lineCancelled(err) {
+				return interaction.Answer{Cancelled: true}, nil
+			}
+			return interaction.Answer{}, err
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+			return interaction.Answer{Choice: interaction.ChoiceYes}, nil
+		case "n", "no":
+			return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+		}
+	}
+	return interaction.Answer{}, fmt.Errorf("config: remote confirmation needs y or n")
+}
+
+// askMCPPrivate asks once; anything but an explicit yes is no, matching the
+// one-shot private-server prompt.
+func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	editor := i.lineReader() != nil
+	if editor {
+		PauseLive()
+		defer ResumeLive()
+	}
+	line, err := i.promptLine(ctx, remoteLinePrompt(q.Title))
+	if err != nil {
+		if lineCancelled(err) {
+			return interaction.Answer{Cancelled: true}, nil
+		}
+		return interaction.Answer{}, err
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return interaction.Answer{Choice: interaction.ChoiceYes}, nil
+	}
+	return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+}
+
+// Confirm implements agent.Confirmer so the same interactor can be handed to
+// agent.Run; the prompt bytes are the historical Prompter ones.
+func (i *Interactor) Confirm(summary, preview string) (Decision, string, error) {
+	return i.askPlan(summary, preview, false)
+}
+
+// ConfirmForced implements agent.Confirmer's forced variant.
+func (i *Interactor) ConfirmForced(summary, preview string) (Decision, string, error) {
+	return i.askPlan(summary, preview, true)
+}
+
+func (i *Interactor) askPlan(summary, preview string, forced bool) (Decision, string, error) {
+	if i.autoApprove() {
+		return Approve, "", nil
+	}
+	p := i.prompter()
+	if forced {
+		return p.ConfirmForced(summary, preview)
+	}
+	return p.Confirm(summary, preview)
+}
+
+// AskRemote answers the remote-model question as a bool for the config hook.
+// A cancelled prompt reports context.Canceled so the gate keeps its "got no
+// answer" behaviour; a plain no is (false, nil).
+func (i *Interactor) AskRemote(ctx context.Context, host string) (bool, error) {
+	ans, err := i.Ask(ctx, interaction.RemoteConfirmQuestion(host))
+	if err != nil {
+		return false, err
+	}
+	if ans.Cancelled {
+		return false, context.Canceled
+	}
+	return ans.Decision() == interaction.Approve, nil
+}
+
+// AskMCPPrivate answers the private-server question as a bool for the turn
+// hook. Ctrl+C, EOF and no both read as false, nil exactly like today.
+func (i *Interactor) AskMCPPrivate(ctx context.Context, server string) (bool, error) {
+	ans, err := i.Ask(ctx, interaction.MCPPrivateQuestion(server))
+	if err != nil {
+		return false, err
+	}
+	return ans.Decision() == interaction.Approve, nil
+}
