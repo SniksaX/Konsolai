@@ -196,7 +196,7 @@ func allowlistDiff(t *testing.T, actual []string, allowed []allowlistEntry) (kno
 func TestCoreImportsFrontendsOnlyThroughAllowlist(t *testing.T) {
 	module := modulePath(t)
 	actual := coreImportViolations(t, module)
-	allowed := readAllowlist(t, filepath.Join("testdata", "import_allowlist.txt"))
+	allowed := readAllowlist(t, filepath.Join("allowlists", "import_allowlist.txt"))
 	known, added, stale := allowlistDiff(t, actual, allowed)
 	t.Logf("core -> frontend imports: %d total, %d allowlisted, %d new, %d stale", len(actual), len(known), len(added), len(stale))
 	for _, pair := range added {
@@ -215,7 +215,7 @@ func TestCoreImportsFrontendsOnlyThroughAllowlist(t *testing.T) {
 // allowlist tests read each file.
 func TestArchitectureAllowlistsAreNotStale(t *testing.T) {
 	for _, name := range []string{"import_allowlist.txt", "stdio_allowlist.txt"} {
-		entries := readAllowlist(t, filepath.Join("testdata", name))
+		entries := readAllowlist(t, filepath.Join("allowlists", name))
 		t.Logf("%s: %d entries", name, len(entries))
 		for _, entry := range entries {
 			if strings.TrimSpace(entry.Reason) == "" {
