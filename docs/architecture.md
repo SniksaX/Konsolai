@@ -2,7 +2,7 @@
 
 Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so another frontend can reuse the core instead of duplicating it.
 
-> The state-scoping section reflects the `internal/corestate` package: one state object per frontend, one session handle per session. The wiring points are `config/remote_gate.go`, `turn/turn.go` and `turn/run.go`; a nil runtime keeps the previous per-call or per-client behaviour. The Interaction row in the ports table will be checked against its adapter; the other port rows name today's seam. The layering rules are enforced by the tests in `internal/architecture`.
+> The interaction section reflects `internal/interaction` and its `internal/ui` adapter; the state-scoping section reflects `internal/corestate` (one state object per frontend, one session handle per session). The wiring points are `config/remote_gate.go`, `agent/agent.go`, `turn/turn.go`, `turn/run.go`, `ui/prompt.go` and the one-shot entry point; a call path with no runtime or interactor keeps its previous per-call or per-client behaviour. The layering rules are enforced by the tests in `internal/architecture`.
 
 ## Packages
 
@@ -62,7 +62,7 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 
 | port | status | current seam |
 | --- | --- | --- |
-| Interaction | exists (`internal/interaction`, terminal adapter in `internal/ui`) | one question/answer boundary: plan approval, outside-plan confirmation, remote-model confirmation, MCP private-server confirmation, `/set` confirmations |
+| Interaction | exists | `internal/interaction` plus the `internal/ui` terminal adapter; see below |
 | Event sink | not yet a port | `agent.Recorder` records messages, actions and file changes; rendering stays in `agent` and `turn` |
 | Renderer | not yet a port | `ui` renderer, panels and markdown are created inside `turn`/`agent` |
 | Command results | not yet a port | `commands.Command.Run` writes to `env.Out`/`env.Err` and returns an exit code |
@@ -70,7 +70,17 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 | Config service | not yet a port | `config.File`/`Resolve` per process; `/set` writes the file |
 | Approval policy | in `agent`/`safety` | plan gate and `safety.MatchPlan` decide; the frontend only answers the question |
 
-`Interaction` is the new typed boundary; the remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
+`Interaction` is the typed question/answer boundary:
+
+- `Interactor.Ask(ctx context.Context, q Question) (Answer, error)`.
+- `Question{Kind, Title, Detail, Choices, Default}`; `Answer{Choice, Cancelled}`; the neutral `Decision` (`Approve`, `Reject`, `ApproveAll`, `Quit`, `Cancelled`) comes from `Answer.Decision()`.
+- Kinds: `PlanApproval`, `OutsidePlan`, `RemoteConfirm`, `MCPPrivate`, `SetConfirm`, `IndexConfirm`, `RunConfirm`, `UndoConfirm`.
+- Headless: `interaction.NewNonInteractive(yes)` accepts every question with `--yes` and refuses it without; a scripted double lives in `internal/interaction/fake`.
+- Terminal adapter: `ui.NewInteractor(ui.InteractorOptions{AutoApprove, Out, In, Err, LineReader})` implements `Ask` and `Reset`, the `agent.Confirmer` methods `Confirm`/`ConfirmForced`, `AskRemote` for `config.SetRemotePrompt`, and `AskMCPPrivate` for `Runner.MCPPrivateConfirm`. The editor hook is `ui.SetPromptLineReader` over `ui.PromptLineFromEditor`.
+- `commands.Env.Interactor` carries the typed port; `Env.Confirm` remains the terminal fallback.
+- The REPL installs the terminal interactor and its prompt-line reader per run. Its prompt-line hook is process-wide for the lifetime of that terminal UI and is restored on exit; one TTY frontend owns the process editor while it runs.
+
+The remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
 
 ## State scoping
 
@@ -108,6 +118,7 @@ The stable hooks a frontend or an adapter builds on today:
 
 - `commands.Default()` returns the registry; `commands.RegisterExtra(cmd)` adds a command, with `Command.Tree` for completions and `Run` for behaviour.
 - `commands.Env` carries the writer pair (`Out`, `Err`), the confirmer, history/load callbacks, the turn runner, the MCP manager and the config path. A frontend fills what it supports; `nil` fields fall back to the terminal defaults.
+- `commands.Env.Interactor` is the typed confirmation port (`internal/interaction`); `Env.Confirm` stays as the terminal fallback. `ui.NewInteractor` is the terminal implementation, `interaction.NewNonInteractive(yes)` is the headless one, and `internal/interaction/fake` is the scripted double for tests.
 - `turn.Runner` is a struct with injected fields: `Profile`, `Client`/`FastClient`, `Out`/`Err`, `OpenConfirm`, `MCPRuntime`, `Embed`, `Copy`, `Version`. A frontend builds it once and calls `RunTurn` per request.
 - `agent.Config` carries the client, tool registry, confirmer, writer, recorder, history and policy knobs; `agent.Run` keeps its control flow.
 - `tools.Registry` is the tool surface; `tools.NewRegistry` takes the guard, writer and callbacks.
@@ -119,4 +130,4 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 
 ## The terminal frontend
 
-`cmd/konsolai` decides one-shot versus REPL, builds the profile and the shared MCP runtime, and hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; `commands` formats command output and asks its confirmations through `Env`; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
+`cmd/konsolai` decides one-shot versus REPL, builds the profile and the shared MCP runtime, and hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
