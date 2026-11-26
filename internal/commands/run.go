@@ -14,6 +14,14 @@ import (
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
+// runNow and runElapsed are the clock seam for the executed-command line.
+// They default to the wall clock; tests freeze them so the byte recordings of
+// the approval path stay deterministic.
+var (
+	runNow     = time.Now
+	runElapsed = time.Since
+)
+
 func runRun(ctx context.Context, env *Env, args []string) int {
 	items := loadHistoryFixed(ctx, env, 1)
 	if len(items) == 0 {
@@ -93,9 +101,9 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 			return 3
 		}
 	}
-	start := time.Now()
+	start := runNow()
 	res, err := act.Run(ctx)
-	elapsed := time.Since(start)
+	elapsed := runElapsed(start)
 	if err != nil {
 		fmt.Fprintln(env.errw(), err)
 		return 1
