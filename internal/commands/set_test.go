@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
@@ -180,13 +183,14 @@ func TestSetDefaultAllRestoresFactory(t *testing.T) {
 	env.Profile.UI.Theme = "jade"
 	env.Profile.Agent.MaxSteps.Act = 3
 	env.Profile.Database.URL = secret
-	ask := &summaryConf{d: ui.Approve}
-	env.Confirm = ask
+	ask := fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
+	env.Interactor = ask
 	if code := runSet(context.Background(), env, []string{"default", "all"}); code != 0 {
 		t.Fatal(errb.String())
 	}
-	if !strings.Contains(ask.summary, "3 keys differ") || !strings.Contains(ask.summary, "Models, roles, and endpoints will be reset.") {
-		t.Fatalf("summary %q", ask.summary)
+	q, asked := ask.LastQuestion()
+	if !asked || !strings.Contains(q.Title, "3 keys differ") || !strings.Contains(q.Title, "Models, roles, and endpoints will be reset.") {
+		t.Fatalf("summary %q", q.Title)
 	}
 	if !strings.Contains(out.String(), "applied now") || strings.Contains(out.String(), "\x1b[H\x1b[2J") {
 		t.Fatalf("out %q", out.String())
@@ -280,7 +284,7 @@ func TestSetDefaultAllDeclineLeavesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Profile.UI.Theme = "jade"
-	env.Confirm = &summaryConf{d: ui.Reject}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
 	if code := runSet(context.Background(), env, []string{"default", "all"}); code == 0 {
 		t.Fatal("decline returned success")
 	}
@@ -317,7 +321,7 @@ func TestSetDefaultAllWithoutRepoFiles(t *testing.T) {
 	env.ConfigPath = path
 	env.Profile = config.Builtin()
 	env.Profile.UI.Theme = "jade"
-	env.Confirm = boomConf{}
+	env.Interactor = fake.NewSteps(fake.Step{Error: errors.New("confirm should not run")})
 	if code := runSet(context.Background(), env, []string{"default", "all", "--yes"}); code != 0 {
 		t.Fatal(errb.String())
 	}
@@ -343,7 +347,7 @@ func TestSetDefaultAllYesSkipsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.Profile.UI.Theme = "jade"
-	env.Confirm = boomConf{}
+	env.Interactor = fake.NewSteps(fake.Step{Error: errors.New("confirm should not run")})
 	if code := runSet(context.Background(), env, []string{"default", "all", "--yes"}); code != 0 {
 		t.Fatal(errb.String())
 	}
@@ -374,7 +378,7 @@ func TestSetDefaultAllSymlinkSurvives(t *testing.T) {
 	}
 	env.ConfigPath = link
 	env.Profile.UI.Theme = "jade"
-	env.Confirm = fakeConf{d: ui.Approve}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
 	if code := runSet(context.Background(), env, []string{"default", "all"}); code != 0 {
 		t.Fatal(errb.String())
 	}
@@ -438,7 +442,7 @@ func TestSetDefaultAllRotatesBackups(t *testing.T) {
 	if err := os.WriteFile(other, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	env.Confirm = fakeConf{d: ui.Approve}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
 	if code := runSet(context.Background(), env, []string{"default", "all"}); code != 0 {
 		t.Fatal(errb.String())
 	}
@@ -494,16 +498,6 @@ func (s *summaryConf) Confirm(summary, _ string) (ui.Decision, string, error) {
 
 func (s *summaryConf) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
 	return s.Confirm(summary, preview)
-}
-
-type boomConf struct{}
-
-func (boomConf) Confirm(string, string) (ui.Decision, string, error) {
-	return 0, "", fmt.Errorf("confirm should not run")
-}
-
-func (boomConf) ConfirmForced(string, string) (ui.Decision, string, error) {
-	return 0, "", fmt.Errorf("confirm should not run")
 }
 
 func backupNames(t *testing.T, dir string) []string {
