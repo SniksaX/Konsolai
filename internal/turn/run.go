@@ -15,6 +15,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
@@ -27,7 +28,21 @@ import (
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
+// RunTurn runs one turn and emits the turn lifecycle events on the sink. The
+// body keeps its historical control flow; the terminal sink is silent for these
+// two events, so the bytes are unchanged.
 func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
+	if r.Sink != nil {
+		r.Sink.Emit(event.TurnStarted{})
+	}
+	res := r.runTurn(ctx, req)
+	if r.Sink != nil {
+		r.Sink.Emit(event.TurnEnded{Status: SessionStatus(res.ExitCode), ExitCode: res.ExitCode})
+	}
+	return res
+}
+
+func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	cwd := req.Cwd
 	if cwd == "" {
 		var err error
