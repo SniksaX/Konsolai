@@ -22,6 +22,10 @@ Core packages decide and produce; they do not draw or read the terminal:
 | `memory` | store adapter; disables itself on the first store failure |
 | `rag` | chunk, index, embed, search |
 | `store` | Postgres sessions, transcript, facts, `turn_stats` |
+| `event` | typed, versioned event stream between the core and a frontend (data only) |
+| `interaction` | typed question/answer port plus headless and fake adapters |
+| `corestate` | per-frontend policy state (remote decisions, MCP private answers, llm policy hooks) and a per-session handle |
+| `architecture` | layering tests and the shrink-only allowlists; test-only package |
 | `repo`, `sysctx`, `redact`, `diff`, `docrender`, `embed` | leaves used by the core |
 
 Frontends and terminal layers import the core, never the other way round:
@@ -48,13 +52,13 @@ Leaves (`config`, `llm`, `safety`, `mcp`, `intent`, `docrender`, `sysctx`, `embe
 
 The first two rules are enforced by `internal/architecture`:
 
-- `TestCoreImportsFrontendsOnlyThroughAllowlist` reads `testdata/import_allowlist.txt`. Every entry carries a one-line reason. A new core -> frontend import fails, and an allowlist entry that no longer occurs fails too, so the list shrinks as the code is cleaned up.
-- `TestCoreUsesNoDirectStdioInNonTestFiles` reads `testdata/stdio_allowlist.txt` with the same mechanism for `fmt.Print*` and `os.Std*`.
+- `TestCoreImportsFrontendsOnlyThroughAllowlist` reads `allowlists/import_allowlist.txt`. Every entry carries a one-line reason. A new core -> frontend import fails, and an allowlist entry that no longer occurs fails too, so the list shrinks as the code is cleaned up.
+- `TestCoreUsesNoDirectStdioInNonTestFiles` reads `allowlists/stdio_allowlist.txt` with the same mechanism for `fmt.Print*` and `os.Std*`.
 - `TestArchitectureAllowlistsAreNotStale` keeps both data files annotated and duplicate-free.
 
 To allow one new edge, add an entry with a reason; to fix one, delete the entry. The tests print the current count (`total`, `allowlisted`, `new`, `stale`) so a change of policy is visible in the test log.
 
-At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports (5 expected to remain) and 4 direct stdio pairs (2 expected to remain). The remaining edges are the presentation the core still owns today; they are listed, not endorsed.
+At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 2 leaves **3 core -> frontend imports** (`agent -> ui`, `turn -> ui`, `turn -> ui/theme`, all legacy nil-sink presentation) and **0 direct stdio pairs**. The remaining edges are the presentation the core still owns on the nil-sink path; they are listed with reasons, not endorsed, and shrink to zero with the renderer/command-result seams.
 
 ## Ports
 
@@ -63,7 +67,7 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 | port | status | current seam |
 | --- | --- | --- |
 | Interaction | exists | `internal/interaction` plus the `internal/ui` terminal adapter; see below |
-| Event sink | not yet a port | `agent.Recorder` records messages, actions and file changes; rendering stays in `agent` and `turn` |
+| Event sink | exists (Batch 2) | `internal/event` types + `event.Sink`; `ui.EventSink` is the terminal implementation. `agent.Recorder` remains the legacy persistence recorder |
 | Renderer | not yet a port | `ui` renderer, panels and markdown are created inside `turn`/`agent` |
 | Command results | not yet a port | `commands.Command.Run` writes to `env.Out`/`env.Err` and returns an exit code |
 | Session service | not yet a port | `store.Store` plus the `memory.Guard` adapter; there is no in-memory transcript backend |
@@ -119,7 +123,7 @@ The stable hooks a frontend or an adapter builds on today:
 - `commands.Default()` returns the registry; `commands.RegisterExtra(cmd)` adds a command, with `Command.Tree` for completions and `Run` for behaviour.
 - `commands.Env` carries the writer pair (`Out`, `Err`), the confirmer, history/load callbacks, the turn runner, the MCP manager and the config path. A frontend fills what it supports; `nil` fields fall back to the terminal defaults.
 - `commands.Env.Interactor` is the typed confirmation port (`internal/interaction`); `Env.Confirm` stays as the terminal fallback. `ui.NewInteractor` is the terminal implementation, `interaction.NewNonInteractive(yes)` is the headless one, and `internal/interaction/fake` is the scripted double for tests.
-- `turn.Runner` is a struct with injected fields: `Profile`, `Client`/`FastClient`, `Out`/`Err`, `OpenConfirm`, `MCPRuntime`, `Embed`, `Copy`, `Version`. A frontend builds it once and calls `RunTurn` per request.
+- `turn.Runner` is a struct with injected fields: `Profile`, `Client`/`FastClient`, `Out`/`Err`, `Sink` (event stream), `OpenConfirm`, `MCPRuntime`, `Embed`, `Copy`, `Version`. A frontend builds it once and calls `RunTurn` per request.
 - `agent.Config` carries the client, tool registry, confirmer, writer, recorder, history and policy knobs; `agent.Run` keeps its control flow.
 - `tools.Registry` is the tool surface; `tools.NewRegistry` takes the guard, writer and callbacks.
 - `config.Profile` is a value snapshot; a frontend resolves it once and passes it down.
@@ -130,7 +134,32 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 
 ## The terminal frontend
 
-`cmd/konsolai` decides one-shot versus REPL, builds the profile and the shared MCP runtime, and hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
+`cmd/konsolai` decides one-shot versus REPL, builds the profile, the shared MCP runtime and **one terminal event sink** (`ui.NewEventSink`) installed on `turn.Runner.Sink`; a REPL reuses the same runner, so its turns and the one-shot path share the sink wiring. It hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
+
+## Event stream (Batch 2)
+
+The core emits a typed, versioned stream; a frontend renders it. `internal/event` holds the closed set:
+
+- lifecycle: `TurnStarted`, `TurnEnded` (status/exit code), `Busy{ID,Label,On}`;
+- answer: `TextDelta{Text}` per streamed chunk and `AnswerEnded{Text, Kind}` with `AnswerStream` or `AnswerFinal`;
+- tools: `ToolStarted`, `ToolFinished`, `ToolRejected`;
+- plan/data: `PlanShown`, `DiffStat`, `FileChanged`, `StatsReady`, `Notice{Level,Text}`;
+- payload types: `Model`, `Pricing`, `Stats`, `Plan`.
+
+`event.Sink` is `Emit(Event)`; implementations must tolerate one emitting goroutine. `event.Recorder` (tests), `event.Fanout` and `event.JSONLines` (version `event.Version = 1`) are provided. `Type(e)` names the JSON type.
+
+`ui.EventSink` is the terminal frontend:
+
+- it owns ANSI, markdown, indentation, the answer panel and its rewind, the diff/stat lines, notices and the spinner;
+- `Busy{On}` is the only spinner contract: `EventSink` starts/stops `ui.StartLive`, so the core must not also spin when a sink is wired (the legacy nil-sink path keeps `ui.StartLive`);
+- `TextDelta` renders progressively; `AnswerEnded(AnswerStream)` flushes the renderer and performs the panel/rewind (replace when it fits, append after the stream otherwise); `AnswerEnded(AnswerFinal)` renders a non-streamed final answer;
+- `PlanShown`, `DiffStat`, `StatsReady`, `Notice`, `ToolStarted/Finished/Rejected` render the same bytes as the legacy writers.
+
+The core never formats: with `Runner.Sink`/`agent.Config.Sink` set, `turn/run.go` and `agent` emit data and skip the legacy renderer/tool/plan writes. The nil-sink path is byte-identical to Batch 1 and is pinned by the Step 0 recordings (`internal/turn/recordings_data_test.go`) and the permanent parity harness `TestBatch2SinkParity`, which runs every recorded scenario twice (nil sink vs `ui.EventSink` into buffers) and byte-compares Out/Err/exit code/provider requests/prompts. Residual legacy formatting on the nil-sink path is the reason for the three allowlisted imports in section "Layering rules"; it is not used by a browser frontend.
+
+Spinner cancellation ownership: the core decides when work starts/stops and emits `Busy`; the frontend owns the spinner goroutine and its clear/stop, so an interrupted turn emits `Busy{On:false}` on every exit path and the frontend's context/renderer teardown does the terminal cleanup. `ui.EventSink` is the only code that calls `ui.StartLive`/`Stop` on the wired path.
+
+`PlanShown` is declared data but **not emitted in Batch 2**. A frontend that writes its own prompt (the terminal one) omits it; it stays deferred until a Sink capability flag lands so a prompt-writing frontend does not double-render the plan. Plan approval keeps the legacy `agent.Confirmer` seam (next section).
 
 ## Frozen compatibility seam: `agent.Confirmer` (Batch 2 deviation)
 
@@ -144,4 +173,6 @@ must stay unmodified. Commands and rag already reach the user through the neutra
 `interaction.Decision` in **Batch 3**, together with a characterization-test
 migration and the renderer/command-result seams. A browser frontend in Batch 3
 must therefore consume the event stream and Interactor, not the legacy
-Confirmer.
+Confirmer. `PlanShown` remains data-only for the same batch: a prompt-writing
+frontend omits it until a Sink capability flag is defined in Batch 3; it is
+declared in `internal/event` so the wire shape is stable.
