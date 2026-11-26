@@ -28,7 +28,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/turn"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestEmbedDimMismatchDisablesRAG(t *testing.T) {
@@ -130,7 +129,7 @@ func TestEmbedDimMismatchDisablesRAG(t *testing.T) {
 		Err:     &errB,
 		Ingest:  ing,
 		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
-			return &summaryConf{d: ui.Approve}, func() {}, nil
+			return &summaryConf{d: interaction.Approve}, func() {}, nil
 		},
 	}
 	res := runner.RunTurn(ctx, turn.Request{Text: "hi", Intent: "answer", Yes: true, Cwd: cwd, New: true})
