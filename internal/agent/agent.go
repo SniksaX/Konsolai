@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -43,8 +44,8 @@ func (NopRecorder) Action(context.Context, ActionRecord) error         { return 
 func (NopRecorder) FileChange(context.Context, tools.FileChange) error { return nil }
 
 type Confirmer interface {
-	Confirm(summary, preview string) (ui.Decision, string, error)
-	ConfirmForced(summary, preview string) (ui.Decision, string, error)
+	Confirm(summary, preview string) (interaction.Decision, string, error)
+	ConfirmForced(summary, preview string) (interaction.Decision, string, error)
 }
 
 type Config struct {
@@ -742,7 +743,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					summary += " " + ui.Current().Muted("(outside plan, approved by a)")
 					decision = "approved_all"
 				} else {
-					var d ui.Decision
+					var d interaction.Decision
 					var reason string
 					var err error
 					forceAsk := outside && !cfg.AutoApprove
@@ -766,7 +767,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						return err
 					}
 					switch d {
-					case ui.Reject:
+					case interaction.Reject:
 						st.Rejects++
 						if kind == tools.Plan {
 							state.planRejected = true
@@ -789,9 +790,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							return fmt.Errorf("%w: %s, rejected %d times", ErrRejected, call.Function.Name, state.userRejects)
 						}
 						continue
-					case ui.Quit:
+					case interaction.Quit:
 						return ErrAborted
-					case ui.Approve:
+					case interaction.Approve:
 						state.userRejectKey, state.userRejects = "", 0
 						decision = "approved"
 						if cfg.AutoApprove {
@@ -809,7 +810,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
 						}
-					case ui.ApproveAll:
+					case interaction.ApproveAll:
 						decision = "approved_all"
 						state.approvedAll = true
 						if cfg.AutoApprove {
