@@ -4,7 +4,11 @@
 // reject a stream it does not understand.
 package event
 
-import "time"
+import (
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+)
 
 // Version is the JSON wire version of every encoded event.
 const Version = 1
@@ -76,10 +80,17 @@ type Stats struct {
 	Pricing          Pricing       `json:"pricing"`
 }
 
-// Plan is the data behind the plan block: a heading and a preview body.
+// Plan is the data behind the plan block: the heading and preview plus the
+// structured fields a non-terminal frontend needs. AbsolutePaths carries the
+// write roots the request named, as shown in the forced-plan preview.
 type Plan struct {
-	Summary string `json:"summary"`
-	Preview string `json:"preview,omitempty"`
+	Summary       string   `json:"summary"`
+	Preview       string   `json:"preview,omitempty"`
+	Steps         []string `json:"steps,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	Commands      []string `json:"commands,omitempty"`
+	MCPTools      []string `json:"mcp_tools,omitempty"`
+	AbsolutePaths []string `json:"absolute_paths,omitempty"`
 }
 
 // TurnStarted opens one turn.
@@ -139,6 +150,12 @@ type PlanShown struct {
 	Plan Plan `json:"plan"`
 }
 
+// ConfirmRequired carries the neutral question for a plan that needs an answer.
+// Its Detail is the same preview the matching PlanShown carries.
+type ConfirmRequired struct {
+	Question interaction.Question `json:"question"`
+}
+
 // DiffStat carries the plain lines of a diff stat (one line per file/row).
 type DiffStat struct {
 	Files []string `json:"files"`
@@ -169,16 +186,17 @@ type TurnEnded struct {
 	ExitCode int    `json:"exit_code"`
 }
 
-func (TurnStarted) eventType() string  { return "turn_started" }
-func (Busy) eventType() string         { return "busy" }
-func (TextDelta) eventType() string    { return "text_delta" }
-func (AnswerEnded) eventType() string  { return "answer_ended" }
-func (ToolStarted) eventType() string  { return "tool_started" }
-func (ToolFinished) eventType() string { return "tool_finished" }
-func (ToolRejected) eventType() string { return "tool_rejected" }
-func (PlanShown) eventType() string    { return "plan_shown" }
-func (DiffStat) eventType() string     { return "diff_stat" }
-func (FileChanged) eventType() string  { return "file_changed" }
-func (StatsReady) eventType() string   { return "stats_ready" }
-func (Notice) eventType() string       { return "notice" }
-func (TurnEnded) eventType() string    { return "turn_ended" }
+func (TurnStarted) eventType() string     { return "turn_started" }
+func (Busy) eventType() string            { return "busy" }
+func (TextDelta) eventType() string       { return "text_delta" }
+func (AnswerEnded) eventType() string     { return "answer_ended" }
+func (ToolStarted) eventType() string     { return "tool_started" }
+func (ToolFinished) eventType() string    { return "tool_finished" }
+func (ToolRejected) eventType() string    { return "tool_rejected" }
+func (PlanShown) eventType() string       { return "plan_shown" }
+func (ConfirmRequired) eventType() string { return "confirm_required" }
+func (DiffStat) eventType() string        { return "diff_stat" }
+func (FileChanged) eventType() string     { return "file_changed" }
+func (StatsReady) eventType() string      { return "stats_ready" }
+func (Notice) eventType() string          { return "notice" }
+func (TurnEnded) eventType() string       { return "turn_ended" }
