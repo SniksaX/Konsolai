@@ -204,6 +204,10 @@ func Run(ctx context.Context, cfg Config) int {
 		return st.yes
 	}})
 	env.Interactor = interactor
+	// The REPL only starts on two TTYs, so this run has an interactive
+	// terminal; the one-shot entry installs its own runtime instead.
+	config.SetRemoteInteractive(func() bool { return true })
+	defer config.SetRemoteInteractive(nil)
 	restorePromptReader := installEditorPromptReader(editorRead)
 	defer restorePromptReader()
 	restoreRemotePrompt := wireRemotePrompt(interactor)
