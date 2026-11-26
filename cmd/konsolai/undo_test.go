@@ -1,20 +1,24 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+)
 
 func TestShouldForceRestore(t *testing.T) {
-	askRestore = func() (string, error) { return "r", nil }
+	askRestore = func(interaction.Interactor) (bool, error) { return true, nil }
 	t.Cleanup(func() { askRestore = confirmRestoreAnyway })
-	ok, err := shouldForceRestore(false)
+	ok, err := shouldForceRestore(false, nil)
 	if err != nil || !ok {
 		t.Fatalf("restore %v %v", ok, err)
 	}
-	ok, err = shouldForceRestore(true)
+	ok, err = shouldForceRestore(true, nil)
 	if err != nil || ok {
 		t.Fatalf("--yes skips %v %v", ok, err)
 	}
-	askRestore = func() (string, error) { return "s", nil }
-	ok, err = shouldForceRestore(false)
+	askRestore = func(interaction.Interactor) (bool, error) { return false, nil }
+	ok, err = shouldForceRestore(false, nil)
 	if err != nil || ok {
 		t.Fatalf("skip %v %v", ok, err)
 	}
