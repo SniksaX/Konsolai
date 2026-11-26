@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/corestate"
 )
 
 type Role string
@@ -120,6 +122,45 @@ type Client struct {
 	thinkingMode       string
 	reasoningEffort    string
 	lastReasoningNote  string
+	// stateMu guards state and own. A client attached to a core runtime shares
+	// that runtime's llm policy; a client without one keeps its own, so two
+	// clients never share a downgrade without an explicit runtime.
+	stateMu sync.Mutex
+	state   *corestate.LLMPolicy
+	own     *corestate.LLMPolicy
+}
+
+// SetRuntime attaches the core runtime whose llm policy this client shares.
+// A nil runtime detaches it and gives the client its own private policy again.
+func (c *Client) SetRuntime(rt *corestate.Runtime) {
+	if c == nil {
+		return
+	}
+	c.stateMu.Lock()
+	if rt == nil {
+		c.state = nil
+	} else {
+		c.state = rt.LLM()
+	}
+	c.stateMu.Unlock()
+}
+
+// llmPolicy returns the shared policy when a runtime is attached, else this
+// client's own. The own policy is created lazily so two clients never share a
+// decision by accident.
+func (c *Client) llmPolicy() *corestate.LLMPolicy {
+	if c == nil {
+		return nil
+	}
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	if c.state != nil {
+		return c.state
+	}
+	if c.own == nil {
+		c.own = corestate.NewLLMPolicy()
+	}
+	return c.own
 }
 
 func New(baseURL, model string) *Client {
@@ -937,8 +978,9 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		c.observeCall(usage, time.Since(t0))
 		if err != nil {
 			if n, ok := rateLimitSeconds(err); ok {
-				if _, done := rateLimited.Load(toolChoiceKey(c.baseURL, c.ModelID())); !done && n <= 15 {
-					rateLimited.Store(toolChoiceKey(c.baseURL, c.ModelID()), struct{}{})
+				key := toolChoiceKey(c.baseURL, c.ModelID())
+				if !c.llmPolicy().RateLimited(key) && n <= 15 {
+					c.llmPolicy().MarkRateLimited(key)
 					if c.onRateLimit != nil {
 						c.onRateLimit(n)
 					}
@@ -956,16 +998,15 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		}
 		if err != nil && isToolChoiceRejection(err) && strings.TrimSpace(opts.ToolChoice) != "" && strings.ToLower(opts.ToolChoice) != "auto" && attempt == 0 {
 			// The provider rejects any tool_choice in thinking mode. Switch this
-			// model to auto for the rest of the process and retry once.
-			forcedToolChoiceOff.Store(toolChoiceKey(c.baseURL, c.ModelID()), struct{}{})
+			// runtime to auto for that endpoint/model and retry once.
+			c.llmPolicy().DisableForcedToolChoice(toolChoiceKey(c.baseURL, c.ModelID()))
 			continue
 		}
 		if err != nil {
 			if v, ok := reasoningEffortRejection(err); ok && len(tools) > 0 {
-				if _, done := reasoningFallback.Load(toolChoiceKey(c.baseURL, c.ModelID())); !done {
+				if c.llmPolicy().SetReasoningFallback(toolChoiceKey(c.baseURL, c.ModelID()), v) {
 					// Function tools with reasoning_effort are rejected: retry once
-					// with the value the provider named and keep it for the model.
-					reasoningFallback.Store(toolChoiceKey(c.baseURL, c.ModelID()), v)
+					// with the value the provider named and keep it for the runtime.
 					c.lastReasoningNote = v
 					continue
 				}
@@ -982,9 +1023,6 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	c.observePrompt(msgs, usage)
 	return msg, usage, err
 }
-
-// rateLimited is process-wide: one short 429 wait per endpoint/model.
-var rateLimited sync.Map
 
 // rateLimitSeconds reads the Retry-After value from the error or its message.
 func rateLimitSeconds(err error) (int, bool) {
@@ -1008,22 +1046,14 @@ func rateLimitSeconds(err error) (int, bool) {
 	return 0, false
 }
 
-// forcedToolChoiceOff is process-wide: once a model rejects a forced
-// tool_choice, that endpoint/model never sends one again in this process.
-var forcedToolChoiceOff sync.Map
-
 func toolChoiceKey(baseURL, model string) string {
 	return strings.TrimRight(baseURL, "/") + "\x00" + model
 }
 
-// reasoningFallback is process-wide: a provider that rejects tools with
-// reasoning_effort makes this endpoint/model keep the value it named (none).
-var reasoningFallback sync.Map
-
 func (c *Client) effectiveReasoningEffort(model string, hasTools bool) string {
 	if hasTools {
-		if v, ok := reasoningFallback.Load(toolChoiceKey(c.baseURL, model)); ok {
-			return v.(string)
+		if v, ok := c.llmPolicy().ReasoningFallback(toolChoiceKey(c.baseURL, model)); ok {
+			return v
 		}
 	}
 	return c.reasoningEffort
@@ -1071,13 +1101,12 @@ func toolChoicePayload(choice string, downgraded bool) json.RawMessage {
 }
 
 // forcedToolChoiceOff reports whether this endpoint/model rejected a forced
-// tool_choice earlier in the process.
+// tool_choice earlier in this runtime.
 func (c *Client) forcedToolChoiceOff(model string) bool {
 	if c == nil || c.baseURL == "" {
 		return false
 	}
-	_, off := forcedToolChoiceOff.Load(toolChoiceKey(c.baseURL, model))
-	return off
+	return c.llmPolicy().ForcedToolChoiceOff(toolChoiceKey(c.baseURL, model))
 }
 
 // ForcedToolChoiceDisabled reports whether this endpoint/model rejected a
