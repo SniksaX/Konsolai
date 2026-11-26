@@ -8,43 +8,43 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // charConfirm replays scripted decisions and records how the agent asks. It
 // pins the Confirmer seam before the interaction refactor: which calls are
 // normal, which are forced, and what the summary/preview carry.
 type charConfirm struct {
-	decisions []ui.Decision
+	decisions []interaction.Decision
 	normal    int
 	forced    int
 	lastNote  string
 	lastPrev  string
 }
 
-func (c *charConfirm) next(note, preview string) ui.Decision {
+func (c *charConfirm) next(note, preview string) interaction.Decision {
 	c.lastNote, c.lastPrev = note, preview
 	if len(c.decisions) == 0 {
-		return ui.Reject
+		return interaction.Reject
 	}
 	d := c.decisions[0]
 	c.decisions = c.decisions[1:]
 	return d
 }
 
-func (c *charConfirm) Confirm(note, preview string) (ui.Decision, string, error) {
+func (c *charConfirm) Confirm(note, preview string) (interaction.Decision, string, error) {
 	c.normal++
 	return c.next(note, preview), "", nil
 }
 
-func (c *charConfirm) ConfirmForced(note, preview string) (ui.Decision, string, error) {
+func (c *charConfirm) ConfirmForced(note, preview string) (interaction.Decision, string, error) {
 	c.forced++
 	return c.next(note, preview), "", nil
 }
 
 func TestIntegratorConfirmerApprovesPlan(t *testing.T) {
-	conf := &charConfirm{decisions: []ui.Decision{ui.Approve}}
+	conf := &charConfirm{decisions: []interaction.Decision{interaction.Approve}}
 	root, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"write a","steps":["write a.txt"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"a.txt","content":"hi"}`)),
@@ -68,7 +68,7 @@ func TestIntegratorConfirmerApprovesPlan(t *testing.T) {
 }
 
 func TestIntegratorConfirmerRejectsPlan(t *testing.T) {
-	conf := &charConfirm{decisions: []ui.Decision{ui.Reject}}
+	conf := &charConfirm{decisions: []interaction.Decision{interaction.Reject}}
 	root, rep, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"write a","steps":["write a.txt"],"files":["a.txt"]}`)),
 		{Role: llm.RoleAssistant, Content: "ok"},
@@ -88,7 +88,7 @@ func TestIntegratorConfirmerRejectsPlan(t *testing.T) {
 }
 
 func TestIntegratorConfirmerQuitAborts(t *testing.T) {
-	conf := &charConfirm{decisions: []ui.Decision{ui.Quit}}
+	conf := &charConfirm{decisions: []interaction.Decision{interaction.Quit}}
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"write a","steps":["write a.txt"],"files":["a.txt"]}`)),
 	}, conf, Config{RequirePlan: true})
@@ -102,7 +102,7 @@ func TestIntegratorConfirmerQuitAborts(t *testing.T) {
 
 func TestIntegratorConfirmerApproveAllCoversOutsideCommand(t *testing.T) {
 	var out bytes.Buffer
-	conf := &charConfirm{decisions: []ui.Decision{ui.ApproveAll}}
+	conf := &charConfirm{decisions: []interaction.Decision{interaction.ApproveAll}}
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"write a","steps":["write a.txt"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"a.txt","content":"hi"}`)),
@@ -121,7 +121,7 @@ func TestIntegratorConfirmerApproveAllCoversOutsideCommand(t *testing.T) {
 }
 
 func TestIntegratorConfirmerOutsideFileStillForced(t *testing.T) {
-	conf := &charConfirm{decisions: []ui.Decision{ui.ApproveAll, ui.Approve}}
+	conf := &charConfirm{decisions: []interaction.Decision{interaction.ApproveAll, interaction.Approve}}
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"write a","steps":["write a.txt"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"b.txt","content":"x"}`)),
