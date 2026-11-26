@@ -1,0 +1,55 @@
+package ui
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"strings"
+	"sync"
+)
+
+// PromptLineReader reads one prompt line through the frontend's own editor
+// (the REPL installs readline here). Cancellation must be reported as
+// context.Canceled or io.EOF so the terminal adapter can report a cancelled
+// answer; any other error is a prompt failure.
+type PromptLineReader func(ctx context.Context, prompt string) (string, error)
+
+var (
+	promptLineMu sync.Mutex
+	promptLineFn PromptLineReader
+)
+
+// SetPromptLineReader installs the line reader used by the terminal
+// interactor for the remote and private-server questions. Pass nil to restore
+// the plain stdin fallback. The REPL calls this once.
+func SetPromptLineReader(fn PromptLineReader) {
+	promptLineMu.Lock()
+	promptLineFn = fn
+	promptLineMu.Unlock()
+}
+
+// PromptLineFromEditor returns the installed reader, if any.
+func PromptLineFromEditor() PromptLineReader {
+	promptLineMu.Lock()
+	fn := promptLineFn
+	promptLineMu.Unlock()
+	return fn
+}
+
+// readPromptLine writes one prompt line to out and reads one line from in. It
+// mirrors the historical os.Stdin/os.Stderr prompt used by one-shot runs; the
+// same buffered reader is kept across retries so a stray key does not consume
+// the next answer.
+func readPromptLine(ctx context.Context, prompt string, in *bufio.Reader, out io.Writer) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, err := io.WriteString(out, prompt); err != nil {
+		return "", err
+	}
+	line, err := in.ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return "", err
+	}
+	return line, nil
+}
