@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // readDedupeEnv builds one project with a file of n lines and a registry.
@@ -45,7 +45,7 @@ func TestReadDedupeDoesNotSkipTruncatedTail(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
 	err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 6,
 	}, "sys", "task")
 	if err != nil {
@@ -77,7 +77,7 @@ func TestReadDedupeByteCapTail(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
 	err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 6,
 	}, "sys", "task")
 	if err != nil {
