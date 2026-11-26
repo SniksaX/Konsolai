@@ -440,6 +440,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Err:               r.errw(),
 			Plain:             req.Plain,
 			HideStats:         !r.Profile.ShowStatsLine(),
+			Sink:              r.Sink,
 			Task:              string(dec.Task),
 			Stats:             &agent.Stats{},
 			Pricing:           r.turnPricing(true),
