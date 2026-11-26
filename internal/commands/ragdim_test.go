@@ -21,6 +21,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/embed"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -192,17 +194,18 @@ func TestEmbedDimMismatchDisablesRAG(t *testing.T) {
 		t.Fatalf("status\n%s", out.String())
 	}
 
-	ask := &summaryConf{d: ui.Reject}
-	env.Confirm = ask
+	ask := fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
+	env.Interactor = ask
 	out.Reset()
 	errb.Reset()
 	if code := runSet(ctx, env, []string{"rag", "reset-dim"}); code == 0 {
 		t.Fatal("decline succeeded")
 	}
-	if !strings.Contains(ask.summary, "drops and recreates memory_chunks and memory_files") ||
-		!strings.Contains(ask.summary, "current model's dimension") ||
-		!strings.Contains(ask.summary, "Indexed data is lost.") {
-		t.Fatalf("warning %q", ask.summary)
+	q, asked := ask.LastQuestion()
+	if !asked || !strings.Contains(q.Title, "drops and recreates memory_chunks and memory_files") ||
+		!strings.Contains(q.Title, "current model's dimension") ||
+		!strings.Contains(q.Title, "Indexed data is lost.") {
+		t.Fatalf("warning %q", q.Title)
 	}
 	if !strings.Contains(out.String(), "left unchanged") {
 		t.Fatalf("decline %q", out.String())
