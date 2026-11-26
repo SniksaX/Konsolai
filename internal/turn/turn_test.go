@@ -16,24 +16,28 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type autoConfirm struct{}
 
-func (autoConfirm) Confirm(string, string) (ui.Decision, string, error) { return ui.Approve, "", nil }
-func (autoConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
-	return ui.Approve, "", nil
+func (autoConfirm) Confirm(string, string) (interaction.Decision, string, error) {
+	return interaction.Approve, "", nil
+}
+func (autoConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
+	return interaction.Approve, "", nil
 }
 
 type quitConfirm struct{}
 
-func (quitConfirm) Confirm(string, string) (ui.Decision, string, error) { return ui.Quit, "", nil }
-func (quitConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
-	return ui.Quit, "", nil
+func (quitConfirm) Confirm(string, string) (interaction.Decision, string, error) {
+	return interaction.Quit, "", nil
+}
+func (quitConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
+	return interaction.Quit, "", nil
 }
 
 func fakeLLM(t *testing.T, replies []llm.Message) *llm.Client {
