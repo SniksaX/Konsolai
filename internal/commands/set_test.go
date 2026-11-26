@@ -13,7 +13,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/interaction/fake"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestSetKindsAndPaths(t *testing.T) {
@@ -487,16 +486,16 @@ func setEnv(t *testing.T) (*Env, *bytes.Buffer, *bytes.Buffer) {
 }
 
 type summaryConf struct {
-	d       ui.Decision
+	d       interaction.Decision
 	summary string
 }
 
-func (s *summaryConf) Confirm(summary, _ string) (ui.Decision, string, error) {
+func (s *summaryConf) Confirm(summary, _ string) (interaction.Decision, string, error) {
 	s.summary = summary
 	return s.d, "", nil
 }
 
-func (s *summaryConf) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
+func (s *summaryConf) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
 	return s.Confirm(summary, preview)
 }
 
