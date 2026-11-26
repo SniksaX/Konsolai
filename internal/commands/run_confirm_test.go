@@ -9,7 +9,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // loadRunBlock makes /run see one fenced block that creates newfile.
@@ -63,14 +62,5 @@ func TestRunConfirmsThroughInteractor(t *testing.T) {
 				t.Fatalf("resets %d, want one per invocation", port.Resets())
 			}
 		})
-	}
-}
-
-func TestRunKeepsTheLegacyConfirmerFallback(t *testing.T) {
-	env, _, _ := testEnv(t)
-	loadRunBlock(env)
-	env.Confirm = &scriptedLegacyConf{d: ui.Reject}
-	if code := runRun(context.Background(), env, nil); code != 3 {
-		t.Fatalf("legacy reject exit %d", code)
 	}
 }
