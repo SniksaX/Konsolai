@@ -1,0 +1,184 @@
+// Package event is the typed stream between the core turn pipeline and any
+// frontend. It carries data only: no ANSI, no markdown, no terminal or network
+// imports. Events are version-stamped when encoded to JSON so a frontend can
+// reject a stream it does not understand.
+package event
+
+import "time"
+
+// Version is the JSON wire version of every encoded event.
+const Version = 1
+
+// Answer kinds.
+const (
+	AnswerStream = "stream" // streamed answer (panel may replace it)
+	AnswerFinal  = "final"  // completed answer rendered after the turn
+)
+
+// Notice levels.
+const (
+	LevelInfo  = "info"
+	LevelWarn  = "warn"
+	LevelError = "error"
+	LevelMuted = "muted"
+)
+
+// Turn statuses.
+const (
+	StatusFinished = "finished"
+	StatusAborted  = "aborted"
+	StatusFailed   = "failed"
+)
+
+// Event is one typed stream item. The method is unexported so the set stays
+// closed; every value type below is exported and usable by frontends.
+type Event interface {
+	eventType() string
+}
+
+// Type returns the stable JSON type name of an event.
+func Type(e Event) string {
+	if e == nil {
+		return ""
+	}
+	return e.eventType()
+}
+
+// Model describes the model that served a call.
+type Model struct {
+	Name   string `json:"name,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Role   string `json:"role,omitempty"`
+	Remote bool   `json:"remote,omitempty"`
+}
+
+// Pricing is the price per million tokens for a remote model.
+type Pricing struct {
+	Remote   bool    `json:"remote,omitempty"`
+	PriceIn  float64 `json:"price_in,omitempty"`
+	PriceOut float64 `json:"price_out,omitempty"`
+}
+
+// Stats is the data behind the end-of-turn stats line and summary block.
+type Stats struct {
+	Steps            int           `json:"steps"`
+	Rejects          int           `json:"rejects"`
+	OutsidePlan      int           `json:"outside_plan"`
+	MCPCalls         int           `json:"mcp_calls,omitempty"`
+	ReasoningTokens  int           `json:"reasoning_tokens,omitempty"`
+	MaxStep          time.Duration `json:"max_step_ns"`
+	PromptTokens     int           `json:"prompt_tokens,omitempty"`
+	CompletionTokens int           `json:"completion_tokens,omitempty"`
+	ModelTime        time.Duration `json:"model_time_ns,omitempty"`
+	ToolTime         time.Duration `json:"tool_time_ns,omitempty"`
+	Intent           string        `json:"intent,omitempty"`
+	Serving          Model         `json:"serving"`
+	Pricing          Pricing       `json:"pricing"`
+}
+
+// Plan is the data behind the plan block: a heading and a preview body.
+type Plan struct {
+	Summary string `json:"summary"`
+	Preview string `json:"preview,omitempty"`
+}
+
+// TurnStarted opens one turn.
+type TurnStarted struct {
+	Session string `json:"session,omitempty"`
+	Intent  string `json:"intent,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Remote  bool   `json:"remote,omitempty"`
+}
+
+// Busy toggles a labelled busy indicator (spinner) for one frontend id.
+type Busy struct {
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"`
+	On    bool   `json:"on"`
+}
+
+// TextDelta is one streamed chunk of answer text.
+type TextDelta struct {
+	Text string `json:"text"`
+}
+
+// AnswerEnded closes the answer text. Kind is AnswerStream or AnswerFinal.
+type AnswerEnded struct {
+	Text string `json:"text"`
+	Kind string `json:"kind"`
+}
+
+// ToolStarted announces a tool call.
+type ToolStarted struct {
+	ID          string `json:"id"`
+	Tool        string `json:"tool"`
+	Summary     string `json:"summary,omitempty"`
+	InPlan      bool   `json:"in_plan,omitempty"`
+	OutsidePlan bool   `json:"outside_plan,omitempty"`
+}
+
+// ToolFinished reports a completed tool call.
+type ToolFinished struct {
+	ID       string        `json:"id"`
+	OK       bool          `json:"ok"`
+	Summary  string        `json:"summary,omitempty"`
+	Meta     string        `json:"meta,omitempty"`
+	Duration time.Duration `json:"duration_ns"`
+}
+
+// ToolRejected reports a refused tool call.
+type ToolRejected struct {
+	ID     string `json:"id"`
+	Tool   string `json:"tool"`
+	Reason string `json:"reason"`
+}
+
+// PlanShown carries the plan block to display.
+type PlanShown struct {
+	Plan Plan `json:"plan"`
+}
+
+// DiffStat carries the plain lines of a diff stat (one line per file/row).
+type DiffStat struct {
+	Files []string `json:"files"`
+}
+
+// FileChanged reports one changed file.
+type FileChanged struct {
+	Path      string `json:"path"`
+	Kind      string `json:"kind,omitempty"`
+	Additions int    `json:"additions,omitempty"`
+	Deletions int    `json:"deletions,omitempty"`
+}
+
+// StatsReady carries the turn statistics.
+type StatsReady struct {
+	Stats Stats `json:"stats"`
+}
+
+// Notice is one short line of feedback.
+type Notice struct {
+	Level string `json:"level"`
+	Text  string `json:"text"`
+}
+
+// TurnEnded closes one turn.
+type TurnEnded struct {
+	Status   string `json:"status"`
+	ExitCode int    `json:"exit_code"`
+}
+
+func (TurnStarted) eventType() string  { return "turn_started" }
+func (Busy) eventType() string         { return "busy" }
+func (TextDelta) eventType() string    { return "text_delta" }
+func (AnswerEnded) eventType() string  { return "answer_ended" }
+func (ToolStarted) eventType() string  { return "tool_started" }
+func (ToolFinished) eventType() string { return "tool_finished" }
+func (ToolRejected) eventType() string { return "tool_rejected" }
+func (PlanShown) eventType() string    { return "plan_shown" }
+func (DiffStat) eventType() string     { return "diff_stat" }
+func (FileChanged) eventType() string  { return "file_changed" }
+func (StatsReady) eventType() string   { return "stats_ready" }
+func (Notice) eventType() string       { return "notice" }
+func (TurnEnded) eventType() string    { return "turn_ended" }
