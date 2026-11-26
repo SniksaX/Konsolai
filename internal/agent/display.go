@@ -402,6 +402,43 @@ func displayMeta(r tools.Result) string {
 	return s
 }
 
+// busyIndicator is the one place the agent starts and stops a spinner. With a
+// wired sink the frontend owns it through Busy events; a nil sink keeps the
+// legacy ui spinner.
+type busyIndicator struct {
+	sink event.Sink
+	id   string
+	live *ui.Live
+}
+
+func startBusy(cfg Config, id, label string) busyIndicator {
+	if cfg.Sink != nil {
+		cfg.Sink.Emit(event.Busy{ID: id, Label: label, On: true})
+		return busyIndicator{sink: cfg.Sink, id: id}
+	}
+	return busyIndicator{live: ui.StartLive(label)}
+}
+
+func (b busyIndicator) SetLabel(label string) {
+	if b.sink != nil {
+		b.sink.Emit(event.Busy{ID: b.id, Label: label, On: true})
+		return
+	}
+	if b.live != nil {
+		b.live.SetLabel(label)
+	}
+}
+
+func (b busyIndicator) Stop() {
+	if b.sink != nil {
+		b.sink.Emit(event.Busy{ID: b.id, On: false})
+		return
+	}
+	if b.live != nil {
+		b.live.Stop()
+	}
+}
+
 // emit sends a typed event when the turn wired a sink. It reports whether the
 // event path handled the output; false means the caller keeps its legacy write.
 func emit(cfg Config, e event.Event) bool {
