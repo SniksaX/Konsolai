@@ -12,7 +12,6 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/store"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 const (
@@ -38,16 +37,17 @@ type Item struct {
 }
 
 type Ingester struct {
-	store   ChunkStore
-	embed   Embedder
-	profile string
-	items   chan Item
-	stop    chan struct{}
-	mu      sync.Mutex
-	looping bool
-	tune    Tune
-	paused  bool
-	notice  io.Writer
+	store        ChunkStore
+	embed        Embedder
+	profile      string
+	items        chan Item
+	stop         chan struct{}
+	mu           sync.Mutex
+	looping      bool
+	tune         Tune
+	paused       bool
+	notice       io.Writer
+	noticeFormat func(string) string
 }
 
 func New(st ChunkStore, emb Embedder, profile string) *Ingester {
@@ -73,6 +73,17 @@ func (i *Ingester) SetNotice(w io.Writer) {
 	}
 	i.notice = w
 	setProcessNotice(w)
+}
+
+// SetNoticeFormat styles one notice line. The frontend passes its own
+// formatter; a nil formatter writes the plain text.
+func (i *Ingester) SetNoticeFormat(fn func(string) string) {
+	if i == nil {
+		return
+	}
+	i.mu.Lock()
+	i.noticeFormat = fn
+	i.mu.Unlock()
 }
 
 func (i *Ingester) Paused() bool {
@@ -267,10 +278,14 @@ func (i *Ingester) pause() {
 	}
 	i.paused = true
 	w := i.notice
+	format := i.noticeFormat
 	i.mu.Unlock()
 	if w != nil {
-		fmt := ui.Current().Muted("memory ingest paused (embed endpoint unreachable)")
-		_, _ = io.WriteString(w, fmt+"\n")
+		text := "memory ingest paused (embed endpoint unreachable)"
+		if format != nil {
+			text = format(text)
+		}
+		_, _ = io.WriteString(w, text+"\n")
 	}
 }
 
