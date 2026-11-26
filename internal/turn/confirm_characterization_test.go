@@ -9,29 +9,29 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // charTurnConfirm is one scripted answer for the turn's confirmer seam.
-type charTurnConfirm struct{ d ui.Decision }
+type charTurnConfirm struct{ d interaction.Decision }
 
-func (c charTurnConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (c charTurnConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	return c.d, "", nil
 }
 
-func (c charTurnConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
+func (c charTurnConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
 	return c.d, "", nil
 }
 
 type failTurnConfirm struct{ err error }
 
-func (f failTurnConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (f failTurnConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	return 0, "", f.err
 }
 
-func (f failTurnConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
+func (f failTurnConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
 	return 0, "", f.err
 }
 
@@ -65,7 +65,7 @@ func TestIntegratorTurnConfirmGetsYesAndCloses(t *testing.T) {
 	closes := 0
 	r := charTurnRunner(t, client, func(yes bool) (agent.Confirmer, func(), error) {
 		gotYes = yes
-		return charTurnConfirm{d: ui.Approve}, func() { closes++ }, nil
+		return charTurnConfirm{d: interaction.Approve}, func() { closes++ }, nil
 	}, &stderr)
 	res := r.RunTurn(context.Background(), Request{Text: "hello", Intent: "answer", Cwd: t.TempDir(), New: true, Yes: true})
 	if res.ExitCode != 0 {
@@ -83,7 +83,7 @@ func TestIntegratorTurnConfirmQuitIsAborted(t *testing.T) {
 	client := fakeLLM(t, planReply())
 	var stderr bytes.Buffer
 	r := charTurnRunner(t, client, func(bool) (agent.Confirmer, func(), error) {
-		return charTurnConfirm{d: ui.Quit}, func() {}, nil
+		return charTurnConfirm{d: interaction.Quit}, func() {}, nil
 	}, &stderr)
 	res := r.RunTurn(context.Background(), Request{Text: "create a file", Intent: "build", Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 3 {
