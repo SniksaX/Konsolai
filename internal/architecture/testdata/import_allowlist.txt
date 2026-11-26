@@ -1,0 +1,12 @@
+# Core -> frontend import allowlist for v0.6.0 batch 1.
+#
+# One entry per core package import of a frontend or terminal package. The list
+# only shrinks: a new edge fails TestCoreImportsFrontendsOnlyThroughAllowlist,
+# and an entry whose edge was removed must be deleted here.
+#
+# Format: <core package> -> <imported package>   # one-line reason
+agent -> ui          # tool lines, panels and live spinners in agent/display.go
+turn -> ui           # answer stream, stats line and diff stat rendering
+turn -> ui/theme     # answer panel and terminal cursor helpers
+tools -> ui          # tool call lines and progress spinners
+rag -> ui            # indexing progress and confirm callbacks
