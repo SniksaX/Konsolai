@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestAgentTraceNamesTheReasoningEffortFallback(t *testing.T) {
@@ -58,7 +58,7 @@ func TestAgentTraceNamesTheReasoningEffortFallback(t *testing.T) {
 	trace := true
 	if err := Run(context.Background(), Config{
 		Client: c, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, Err: &errb,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: &errb,
 		MaxSteps: 4, Trace: trace, Intent: "act",
 	}, "sys", "do it"); err != nil {
 		t.Fatalf("run: %v", err)
