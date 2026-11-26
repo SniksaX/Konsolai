@@ -14,6 +14,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/docrender"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
@@ -280,6 +281,22 @@ func factoryDiffSummary(c config.Config) string {
 }
 
 func confirmReset(env *Env, summary string) (bool, error) {
+	if env != nil && env.Interactor != nil {
+		// Commands keep the historical per-invocation approve-all scope.
+		if r, ok := env.Interactor.(interface{ Reset() }); ok {
+			r.Reset()
+		}
+		ans, err := env.Interactor.Ask(context.Background(), interaction.SetConfirmQuestion(summary))
+		if err != nil {
+			return false, fmt.Errorf("commands: confirm: %w", err)
+		}
+		switch ans.Decision() {
+		case interaction.Approve, interaction.ApproveAll:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}
 	conf := env.Confirm
 	if conf == nil {
 		p, err := ui.OpenPrompter(false)
