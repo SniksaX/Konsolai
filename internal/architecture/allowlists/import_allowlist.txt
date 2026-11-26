@@ -1,10 +1,10 @@
-# Core -> frontend import allowlist for v0.6.0 batch 1.
+# Core -> frontend import allowlist for v0.6.0 batch 2.
 #
 # One entry per core package import of a frontend or terminal package. The list
 # only shrinks: a new edge fails TestCoreImportsFrontendsOnlyThroughAllowlist,
 # and an entry whose edge was removed must be deleted here.
 #
 # Format: <core package> -> <imported package>   # one-line reason
-agent -> ui          # tool lines, panels and live spinners in agent/display.go
-turn -> ui           # answer stream, stats line and diff stat rendering
-turn -> ui/theme     # answer panel and terminal cursor helpers
+agent -> ui          # legacy nil-sink tool lines, panels and prompts; a wired sink uses ui.EventSink instead
+turn -> ui           # legacy nil-sink renderer, panel and diff output; a wired sink emits typed events instead
+turn -> ui/theme     # legacy nil-sink answer-panel cursor helpers; the terminal sink owns them when wired
