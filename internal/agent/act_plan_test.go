@@ -10,10 +10,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type offerRecorder struct {
@@ -91,7 +91,7 @@ func actRun(t *testing.T, rec *offerRecorder, requirePlan bool) string {
 	var out strings.Builder
 	err = Run(context.Background(), Config{
 		Client: rec.client(t), Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: &out, Err: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		RequirePlan: requirePlan, MaxSteps: 6, Intent: "act",
 	}, "sys", "create a file hello.txt containing hi")
 	return out.String()
