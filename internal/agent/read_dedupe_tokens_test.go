@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // TestReadDedupeTokenSaving replays the config-edit pattern (the same path read
@@ -42,7 +42,7 @@ func TestReadDedupeTokenSaving(t *testing.T) {
 	rep.modelLen = 200000
 	if err := Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, MaxSteps: 8,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 8,
 	}, "sys", "read main.go"); err != nil {
 		t.Fatalf("run: %v", err)
 	}
