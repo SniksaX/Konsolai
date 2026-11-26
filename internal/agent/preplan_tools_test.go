@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // TestBeforePlanOnlyReadOnlyTools proves the forced-plan waste is gone: the
@@ -57,7 +57,7 @@ func TestBeforePlanOnlyReadOnlyTools(t *testing.T) {
 	}
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, Err: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: io.Discard,
 		RequirePlan: true, MaxSteps: 6, Intent: "build",
 	}, "sys", "change a file")
 	if err != nil {
