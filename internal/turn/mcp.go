@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -17,6 +18,11 @@ import (
 
 // MCPRuntime owns the process MCP manager and the tool bridge. One runtime is
 // built per process and shared by the REPL, one-shot turns and /mcp status.
+//
+// The trust and private labels are a config snapshot in Profile, re-read every
+// turn, not session state. The only mutable MCP decisions are the private-server
+// confirmations, which live in the corestate runtime so two cores never share
+// them.
 type MCPRuntime struct {
 	Profile   config.Config
 	Manager   *mcp.Manager
@@ -28,9 +34,36 @@ type MCPRuntime struct {
 	// filtering with the profile captured at process start.
 	profileMu sync.RWMutex
 
-	privateMu    sync.Mutex
-	privateAsked map[string]bool
-	privateOK    map[string]bool
+	// stateMu guards the corestate runtime. The entry wiring installs one
+	// process Runtime with SetRuntime; until then each MCPRuntime lazily keeps
+	// its own, so two runtimes never share a private-server answer.
+	stateMu sync.Mutex
+	state   *corestate.Runtime
+}
+
+// SetRuntime installs the process corestate runtime. Nil detaches it and the
+// next decision uses this MCPRuntime's own runtime again.
+func (rt *MCPRuntime) SetRuntime(state *corestate.Runtime) {
+	if rt == nil {
+		return
+	}
+	rt.stateMu.Lock()
+	rt.state = state
+	rt.stateMu.Unlock()
+}
+
+// coreState returns the installed runtime, lazily creating a private one so a
+// bare MCPRuntime stays safe in tests and before the entry wiring runs.
+func (rt *MCPRuntime) coreState() *corestate.Runtime {
+	if rt == nil {
+		return nil
+	}
+	rt.stateMu.Lock()
+	defer rt.stateMu.Unlock()
+	if rt.state == nil {
+		rt.state = corestate.New(corestate.Options{})
+	}
+	return rt.state
 }
 
 // mainRemote reports whether the main model's endpoint is remote.
@@ -45,40 +78,13 @@ func (rt *MCPRuntime) mainRemote() bool {
 }
 
 // privateAllowed applies the private-server rule for a remote main model: one
-// confirmation per process, remembered for both allow and refuse. A local main
+// confirmation per runtime, remembered for both allow and refuse. A local main
 // model needs none. --yes skips the prompt.
 func (rt *MCPRuntime) privateAllowed(server string, remoteMain, yes bool, confirm func(string) (bool, error)) bool {
 	if !remoteMain {
 		return true
 	}
-	rt.privateMu.Lock()
-	if rt.privateAsked == nil {
-		rt.privateAsked = map[string]bool{}
-		rt.privateOK = map[string]bool{}
-	}
-	if rt.privateOK[server] {
-		rt.privateMu.Unlock()
-		return true
-	}
-	if rt.privateAsked[server] {
-		rt.privateMu.Unlock()
-		return false
-	}
-	rt.privateMu.Unlock()
-	ok := false
-	if yes {
-		ok = true
-	} else if confirm != nil {
-		allow, err := confirm(server)
-		ok = err == nil && allow
-	}
-	rt.privateMu.Lock()
-	rt.privateAsked[server] = true
-	if ok {
-		rt.privateOK[server] = true
-	}
-	rt.privateMu.Unlock()
-	return ok
+	return rt.coreState().MCP().PrivateAllowed(server, remoteMain, yes, confirm)
 }
 
 // NewMCPRuntime maps the profile servers to manager specs and builds the lazy
@@ -154,14 +160,12 @@ func (rt *MCPRuntime) profileSnapshot() (config.Config, *tools.MCPBridge, int) {
 }
 
 // PrivateConfirmed reports whether a private server was already confirmed for
-// a remote main model in this process. It never prompts.
+// a remote main model in this runtime's corestate. It never prompts.
 func (rt *MCPRuntime) PrivateConfirmed(server string) bool {
 	if rt == nil {
 		return false
 	}
-	rt.privateMu.Lock()
-	defer rt.privateMu.Unlock()
-	return rt.privateOK[server]
+	return rt.coreState().MCP().PrivateConfirmed(server)
 }
 
 // CachedToolCount reports the tool count already known for one server without
