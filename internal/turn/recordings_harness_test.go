@@ -45,6 +45,11 @@ type batchRecording struct {
 
 var batch2Recordings = map[string]batchRecording{}
 
+// batch2SinkParity is set by the permanent parity harness: when true the
+// recording helpers wire a terminal ui.EventSink into the same buffers so the
+// wired path can be byte-compared with the legacy nil-sink path.
+var batch2SinkParity bool
+
 // batch2Provider is a scripted OpenAI-compatible provider that records every
 // chat request body it receives.
 type batch2Provider struct {
@@ -187,6 +192,9 @@ func batch2Answer(t *testing.T, content string) batchRecording {
 	r := batch2Runner(t, client)
 	var out, errb bytes.Buffer
 	r.Out, r.Err = &out, &errb
+	if batch2SinkParity {
+		r.Sink = ui.NewEventSink(ui.EventSinkOptions{Out: &out, Err: &errb, Plain: true})
+	}
 	code, _, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
 		"show me", agent.AnswerPrompt, false, Request{Plain: true},
 		intent.Decision{Intent: intent.Answer}, 0)
@@ -216,6 +224,9 @@ func batch2Agent(t *testing.T, replies []llm.Message, conf agent.Confirmer, extr
 		RequirePlan: true,
 		Prompt:      "batch2 fixed prompt",
 		Intent:      "act",
+	}
+	if batch2SinkParity {
+		cfg.Sink = ui.NewEventSink(ui.EventSinkOptions{Out: &out, Err: &errb, Plain: false})
 	}
 	if extraConfig != nil {
 		extraConfig(&cfg)
