@@ -310,17 +310,17 @@ func TestInteractorConfirmerMethods(t *testing.T) {
 	in := NewInteractor(InteractorOptions{Out: &out})
 	keys(t, "n")
 	d, reason, err := in.Confirm("summary", "preview")
-	if err != nil || d != Reject || reason != "" {
+	if err != nil || d != neutralDecision(Reject) || reason != "" {
 		t.Fatalf("Confirm: %v %q %v", d, reason, err)
 	}
 	wantD, wantOut := directPlan(t, false, "summary", "preview", "n")
-	if d != wantD || out.String() != wantOut {
+	if d != neutralDecision(wantD) || out.String() != wantOut {
 		t.Fatalf("Confirm differs: %v %q want %v %q", d, out.String(), wantD, wantOut)
 	}
 	out.Reset()
 	keys(t, "y")
 	d, _, err = in.ConfirmForced("summary", "preview")
-	if err != nil || d != Approve {
+	if err != nil || d != neutralDecision(Approve) {
 		t.Fatalf("ConfirmForced: %v %v", d, err)
 	}
 }

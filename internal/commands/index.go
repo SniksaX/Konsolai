@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -59,10 +60,11 @@ func runIndex(ctx context.Context, env *Env, args []string) int {
 		Confirm: func(n int, eta time.Duration) bool {
 			live.Stop()
 			msg := fmt.Sprintf("Indexing ~%d files will take about %s (embedding is slow). Continue? [y/N]", n, formatIndexDur(eta))
-			if env.Confirm != nil {
-				d, _, err := env.Confirm.Confirm(msg, "")
+			port := legacyConfirmerPort(env)
+			if port != nil {
+				d, err := askConfirm(context.Background(), port, interaction.IndexConfirmQuestion(msg))
 				live = ui.StartLive("indexing")
-				return err == nil && (d == ui.Approve || d == ui.ApproveAll)
+				return err == nil && (d == interaction.Approve || d == interaction.ApproveAll)
 			}
 			fmt.Fprintln(env.out(), msg)
 			live = ui.StartLive("indexing")

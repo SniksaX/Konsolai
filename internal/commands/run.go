@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -75,25 +76,16 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 		return 1
 	}
 	if act.Kind() != tools.ReadOnly && !env.Yes {
-		conf := env.Confirm
-		if conf == nil {
-			p, err := ui.OpenPrompter(false)
-			if err != nil {
-				fmt.Fprintln(env.errw(), "konsolai:", err)
-				return 1
-			}
-			defer p.Close()
-			conf = p
+		port := confirmPort(env)
+		if port == nil {
+			port = terminalConfirmPort()
 		}
-		d, _, err := conf.Confirm(act.Summary(), act.Preview())
+		d, err := askConfirm(context.Background(), port, interaction.RunConfirmQuestion(act.Summary(), act.Preview()))
 		if err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
-		if d == ui.Quit {
-			return 3
-		}
-		if d != ui.Approve && d != ui.ApproveAll {
+		if d != interaction.Approve && d != interaction.ApproveAll {
 			return 3
 		}
 	}
