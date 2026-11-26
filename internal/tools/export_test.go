@@ -65,7 +65,7 @@ func TestExportDocPDFChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "out.md"), []byte("Hello"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := NewRegistry(g, nil, nil, nil, nil).Get("export_doc")
+	tool, _ := NewRegistry(g, nil, nil, nil, nil, Options{Busy: ui.ToolBusy}).Get("export_doc")
 	act, err := tool.Prepare(`{"path":"out.pdf","format":"pdf"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestExportDocSpinner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "out.md"), []byte("<p>x</p>"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := NewRegistry(g, nil, nil, nil, nil).Get("export_doc")
+	tool, _ := NewRegistry(g, nil, nil, nil, nil, Options{Busy: ui.ToolBusy}).Get("export_doc")
 	act, err := tool.Prepare(`{"path":"out.html","format":"html"}`)
 	if err != nil {
 		t.Fatal(err)
