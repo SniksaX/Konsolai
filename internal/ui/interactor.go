@@ -201,14 +201,31 @@ func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) 
 }
 
 // Confirm implements agent.Confirmer so the same interactor can be handed to
-// agent.Run; the prompt bytes are the historical Prompter ones.
-func (i *Interactor) Confirm(summary, preview string) (Decision, string, error) {
-	return i.askPlan(summary, preview, false)
+// agent.Run; the prompt bytes are the historical Prompter ones and the answer
+// is the neutral decision the core branches on.
+func (i *Interactor) Confirm(summary, preview string) (interaction.Decision, string, error) {
+	d, reason, err := i.askPlan(summary, preview, false)
+	return neutralDecision(d), reason, err
 }
 
 // ConfirmForced implements agent.Confirmer's forced variant.
-func (i *Interactor) ConfirmForced(summary, preview string) (Decision, string, error) {
-	return i.askPlan(summary, preview, true)
+func (i *Interactor) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
+	d, reason, err := i.askPlan(summary, preview, true)
+	return neutralDecision(d), reason, err
+}
+
+// neutralDecision maps the terminal decision onto the neutral interaction one.
+func neutralDecision(d Decision) interaction.Decision {
+	switch d {
+	case Approve:
+		return interaction.Approve
+	case ApproveAll:
+		return interaction.ApproveAll
+	case Reject:
+		return interaction.Reject
+	default:
+		return interaction.Quit
+	}
 }
 
 func (i *Interactor) askPlan(summary, preview string, forced bool) (Decision, string, error) {
