@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/clip"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/embed"
@@ -49,18 +48,29 @@ func (c Command) TakesArgs() bool {
 	return len(c.Args) > 0
 }
 
+// legacyConfirmer is the historical command confirmation seam: the terminal
+// decision the commands used before the typed interaction port existed.
+// Env.Confirm keeps it as the documented fallback; new code asks through
+// Env.Interactor.
+type legacyConfirmer interface {
+	Confirm(summary, preview string) (ui.Decision, string, error)
+	ConfirmForced(summary, preview string) (ui.Decision, string, error)
+}
+
 type Env struct {
-	Runner       *turn.Runner
-	Mem          *memory.Guard
-	Profile      config.Profile
-	Copy         func(ctx context.Context, text string) (string, error)
-	Out          io.Writer
-	Err          io.Writer
-	Cwd          string
-	Yes          bool
-	Version      string
-	Plain        bool
-	Confirm      agent.Confirmer
+	Runner  *turn.Runner
+	Mem     *memory.Guard
+	Profile config.Profile
+	Copy    func(ctx context.Context, text string) (string, error)
+	Out     io.Writer
+	Err     io.Writer
+	Cwd     string
+	Yes     bool
+	Version string
+	Plain   bool
+	// Confirm is the legacy terminal fallback used only when no Interactor is
+	// installed. It is the historical ui.Decision confirmer.
+	Confirm      legacyConfirmer
 	Undo         func(ctx context.Context) int
 	Remember     func(ctx context.Context, args []string) int
 	Facts        func(ctx context.Context) int
