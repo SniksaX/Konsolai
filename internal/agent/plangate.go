@@ -199,6 +199,14 @@ func RestoreApprovedPlan(msgs []llm.Message) (files, cmds []string, text string,
 	return nil, nil, "", false
 }
 
+func planStepsOf(a tools.Action) []string {
+	type hasSteps interface{ PlanSteps() []string }
+	if p, ok := a.(hasSteps); ok {
+		return p.PlanSteps()
+	}
+	return nil
+}
+
 func planToolsOf(a tools.Action) []string {
 	type hasTools interface{ PlanTools() []string }
 	if p, ok := a.(hasTools); ok {
