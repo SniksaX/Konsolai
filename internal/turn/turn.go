@@ -12,6 +12,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -65,24 +66,28 @@ type Runner struct {
 	// MCPPrivateConfirm asks once per process before a remote main model sees a
 	// private MCP server. Nil refuses by default; --yes skips the prompt.
 	MCPPrivateConfirm func(server string) (bool, error)
-	shellOut          []string
-	lastCode          int
-	lastIntent        intent.Intent
-	lastLang          string
-	lastEffort        intent.Effort
-	lastTask          intent.Task
-	lastUser          string
-	lastAssistant     string
-	lastPromise       bool
-	lastEscalate      intent.Intent
-	answerCut         bool
-	escalated         bool
-	RebindNext        bool
-	remoteYes         bool
-	statMu            sync.Mutex
-	statOn            bool
-	statIntent        string
-	statSession       string
+	// Runtime is the core state this runner shares with its clients and the
+	// MCP runtime. The entry creates one per process and passes it down; nil
+	// keeps the historical package-level behaviour for tests that do not wire it.
+	Runtime       *corestate.Runtime
+	shellOut      []string
+	lastCode      int
+	lastIntent    intent.Intent
+	lastLang      string
+	lastEffort    intent.Effort
+	lastTask      intent.Task
+	lastUser      string
+	lastAssistant string
+	lastPromise   bool
+	lastEscalate  intent.Intent
+	answerCut     bool
+	escalated     bool
+	RebindNext    bool
+	remoteYes     bool
+	statMu        sync.Mutex
+	statOn        bool
+	statIntent    string
+	statSession   string
 }
 
 type Request struct {
@@ -153,7 +158,8 @@ func (r *Runner) client() *llm.Client {
 		r.setRateLimitNotice(c)
 		r.Client = c
 	}
-	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes)
+	r.Client.SetRuntime(r.Runtime)
+	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.Runtime)
 	r.attachStats(r.Client)
 	return r.Client
 }
@@ -180,7 +186,8 @@ func (r *Runner) fastClient() *llm.Client {
 	c.SetRetry(r.Profile.LLM.Retries, time.Duration(r.Profile.LLM.RetryWaitMS)*time.Millisecond)
 	r.setRateLimitNotice(c)
 	r.FastClient = c
-	applyRemotePolicy(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes)
+	c.SetRuntime(r.Runtime)
+	applyRemotePolicy(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes, r.Runtime)
 	r.attachStats(c)
 	return c
 }
@@ -383,7 +390,7 @@ func (r *Runner) ShellOutput(n int) (string, bool) {
 }
 
 // applyRemotePolicy gates a remote client and feeds its usage into the cap.
-func applyRemotePolicy(c *llm.Client, prof config.Profile, role, name string, yes bool) {
+func applyRemotePolicy(c *llm.Client, prof config.Profile, role, name string, yes bool, rt *corestate.Runtime) {
 	if c == nil {
 		return
 	}
@@ -413,7 +420,14 @@ func applyRemotePolicy(c *llm.Client, prof config.Profile, role, name string, ye
 		return
 	}
 	c.SetPolicy(prof.RemoteCallPolicy(role, name, yes))
-	c.SetUsageHook(func(u llm.Usage) { config.NoteRemoteUsage(u.PromptTokens + u.CompletionTokens) })
+	c.SetUsageHook(func(u llm.Usage) {
+		n := u.PromptTokens + u.CompletionTokens
+		if rt != nil {
+			rt.Remote().NoteTokens(n)
+			return
+		}
+		config.NoteRemoteUsage(n)
+	})
 }
 
 // remoteModelIDError is the actionable failure for a remote model with no id.
