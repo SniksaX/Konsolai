@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 func sampleStats() Stats {
@@ -28,7 +30,8 @@ func samples() []Event {
 		ToolStarted{ID: "t1", Tool: "read_file", Summary: "read_file a.go", InPlan: true},
 		ToolFinished{ID: "t1", OK: true, Summary: "read_file a.go", Meta: "12 lines", Duration: 1250 * time.Millisecond},
 		ToolRejected{ID: "t2", Tool: "write_file", Reason: "outside the plan"},
-		PlanShown{Plan: Plan{Summary: "plan: add a file", Preview: "docs: add notes"}},
+		PlanShown{Plan: Plan{Summary: "plan: add a file", Preview: "docs: add notes", Steps: []string{"add notes"}, Files: []string{"docs/a.md"}, Commands: []string{"go test ./..."}, MCPTools: []string{"srv:write"}, AbsolutePaths: []string{"/tmp/project"}}},
+		ConfirmRequired{Question: interaction.Question{Kind: interaction.PlanApproval, Title: "plan: add a file", Detail: "docs: add notes", Choices: []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject}}},
 		DiffStat{Files: []string{" a.go | 2 ++", " b.go | 1 -"}},
 		FileChanged{Path: "a.go", Kind: "write", Additions: 2, Deletions: 1},
 		StatsReady{Stats: sampleStats()},
@@ -82,7 +85,7 @@ func TestJSONRoundTripPerType(t *testing.T) {
 			t.Fatalf("%s: round trip %#v want %#v", name, got, e)
 		}
 	}
-	if len(seen) != 13 {
+	if len(seen) != 14 {
 		t.Fatalf("covered %d event types", len(seen))
 	}
 }
