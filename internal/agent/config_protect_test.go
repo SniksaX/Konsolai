@@ -12,10 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func protectProject(t *testing.T) (project string, reg *tools.Registry) {
@@ -84,7 +84,7 @@ func TestAgentReadOfConfigIsMasked(t *testing.T) {
 	}
 	client, bodies := fakeCapture(t, replies)
 	if err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 4, Intent: "act",
 	}, "sys", "read the config"); err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestAgentCannotEditConfigThroughPlan(t *testing.T) {
 	client, _ := fakeCapture(t, replies)
 	var out strings.Builder
 	_ = Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: &out, Err: io.Discard, RequirePlan: true, MaxSteps: 4, Intent: "build",
 	}, "sys", "edit the config")
 	if !strings.Contains(out.String(), "changed only through /set") {
