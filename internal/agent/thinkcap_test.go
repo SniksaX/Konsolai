@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestThinkingCapKeepsPartialPlan(t *testing.T) {
@@ -25,7 +25,7 @@ func TestThinkingCapKeepsPartialPlan(t *testing.T) {
 	rep.truncates = []bool{true}
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, MaxSteps: 6,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 6,
 		Intent: "act", RequirePlan: true, ThinkingPolicy: ThinkOn,
 	}, "sys", "task")
 	if err != nil {
