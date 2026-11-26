@@ -12,10 +12,10 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/store"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // deepSeekListError validates a chat message list the way DeepSeek does: every
@@ -191,15 +191,15 @@ func fakeCall(id, name, args string) llm.ToolCall {
 // a parallel tool-call step is interrupted with unanswered calls.
 type approveThenQuit struct{ calls int }
 
-func (a *approveThenQuit) Confirm(string, string) (ui.Decision, string, error) {
+func (a *approveThenQuit) Confirm(string, string) (interaction.Decision, string, error) {
 	a.calls++
 	if a.calls == 1 {
-		return ui.Approve, "", nil
+		return interaction.Approve, "", nil
 	}
-	return ui.Quit, "", nil
+	return interaction.Quit, "", nil
 }
 
-func (a *approveThenQuit) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
+func (a *approveThenQuit) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
 	return a.Confirm(summary, preview)
 }
 
