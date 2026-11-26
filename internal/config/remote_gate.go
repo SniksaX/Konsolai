@@ -1,17 +1,13 @@
 package config
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 	"sync"
 
 	"github.com/SniksaX/Konsolai/internal/corestate"
-	"golang.org/x/term"
 )
 
 // The remote gate keeps its call sites in this leaf package, but the mutable
@@ -20,13 +16,10 @@ import (
 // non-interactive refusal. The package functions below are delegates.
 var (
 	gateMu sync.Mutex
-	// The default runtime keeps the historical terminal prompt and TTY check so
-	// a process that has not installed its own runtime behaves exactly as
-	// before. Entry points replace it with their own instance.
-	defaultRuntime = corestate.New(corestate.Options{
-		RemotePrompt:      askRemote,
-		RemoteInteractive: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
-	})
+	// The default runtime is headless: no prompt hook and no terminal. Entry
+	// points install their own runtime (cmd for one-shot runs, the REPL for its
+	// editor) with the hooks this core can answer.
+	defaultRuntime = corestate.New(corestate.Options{})
 )
 
 // SetRuntime installs the runtime that backs the package-level remote gate
@@ -78,26 +71,6 @@ func NoteRemoteUsage(n int) {
 // confirmation prompt (the REPL pauses its spinner there). Nil clears them.
 func SetRemoteGateHooks(before, after func()) {
 	remoteDecision().SetHooks(before, after)
-}
-
-// askRemote is the historical one-shot stdin prompt used when no frontend has
-// installed a prompt hook yet.
-func askRemote(host string) (bool, error) {
-	reader := bufio.NewReader(os.Stdin)
-	for attempt := 0; attempt < 2; attempt++ {
-		fmt.Fprintf(os.Stderr, "this sends your prompts and file contents to %s [y/N]: ", host)
-		line, err := reader.ReadString('\n')
-		if err != nil && strings.TrimSpace(line) == "" {
-			return false, err
-		}
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "y", "yes":
-			return true, nil
-		case "n", "no":
-			return false, nil
-		}
-	}
-	return false, fmt.Errorf("config: remote confirmation needs y or n")
 }
 
 // RemoteCallPolicy is the per-call gate for one remote model.
