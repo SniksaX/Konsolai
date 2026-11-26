@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // fakeMCPTool is a stand-in for a bridge tool: it carries the MCP identity the
@@ -65,7 +65,7 @@ func TestAgentCountsMCPCalls(t *testing.T) {
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(fakeMCPTool{})
 	var stats Stats
 	if err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, Stats: &stats, MaxSteps: 4, Intent: "act",
 	}, "sys", "do it"); err != nil {
 		t.Fatal(err)
