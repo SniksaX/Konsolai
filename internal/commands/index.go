@@ -65,7 +65,7 @@ func runIndex(ctx context.Context, env *Env, args []string) int {
 		Confirm: func(n int, eta time.Duration) bool {
 			live.Stop()
 			msg := fmt.Sprintf("Indexing ~%d files will take about %s (embedding is slow). Continue? [y/N]", n, formatIndexDur(eta))
-			port := legacyConfirmerPort(env)
+			port := confirmPort(env)
 			if port != nil {
 				d, err := askConfirm(context.Background(), port, interaction.IndexConfirmQuestion(msg))
 				live = ui.StartLive("indexing")
