@@ -13,7 +13,7 @@ func TestLineLimiterUnderLimit(t *testing.T) {
 	if _, err := l.Write([]byte("a\nb\nc\n")); err != nil {
 		t.Fatal(err)
 	}
-	l.Close(&buf)
+	l.Flush()
 	if got := buf.String(); got != "a\nb\nc\n" {
 		t.Fatalf("got %q", got)
 	}
@@ -29,13 +29,12 @@ func TestLineLimiterExactLimit(t *testing.T) {
 	if _, err := l.Write([]byte(in.String())); err != nil {
 		t.Fatal(err)
 	}
-	var notice bytes.Buffer
-	l.Close(&notice)
+	l.Flush()
 	if got := buf.String(); got != in.String() {
 		t.Fatalf("passthrough mismatch len=%d want=%d", len(got), len(in.String()))
 	}
-	if notice.Len() != 0 {
-		t.Fatalf("unexpected notice %q", notice.String())
+	if l.Hidden() != 0 {
+		t.Fatalf("unexpected hidden count %d", l.Hidden())
 	}
 }
 
@@ -50,8 +49,7 @@ func TestLineLimiterOverflowCount(t *testing.T) {
 	if _, err := l.Write([]byte(in.String())); err != nil {
 		t.Fatal(err)
 	}
-	var notice bytes.Buffer
-	l.Close(&notice)
+	l.Flush()
 	wantShown := 0
 	for i := range lineLimit {
 		wantShown += len(fmt.Sprintf("L%d\n", i))
@@ -59,8 +57,11 @@ func TestLineLimiterOverflowCount(t *testing.T) {
 	if buf.Len() != wantShown {
 		t.Fatalf("shown %d bytes, want %d", buf.Len(), wantShown)
 	}
-	if !strings.Contains(notice.String(), fmt.Sprintf("%d more lines hidden", extra)) {
-		t.Fatalf("notice %q", notice.String())
+	if l.Hidden() != extra {
+		t.Fatalf("hidden %d want %d", l.Hidden(), extra)
+	}
+	if l.Shown() != lineLimit {
+		t.Fatalf("shown %d want %d", l.Shown(), lineLimit)
 	}
 }
 
@@ -72,7 +73,7 @@ func TestLineLimiterPartialChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	l.Close(&buf)
+	l.Flush()
 	if got := buf.String(); got != "hello\nworld\n" {
 		t.Fatalf("got %q", got)
 	}

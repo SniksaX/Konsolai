@@ -92,6 +92,13 @@ type Result struct {
 	// showed no line, so a caller never treats an unshown range as read.
 	ReadStart int
 	ReadEnd   int
+	// Bytes and Lines are typed display counts for the frontend. They never
+	// replace Output, which stays the exact text the model sees.
+	Bytes int
+	Lines int
+	// HiddenLines is how many live output lines the shell line limiter
+	// withheld. The frontend prints the notice; the tool does not format it.
+	HiddenLines int
 }
 
 type Options struct {
@@ -105,6 +112,11 @@ type Options struct {
 	ShellMaxTimeout     time.Duration
 	ShellWaitDelay      time.Duration
 	DisableWeb          bool
+	// Busy draws a live spinner while one call runs; nil draws nothing.
+	Busy Busy
+	// Quiet draws a spinner only after the shell child stays silent; nil
+	// passes the output through without one.
+	Quiet Quiet
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -136,8 +148,12 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	if facts == nil {
 		facts = NopFactStore{}
 	}
+	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay)
+	shell.quiet = o.Quiet
+	export := newExportDoc(g)
+	export.busy = o.Busy
 	list := []Tool{
-		newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay),
+		shell,
 		newWriteFile(g, o.DocsTask),
 		newReadFile(g),
 		newListDir(g),
@@ -148,11 +164,13 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		newRemember(facts),
 	}
 	if !o.DisableWeb {
-		list = append(list, newWebFetch(cache, o.OnWebFetch))
+		web := newWebFetch(cache, o.OnWebFetch)
+		web.busy = o.Busy
+		list = append(list, web)
 	}
 	list = append(list,
 		newRecall(o.Recall),
-		newExportDoc(g),
+		export,
 		newOutline(g, files),
 		newFinish(),
 	)

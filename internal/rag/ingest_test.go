@@ -209,3 +209,16 @@ func TestIngestPausesWhenUnreachable(t *testing.T) {
 		t.Fatalf("turns waited or ingested: %+v", st.inserted())
 	}
 }
+
+func TestIngestNoticeUsesTheFrontendFormatter(t *testing.T) {
+	st := &memStore{avail: true}
+	var notice bytes.Buffer
+	ing := New(st, refuseEmbed{}, "home")
+	ing.SetNotice(&notice)
+	ing.SetNoticeFormat(func(text string) string { return "styled:" + text })
+	ing.EnqueueTurn(nil, "hello world", "ans", "sid", "t", 1)
+	_ = ing.Flush(context.Background(), time.Second)
+	if !strings.Contains(notice.String(), "styled:memory ingest paused (embed endpoint unreachable)") {
+		t.Fatalf("notice %q", notice.String())
+	}
+}

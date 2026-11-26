@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 const (
@@ -27,6 +26,7 @@ type webFetchTool struct {
 	cache  WebCache
 	client *http.Client
 	onWeb  func(url, title, text string)
+	busy   Busy
 }
 
 func newWebFetch(cache WebCache, onWeb func(url, title, text string)) *webFetchTool {
@@ -58,6 +58,7 @@ type webFetchAction struct {
 	url    string
 	kind   ActionKind
 	onWeb  func(url, title, text string)
+	busy   Busy
 }
 
 var fetchAllowSuffixes = []string{
@@ -146,7 +147,7 @@ func (t *webFetchTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("tools: web_fetch: url must be an absolute http or https URL")
 	}
-	return &webFetchAction{cache: t.cache, client: t.client, url: u.String(), kind: classifyFetchURL(u), onWeb: t.onWeb}, nil
+	return &webFetchAction{cache: t.cache, client: t.client, url: u.String(), kind: classifyFetchURL(u), onWeb: t.onWeb, busy: t.busy}, nil
 }
 
 func (a *webFetchAction) Summary() string  { return "fetch " + a.url }
@@ -154,14 +155,16 @@ func (a *webFetchAction) Preview() string  { return "" }
 func (a *webFetchAction) Kind() ActionKind { return a.kind }
 
 func (a *webFetchAction) Run(ctx context.Context) (Result, error) {
-	stop := ui.Start("fetching")
-	defer stop()
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	if a.busy != nil {
+		stop := a.busy("fetching")
+		defer stop()
+	}
 	if title, text, ok := a.cache.Get(ctx, a.url); ok {
 		out := formatFetched(title, text)
-		return Result{Output: out, Meta: formatSize(int64(len(out))) + " cached"}, nil
+		return Result{Output: out, Meta: formatSize(int64(len(out))) + " cached", Bytes: len(out), Lines: strings.Count(out, "\n")}, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)
 	if err != nil {
@@ -192,7 +195,7 @@ func (a *webFetchAction) Run(ctx context.Context) (Result, error) {
 		a.onWeb(a.url, title, text)
 	}
 	out := formatFetched(title, text)
-	return Result{Output: out, Meta: formatSize(int64(len(out)))}, nil
+	return Result{Output: out, Meta: formatSize(int64(len(out))), Bytes: len(out), Lines: strings.Count(out, "\n")}, nil
 }
 
 func formatFetched(title, text string) string {

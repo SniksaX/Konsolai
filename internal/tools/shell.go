@@ -18,7 +18,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 var ErrLookupMutating = errors.New("lookup can only run read-only commands")
@@ -32,6 +31,7 @@ type shellTool struct {
 	defaultTimeout time.Duration
 	maxTimeout     time.Duration
 	waitDelay      time.Duration
+	quiet          Quiet
 }
 
 func newShell(g *safety.Guard, out io.Writer, readOnlyOnly, docsTask bool) *shellTool {
@@ -92,6 +92,7 @@ type shellAction struct {
 	out          io.Writer
 	kind         ActionKind
 	displayLines int
+	quiet        Quiet
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -229,7 +230,7 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	return &shellAction{cmd: cmd, cwd: resolved, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines}, nil
+	return &shellAction{cmd: cmd, cwd: resolved, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet}, nil
 }
 
 func (a *shellAction) Summary() string { return "run: " + CommandHeadline(a.cmd) }
@@ -277,21 +278,27 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 
 	var cap Capture
 	lim := NewLineLimiterN(a.out, a.displayLines)
-	defer lim.Close(a.out)
-	quiet := ui.NewQuiet("running", shellQuietFor)
-	defer quiet.Stop()
-	mw := io.MultiWriter(quiet.Tee(lim), &cap)
+	quiet := DefaultQuiet
+	if a.quiet != nil {
+		quiet = a.quiet
+	}
+	sink := quiet("running", shellQuietFor)
+	defer sink.Stop()
+	mw := io.MultiWriter(sink.Tee(lim), &cap)
 	cmd.Stdout = mw
 	cmd.Stderr = mw
 
 	runErr := cmd.Run()
+	lim.Flush()
+	hidden := lim.Hidden()
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			sec := int(a.timeout.Seconds())
 			return Result{
-				Output:  fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, exitCode(runErr), redact.String(cap.String())),
-				IsError: true,
-				Meta:    fmt.Sprintf("timed out %ds", sec),
+				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, exitCode(runErr), redact.String(cap.String())),
+				IsError:     true,
+				Meta:        fmt.Sprintf("timed out %ds", sec),
+				HiddenLines: hidden,
 			}, nil
 		}
 		return Result{}, ctx.Err()
@@ -307,16 +314,18 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	if code == 141 {
 		if cut, ok := pipelineCutBy(a.cmd); ok {
 			return Result{
-				Output:  fmt.Sprintf("exit_code: 141\n%s", redact.String(cap.String())),
-				IsError: false,
-				Meta:    fmt.Sprintf("exit 141 (output cut by %s)", cut),
+				Output:      fmt.Sprintf("exit_code: 141\n%s", redact.String(cap.String())),
+				IsError:     false,
+				Meta:        fmt.Sprintf("exit 141 (output cut by %s)", cut),
+				HiddenLines: hidden,
 			}, nil
 		}
 	}
 	return Result{
-		Output:  fmt.Sprintf("exit_code: %d\n%s", code, redact.String(cap.String())),
-		IsError: code != 0,
-		Meta:    fmt.Sprintf("exit %d", code),
+		Output:      fmt.Sprintf("exit_code: %d\n%s", code, redact.String(cap.String())),
+		IsError:     code != 0,
+		Meta:        fmt.Sprintf("exit %d", code),
+		HiddenLines: hidden,
 	}, nil
 }
 
