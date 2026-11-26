@@ -55,8 +55,6 @@ func newToolChoiceServer(t *testing.T) (*Client, *toolChoiceServer) {
 	c := New(srv.URL+"/v1", "deepseek")
 	c.PinContext(8192)
 	c.SetRetry(0, time.Millisecond)
-	resetForcedToolChoice()
-	t.Cleanup(resetForcedToolChoice)
 	return c, ts
 }
 
@@ -120,11 +118,4 @@ func TestThinkingModeToggleInThePayload(t *testing.T) {
 	if len(thinking) != 2 || thinking[0] != `{"type":"disabled"}` || thinking[1] != `{"type":"enabled"}` {
 		t.Fatalf("thinking toggles %v", thinking)
 	}
-}
-
-func resetForcedToolChoice() {
-	forcedToolChoiceOff.Range(func(k, _ any) bool {
-		forcedToolChoiceOff.Delete(k)
-		return true
-	})
 }
