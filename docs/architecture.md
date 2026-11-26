@@ -131,3 +131,17 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 ## The terminal frontend
 
 `cmd/konsolai` decides one-shot versus REPL, builds the profile and the shared MCP runtime, and hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
+
+## Frozen compatibility seam: `agent.Confirmer` (Batch 2 deviation)
+
+Batch 2 does **not** retype `agent.Confirmer`. Its methods keep returning
+`ui.Decision`, and the legacy terminal Prompter path stays the compatibility
+seam. The reason is the behaviour-frozen rule: the Batch 1 characterization
+tests (`internal/agent/confirmer_characterization_test.go`,
+`internal/turn/confirm_characterization_test.go`) implement the old signature and
+must stay unmodified. Commands and rag already reach the user through the neutral
+`interaction.Interactor`; the remaining Confirmer call sites move to neutral
+`interaction.Decision` in **Batch 3**, together with a characterization-test
+migration and the renderer/command-result seams. A browser frontend in Batch 3
+must therefore consume the event stream and Interactor, not the legacy
+Confirmer.
