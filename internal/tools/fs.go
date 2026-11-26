@@ -147,6 +147,8 @@ func (a *writeFileAction) Run(ctx context.Context) (Result, error) {
 		Output: fmt.Sprintf("wrote %s (%d bytes)", a.display, len(a.content)),
 		Meta:   meta,
 		Change: ch,
+		Bytes:  len(a.content),
+		Lines:  strings.Count(a.content, "\n"),
 	}, nil
 }
 
@@ -280,7 +282,7 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	if masked > 0 {
 		meta = fmt.Sprintf("masked %d values", masked)
 	}
-	return Result{Output: out, Meta: meta, ReadStart: shownStart, ReadEnd: shownEnd}, nil
+	return Result{Output: out, Meta: meta, ReadStart: shownStart, ReadEnd: shownEnd, Bytes: len(allBytes), Lines: len(lines)}, nil
 }
 
 type listDirTool struct{ guard *safety.Guard }
