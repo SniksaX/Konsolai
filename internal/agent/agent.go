@@ -376,15 +376,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 		}
 		opts.MaxTokens = maxTok
-		live := ui.StartLive(label)
+		busy := startBusy(cfg, "agent-step", label)
 		opts.OnProgress = func(p llm.Progress) {
-			live.SetLabel(ProgressLabel(label, p))
+			busy.SetLabel(ProgressLabel(label, p))
 		}
 		t0 := time.Now()
 		applyThinkBudget(&opts, cfg.thinkingBudget())
 		msg, usage, err := cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
 		modelElapsed := time.Since(t0)
-		live.Stop()
+		busy.Stop()
 		if cfg.Trace && cfg.Client != nil && cfg.Client.LastReasoningFallback() != "" {
 			fmt.Fprintf(cfg.Err, "reasoning_effort not supported with tools; using %s for this model (retried once)\n", cfg.Client.LastReasoningFallback())
 		}
@@ -398,15 +398,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				return ErrContextOverflow
 			}
 			opts.MaxTokens = room
-			live = ui.StartLive(label)
+			busy = startBusy(cfg, "agent-step", label)
 			opts.OnProgress = func(p llm.Progress) {
-				live.SetLabel(ProgressLabel(label, p))
+				busy.SetLabel(ProgressLabel(label, p))
 			}
 			t0 = time.Now()
 			applyThinkBudget(&opts, cfg.thinkingBudget())
 			msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
 			modelElapsed += time.Since(t0)
-			live.Stop()
+			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
 				return ErrContextOverflow
 			}
@@ -477,15 +477,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 			}
 			opts.MaxTokens = maxTok
-			live = ui.StartLive(label)
+			busy = startBusy(cfg, "agent-step", label)
 			opts.OnProgress = func(p llm.Progress) {
-				live.SetLabel(ProgressLabel(label, p))
+				busy.SetLabel(ProgressLabel(label, p))
 			}
 			t0 := time.Now()
 			applyThinkBudget(&opts, cfg.thinkingBudget())
 			msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
 			modelElapsed = time.Since(t0)
-			live.Stop()
+			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
 				msgs = aggressiveTrim(msgs, userIdx)
 				userIdx = lastUserTask(msgs, task)
@@ -496,15 +496,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					return ErrContextOverflow
 				}
 				opts.MaxTokens = room
-				live = ui.StartLive(label)
+				busy = startBusy(cfg, "agent-step", label)
 				opts.OnProgress = func(p llm.Progress) {
-					live.SetLabel(ProgressLabel(label, p))
+					busy.SetLabel(ProgressLabel(label, p))
 				}
 				t0 = time.Now()
 				applyThinkBudget(&opts, cfg.thinkingBudget())
 				msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
 				modelElapsed += time.Since(t0)
-				live.Stop()
+				busy.Stop()
 				if errors.Is(err, llm.ErrTruncated) {
 					return ErrContextOverflow
 				}
@@ -1077,13 +1077,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	if cfg.Trace && elide.Count > 0 {
 		fmt.Fprintln(cfg.Err, FormatElide(elide, cfg.Client.ContextWindow()))
 	}
-	live := ui.StartLive("thinking")
+	busy := startBusy(cfg, "agent-summary", "thinking")
 	t0 := time.Now()
 	msg, usage, err := cfg.Client.Complete(ctx, msgs, nil, llm.ChatOptions{
 		Thinking: false, Temperature: temp, MaxTokens: maxTok,
-		OnProgress: func(p llm.Progress) { live.SetLabel(ProgressLabel("thinking", p)) },
+		OnProgress: func(p llm.Progress) { busy.SetLabel(ProgressLabel("thinking", p)) },
 	})
-	live.Stop()
+	busy.Stop()
 	if err != nil {
 		if cfg.Trace {
 			fmt.Fprintln(cfg.Err, "max-steps summary:", err)
