@@ -10,10 +10,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // mcpMutableTool is a bridge-shaped mutating tool used by the plan-matching
@@ -40,14 +40,14 @@ func (mcpMutableAction) Run(context.Context) (tools.Result, error) {
 
 type countingConfirm struct {
 	calls int
-	d     ui.Decision
+	d     interaction.Decision
 }
 
-func (c *countingConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (c *countingConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	c.calls++
 	return c.d, "", nil
 }
-func (c *countingConfirm) ConfirmForced(s, p string) (ui.Decision, string, error) {
+func (c *countingConfirm) ConfirmForced(s, p string) (interaction.Decision, string, error) {
 	return c.Confirm(s, p)
 }
 
@@ -101,7 +101,7 @@ func runMCPPlan(t *testing.T, client *llm.Client, conf *countingConfirm) string 
 }
 
 func TestMCPToolDeclaredInPlanIsAccepted(t *testing.T) {
-	conf := &countingConfirm{d: ui.Approve}
+	conf := &countingConfirm{d: interaction.Approve}
 	out := runMCPPlan(t, mcpPlanServer(t, `"fake:tool"`, "mcp_mut"), conf)
 	if !strings.Contains(out, "(in plan)") {
 		t.Fatalf("declared MCP tool was not treated as in plan:\n%s", out)
@@ -115,7 +115,7 @@ func TestMCPToolDeclaredInPlanIsAccepted(t *testing.T) {
 }
 
 func TestMCPToolOutsidePlanAsksAgain(t *testing.T) {
-	conf := &countingConfirm{d: ui.Approve}
+	conf := &countingConfirm{d: interaction.Approve}
 	out := runMCPPlan(t, mcpPlanServer(t, `"other:tool"`, "mcp_mut"), conf)
 	if !strings.Contains(out, "outside plan") {
 		t.Fatalf("undeclared MCP tool was not marked outside plan:\n%s", out)
@@ -151,7 +151,7 @@ func TestUnknownMCPManagementToolIsRefused(t *testing.T) {
 	var out strings.Builder
 	if err := Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(mcpMutableTool{}),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: &out, Err: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
 	}, "sys", "add an mcp server"); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestMCPToolHistoryPassesStrictProvider(t *testing.T) {
 	g, _ := safety.New(root)
 	if err := Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(mcpMutableTool{}),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, Err: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
 	}, "sys", "do it"); err != nil {
 		t.Fatal(err)
