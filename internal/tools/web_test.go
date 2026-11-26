@@ -100,7 +100,7 @@ func TestWebFetchSpinner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := NewRegistry(g, nil, nil, nil, nil).Get("web_fetch")
+	tool, _ := NewRegistry(g, nil, nil, nil, nil, Options{Busy: ui.ToolBusy}).Get("web_fetch")
 	act, err := tool.Prepare(`{"url":"` + srv.URL + `"}`)
 	if err != nil {
 		t.Fatal(err)
