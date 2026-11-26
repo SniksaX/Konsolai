@@ -64,6 +64,10 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 		ShellDefaultTimeout: env.Profile.ShellDefaultTimeout(),
 		ShellMaxTimeout:     env.Profile.ShellMaxTimeout(),
 		ShellWaitDelay:      env.Profile.ShellWaitDelay(),
+		Busy:                ui.ToolBusy,
+		Quiet: func(label string, silence time.Duration) tools.QuietSink {
+			return ui.ToolQuiet(label, silence)
+		},
 	})
 	tool, ok := reg.Get("run_shell")
 	if !ok {
@@ -95,6 +99,9 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 	if err != nil {
 		fmt.Fprintln(env.errw(), err)
 		return 1
+	}
+	if res.HiddenLines > 0 {
+		fmt.Fprintln(env.out(), ui.ToolHiddenLines(res.HiddenLines))
 	}
 	mark := "✓"
 	if res.IsError {
