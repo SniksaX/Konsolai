@@ -243,15 +243,15 @@ func (r *Runner) confirm(ctx context.Context, yes bool) (agent.Confirmer, func()
 		if err != nil {
 			return nil, func() {}, err
 		}
-		conf = p
+		conf = prompterConfirmer{p: p}
 		closeConf = func() { _ = p.Close() }
 	}
 	stop := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
-			if p, ok := conf.(*ui.Prompter); ok {
-				p.Cancel()
+			if c, ok := conf.(interface{ Cancel() }); ok {
+				c.Cancel()
 			}
 		case <-stop:
 		}
