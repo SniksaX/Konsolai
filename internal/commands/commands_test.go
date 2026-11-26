@@ -14,10 +14,11 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/turn"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func testEnv(t *testing.T) (*Env, *bytes.Buffer, *bytes.Buffer) {
@@ -411,15 +412,6 @@ func TestRememberFactsForgetPruneNoStore(t *testing.T) {
 	}
 }
 
-type fakeConf struct{ d ui.Decision }
-
-func (f fakeConf) Confirm(string, string) (ui.Decision, string, error) {
-	return f.d, "", nil
-}
-func (f fakeConf) ConfirmForced(string, string) (ui.Decision, string, error) {
-	return f.d, "", nil
-}
-
 func TestRunBlockSelectionAndGuard(t *testing.T) {
 	env, out, errb := testEnv(t)
 	env.LoadHistory = func(context.Context, int) []histItem {
@@ -473,7 +465,7 @@ func TestRunBlockSelectionAndGuard(t *testing.T) {
 			},
 		}}
 	}
-	env.Confirm = fakeConf{d: ui.Reject}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
 	if code := runRun(context.Background(), env, nil); code != 3 {
 		t.Fatalf("reject %d", code)
 	}
