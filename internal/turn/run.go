@@ -1099,17 +1099,5 @@ func LooksLikeGreeting(text string) bool {
 
 // turnStatsEvent maps the turn's agent stats onto the typed event payload.
 func turnStatsEvent(st agent.Stats, intentName string) event.Stats {
-	return event.Stats{
-		Steps:            st.Steps,
-		Rejects:          st.Rejects,
-		OutsidePlan:      st.OutsidePlan,
-		MCPCalls:         st.MCPCalls,
-		ReasoningTokens:  st.ReasoningTokens,
-		MaxStep:          st.MaxStep,
-		PromptTokens:     st.PromptTokens,
-		CompletionTokens: st.CompletionTokens,
-		ModelTime:        st.ModelTime,
-		ToolTime:         st.ToolTime,
-		Intent:           intentName,
-	}
+	return agent.EventStats(st, intentName)
 }
