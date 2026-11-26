@@ -205,7 +205,15 @@ func TestShellRunningSpinner(t *testing.T) {
 	old := shellQuietFor
 	shellQuietFor = 20 * time.Millisecond
 	defer func() { shellQuietFor = old }()
-	act, err := shellToolFor(t).Prepare(`{"cmd":"sleep 0.08"}`)
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := func(label string, silence time.Duration) QuietSink {
+		return ui.ToolQuiet(label, silence)
+	}
+	tool, _ := NewRegistry(g, io.Discard, nil, nil, nil, Options{Quiet: quiet}).Get("run_shell")
+	act, err := tool.Prepare(`{"cmd":"sleep 0.08"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +236,11 @@ func TestShellSpinnerClearedBeforeOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	act, err := newShell(g, &buf, false, false).Prepare(`{"cmd":"sleep 0.04; printf 'hello\nworld\n'"}`)
+	sh := newShell(g, &buf, false, false)
+	sh.quiet = func(label string, silence time.Duration) QuietSink {
+		return ui.ToolQuiet(label, silence)
+	}
+	act, err := sh.Prepare(`{"cmd":"sleep 0.04; printf 'hello\nworld\n'"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,5 +406,26 @@ func TestShellMasksSecretOutput(t *testing.T) {
 	}
 	if !strings.Contains(res.Output, "[REDACTED:kv]") {
 		t.Fatalf("output not masked: %q", res.Output)
+	}
+}
+
+func TestShellReportsHiddenLines(t *testing.T) {
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	act, err := newShellLimit(g, io.Discard, false, false, 2).Prepare(`{"cmd":"printf 'a\nb\nc\nd\n'"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := act.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HiddenLines != 2 {
+		t.Fatalf("hidden %d want 2", res.HiddenLines)
+	}
+	if res.Output != "exit_code: 0\na\nb\nc\nd\n" {
+		t.Fatalf("model output changed: %q", res.Output)
 	}
 }
