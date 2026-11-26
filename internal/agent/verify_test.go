@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestUnverifiedClaimsKillWithoutShell(t *testing.T) {
@@ -80,7 +80,7 @@ func TestFinishWarnsUnverifiedKill(t *testing.T) {
 	var out bytes.Buffer
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "finish", `{"summary":"Process killed."}`)),
-	}, stubConfirm{d: ui.Approve}, Config{Out: &out, MaxSteps: 4, AutoApprove: true, Plain: true, HideStats: true})
+	}, stubConfirm{d: interaction.Approve}, Config{Out: &out, MaxSteps: 4, AutoApprove: true, Plain: true, HideStats: true})
 	if err != nil {
 		t.Fatal(err)
 	}
