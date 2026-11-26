@@ -575,7 +575,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if state.printedBlock {
 				fmt.Fprintln(cfg.Out)
 			}
-			writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+			if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
+				writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+			}
 			for _, claim := range UnverifiedClaims(text, state.verified) {
 				fmt.Fprintln(cfg.Out, ui.Current().Warn("· not verified: "+claim))
 			}
@@ -597,7 +599,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				state.prepRejectKey = ""
 				state.prepRejects = 0
 				reason := "unknown tool " + call.Function.Name
-				printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
+					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				}
 				st.Rejects++
 				tm := llm.Message{
 					Role:       llm.RoleTool,
@@ -648,7 +652,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			kind := action.Kind()
 			if kind == tools.Mutating && cfg.RequirePlan && !state.planApproved {
 				reason := "call propose_plan first"
-				printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
+					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				}
 				st.Rejects++
 				tm := llm.Message{
 					Role:       llm.RoleTool,
@@ -720,7 +726,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			if outside && cfg.Approve == "in_plan" && kind == tools.Mutating {
 				reason := "outside the plan"
-				printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
+					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
+				}
 				st.Rejects++
 				tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
 				msgs = append(msgs, tm)
@@ -857,7 +865,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					fmt.Fprintln(cfg.Out)
 				}
 				ui.BeforeOutput()
-				fmt.Fprintln(cfg.Out, ui.CallIndent+ui.FormatToolSummary(summary))
+				if !emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary, InPlan: inPlanHit, OutsidePlan: outside}) {
+					fmt.Fprintln(cfg.Out, ui.CallIndent+ui.FormatToolSummary(summary))
+				}
 				state.printedBlock = true
 			}
 			start := time.Now()
@@ -940,7 +950,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if state.printedBlock {
 					fmt.Fprintln(cfg.Out)
 				}
-				writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+				if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
+					writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+				}
 				for _, claim := range UnverifiedClaims(text, state.verified) {
 					fmt.Fprintln(cfg.Out, ui.Current().Warn("· not verified: "+claim))
 				}
@@ -949,12 +961,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if result.HiddenLines > 0 && cfg.Sink == nil {
 				fmt.Fprintln(cfg.Out, ui.ToolHiddenLines(result.HiddenLines))
 			}
-			pal := ui.Current()
-			mark := pal.Success("✓")
-			if result.IsError {
-				mark = pal.Error("✗")
+			meta := displayMeta(result)
+			if !emit(cfg, event.ToolFinished{ID: call.ID, OK: !result.IsError, Meta: meta, Duration: elapsed}) {
+				pal := ui.Current()
+				mark := pal.Success("✓")
+				if result.IsError {
+					mark = pal.Error("✗")
+				}
+				fmt.Fprintf(cfg.Out, "%s%s %s · %s\n", ui.OutIndent, mark, pal.Muted(meta), pal.Muted(formatDuration(elapsed)))
 			}
-			fmt.Fprintf(cfg.Out, "%s%s %s · %s\n", ui.OutIndent, mark, pal.Muted(displayMeta(result)), pal.Muted(formatDuration(elapsed)))
 			hadLiveOut = toolPrintedOutput(call.Function.Name, result)
 			content := result.Output
 			if cfg.Task == "analysis" && analysisSourceRead(call.Function.Name, call.Function.Arguments) && !result.IsError {
@@ -1086,7 +1101,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if state.printedBlock {
 				fmt.Fprintln(cfg.Out)
 			}
-			writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+			if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
+				writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
+			}
 		}
 	}
 	return ErrMaxSteps
