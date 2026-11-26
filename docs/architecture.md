@@ -58,7 +58,7 @@ The first two rules are enforced by `internal/architecture`:
 
 To allow one new edge, add an entry with a reason; to fix one, delete the entry. The tests print the current count (`total`, `allowlisted`, `new`, `stale`) so a change of policy is visible in the test log.
 
-At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 2 leaves **3 core -> frontend imports** (`agent -> ui`, `turn -> ui`, `turn -> ui/theme`, all legacy nil-sink presentation) and **0 direct stdio pairs**. The remaining edges are the presentation the core still owns on the nil-sink path; they are listed with reasons, not endorsed, and shrink to zero with the renderer/command-result seams.
+At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 2 left **3 core -> frontend imports** (`agent -> ui`, `turn -> ui`, `turn -> ui/theme`, all legacy nil-sink presentation) and **0 direct stdio pairs**. Batch 3a keeps the same **3 imports / 0 stdio** because removing them would require either editing the frozen Step-0 recordings (the nil-sink legacy path produces their bytes) or duplicating the terminal renderer/theme inside the core; the removal and nil-sink silence are deferred to Batch 4 with an explicit architecture decision. The three entries carry one-line reasons; they are not endorsed.
 
 ## Ports
 
@@ -66,8 +66,8 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 
 | port | status | current seam |
 | --- | --- | --- |
-| Interaction | exists | `internal/interaction` plus the `internal/ui` terminal adapter; see below |
-| Event sink | exists (Batch 2) | `internal/event` types + `event.Sink`; `ui.EventSink` is the terminal implementation. `agent.Recorder` remains the legacy persistence recorder |
+| Interaction | exists (Batch 1; neutral `Confirmer` in Batch 3a) | `internal/interaction` plus the `internal/ui` terminal adapter; `agent.Confirmer` and `Env.Confirm` now use the neutral `interaction.Decision` |
+| Event sink | exists (Batch 2; plan capability Batch 3a) | `internal/event` types + `event.Sink`; `ui.EventSink` is the terminal implementation and opts out of plan events. `PlanEventSink{WantsPlanEvents() bool}` lets a data sink receive `PlanShown` + `ConfirmRequired` once per proposed plan. `agent.Recorder` remains the legacy persistence recorder |
 | Renderer | not yet a port | `ui` renderer, panels and markdown are created inside `turn`/`agent` |
 | Command results | not yet a port | `commands.Command.Run` writes to `env.Out`/`env.Err` and returns an exit code |
 | Session service | not yet a port | `store.Store` plus the `memory.Guard` adapter; there is no in-memory transcript backend |
@@ -81,7 +81,9 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 - Kinds: `PlanApproval`, `OutsidePlan`, `RemoteConfirm`, `MCPPrivate`, `SetConfirm`, `IndexConfirm`, `RunConfirm`, `UndoConfirm`.
 - Headless: `interaction.NewNonInteractive(yes)` accepts every question with `--yes` and refuses it without; a scripted double lives in `internal/interaction/fake`.
 - Terminal adapter: `ui.NewInteractor(ui.InteractorOptions{AutoApprove, Out, In, Err, LineReader})` implements `Ask` and `Reset`, the `agent.Confirmer` methods `Confirm`/`ConfirmForced`, `AskRemote` for `config.SetRemotePrompt`, and `AskMCPPrivate` for `Runner.MCPPrivateConfirm`. The editor hook is `ui.SetPromptLineReader` over `ui.PromptLineFromEditor`.
-- `commands.Env.Interactor` carries the typed port; `Env.Confirm` remains the terminal fallback.
+- `commands.Env.Interactor` carries the typed port; `Env.Confirm` was retired in Batch 3a and command confirmations (`/run`, `/index`, `/set`, undo, rag callback) route through it, with a fresh terminal prompt fallback when no interactor is installed.
+- `agent.Confirmer` returns neutral `interaction.Decision` (Batch 3a); the terminal adapter `turn.prompterConfirmer` keeps the same prompt bytes and cancellation ownership.
+- `PlanShown` is emitted only when the sink implements `PlanEventSink` and returns true; the terminal `ui.EventSink` returns false because the terminal prompt already writes the plan block, so terminal bytes are unchanged. `ConfirmRequired` carries the same question detail as data.
 - The REPL installs the terminal interactor and its prompt-line reader per run. Its prompt-line hook is process-wide for the lifetime of that terminal UI and is restored on exit; one TTY frontend owns the process editor while it runs.
 
 The remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
