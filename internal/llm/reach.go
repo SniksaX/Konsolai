@@ -145,6 +145,10 @@ type reachEntry struct {
 	res ProbeResult
 }
 
+// reachMu and reachCache are a pure classification cache, not policy: they
+// memoize what an endpoint answered to /models and never change a decision.
+// Reachability is a network fact, so two runtimes may share it; the per-runtime
+// policy (tool_choice/reasoning/rate-limit memory) lives in corestate instead.
 var reachMu sync.Mutex
 var reachCache = map[string]reachEntry{}
 
