@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
-	"github.com/SniksaX/Konsolai/internal/ui"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 )
 
 // mcpSetEnv is a config file with one comment to keep plus an empty mcp
@@ -24,7 +25,7 @@ func mcpSetEnv(t *testing.T) (*Env, string) {
 	env, _, _ := testEnv(t)
 	env.ConfigPath = path
 	env.Profile = config.Builtin()
-	env.Confirm = fakeConf{d: ui.Approve}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
 	return env, path
 }
 
@@ -53,7 +54,7 @@ func readMCPFile(t *testing.T, path string) string {
 func TestSetMCPAddStdioAsksOnce(t *testing.T) {
 	env, path := mcpSetEnv(t)
 	before := readMCPFile(t, path)
-	env.Confirm = fakeConf{d: ui.Reject}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
 	code := runSet(context.Background(), env, []string{"mcp", "add", "stdio", "files", "npx", "-y", "@example/files"})
 	if code == 0 {
 		t.Fatal("a declined stdio add succeeded")
@@ -65,7 +66,7 @@ func TestSetMCPAddStdioAsksOnce(t *testing.T) {
 		t.Fatal("a declined stdio add changed the profile")
 	}
 
-	env.Confirm = fakeConf{d: ui.Approve}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
 	if code := runSet(context.Background(), env, []string{"mcp", "add", "stdio", "files", "npx", "-y", "@example/files"}); code != 0 {
 		t.Fatalf("approved add exit %d", code)
 	}
