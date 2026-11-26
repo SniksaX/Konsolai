@@ -355,6 +355,7 @@ func run() int {
 			emb = embed.New(prof.EmbedURL(), prof.RerankURL())
 			emb.SetBatch(prof.RAG.EmbedBatch)
 			ing := rag.New(st, emb, prof.Name)
+			ing.SetNoticeFormat(ui.RAGNotice)
 			ing.SetTune(rag.TuneFrom(prof))
 			ing.SetNotice(os.Stderr)
 			runner.Ingest = ing
