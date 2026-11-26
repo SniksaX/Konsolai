@@ -61,8 +61,6 @@ func newBoundsServer(t *testing.T, stall bool) (*Client, *boundsServer) {
 	c := New(srv.URL+"/v1", "deepseek-flash")
 	c.PinContext(8192)
 	c.SetRetry(0, time.Millisecond)
-	resetForcedToolChoice()
-	t.Cleanup(resetForcedToolChoice)
 	return c, bs
 }
 
@@ -144,8 +142,6 @@ func TestPersistentStrictRejectionStops(t *testing.T) {
 	c := New(counting.URL+"/v1", "deepseek-flash")
 	c.PinContext(8192)
 	c.SetRetry(0, time.Millisecond)
-	resetForcedToolChoice()
-	t.Cleanup(resetForcedToolChoice)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, _, err := c.Complete(ctx, []Message{{Role: RoleUser, Content: "go"}}, toolSpecForTest("propose_plan"), ChatOptions{ToolChoice: "propose_plan"}); err == nil {
