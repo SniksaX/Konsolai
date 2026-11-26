@@ -8,9 +8,13 @@ import (
 	"sync"
 )
 
-// lookupIP is a hook so tests can classify hosts without DNS.
+// lookupIP is a test hook so host classification does not need DNS.
 var lookupIP = net.LookupIP
 
+// remoteMu and remoteCache are a pure classification cache, not a policy
+// decision: they memoize whether a host is loopback/private or public and never
+// change what the runtime allows. Keeping the cache process-wide is safe; a
+// remote-use decision belongs to corestate.RemoteDecision instead.
 var remoteMu sync.Mutex
 var remoteCache = map[string]bool{}
 
