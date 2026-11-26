@@ -1,0 +1,119 @@
+package interaction
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestKindString(t *testing.T) {
+	want := map[Kind]string{
+		PlanApproval:  "plan_approval",
+		OutsidePlan:   "outside_plan",
+		RemoteConfirm: "remote_confirm",
+		MCPPrivate:    "mcp_private",
+		SetConfirm:    "set_confirm",
+		IndexConfirm:  "index_confirm",
+		RunConfirm:    "run_confirm",
+		UndoConfirm:   "undo_confirm",
+	}
+	for kind, name := range want {
+		if got := kind.String(); got != name {
+			t.Errorf("%d => %q want %q", int(kind), got, name)
+		}
+	}
+	if got := Kind(99).String(); !strings.Contains(got, "99") {
+		t.Errorf("unknown kind %q", got)
+	}
+}
+
+func TestAnswerDecision(t *testing.T) {
+	cases := []struct {
+		answer Answer
+		want   Decision
+	}{
+		{Answer{Choice: ChoiceApprove}, Approve},
+		{Answer{Choice: ChoiceYes}, Approve},
+		{Answer{Choice: ChoiceReject}, Reject},
+		{Answer{Choice: ChoiceNo}, Reject},
+		{Answer{Choice: ChoiceApproveAll}, ApproveAll},
+		{Answer{Choice: ChoiceQuit}, Quit},
+		{Answer{Cancelled: true, Choice: ChoiceApprove}, Cancelled},
+		{Answer{}, Cancelled},
+		{Answer{Choice: Choice("bogus")}, Cancelled},
+	}
+	for _, tc := range cases {
+		if got := tc.answer.Decision(); got != tc.want {
+			t.Errorf("%+v => %v want %v", tc.answer, got, tc.want)
+		}
+	}
+	for d, name := range map[Decision]string{
+		Approve: "approve", Reject: "reject", ApproveAll: "approve_all",
+		Quit: "quit", Cancelled: "cancelled",
+	} {
+		if got := d.String(); got != name {
+			t.Errorf("decision %q want %q", got, name)
+		}
+	}
+	if got := Decision(99).String(); !strings.Contains(got, "99") {
+		t.Errorf("unknown decision %q", got)
+	}
+}
+
+func TestQuestionConstructors(t *testing.T) {
+	plan := PlanApprovalQuestion("summary", "preview text")
+	if plan.Kind != PlanApproval || plan.Title != "summary" || plan.Detail != "preview text" {
+		t.Fatalf("plan %+v", plan)
+	}
+	if len(plan.Choices) != 4 || plan.Default != ChoiceReject {
+		t.Fatalf("plan choices %+v", plan)
+	}
+	outside := OutsidePlanQuestion("s", "p")
+	if outside.Kind != OutsidePlan || len(outside.Choices) != 4 {
+		t.Fatalf("outside %+v", outside)
+	}
+	for _, q := range []Question{
+		SetConfirmQuestion("set"), IndexConfirmQuestion("index"), UndoConfirmQuestion("undo"),
+	} {
+		if q.Detail != "" || len(q.Choices) != 4 || q.Default != ChoiceReject {
+			t.Fatalf("%v %+v", q.Kind, q)
+		}
+	}
+	run := RunConfirmQuestion("run", "cmd")
+	if run.Kind != RunConfirm || run.Detail != "cmd" {
+		t.Fatalf("run %+v", run)
+	}
+	remote := RemoteConfirmQuestion("example.test")
+	if remote.Kind != RemoteConfirm || remote.Default != ChoiceNo || len(remote.Choices) != 2 {
+		t.Fatalf("remote %+v", remote)
+	}
+	if !strings.Contains(remote.Title, "example.test") || !strings.Contains(remote.Title, "prompts and file contents") {
+		t.Fatalf("remote title %q", remote.Title)
+	}
+	if remote.Subject() != "example.test" {
+		t.Fatalf("remote subject %q", remote.Subject())
+	}
+	mcp := MCPPrivateQuestion("srv")
+	if mcp.Kind != MCPPrivate || mcp.Default != ChoiceNo || mcp.Detail != "srv" {
+		t.Fatalf("mcp %+v", mcp)
+	}
+	if !strings.Contains(mcp.Title, "MCP results from srv") {
+		t.Fatalf("mcp title %q", mcp.Title)
+	}
+}
+
+func TestQuestionChoices(t *testing.T) {
+	q := RemoteConfirmQuestion("h")
+	if !q.ChoiceAllowed(ChoiceYes) || !q.ChoiceAllowed(ChoiceNo) {
+		t.Fatal("yes/no must be offered")
+	}
+	if q.ChoiceAllowed(ChoiceApproveAll) {
+		t.Fatal("remote must not offer approve-all")
+	}
+	open := Question{}
+	if !open.ChoiceAllowed(Choice("anything")) {
+		t.Fatal("an empty choice list offers everything")
+	}
+	if got := (Question{Title: " title only "}).Subject(); got != "title only" {
+		t.Fatalf("subject %q", got)
+	}
+}
