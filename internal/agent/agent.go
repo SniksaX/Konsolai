@@ -752,16 +752,37 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							forceAsk = true
 						}
 					}
+					preview := action.Preview()
+					if forceAsk {
+						preview = namedPreview(preview, cfg.NamedRoots)
+					}
+					if kind == tools.Plan && event.WantsPlanEvents(cfg.Sink) {
+						// The plan is data for a frontend that renders its own prompt:
+						// emit the block (and the neutral question carrying the same
+						// Detail) exactly once per proposed plan. The terminal sink
+						// opts out, so its bytes stay unchanged.
+						plan := event.Plan{
+							Summary: summary, Preview: preview,
+							Steps: planStepsOf(action), Files: planFilesOf(action),
+							Commands: planCmdsOf(action), MCPTools: planToolsOf(action),
+							AbsolutePaths: append([]string(nil), cfg.NamedRoots...),
+						}
+						cfg.Sink.Emit(event.PlanShown{Plan: plan})
+						cfg.Sink.Emit(event.ConfirmRequired{Question: interaction.Question{
+							Kind: interaction.PlanApproval, Title: summary, Detail: preview,
+							Choices: []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceApproveAll, interaction.ChoiceQuit},
+						}})
+					}
 					if forceAsk {
 						ui.BeforeOutput()
-						d, reason, err = cfg.Confirmer.ConfirmForced(summary, namedPreview(action.Preview(), cfg.NamedRoots))
+						d, reason, err = cfg.Confirmer.ConfirmForced(summary, preview)
 					} else {
 						if outside && cfg.AutoApprove {
 							ui.BeforeOutput()
 							fmt.Fprintln(cfg.Out, ui.Current().Warn(ui.CallIndent+summary))
 						}
 						ui.BeforeOutput()
-						d, reason, err = cfg.Confirmer.Confirm(summary, action.Preview())
+						d, reason, err = cfg.Confirmer.Confirm(summary, preview)
 					}
 					if err != nil {
 						return err
