@@ -420,6 +420,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
 			ShellWaitDelay:      r.Profile.ShellWaitDelay(),
 			DisableWeb:          !r.Profile.WebOn(),
+			Busy:                ui.ToolBusy,
+			Quiet: func(label string, silence time.Duration) tools.QuietSink {
+				return ui.ToolQuiet(label, silence)
+			},
 		})
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
