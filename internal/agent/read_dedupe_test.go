@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // runReadTurn runs one agent turn over root and returns the replay.
@@ -26,7 +26,7 @@ func runReadTurn(t *testing.T, root string, replies []llm.Message) *replay {
 	client, rep := newReplay(t, replies)
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, MaxSteps: 8,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 8,
 	}, "sys", "task")
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -138,7 +138,7 @@ func TestReadDedupeKeepsConfigMasked(t *testing.T) {
 	}
 	client, bodies := fakeCapture(t, replies)
 	if err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 4, Intent: "act",
 	}, "sys", "read the config twice"); err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestReadDedupeKeepsSecretsRefused(t *testing.T) {
 	}
 	client, bodies := fakeCapture(t, replies)
 	if err := Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 6, Intent: "act",
 		IdenticalRejects: 5,
 	}, "sys", "read the secrets twice"); err != nil {
