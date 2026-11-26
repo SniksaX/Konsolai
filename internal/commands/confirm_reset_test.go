@@ -7,24 +7,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/interaction/fake"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
-
-type fakeConfirmer struct {
-	decision ui.Decision
-	err      error
-	called   int
-}
-
-func (f *fakeConfirmer) Confirm(summary, preview string) (ui.Decision, string, error) {
-	f.called++
-	return f.decision, "", f.err
-}
-
-func (f *fakeConfirmer) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
-	f.called++
-	return f.decision, "", f.err
-}
 
 // TestConfirmResetUsesInteractor pins the typed /set confirmation seam.
 func TestConfirmResetUsesInteractor(t *testing.T) {
@@ -66,20 +49,5 @@ func TestConfirmResetInteractorError(t *testing.T) {
 	_, err := confirmReset(&Env{Interactor: f}, "reset?")
 	if err == nil || !errors.Is(err, boom) || !strings.Contains(err.Error(), "commands: confirm") {
 		t.Fatalf("error %v", err)
-	}
-}
-
-// TestConfirmResetFallsBackToConfirm keeps the old agent.Confirmer path when
-// no typed interactor is installed.
-func TestConfirmResetFallsBackToConfirm(t *testing.T) {
-	conf := &fakeConfirmer{decision: ui.Approve}
-	ok, err := confirmReset(&Env{Confirm: conf}, "reset?")
-	if err != nil || !ok || conf.called != 1 {
-		t.Fatalf("ok=%v err=%v called=%d", ok, err, conf.called)
-	}
-	conf = &fakeConfirmer{decision: ui.Reject}
-	ok, err = confirmReset(&Env{Confirm: conf}, "reset?")
-	if err != nil || ok || conf.called != 1 {
-		t.Fatalf("ok=%v err=%v called=%d", ok, err, conf.called)
 	}
 }
