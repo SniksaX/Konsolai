@@ -70,8 +70,6 @@ func (es *effortServer) snapshot() (int, []map[string]any) {
 }
 
 func TestToolsReasoningEffortRetriesOnceWithTheNamedValue(t *testing.T) {
-	resetReasoningFallback()
-	t.Cleanup(resetReasoningFallback)
 	c, es := newEffortServer(t)
 	msgs := []Message{{Role: RoleUser, Content: "go"}}
 	tools := toolSpecForTest("propose_plan")
@@ -113,7 +111,6 @@ func TestToolsReasoningEffortRetriesOnceWithTheNamedValue(t *testing.T) {
 }
 
 func TestConfiguredReasoningEffortIsTopLevel(t *testing.T) {
-	resetReasoningFallback()
 	c, es := newEffortServer(t)
 	c.SetReasoningEffort("high")
 	if _, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "go"}}, nil, ChatOptions{}); err != nil {
@@ -136,7 +133,6 @@ func TestConfiguredReasoningEffortIsTopLevel(t *testing.T) {
 func TestReasoningEffortNeverRetriesAuthOrRateLimits(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			resetReasoningFallback()
 			c, es := newEffortServer(t)
 			es.status = status
 			_, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: "go"}}, toolSpecForTest("propose_plan"), ChatOptions{})
@@ -151,7 +147,6 @@ func TestReasoningEffortNeverRetriesAuthOrRateLimits(t *testing.T) {
 }
 
 func TestReasoningTruncationReadsClearly(t *testing.T) {
-	resetReasoningFallback()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-6-luna","max_model_len":128000}]}`))
@@ -170,11 +165,4 @@ func TestReasoningTruncationReadsClearly(t *testing.T) {
 	if !errors.Is(err, ErrReasoningTruncated) {
 		t.Fatalf("want ErrReasoningTruncated, got %v", err)
 	}
-}
-
-func resetReasoningFallback() {
-	reasoningFallback.Range(func(k, _ any) bool {
-		reasoningFallback.Delete(k)
-		return true
-	})
 }
