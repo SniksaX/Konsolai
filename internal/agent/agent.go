@@ -946,6 +946,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				return nil
 			}
+			if result.HiddenLines > 0 && cfg.Sink == nil {
+				fmt.Fprintln(cfg.Out, ui.ToolHiddenLines(result.HiddenLines))
+			}
 			pal := ui.Current()
 			mark := pal.Success("✓")
 			if result.IsError {
