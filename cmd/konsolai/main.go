@@ -20,6 +20,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/docrender"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -434,8 +435,8 @@ func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd
 		Embed:      emb,
 		ProjectID:  projectID,
 		ConfigPath: config.ResolveConfigPath(inv.Config),
-		Undo: func(ctx context.Context) int {
-			return runUndo(ctx, mem, projectID, cwd, inv.Yes)
+		Undo: func(ctx context.Context, ia interaction.Interactor) int {
+			return runUndo(ctx, mem, projectID, cwd, inv.Yes, ia)
 		},
 		Remember: func(ctx context.Context, args []string) int {
 			scope := "user"
