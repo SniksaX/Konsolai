@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -96,6 +97,8 @@ type Config struct {
 	// AnswerPanel frames the final answer on a TTY; JSONMaxLines caps JSON.
 	AnswerPanel  bool
 	JSONMaxLines int
+	// Sink is the typed frontend stream. Nil keeps the legacy writer path.
+	Sink event.Sink
 }
 
 // Pricing is the serving model's location and its prices per million tokens.
