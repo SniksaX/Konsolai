@@ -67,7 +67,7 @@ func directStdioViolations(t *testing.T) []string {
 // interaction port instead of letting the core touch the process streams.
 func TestCoreUsesNoDirectStdioInNonTestFiles(t *testing.T) {
 	actual := directStdioViolations(t)
-	allowed := readAllowlist(t, filepath.Join("testdata", "stdio_allowlist.txt"))
+	allowed := readAllowlist(t, filepath.Join("allowlists", "stdio_allowlist.txt"))
 	known, added, stale := allowlistDiff(t, actual, allowed)
 	t.Logf("core direct stdio: %d total, %d allowlisted, %d new, %d stale", len(actual), len(known), len(added), len(stale))
 	for _, pair := range added {
