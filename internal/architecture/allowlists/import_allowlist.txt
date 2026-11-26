@@ -8,5 +8,3 @@
 agent -> ui          # tool lines, panels and live spinners in agent/display.go
 turn -> ui           # answer stream, stats line and diff stat rendering
 turn -> ui/theme     # answer panel and terminal cursor helpers
-tools -> ui          # tool call lines and progress spinners
-rag -> ui            # indexing progress and confirm callbacks
