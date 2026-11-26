@@ -41,6 +41,13 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 	r.remoteYes = req.Yes
 	// The one-shot confirmation prompt must pause a running spinner too.
 	config.SetRemoteGateHooks(ui.PauseLive, ui.ResumeLive)
+	// One runtime per core: clients and the MCP runtime share this runner's
+	// corestate, so a policy memory never leaks between two cores.
+	r.Client.SetRuntime(r.Runtime)
+	r.FastClient.SetRuntime(r.Runtime)
+	if r.MCPRuntime != nil {
+		r.MCPRuntime.SetRuntime(r.Runtime)
+	}
 	// An identity question is answered from the configured model facts: it makes
 	// no model call, so it needs no client and no remote confirmation.
 	if identityFloor(req.Text) {
@@ -51,8 +58,8 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes)
-	applyRemotePolicy(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes)
+	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes, r.Runtime)
+	applyRemotePolicy(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes, r.Runtime)
 	if r.RebindNext {
 		r.Client = nil
 		r.FastClient = nil
