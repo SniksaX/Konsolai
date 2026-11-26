@@ -11,10 +11,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // strictToolChoiceServer returns the DeepSeek 400 whenever tool_choice names a
@@ -94,7 +94,7 @@ func strictRun(t *testing.T, client *llm.Client, mode string) error {
 	}
 	return Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ThinkingPolicy: ThinkPlanStep,
 		MaxSteps: 8, Intent: "build", ToolChoiceMode: mode,
 	}, "sys", "change a file")
