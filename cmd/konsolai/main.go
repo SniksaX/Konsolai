@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/docrender"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/intent"
@@ -312,13 +313,27 @@ func run() int {
 	// the same terminal interactor the REPL uses; the REPL installs its own
 	// interactor and keeps the historical stdin private-server prompt.
 	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes }})
+	// One corestate runtime per process: the remote decision, the MCP private
+	// answers and the llm policy memory live here and are passed down. The REPL
+	// installs its own prompt hook on top of it while it runs.
+	rtOpts := corestate.Options{RemoteInteractive: stdinIsTTY}
 	if !isRepl {
-		config.SetRemotePrompt(func(host string) (bool, error) { return interactor.AskRemote(ctx, host) })
-		defer config.SetRemotePrompt(nil)
-		if stdinIsTTY() {
-			runner.MCPPrivateConfirm = func(server string) (bool, error) {
-				return interactor.AskMCPPrivate(ctx, server)
-			}
+		rtOpts.RemotePrompt = func(host string) (bool, error) { return interactor.AskRemote(ctx, host) }
+	}
+	rt := corestate.New(rtOpts)
+	config.SetRuntime(rt)
+	defer config.SetRuntime(nil)
+	client.SetRuntime(rt)
+	if fastClient != nil {
+		fastClient.SetRuntime(rt)
+	}
+	runner.Runtime = rt
+	if mcpRT != nil {
+		mcpRT.SetRuntime(rt)
+	}
+	if !isRepl && stdinIsTTY() {
+		runner.MCPPrivateConfirm = func(server string) (bool, error) {
+			return interactor.AskMCPPrivate(ctx, server)
 		}
 	}
 	var emb *embed.Client
