@@ -48,30 +48,18 @@ func (c Command) TakesArgs() bool {
 	return len(c.Args) > 0
 }
 
-// legacyConfirmer is the historical command confirmation seam: the terminal
-// decision the commands used before the typed interaction port existed.
-// Env.Confirm keeps it as the documented fallback; new code asks through
-// Env.Interactor.
-type legacyConfirmer interface {
-	Confirm(summary, preview string) (ui.Decision, string, error)
-	ConfirmForced(summary, preview string) (ui.Decision, string, error)
-}
-
 type Env struct {
-	Runner  *turn.Runner
-	Mem     *memory.Guard
-	Profile config.Profile
-	Copy    func(ctx context.Context, text string) (string, error)
-	Out     io.Writer
-	Err     io.Writer
-	Cwd     string
-	Yes     bool
-	Version string
-	Plain   bool
-	// Confirm is the legacy terminal fallback used only when no Interactor is
-	// installed. It is the historical ui.Decision confirmer.
-	Confirm      legacyConfirmer
-	Undo         func(ctx context.Context) int
+	Runner       *turn.Runner
+	Mem          *memory.Guard
+	Profile      config.Profile
+	Copy         func(ctx context.Context, text string) (string, error)
+	Out          io.Writer
+	Err          io.Writer
+	Cwd          string
+	Yes          bool
+	Version      string
+	Plain        bool
+	Undo         func(ctx context.Context, ia interaction.Interactor) int
 	Remember     func(ctx context.Context, args []string) int
 	Facts        func(ctx context.Context) int
 	Forget       func(ctx context.Context, args []string) int
