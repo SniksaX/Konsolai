@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -169,6 +170,9 @@ func TestRecordBatch2Terminal(t *testing.T) {
 	b.WriteString("\t}\n}\n")
 	if err := os.WriteFile("recordings_terminal_data_test.go", []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if out, err := exec.Command("gofmt", "-w", "recordings_terminal_data_test.go").CombinedOutput(); err != nil {
+		t.Fatalf("gofmt data: %v %s", err, out)
 	}
 	t.Logf("wrote recordings_terminal_data_test.go with %d recordings", len(names))
 }
