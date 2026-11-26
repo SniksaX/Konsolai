@@ -32,7 +32,6 @@ Prefer `config.yaml`. Env vars are for containers and CI. Overrides are the `Env
 Leaves (no `konsolai/internal` imports):
 
 - `ui/theme`: palette roles, ANSI, cursor color, `InputEcho`.
-- `config`: YAML profiles, `Builtin`, env overrides, `Validate`.
 - `llm`: OpenAI-compatible chat, tools, streaming, token ratio.
 - `safety`: path and command guard, `MatchPlan`.
 - `redact`: mask secrets before persist and display.
@@ -43,8 +42,11 @@ Leaves (no `konsolai/internal` imports):
 - `embed`: `POST /embed` and rerank.
 - `clip`: wl-copy, xclip, xsel, OSC 52.
 - `mcp`: lazy MCP session manager, stdio process groups, guarded HTTP, env and header expansion.
+- `interaction`: typed `Question`/`Answer`/`Decision` seam between a core decision and a frontend; no ui or terminal imports.
+- `corestate`: per-runtime mutable policy (remote decision, MCP private answers, llm downgrade and rate-limit memory); nil-safe accessors.
 
-- `ui`: TTY prompt and markdown; color only through theme.
+- `config`: YAML profiles, `Builtin`, env overrides, `Validate`; imports `corestate` for the runtime-backed remote gate.
+- `ui`: TTY prompt and markdown, and the terminal `Interactor` adapter; color only through theme.
 - `banner`: static splash; `Startup` writes the wordmark once.
 - `store`: Postgres via pgxpool, raw SQL, `turn_stats`.
 - `intent`: four-way router, action floor, language detect, one safe line per MCP server.
@@ -60,6 +62,7 @@ Leaves (no `konsolai/internal` imports):
 - `cmd/konsolai`: entrypoint; owns the MCP manager lifecycle and the `/status` adapter.
 
 `tools`, `agent`, and `ui` never import pgx. `ui` must not import `store`.
+Core packages talk to a frontend only through `interaction.Interactor` and `io.Writer`s; `internal/architecture` pins the core→frontend import allowlist and the direct-stdio allowlist. `cmd/konsolai` installs one `corestate.Runtime` and the terminal interactor at entry; the REPL installs its own interactor, marks the runtime interactive and restores the headless default on exit. Config's remote gate is a delegate over the installed runtime, so the package has no terminal or stdio of its own.
 
 The REPL starts only when there is no request and both stdin and stdout are TTYs. Otherwise the run is one-shot and draws no welcome. A pipe with no request is the request. A request plus a pipe attaches stdin as context.
 Interactive startup runs `banner.Startup` while `welcome.Gather` probes, then clears that splash and paints the welcome once.
@@ -91,6 +94,7 @@ Accessors are the only `<= 0` means default logic (`nonzero` and the ratio acces
 - `llm.Normalize` runs before each chat request: merge consecutive user messages, drop empty assistants, drop orphan tool results.
 - The fast client is the first router when reachable. It answers only greetings and effort-`none` answers whose full prompt is under `router.answer_main_above_tokens` (default 200), and it is skipped when the prompt passes `context_guard_ratio`; every other answer streams on main. If the fast stream fails, the turn retries on main.
 - Reply language comes from the user message (`intent.Detect` / `ResolveLanguage`, en and fr), then the previous user line, then a router hint that is in the profile list.
+- One `corestate.Runtime` per core owns the remote-use decision, the MCP private-server answers and the llm downgrade/rate-limit memory. Entry creates it and passes it to clients, the turn runner and the MCP runtime; two runtimes never share a decision. `config/remote_gate.go` delegates to the installed runtime and is headless without one.
 - `export_doc` accepts only `html` and `pdf`. Shell PDF and HTML printers are refused. A docs plan that asks for PDF or HTML must name `export_doc`.
 - Tests that need external binaries skip when they are missing; CI installs them.
 - `memory.Guard` disables itself on the first store error and reports one line. A `turn_stats` insert failure never fails the turn.
@@ -106,11 +110,13 @@ Accessors are the only `<= 0` means default logic (`nonzero` and the ratio acces
 - `turn_stats` tests need the test DB (`internal/store/stats_test.go`).
 - Plan: `internal/tools/plan_test.go` (command-only plans, `export_doc` for PDF). `internal/agent/agent_test.go` (`TestIdenticalPlanRejectStops`, `TestShellStillRequiresPlan`). Exit codes: `TestRunTurnRepeatedRejectExit`, `TestRunTurnMaxStepsExit`, `TestRunTurnInterruptExit`, `TestSessionStatusCodes` in `internal/turn/turn_test.go`.
 - Config: `TestConfigKeysComplete` in `internal/config/keys_test.go`.
+- Architecture guards: `internal/architecture` `TestCoreImportsFrontendsOnlyThroughAllowlist` (the 5 allowlisted core→frontend edges) and `TestCoreUsesNoDirectStdioInNonTestFiles` (turn's stdout/stderr defaults only); `internal/repl/extensions_compat_test.go` pins the extension-hook signatures.
 - MCP: `internal/mcp` (manager lifecycle, transports, results, env/header rules, crash and timeout), `internal/tools/mcp_test.go` (bridge, trust, plan tools, find meta-tool), `internal/turn/mcp_*_test.go` (runtime, private gate, router lines), `internal/agent/mcp_*_test.go` (call count, plan, display), `internal/commands/*_mcp_test.go` (list, set, inspect, status, doctor), `internal/repl/mcp_welcome_test.go`, the welcome MCP count tests, and the leak surfaces (`mcp_leak_test.go` in `internal/mcp`, `internal/tools`, `internal/turn`, `internal/commands` and `internal/config`).
 
 ## Current status
 
 Work lands on `dev`. Config keys are the single table in `internal/config/keys.go`. Flat mirrors are removed. Defaults target any OpenAI-compatible server.
+- Batch 1 (v0.6.0) core/frontend seam: `interaction.Interactor` is the typed seam (kinds plan, outside-plan, remote, MCP-private, set, index, run, undo). `ui.Interactor` is the terminal adapter over the historical `ui.Prompter` and an installed prompt line reader (REPL editor, stdin fallback, non-interactive answers); `/set` confirmations and the REPL remote prompt go through it. `corestate.Runtime`, created once at entry, owns the remote decision/prompt hook/token total, the MCP private-server answers and the llm tool_choice/reasoning/rate-limit memory; clients, `turn.Runner` and `MCPRuntime` carry it. `internal/architecture` guards the import and stdio allowlists. Details: `docs/architecture.md`.
 
 - REPL welcome: `split`, `frame`, and `minimal`. Paint once after probes. Height from the wrapped TTY.
 - `turn_stats`: best-effort token and timing rows. Welcome rates use `ModelRate`.
@@ -163,6 +169,9 @@ Work lands on `dev`. Config keys are the single table in `internal/config/keys.g
 - MCP rules (trust, allow, deny, enabled, private, inline cap) are re-read for every request, and the manager keeps its session and cached tool list. The manager's per-server spec (whether the server was enabled at start, command, URL, timeout) is fixed at construction, so enabling a server that started disabled, or changing its command, URL or timeout, needs a restart.
 - `/mcp tools <name>` checks the inline cap against the inspected server's allowed tools only, so with several servers the `offered` column can read `yes` while the real turn uses the find meta-tool. The column also ignores the plan phase: before a required plan is approved the turn offers only read-only tools and `propose_plan` (plus `mcp_find_tool` above the cap), so direct MCP tools are offered after approval.
 - Config protection: `write_file`, `edit_file` and `export_doc` resolve the real path (symlinks included) and refuse the active config, its backups and the secrets file with the `/set` pointer; `read_file` masks the active config/backups and refuses secrets; `search` matches the masked view of the active config and its backups and skips the secrets file with a marker; `run_shell` refuses a command whose text mentions the protected names, covering redirection, `tee`, `sed -i`, `mv`, `cp`, `truncate` and interpreter writes. Limit: the shell check is textual, so a name assembled without the literal strings is not caught; the file tools and `search` classify the resolved path and are not affected.
+
+- Batch 1 (v0.6.0) limits: the remote decision, the MCP private answers and the llm downgrade/rate-limit memory are per `corestate.Runtime`. The remaining process-wide state is pure caches (config host classification, llm reachability), the MCP manager sessions and cached tool lists, the ui key-reader and prompt-line-reader globals, the tools DNS/shell-quiet hooks and the store query timeout. Config still owns the privacy rules; a second frontend in one process needs its own Runtime and an entry that installs it. The renderer, command-result and session-service seams are not started.
+- Batch 1 backlog (order in `docs/architecture.md`): typed event sink, interaction ports for the remaining terminal reads, renderer interface, command results as data, in-memory session service, config service, approval policy extraction, browser adapter.
 
 ## Lessons
 
