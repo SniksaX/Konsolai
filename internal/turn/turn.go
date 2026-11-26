@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/embed"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
@@ -69,7 +69,10 @@ type Runner struct {
 	// Runtime is the core state this runner shares with its clients and the
 	// MCP runtime. The entry creates one per process and passes it down; nil
 	// keeps the historical package-level behaviour for tests that do not wire it.
-	Runtime       *corestate.Runtime
+	Runtime *corestate.Runtime
+	// Sink is the typed frontend stream; the entry supplies it. Nil keeps the
+	// legacy writer path for tests that have not wired a sink yet.
+	Sink          event.Sink
 	shellOut      []string
 	lastCode      int
 	lastIntent    intent.Intent
@@ -125,14 +128,14 @@ func (r *Runner) out() io.Writer {
 	if r.Out != nil {
 		return r.Out
 	}
-	return os.Stdout
+	return io.Discard
 }
 
 func (r *Runner) errw() io.Writer {
 	if r.Err != nil {
 		return r.Err
 	}
-	return os.Stderr
+	return io.Discard
 }
 
 // setRateLimitNotice prints the single 429 wait line on the turn's stderr.
