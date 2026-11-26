@@ -308,6 +308,19 @@ func run() int {
 		}
 	}
 	isRepl := inv.Slash == "" && inv.Cmd == cmdRequest && strings.TrimSpace(inv.Request) == "" && stdinIsTTY() && stdoutIsTTY()
+	// One-shot runs ask the remote-model and private-server questions through
+	// the same terminal interactor the REPL uses; the REPL installs its own
+	// interactor and keeps the historical stdin private-server prompt.
+	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes }})
+	if !isRepl {
+		config.SetRemotePrompt(func(host string) (bool, error) { return interactor.AskRemote(ctx, host) })
+		defer config.SetRemotePrompt(nil)
+		if stdinIsTTY() {
+			runner.MCPPrivateConfirm = func(server string) (bool, error) {
+				return interactor.AskMCPPrivate(ctx, server)
+			}
+		}
+	}
 	var emb *embed.Client
 	if st != nil && prof.RAGEnabled() {
 		if !st.RAGAvailable(ctx) {
