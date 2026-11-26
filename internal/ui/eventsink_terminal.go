@@ -53,6 +53,10 @@ type EventSink struct {
 
 var _ event.Sink = (*EventSink)(nil)
 
+// WantsPlanEvents is false: the terminal prompt (ui.Interactor) owns the plan
+// block, so the terminal sink must never render PlanShown as well.
+func (s *EventSink) WantsPlanEvents() bool { return false }
+
 // NewEventSink returns a terminal sink. Use it from one emit goroutine.
 func NewEventSink(opts EventSinkOptions) *EventSink {
 	out := opts.Out
