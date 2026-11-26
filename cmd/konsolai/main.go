@@ -31,7 +31,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
-var _ agent.Confirmer = (*ui.Prompter)(nil)
+var _ agent.Confirmer = (*ui.Interactor)(nil)
 
 var version = "dev"
 
