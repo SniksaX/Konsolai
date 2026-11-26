@@ -1,0 +1,10 @@
+# Core -> direct stdio allowlist for v0.6.0 batch 1.
+#
+# One entry per non-test core file that calls fmt.Print/Printf/Println or uses
+# os.Stdout/os.Stderr/os.Stdin. The list only shrinks: a new pair fails
+# TestCoreUsesNoDirectStdioInNonTestFiles, and an entry whose use was removed
+# must be deleted here.
+#
+# Format: <core package> -> <symbol>   # one-line reason
+turn -> os.Stdout    # Runner.Out defaults to os.Stdout when a frontend passes no writer
+turn -> os.Stderr    # Runner.Err defaults to os.Stderr when a frontend passes no writer
