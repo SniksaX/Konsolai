@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -24,15 +25,15 @@ import (
 )
 
 type stubConfirm struct {
-	d      ui.Decision
+	d      interaction.Decision
 	reason string
 }
 
-func (s stubConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (s stubConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	return s.d, s.reason, nil
 }
 
-func (s stubConfirm) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
+func (s stubConfirm) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
 	return s.Confirm(summary, preview)
 }
 
@@ -188,7 +189,7 @@ func setup(t *testing.T, replies []llm.Message, confirm Confirmer, maxSteps int)
 	}
 	client, rep := newReplay(t, replies)
 	if confirm == nil {
-		confirm = stubConfirm{d: ui.Approve}
+		confirm = stubConfirm{d: interaction.Approve}
 	}
 	if maxSteps == 0 {
 		maxSteps = 15
@@ -224,7 +225,7 @@ func TestRunRejectFeedsReason(t *testing.T) {
 	_, rep, err := setup(t, []llm.Message{
 		assistant(call("1", "write_file", `{"path":"a.txt","content":"x"}`)),
 		{Role: llm.RoleAssistant, Content: "ok"},
-	}, stubConfirm{d: ui.Reject, reason: "not that file"}, 0)
+	}, stubConfirm{d: interaction.Reject, reason: "not that file"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +238,7 @@ func TestRunRejectFeedsReason(t *testing.T) {
 func TestRunQuitAborted(t *testing.T) {
 	_, _, err := setup(t, []llm.Message{
 		assistant(call("1", "write_file", `{"path":"a.txt","content":"x"}`)),
-	}, stubConfirm{d: ui.Quit}, 0)
+	}, stubConfirm{d: interaction.Quit}, 0)
 	if !errors.Is(err, ErrAborted) {
 		t.Fatalf("got %v", err)
 	}
@@ -292,7 +293,7 @@ func setupCfg(t *testing.T, replies []llm.Message, confirm Confirmer, extra Conf
 	}
 	client, rep := newReplay(t, replies)
 	if confirm == nil {
-		confirm = stubConfirm{d: ui.Approve}
+		confirm = stubConfirm{d: interaction.Approve}
 	}
 	extra.Client = client
 	if extra.Guard == nil {
@@ -334,7 +335,7 @@ func TestPlanApprovalAllowsMutating(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"add a.txt","steps":["write a.txt"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"a.txt","content":"ok"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestPlanRejectFeedsReason(t *testing.T) {
 	_, rep, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"x","steps":["y"],"files":["a.txt"]}`)),
 		{Role: llm.RoleAssistant, Content: "ok"},
-	}, stubConfirm{d: ui.Reject, reason: "too risky"}, Config{RequirePlan: true})
+	}, stubConfirm{d: interaction.Reject, reason: "too risky"}, Config{RequirePlan: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestContextElision(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, list, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve},
+		Confirmer: stubConfirm{d: interaction.Approve},
 		Out:       io.Discard,
 		MaxSteps:  15,
 	}, "sys", "task")
@@ -446,7 +447,7 @@ func TestHysteresisElisionOnePass(t *testing.T) {
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil).Named("read_file")
 	var errW strings.Builder
 	err = Run(context.Background(), Config{
-		Client: client, Tools: reg, Confirmer: stubConfirm{d: ui.Approve},
+		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 15, Trace: true, Err: &errW, Intent: "act",
 	}, "sys", "task")
 	if err != nil {
@@ -533,7 +534,7 @@ func TestTruncationRecovery(t *testing.T) {
 	rep.truncates = []bool{true}
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: &out, MaxSteps: 5, Intent: "act",
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, MaxSteps: 5, Intent: "act",
 	}, "sys", "task")
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +563,7 @@ func TestTruncationTwiceOverflows(t *testing.T) {
 	rep.truncates = []bool{true, true}
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, MaxSteps: 5, Intent: "act",
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 5, Intent: "act",
 	}, "sys", "task")
 	if !errors.Is(err, ErrContextOverflow) {
 		t.Fatalf("got %v", err)
@@ -579,7 +580,7 @@ func TestContextOverflowError(t *testing.T) {
 	client, _ := newReplay(t, []llm.Message{{Role: llm.RoleAssistant, Content: "ok"}})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard, MaxSteps: 3, Intent: "act",
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 3, Intent: "act",
 	}, huge, huge)
 	if !errors.Is(err, ErrContextOverflow) {
 		t.Fatalf("got %v", err)
@@ -675,7 +676,7 @@ func TestHistoryPrepended(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve},
+		Confirmer: stubConfirm{d: interaction.Approve},
 		Out:       io.Discard,
 		MaxSteps:  5,
 		History:   []llm.Message{{Role: llm.RoleUser, Content: "earlier"}, {Role: llm.RoleAssistant, Content: "ok"}},
@@ -785,7 +786,7 @@ func TestDuplicateReadonlySkipped(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve},
+		Confirmer: stubConfirm{d: interaction.Approve},
 		Out:       &buf,
 		MaxSteps:  5,
 	}, "sys", "task")
@@ -803,13 +804,13 @@ func TestDuplicateReadonlySkipped(t *testing.T) {
 
 type recConfirm struct {
 	forced int
-	d      ui.Decision
+	d      interaction.Decision
 }
 
-func (r *recConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (r *recConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	return r.d, "", nil
 }
-func (r *recConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
+func (r *recConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
 	r.forced++
 	return r.d, "", nil
 }
@@ -820,7 +821,7 @@ func TestOutsidePlanForcedConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := &recConfirm{d: ui.Approve}
+	rc := &recConfirm{d: interaction.Approve}
 	client, _ := newReplay(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["a"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"b.txt","content":"x"}`)),
@@ -857,7 +858,7 @@ func TestOutsidePlanYesPrintsWarning(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:      client,
 		Tools:       tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer:   stubConfirm{d: ui.Approve},
+		Confirmer:   stubConfirm{d: interaction.Approve},
 		Out:         &buf,
 		MaxSteps:    8,
 		RequirePlan: true,
@@ -885,7 +886,7 @@ func TestFailedReadDirShowsMeta(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve},
+		Confirmer: stubConfirm{d: interaction.Approve},
 		Out:       &buf,
 		MaxSteps:  5,
 	}, "sys", "task")
@@ -905,7 +906,7 @@ func TestUntilPlanThinkingSchedule(t *testing.T) {
 		assistant(call("4", "run_shell", `{"cmd":"false"}`)),
 		assistant(call("5", "write_file", `{"path":"a.txt","content":"y"}`)),
 		assistant(call("6", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan:    true,
 		AutoApprove:    true,
 		ThinkingPolicy: ThinkUntilPlan,
@@ -932,7 +933,7 @@ func TestPlanStepThinkingSchedule(t *testing.T) {
 		assistant(call("4", "run_shell", `{"cmd":"false"}`)),
 		assistant(call("5", "write_file", `{"path":"a.txt","content":"y"}`)),
 		assistant(call("6", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan:    true,
 		AutoApprove:    true,
 		ThinkingPolicy: ThinkPlanStep,
@@ -961,7 +962,7 @@ func TestPlanThinkAlwaysReruns(t *testing.T) {
 		assistant(call("3", "propose_plan", `{"summary":"add a.txt","steps":["write"],"files":["a.txt"]}`)),
 		assistant(call("4", "write_file", `{"path":"a.txt","content":"x"}`)),
 		assistant(call("5", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan:    true,
 		AutoApprove:    true,
 		ThinkingPolicy: ThinkPlanStep,
@@ -994,7 +995,7 @@ func TestPlanStepForcedPlanThinks(t *testing.T) {
 		assistant(call("3", "list_dir", `{"path":"."}`)),
 		assistant(call("4", "propose_plan", `{"summary":"x","steps":["y"],"files":["a.txt"]}`)),
 		assistant(call("5", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild, MaxSteps: 8,
 		ThinkingPolicy: ThinkPlanStep,
 	})
@@ -1115,20 +1116,20 @@ func TestRunAccumulatesStats(t *testing.T) {
 
 type countConfirm struct {
 	n, forced int
-	d         ui.Decision
+	d         interaction.Decision
 }
 
-func (c *countConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (c *countConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	c.n++
 	return c.d, "", nil
 }
-func (c *countConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
+func (c *countConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
 	c.forced++
 	return c.d, "", nil
 }
 
 func TestInPlanAutoApprove(t *testing.T) {
-	cc := &countConfirm{d: ui.Approve}
+	cc := &countConfirm{d: interaction.Approve}
 	var buf strings.Builder
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["write","touch"],"files":["a.txt"],"commands":["touch  x"]}`)),
@@ -1154,7 +1155,7 @@ func TestInPlanMarkerAndWhitespace(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["t"],"files":["a.txt"],"commands":["touch   x"]}`)),
 		assistant(call("2", "run_shell", `{"cmd":"touch x"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, Out: &buf})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, Out: &buf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1204,7 +1205,7 @@ func TestInPlanCmdSegments(t *testing.T) {
 }
 
 func TestInPlanAndJoinAutoApprove(t *testing.T) {
-	cc := &countConfirm{d: ui.Approve}
+	cc := &countConfirm{d: interaction.Approve}
 	var buf strings.Builder
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["i"],"files":["package.json"],"commands":["npm init -y","npm install express"]}`)),
@@ -1226,7 +1227,7 @@ func TestInPlanAndJoinAutoApprove(t *testing.T) {
 }
 
 func TestApproveAllDoesNotCoverOutsidePlan(t *testing.T) {
-	cc := &countConfirm{d: ui.ApproveAll}
+	cc := &countConfirm{d: interaction.ApproveAll}
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["a"],"files":["a.txt"]}`)),
 		assistant(call("2", "write_file", `{"path":"b.txt","content":"x"}`)),
@@ -1241,7 +1242,7 @@ func TestApproveAllDoesNotCoverOutsidePlan(t *testing.T) {
 }
 
 func TestApproveAllCoversOutsideCommands(t *testing.T) {
-	cc := &countConfirm{d: ui.ApproveAll}
+	cc := &countConfirm{d: interaction.ApproveAll}
 	var buf strings.Builder
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["a"],"files":["a.txt"],"commands":["true"]}`)),
@@ -1275,7 +1276,7 @@ func TestPlanMatchTraceRules(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"skeleton","steps":["mkdir","touch"],"files":["src/a/.gitkeep","src/b/.gitkeep"]}`)),
 		assistant(call("2", "run_shell", `{"cmd":"mkdir -p src/a src/b && touch src/a/.gitkeep src/b/.gitkeep"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, Trace: true, Err: &errW})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, Trace: true, Err: &errW})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1292,7 +1293,7 @@ func TestTraceCountsOutsideAndRejects(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"a","steps":["w"],"files":["a.txt"]}`)),
 		assistant(call("2", "run_shell", `{"cmd":"mkdir -p stray"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, &seqConfirm{ds: []ui.Decision{ui.Approve, ui.Reject}}, Config{
+	}, &seqConfirm{ds: []interaction.Decision{interaction.Approve, interaction.Reject}}, Config{
 		RequirePlan: true, Trace: true, Err: &errW, Stats: &st, Intent: "build", MaxSteps: 6,
 	})
 	if err != nil {
@@ -1319,7 +1320,7 @@ func TestPlanAuthorizesLocalBinWrite(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"bin","steps":["write"],"files":["`+rel+`"]}`)),
 		assistant(call("2", "write_file", `{"path":"`+rel+`","content":"ok"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1386,7 +1387,7 @@ func TestHardExploreStopBuildKeepsProposePlan(t *testing.T) {
 		assistant(call("3", "list_dir", `{"path":"."}`)),
 		assistant(call("4", "propose_plan", `{"summary":"x","steps":["y"],"files":["a.txt"]}`)),
 		assistant(call("5", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild, MaxSteps: 8})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild, MaxSteps: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1428,7 +1429,7 @@ func TestForcedPlanDiscardsText(t *testing.T) {
 			call("4", "propose_plan", `{"summary":"x","steps":["y"],"files":["a.txt"]}`),
 		}},
 		assistant(call("5", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild, MaxSteps: 8, Out: &out})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild, MaxSteps: 8, Out: &out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1611,7 +1612,7 @@ func TestAnalysisReleasesAfterSourceReads(t *testing.T) {
 	client, rep := newReplay(t, replies)
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 3, ExploreNote: ExploreNoteLookup, MaxSteps: 8,
 		Task: "analysis", Intent: "lookup",
 	}, "sys", "analyse this")
@@ -1665,7 +1666,7 @@ func TestAnalysisIgnoresManifestReads(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 1, ExploreNote: ExploreNoteLookup, MaxSteps: 6,
 		Task: "analysis", Intent: "lookup",
 	}, "sys", "analyse this")
@@ -1707,7 +1708,7 @@ func TestExploreBudgetCountsStepsNotCalls(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 2, ExploreNote: ExploreNoteLookup, MaxSteps: 6,
 	}, "sys", "read them")
 	if err != nil {
@@ -1743,7 +1744,7 @@ func TestPrePlanExploreCountsEveryStep(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ExploreBudget: 2, ExploreNote: ExploreNoteBuild,
 		MaxSteps: 10, Intent: "build",
 	}, "sys", "explore then plan")
@@ -1799,7 +1800,7 @@ func TestGatedMutatingDoesNotConsumeExplore(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild,
 		MaxSteps: 8, Intent: "build",
 	}, "sys", "do not spend budget on gated writes")
@@ -1838,7 +1839,7 @@ func TestDocsNudgeFiresOnce(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "Here is the overview in chat."},
 		assistant(call("2", "write_file", `{"path":"docs/OVERVIEW.md","content":"# Overview\n"}`)),
 		{Role: llm.RoleAssistant, Content: "wrote the file"},
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, Task: "docs", Out: &out, MaxSteps: 8})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, Task: "docs", Out: &out, MaxSteps: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1869,7 +1870,7 @@ func TestDocsExportNudge(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "Here is the overview in chat."},
 		assistant(call("2", "write_file", `{"path":"docs/OVERVIEW.md","content":"# Overview\n"}`)),
 		{Role: llm.RoleAssistant, Content: "wrote"},
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, Task: "docs", Out: &out, MaxSteps: 8})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, Task: "docs", Out: &out, MaxSteps: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2070,7 +2071,7 @@ func TestReadDedupeSkipsCoveredRange(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: &out, MaxSteps: 6,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, MaxSteps: 6,
 	}, "sys", "task")
 	if err != nil {
 		t.Fatal(err)
@@ -2105,7 +2106,7 @@ func TestReadDedupeRerunsAfterChange(t *testing.T) {
 		assistant(call("2", "write_file", `{"path":"a.txt","content":"new\n"}`)),
 		assistant(call("3", "read_file", `{"path":"a.txt"}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
-	}, stubConfirm{d: ui.Approve}, Config{MaxSteps: 8, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil)})
+	}, stubConfirm{d: interaction.Approve}, Config{MaxSteps: 8, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2240,7 +2241,7 @@ func TestPostPlanNoteAtFour(t *testing.T) {
 		assistant(call("3", "list_dir", `{"path":"."}`)),
 		assistant(call("4", "read_file", `{"path":"a.txt"}`)),
 		assistant(call("5", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 12,
 	})
@@ -2279,7 +2280,7 @@ func TestPostPlanForceAtSix(t *testing.T) {
 		assistant(call("6", "list_dir", `{"path":"."}`)),
 		assistant(call("7", "write_file", `{"path":"out.md","content":"# x\n"}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 16,
 	})
@@ -2320,7 +2321,7 @@ func TestPostPlanResetOnMutation(t *testing.T) {
 		assistant(call("3", "read_file", `{"path":"a.txt"}`)),
 		assistant(call("4", "list_dir", `{"path":"."}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 14,
 	})
@@ -2347,7 +2348,7 @@ func TestDocsExportNoteAfterWrite(t *testing.T) {
 		assistant(call("w", "write_file", `{"path":"docs/OVERVIEW.md","content":"# x\n"}`)),
 		assistant(call("1", "read_file", `{"path":"docs/OVERVIEW.md"}`)),
 		assistant(call("2", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build", Task: "docs",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 12,
 	})
@@ -2379,7 +2380,7 @@ func TestDocsExportForceAfterWrite(t *testing.T) {
 		assistant(call("1", "list_dir", `{"path":"."}`)),
 		assistant(call("2", "list_dir", `{"path":"docs"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build", Task: "docs",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 14,
 	})
@@ -2425,7 +2426,7 @@ func TestPostPlanDocsFileNote(t *testing.T) {
 		assistant(call("2", "list_dir", `{"path":"."}`)),
 		assistant(call("3", "list_dir", `{"path":"."}`)),
 		assistant(call("4", "finish", `{"summary":"done"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, Intent: "build", Task: "docs",
 		Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil), MaxSteps: 12,
 	})
@@ -2463,11 +2464,11 @@ func specNames(specs []llm.ToolSpec) []string {
 }
 
 type seqConfirm struct {
-	ds []ui.Decision
+	ds []interaction.Decision
 	i  int
 }
 
-func (s *seqConfirm) next() ui.Decision {
+func (s *seqConfirm) next() interaction.Decision {
 	d := s.ds[s.i]
 	if s.i < len(s.ds)-1 {
 		s.i++
@@ -2475,15 +2476,15 @@ func (s *seqConfirm) next() ui.Decision {
 	return d
 }
 
-func (s *seqConfirm) Confirm(string, string) (ui.Decision, string, error) {
+func (s *seqConfirm) Confirm(string, string) (interaction.Decision, string, error) {
 	return s.next(), "no", nil
 }
-func (s *seqConfirm) ConfirmForced(string, string) (ui.Decision, string, error) {
+func (s *seqConfirm) ConfirmForced(string, string) (interaction.Decision, string, error) {
 	return s.next(), "no", nil
 }
 
 func TestRejectedPlanThinksOnNext(t *testing.T) {
-	conf := &seqConfirm{ds: []ui.Decision{ui.Reject, ui.Approve}}
+	conf := &seqConfirm{ds: []interaction.Decision{interaction.Reject, interaction.Approve}}
 	_, rep, err := setupCfg(t, []llm.Message{
 		assistant(call("1", "list_dir", `{"path":"."}`)),
 		assistant(call("2", "propose_plan", `{"summary":"a","steps":["w"],"files":["a.txt"]}`)),
@@ -2509,7 +2510,7 @@ func TestPlanStepInvalidPlanThinks(t *testing.T) {
 		assistant(call("1", "propose_plan", `{"summary":"x"}`)),
 		assistant(call("2", "propose_plan", `{"summary":"a","steps":["w"],"files":["a.txt"]}`)),
 		assistant(call("3", "finish", `{"summary":"stopped"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{
+	}, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, AutoApprove: true, ThinkingPolicy: ThinkPlanStep, MaxSteps: 6,
 	})
 	if err != nil {
@@ -2606,7 +2607,7 @@ func TestIdenticalPlanRejectStops(t *testing.T) {
 	}
 	replies = append(replies, assistant(call("fin", "finish", `{"summary":"should not run"}`)))
 	var out bytes.Buffer
-	_, rep, err := setupCfg(t, replies, stubConfirm{d: ui.Approve}, Config{
+	_, rep, err := setupCfg(t, replies, stubConfirm{d: interaction.Approve}, Config{
 		RequirePlan: true, MaxSteps: 15, Out: &out,
 	})
 	if errors.Is(err, ErrMaxSteps) {
@@ -2627,15 +2628,15 @@ func TestIdenticalPlanRejectStops(t *testing.T) {
 }
 
 type captureConfirm struct {
-	d      ui.Decision
+	d      interaction.Decision
 	forced string
 }
 
-func (c *captureConfirm) Confirm(_, _ string) (ui.Decision, string, error) {
+func (c *captureConfirm) Confirm(_, _ string) (interaction.Decision, string, error) {
 	return c.d, "", nil
 }
 
-func (c *captureConfirm) ConfirmForced(_, preview string) (ui.Decision, string, error) {
+func (c *captureConfirm) ConfirmForced(_, preview string) (interaction.Decision, string, error) {
 	c.forced = preview
 	return c.d, "", nil
 }
@@ -2649,7 +2650,7 @@ func TestForcedConfirmShowsNamedRoots(t *testing.T) {
 	}
 	g.AllowRoots([]string{outside})
 	target := filepath.Join(outside, "note.txt")
-	conf := &captureConfirm{d: ui.Reject}
+	conf := &captureConfirm{d: interaction.Reject}
 	_, _, _ = setupCfg(t, []llm.Message{
 		assistant(call("1", "write_file", `{"path":"`+target+`","content":"x"}`)),
 	}, conf, Config{
@@ -2689,7 +2690,7 @@ func TestUserRejectedIdenticalPlanStops(t *testing.T) {
 		assistant(call("p1", "propose_plan", plan)),
 		assistant(call("fin", "finish", `{"summary":"should not run"}`)),
 	}
-	_, rep, err := setupCfg(t, replies, stubConfirm{d: ui.Reject, reason: "no"}, Config{
+	_, rep, err := setupCfg(t, replies, stubConfirm{d: interaction.Reject, reason: "no"}, Config{
 		RequirePlan: true, MaxSteps: 6,
 	})
 	if !errors.Is(err, ErrRejected) {
@@ -2723,7 +2724,7 @@ func TestAcceptedPlanAllowsShell(t *testing.T) {
 		assistant(call("1", "propose_plan", plan)),
 		assistant(call("2", "run_shell", `{"cmd":"go build ./..."}`)),
 		assistant(call("3", "finish", `{"summary":"built"}`)),
-	}, stubConfirm{d: ui.Approve}, Config{RequirePlan: true, MaxSteps: 6})
+	}, stubConfirm{d: interaction.Approve}, Config{RequirePlan: true, MaxSteps: 6})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2761,7 +2762,7 @@ func TestFirstMutatingGateForcesPlan(t *testing.T) {
 	})
 	err = Run(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve}, Out: io.Discard,
+		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ThinkingPolicy: ThinkPlanStep,
 		ExploreBudget: 2, ExploreNote: ExploreNoteBuild,
 		MaxSteps: 8, Intent: "build",
