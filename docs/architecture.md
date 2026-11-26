@@ -2,7 +2,7 @@
 
 Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so another frontend can reuse the core instead of duplicating it.
 
-> The ports and state-scoping sections below are drafted from the v0.6.0 batch 1 plan. Verify them against the merged code before relying on the exact names; the layering rules are already enforced by the tests in `internal/architecture`.
+> The state-scoping section reflects the `internal/corestate` package: one state object per frontend, one session handle per session. The wiring points are `config/remote_gate.go`, `turn/turn.go` and `turn/run.go`; a nil runtime keeps the previous per-call or per-client behaviour. The Interaction row in the ports table will be checked against its adapter; the other port rows name today's seam. The layering rules are enforced by the tests in `internal/architecture`.
 
 ## Packages
 
@@ -13,6 +13,7 @@ Core packages decide and produce; they do not draw or read the terminal:
 | `config` | YAML profiles, key table, env overrides, `Validate`, protected config files |
 | `llm` | OpenAI-compatible chat client, streaming, tools, token accounting |
 | `mcp` | lazy MCP session manager, transports, env/header expansion |
+| `corestate` | per-frontend state object: remote-model policy, MCP private answers and per-call LLM policy hooks; one session handle per session |
 | `safety` | path and command guard, plan matching |
 | `intent` | four-way intent router, action floor, language detection |
 | `agent` | tool loop and plan gate |
@@ -69,29 +70,37 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 | Config service | not yet a port | `config.File`/`Resolve` per process; `/set` writes the file |
 | Approval policy | in `agent`/`safety` | plan gate and `safety.MatchPlan` decide; the frontend only answers the question |
 
-Port status above is part of the batch 1 integration: the first row is the new typed interaction boundary, the others name today's seam so the next extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
+`Interaction` is the new typed boundary; the remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
 
 ## State scoping
 
-Every decision that is not a function of the current request has an owner and a lifetime. Per-process globals are the main obstacle to running two sessions or two frontends in one process.
+Every decision that is not a function of the current request has an owner and a lifetime. The entry point builds one state object for the process/frontend and one handle per session:
 
-| state | today (base `342c0fd`) | after batch 1 | owner |
-| --- | --- | --- | --- |
-| Remote-model allow decision and per-process prompt answer | package-level in `config` | per core runtime instance | `corestate` |
-| Remote-model prompt hook and terminal check | package-level in `config.remote_gate.go` (`os.Stdin`, `x/term`) | supplied by the frontend through the interaction port; the core holds no process stream | `interaction` + `corestate` |
-| Remote host classification cache | package-level cache in `config` | unchanged: a pure cache, no decision | `config` |
-| MCP private-server asked/allowed | per `turn.MCPRuntime` | per core runtime instance | `corestate` |
-| MCP trust, allow/deny and private rules | re-read from the profile for every request; the private answer map is per `MCPRuntime` | re-read per request from the profile; private answer per runtime; the manager's per-server spec (command, URL, timeout, enabled at construction) is fixed and a change needs a restart | `turn`, `corestate` |
-| LLM forced-tool-choice fallback | package-level in `llm` | per core runtime instance | `corestate` |
-| LLM reasoning fallback | package-level in `llm` | per core runtime instance | `corestate` |
-| LLM rate-limit memory | package-level in `llm` | per core runtime instance | `corestate` |
-| LLM reachability cache | package-level in `llm` | tied to the client instance | `llm` |
-| Store query timeout | package variable set at startup from the profile | unchanged | `store` |
-| Tools read/lookup policy variables | package variables | unchanged | `tools` |
-| Theme, readline key reader, `Prompter` approve-all | frontend globals | frontend-only, one per UI | `ui`, `repl` |
-| `KONSOLAI_CONFIG` override | process environment | unchanged | `cmd/konsolai` |
+```go
+state := corestate.New(corestate.Options{RemotePrompt: ask, RemoteInteractive: true})
+session := state.NewSession()
+```
 
-The rows above are the state that a second frontend or a second concurrent session must not share. Verify the "after" column against the merged batch 1 code; the table is the contract the layering work is aiming at, not a description of `dev` today.
+The state and its session handle are passed down to the turn, the LLM clients and the MCP runtime. A nil runtime is safe, and an LLM client that was not attached keeps its per-client fallback policy.
+
+| state | owner after batch 1 |
+| --- | --- |
+| **Policy** (moved out of package globals) | |
+| Remote-model asked/agreed/tokens decision, prompt hook and interactive check | `corestate.State.Remote()`: `SetPrompt`, `SetInteractive`, `SetHooks`, `Reset`, `Snapshot() (asked, agreed, tokens)`, `Remember(bool)`, `NoteTokens(n)`, `Interactive()`, `Ask(host)`; wired from `config/remote_gate.go` |
+| LLM rate-limit memory, forced-tool-choice fallback, reasoning fallback | per `llm.Client` with the runtime hook (`SetRuntime`); an un-attached client keeps the per-client policy; wired from `turn/turn.go` and `turn/run.go` |
+| MCP private-server asked/allowed | `corestate.MCPState`, handed to the MCP runtime |
+| **Pure cache** (process-wide, no policy decision) | |
+| Remote host classification cache | `config` |
+| LLM reachability cache | `llm` |
+| MCP manager sessions and tool lists | `mcp` |
+| Tools `lookupIPs` / `shellQuietFor` | `tools` (test and display hooks) |
+| Store query timeout | `store` (global default) |
+| UI key reader and spinner hooks | `ui` (frontend) |
+| **Config snapshot** (per turn) | |
+| MCP trust/private labels, allow/deny globs and inline cap | re-read per turn via `UseProfile` |
+| Per-turn agent `runState` and per-client notes | per turn / per client |
+
+The **Policy** rows are the state a second session or a second frontend must not share; the other two groups are safe at the scope shown.
 
 ## Extension hooks
 
@@ -104,8 +113,9 @@ The stable hooks a frontend or an adapter builds on today:
 - `tools.Registry` is the tool surface; `tools.NewRegistry` takes the guard, writer and callbacks.
 - `config.Profile` is a value snapshot; a frontend resolves it once and passes it down.
 - `llm.Client` is the model transport; `safety.Guard` is the path/command policy.
+- `corestate.New(corestate.Options{...})` builds the per-frontend state and `State.NewSession()` returns the handle for one session; `Remote()` exposes the remote prompt/decision hooks and `MCPState` holds the MCP private answers.
 
-These are the shapes pinned by the extension-hook test in the batch so they cannot drift silently.
+These are the shapes pinned by the extension-hook test so they cannot drift silently.
 
 ## The terminal frontend
 
