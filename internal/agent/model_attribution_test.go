@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestModelLabelNamesTheNameRoleAndRemote(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAgentRunNamesTheServingModel(t *testing.T) {
 	err = Run(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
-		Confirmer: stubConfirm{d: ui.Approve},
+		Confirmer: stubConfirm{d: interaction.Approve},
 		Out:       io.Discard,
 		Err:       &errb,
 		MaxSteps:  5,
