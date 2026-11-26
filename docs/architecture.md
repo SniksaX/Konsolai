@@ -1,0 +1,133 @@
+# Architecture
+
+Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so another frontend can reuse the core instead of duplicating it.
+
+> The interaction section reflects `internal/interaction` and its `internal/ui` adapter; the state-scoping section reflects `internal/corestate` (one state object per frontend, one session handle per session). The wiring points are `config/remote_gate.go`, `agent/agent.go`, `turn/turn.go`, `turn/run.go`, `ui/prompt.go` and the one-shot entry point; a call path with no runtime or interactor keeps its previous per-call or per-client behaviour. The layering rules are enforced by the tests in `internal/architecture`.
+
+## Packages
+
+Core packages decide and produce; they do not draw or read the terminal:
+
+| package | role |
+| --- | --- |
+| `config` | YAML profiles, key table, env overrides, `Validate`, protected config files |
+| `llm` | OpenAI-compatible chat client, streaming, tools, token accounting |
+| `mcp` | lazy MCP session manager, transports, env/header expansion |
+| `corestate` | per-frontend state object: remote-model policy, MCP private answers and per-call LLM policy hooks; one session handle per session |
+| `safety` | path and command guard, plan matching |
+| `intent` | four-way intent router, action floor, language detection |
+| `agent` | tool loop and plan gate |
+| `tools` | shell, files, search, plan, recall, web fetch, remember, outline, export, MCP bridge |
+| `turn` | `Runner.RunTurn`, the answer pipeline, session resume, MCP runtime |
+| `memory` | store adapter; disables itself on the first store failure |
+| `rag` | chunk, index, embed, search |
+| `store` | Postgres sessions, transcript, facts, `turn_stats` |
+| `repo`, `sysctx`, `redact`, `diff`, `docrender`, `embed` | leaves used by the core |
+
+Frontends and terminal layers import the core, never the other way round:
+
+| package | role |
+| --- | --- |
+| `commands` | slash-command registry and the command layer shared by the REPL and one-shot runs |
+| `ui`, `ui/theme` | prompt, markdown renderer, panels, ANSI palette |
+| `banner`, `welcome` | splash and the startup screen |
+| `repl` | TTY loop, readline, slash menu, welcome paint |
+| `shellmode` | in-REPL shell |
+| `clip` | clipboard backends |
+| `cmd/konsolai` | entrypoint: flags, config path, MCP runtime lifecycle, one-shot or REPL |
+
+Leaves (`config`, `llm`, `safety`, `mcp`, `intent`, `docrender`, `sysctx`, `embed`, `diff`, `repo`, `redact`, `clip`, `ui/theme`) do not import other `konsolai/internal` packages. `tools`, `agent` and `ui` never import pgx; `ui` never imports `store`.
+
+## Layering rules
+
+1. A core package must not import `ui`, `ui/theme`, `repl`, `welcome`, `banner`, `clip`, `shellmode` or `golang.org/x/term`. Those are presentation or terminal concerns; the core takes an `io.Writer` or an interaction port instead.
+2. A core package must not call `fmt.Print*` or touch `os.Stdout`, `os.Stderr` or `os.Stdin` in non-test files. Output goes to a writer the frontend supplied; questions go through an interaction port.
+3. Raw ANSI belongs to `ui/theme`. Everything else renders through `ui`.
+4. Core packages are layered one way: `tools` does not import `agent` or `turn`; `agent` does not import `memory` or `store`; `turn` orchestrates `agent`, `tools`, `memory` and `store`.
+5. The config file is changed only through `/set`, which owns the YAML writer and the backups; the model has no tool that edits it.
+
+The first two rules are enforced by `internal/architecture`:
+
+- `TestCoreImportsFrontendsOnlyThroughAllowlist` reads `testdata/import_allowlist.txt`. Every entry carries a one-line reason. A new core -> frontend import fails, and an allowlist entry that no longer occurs fails too, so the list shrinks as the code is cleaned up.
+- `TestCoreUsesNoDirectStdioInNonTestFiles` reads `testdata/stdio_allowlist.txt` with the same mechanism for `fmt.Print*` and `os.Std*`.
+- `TestArchitectureAllowlistsAreNotStale` keeps both data files annotated and duplicate-free.
+
+To allow one new edge, add an entry with a reason; to fix one, delete the entry. The tests print the current count (`total`, `allowlisted`, `new`, `stale`) so a change of policy is visible in the test log.
+
+At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports (5 expected to remain) and 4 direct stdio pairs (2 expected to remain). The remaining edges are the presentation the core still owns today; they are listed, not endorsed.
+
+## Ports
+
+A port is a typed boundary a frontend implements and the core calls. State lives next to the port, not in package globals.
+
+| port | status | current seam |
+| --- | --- | --- |
+| Interaction | exists | `internal/interaction` plus the `internal/ui` terminal adapter; see below |
+| Event sink | not yet a port | `agent.Recorder` records messages, actions and file changes; rendering stays in `agent` and `turn` |
+| Renderer | not yet a port | `ui` renderer, panels and markdown are created inside `turn`/`agent` |
+| Command results | not yet a port | `commands.Command.Run` writes to `env.Out`/`env.Err` and returns an exit code |
+| Session service | not yet a port | `store.Store` plus the `memory.Guard` adapter; there is no in-memory transcript backend |
+| Config service | not yet a port | `config.File`/`Resolve` per process; `/set` writes the file |
+| Approval policy | in `agent`/`safety` | plan gate and `safety.MatchPlan` decide; the frontend only answers the question |
+
+`Interaction` is the typed question/answer boundary:
+
+- `Interactor.Ask(ctx context.Context, q Question) (Answer, error)`.
+- `Question{Kind, Title, Detail, Choices, Default}`; `Answer{Choice, Cancelled}`; the neutral `Decision` (`Approve`, `Reject`, `ApproveAll`, `Quit`, `Cancelled`) comes from `Answer.Decision()`.
+- Kinds: `PlanApproval`, `OutsidePlan`, `RemoteConfirm`, `MCPPrivate`, `SetConfirm`, `IndexConfirm`, `RunConfirm`, `UndoConfirm`.
+- Headless: `interaction.NewNonInteractive(yes)` accepts every question with `--yes` and refuses it without; a scripted double lives in `internal/interaction/fake`.
+- Terminal adapter: `ui.NewInteractor(ui.InteractorOptions{AutoApprove, Out, In, Err, LineReader})` implements `Ask` and `Reset`, the `agent.Confirmer` methods `Confirm`/`ConfirmForced`, `AskRemote` for `config.SetRemotePrompt`, and `AskMCPPrivate` for `Runner.MCPPrivateConfirm`. The editor hook is `ui.SetPromptLineReader` over `ui.PromptLineFromEditor`.
+- `commands.Env.Interactor` carries the typed port; `Env.Confirm` remains the terminal fallback.
+- The REPL installs the terminal interactor and its prompt-line reader per run. Its prompt-line hook is process-wide for the lifetime of that terminal UI and is restored on exit; one TTY frontend owns the process editor while it runs.
+
+The remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
+
+## State scoping
+
+Every decision that is not a function of the current request has an owner and a lifetime. The entry point builds one state object for the process/frontend and one handle per session:
+
+```go
+state := corestate.New(corestate.Options{RemotePrompt: ask, RemoteInteractive: true})
+session := state.NewSession()
+```
+
+The state and its session handle are passed down to the turn, the LLM clients and the MCP runtime. A nil runtime is safe, and an LLM client that was not attached keeps its per-client fallback policy.
+
+| state | owner after batch 1 |
+| --- | --- |
+| **Policy** (moved out of package globals) | |
+| Remote-model asked/agreed/tokens decision, prompt hook and interactive check | `corestate.State.Remote()`: `SetPrompt`, `SetInteractive`, `SetHooks`, `Reset`, `Snapshot() (asked, agreed, tokens)`, `Remember(bool)`, `NoteTokens(n)`, `Interactive()`, `Ask(host)`; wired from `config/remote_gate.go` |
+| LLM rate-limit memory, forced-tool-choice fallback, reasoning fallback | per `llm.Client` with the runtime hook (`SetRuntime`); an un-attached client keeps the per-client policy; wired from `turn/turn.go` and `turn/run.go` |
+| MCP private-server asked/allowed | `corestate.MCPState`, handed to the MCP runtime |
+| **Pure cache** (process-wide, no policy decision) | |
+| Remote host classification cache | `config` |
+| LLM reachability cache | `llm` |
+| MCP manager sessions and tool lists | `mcp` |
+| Tools `lookupIPs` / `shellQuietFor` | `tools` (test and display hooks) |
+| Store query timeout | `store` (global default) |
+| UI key reader and spinner hooks | `ui` (frontend) |
+| **Config snapshot** (per turn) | |
+| MCP trust/private labels, allow/deny globs and inline cap | re-read per turn via `UseProfile` |
+| Per-turn agent `runState` and per-client notes | per turn / per client |
+
+The **Policy** rows are the state a second session or a second frontend must not share; the other two groups are safe at the scope shown.
+
+## Extension hooks
+
+The stable hooks a frontend or an adapter builds on today:
+
+- `commands.Default()` returns the registry; `commands.RegisterExtra(cmd)` adds a command, with `Command.Tree` for completions and `Run` for behaviour.
+- `commands.Env` carries the writer pair (`Out`, `Err`), the confirmer, history/load callbacks, the turn runner, the MCP manager and the config path. A frontend fills what it supports; `nil` fields fall back to the terminal defaults.
+- `commands.Env.Interactor` is the typed confirmation port (`internal/interaction`); `Env.Confirm` stays as the terminal fallback. `ui.NewInteractor` is the terminal implementation, `interaction.NewNonInteractive(yes)` is the headless one, and `internal/interaction/fake` is the scripted double for tests.
+- `turn.Runner` is a struct with injected fields: `Profile`, `Client`/`FastClient`, `Out`/`Err`, `OpenConfirm`, `MCPRuntime`, `Embed`, `Copy`, `Version`. A frontend builds it once and calls `RunTurn` per request.
+- `agent.Config` carries the client, tool registry, confirmer, writer, recorder, history and policy knobs; `agent.Run` keeps its control flow.
+- `tools.Registry` is the tool surface; `tools.NewRegistry` takes the guard, writer and callbacks.
+- `config.Profile` is a value snapshot; a frontend resolves it once and passes it down.
+- `llm.Client` is the model transport; `safety.Guard` is the path/command policy.
+- `corestate.New(corestate.Options{...})` builds the per-frontend state and `State.NewSession()` returns the handle for one session; `Remote()` exposes the remote prompt/decision hooks and `MCPState` holds the MCP private answers.
+
+These are the shapes pinned by the extension-hook test so they cannot drift silently.
+
+## The terminal frontend
+
+`cmd/konsolai` decides one-shot versus REPL, builds the profile and the shared MCP runtime, and hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
