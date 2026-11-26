@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
@@ -113,28 +114,28 @@ func (p *batch2Provider) requests() []string {
 
 // batch2Confirm scripts the confirmer and records every question the core asks.
 type batch2Confirm struct {
-	decisions []ui.Decision
+	decisions []interaction.Decision
 	normal    int
 	forced    int
 	prompts   []string
 }
 
-func (c *batch2Confirm) next(summary, preview string) ui.Decision {
+func (c *batch2Confirm) next(summary, preview string) interaction.Decision {
 	c.prompts = append(c.prompts, summary+"|"+preview)
 	if len(c.decisions) == 0 {
-		return ui.Approve
+		return interaction.Approve
 	}
 	d := c.decisions[0]
 	c.decisions = c.decisions[1:]
 	return d
 }
 
-func (c *batch2Confirm) Confirm(summary, preview string) (ui.Decision, string, error) {
+func (c *batch2Confirm) Confirm(summary, preview string) (interaction.Decision, string, error) {
 	c.normal++
 	return c.next(summary, preview), "", nil
 }
 
-func (c *batch2Confirm) ConfirmForced(summary, preview string) (ui.Decision, string, error) {
+func (c *batch2Confirm) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
 	c.forced++
 	return c.next(summary, preview), "", nil
 }
@@ -292,7 +293,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			)
 		},
 		"act-plan-approved": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve}}
 			return batch2Agent(t, []llm.Message{
 				batch2Plan("write a file", "a.txt"),
 				batch2Assistant(batch2Call("w1", "write_file", `{"path":"a.txt","content":"hi"}`)),
@@ -300,7 +301,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			}, conf, func(*agent.Config) {})
 		},
 		"outside-plan-prompt": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve, ui.Approve}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve, interaction.Approve}}
 			return batch2Agent(t, []llm.Message{
 				batch2Plan("write a file", "a.txt"),
 				batch2Assistant(batch2Call("w1", "write_file", `{"path":"b.txt","content":"x"}`)),
@@ -308,7 +309,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			}, conf, func(*agent.Config) {})
 		},
 		"outside-plan-rejected": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve, ui.Reject}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve, interaction.Reject}}
 			return batch2Agent(t, []llm.Message{
 				batch2Plan("write a file", "a.txt"),
 				batch2Assistant(batch2Call("w1", "write_file", `{"path":"b.txt","content":"x"}`)),
@@ -316,7 +317,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			}, conf, func(*agent.Config) {})
 		},
 		"build-file-change": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve}}
 			return batch2Agent(t, []llm.Message{
 				batch2Plan("write a file", "a.txt"),
 				batch2Assistant(batch2Call("w1", "write_file", `{"path":"a.txt","content":"hi"}`)),
@@ -324,7 +325,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			}, conf, func(c *agent.Config) { c.Intent = "build" })
 		},
 		"stopped-max-steps": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve}}
 			return batch2Agent(t, []llm.Message{
 				batch2Assistant(batch2Call("r1", "loop_search", `{"query":"loop"}`)),
 				batch2Assistant(batch2Call("r2", "loop_search", `{"query":"loop"}`)),
@@ -343,7 +344,7 @@ func batch2Cases(t *testing.T) map[string]func() batchRecording {
 			)
 		},
 		"mcp-tool-rejected": func() batchRecording {
-			conf := &batch2Confirm{decisions: []ui.Decision{ui.Approve, ui.Reject}}
+			conf := &batch2Confirm{decisions: []interaction.Decision{interaction.Approve, interaction.Reject}}
 			return batch2Agent(t, []llm.Message{
 				batch2Plan("run a tool", "a.txt"),
 				batch2Assistant(batch2Call("m1", "files__read", `{"path":"x"}`)),
