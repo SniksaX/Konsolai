@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
-	"github.com/SniksaX/Konsolai/internal/ui"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 )
 
 // fakeMCPManager reports canned rows for /mcp list.
@@ -114,7 +115,7 @@ func TestMCPListMasksNoValues(t *testing.T) {
 	fs.Trust = config.MCPTrustReadOnly
 	c.MCP.Servers = map[string]config.MCPServer{"fs": fs}
 	env.Profile = c
-	env.Confirm = fakeConf{d: ui.Approve}
+	env.Interactor = fake.New(interaction.Answer{Choice: interaction.ChoiceApprove})
 	if code := runMCP(context.Background(), env, nil); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
