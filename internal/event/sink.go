@@ -8,6 +8,24 @@ import (
 	"sync"
 )
 
+// PlanEventSink is an optional capability: a frontend that renders its own
+// prompt asks for the plan data (and the matching ConfirmRequired) instead of
+// letting the terminal sink draw it. The terminal sink never wants them.
+type PlanEventSink interface {
+	WantsPlanEvents() bool
+}
+
+// WantsPlanEvents reports whether s opted into PlanShown/ConfirmRequired.
+func WantsPlanEvents(s Sink) bool {
+	if s == nil {
+		return false
+	}
+	if c, ok := s.(PlanEventSink); ok {
+		return c.WantsPlanEvents()
+	}
+	return false
+}
+
 // Sink consumes one typed event stream. Implementations must be safe for the
 // single core goroutine that emits; concurrent frontends should fan out.
 type Sink interface {
