@@ -61,7 +61,10 @@ func Unmarshal(data []byte) (Event, error) {
 		"tool_rejected": func(b []byte) (Event, error) {
 			return decodeInto[ToolRejected](b, "tool_rejected")
 		},
-		"plan_shown":   func(b []byte) (Event, error) { return decodeInto[PlanShown](b, "plan_shown") },
+		"plan_shown": func(b []byte) (Event, error) { return decodeInto[PlanShown](b, "plan_shown") },
+		"confirm_required": func(b []byte) (Event, error) {
+			return decodeInto[ConfirmRequired](b, "confirm_required")
+		},
 		"diff_stat":    func(b []byte) (Event, error) { return decodeInto[DiffStat](b, "diff_stat") },
 		"file_changed": func(b []byte) (Event, error) { return decodeInto[FileChanged](b, "file_changed") },
 		"stats_ready":  func(b []byte) (Event, error) { return decodeInto[StatsReady](b, "stats_ready") },
