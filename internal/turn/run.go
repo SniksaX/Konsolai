@@ -152,7 +152,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		inRepo = true
 	}
 	routedAt := time.Now()
-	understand := ui.Start("understanding")
+	var understand func()
+	if r.Sink != nil {
+		r.Sink.Emit(event.Busy{ID: "understanding", Label: "understanding", On: true})
+		understand = func() { r.Sink.Emit(event.Busy{ID: "understanding", On: false}) }
+	} else {
+		understand = ui.Start("understanding")
+	}
 	routeClient := r.routerClient(ctx)
 	dec, continued := r.continueDecision(req.Text)
 	if !(continued && dec.Reason == "continue-cut") {
@@ -661,12 +667,16 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 	usedMain := client == main
 	t0 := time.Now()
 	streamRows := ui.NewRowCounter(r.out(), theme.TermWidth())
-	gate := &answerGate{dst: streamRows, onRelease: func() {
+	var gateDst io.Writer = streamRows
+	if r.Sink != nil {
+		gateDst = nil
+	}
+	gate := &answerGate{dst: gateDst, onRelease: func() {
 		r.emitBadge(req, string(dec.Intent), false)
 	}}
 	tokCap := r.Profile.AnswerEffortCap(string(dec.EffectiveEffort()))
 	answerTools := answerEscalateTools(client, main)
-	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main))
+	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
 	cut := errors.Is(streamErr, llm.ErrTruncated)
 	if streamErr != nil && !cut && !usedMain && !gate.released {
 		if req.Trace {
@@ -676,10 +686,10 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 		usedMain = true
 		gate.reset()
 		answerTools = answerEscalateTools(client, main)
-		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main))
+		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
-	if strings.TrimSpace(out) != "" && !req.Plain && r.Profile.AnswerPanelOn() && streamRows.Rows() > 0 {
+	if r.Sink == nil && strings.TrimSpace(out) != "" && !req.Plain && r.Profile.AnswerPanelOn() && streamRows.Rows() > 0 {
 		if width, height, ok := ui.AnswerPanelAllowed(r.out(), 0); ok {
 			title := ui.PanelTitle(0)
 			if cut || streamErr != nil {
@@ -699,7 +709,7 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 	}
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
-		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main))
+		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
 	modelTime := time.Since(t0)
@@ -814,7 +824,7 @@ func SanitizeAnswerHistory(hist []llm.Message) []llm.Message {
 }
 
 func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64) (string, llm.Usage, error) {
-	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0)
+	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, nil)
 	return out, usage, err
 }
 
@@ -825,33 +835,63 @@ func answerEscalateTools(client, main *llm.Client) []llm.ToolSpec {
 	return []llm.ToolSpec{EscalateTool}
 }
 
-func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int) (string, []llm.ToolCall, llm.Usage, error) {
+func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
 	if outw == nil {
-		outw = os.Stdout
+		outw = io.Discard
 	}
 	if errw == nil {
-		errw = os.Stderr
+		errw = io.Discard
 	}
 	var filter llm.ThinkFilter
 	var collected strings.Builder
-	live := ui.StartLive("thinking")
+	legacy := sink == nil
+	var live *ui.Live
+	busy := func(label string) {
+		if legacy {
+			live = ui.StartLive(label)
+			return
+		}
+		sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
+	}
+	busySet := func(label string) {
+		if legacy {
+			if live != nil {
+				live.SetLabel(label)
+			}
+			return
+		}
+		sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
+	}
+	busyStop := func() {
+		if legacy {
+			if live != nil {
+				live.Stop()
+			}
+			return
+		}
+		sink.Emit(event.Busy{ID: "answer", On: false})
+	}
+	busy("thinking")
 	first := true
 	var consider streamConsiderer
 	if c, ok := outw.(streamConsiderer); ok {
 		consider = c
 	}
-	body := outw
-	if !plain {
-		body = ui.NewIndentWriter(outw, 4)
+	var rend *ui.Renderer
+	if legacy {
+		body := outw
+		if !plain {
+			body = ui.NewIndentWriter(outw, 4)
+		}
+		rend = ui.NewRenderer(body, plain)
 	}
-	rend := ui.NewRenderer(body, plain)
 	if _, err := client.ResolveModel(ctx); err != nil {
-		live.Stop()
+		busyStop()
 		return "", nil, llm.Usage{}, err
 	}
 	_, maxTok, elide, err := agent.PrepareCall(client, msgs, tools, "answer")
 	if err != nil {
-		live.Stop()
+		busyStop()
 		return "", nil, llm.Usage{}, err
 	}
 	maxTok += reasoningHeadroom
@@ -873,39 +913,60 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	}
 	msg, usage, err := client.StreamTools(ctx, msgs, tools, llm.ChatOptions{
 		Thinking: think, ThinkingBudget: budget, Temperature: temp, TopP: topP, MaxTokens: maxTok,
-		OnProgress: func(p llm.Progress) { live.SetLabel(agent.ProgressLabel("thinking", p)) },
+		OnProgress: func(p llm.Progress) { busySet(agent.ProgressLabel("thinking", p)) },
 	}, func(delta string) error {
 		s := filter.Write(delta)
 		if first && s != "" {
-			live.Stop()
-			ui.BeforeOutput()
+			busyStop()
+			if legacy {
+				ui.BeforeOutput()
+			}
 			first = false
 		}
 		collected.WriteString(s)
-		_, werr := rend.Write([]byte(s))
+		if legacy {
+			_, werr := rend.Write([]byte(s))
+			if consider != nil {
+				consider.Consider(collected.String())
+			}
+			return werr
+		}
+		if s != "" {
+			sink.Emit(event.TextDelta{Text: s})
+		}
 		if consider != nil {
 			consider.Consider(collected.String())
 		}
-		return werr
+		return nil
 	})
 	if first {
-		live.Stop()
+		busyStop()
 	}
 	rest := filter.Flush()
 	collected.WriteString(rest)
 	if rest != "" {
-		_, _ = rend.Write([]byte(rest))
+		if legacy {
+			_, _ = rend.Write([]byte(rest))
+		} else {
+			sink.Emit(event.TextDelta{Text: rest})
+		}
 		if consider != nil {
 			consider.Consider(collected.String())
 		}
 	}
-	_ = rend.Flush()
+	if legacy {
+		_ = rend.Flush()
+	}
 	if consider != nil {
 		consider.Consider(collected.String())
 	}
 	out := strings.TrimLeft(collected.String(), "\r\n")
 	if out == "" {
 		out = strings.TrimLeft(msg.Content, "\r\n")
+	}
+	if !legacy {
+		busyStop()
+		sink.Emit(event.AnswerEnded{Text: out, Kind: event.AnswerStream})
 	}
 	return out, msg.ToolCalls, usage, err
 }
