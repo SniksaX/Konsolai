@@ -11,21 +11,18 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/diff"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
 )
 
 var askRestore = confirmRestoreAnyway
 
-func shouldForceRestore(yes bool) (bool, error) {
+func shouldForceRestore(yes bool, ia interaction.Interactor) (bool, error) {
 	if yes {
 		return false, nil
 	}
-	ans, err := askRestore()
-	if err != nil {
-		return false, err
-	}
-	return ans == "r" || ans == "restore", nil
+	return askRestore(ia)
 }
 
 func runHistory(ctx context.Context, mem *memory.Guard, profile string) int {
@@ -128,7 +125,7 @@ func runPrune(ctx context.Context, mem *memory.Guard, retentionDays int) int {
 	return 0
 }
 
-func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd string, yes bool) int {
+func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd string, yes bool, ia interaction.Interactor) int {
 	s := mem.Store()
 	if s == nil {
 		fmt.Fprintln(os.Stderr, noMemory)
@@ -150,7 +147,7 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 		}
 	}
 	if !yes {
-		ok, err := confirmUndo()
+		ok, err := confirmUndo(ia)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "konsolai:", err)
 			return 1
@@ -177,7 +174,7 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 			}
 			if sha256Hex(cur) != r.AfterHash {
 				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
-				ok, err := shouldForceRestore(yes)
+				ok, err := shouldForceRestore(yes, ia)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "konsolai:", err)
 					return 1
@@ -199,7 +196,7 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 			}
 			if sha256Hex(cur) != r.AfterHash {
 				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
-				ok, err := shouldForceRestore(yes)
+				ok, err := shouldForceRestore(yes, ia)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "konsolai:", err)
 					return 1
@@ -223,21 +220,41 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 	return 0
 }
 
-func confirmRestoreAnyway() (string, error) {
+func confirmRestoreAnyway(ia interaction.Interactor) (bool, error) {
+	if ia != nil {
+		ans, err := ia.Ask(context.Background(), interaction.Question{
+			Kind:    interaction.UndoConfirm,
+			Title:   "restore the file anyway?",
+			Choices: []interaction.Choice{interaction.ChoiceYes, interaction.ChoiceNo},
+			Default: interaction.ChoiceNo,
+		})
+		if err != nil {
+			return false, err
+		}
+		return ans.Decision() == interaction.Approve, nil
+	}
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer f.Close()
 	fmt.Fprint(f, "[r]estore anyway [s]kip ")
 	sc := bufio.NewScanner(f)
 	if !sc.Scan() {
-		return "", sc.Err()
+		return false, sc.Err()
 	}
-	return strings.ToLower(strings.TrimSpace(sc.Text())), nil
+	line := strings.ToLower(strings.TrimSpace(sc.Text()))
+	return line == "r" || line == "restore", nil
 }
 
-func confirmUndo() (bool, error) {
+func confirmUndo(ia interaction.Interactor) (bool, error) {
+	if ia != nil {
+		ans, err := ia.Ask(context.Background(), interaction.UndoConfirmQuestion("undo these files?"))
+		if err != nil {
+			return false, err
+		}
+		return ans.Decision() == interaction.Approve, nil
+	}
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return false, err
