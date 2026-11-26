@@ -14,6 +14,11 @@ import (
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
+// indexDurationFor is the /index success clock seam: it defaults to the
+// duration rag measured with the real clock, and tests replace it so the
+// success line can be recorded byte for byte.
+var indexDurationFor = func(stats rag.IndexStats) time.Duration { return stats.Duration }
+
 func runIndex(ctx context.Context, env *Env, args []string) int {
 	if len(args) == 1 && args[0] == "status" {
 		return indexStatus(ctx, env)
@@ -78,7 +83,7 @@ func runIndex(ctx context.Context, env *Env, args []string) int {
 		return 1
 	}
 	fmt.Fprintf(env.out(), "indexed %d files (%d chunks, %d unchanged) in %s\n",
-		stats.Indexed, stats.Chunks, stats.Unchanged, formatIndexDur(stats.Duration))
+		stats.Indexed, stats.Chunks, stats.Unchanged, formatIndexDur(indexDurationFor(stats)))
 	if stats.Orphans > 0 {
 		fmt.Fprintf(env.out(), "repaired %d memory_files rows with zero chunks\n", stats.Orphans)
 	}
