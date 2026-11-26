@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
@@ -36,32 +36,48 @@ func remoteAnswer(line string) bool {
 	return yes && valid
 }
 
-// askRemoteOnEditor reads the remote confirmation through the REPL editor
-// instead of os.Stdin, so history, arrows and paste work and the REPL keeps
-// ownership of the terminal. Ctrl+C and Ctrl+D decline, like a typed n.
-func askRemoteOnEditor(host string) (bool, error) {
-	// Stop the spinner and clear its line before the modal prompt: a live
-	// spinner must never paint over the y/N question.
-	ui.PauseLive()
-	defer ui.ResumeLive()
-	for attempt := 0; attempt < 2; attempt++ {
-		line, err := commands.ReadLineFromEditor(context.Background(), remotePromptText(host))
-		if err != nil {
-			if errors.Is(err, ErrInterrupt) || errors.Is(err, ErrEOF) || errors.Is(err, io.EOF) {
-				return false, nil
-			}
-			return false, err
-		}
-		if yes, valid := remoteReply(line); valid {
-			return yes, nil
-		}
+// remotePromptFromInteractor answers the remote gate through the typed seam.
+// A cancelled question is a decline with no error, exactly like Ctrl+C or EOF
+// on the old editor prompt; a prompt failure is returned as an error.
+func remotePromptFromInteractor(ctx context.Context, i interaction.Interactor, host string) (bool, error) {
+	ans, err := i.Ask(ctx, interaction.RemoteConfirmQuestion(host))
+	if err != nil {
+		return false, err
 	}
-	return false, fmt.Errorf("config: remote confirmation needs y or n")
+	return ans.Decision() == interaction.Approve, nil
 }
 
-// wireRemotePrompt routes the remote y/n question through the REPL's editor
-// reader. The returned func puts the stdin prompt back when the REPL exits.
-func wireRemotePrompt() (restore func()) {
-	config.SetRemotePrompt(askRemoteOnEditor)
+// promptLineFromEditor adapts the REPL editor to ui.PromptLineReader. The REPL
+// editor reports Ctrl+C and Ctrl+D as its own errors; the terminal interactor
+// only needs to know that the user cancelled.
+func promptLineFromEditor(read func(ctx context.Context, prompt string) (string, error)) ui.PromptLineReader {
+	return func(ctx context.Context, prompt string) (string, error) {
+		line, err := read(ctx, prompt)
+		if err != nil {
+			if errors.Is(err, ErrInterrupt) || errors.Is(err, ErrEOF) || errors.Is(err, io.EOF) {
+				return "", context.Canceled
+			}
+			return "", err
+		}
+		return line, nil
+	}
+}
+
+// wireRemotePrompt routes the remote y/n question through the interactor. The
+// returned func puts the one-shot prompt back when the REPL exits.
+func wireRemotePrompt(i interaction.Interactor) (restore func()) {
+	if i == nil {
+		return func() {}
+	}
+	config.SetRemotePrompt(func(host string) (bool, error) {
+		return remotePromptFromInteractor(context.Background(), i, host)
+	})
 	return func() { config.SetRemotePrompt(nil) }
+}
+
+// installEditorPromptReader lets the terminal interactor use the REPL editor
+// for its line questions. The returned func removes the hook on exit.
+func installEditorPromptReader(read func(ctx context.Context, prompt string) (string, error)) (restore func()) {
+	ui.SetPromptLineReader(promptLineFromEditor(read))
+	return func() { ui.SetPromptLineReader(nil) }
 }

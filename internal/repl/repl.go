@@ -194,10 +194,19 @@ func Run(ctx context.Context, cfg Config) int {
 	if s, ok := rd.(interface{ SetMenuEnv(*commands.Env) }); ok {
 		s.SetMenuEnv(env)
 	}
-	commands.SetEditorLineReader(func(ctx context.Context, prompt string) (string, error) {
+	editorRead := func(ctx context.Context, prompt string) (string, error) {
 		return rd.ReadLine(ctx, prompt)
-	})
-	restoreRemotePrompt := wireRemotePrompt()
+	}
+	commands.SetEditorLineReader(editorRead)
+	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.yes
+	}})
+	env.Interactor = interactor
+	restorePromptReader := installEditorPromptReader(editorRead)
+	defer restorePromptReader()
+	restoreRemotePrompt := wireRemotePrompt(interactor)
 	defer restoreRemotePrompt()
 	if s, ok := rd.(interface{ SetEscTimeout(func() time.Duration) }); ok && env != nil {
 		s.SetEscTimeout(func() time.Duration { return env.Profile.EscTimeout() })

@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/clip"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/embed"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
@@ -85,6 +86,10 @@ type Env struct {
 	Session      map[string]string
 	MCP          MCPManager
 	seen         *serverSeen
+	// Interactor is the typed confirmation seam. When set, commands that
+	// confirm through the adapter ask it first and fall back to Confirm only
+	// when it is nil.
+	Interactor interaction.Interactor
 }
 
 func (e *Env) out() io.Writer {
