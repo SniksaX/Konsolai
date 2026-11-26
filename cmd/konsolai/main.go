@@ -309,6 +309,17 @@ func run() int {
 		}
 	}
 	isRepl := inv.Slash == "" && inv.Cmd == cmdRequest && strings.TrimSpace(inv.Request) == "" && stdinIsTTY() && stdoutIsTTY()
+	// One terminal event sink per frontend; the REPL reuses this runner.
+	terminalSink := ui.NewEventSink(ui.EventSinkOptions{
+		Out:          os.Stdout,
+		Err:          os.Stderr,
+		Plain:        inv.Plain,
+		Panel:        prof.AnswerPanelOn(),
+		JSONMaxLines: prof.JSONMaxLines(),
+		Trace:        inv.Trace,
+		ShowSummary:  prof.ShowStatsLine(),
+	})
+	runner.Sink = terminalSink
 	// One-shot runs ask the remote-model and private-server questions through
 	// the same terminal interactor the REPL uses; the REPL installs its own
 	// interactor and keeps the historical stdin private-server prompt.
