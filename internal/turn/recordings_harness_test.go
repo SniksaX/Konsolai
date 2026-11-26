@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
@@ -412,6 +413,9 @@ func TestRecordBatch2(t *testing.T) {
 	path := "recordings_data_test.go"
 	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if out, err := exec.Command("gofmt", "-w", path).CombinedOutput(); err != nil {
+		t.Fatalf("gofmt %s: %v %s", path, err, out)
 	}
 	t.Logf("wrote %s with %d recordings", path, len(names))
 }
