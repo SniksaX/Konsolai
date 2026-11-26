@@ -353,6 +353,7 @@ func oneLine(s string) string {
 	return s
 }
 
+func (a *proposePlanAction) PlanSteps() []string    { return a.steps }
 func (a *proposePlanAction) PlanFiles() []string    { return a.files }
 func (a *proposePlanAction) PlanCommands() []string { return a.commands }
 func (a *proposePlanAction) PlanTools() []string    { return a.tools }
