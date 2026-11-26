@@ -127,7 +127,7 @@ func runPrune(ctx context.Context, env *Env, _ []string) int {
 
 func runUndo(ctx context.Context, env *Env, _ []string) int {
 	if env.Undo != nil {
-		return env.Undo(ctx)
+		return env.Undo(ctx, env.Interactor)
 	}
 	fmt.Fprintln(env.errw(), "undo is unavailable")
 	return 1
