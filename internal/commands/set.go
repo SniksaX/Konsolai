@@ -148,22 +148,6 @@ func runSet(ctx context.Context, env *Env, args []string) int {
 	return commitKey(env, k, strings.Join(rest[1:], " "), session, false)
 }
 
-func setOne(env *Env, path string, args []string, session bool) int {
-	k, ok := config.KeyByPath(path)
-	if !ok {
-		fmt.Fprintln(env.errw(), "unknown setting")
-		return 2
-	}
-	if len(args) == 0 {
-		fmt.Fprint(env.out(), describeKey(env, k))
-		return 0
-	}
-	if args[0] == "default" {
-		return commitKey(env, k, "", session, true)
-	}
-	return commitKey(env, k, strings.Join(args, " "), session, false)
-}
-
 func setBoolKey(env *Env, path string, args []string, session bool) int {
 	return setOne(env, path, args, session)
 }
@@ -886,48 +870,6 @@ func removeModel(env *Env, name string, session bool) int {
 		}
 	}
 	fmt.Fprintln(env.out(), "from the next turn")
-	return 0
-}
-
-func commitKey(env *Env, k config.Key, raw string, session, remove bool) int {
-	if k.Secret && !remove && configURLPassword(raw) {
-		fmt.Fprintf(env.errw(), "%s is a secret; a password is not allowed (use ~/.pgpass or the environment)\n", k.Path)
-		return 2
-	}
-	c := env.Profile
-	if remove {
-		k.ResetDefault(&c)
-	} else if err := k.SetString(&c, raw); err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 2
-	}
-	env.Profile = c
-	if env.Runner != nil {
-		env.Runner.Profile = c
-		if k.Apply == config.ApplyNext || k.Apply == config.ApplyRestart {
-			env.Runner.RebindNext = true
-		}
-	}
-	if session {
-		if env.Session == nil {
-			env.Session = map[string]string{}
-		}
-		if remove {
-			env.Session[k.Path] = "default"
-		} else {
-			env.Session[k.Path] = k.Present(c)
-		}
-	} else if err := config.SetFileKey(configPath(env), k.Path, k.Present(c), remove); err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	applyLive(env, k)
-	fmt.Fprintln(env.out(), k.ApplyPhrase())
-	if !session {
-		if name, ok := k.EnvOverride(); ok {
-			fmt.Fprintln(env.out(), ui.Current().Muted("overridden by "+name+" in this shell"))
-		}
-	}
 	return 0
 }
 
