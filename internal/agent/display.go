@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/SniksaX/Konsolai/internal/event"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +14,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func FormatTokens(n int) string {
@@ -234,18 +232,6 @@ func dumpTrace(session string, step int, msg llm.Message) {
 	_ = os.WriteFile(path, b, 0600)
 }
 
-func PrintSummary(w io.Writer, intent string, s Stats) {
-	if w == nil {
-		return
-	}
-	line := FormatSummary(intent, s)
-	if line == "" {
-		return
-	}
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "    "+ui.Current().Muted(line))
-}
-
 func FormatStatsLine(s Stats) string {
 	line := fmt.Sprintf("stats: steps=%d rejects=%d outside_plan=%d", s.Steps, s.Rejects, s.OutsidePlan)
 	if s.MCPCalls > 0 {
@@ -262,28 +248,12 @@ func FormatStatsLine(s Stats) string {
 	return line
 }
 
-func PrintTrace(w io.Writer, step int, think bool, d time.Duration, in, out, thinkTok, window int, names []string) {
-	if w == nil {
-		return
-	}
-	fmt.Fprintln(w, FormatTrace(step, think, d, in, out, thinkTok, window, names))
-}
-
-// FormatTraceServing names the model that served the call before the trace
-// fields. An empty Model keeps the plain trace line.
 func FormatTraceServing(m Model, step int, think bool, d time.Duration, in, out, thinkTok, window int, names []string) string {
 	line := FormatTrace(step, think, d, in, out, thinkTok, window, names)
 	if !m.Valid() {
 		return line
 	}
 	return "  model " + m.Label() + " " + strings.TrimPrefix(line, "  ")
-}
-
-func PrintTraceServing(w io.Writer, m Model, step int, think bool, d time.Duration, in, out, thinkTok, window int, names []string) {
-	if w == nil {
-		return
-	}
-	fmt.Fprintln(w, FormatTraceServing(m, step, think, d, in, out, thinkTok, window, names))
 }
 
 func ShortModel(id string) string {
@@ -298,13 +268,6 @@ func ShortModel(id string) string {
 
 func FormatRouter(model string, d time.Duration, effort string) string {
 	return fmt.Sprintf("router %s %s · effort %s", ShortModel(model), formatDuration(d), effort)
-}
-
-func PrintRouter(w io.Writer, model string, d time.Duration, effort string) {
-	if w == nil {
-		return
-	}
-	fmt.Fprintln(w, FormatRouter(model, d, effort))
 }
 
 func shortArgSummary(raw string) string {
@@ -324,16 +287,6 @@ func shortArgSummary(raw string) string {
 	return s
 }
 
-func printReject(w io.Writer, name, args, reason string) {
-	if w == nil {
-		return
-	}
-	ui.BeforeOutput()
-	callLine, rejectLine := ui.RejectCall(name, shortArgSummary(args), reason)
-	fmt.Fprintln(w, ui.CallIndent+callLine)
-	fmt.Fprintln(w, ui.OutIndent+rejectLine)
-}
-
 func longerText(a, b string) string {
 	a = trimLeadingBlanks(a)
 	b = trimLeadingBlanks(b)
@@ -341,34 +294,6 @@ func longerText(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// writeFinalAnswer frames the final answer in a panel when the caller allows
-// it and the terminal has room; otherwise it renders exactly as before.
-func writeFinalAnswer(cfg Config, w io.Writer, text string, plain bool) {
-	if cfg.AnswerPanel && !plain {
-		if width, _, ok := ui.AnswerPanelAllowed(w, 0); ok {
-			// A panel taller than the screen is fine here: the terminal scrolls.
-			fmt.Fprint(w, ui.AnswerPanel("Done", text, width, cfg.JSONMaxLines))
-			return
-		}
-	}
-	writeAnswer(w, text, plain)
-}
-
-func writeAnswer(w io.Writer, text string, plain bool) {
-	ui.BeforeOutput()
-	text = ui.CollapseBlankLines(text)
-	if plain {
-		fmt.Fprintln(w, text)
-		return
-	}
-	r := ui.NewRenderer(ui.NewIndentWriter(w, 4), false)
-	_, _ = r.Write([]byte(text))
-	if !strings.HasSuffix(text, "\n") {
-		_, _ = r.Write([]byte("\n"))
-	}
-	_ = r.Flush()
 }
 
 func toolPrintedOutput(name string, r tools.Result) bool {
@@ -402,40 +327,30 @@ func displayMeta(r tools.Result) string {
 	return s
 }
 
-// busyIndicator is the one place the agent starts and stops a spinner. With a
-// wired sink the frontend owns it through Busy events; a nil sink keeps the
-// legacy ui spinner.
+// busyIndicator is the one place the agent starts and stops a spinner. The
+// frontend owns it through Busy events; a nil sink draws nothing.
 type busyIndicator struct {
 	sink event.Sink
 	id   string
-	live *ui.Live
 }
 
 func startBusy(cfg Config, id, label string) busyIndicator {
-	if cfg.Sink != nil {
-		cfg.Sink.Emit(event.Busy{ID: id, Label: label, On: true})
-		return busyIndicator{sink: cfg.Sink, id: id}
+	if cfg.Sink == nil {
+		return busyIndicator{}
 	}
-	return busyIndicator{live: ui.StartLive(label)}
+	cfg.Sink.Emit(event.Busy{ID: id, Label: label, On: true})
+	return busyIndicator{sink: cfg.Sink, id: id}
 }
 
 func (b busyIndicator) SetLabel(label string) {
 	if b.sink != nil {
 		b.sink.Emit(event.Busy{ID: b.id, Label: label, On: true})
-		return
-	}
-	if b.live != nil {
-		b.live.SetLabel(label)
 	}
 }
 
 func (b busyIndicator) Stop() {
 	if b.sink != nil {
 		b.sink.Emit(event.Busy{ID: b.id, On: false})
-		return
-	}
-	if b.live != nil {
-		b.live.Stop()
 	}
 }
 
