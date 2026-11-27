@@ -12,20 +12,32 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
-func runStatus(ctx context.Context, env *Env, _ []string) int {
+func runStatus(ctx context.Context, env *Env, args []string) int {
+	res, err := statusData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// statusData builds the /status rows as typed key/value data. The renderer
+// keeps the historical label column and the muted "not configured" values.
+func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
+	rows := make([]result.KeyValue, 0, 24)
+	add := func(key, value string) { rows = append(rows, result.KeyValue{Key: key, Value: value}) }
+	addMuted := func(key, value string) {
+		rows = append(rows, result.KeyValue{Key: key, Value: value, Style: result.StyleMuted})
+	}
 	ver := env.Version
 	if ver == "" {
 		ver = "dev"
 	}
-	fmt.Fprintf(env.out(), "version        %s\n", ver)
-	fmt.Fprintf(env.out(), "profile        %s\n", env.Profile.Name)
+	add("version", ver)
+	add("profile", env.Profile.Name)
 	ep := env.Profile.MainEndpoint()
 	probe := modelsProbe(ctx, env.Profile, env.Profile.Roles.Main, ep)
-	fmt.Fprintf(env.out(), "endpoint       %s  %s\n", endpointHost(ep, env.Profile.ModelRemote(env.Profile.Roles.Main)), probe.reach)
+	add("endpoint", endpointHost(ep, env.Profile.ModelRemote(env.Profile.Roles.Main))+"  "+probe.reach)
 	model := env.Profile.MainModelID()
 	configured := strings.TrimSpace(model)
 	note := ""
@@ -41,10 +53,6 @@ func runStatus(ctx context.Context, env *Env, _ []string) int {
 				model = dashIfEmpty(model)
 			}
 		}
-		// The probe runs before the client resolves and may be stale. Only a
-		// configured id is checked against it; an id the client resolved from
-		// the server is already the server's answer, so noting the earlier
-		// probe there would contradict a successful resolution.
 		if configured != "" && probe.kind == llm.ProbeOK && !containsID(probe.ids, model) {
 			note = "  (not served; server serves: " + strings.Join(limitNames(probe.ids, 8), ", ") + ")"
 		}
@@ -56,16 +64,16 @@ func runStatus(ctx context.Context, env *Env, _ []string) int {
 	if model == "" {
 		model = "-"
 	}
-	fmt.Fprintf(env.out(), "model          %s%s\n", model, note)
+	add("model", model+note)
 	if win > 0 {
-		fmt.Fprintf(env.out(), "context        %d\n", win)
+		add("context", fmt.Sprintf("%d", win))
 	} else {
-		fmt.Fprintln(env.out(), "context        unknown")
+		add("context", "unknown")
 	}
 	fastReach := ""
 	if !env.Profile.FastOn() {
-		fmt.Fprintf(env.out(), "fast_endpoint  %s\n", ui.Current().Muted("not configured"))
-		fmt.Fprintf(env.out(), "fast_model     %s\n", ui.Current().Muted("not configured"))
+		addMuted("fast_endpoint", "not configured")
+		addMuted("fast_model", "not configured")
 	} else {
 		fastEp := env.Profile.FastEndpoint()
 		fastProbe := modelsProbe(ctx, env.Profile, env.Profile.Roles.Fast, fastEp)
@@ -88,8 +96,8 @@ func runStatus(ctx context.Context, env *Env, _ []string) int {
 		if fastModel == "" {
 			fastModel = "-"
 		}
-		fmt.Fprintf(env.out(), "fast_endpoint  %s  %s\n", endpointHost(fastEp, env.Profile.ModelRemote(env.Profile.Roles.Fast)), fastReach)
-		fmt.Fprintf(env.out(), "fast_model     %s%s\n", fastModel, fastNote)
+		add("fast_endpoint", endpointHost(fastEp, env.Profile.ModelRemote(env.Profile.Roles.Fast))+"  "+fastReach)
+		add("fast_model", fastModel+fastNote)
 	}
 	routing := "main"
 	if env.Runner != nil && env.Runner.RouterSource != "" {
@@ -97,38 +105,40 @@ func runStatus(ctx context.Context, env *Env, _ []string) int {
 	} else if strings.HasPrefix(fastReach, "ok") {
 		routing = "fast"
 	}
-	fmt.Fprintf(env.out(), "routing        %s\n", routing)
-	fmt.Fprintf(env.out(), "database       %s\n", dbStatus(ctx, env))
+	add("routing", routing)
+	add("database", dbStatus(ctx, env))
 	cwd := env.Cwd
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	fmt.Fprintf(env.out(), "cwd            %s\n", cwd)
-	fmt.Fprintf(env.out(), "repo           %s\n", repo.Root(cwd))
-	fmt.Fprintf(env.out(), "clipboard      %s\n", clipBackend(os.Environ()))
+	add("cwd", cwd)
+	add("repo", repo.Root(cwd))
+	add("clipboard", clipBackend(os.Environ()))
 	pol := env.Profile.Agent.BuildThinking
 	if pol == "" {
 		pol = "plan_step"
 	}
-	fmt.Fprintf(env.out(), "build_thinking %s\n", pol)
+	add("build_thinking", pol)
 	if env.Profile.EmbedURL() == "" {
-		fmt.Fprintf(env.out(), "embed          %s\n", ui.Current().Muted("not configured"))
+		addMuted("embed", "not configured")
 	} else {
-		fmt.Fprintf(env.out(), "embed          %s  %s\n", turn.EndpointHost(env.Profile.EmbedURL()), httpReach(ctx, env.Profile.EmbedURL()))
+		add("embed", turn.EndpointHost(env.Profile.EmbedURL())+"  "+httpReach(ctx, env.Profile.EmbedURL()))
 	}
-	writeEmbedDims(ctx, env)
+	if model, index, state, _ := embedIndexState(ctx, env); state == embedMatch || state == embedMismatch {
+		add("embed dims", fmt.Sprintf("%d (index %d)", model, index))
+	}
 	if env.Profile.RerankURL() == "" {
-		fmt.Fprintf(env.out(), "rerank         %s\n", ui.Current().Muted("not configured"))
+		addMuted("rerank", "not configured")
 	} else {
-		fmt.Fprintf(env.out(), "rerank         %s  %s\n", turn.EndpointHost(env.Profile.RerankURL()), httpReach(ctx, env.Profile.RerankURL()))
+		add("rerank", turn.EndpointHost(env.Profile.RerankURL())+"  "+httpReach(ctx, env.Profile.RerankURL()))
 	}
-	writeMCPStatus(ctx, env)
+	rows = append(rows, mcpStatusRows(ctx, env)...)
 	if env.Mem != nil && env.Mem.Store() != nil && env.Mem.Store().RAGAvailable(ctx) {
 		pid := env.ProjectID
 		counts, err := env.Mem.Store().ChunkCounts(ctx, env.Profile.Name, pid)
 		if err == nil {
-			fmt.Fprintf(env.out(), "chunks         turn=%d summary=%d web=%d code=%d\n",
-				counts["turn"], counts["summary"], counts["web"], counts["code"])
+			add("chunks", fmt.Sprintf("turn=%d summary=%d web=%d code=%d",
+				counts["turn"], counts["summary"], counts["web"], counts["code"]))
 		}
 		indexed := "no"
 		if pid != nil {
@@ -136,11 +146,36 @@ func runStatus(ctx context.Context, env *Env, _ []string) int {
 				indexed = "yes"
 			}
 		}
-		fmt.Fprintf(env.out(), "project index  %s\n", indexed)
+		add("project index", indexed)
 	} else if env.Profile.RAGEnabled() {
-		fmt.Fprintln(env.out(), "rag            unavailable")
+		add("rag", "unavailable")
 	}
-	return 0
+	return result.Result{Items: []result.Item{result.KeyValues{Rows: rows}}}, nil
+}
+
+// mcpStatusRows is the data form of writeMCPStatus: the same labels, count,
+// server details and capped tool lines, aligned by the renderer.
+func mcpStatusRows(ctx context.Context, env *Env) []result.KeyValue {
+	if env == nil {
+		return nil
+	}
+	rows := mcpRows(ctx, env)
+	if len(rows) == 0 {
+		return []result.KeyValue{{Key: mcpStatusLabel, Value: "not configured", Style: result.StyleMuted}}
+	}
+	up, total := mcpKnownCount(env)
+	out := []result.KeyValue{{Key: mcpStatusLabel, Value: mcpCountText(up, total)}}
+	for _, r := range rows {
+		out = append(out, result.KeyValue{Key: mcpStatusLabel, Value: r.Name + "  " + mcpDetail(r)})
+		shown, more := mcpShownTools(r)
+		for _, tool := range shown {
+			out = append(out, result.KeyValue{Key: mcpToolLabel, Value: r.Name + ": " + tool})
+		}
+		if more > 0 {
+			out = append(out, result.KeyValue{Key: mcpToolLabel, Value: fmt.Sprintf("%s: +%d more tools", r.Name, more)})
+		}
+	}
+	return out
 }
 
 // endpointHost is the endpoint host plus the remote marker /set model appends
