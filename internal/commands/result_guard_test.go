@@ -18,6 +18,8 @@ import (
 var migratedResultCommands = []string{
 	"help",
 	"doctor",
+	"save",
+	"pdf",
 	"new",
 	"remember",
 	"forget",
