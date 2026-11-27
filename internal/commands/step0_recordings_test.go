@@ -13,7 +13,9 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // Step 0 of the command-as-data work: the exact Out/Err bytes and exit code of
@@ -94,6 +96,24 @@ func step0Run(t *testing.T, site *step0Site, fn func() int) step0Recording {
 func step0Out(t *testing.T, site *step0Site, env *Env, out, errb fmt.Stringer, code int) step0Recording {
 	t.Helper()
 	return step0Recording{Out: site.normalize(out.String()), Err: site.normalize(errb.String()), Code: code}
+}
+
+// step0RenderData runs one migrated data path and renders it exactly like
+// Dispatch does, for the commands whose command-level dispatch is still legacy.
+func step0RenderData(t *testing.T, site *step0Site, env *Env, out, errb *bytes.Buffer, res result.Result, err error) step0Recording {
+	t.Helper()
+	code := res.ExitCode
+	if err != nil {
+		fmt.Fprintln(errb, err)
+		code = 1
+	} else {
+		renderer := ui.NewResultRenderer(ui.ResultOptions{Out: out, Err: errb, Plain: env.Plain})
+		if renderErr := renderer.Render(res); renderErr != nil {
+			fmt.Fprintln(errb, renderErr)
+			code = 1
+		}
+	}
+	return step0Out(t, site, env, out, errb, code)
 }
 
 func step0HistItems() []histItem {
@@ -357,28 +377,28 @@ var step0Cases = []step0Case{
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		code := runSet(context.Background(), env, []string{"steps", "20"})
-		return step0Out(t, site, env, out, errb, code)
+		res, err := setOneResult(env, "agent.max_steps.act", []string{"20"}, false)
+		return step0RenderData(t, site, env, out, errb, res, err)
 	}},
 	{Name: "set.show", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
-		code := runSet(context.Background(), env, []string{"top_p"})
-		return step0Out(t, site, env, out, errb, code)
+		res, err := setOneResult(env, "llm.top_p", nil, false)
+		return step0RenderData(t, site, env, out, errb, res, err)
 	}},
 	{Name: "set.theme", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		code := runSet(context.Background(), env, []string{"theme", "jade"})
-		return step0Out(t, site, env, out, errb, code)
+		res, err := setOneResult(env, "ui.theme", []string{"jade"}, false)
+		return step0RenderData(t, site, env, out, errb, res, err)
 	}},
 	{Name: "set.default.theme", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		code := runSet(context.Background(), env, []string{"default", "theme"})
-		return step0Out(t, site, env, out, errb, code)
+		res, err := setOneResult(env, "ui.theme", []string{"default"}, false)
+		return step0RenderData(t, site, env, out, errb, res, err)
 	}},
 	{Name: "set.provider", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
