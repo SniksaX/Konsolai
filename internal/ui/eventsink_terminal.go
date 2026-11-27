@@ -263,17 +263,23 @@ func (s *EventSink) ContinueLine(title string) {
 
 // Compacted renders the muted compaction line on Out (or Err when errStream).
 func (s *EventSink) Compacted(n, beforeTok, afterTok, window int, errStream bool) {
-	bp, ap := 0, 0
-	if window > 0 {
-		bp = int(float64(beforeTok) / float64(window) * 100)
-		ap = int(float64(afterTok) / float64(window) * 100)
-	}
-	line := Current().Muted(fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap))
+	line := CompactedLine(n, beforeTok, afterTok, window)
 	if errStream {
 		fmt.Fprintln(s.errw, line)
 		return
 	}
 	fmt.Fprintln(s.out, line)
+}
+
+// CompactedLine is the historical muted compaction line, for a frontend that
+// prints it directly (the REPL).
+func CompactedLine(n, beforeTok, afterTok, window int) string {
+	bp, ap := 0, 0
+	if window > 0 {
+		bp = int(float64(beforeTok) / float64(window) * 100)
+		ap = int(float64(afterTok) / float64(window) * 100)
+	}
+	return Current().Muted(fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap))
 }
 
 // Attached renders one muted attachment line.
