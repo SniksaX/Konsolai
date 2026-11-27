@@ -104,6 +104,7 @@ var decoders = map[string]func([]byte) (Item, error){
 	"table":      func(b []byte) (Item, error) { return decodeInto[Table](b, "table") },
 	"key_values": func(b []byte) (Item, error) { return decodeInto[KeyValues](b, "key_values") },
 	"heading":    func(b []byte) (Item, error) { return decodeInto[Heading](b, "heading") },
+	"runs":       func(b []byte) (Item, error) { return decodeInto[Runs](b, "runs") },
 	"list":       func(b []byte) (Item, error) { return decodeInto[List](b, "list") },
 	"diff":       func(b []byte) (Item, error) { return decodeInto[Diff](b, "diff") },
 	"status":     func(b []byte) (Item, error) { return decodeInto[Status](b, "status") },
