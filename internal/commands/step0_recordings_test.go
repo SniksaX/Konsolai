@@ -320,14 +320,14 @@ var step0Cases = []step0Case{
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.Profile.Name = "home"
-		code := runConfig(context.Background(), env, []string{"show"})
+		code := Default().Dispatch(context.Background(), env, "config", []string{"show"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "config.path", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		path := step0ConfigFile(t, site, "defaults: {}\n")
 		env.ConfigPath = path
-		code := runConfig(context.Background(), env, []string{"path"})
+		code := Default().Dispatch(context.Background(), env, "config", []string{"path"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "config.validate", Run: func(t *testing.T, site *step0Site) step0Recording {
@@ -335,7 +335,7 @@ var step0Cases = []step0Case{
 		path := step0ConfigFile(t, site, "profiles:\n  default: {}\n")
 		env.ConfigPath = path
 		env.Profile.Name = "default"
-		code := runConfig(context.Background(), env, []string{"validate"})
+		code := Default().Dispatch(context.Background(), env, "config", []string{"validate"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "config.validate.bad", Run: func(t *testing.T, site *step0Site) step0Recording {
@@ -343,14 +343,14 @@ var step0Cases = []step0Case{
 		path := step0ConfigFile(t, site, "profiles:\n  default:\n    llm:\n      endpoint: not-a-url\n")
 		env.ConfigPath = path
 		env.Profile.Name = "default"
-		code := runConfig(context.Background(), env, []string{"validate"})
+		code := Default().Dispatch(context.Background(), env, "config", []string{"validate"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "config.diff", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		path := step0ConfigFile(t, site, "defaults:\n  llm:\n    temperature:\n      answer: 0.4\n")
 		env.ConfigPath = path
-		code := runConfig(context.Background(), env, []string{"diff"})
+		code := Default().Dispatch(context.Background(), env, "config", []string{"diff"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.scalar", Run: func(t *testing.T, site *step0Site) step0Recording {
