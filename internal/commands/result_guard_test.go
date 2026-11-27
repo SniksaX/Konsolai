@@ -18,6 +18,10 @@ import (
 var migratedResultCommands = []string{
 	"show",
 	"status",
+	"facts",
+	"diff",
+	"output",
+	"recall",
 }
 
 type resultSpy struct {
