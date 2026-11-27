@@ -602,7 +602,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.skipSummary = true
 					return err
 				}
-				printReject(cfg.Out, call.Function.Name, call.Function.Arguments, err.Error())
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: err.Error(), Args: shortArgSummary(call.Function.Arguments)})
 				st.Rejects++
 				content := "error: " + err.Error()
 				failKey := call.Function.Name + "\x00" + call.Function.Arguments
@@ -826,7 +826,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			finish := action.Kind() == tools.Final
 			if call.Function.Name == "read_file" {
-				if skipped, tm := skipCoveredRead(action, call, state.readSpans, msgs, cfg.Out); skipped {
+				if skipped, tm := skipCoveredRead(action, call, state.readSpans, msgs, cfg); skipped {
 					msgs = append(msgs, tm)
 					_ = rec.Message(ctx, tm)
 					lastReadOnly = len(msgs) - 1
@@ -943,9 +943,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if state.printedBlock {
 					fmt.Fprintln(cfg.Out)
 				}
-				if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
-					writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
-				}
+				emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
 				for _, claim := range UnverifiedClaims(text, state.verified) {
 					sinkWarnLine(cfg, "· not verified: "+claim)
 				}
