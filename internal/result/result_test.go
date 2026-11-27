@@ -10,12 +10,14 @@ func sampleItems() []Item {
 	return []Item{
 		Text{Text: "hello", Markdown: true},
 		Table{
+			NoPad:   true,
 			Columns: []Column{{Header: "name", Align: AlignLeft}, {Header: "count", Align: AlignRight}},
 			Rows: [][]Cell{
 				{{Text: "a", Style: StyleMuted}, {Text: "1"}},
 				{{Text: "b", Style: StyleAccent}, {Text: "22", Style: StyleSuccess}},
 			},
 		},
+		Heading{Text: "stats  week"},
 		KeyValues{Rows: []KeyValue{{Key: "version", Value: "dev"}, {Key: "model", Value: "m", Style: StyleMuted}}},
 		List{Items: []string{"one", "two"}, Ordered: true},
 		Diff{Files: []FileDiff{{Path: "a.txt", Diff: "--- a\n+++ b\n"}, {Path: "b.txt"}}},
