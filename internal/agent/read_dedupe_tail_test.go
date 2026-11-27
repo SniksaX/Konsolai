@@ -44,7 +44,7 @@ func TestReadDedupeDoesNotSkipTruncatedTail(t *testing.T) {
 		assistant(call("2", "read_file", `{"path":"big.txt","start_line":2300,"end_line":2305}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
-	err := Run(context.Background(), Config{
+	err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 6,
 	}, "sys", "task")
@@ -76,7 +76,7 @@ func TestReadDedupeByteCapTail(t *testing.T) {
 		assistant(call("2", "read_file", `{"path":"wide.txt","start_line":950,"end_line":960}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
-	err := Run(context.Background(), Config{
+	err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 6,
 	}, "sys", "task")
