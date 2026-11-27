@@ -55,7 +55,7 @@ func TestBeforePlanOnlyReadOnlyTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: io.Discard,
 		RequirePlan: true, MaxSteps: 6, Intent: "build",
