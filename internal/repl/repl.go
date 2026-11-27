@@ -802,7 +802,7 @@ func runCompact(ctx context.Context, r *turn.Runner, env *commands.Env, st *sess
 		r.Ingest.EnqueueSummary(turn.UpsertProject(ctx, env.Mem, st.cwd), st.id, sum, upto)
 	}
 	after := r.Client.EstimatePromptTokens(turn.HistoryWithSummary(hist, sum, upto), nil)
-	turn.PrintCompacted(env.Out, upto, before, after, win)
+	fmt.Fprintln(env.Out, ui.CompactedLine(upto, before, after, win))
 	return 0
 }
 
