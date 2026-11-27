@@ -11,13 +11,13 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func UpsertProject(ctx context.Context, mem *memory.Guard, cwd string) *int64 {
@@ -403,13 +403,8 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 	r.Serving = agent.Model{Name: "facts", Role: "local"}
 	r.LastWindow = 0
 	r.LastPromptTokens = 0
-	ui.BeforeOutput()
-	if req.Plain {
-		fmt.Fprintln(r.out(), answer)
-	} else {
-		rend := ui.NewRenderer(ui.NewIndentWriter(r.out(), 4), false)
-		_, _ = rend.Write([]byte(answer))
-		_ = rend.Flush()
+	if r.Sink != nil {
+		r.Sink.Emit(event.AnswerEnded{Text: answer, Kind: event.AnswerFinal})
 	}
 	return Result{SessionID: sessionID, Intent: string(intent.Answer), ExitCode: 0, Answer: answer}
 }
