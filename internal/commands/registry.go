@@ -37,6 +37,9 @@ type Command struct {
 	// result through the terminal frontend and returns its exit code; the
 	// legacy Run stays for commands that are not migrated yet.
 	RunResult func(ctx context.Context, env *Env, args []string) (result.Result, error)
+	// UseResult picks the data path by arguments when both Run and RunResult
+	// are set. A nil UseResult always prefers RunResult.
+	UseResult func(ctx context.Context, env *Env, args []string) bool
 }
 
 func (c Command) HasRequiredArgs() bool {
@@ -175,7 +178,11 @@ func (r *Registry) Dispatch(ctx context.Context, env *Env, name string, args []s
 		fmt.Fprintln(env.errw(), "/"+c.Name+" is only available in the REPL")
 		return 2
 	}
-	if c.RunResult != nil {
+	useResult := c.RunResult != nil
+	if useResult && c.UseResult != nil {
+		useResult = c.UseResult(ctx, env, args)
+	}
+	if useResult {
 		res, err := c.RunResult(ctx, env, args)
 		if err != nil {
 			fmt.Fprintln(env.errw(), err)
@@ -336,7 +343,7 @@ func Default() *Registry {
 		Command{Name: "config", Usage: "config path|show|validate|diff|init [--force|--from-current]", Summary: "Show or write the YAML config",
 			Args: []Arg{{Name: "action", Help: "path, show, validate, diff or init", Required: true}}, Tree: configTree, Example: "/config validate", Run: runConfig, RunResult: configData},
 		Command{Name: "set", Usage: "set [name] [value] [--session]", Summary: "Show or change a setting",
-			Args: []Arg{{Name: "name", Help: "setting name or path"}, {Name: "value", Help: "value, or default"}}, Tree: setTree, Example: "/set theme glacier", Run: runSet},
+			Args: []Arg{{Name: "name", Help: "setting name or path"}, {Name: "value", Help: "value, or default"}}, Tree: setTree, Example: "/set theme glacier", Run: runSet, RunResult: runSetData, UseResult: setUsesData},
 		Command{Name: "mcp", Usage: "mcp [list|tools <name>|test <name>]", Summary: "List, inspect or test MCP servers",
 			Args: []Arg{{Name: "action", Help: "list, tools or test"}}, Tree: mcpTree, Example: "/mcp tools files", Run: runMCP},
 		Command{Name: "models", Usage: "models", Summary: "Show configured models", Example: "/models", Run: runModels, RunResult: modelsData},
