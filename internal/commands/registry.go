@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -33,6 +34,10 @@ type Command struct {
 	Tree     func(*Env) []Choice
 	ReplOnly bool
 	Run      func(ctx context.Context, env *Env, args []string) int
+	// RunResult is the data path. When set, Dispatch renders the returned
+	// result through the terminal frontend and returns its exit code; the
+	// legacy Run stays for commands that are not migrated yet.
+	RunResult func(ctx context.Context, env *Env, args []string) (result.Result, error)
 }
 
 func (c Command) HasRequiredArgs() bool {
@@ -170,6 +175,23 @@ func (r *Registry) Dispatch(ctx context.Context, env *Env, name string, args []s
 	if c.ReplOnly && (env == nil || !env.InRepl) {
 		fmt.Fprintln(env.errw(), "/"+c.Name+" is only available in the REPL")
 		return 2
+	}
+	if c.RunResult != nil {
+		res, err := c.RunResult(ctx, env, args)
+		if err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+		renderer := ui.NewResultRenderer(ui.ResultOptions{Out: env.out(), Err: env.errw(), Plain: env.Plain})
+		if err := renderer.Render(res); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+		return res.ExitCode
+	}
+	if c.Run == nil {
+		fmt.Fprintln(env.errw(), "command /"+c.Name+" has no implementation")
+		return 1
 	}
 	return c.Run(ctx, env, args)
 }
