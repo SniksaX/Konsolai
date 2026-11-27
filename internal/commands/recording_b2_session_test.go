@@ -23,7 +23,7 @@ func TestRecordingB2Session(t *testing.T) {
 				env.InRepl = true
 				called := false
 				env.OnNewSession = func() { called = true }
-				code := runNew(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "new", nil)
 				if !called {
 					t.Fatal("OnNewSession not called")
 				}
@@ -38,7 +38,7 @@ func TestRecordingB2Session(t *testing.T) {
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
 				env.CloseAll = func(context.Context) error { return errors.New("boom") }
-				code := runNew(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "new", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -50,7 +50,7 @@ func TestRecordingB2Session(t *testing.T) {
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
 				env.CloseAll = func(context.Context) error { return nil }
-				code := runNew(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "new", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "next request starts a new session\n",
