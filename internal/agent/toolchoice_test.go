@@ -92,7 +92,7 @@ func strictRun(t *testing.T, client *llm.Client, mode string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Run(context.Background(), Config{
+	return testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ThinkingPolicy: ThinkPlanStep,
