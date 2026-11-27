@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
@@ -149,31 +148,11 @@ func runResume(ctx context.Context, env *Env, args []string) int {
 	return res.ExitCode
 }
 
-func runNew(ctx context.Context, env *Env, _ []string) int {
-	if env.InRepl {
-		if env.OnNewSession != nil {
-			env.OnNewSession()
-		}
-		fmt.Fprintln(env.out(), "next request starts a new session")
-		return 0
-	}
-	if env.CloseAll != nil {
-		if err := env.CloseAll(ctx); err != nil {
-			fmt.Fprintln(env.errw(), "konsolai:", err)
-			return 1
-		}
-	} else if env.Mem != nil {
-		if s := env.Mem.Store(); s != nil {
-			pid := projectIDOf(ctx, env)
-			if _, err := s.CloseSessions(ctx, env.Profile.Name, pid, env.Cwd); err != nil {
-				fmt.Fprintln(env.errw(), "konsolai:", err)
-				return 1
-			}
-		}
-	}
-	_ = memory.ClearLast()
-	fmt.Fprintln(env.out(), "next request starts a new session")
-	return 0
+// runNew is the compatibility wrapper for the legacy Run field; the data path
+// is newData and Dispatch prefers Command.RunResult.
+func runNew(ctx context.Context, env *Env, args []string) int {
+	res, err := newData(ctx, env, args)
+	return renderCommandResult(env, res, err)
 }
 
 func runDiff(ctx context.Context, env *Env, args []string) int {
