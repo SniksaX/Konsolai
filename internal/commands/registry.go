@@ -181,6 +181,7 @@ func (r *Registry) Dispatch(ctx context.Context, env *Env, name string, args []s
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
+		ui.ApplyResultEffects(env.out(), res.SideEffects)
 		renderer := ui.NewResultRenderer(ui.ResultOptions{Out: env.out(), Err: env.errw(), Plain: env.Plain})
 		if err := renderer.Render(res); err != nil {
 			fmt.Fprintln(env.errw(), err)
