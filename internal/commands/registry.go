@@ -351,7 +351,7 @@ func Default() *Registry {
 			Args: []Arg{{Name: "name", Help: "setting name or path"}, {Name: "value", Help: "value, or default"}}, Tree: setTree, Example: "/set theme glacier", Run: runSet},
 		Command{Name: "mcp", Usage: "mcp [list|tools <name>|test <name>]", Summary: "List, inspect or test MCP servers",
 			Args: []Arg{{Name: "action", Help: "list, tools or test"}}, Tree: mcpTree, Example: "/mcp tools files", Run: runMCP},
-		Command{Name: "models", Usage: "models", Summary: "Show configured models", Example: "/models", Run: runModels},
+		Command{Name: "models", Usage: "models", Summary: "Show configured models", Example: "/models", Run: runModels, RunResult: modelsData},
 		Command{Name: "theme", Usage: "theme [name]", Summary: "List palettes or apply one",
 			Args: []Arg{{Name: "name", Help: "theme name"}}, Tree: themeCmdTree, Example: "/theme glacier", Run: runTheme},
 		Command{Name: "index", Usage: "index [path]|status|clear", Summary: "Index the project for recall",
