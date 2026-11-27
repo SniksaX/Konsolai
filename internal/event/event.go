@@ -152,6 +152,8 @@ type ToolRejected struct {
 	ID     string `json:"id"`
 	Tool   string `json:"tool"`
 	Reason string `json:"reason"`
+	// Args is the short argument summary the historical call line showed.
+	Args string `json:"args,omitempty"`
 }
 
 // PlanShown carries the plan block to display.
