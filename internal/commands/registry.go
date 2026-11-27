@@ -15,7 +15,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
-	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 type Arg struct {
@@ -269,23 +268,11 @@ func commandNames(c Command) string {
 
 func (c Command) DisplayNames() string { return commandNames(c) }
 
-func runHelp(ctx context.Context, env *Env, _ []string) int {
-	cmds := Default().All()
-	width := 0
-	for _, c := range cmds {
-		width = max(width, theme.DisplayWidth(commandNames(c)+helpArgs(c)))
-	}
-	p := ui.Current()
-	for _, c := range cmds {
-		names, args := commandNames(c), helpArgs(c)
-		pad := strings.Repeat(" ", width-theme.DisplayWidth(names+args))
-		fmt.Fprintln(env.out(), "  "+theme.Style(theme.Primary, names)+p.Meta(args)+pad+"  "+p.Muted(c.Summary))
-	}
-	if env.InRepl {
-		fmt.Fprintln(env.out())
-		fmt.Fprintln(env.out(), "  "+p.Muted("type / for the menu · ? on a row shows details · <required> [optional]"))
-	}
-	return 0
+// runHelp is the compatibility wrapper for the legacy Run field; the data path
+// is helpData and Dispatch prefers Command.RunResult.
+func runHelp(ctx context.Context, env *Env, args []string) int {
+	res, err := helpData(ctx, env, args)
+	return renderCommandResult(env, res, err)
 }
 
 // helpArgs lists a command's arguments as " <required> [optional]".
@@ -303,7 +290,7 @@ func helpArgs(c Command) string {
 
 func Default() *Registry {
 	cmds := []Command{
-		Command{Name: "help", Usage: "help", Summary: "Show this list of commands", Example: "/help", Run: runHelp},
+		Command{Name: "help", Usage: "help", Summary: "Show this list of commands", Example: "/help", Run: runHelp, RunResult: helpData},
 		Command{Name: "copy", Usage: "copy answer|all|code|cmd [n]", Summary: "Copy the last answer, pair, code block or command",
 			Args: []Arg{{Name: "what", Help: "answer, all, code or cmd", Required: true}, {Name: "n", Help: "how many (max 5)"}},
 			Tree: copyTree, Example: "/copy code", Run: runCopy},
