@@ -2,21 +2,27 @@ package commands
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 func runStats(ctx context.Context, env *Env, args []string) int {
+	res, err := statsData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// statsData is the typed data path for /stats: one Heading plus one Table per
+// block, with Meta-styled right-aligned numerics and muted labels.
+func statsData(ctx context.Context, env *Env, args []string) (result.Result, error) {
 	if len(args) > 1 {
-		fmt.Fprintln(env.errw(), "usage: /stats [today|week|all]")
-		return 2
+		return result.Result{Items: []result.Item{result.Error{Text: "usage: /stats [today|week|all]"}}, ExitCode: 2}, nil
 	}
 	window := "week"
 	if len(args) == 1 {
@@ -24,23 +30,78 @@ func runStats(ctx context.Context, env *Env, args []string) int {
 	}
 	since, label, ok := statsSince(window, time.Now())
 	if !ok {
-		fmt.Fprintln(env.errw(), "usage: /stats [today|week|all]")
-		return 2
+		return result.Result{Items: []result.Item{result.Error{Text: "usage: /stats [today|week|all]"}}, ExitCode: 2}, nil
 	}
 	if env == nil || env.Mem == nil || env.Mem.Store() == nil {
-		if env != nil {
-			fmt.Fprintln(env.out(), "stats need the database (memory is not configured)")
+		if env == nil {
+			return result.Result{ExitCode: 1}, nil
 		}
-		return 1
+		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "stats need the database (memory is not configured)"}}, ExitCode: 1}, nil
 	}
 	rep, err := env.Mem.Store().UsageReport(ctx, since)
 	if err != nil {
 		env.Mem.Fail(err)
-		fmt.Fprintln(env.out(), "stats need the database (memory is not configured)")
-		return 1
+		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "stats need the database (memory is not configured)"}}, ExitCode: 1}, nil
 	}
-	fmt.Fprint(env.out(), renderStats(label, rep))
-	return 0
+	return result.Result{Items: statsItems(label, rep)}, nil
+}
+
+// statsItems builds the heading/table sequence of the historical /stats page.
+func statsItems(window string, rep store.UsageReport) []result.Item {
+	think := modelsHaveThink(rep.Models)
+	modelHeaders := []string{"model", "calls", "prompt", "completion", "tok/s", "p50 ms", "p95 ms"}
+	modelRight := []bool{false, true, true, true, true, true, true}
+	if think {
+		modelHeaders = []string{"model", "calls", "prompt", "completion", "think", "tok/s", "p50 ms", "p95 ms"}
+		modelRight = []bool{false, true, true, true, true, true, true, true}
+	}
+	items := []result.Item{
+		result.Heading{Text: "stats  " + window},
+		result.Text{Text: "\n"},
+	}
+	items = append(items, statsTable("models", modelHeaders, modelRows(rep.Models, think), modelRight)...)
+	items = append(items, result.Text{Text: "\n"})
+	items = append(items, statsTable("intents",
+		[]string{"intent", "turns", "avg steps", "avg wall ms"},
+		intentRows(rep.Intents),
+		[]bool{false, true, true, true})...)
+	items = append(items, result.Text{Text: "\n"})
+	items = append(items, statsTable("totals",
+		[]string{"sessions", "turns", "tokens"},
+		[][]string{{
+			strconv.Itoa(rep.Totals.Sessions),
+			strconv.Itoa(rep.Totals.Turns),
+			strconv.Itoa(rep.Totals.Tokens),
+		}},
+		[]bool{true, true, true})...)
+	return items
+}
+
+// statsTable is one heading plus the aligned table under it.
+func statsTable(title string, headers []string, rows [][]string, right []bool) []result.Item {
+	columns := make([]result.Column, len(headers))
+	for i, h := range headers {
+		columns[i] = result.Column{Header: h, Style: result.StyleHeading}
+		if i < len(right) && right[i] {
+			columns[i].Align = result.AlignRight
+		}
+	}
+	tableRows := make([][]result.Cell, len(rows))
+	for i, row := range rows {
+		cells := make([]result.Cell, len(row))
+		for j, c := range row {
+			style := result.StyleMuted
+			if j < len(right) && right[j] {
+				style = result.StyleMeta
+			}
+			cells[j] = result.Cell{Text: c, Style: style}
+		}
+		tableRows[i] = cells
+	}
+	return []result.Item{
+		result.Heading{Text: title},
+		result.Table{Columns: columns, Rows: tableRows},
+	}
 }
 
 func statsSince(window string, now time.Time) (*time.Time, string, bool) {
@@ -61,29 +122,8 @@ func statsSince(window string, now time.Time) (*time.Time, string, bool) {
 
 func renderStats(window string, rep store.UsageReport) string {
 	var b strings.Builder
-	p := ui.Current()
-	fmt.Fprintf(&b, "%s\n\n", p.Heading("stats  "+window))
-	headers := []string{"model", "calls", "prompt", "completion", "tok/s", "p50 ms", "p95 ms"}
-	right := []bool{false, true, true, true, true, true, true}
-	if modelsHaveThink(rep.Models) {
-		headers = []string{"model", "calls", "prompt", "completion", "think", "tok/s", "p50 ms", "p95 ms"}
-		right = []bool{false, true, true, true, true, true, true, true}
-	}
-	writeTable(&b, "models", headers, modelRows(rep.Models, modelsHaveThink(rep.Models)), right)
-	b.WriteByte('\n')
-	writeTable(&b, "intents",
-		[]string{"intent", "turns", "avg steps", "avg wall ms"},
-		intentRows(rep.Intents),
-		[]bool{false, true, true, true})
-	b.WriteByte('\n')
-	writeTable(&b, "totals",
-		[]string{"sessions", "turns", "tokens"},
-		[][]string{{
-			strconv.Itoa(rep.Totals.Sessions),
-			strconv.Itoa(rep.Totals.Turns),
-			strconv.Itoa(rep.Totals.Tokens),
-		}},
-		[]bool{true, true, true})
+	renderer := ui.NewResultRenderer(ui.ResultOptions{Out: &b, Plain: true})
+	_ = renderer.Render(result.Result{Items: statsItems(window, rep)})
 	return b.String()
 }
 
@@ -136,50 +176,6 @@ func fmtRate(v *float64) string {
 
 func fmtMS(v float64) string {
 	return strconv.Itoa(int(math.Round(v)))
-}
-
-func writeTable(b *strings.Builder, title string, headers []string, rows [][]string, right []bool) {
-	p := ui.Current()
-	fmt.Fprintf(b, "%s\n", p.Heading(title))
-	widths := make([]int, len(headers))
-	for i, h := range headers {
-		widths[i] = theme.DisplayWidth(h)
-	}
-	for _, row := range rows {
-		for i, c := range row {
-			if i < len(widths) && theme.DisplayWidth(c) > widths[i] {
-				widths[i] = theme.DisplayWidth(c)
-			}
-		}
-	}
-	b.WriteString(paintRow(headers, widths, right, true))
-	b.WriteByte('\n')
-	for _, row := range rows {
-		b.WriteString(paintRow(row, widths, right, false))
-		b.WriteByte('\n')
-	}
-}
-
-func paintRow(cells []string, widths []int, right []bool, header bool) string {
-	p := ui.Current()
-	parts := make([]string, len(cells))
-	for i, c := range cells {
-		w := 0
-		if i < len(widths) {
-			w = widths[i]
-		}
-		alignRight := i < len(right) && right[i]
-		padded := padCell(c, w, alignRight)
-		switch {
-		case header:
-			parts[i] = p.Heading(padded)
-		case alignRight:
-			parts[i] = p.Meta(padded)
-		default:
-			parts[i] = p.Muted(padded)
-		}
-	}
-	return strings.Join(parts, "  ")
 }
 
 func padCell(s string, w int, right bool) string {
