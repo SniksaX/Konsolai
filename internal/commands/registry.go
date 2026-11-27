@@ -346,7 +346,7 @@ func Default() *Registry {
 			Args: []Arg{{Name: "n", Help: "how many lines"}}, Tree: nTree("<n>  how many, max 5", 1, 5), Example: "/output", RunResult: outputData},
 		Command{Name: "status", Usage: "status", Summary: "Show version, model, database and environment", Example: "/status", RunResult: statusData},
 		Command{Name: "config", Usage: "config path|show|validate|diff|init [--force|--from-current]", Summary: "Show or write the YAML config",
-			Args: []Arg{{Name: "action", Help: "path, show, validate, diff or init", Required: true}}, Tree: configTree, Example: "/config validate", Run: runConfig},
+			Args: []Arg{{Name: "action", Help: "path, show, validate, diff or init", Required: true}}, Tree: configTree, Example: "/config validate", Run: runConfig, RunResult: configData},
 		Command{Name: "set", Usage: "set [name] [value] [--session]", Summary: "Show or change a setting",
 			Args: []Arg{{Name: "name", Help: "setting name or path"}, {Name: "value", Help: "value, or default"}}, Tree: setTree, Example: "/set theme glacier", Run: runSet},
 		Command{Name: "mcp", Usage: "mcp [list|tools <name>|test <name>]", Summary: "List, inspect or test MCP servers",
