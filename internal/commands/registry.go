@@ -354,7 +354,7 @@ func Default() *Registry {
 		Command{Name: "prune", Usage: "prune", Summary: "Prune old sessions now", Example: "/prune", Run: runPrune},
 		Command{Name: "stats", Usage: "stats [today|week|all]", Summary: "Show calls, tokens, and latency",
 			Args: []Arg{{Name: "window", Help: "today, week, or all"}}, Tree: statsTree, Example: "/stats week", Run: runStats, RunResult: statsData},
-		Command{Name: "doctor", Usage: "doctor", Summary: "Check config, endpoints, database, and local tools", Example: "/doctor", Run: runDoctor},
+		Command{Name: "doctor", Usage: "doctor", Summary: "Check config, endpoints, database, and local tools", Example: "/doctor", Run: runDoctor, RunResult: doctorData},
 		Command{Name: "save", Usage: "save [file] [--force]", Summary: "Write the last answer to a Markdown file",
 			Args: []Arg{{Name: "file", Help: "output path"}}, Tree: fileTree, Example: "/save", Run: runSave},
 		Command{Name: "pdf", Usage: "pdf [file] [--force]", Summary: "Render the last answer to a PDF",
