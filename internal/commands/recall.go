@@ -2,38 +2,40 @@ package commands
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/result"
 )
 
 func runRecall(ctx context.Context, env *Env, args []string) int {
+	res, err := recallData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// recallData is the typed data path for /recall: the formatted hits as one
+// Text item and the historical refusals as Error items.
+func recallData(ctx context.Context, env *Env, args []string) (result.Result, error) {
 	query, scope, ok := parseRecallArgs(args)
 	if !ok {
-		fmt.Fprintln(env.errw(), `usage: /recall "<query>" [--scope sessions|code|web|all]`)
-		return 2
+		return result.Result{Items: []result.Item{result.Error{Text: `usage: /recall "<query>" [--scope sessions|code|web|all]`}}, ExitCode: 2}, nil
 	}
 	if env.Mem == nil || env.Mem.Store() == nil || env.Embed == nil {
-		fmt.Fprintln(env.errw(), "rag is not configured")
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "rag is not configured"}}, ExitCode: 1}, nil
 	}
 	st := env.Mem.Store()
 	if !st.RAGAvailable(ctx) {
-		fmt.Fprintln(env.errw(), "rag unavailable")
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "rag unavailable"}}, ExitCode: 1}, nil
 	}
 	hits, err := rag.SearchTune(ctx, st, env.Embed, env.Embed, env.Profile.Name, env.ProjectID, query, scope, 6, rag.TuneFrom(env.Profile))
 	if err != nil {
-		fmt.Fprintln(env.errw(), "konsolai:", err)
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 	}
 	out := rag.FormatHits(hits)
 	if !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
-	fmt.Fprint(env.out(), out)
-	return 0
+	return result.Result{Items: []result.Item{result.Text{Text: out}}}, nil
 }
 
 func parseRecallArgs(args []string) (query, scope string, ok bool) {
