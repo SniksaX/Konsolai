@@ -18,6 +18,7 @@ const (
 	StyleWarn    = "warn"
 	StyleError   = "error"
 	StyleHeading = "heading"
+	StyleMeta    = "meta"
 )
 
 // Notice and check levels.
@@ -80,10 +81,12 @@ type Cell struct {
 	Style string `json:"style,omitempty"`
 }
 
-// Table is unaligned data; the frontend computes widths and padding.
+// Table is unaligned data; the frontend computes widths and padding. NoPad
+// keeps the last cell of each row unpadded, for a frozen trailing column.
 type Table struct {
 	Columns []Column `json:"columns,omitempty"`
 	Rows    [][]Cell `json:"rows"`
+	NoPad   bool     `json:"no_pad,omitempty"`
 }
 
 // KeyValue is one aligned label/value row.
@@ -96,6 +99,11 @@ type KeyValue struct {
 // KeyValues is a label/value block aligned by the frontend.
 type KeyValues struct {
 	Rows []KeyValue `json:"rows"`
+}
+
+// Heading is one standalone heading line.
+type Heading struct {
+	Text string `json:"text"`
 }
 
 // List is a simple list; Ordered numbers the items.
@@ -148,6 +156,7 @@ type Error struct {
 
 func (Text) itemType() string      { return "text" }
 func (Table) itemType() string     { return "table" }
+func (Heading) itemType() string   { return "heading" }
 func (KeyValues) itemType() string { return "key_values" }
 func (List) itemType() string      { return "list" }
 func (Diff) itemType() string      { return "diff" }
