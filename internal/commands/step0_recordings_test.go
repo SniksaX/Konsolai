@@ -441,7 +441,7 @@ var step0Cases = []step0Case{
 		doctorLookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
 		doctorHome = func() (string, error) { return homeDir, nil }
 		doctorTermSize = func() (int, int) { return 80, 24 }
-		code := runDoctor(context.Background(), env, nil)
+		code := Default().Dispatch(context.Background(), env, "doctor", nil)
 		return step0Out(t, site, env, out, errb, code)
 	}},
 }
