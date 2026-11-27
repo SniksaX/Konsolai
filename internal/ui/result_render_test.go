@@ -119,3 +119,26 @@ func TestResultRenderHeadingMetaAndNoPad(t *testing.T) {
 		t.Fatalf("got %q want %q", out.String(), want)
 	}
 }
+
+func TestResultRenderRuns(t *testing.T) {
+	restore := ForceTheme(Palette{})
+	defer restore()
+	var out bytes.Buffer
+	rend := NewResultRenderer(ResultOptions{Out: &out})
+	err := rend.Render(cmdresult.Result{Items: []cmdresult.Item{
+		cmdresult.Runs{Runs: []cmdresult.Run{
+			{Text: "  /help"},
+			{Text: " <n>", Style: cmdresult.StyleMeta},
+			{Text: "      "},
+			{Text: "Show this list", Style: cmdresult.StyleMuted},
+			{Text: "\n"},
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "  /help <n>      Show this list\n"
+	if out.String() != want {
+		t.Fatalf("got %q want %q", out.String(), want)
+	}
+}
