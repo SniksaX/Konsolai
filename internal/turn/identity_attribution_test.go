@@ -114,7 +114,7 @@ func modelRunner(t *testing.T, main, fast *roleServer) (*Runner, *strings.Builde
 		prof.Roles.Fast = "fast"
 	}
 	var out, errb strings.Builder
-	return &Runner{
+	r := &Runner{
 		Profile: prof,
 		Mem:     memory.NewGuard(nil, nil),
 		Out:     &out,
@@ -122,7 +122,9 @@ func modelRunner(t *testing.T, main, fast *roleServer) (*Runner, *strings.Builde
 		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
 			return autoConfirm{}, func() {}, nil
 		},
-	}, &out, &errb
+	}
+	wireTestSink(r, false, true)
+	return r, &out, &errb
 }
 
 func TestIdentityQuestionAnswersFromFactsWithoutAModel(t *testing.T) {
