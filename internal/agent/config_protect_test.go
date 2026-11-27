@@ -83,7 +83,7 @@ func TestAgentReadOfConfigIsMasked(t *testing.T) {
 		`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"2","type":"function","function":{"name":"finish","arguments":"{\"summary\":\"done\"}"}}]}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`,
 	}
 	client, bodies := fakeCapture(t, replies)
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 4, Intent: "act",
 	}, "sys", "read the config"); err != nil {
@@ -115,7 +115,7 @@ func TestAgentCannotEditConfigThroughPlan(t *testing.T) {
 	}
 	client, _ := fakeCapture(t, replies)
 	var out strings.Builder
-	_ = Run(context.Background(), Config{
+	_ = testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: &out, Err: io.Discard, RequirePlan: true, MaxSteps: 4, Intent: "build",
 	}, "sys", "edit the config")
