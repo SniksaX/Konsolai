@@ -220,7 +220,7 @@ func runDiscoverAgent(t *testing.T, trust, declared string, confirm agentConfirm
 	reg, _ := discoverRegistry(t, trust)
 	client, seen, violations := strictDiscoverProvider(t, discoverScript(declared), true)
 	var out strings.Builder
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: confirm, Out: &out, Err: io.Discard,
 		RequirePlan: true, MaxSteps: 8, Intent: "build",
 	}, "sys", "change a file"); err != nil {
@@ -312,7 +312,7 @@ func TestMCPDiscoverDoesNotResurrectUnknownNames(t *testing.T) {
 	reg, _ := discoverRegistry(t, "ask")
 	client, _, _ := strictDiscoverProvider(t, script, false)
 	var out strings.Builder
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
 	}, "sys", "do it"); err != nil {
