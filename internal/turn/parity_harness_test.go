@@ -6,11 +6,10 @@ import (
 	"testing"
 )
 
-// TestBatch2SinkParity is the permanent Batch 2 parity harness: every Step 0
-// scenario runs twice, once through the legacy nil-sink writers and once with a
-// terminal event sink wired into the same buffers, and the bytes, exit code,
-// provider requests and prompts must match exactly. The Step 0 recording data is
-// not touched.
+// TestBatch2SinkParity is the permanent Batch 2 parity harness after the
+// recording helpers started wiring a terminal ui.EventSink: the frozen Step 0
+// recordings are the oracle, and every scenario must reproduce them exactly
+// through the typed sink path. Provider requests and prompts are compared too.
 func TestBatch2SinkParity(t *testing.T) {
 	cases := batch2Cases(t)
 	names := make([]string, 0, len(cases))
@@ -21,25 +20,25 @@ func TestBatch2SinkParity(t *testing.T) {
 	for _, name := range names {
 		name := name
 		t.Run(name, func(t *testing.T) {
-			batch2SinkParity = false
-			legacy := cases[name]()
-			batch2SinkParity = true
-			wired := cases[name]()
-			batch2SinkParity = false
-			if wired.Out != legacy.Out {
-				t.Fatalf("Out differs with a wired sink\nlegacy: %q\n wired: %q", legacy.Out, wired.Out)
+			want, ok := batch2Recordings[name]
+			if !ok {
+				t.Fatalf("no recording for %q", name)
 			}
-			if wired.Err != legacy.Err {
-				t.Fatalf("Err differs with a wired sink\nlegacy: %q\n wired: %q", legacy.Err, wired.Err)
+			got := cases[name]()
+			if got.Out != want.Out {
+				t.Fatalf("Out differs from the recording\n got: %q\nwant: %q", got.Out, want.Out)
 			}
-			if wired.Code != legacy.Code {
-				t.Fatalf("exit code %d, want %d", wired.Code, legacy.Code)
+			if got.Err != want.Err {
+				t.Fatalf("Err differs from the recording\n got: %q\nwant: %q", got.Err, want.Err)
 			}
-			if strings.Join(wired.Provider, "\n") != strings.Join(legacy.Provider, "\n") {
-				t.Fatalf("provider requests differ with a wired sink")
+			if got.Code != want.Code {
+				t.Fatalf("exit code %d, want %d", got.Code, want.Code)
 			}
-			if strings.Join(wired.Prompts, "\n") != strings.Join(legacy.Prompts, "\n") {
-				t.Fatalf("prompts differ with a wired sink")
+			if strings.Join(got.Provider, "\n---\n") != strings.Join(want.Provider, "\n---\n") {
+				t.Fatalf("provider requests differ from the recording")
+			}
+			if strings.Join(got.Prompts, "\n---\n") != strings.Join(want.Prompts, "\n---\n") {
+				t.Fatalf("prompts differ from the recording")
 			}
 		})
 	}
