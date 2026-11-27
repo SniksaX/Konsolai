@@ -5,6 +5,3 @@
 # and an entry whose edge was removed must be deleted here.
 #
 # Format: <core package> -> <imported package>   # one-line reason
-agent -> ui          # legacy nil-sink tool lines, panels and prompts; a wired sink uses ui.EventSink instead
-turn -> ui           # legacy nil-sink renderer, panel and diff output; a wired sink emits typed events instead
-turn -> ui/theme     # legacy nil-sink answer-panel cursor helpers; the terminal sink owns them when wired
