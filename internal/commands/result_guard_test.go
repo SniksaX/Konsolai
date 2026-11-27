@@ -17,6 +17,7 @@ import (
 // process stdout/stderr. Empty until the first migration.
 var migratedResultCommands = []string{
 	"show",
+	"status",
 }
 
 type resultSpy struct {
