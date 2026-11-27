@@ -64,7 +64,7 @@ func TestAgentCountsMCPCalls(t *testing.T) {
 	}
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(fakeMCPTool{})
 	var stats Stats
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, Stats: &stats, MaxSteps: 4, Intent: "act",
 	}, "sys", "do it"); err != nil {
