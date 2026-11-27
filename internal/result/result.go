@@ -54,6 +54,13 @@ type Result struct {
 	SideEffects []SideEffect `json:"side_effects,omitempty"`
 }
 
+// Side-effect kinds. A data command reports them; the frontend executes them.
+const (
+	// SideEffectCursorColor asks the terminal frontend to apply the configured
+	// cursor colour. Detail is "on" when the effect writes bytes.
+	SideEffectCursorColor = "cursor_color"
+)
+
 // SideEffect is one change the command made outside the result stream (a file
 // write, a session change), so a frontend can show or undo it.
 type SideEffect struct {
