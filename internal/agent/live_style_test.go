@@ -19,7 +19,7 @@ func liveRun(t *testing.T, g *safety.Guard, replies []string, requirePlan bool) 
 	t.Helper()
 	rec := &offerRecorder{replies: replies}
 	var out strings.Builder
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: rec.client(t), Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		RequirePlan: requirePlan, MaxSteps: 6, Intent: "act",
