@@ -16,6 +16,7 @@ import (
 // terminal itself. The guard below fails if one of them writes Env.Out or the
 // process stdout/stderr. Empty until the first migration.
 var migratedResultCommands = []string{
+	"help",
 	"history",
 	"models",
 	"stats",
