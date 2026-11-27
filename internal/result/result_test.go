@@ -18,6 +18,7 @@ func sampleItems() []Item {
 			},
 		},
 		Heading{Text: "stats  week"},
+		Runs{Runs: []Run{{Text: "  /help"}, {Text: " <n>", Style: StyleMeta}, {Text: "  Show this list", Style: StyleMuted}}},
 		KeyValues{Rows: []KeyValue{{Key: "version", Value: "dev"}, {Key: "model", Value: "m", Style: StyleMuted}}},
 		List{Items: []string{"one", "two"}, Ordered: true},
 		Diff{Files: []FileDiff{{Path: "a.txt", Diff: "--- a\n+++ b\n"}, {Path: "b.txt"}}},
