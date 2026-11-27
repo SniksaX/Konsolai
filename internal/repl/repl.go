@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/banner"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -97,6 +98,15 @@ func Run(ctx context.Context, cfg Config) int {
 	}
 	if cfg.Runner != nil && (cfg.Runner.Out == origOut || cfg.Runner.Out == nil) {
 		cfg.Runner.Out = tracked
+	}
+	if cfg.Runner != nil && cfg.Runner.Sink == nil {
+		cfg.Runner.Sink = ui.NewEventSink(ui.EventSinkOptions{
+			Out: tracked, Err: errw,
+			Panel:        cfg.Runner.Profile.AnswerPanelOn(),
+			JSONMaxLines: cfg.Runner.Profile.JSONMaxLines(),
+			Trace:        cfg.Runner.Profile.UI.Trace,
+			ShowSummary:  cfg.Runner.Profile.ShowStatsLine(),
+		})
 	}
 	env := cfg.Env
 	reg := cfg.Reg
@@ -204,6 +214,11 @@ func Run(ctx context.Context, cfg Config) int {
 		return st.yes
 	}})
 	env.Interactor = interactor
+	if cfg.Runner != nil && cfg.Runner.OpenConfirm == nil {
+		cfg.Runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
+			return interactor, func() {}, nil
+		}
+	}
 	// The REPL only starts on two TTYs, so this run has an interactive
 	// terminal; the one-shot entry installs its own runtime instead.
 	config.SetRemoteInteractive(func() bool { return true })
