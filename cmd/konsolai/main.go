@@ -322,6 +322,8 @@ func run() int {
 		ShowSummary:  prof.ShowStatsLine(),
 	})
 	runner.Sink = terminalSink
+	// The one-shot confirmation prompt must pause a running spinner too.
+	config.SetRemoteGateHooks(ui.PauseLive, ui.ResumeLive)
 	// One-shot runs ask the remote-model and private-server questions through
 	// the same terminal interactor the REPL uses; the REPL installs its own
 	// interactor and keeps the historical stdin private-server prompt.
