@@ -90,20 +90,24 @@ The remaining rows name today's seam so an extraction has a reference point. A f
 
 ## Command classification (Batch 3c)
 
-`internal/result` is the neutral data a command returns: `Text`, `Heading`, `Table` (with a no-pad last column and per-cell styles incl. `Meta`), `KeyValues`, `List`, `Diff`, `Status`, `Notice`, `Progress`, `Error` and a `Result` with items, exit code and side effects. `commands.Command.RunResult` returns it; `Registry.Dispatch` renders it through `ui.NewResultRenderer` and returns its exit code. A command that is still on the legacy path keeps writing `Env.Out`/`Env.Err` and returns an exit code through `Run`. The migrated command list is pinned by `migratedResultCommands` in `internal/commands/result_guard_test.go`; that guard fails if a migrated command writes a byte.
+`internal/result` is the neutral data a command returns: `Text`, `Heading`, `Runs` (styled inline segments), `Table` (with a no-pad last column and per-cell styles incl. `Meta`), `KeyValues`, `List`, `Diff`, `Status`, `Notice`, `Progress`, `Error` and a `Result` with items, exit code and side effects. `commands.Command.RunResult` returns it; `Registry.Dispatch` renders it through `ui.NewResultRenderer` and returns its exit code. A command that is still on the legacy path keeps writing `Env.Out`/`Env.Err` and returns an exit code through `Run`. The migrated command list is pinned by `migratedResultCommands` in `internal/commands/result_guard_test.go`; that guard fails if a migrated command writes a byte.
 
-The 37 registered commands split as follows (Batch 3c tip):
+The 37 registered commands split as follows (Batch 3c Step 4 tip):
 
 | class | count | commands |
 | --- | --- | --- |
-| Data (`RunResult`) | 10 | `config`, `diff`, `facts`, `history`, `models`, `output`, `recall`, `show`, `stats`, `status` |
-| Interactive (asks through `Interactor`, a REPL picker or the prompt line) | 6 | `index`, `mcp`, `run`, `set`, `theme`, `undo` |
+| Data (`RunResult`) | 18 | `config`, `diff`, `doctor`, `facts`, `forget`, `help`, `history`, `models`, `new`, `output`, `pdf`, `prune`, `recall`, `remember`, `save`, `show`, `stats`, `status` |
+| Interactive (asks through `Interactor`, a REPL picker, the prompt line or a turn) | 9 | `copy`, `explain`, `index`, `mcp`, `resume`, `run`, `set`, `theme`, `undo` |
 | TerminalOnly (`ReplOnly`) | 10 | `cd`, `clear`, `cmd`, `compact`, `exit`, `model`, `remote`, `think`, `trace`, `yes` |
-| Data-shaped but still old-path | 11 | `copy`, `doctor`, `explain`, `forget`, `help`, `new`, `pdf`, `prune`, `remember`, `resume`, `save` |
+| Data-shaped but still old-path | 0 | none |
 
 TerminalOnly reasons: `exit`, `clear` and `cd` own the REPL loop, screen and process working directory; `cmd` enters the in-REPL shell; `compact` mutates the live runner history; `model`, `think`, `trace`, `yes` and `remote` change session-scoped runner/prompt state, and `remote` also asks the per-process remote gate. They cannot become a pure data result without a frontend-owned session command channel.
 
+The remaining interactive commands stay old-path for concrete reasons: `/copy` writes the clipboard, and `Result.SideEffect` is data only (no executor exists, so moving it would either drop the copy or make a data path perform an OS effect); `/explain` and `/resume` run a model turn through the runner rather than producing a one-shot answer. Their frozen recordings stay on the legacy path.
+
 `/history` is one no-pad `Table` (the frozen working-directory column is unpadded), `/stats` is `Heading` plus `Table` blocks with `Meta` numerics, and `/models` renders the model listing extracted from `/set model` as single-row tables (the extraction keeps `/set model` bytes unchanged). Their Step-0 recordings and result-path tests assert the same bytes through `Dispatch` and the terminal renderer.
+
+`/help` is a `Runs` item per row (plain names, `Meta` arguments, `Muted` summaries, the historical alignment); `/doctor` is a `Status` item with the historical marks, fixes and exit code; `/remember`, `/forget`, `/prune` and `/new` perform their store/session side effects in the data path and keep an `Env` hook fallback; `/save` and `/pdf` write the file in the data path and return the feedback as a `Text` item plus a `file_write` side effect. Their frozen recordings (Step-0 and Batch-2) assert the same bytes through `Dispatch` and the terminal renderer.
 
 `/config` is fully data: `configData` covers `path`, `show`, `init`, `validate` and `diff`, and the legacy `runConfig` wrapper only renders it for extension callers. `/set` is deliberately mixed: the scalar show and write leaves (`setOneResult`, `commitKeyResult`) are data and are guarded, but the command-level dispatch stays legacy because the no-argument menu, theme and model pickers, secret prompts and MCP add prompts write the terminal and must stay there. The frozen Step-0 recordings for `config.*` and the scalar `set.*` cases now assert the data path bytes (through `Dispatch` for `/config`, through the data function plus `ui.NewResultRenderer` for `/set`), while the remaining `/set` cases keep the legacy bytes.
 
