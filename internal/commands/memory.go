@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/result"
 )
 
 func runRemember(ctx context.Context, env *Env, args []string) int {
@@ -45,37 +47,39 @@ func runRemember(ctx context.Context, env *Env, args []string) int {
 	return 0
 }
 
-func runFacts(ctx context.Context, env *Env, _ []string) int {
-	if env.Facts != nil {
-		return env.Facts(ctx)
+func runFacts(ctx context.Context, env *Env, args []string) int {
+	res, err := factsData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// factsData is the typed data path for /facts: the same headers and numbered
+// rows as Text items, the offline refusal as an Error item.
+func factsData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
+	if env == nil || env.Mem == nil || env.Mem.Store() == nil {
+		return result.Result{Items: []result.Item{result.Error{Text: "memory is not configured (see ~/.config/konsolai/config.yaml)"}}, ExitCode: 1}, nil
 	}
 	s := env.Mem.Store()
-	if s == nil {
-		fmt.Fprintln(env.errw(), "memory is not configured (see ~/.config/konsolai/config.yaml)")
-		return 1
-	}
 	user, proj, err := s.ListFacts(ctx, env.Profile.Name, projectIDOf(ctx, env))
 	if err != nil {
-		fmt.Fprintln(env.errw(), "konsolai:", err)
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 	}
 	if len(user) == 0 && len(proj) == 0 {
-		fmt.Fprintln(env.out(), "no facts")
-		return 0
+		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "no facts"}}}, nil
 	}
+	var b strings.Builder
 	if len(user) > 0 {
-		fmt.Fprintln(env.out(), "User facts:")
+		b.WriteString("User facts:\n")
 		for _, f := range user {
-			fmt.Fprintf(env.out(), "  [%d] %s\n", f.ID, f.Fact)
+			fmt.Fprintf(&b, "  [%d] %s\n", f.ID, f.Fact)
 		}
 	}
 	if len(proj) > 0 {
-		fmt.Fprintln(env.out(), "Project facts:")
+		b.WriteString("Project facts:\n")
 		for _, f := range proj {
-			fmt.Fprintf(env.out(), "  [%d] %s\n", f.ID, f.Fact)
+			fmt.Fprintf(&b, "  [%d] %s\n", f.ID, f.Fact)
 		}
 	}
-	return 0
+	return result.Result{Items: []result.Item{result.Text{Text: b.String()}}}, nil
 }
 
 func runForget(ctx context.Context, env *Env, args []string) int {
