@@ -127,6 +127,12 @@ type ToolStarted struct {
 	Summary     string `json:"summary,omitempty"`
 	InPlan      bool   `json:"in_plan,omitempty"`
 	OutsidePlan bool   `json:"outside_plan,omitempty"`
+	// ApprovedAll marks a mutating call outside the plan that approve-all
+	// accepted; the terminal frontend appends its muted note.
+	ApprovedAll bool `json:"approved_all,omitempty"`
+	// Skipped is duplicate or already shown when the call did not run; the
+	// terminal frontend appends the matching historical note.
+	Skipped string `json:"skipped,omitempty"`
 }
 
 // ToolFinished reports a completed tool call.
