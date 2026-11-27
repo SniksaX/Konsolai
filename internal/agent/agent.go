@@ -15,7 +15,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type Recorder interface {
@@ -277,18 +276,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		if cfg.Stats != nil {
 			*cfg.Stats = st
 		}
-		if cfg.Trace && cfg.Err != nil {
-			fmt.Fprintln(cfg.Err, FormatStatsLine(st))
+		intent := cfg.Intent
+		if intent == "" {
+			intent = "act"
 		}
-		if state.skipSummary || cfg.HideStats {
-			return
-		}
-		if cfg.Intent != "" || cfg.Err != nil {
-			intent := cfg.Intent
-			if intent == "" {
-				intent = "act"
-			}
-			PrintSummary(cfg.Err, intent, st)
+		showSummary := !state.skipSummary && !cfg.HideStats && (cfg.Intent != "" || cfg.Err != nil)
+		if cfg.Sink != nil && (cfg.Trace || showSummary) {
+			cfg.Sink.Emit(event.StatsReady{Stats: EventStats(st, intent)})
 		}
 	}()
 
@@ -450,7 +444,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					st.LastPromptTokens = usage.PromptTokens
 				}
 				dumpTrace(cfg.SessionID, st.Steps, msg)
-				PrintTraceServing(cfg.Err, cfg.Serving, st.Steps, think, modelElapsed, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, cfg.Client.ContextWindow(), FormatTraceCalls(msg.ToolCalls))
+				sinkPlainErr(cfg, FormatTraceServing(cfg.Serving, st.Steps, think, modelElapsed, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, cfg.Client.ContextWindow(), FormatTraceCalls(msg.ToolCalls)))
 			} else {
 				st.Steps++
 				st.noteModel(modelElapsed)
@@ -527,19 +521,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		}
 		if cfg.Trace {
 			dumpTrace(cfg.SessionID, st.Steps, msg)
-			PrintTraceServing(cfg.Err, cfg.Serving, st.Steps, think, modelElapsed, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, cfg.Client.ContextWindow(), FormatTraceCalls(msg.ToolCalls))
+			sinkPlainErr(cfg, FormatTraceServing(cfg.Serving, st.Steps, think, modelElapsed, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, cfg.Client.ContextWindow(), FormatTraceCalls(msg.ToolCalls)))
 		}
 		narration := trimLeadingBlanks(msg.Content)
 		if strings.TrimSpace(narration) != "" && len(msg.ToolCalls) > 0 && !hasFinishCall(msg) {
-			ui.BeforeOutput()
-			if state.printedBlock {
-				fmt.Fprintln(cfg.Out)
-			}
-			text := ui.CollapseBlankLines(narration)
-			fmt.Fprint(cfg.Out, ui.Current().Muted(ui.Indent(text, 2)))
-			if !strings.HasSuffix(text, "\n") {
-				fmt.Fprintln(cfg.Out)
-			}
+			sinkNarration(cfg, narration, state.printedBlock)
 			state.printedBlock = true
 		}
 		if len(msg.ToolCalls) > 0 {
@@ -573,14 +559,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if strings.TrimSpace(text) == "" {
 				return ErrNoAnswer
 			}
-			if state.printedBlock {
+			if state.printedBlock && cfg.Sink != nil {
 				fmt.Fprintln(cfg.Out)
 			}
-			if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
-				writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
-			}
+			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
 			for _, claim := range UnverifiedClaims(text, state.verified) {
-				fmt.Fprintln(cfg.Out, ui.Current().Warn("· not verified: "+claim))
+				sinkWarnLine(cfg, "· not verified: "+claim)
 			}
 			return nil
 		}
@@ -600,9 +584,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				state.prepRejectKey = ""
 				state.prepRejects = 0
 				reason := "unknown tool " + call.Function.Name
-				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
-					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
-				}
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{
 					Role:       llm.RoleTool,
@@ -653,9 +635,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			kind := action.Kind()
 			if kind == tools.Mutating && cfg.RequirePlan && !state.planApproved {
 				reason := "call propose_plan first"
-				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
-					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
-				}
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{
 					Role:       llm.RoleTool,
@@ -722,14 +702,10 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					st.OutsidePlan++
 				}
 			}
-			if inPlanHit {
-				summary += " " + ui.Current().Muted("(in plan)")
-			}
+			approvedAll := false
 			if outside && cfg.Approve == "in_plan" && kind == tools.Mutating {
 				reason := "outside the plan"
-				if !emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason}) {
-					printReject(cfg.Out, call.Function.Name, call.Function.Arguments, reason)
-				}
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
 				msgs = append(msgs, tm)
@@ -740,7 +716,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
 				_, isCmd := commandOf(action)
 				if outside && state.approvedAll && isCmd && !cfg.AutoApprove {
-					summary += " " + ui.Current().Muted("(outside plan, approved by a)")
+					approvedAll = true
 					decision = "approved_all"
 				} else {
 					var d interaction.Decision
@@ -774,14 +750,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						}})
 					}
 					if forceAsk {
-						ui.BeforeOutput()
 						d, reason, err = cfg.Confirmer.ConfirmForced(summary, preview)
 					} else {
 						if outside && cfg.AutoApprove {
-							ui.BeforeOutput()
-							fmt.Fprintln(cfg.Out, ui.Current().Warn(ui.CallIndent+summary))
+							sinkWarnCall(cfg, summary)
 						}
-						ui.BeforeOutput()
 						d, reason, err = cfg.Confirmer.Confirm(summary, preview)
 					}
 					if err != nil {
@@ -864,11 +837,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				key := call.Function.Name + "\x00" + canonicalJSON(call.Function.Arguments)
 				if _, dup := state.seenRead[key]; dup {
 					if !finish {
-						if hadLiveOut {
+						if hadLiveOut && cfg.Sink != nil {
 							fmt.Fprintln(cfg.Out)
 						}
-						ui.BeforeOutput()
-						fmt.Fprintln(cfg.Out, ui.CallIndent+ui.FormatToolSummary(summary+" (duplicate, skipped)"))
+						emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
+							InPlan: inPlanHit, OutsidePlan: outside, Notes: true, Skipped: "duplicate"})
 						state.printedBlock = true
 					}
 					tm := llm.Message{
@@ -883,13 +856,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				state.seenRead[key] = struct{}{}
 			}
 			if !finish {
-				if hadLiveOut {
+				if hadLiveOut && cfg.Sink != nil {
 					fmt.Fprintln(cfg.Out)
 				}
-				ui.BeforeOutput()
-				if !emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary, InPlan: inPlanHit, OutsidePlan: outside}) {
-					fmt.Fprintln(cfg.Out, ui.CallIndent+ui.FormatToolSummary(summary))
-				}
+				emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
+					InPlan: inPlanHit, OutsidePlan: outside, ApprovedAll: approvedAll, Notes: true})
 				state.printedBlock = true
 			}
 			start := time.Now()
@@ -976,22 +947,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
 				}
 				for _, claim := range UnverifiedClaims(text, state.verified) {
-					fmt.Fprintln(cfg.Out, ui.Current().Warn("· not verified: "+claim))
+					sinkWarnLine(cfg, "· not verified: "+claim)
 				}
 				return nil
 			}
-			if result.HiddenLines > 0 && cfg.Sink == nil {
-				fmt.Fprintln(cfg.Out, ui.ToolHiddenLines(result.HiddenLines))
-			}
+			// The frontend owns the hidden-line notice; nothing is written here.
 			meta := displayMeta(result)
-			if !emit(cfg, event.ToolFinished{ID: call.ID, OK: !result.IsError, Meta: meta, Duration: elapsed}) {
-				pal := ui.Current()
-				mark := pal.Success("✓")
-				if result.IsError {
-					mark = pal.Error("✗")
-				}
-				fmt.Fprintf(cfg.Out, "%s%s %s · %s\n", ui.OutIndent, mark, pal.Muted(meta), pal.Muted(formatDuration(elapsed)))
-			}
+			emit(cfg, event.ToolFinished{ID: call.ID, OK: !result.IsError, Meta: meta, Duration: elapsed})
 			hadLiveOut = toolPrintedOutput(call.Function.Name, result)
 			content := result.Output
 			if cfg.Task == "analysis" && analysisSourceRead(call.Function.Name, call.Function.Arguments) && !result.IsError {
@@ -1120,12 +1082,10 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		}
 		text := trimLeadingBlanks(msg.Content)
 		if strings.TrimSpace(text) != "" {
-			if state.printedBlock {
+			if state.printedBlock && cfg.Sink != nil {
 				fmt.Fprintln(cfg.Out)
 			}
-			if !emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal}) {
-				writeFinalAnswer(cfg, cfg.Out, text, cfg.Plain)
-			}
+			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
 		}
 	}
 	return ErrMaxSteps
@@ -1142,4 +1102,36 @@ func namedPreview(preview string, roots []string) string {
 		return line
 	}
 	return strings.TrimRight(preview, "\n") + "\n" + line
+}
+
+// The optional sink capabilities below are implemented by the terminal
+// frontend. A sink that does not implement them simply omits the line: a nil
+// sink is silent, and the core never formats terminal bytes itself.
+
+func sinkNarration(cfg Config, text string, block bool) {
+	if s, ok := cfg.Sink.(interface{ Narration(string, bool) }); ok {
+		s.Narration(text, block)
+	}
+}
+
+func sinkWarnLine(cfg Config, text string) {
+	if s, ok := cfg.Sink.(interface{ WarnLine(string) }); ok {
+		s.WarnLine(text)
+		return
+	}
+	if cfg.Sink != nil {
+		cfg.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: text})
+	}
+}
+
+func sinkWarnCall(cfg Config, summary string) {
+	if s, ok := cfg.Sink.(interface{ WarnCall(string) }); ok {
+		s.WarnCall(summary)
+	}
+}
+
+func sinkPlainErr(cfg Config, text string) {
+	if s, ok := cfg.Sink.(interface{ PlainErr(string) }); ok {
+		s.PlainErr(text)
+	}
 }
