@@ -15,6 +15,7 @@ func renderCommandResult(env *Env, res result.Result, err error) int {
 		fmt.Fprintln(env.errw(), err)
 		return 1
 	}
+	ui.ApplyResultEffects(env.out(), res.SideEffects)
 	renderer := ui.NewResultRenderer(ui.ResultOptions{Out: env.out(), Err: env.errw(), Plain: env.Plain})
 	if err := renderer.Render(res); err != nil {
 		fmt.Fprintln(env.errw(), err)
