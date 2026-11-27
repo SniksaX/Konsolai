@@ -56,7 +56,7 @@ func TestAgentTraceNamesTheReasoningEffortFallback(t *testing.T) {
 	}
 	var errb strings.Builder
 	trace := true
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: c, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: &errb,
 		MaxSteps: 4, Trace: trace, Intent: "act",
