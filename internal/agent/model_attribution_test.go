@@ -80,7 +80,7 @@ func TestAgentRunNamesTheServingModel(t *testing.T) {
 	serving := Model{Name: "cloud", ID: "remote-model", Role: "main", Remote: true}
 	var errb bytes.Buffer
 	st := &Stats{}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve},
