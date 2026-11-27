@@ -60,6 +60,7 @@ func TestRunAnswerShowsLineBeforeNextChunk(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	r.Out = &out
 	r.Err = io.Discard
+	wireTestSink(r, true, false)
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
 		"how to use types", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
@@ -224,6 +225,7 @@ func ptyStreamChild() {
 		Out:     os.Stdout,
 		Err:     os.Stderr,
 	}
+	wireTestSink(r, true, false)
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
 		"how to use types", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
