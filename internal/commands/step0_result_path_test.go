@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // The data path of a migrated command must reproduce the frozen Step-0 bytes
@@ -49,4 +50,57 @@ func TestStep0ResultPathStatus(t *testing.T) {
 		t.Fatalf("status data path changed\n got out=%q err=%q code=%d\nwant out=%q err=%q code=%d",
 			got.Out, got.Err, got.Code, want.Out, want.Err, want.Code)
 	}
+}
+
+func TestStep0ResultPathReadOnlyData(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*Env)
+		args  []string
+	}{}
+	_ = cases
+	run := func(t *testing.T, golden, command string, args []string, setup func(*Env)) {
+		t.Helper()
+		site := newStep0Site(t)
+		env, out, errb := site.offlineEnv()
+		if setup != nil {
+			setup(env)
+		}
+		code := Default().Dispatch(context.Background(), env, command, args)
+		got := step0Out(t, site, env, out, errb, code)
+		want := step0Golden[golden]
+		if got != want {
+			t.Fatalf("%s data path changed\n got out=%q err=%q code=%d\nwant out=%q err=%q code=%d",
+				golden, got.Out, got.Err, got.Code, want.Out, want.Err, want.Code)
+		}
+	}
+
+	t.Run("facts.offline", func(t *testing.T) {
+		run(t, "facts.offline", "facts", nil, nil)
+	})
+	t.Run("diff.session", func(t *testing.T) {
+		run(t, "diff.session", "diff", []string{"2"}, func(env *Env) {
+			env.LoadHistory = func(context.Context, int) []histItem { return step0HistItems() }
+		})
+	})
+	t.Run("diff.none", func(t *testing.T) {
+		run(t, "diff.none", "diff", nil, func(env *Env) {
+			env.LoadHistory = func(context.Context, int) []histItem {
+				return []histItem{{ID: "s1", Title: "plain", Mode: "answer", Status: "finished", CWD: "/work/project"}}
+			}
+		})
+	})
+	t.Run("output.runner", func(t *testing.T) {
+		run(t, "output.runner", "output", nil, func(env *Env) {
+			r := &turn.Runner{}
+			r.RememberShell("hello\nworld\n")
+			env.Runner = r
+		})
+	})
+	t.Run("output.none", func(t *testing.T) {
+		run(t, "output.none", "output", nil, nil)
+	})
+	t.Run("recall.offline", func(t *testing.T) {
+		run(t, "recall.offline", "recall", []string{"auth"}, nil)
+	})
 }
