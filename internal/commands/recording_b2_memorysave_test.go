@@ -22,7 +22,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "remember-usage",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runRemember(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "remember", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -34,7 +34,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
 				env.Mem = memory.NewGuard(nil, nil)
-				code := runRemember(context.Background(), env, []string{"a fact"})
+				code := Default().Dispatch(context.Background(), env, "remember", []string{"a fact"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -45,7 +45,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "forget-usage",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runForget(context.Background(), env, []string{"bad"})
+				code := Default().Dispatch(context.Background(), env, "forget", []string{"bad"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -57,7 +57,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
 				env.Mem = memory.NewGuard(nil, nil)
-				code := runForget(context.Background(), env, []string{"user", "1"})
+				code := Default().Dispatch(context.Background(), env, "forget", []string{"user", "1"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -69,7 +69,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
 				env.Mem = memory.NewGuard(nil, nil)
-				code := runPrune(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "prune", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -80,7 +80,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "save-no-answers",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runSave(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "save", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -91,7 +91,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "save-usage",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runSave(context.Background(), env, []string{"a", "b"})
+				code := Default().Dispatch(context.Background(), env, "save", []string{"a", "b"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -104,7 +104,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 				env, out, errb := b2RecordingEnv(t)
 				env.LoadHistory = func(context.Context, int) []histItem { return samplePairs() }
 				env.Cwd = t.TempDir()
-				code := runSave(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "save", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "saved one-liner.md (40 B)\n",
@@ -120,7 +120,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(env.Cwd, "one-liner.md"), []byte("old"), 0644); err != nil {
 					t.Fatal(err)
 				}
-				code := runSave(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "save", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -136,7 +136,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(env.Cwd, "one-liner.md"), []byte("old"), 0644); err != nil {
 					t.Fatal(err)
 				}
-				code := runSave(context.Background(), env, []string{"--force"})
+				code := Default().Dispatch(context.Background(), env, "save", []string{"--force"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "saved one-liner.md (40 B)\n",
@@ -147,7 +147,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "pdf-no-answers",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runPDF(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "pdf", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -158,7 +158,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 			name: "pdf-usage",
 			run: func(t *testing.T) (string, string, int) {
 				env, out, errb := b2RecordingEnv(t)
-				code := runPDF(context.Background(), env, []string{"a", "b"})
+				code := Default().Dispatch(context.Background(), env, "pdf", []string{"a", "b"})
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
@@ -174,7 +174,7 @@ func TestRecordingB2MemorySave(t *testing.T) {
 				saved := renderChrome
 				renderChrome = func() (string, error) { return "", errors.New("no chrome") }
 				defer func() { renderChrome = saved }()
-				code := runPDF(context.Background(), env, nil)
+				code := Default().Dispatch(context.Background(), env, "pdf", nil)
 				return out.String(), errb.String(), code
 			},
 			wantOut:  "",
