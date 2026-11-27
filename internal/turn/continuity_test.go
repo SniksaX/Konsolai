@@ -64,6 +64,7 @@ func TestLookupEscalatesToActOnce(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	r.Out = &out
 	r.Err = &out
+	wireTestSink(r, false, false)
 	res := r.RunTurn(context.Background(), Request{Text: "switch to prod", Intent: "lookup", Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d %s", res.ExitCode, out.String())
