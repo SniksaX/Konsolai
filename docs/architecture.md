@@ -58,7 +58,7 @@ The first two rules are enforced by `internal/architecture`:
 
 To allow one new edge, add an entry with a reason; to fix one, delete the entry. The tests print the current count (`total`, `allowlisted`, `new`, `stale`) so a change of policy is visible in the test log.
 
-At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 2 left **3 core -> frontend imports** (`agent -> ui`, `turn -> ui`, `turn -> ui/theme`, all legacy nil-sink presentation) and **0 direct stdio pairs**. Batch 3a keeps the same **3 imports / 0 stdio** because removing them would require either editing the frozen Step-0 recordings (the nil-sink legacy path produces their bytes) or duplicating the terminal renderer/theme inside the core; the removal and nil-sink silence are deferred to Batch 4 with an explicit architecture decision. The three entries carry one-line reasons; they are not endorsed.
+At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 3b reached **0 core -> frontend imports** and **0 direct stdio pairs**: the Batch 2 Step-0 recordings now run through `ui.EventSink` (the recordings are the oracle), a nil sink draws nothing, and the legacy agent/turn renderers, spinners and prompt fallback were deleted. A few residual lines that are not events (narration, the intent badge, resume/compaction/attachment lines and per-step traces) use optional sink capabilities implemented by `ui.EventSink`; a sink that does not implement them omits those lines.
 
 ## Ports
 
@@ -153,11 +153,11 @@ The core emits a typed, versioned stream; a frontend renders it. `internal/event
 `ui.EventSink` is the terminal frontend:
 
 - it owns ANSI, markdown, indentation, the answer panel and its rewind, the diff/stat lines, notices and the spinner;
-- `Busy{On}` is the only spinner contract: `EventSink` starts/stops `ui.StartLive`, so the core must not also spin when a sink is wired (the legacy nil-sink path keeps `ui.StartLive`);
+- `Busy{On}` is the only spinner contract: `EventSink` starts/stops `ui.StartLive`; a nil sink draws nothing;
 - `TextDelta` renders progressively; `AnswerEnded(AnswerStream)` flushes the renderer and performs the panel/rewind (replace when it fits, append after the stream otherwise); `AnswerEnded(AnswerFinal)` renders a non-streamed final answer;
 - `PlanShown`, `DiffStat`, `StatsReady`, `Notice`, `ToolStarted/Finished/Rejected` render the same bytes as the legacy writers.
 
-The core never formats: with `Runner.Sink`/`agent.Config.Sink` set, `turn/run.go` and `agent` emit data and skip the legacy renderer/tool/plan writes. The nil-sink path is byte-identical to Batch 1 and is pinned by the Step 0 recordings (`internal/turn/recordings_data_test.go`) and the permanent parity harness `TestBatch2SinkParity`, which runs every recorded scenario twice (nil sink vs `ui.EventSink` into buffers) and byte-compares Out/Err/exit code/provider requests/prompts. Residual legacy formatting on the nil-sink path is the reason for the three allowlisted imports in section "Layering rules"; it is not used by a browser frontend.
+The core never formats: `turn/run.go` and `agent` emit data only, and the terminal sink plus its optional capabilities render every byte. The frozen Step 0 recordings (`internal/turn/recordings_data_test.go`) now run through `ui.EventSink` and are the oracle; `TestBatch2SinkParity` byte-compares the wired path with those recordings (Out/Err/exit code/provider requests/prompts). A nil sink is silent. The optional capabilities keep the few non-event historical lines (narration, badge, resume/compaction/attachment lines, plain trace lines, live tool output, plan/skip notes) without importing the frontend in the core. There are no allowlisted core -> frontend imports (section "Layering rules").
 
 Spinner cancellation ownership: the core decides when work starts/stops and emits `Busy`; the frontend owns the spinner goroutine and its clear/stop, so an interrupted turn emits `Busy{On:false}` on every exit path and the frontend's context/renderer teardown does the terminal cleanup. `ui.EventSink` is the only code that calls `ui.StartLive`/`Stop` on the wired path.
 
