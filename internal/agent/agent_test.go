@@ -194,7 +194,7 @@ func setup(t *testing.T, replies []llm.Message, confirm Confirmer, maxSteps int)
 	if maxSteps == 0 {
 		maxSteps = 15
 	}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: confirm,
@@ -284,6 +284,26 @@ func TestRunRepeatedFailureNote(t *testing.T) {
 	}
 }
 
+// testRun wires a terminal sink into a Config that did not build one, so a
+// nil sink is silent and presentation bytes come from the frontend.
+func testRun(ctx context.Context, cfg Config, system, task string) error {
+	if cfg.Sink == nil {
+		out, errw := cfg.Out, cfg.Err
+		if out == nil {
+			out = io.Discard
+		}
+		if errw == nil {
+			errw = io.Discard
+		}
+		cfg.Sink = ui.NewEventSink(ui.EventSinkOptions{
+			Out: out, Err: errw, Plain: cfg.Plain,
+			Panel: cfg.AnswerPanel, JSONMaxLines: cfg.JSONMaxLines,
+			ShowSummary: !cfg.HideStats, Trace: cfg.Trace,
+		})
+	}
+	return Run(ctx, cfg, system, task)
+}
+
 func setupCfg(t *testing.T, replies []llm.Message, confirm Confirmer, extra Config) (string, *replay, error) {
 	t.Helper()
 	root := t.TempDir()
@@ -306,10 +326,20 @@ func setupCfg(t *testing.T, replies []llm.Message, confirm Confirmer, extra Conf
 	if extra.Out == nil {
 		extra.Out = io.Discard
 	}
+	if extra.Err == nil {
+		extra.Err = io.Discard
+	}
+	if extra.Sink == nil {
+		extra.Sink = ui.NewEventSink(ui.EventSinkOptions{
+			Out: extra.Out, Err: extra.Err, Plain: extra.Plain,
+			Panel: extra.AnswerPanel, JSONMaxLines: extra.JSONMaxLines,
+			ShowSummary: !extra.HideStats, Trace: extra.Trace,
+		})
+	}
 	if extra.MaxSteps == 0 {
 		extra.MaxSteps = 15
 	}
-	err = Run(context.Background(), extra, "sys", "do the task")
+	err = testRun(context.Background(), extra, "sys", "do the task")
 	return root, rep, err
 }
 
@@ -376,7 +406,7 @@ func TestContextElision(t *testing.T) {
 	replies = append(replies, llm.Message{Role: llm.RoleAssistant, Content: "done"})
 	client, rep := newReplay(t, replies)
 	rep.promptTokens = []int{32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, list, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve},
@@ -446,7 +476,7 @@ func TestHysteresisElisionOnePass(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil).Named("read_file")
 	var errW strings.Builder
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, MaxSteps: 15, Trace: true, Err: &errW, Intent: "act",
 	}, "sys", "task")
@@ -532,7 +562,7 @@ func TestTruncationRecovery(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "full answer after retry"},
 	})
 	rep.truncates = []bool{true}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, MaxSteps: 5, Intent: "act",
 	}, "sys", "task")
@@ -561,7 +591,7 @@ func TestTruncationTwiceOverflows(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "cut again"},
 	})
 	rep.truncates = []bool{true, true}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 5, Intent: "act",
 	}, "sys", "task")
@@ -578,7 +608,7 @@ func TestContextOverflowError(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, _ := newReplay(t, []llm.Message{{Role: llm.RoleAssistant, Content: "ok"}})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 3, Intent: "act",
 	}, huge, huge)
@@ -673,7 +703,7 @@ func TestHistoryPrepended(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, rep := newReplay(t, []llm.Message{{Role: llm.RoleAssistant, Content: "hi"}})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve},
@@ -783,7 +813,7 @@ func TestDuplicateReadonlySkipped(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
 	var buf strings.Builder
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve},
@@ -827,7 +857,7 @@ func TestOutsidePlanForcedConfirm(t *testing.T) {
 		assistant(call("2", "write_file", `{"path":"b.txt","content":"x"}`)),
 		assistant(call("3", "finish", `{"summary":"done"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:      client,
 		Tools:       tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer:   rc,
@@ -855,7 +885,7 @@ func TestOutsidePlanYesPrintsWarning(t *testing.T) {
 		assistant(call("3", "finish", `{"summary":"done"}`)),
 	})
 	var buf strings.Builder
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:      client,
 		Tools:       tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer:   stubConfirm{d: interaction.Approve},
@@ -883,7 +913,7 @@ func TestFailedReadDirShowsMeta(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "ok"},
 	})
 	var buf strings.Builder
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve},
@@ -1610,7 +1640,7 @@ func TestAnalysisReleasesAfterSourceReads(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "Observed / Inferred / Verdict"},
 	}
 	client, rep := newReplay(t, replies)
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 3, ExploreNote: ExploreNoteLookup, MaxSteps: 8,
@@ -1664,7 +1694,7 @@ func TestAnalysisIgnoresManifestReads(t *testing.T) {
 		assistant(call("2", "read_file", `{"path":"README.md"}`)),
 		assistant(call("3", "finish", `{"summary":"ok"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 1, ExploreNote: ExploreNoteLookup, MaxSteps: 6,
@@ -1706,7 +1736,7 @@ func TestExploreBudgetCountsStepsNotCalls(t *testing.T) {
 		),
 		assistant(call("5", "finish", `{"summary":"ok"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		ExploreBudget: 2, ExploreNote: ExploreNoteLookup, MaxSteps: 6,
@@ -1742,7 +1772,7 @@ func TestPrePlanExploreCountsEveryStep(t *testing.T) {
 		assistant(call("5", "propose_plan", `{"summary":"x","steps":["y"],"files":["a.txt"]}`)),
 		assistant(call("6", "finish", `{"summary":"done"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ExploreBudget: 2, ExploreNote: ExploreNoteBuild,
@@ -1798,7 +1828,7 @@ func TestGatedMutatingDoesNotConsumeExplore(t *testing.T) {
 		assistant(call("3", "read_file", `{"path":"b.txt"}`)),
 		assistant(call("4", "finish", `{"summary":"ok"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ExploreBudget: 1, ExploreNote: ExploreNoteBuild,
@@ -2069,7 +2099,7 @@ func TestReadDedupeSkipsCoveredRange(t *testing.T) {
 		assistant(call("2", "read_file", `{"path":"a.txt","start_line":2,"end_line":4}`)),
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, MaxSteps: 6,
 	}, "sys", "task")
@@ -2760,7 +2790,7 @@ func TestFirstMutatingGateForcesPlan(t *testing.T) {
 		assistant(call("3", "read_file", `{"path":"a.txt"}`)),
 		assistant(call("4", "finish", `{"summary":"ok"}`)),
 	})
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard,
 		RequirePlan: true, ThinkingPolicy: ThinkPlanStep,
