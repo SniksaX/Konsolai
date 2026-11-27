@@ -55,6 +55,9 @@ func (r *ResultRenderer) renderItem(it cmdresult.Item) error {
 	switch v := it.(type) {
 	case cmdresult.Text:
 		return r.text(v)
+	case cmdresult.Heading:
+		_, err := fmt.Fprintln(r.out, Current().Heading(v.Text))
+		return err
 	case cmdresult.Table:
 		return r.table(v)
 	case cmdresult.KeyValues:
@@ -108,7 +111,11 @@ func (r *ResultRenderer) table(v cmdresult.Table) error {
 	if header {
 		cells := make([]string, len(v.Columns))
 		for i, c := range v.Columns {
-			cells[i] = r.paint(c.Style, padResultCell(c.Header, widths[i], c.Align == cmdresult.AlignRight))
+			cell := c.Header
+			if !(v.NoPad && i == len(v.Columns)-1) {
+				cell = padResultCell(cell, widths[i], c.Align == cmdresult.AlignRight)
+			}
+			cells[i] = r.paint(c.Style, cell)
 		}
 		if _, err := fmt.Fprintln(r.out, strings.Join(cells, "  ")); err != nil {
 			return err
@@ -123,7 +130,11 @@ func (r *ResultRenderer) table(v cmdresult.Table) error {
 				w = widths[i]
 				right = v.Columns[i].Align == cmdresult.AlignRight
 			}
-			cells[i] = r.paint(c.Style, padResultCell(c.Text, w, right))
+			cell := c.Text
+			if !(v.NoPad && i == len(row)-1) {
+				cell = padResultCell(cell, w, right)
+			}
+			cells[i] = r.paint(c.Style, cell)
 		}
 		if _, err := fmt.Fprintln(r.out, strings.Join(cells, "  ")); err != nil {
 			return err
@@ -239,6 +250,8 @@ func (r *ResultRenderer) paint(style, text string) string {
 		return p.Error(text)
 	case cmdresult.StyleHeading:
 		return p.Heading(text)
+	case cmdresult.StyleMeta:
+		return p.Meta(text)
 	default:
 		return text
 	}
