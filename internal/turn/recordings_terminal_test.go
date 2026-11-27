@@ -64,6 +64,11 @@ func batch2TTYAnswerColor(t *testing.T, content string, plain, panel, colour boo
 	r.Profile.UI.AnswerPanel = panel
 	r.Profile.UI.JSONMaxLines = 40
 	r.Out = tty
+	var errb bytes.Buffer
+	r.Sink = ui.NewEventSink(ui.EventSinkOptions{
+		Out: tty, Err: &errb, Plain: plain,
+		Panel: panel, JSONMaxLines: 40,
+	})
 	var mu sync.Mutex
 	var got bytes.Buffer
 	done := make(chan struct{})
@@ -76,6 +81,7 @@ func batch2TTYAnswerColor(t *testing.T, content string, plain, panel, colour boo
 	<-done
 	mu.Lock()
 	rec.Out = got.String()
+	rec.Err = errb.String()
 	mu.Unlock()
 	return rec
 }
@@ -88,6 +94,10 @@ func batch2BufferAnswer(t *testing.T, content string, plain, color bool) batchRe
 	r := batch2Runner(t, client)
 	var out, errb bytes.Buffer
 	r.Out, r.Err = &out, &errb
+	r.Sink = ui.NewEventSink(ui.EventSinkOptions{
+		Out: &out, Err: &errb, Plain: plain,
+		Panel: r.Profile.AnswerPanelOn(), JSONMaxLines: r.Profile.JSONMaxLines(),
+	})
 	rec := batch2AnswerInto(t, client, r, plain)
 	rec.Out, rec.Err = out.String(), errb.String()
 	return rec
