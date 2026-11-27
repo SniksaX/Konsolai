@@ -133,6 +133,9 @@ type ToolStarted struct {
 	// Skipped is duplicate or already shown when the call did not run; the
 	// terminal frontend appends the matching historical note.
 	Skipped string `json:"skipped,omitempty"`
+	// Notes asks the frontend to append the plan/skip notes from the flags.
+	// A core that still formats them itself leaves it false.
+	Notes bool `json:"notes,omitempty"`
 }
 
 // ToolFinished reports a completed tool call.
