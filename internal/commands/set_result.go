@@ -63,14 +63,15 @@ func commitKeyResult(env *Env, k config.Key, raw string, session, remove bool) (
 	} else if err := config.SetFileKey(configPath(env), k.Path, k.Present(c), remove); err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: err.Error()}}, ExitCode: 1}, nil
 	}
-	applyLive(env, k)
+	applyLiveState(env, k)
+	effects := liveSideEffects(env, k)
 	items := []result.Item{result.Text{Text: k.ApplyPhrase() + "\n"}}
 	if !session {
 		if name, ok := k.EnvOverride(); ok {
 			items = append(items, result.Notice{Level: result.LevelMuted, Text: "overridden by " + name + " in this shell"})
 		}
 	}
-	return result.Result{Items: items}, nil
+	return result.Result{Items: items, SideEffects: effects}, nil
 }
 
 // setOne keeps the historical signature for the interactive dispatch; it
