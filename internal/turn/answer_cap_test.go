@@ -139,6 +139,7 @@ func TestCutNoticeAndContinue(t *testing.T) {
 	var out bytes.Buffer
 	r.Out = &out
 	r.Err = io.Discard
+	wireTestSink(r, true, false)
 	cwd := t.TempDir()
 	res := r.RunTurn(context.Background(), Request{
 		Text: "how to use types", Intent: "answer", Effort: "low", Yes: true, Cwd: cwd, New: true,
