@@ -91,7 +91,7 @@ func runMCPPlan(t *testing.T, client *llm.Client, conf *countingConfirm) string 
 	}
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(mcpMutableTool{})
 	var out strings.Builder
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: conf, Out: &out, Err: io.Discard,
 		RequirePlan: true, MaxSteps: 8, Intent: "build",
 	}, "sys", "change a file"); err != nil {
@@ -149,7 +149,7 @@ func TestUnknownMCPManagementToolIsRefused(t *testing.T) {
 	root := t.TempDir()
 	g, _ := safety.New(root)
 	var out strings.Builder
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(mcpMutableTool{}),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
@@ -217,7 +217,7 @@ func TestMCPToolHistoryPassesStrictProvider(t *testing.T) {
 	client.SetRetry(0, 0)
 	root := t.TempDir()
 	g, _ := safety.New(root)
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil).Add(mcpMutableTool{}),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, Err: io.Discard,
 		MaxSteps: 4, Intent: "act",
