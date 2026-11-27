@@ -309,7 +309,7 @@ func Default() *Registry {
 			Tree: copyTree, Example: "/copy code", Run: runCopy},
 		Command{Name: "history", Usage: "history [n] [--here]", Summary: "List recent sessions",
 			Args: []Arg{{Name: "n", Help: "how many sessions"}, {Name: "here", Help: "current project only"}},
-			Tree: nTree("<n>  sessions, default 10, max 50", 1, 50), Example: "/history 5", Run: runHistory},
+			Tree: nTree("<n>  sessions, default 10, max 50", 1, 50), Example: "/history 5", Run: runHistory, RunResult: historyData},
 		Command{Name: "show", Usage: "show <n>", Summary: "Reprint a session's prompts and answers",
 			Args: []Arg{{Name: "n", Help: "session index", Required: true}}, Tree: nTree("<n>", 1, 50), Example: "/show 1", RunResult: showData},
 		Command{Name: "resume", Usage: "resume <n> \"<request>\"", Summary: "Continue session n with a new request",
