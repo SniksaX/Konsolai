@@ -302,7 +302,7 @@ func Default() *Registry {
 		Command{Name: "resume", Usage: "resume <n> \"<request>\"", Summary: "Continue session n with a new request",
 			Args: []Arg{{Name: "n", Help: "session index", Required: true}, {Name: "request", Help: "the next prompt", Required: true}},
 			Tree: resumeTree, Example: "/resume 1 \"continue\"", Run: runResume},
-		Command{Name: "new", Usage: "new", Summary: "Close resumable sessions so the next request starts fresh", Example: "/new", Run: runNew},
+		Command{Name: "new", Usage: "new", Summary: "Close resumable sessions so the next request starts fresh", Example: "/new", Run: runNew, RunResult: newData},
 		Command{Name: "exit", Aliases: []string{"quit"}, Usage: "exit", Summary: "Leave the REPL", Example: "/exit", ReplOnly: true, Run: runExit},
 		Command{Name: "clear", Usage: "clear", Summary: "Clear the screen", Example: "/clear", ReplOnly: true, Run: runClear},
 		Command{Name: "cd", Usage: "cd <dir>", Summary: "Change the working directory",
