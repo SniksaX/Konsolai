@@ -344,7 +344,7 @@ func Default() *Registry {
 			Args: []Arg{{Name: "k", Help: "block index"}}, Tree: nTree("<k>  block index", 1, 50), Example: "/run", Run: runRun},
 		Command{Name: "output", Usage: "output [n]", Summary: "Reprint the full output of a recent command",
 			Args: []Arg{{Name: "n", Help: "how many lines"}}, Tree: nTree("<n>  how many, max 5", 1, 5), Example: "/output", Run: runOutput},
-		Command{Name: "status", Usage: "status", Summary: "Show version, model, database and environment", Example: "/status", Run: runStatus},
+		Command{Name: "status", Usage: "status", Summary: "Show version, model, database and environment", Example: "/status", RunResult: statusData},
 		Command{Name: "config", Usage: "config path|show|validate|diff|init [--force|--from-current]", Summary: "Show or write the YAML config",
 			Args: []Arg{{Name: "action", Help: "path, show, validate, diff or init", Required: true}}, Tree: configTree, Example: "/config validate", Run: runConfig},
 		Command{Name: "set", Usage: "set [name] [value] [--session]", Summary: "Show or change a setting",
