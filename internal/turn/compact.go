@@ -3,13 +3,11 @@ package turn
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/store"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 const (
@@ -138,15 +136,6 @@ func PersistCompact(ctx context.Context, mem *memory.Guard, sessionID, profile, 
 	prev.CompactSummary = summary
 	prev.CompactedUpto = upto
 	_ = memory.SaveLast(prev)
-}
-
-func PrintCompacted(w io.Writer, n, beforeTok, afterTok, window int) {
-	bp, ap := 0, 0
-	if window > 0 {
-		bp = int(float64(beforeTok) / float64(window) * 100)
-		ap = int(float64(afterTok) / float64(window) * 100)
-	}
-	fmt.Fprintln(w, ui.Current().Muted(fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap)))
 }
 
 // safeCompactSeq moves a compact boundary back so the kept tail never starts
