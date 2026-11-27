@@ -89,7 +89,7 @@ func actRun(t *testing.T, rec *offerRecorder, requirePlan bool) string {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: rec.client(t), Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: &out, Err: io.Discard,
 		RequirePlan: requirePlan, MaxSteps: 6, Intent: "act",
