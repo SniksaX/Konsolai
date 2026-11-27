@@ -311,7 +311,7 @@ func Default() *Registry {
 			Args: []Arg{{Name: "n", Help: "how many sessions"}, {Name: "here", Help: "current project only"}},
 			Tree: nTree("<n>  sessions, default 10, max 50", 1, 50), Example: "/history 5", Run: runHistory},
 		Command{Name: "show", Usage: "show <n>", Summary: "Reprint a session's prompts and answers",
-			Args: []Arg{{Name: "n", Help: "session index", Required: true}}, Tree: nTree("<n>", 1, 50), Example: "/show 1", Run: runShow},
+			Args: []Arg{{Name: "n", Help: "session index", Required: true}}, Tree: nTree("<n>", 1, 50), Example: "/show 1", RunResult: showData},
 		Command{Name: "resume", Usage: "resume <n> \"<request>\"", Summary: "Continue session n with a new request",
 			Args: []Arg{{Name: "n", Help: "session index", Required: true}, {Name: "request", Help: "the next prompt", Required: true}},
 			Tree: resumeTree, Example: "/resume 1 \"continue\"", Run: runResume},
