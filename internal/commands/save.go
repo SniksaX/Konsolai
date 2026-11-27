@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -15,81 +14,16 @@ import (
 
 var renderChrome = docrender.FindChrome
 
+// runSave and runPDF are the compatibility wrappers for the legacy Run fields;
+// the data paths live in save_result.go.
 func runSave(ctx context.Context, env *Env, args []string) int {
-	return writeAnswerFile(ctx, env, args, "md")
+	res, err := saveData(ctx, env, args)
+	return renderCommandResult(env, res, err)
 }
 
 func runPDF(ctx context.Context, env *Env, args []string) int {
-	return writeAnswerFile(ctx, env, args, "pdf")
-}
-
-func writeAnswerFile(ctx context.Context, env *Env, args []string, format string) int {
-	file, force, errMsg := splitForce(args)
-	usage := "usage: /save [file]"
-	if format == "pdf" {
-		usage = "usage: /pdf [file]"
-	}
-	if errMsg != "" {
-		fmt.Fprintln(env.errw(), usage)
-		return 2
-	}
-	title, body, ok := latestAnswer(ctx, env)
-	if !ok || strings.TrimSpace(body) == "" {
-		fmt.Fprintln(env.errw(), "no answers")
-		return 1
-	}
-	if file == "" {
-		ext := ".md"
-		if format == "pdf" {
-			ext = ".pdf"
-		}
-		file = slugTitle(title) + ext
-	}
-	g, err := answerGuard(env)
-	if err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	resolved, err := g.ResolvePath(file)
-	if err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	if _, err := os.Stat(resolved); err == nil && !force {
-		fmt.Fprintf(env.errw(), "refusing to overwrite %s (pass --force)\n", file)
-		return 1
-	} else if err != nil && !os.IsNotExist(err) {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	var data []byte
-	if format == "pdf" {
-		if _, err := renderChrome(); err != nil {
-			fmt.Fprintf(env.errw(), "pdf skipped: %s\n", err)
-			return 1
-		}
-		rendered, err := docrender.Render(ctx, "pdf", file, body)
-		if err != nil {
-			fmt.Fprintln(env.errw(), err)
-			return 1
-		}
-		data = rendered.Bytes
-	} else {
-		data = []byte(body)
-		if !strings.HasSuffix(body, "\n") {
-			data = append(data, '\n')
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(resolved), 0755); err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	if err := os.WriteFile(resolved, data, 0644); err != nil {
-		fmt.Fprintln(env.errw(), err)
-		return 1
-	}
-	fmt.Fprintf(env.out(), "saved %s (%s)\n", file, formatSize(len(data)))
-	return 0
+	res, err := pdfData(ctx, env, args)
+	return renderCommandResult(env, res, err)
 }
 
 func splitForce(args []string) (file string, force bool, errMsg string) {
