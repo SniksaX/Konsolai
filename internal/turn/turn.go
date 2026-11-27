@@ -20,7 +20,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type ThinkMode int
@@ -235,21 +234,12 @@ func (r *Runner) mem() *memory.Guard {
 }
 
 func (r *Runner) confirm(ctx context.Context, yes bool) (agent.Confirmer, func(), error) {
-	var conf agent.Confirmer
-	var closeConf func()
-	if r.OpenConfirm != nil {
-		c, closer, err := r.OpenConfirm(yes)
-		if err != nil {
-			return nil, func() {}, err
-		}
-		conf, closeConf = c, closer
-	} else {
-		p, err := ui.OpenPrompter(yes)
-		if err != nil {
-			return nil, func() {}, err
-		}
-		conf = prompterConfirmer{p: p}
-		closeConf = func() { _ = p.Close() }
+	if r.OpenConfirm == nil {
+		return nil, func() {}, fmt.Errorf("turn: no confirmation prompt configured")
+	}
+	conf, closeConf, err := r.OpenConfirm(yes)
+	if err != nil {
+		return nil, func() {}, err
 	}
 	stop := make(chan struct{})
 	go func() {
