@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/docrender"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -24,8 +25,16 @@ import (
 )
 
 func runModels(ctx context.Context, env *Env, args []string) int {
-	fmt.Fprintln(env.out(), ui.Current().Muted("now: /set model"))
-	return runSet(ctx, env, append([]string{"model"}, args...))
+	res, err := modelsData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// modelsData is the typed data path for /models: the muted hint followed by
+// the extracted model table.
+func modelsData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
+	items := []result.Item{result.Notice{Level: result.LevelMuted, Text: "now: /set model"}}
+	items = append(items, modelTableResult(ctx, env).Items...)
+	return result.Result{Items: items}, nil
 }
 
 func runSet(ctx context.Context, env *Env, args []string) int {
@@ -958,12 +967,21 @@ func formatSetList(c config.Config) string {
 }
 
 func formatModelTable(ctx context.Context, env *Env) string {
+	var b strings.Builder
+	renderer := ui.NewResultRenderer(ui.ResultOptions{Out: &b, Plain: env.Plain})
+	_ = renderer.Render(modelTableResult(ctx, env))
+	return b.String()
+}
+
+// modelTableResult extracts the historical /set model listing as data: one
+// single-row table per line so the unaligned model columns keep their bytes,
+// then the embed and rerank lines.
+func modelTableResult(ctx context.Context, env *Env) result.Result {
 	c := env.Profile
 	names := c.ModelNames()
 	timeout := c.ProbeTimeout()
 	slow := c.ModelSlow()
-	var b strings.Builder
-	p := ui.Current()
+	items := make([]result.Item, 0, len(names)+2)
 	for _, name := range names {
 		m := c.Models[name]
 		mark := "  "
@@ -989,29 +1007,53 @@ func formatModelTable(ctx context.Context, env *Env) string {
 		if m.Remote() {
 			host += "  remote"
 		}
-		head := fmt.Sprintf("%s%s  %s  %s  ", mark, name, role, host)
+		head := fmt.Sprintf("%s%s  %s  %s", mark, name, role, host)
+		headStyle := result.StyleNone
 		if mark == "› " {
-			head = p.Accent(head)
+			headStyle = result.StyleAccent
 		}
-		effort := ""
-		if m.ChatReasoningEffort() != "" {
-			effort = "  effort " + m.ChatReasoningEffort()
+		idText, idStyle := id, result.StyleNone
+		if idServer {
+			idText = id + " (server)"
+			idStyle = result.StyleMuted
 		}
-		fmt.Fprintf(&b, "%s%s  %s%s  %s\n", head, paintServer(id, idServer), paintServer(fmt.Sprintf("ctx %d", nctx), ctxServer), effort, status)
+		ctxText, ctxStyle := fmt.Sprintf("ctx %d", nctx), result.StyleNone
+		if ctxServer {
+			ctxText = fmt.Sprintf("ctx %d (server)", nctx)
+			ctxStyle = result.StyleMuted
+		}
+		cells := []result.Cell{
+			{Text: head, Style: headStyle},
+			{Text: idText, Style: idStyle},
+			{Text: ctxText, Style: ctxStyle},
+		}
+		if effort := m.ChatReasoningEffort(); effort != "" {
+			cells = append(cells, result.Cell{Text: "effort " + effort})
+		}
+		cells = append(cells, result.Cell{Text: status})
+		items = append(items, result.Table{Rows: [][]result.Cell{cells}})
 	}
 	if c.EmbedURL() == "" {
-		fmt.Fprintln(&b, "  embed  "+p.Muted("not configured"))
+		items = append(items, result.Table{Rows: [][]result.Cell{{
+			{Text: "  embed"}, {Text: "not configured", Style: result.StyleMuted},
+		}}})
 	} else {
 		status, _ := welcome.Probe(ctx, c.EmbedURL(), "embed", "embed", timeout, slow)
-		fmt.Fprintf(&b, "  embed  %s  %s\n", turn.EndpointHost(c.EmbedURL()), status)
+		items = append(items, result.Table{Rows: [][]result.Cell{{
+			{Text: "  embed"}, {Text: turn.EndpointHost(c.EmbedURL())}, {Text: status},
+		}}})
 	}
 	if c.RerankURL() == "" {
-		fmt.Fprintln(&b, "  rerank  "+p.Muted("not configured"))
+		items = append(items, result.Table{Rows: [][]result.Cell{{
+			{Text: "  rerank"}, {Text: "not configured", Style: result.StyleMuted},
+		}}})
 	} else {
 		status, _ := welcome.Probe(ctx, c.RerankURL(), "rerank", "rerank", timeout, slow)
-		fmt.Fprintf(&b, "  rerank  %s  %s\n", turn.EndpointHost(c.RerankURL()), status)
+		items = append(items, result.Table{Rows: [][]result.Cell{{
+			{Text: "  rerank"}, {Text: turn.EndpointHost(c.RerankURL())}, {Text: status},
+		}}})
 	}
-	return b.String()
+	return result.Result{Items: items}
 }
 
 func paintServer(text string, fromServer bool) string {
