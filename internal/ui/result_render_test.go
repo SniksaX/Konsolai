@@ -88,3 +88,34 @@ func TestResultRenderTextDiffAndList(t *testing.T) {
 		t.Fatalf("got %q want %q", out.String(), want)
 	}
 }
+
+func TestResultRenderHeadingMetaAndNoPad(t *testing.T) {
+	restore := ForceTheme(Palette{})
+	defer restore()
+	var out bytes.Buffer
+	rend := NewResultRenderer(ResultOptions{Out: &out})
+	err := rend.Render(cmdresult.Result{Items: []cmdresult.Item{
+		cmdresult.Heading{Text: "stats  week"},
+		cmdresult.Table{
+			NoPad: true,
+			Columns: []cmdresult.Column{
+				{Header: "model", Style: cmdresult.StyleHeading},
+				{Header: "calls", Align: cmdresult.AlignRight, Style: cmdresult.StyleHeading},
+			},
+			Rows: [][]cmdresult.Cell{
+				{{Text: "main", Style: cmdresult.StyleMuted}, {Text: "2", Style: cmdresult.StyleMeta}},
+				{{Text: "long-name", Style: cmdresult.StyleMuted}, {Text: "10", Style: cmdresult.StyleMeta}},
+			},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "stats  week\n" +
+		"model      calls\n" +
+		"main       2\n" +
+		"long-name  10\n"
+	if out.String() != want {
+		t.Fatalf("got %q want %q", out.String(), want)
+	}
+}
