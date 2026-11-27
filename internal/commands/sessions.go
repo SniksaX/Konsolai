@@ -178,41 +178,42 @@ func runNew(ctx context.Context, env *Env, _ []string) int {
 }
 
 func runDiff(ctx context.Context, env *Env, args []string) int {
+	res, err := diffData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// diffData is the typed data path for /diff: one Diff item with the session's
+// file diffs, the historical no-change notice and error items.
+func diffData(ctx context.Context, env *Env, args []string) (result.Result, error) {
 	n := 1
 	if len(args) > 0 {
 		var errMsg string
 		n, errMsg = parseN(args, 1, 50)
 		if errMsg != "" {
-			fmt.Fprintln(env.errw(), errMsg)
-			return 2
+			return result.Result{Items: []result.Item{result.Error{Text: errMsg}}, ExitCode: 2}, nil
 		}
 	}
 	items := loadHistory(ctx, env, 50, false)
 	if n > len(items) || len(items) == 0 {
-		fmt.Fprintln(env.errw(), "no such session")
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "no such session"}}, ExitCode: 1}, nil
 	}
 	it := items[n-1]
 	chs := it.Changes
 	if len(chs) == 0 && it.ID != "" && env.Mem != nil && env.Mem.Store() != nil {
 		rows, err := env.Mem.Store().ListFileChanges(ctx, it.ID)
 		if err != nil {
-			fmt.Fprintln(env.errw(), "konsolai:", err)
-			return 1
+			return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 		}
 		for _, c := range rows {
 			chs = append(chs, fileChange{Path: c.Path, Diff: c.Diff})
 		}
 	}
 	if len(chs) == 0 {
-		fmt.Fprintln(env.out(), "no file changes")
-		return 0
+		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "no file changes"}}}, nil
 	}
+	files := make([]result.FileDiff, 0, len(chs))
 	for _, c := range chs {
-		fmt.Fprintln(env.out(), c.Path)
-		if c.Diff != "" {
-			fmt.Fprintln(env.out(), ui.ColorDiff(c.Diff))
-		}
+		files = append(files, result.FileDiff{Path: c.Path, Diff: c.Diff})
 	}
-	return 0
+	return result.Result{Items: []result.Item{result.Diff{Files: files}}}, nil
 }
