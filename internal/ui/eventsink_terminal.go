@@ -40,15 +40,16 @@ type EventSinkOptions struct {
 
 // EventSink is the terminal implementation of event.Sink.
 type EventSink struct {
-	mu    sync.Mutex
-	out   io.Writer
-	errw  io.Writer
-	opts  EventSinkOptions
-	busy  map[string]*Live
-	rend  *Renderer
-	rows  *RowCounter
-	live  bool
-	print bool
+	mu      sync.Mutex
+	out     io.Writer
+	errw    io.Writer
+	opts    EventSinkOptions
+	busy    map[string]*Live
+	rend    *Renderer
+	rows    *RowCounter
+	toolOut io.Writer
+	live    bool
+	print   bool
 }
 
 var _ event.Sink = (*EventSink)(nil)
@@ -197,11 +198,113 @@ func (s *EventSink) finalAnswer(text string) {
 }
 
 func (s *EventSink) toolStarted(ev event.ToolStarted) {
+	BeforeOutput()
 	summary := strings.TrimSpace(ev.Summary)
 	if summary == "" {
 		summary = ev.Tool
 	}
+	if ev.Notes {
+		if ev.InPlan {
+			summary += " " + Current().Muted("(in plan)")
+		}
+		if ev.ApprovedAll {
+			summary += " " + Current().Muted("(outside plan, approved by a)")
+		}
+		if ev.Skipped != "" {
+			summary += " (" + ev.Skipped + ", skipped)"
+		}
+	}
 	fmt.Fprintln(s.out, CallIndent+FormatToolSummary(summary))
+}
+
+// Narration renders one muted narration block from a tool-calling step. It is
+// an optional capability the core asks for by type assertion.
+func (s *EventSink) Narration(text string, block bool) {
+	BeforeOutput()
+	if block {
+		fmt.Fprintln(s.out)
+	}
+	text = CollapseBlankLines(text)
+	fmt.Fprint(s.out, Current().Muted(Indent(text, 2)))
+	if !strings.HasSuffix(text, "\n") {
+		fmt.Fprintln(s.out)
+	}
+}
+
+// WarnLine renders one warning line on Out.
+func (s *EventSink) WarnLine(text string) {
+	BeforeOutput()
+	fmt.Fprintln(s.out, Current().Warn(text))
+}
+
+// WarnCall renders one warning line prefixed by the tool call indent.
+func (s *EventSink) WarnCall(summary string) {
+	BeforeOutput()
+	fmt.Fprintln(s.out, Current().Warn(CallIndent+summary))
+}
+
+// Badge renders the intent badge for a non-answer turn.
+func (s *EventSink) Badge(name string, escalated, plain bool) {
+	if plain {
+		suffix := ""
+		if escalated {
+			suffix = " · escalated"
+		}
+		fmt.Fprintln(s.out, "· "+name+suffix)
+		return
+	}
+	fmt.Fprintln(s.out, IntentBadgeLine(name, escalated))
+}
+
+// ContinueLine renders the muted resume line.
+func (s *EventSink) ContinueLine(title string) {
+	fmt.Fprintln(s.out, Dim("↻ continuing session: "+title))
+}
+
+// Compacted renders the muted compaction line on Out (or Err when errStream).
+func (s *EventSink) Compacted(n, beforeTok, afterTok, window int, errStream bool) {
+	bp, ap := 0, 0
+	if window > 0 {
+		bp = int(float64(beforeTok) / float64(window) * 100)
+		ap = int(float64(afterTok) / float64(window) * 100)
+	}
+	line := Current().Muted(fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap))
+	if errStream {
+		fmt.Fprintln(s.errw, line)
+		return
+	}
+	fmt.Fprintln(s.out, line)
+}
+
+// Attached renders one muted attachment line.
+func (s *EventSink) Attached(display string, size int64) {
+	fmt.Fprintln(s.out, Current().Muted(fmt.Sprintf("attached %s (%s)", display, formatEventAttachSize(size))))
+}
+
+// PlainErr renders one plain line on Err, for trace and router data.
+func (s *EventSink) PlainErr(text string) {
+	fmt.Fprintln(s.errw, text)
+}
+
+// ToolOutput is the writer for live tool output: a gutter unless plain.
+func (s *EventSink) ToolOutput() io.Writer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.toolOut == nil {
+		if s.opts.Plain {
+			s.toolOut = s.out
+		} else {
+			s.toolOut = NewGutter(s.out)
+		}
+	}
+	return s.toolOut
+}
+
+func formatEventAttachSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f KiB", float64(n)/1024)
 }
 
 func (s *EventSink) toolFinished(ev event.ToolFinished) {
