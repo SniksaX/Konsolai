@@ -58,6 +58,8 @@ func (r *ResultRenderer) renderItem(it cmdresult.Item) error {
 	case cmdresult.Heading:
 		_, err := fmt.Fprintln(r.out, Current().Heading(v.Text))
 		return err
+	case cmdresult.Runs:
+		return r.runs(v)
 	case cmdresult.Table:
 		return r.table(v)
 	case cmdresult.KeyValues:
@@ -90,6 +92,15 @@ func (r *ResultRenderer) text(v cmdresult.Text) error {
 		return err
 	}
 	return rend.Flush()
+}
+
+func (r *ResultRenderer) runs(v cmdresult.Runs) error {
+	var b strings.Builder
+	for _, run := range v.Runs {
+		b.WriteString(r.paint(run.Style, run.Text))
+	}
+	_, err := fmt.Fprint(r.out, b.String())
+	return err
 }
 
 func (r *ResultRenderer) table(v cmdresult.Table) error {
