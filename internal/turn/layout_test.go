@@ -17,6 +17,7 @@ func TestGoldenAnswerTurnLayout(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	r.Out = &out
 	r.Err = &out
+	wireTestSink(r, false, false)
 	res := r.RunTurn(context.Background(), Request{Text: "hi", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d %s", res.ExitCode, out.String())
@@ -47,6 +48,7 @@ func TestGoldenActTurnLayout(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	r.Out = &out
 	r.Err = &out
+	wireTestSink(r, false, false)
 	res := r.RunTurn(context.Background(), Request{Text: "do it", Intent: "act", Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d %s", res.ExitCode, out.String())
@@ -75,6 +77,7 @@ func TestEscalatePrintsOnlyFinalBadge(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	r.Out = &out
 	r.Err = &out
+	wireTestSink(r, false, false)
 	res := r.RunTurn(context.Background(), Request{
 		Text: "what is listening", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true,
 	})
