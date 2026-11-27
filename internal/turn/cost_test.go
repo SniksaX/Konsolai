@@ -66,6 +66,7 @@ func TestRunTurnPrintsTheRemoteCost(t *testing.T) {
 			c.Roles.Main = "api"
 			c.Privacy.AllowRemote = true
 			r.Profile = c
+			wireTestSink(r, false, false)
 			res := r.RunTurn(context.Background(), Request{Text: "hi", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true})
 			if res.ExitCode != 0 {
 				t.Fatalf("exit %d: %s", res.ExitCode, errB.String())
