@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
@@ -72,7 +73,11 @@ type Runner struct {
 	Runtime *corestate.Runtime
 	// Sink is the typed frontend stream; the entry supplies it. Nil keeps the
 	// legacy writer path for tests that have not wired a sink yet.
-	Sink          event.Sink
+	Sink event.Sink
+	// ToolBusy and ToolQuiet are the frontend's tool progress hooks. Nil
+	// draws nothing, so the core never imports the terminal adapter.
+	ToolBusy      tools.Busy
+	ToolQuiet     tools.Quiet
 	shellOut      []string
 	lastCode      int
 	lastIntent    intent.Intent
