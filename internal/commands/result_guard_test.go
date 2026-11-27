@@ -17,6 +17,7 @@ import (
 // process stdout/stderr. Empty until the first migration.
 var migratedResultCommands = []string{
 	"history",
+	"models",
 	"stats",
 	"show",
 	"status",
@@ -37,8 +38,10 @@ func guardEnv(t *testing.T) (*Env, *resultSpy, *resultSpy) {
 	t.Helper()
 	out := &resultSpy{}
 	errw := &resultSpy{}
+	prof := config.WithMain("http://127.0.0.1:9/v1", "m")
+	prof.Name = "default"
 	return &Env{
-		Profile: config.Builtin(),
+		Profile: prof,
 		Out:     out,
 		Err:     errw,
 		Cwd:     t.TempDir(),
