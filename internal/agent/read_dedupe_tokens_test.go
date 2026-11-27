@@ -40,7 +40,7 @@ func TestReadDedupeTokenSaving(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "done"},
 	})
 	rep.modelLen = 200000
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 8,
 	}, "sys", "read main.go"); err != nil {
