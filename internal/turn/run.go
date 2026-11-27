@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
-	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -24,8 +23,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
-	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 // RunTurn runs one turn and emits the turn lifecycle events on the sink. The
@@ -54,8 +51,6 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
-	// The one-shot confirmation prompt must pause a running spinner too.
-	config.SetRemoteGateHooks(ui.PauseLive, ui.ResumeLive)
 	// One runtime per core: clients and the MCP runtime share this runner's
 	// corestate, so a policy memory never leaks between two cores.
 	r.Client.SetRuntime(r.Runtime)
@@ -96,7 +91,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	expanded, atts := ExpandMentions(ctx, cwd, text)
 	if len(atts) > 0 {
-		PrintAttachments(r.out(), atts)
+		r.printAttachments(atts)
 		text = expanded
 	}
 	req.Text = text
@@ -152,12 +147,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		inRepo = true
 	}
 	routedAt := time.Now()
-	var understand func()
+	understand := func() {}
 	if r.Sink != nil {
 		r.Sink.Emit(event.Busy{ID: "understanding", Label: "understanding", On: true})
 		understand = func() { r.Sink.Emit(event.Busy{ID: "understanding", On: false}) }
-	} else {
-		understand = ui.Start("understanding")
 	}
 	routeClient := r.routerClient(ctx)
 	dec, continued := r.continueDecision(req.Text)
@@ -197,7 +190,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	if req.Trace {
-		agent.PrintRouter(r.errw(), r.RouterModel, routerTime, string(dec.EffectiveEffort()))
+		r.plainErr(agent.FormatRouter(r.RouterModel, routerTime, string(dec.EffectiveEffort())))
 	}
 
 	var picked ResumeCandidate
@@ -223,16 +216,15 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			}
 			history = HistoryWithSummary(history, sum, upto)
 			after := client.EstimatePromptTokens(history, nil)
-			PrintCompacted(r.errw(), upto, before, after, win)
+			r.printCompacted(upto, before, after, win)
 		}
 	}
 	if len(history) > 0 {
 		history = agent.LeanResume(history, client.TokensPerChar())
 		if req.ResumeSession == "" {
-			fmt.Fprintln(r.out(), ui.Dim("↻ continuing session: "+picked.Title))
+			r.printContinue(picked.Title)
 		}
 	}
-	ui.BeforeOutput()
 	if dec.Intent != intent.Answer && dec.Intent != intent.Lookup {
 		r.emitBadge(req, string(dec.Intent), false)
 	}
@@ -241,11 +233,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
-		msg := fmt.Sprintf("recalled %d memories", len(hits))
 		if r.Sink != nil {
-			r.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: ui.Current().Muted(msg)})
-		} else {
-			fmt.Fprintln(r.out(), ui.Current().Muted(msg))
+			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: fmt.Sprintf("recalled %d memories", len(hits))})
 		}
 	}
 	if sessionID == "" && len(history) == 0 {
@@ -317,15 +306,74 @@ func (r *Runner) emitBadge(req Request, name string, escalated bool) {
 	if r == nil || !r.Profile.ShowBadge() {
 		return
 	}
-	if req.Plain {
-		suf := ""
-		if escalated {
-			suf = " · escalated"
-		}
-		fmt.Fprintln(r.out(), "· "+name+suf)
+	if b, ok := r.Sink.(interface{ Badge(string, bool, bool) }); ok {
+		b.Badge(name, escalated, req.Plain)
 		return
 	}
-	fmt.Fprintln(r.out(), ui.IntentBadgeLine(name, escalated))
+	if r.Sink != nil {
+		suffix := ""
+		if escalated {
+			suffix = " · escalated"
+		}
+		level := event.LevelInfo
+		if req.Plain {
+			level = event.LevelMuted
+		}
+		r.Sink.Emit(event.Notice{Level: level, Text: "· " + name + suffix})
+	}
+}
+
+// The optional sink capabilities below are implemented by the terminal
+// frontend. A sink that does not implement them omits the line; the core never
+// formats terminal bytes itself.
+
+func (r *Runner) plainErr(text string) {
+	if s, ok := r.Sink.(interface{ PlainErr(string) }); ok {
+		s.PlainErr(text)
+	}
+}
+
+func (r *Runner) printAttachments(atts []Attachment) {
+	if s, ok := r.Sink.(interface{ Attached(string, int64) }); ok {
+		for _, a := range atts {
+			s.Attached(a.Display, int64(a.Size))
+		}
+	}
+}
+
+func (r *Runner) printContinue(title string) {
+	if s, ok := r.Sink.(interface{ ContinueLine(string) }); ok {
+		s.ContinueLine(title)
+		return
+	}
+	if r.Sink != nil {
+		r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "↻ continuing session: " + title})
+	}
+}
+
+func (r *Runner) printCompacted(n, before, after, window int) {
+	if s, ok := r.Sink.(interface {
+		Compacted(int, int, int, int, bool)
+	}); ok {
+		s.Compacted(n, before, after, window, true)
+	}
+}
+
+func (r *Runner) warnLine(text string) {
+	if s, ok := r.Sink.(interface{ WarnLine(string) }); ok {
+		s.WarnLine(text)
+		return
+	}
+	if r.Sink != nil {
+		r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: text})
+	}
+}
+
+func (r *Runner) toolOutput() io.Writer {
+	if s, ok := r.Sink.(interface{ ToolOutput() io.Writer }); ok {
+		return s.ToolOutput()
+	}
+	return io.Discard
 }
 
 func loadSessionByID(ctx context.Context, mem *memory.Guard, id string, cands []ResumeCandidate) ResumeCandidate {
@@ -404,10 +452,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	lister := func(ctx context.Context) ([]string, error) {
 		return repo.Files(ctx, root)
 	}
-	toolOut := r.out()
-	if !req.Plain {
-		toolOut = ui.NewGutter(r.out())
-	}
+	toolOut := r.toolOutput()
 	onWeb := func(url, title, text string) {
 		if r.Ingest != nil {
 			r.Ingest.EnqueueWeb(projectID, url, title, text)
@@ -431,10 +476,8 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
 			ShellWaitDelay:      r.Profile.ShellWaitDelay(),
 			DisableWeb:          !r.Profile.WebOn(),
-			Busy:                ui.ToolBusy,
-			Quiet: func(label string, silence time.Duration) tools.QuietSink {
-				return ui.ToolQuiet(label, silence)
-			},
+			Busy:                r.ToolBusy,
+			Quiet:               r.ToolQuiet,
 		})
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
@@ -538,12 +581,8 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			continue
 		}
 		if dec.Intent == intent.Build {
-			if lines := diffStatLines(root); len(lines) > 0 {
-				if r.Sink != nil {
-					r.Sink.Emit(event.DiffStat{Files: lines})
-				} else {
-					fmt.Fprintln(r.out(), ui.Dim(strings.Join(lines, "\n")))
-				}
+			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
+				r.Sink.Emit(event.DiffStat{Files: lines})
 			}
 		}
 		tok := 0
@@ -666,12 +705,7 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 
 	usedMain := client == main
 	t0 := time.Now()
-	streamRows := ui.NewRowCounter(r.out(), theme.TermWidth())
-	var gateDst io.Writer = streamRows
-	if r.Sink != nil {
-		gateDst = nil
-	}
-	gate := &answerGate{dst: gateDst, onRelease: func() {
+	gate := &answerGate{dst: nil, onRelease: func() {
 		r.emitBadge(req, string(dec.Intent), false)
 	}}
 	tokCap := r.Profile.AnswerEffortCap(string(dec.EffectiveEffort()))
@@ -689,24 +723,8 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
-	if r.Sink == nil && strings.TrimSpace(out) != "" && !req.Plain && r.Profile.AnswerPanelOn() && streamRows.Rows() > 0 {
-		if width, height, ok := ui.AnswerPanelAllowed(r.out(), 0); ok {
-			title := ui.PanelTitle(0)
-			if cut || streamErr != nil {
-				title = ui.PanelTitle(1)
-			}
-			panel := ui.AnswerPanel(title, out, width, r.Profile.JSONMaxLines())
-			rows := strings.Count(panel, "\n")
-			if height >= rows+3 {
-				// The panel fits: replace the streamed text in place.
-				fmt.Fprint(r.out(), theme.CursorUp(streamRows.Rows())+theme.ClearBelow)
-				fmt.Fprint(r.out(), panel)
-			} else {
-				// A rewind would scare off the scrollback: draw after the stream.
-				fmt.Fprint(r.out(), "\n"+panel)
-			}
-		}
-	}
+	// The terminal sink renders the answer panel from AnswerEnded. A nil sink
+	// draws nothing, so the core never owns the panel here.
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
 		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
@@ -749,7 +767,7 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 	if !r.escalated && intent.ClaimsAction(out) {
 		esc := intent.EscalateIntent(query, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets)
 		if gate.released {
-			fmt.Fprintln(r.errw(), ui.Current().Warn("the previous reply claimed an action that was not performed; retrying as "+string(esc)))
+			r.warnLine("the previous reply claimed an action that was not performed; retrying as " + string(esc))
 		} else {
 			gate.discard()
 		}
@@ -759,7 +777,9 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 		gate.release()
 	}
 	if cut {
-		fmt.Fprintln(r.out(), ui.Current().Muted(fmt.Sprintf("· cut at %d tokens; ask 'continue' for more", usage.CompletionTokens)))
+		if r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: fmt.Sprintf("· cut at %d tokens; ask 'continue' for more", usage.CompletionTokens)})
+		}
 		r.answerCut = true
 	} else {
 		r.answerCut = false
@@ -786,15 +806,10 @@ func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap s
 		Serving:          serving,
 	}
 	if req.Trace {
-		agent.PrintTraceServing(r.errw(), serving, 1, think, modelTime, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, main.ContextWindow(), nil)
-		fmt.Fprintln(r.errw(), agent.FormatStatsLine(st))
+		r.plainErr(agent.FormatTraceServing(serving, 1, think, modelTime, usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens, main.ContextWindow(), nil))
 	}
-	if r.Profile.ShowStatsLine() {
-		if r.Sink != nil {
-			r.Sink.Emit(event.StatsReady{Stats: turnStatsEvent(st, string(dec.Intent))})
-		} else {
-			agent.PrintSummary(r.errw(), string(dec.Intent), st)
-		}
+	if r.Sink != nil && (r.Profile.ShowStatsLine() || req.Trace) {
+		r.Sink.Emit(event.StatsReady{Stats: turnStatsEvent(st, string(dec.Intent))})
 	}
 	return 0, out, ptok, usedMain, ""
 }
@@ -823,8 +838,14 @@ func SanitizeAnswerHistory(hist []llm.Message) []llm.Message {
 	return keep
 }
 
-func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64) (string, llm.Usage, error) {
-	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, nil)
+// StreamAnswer streams one answer into the given terminal sink. With no sink
+// it returns the text without drawing anything.
+func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64, sinks ...event.Sink) (string, llm.Usage, error) {
+	var sink event.Sink
+	if len(sinks) > 0 {
+		sink = sinks[0]
+	}
+	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, sink)
 	return out, usage, err
 }
 
@@ -835,55 +856,32 @@ func answerEscalateTools(client, main *llm.Client) []llm.ToolSpec {
 	return []llm.ToolSpec{EscalateTool}
 }
 
-func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
-	if outw == nil {
-		outw = io.Discard
-	}
+func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, _ bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
 	if errw == nil {
 		errw = io.Discard
 	}
 	var filter llm.ThinkFilter
 	var collected strings.Builder
-	legacy := sink == nil
-	var live *ui.Live
 	busy := func(label string) {
-		if legacy {
-			live = ui.StartLive(label)
-			return
+		if sink != nil {
+			sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
 		}
-		sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
 	}
 	busySet := func(label string) {
-		if legacy {
-			if live != nil {
-				live.SetLabel(label)
-			}
-			return
+		if sink != nil {
+			sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
 		}
-		sink.Emit(event.Busy{ID: "answer", Label: label, On: true})
 	}
 	busyStop := func() {
-		if legacy {
-			if live != nil {
-				live.Stop()
-			}
-			return
+		if sink != nil {
+			sink.Emit(event.Busy{ID: "answer", On: false})
 		}
-		sink.Emit(event.Busy{ID: "answer", On: false})
 	}
 	busy("thinking")
 	first := true
 	var consider streamConsiderer
 	if c, ok := outw.(streamConsiderer); ok {
 		consider = c
-	}
-	var rend *ui.Renderer
-	if legacy {
-		body := outw
-		if !plain {
-			body = ui.NewIndentWriter(outw, 4)
-		}
-		rend = ui.NewRenderer(body, plain)
 	}
 	if _, err := client.ResolveModel(ctx); err != nil {
 		busyStop()
@@ -918,20 +916,10 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 		s := filter.Write(delta)
 		if first && s != "" {
 			busyStop()
-			if legacy {
-				ui.BeforeOutput()
-			}
 			first = false
 		}
 		collected.WriteString(s)
-		if legacy {
-			_, werr := rend.Write([]byte(s))
-			if consider != nil {
-				consider.Consider(collected.String())
-			}
-			return werr
-		}
-		if s != "" {
+		if s != "" && sink != nil {
 			sink.Emit(event.TextDelta{Text: s})
 		}
 		if consider != nil {
@@ -945,30 +933,31 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	rest := filter.Flush()
 	collected.WriteString(rest)
 	if rest != "" {
-		if legacy {
-			_, _ = rend.Write([]byte(rest))
-		} else {
+		if sink != nil {
 			sink.Emit(event.TextDelta{Text: rest})
 		}
 		if consider != nil {
 			consider.Consider(collected.String())
 		}
 	}
-	if legacy {
-		_ = rend.Flush()
-	}
 	if consider != nil {
 		consider.Consider(collected.String())
+	}
+	if err != nil {
+		busyStop()
+		return collected.String(), nil, usage, err
 	}
 	out := strings.TrimLeft(collected.String(), "\r\n")
 	if out == "" {
 		out = strings.TrimLeft(msg.Content, "\r\n")
 	}
-	if !legacy {
-		busyStop()
+	busyStop()
+	// A provider that answered with a plain message (no streamed deltas) drew
+	// nothing on the historical path; keep that byte behavior.
+	if sink != nil && collected.Len() > 0 {
 		sink.Emit(event.AnswerEnded{Text: out, Kind: event.AnswerStream})
 	}
-	return out, msg.ToolCalls, usage, err
+	return out, msg.ToolCalls, usage, nil
 }
 
 func codeContext(ctx context.Context, snap sysctx.Snapshot, root string) string {
@@ -1132,12 +1121,6 @@ func diffStatLines(root string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
-}
-
-func printDiffStat(w io.Writer, root string) {
-	if lines := diffStatLines(root); len(lines) > 0 {
-		fmt.Fprintln(w, ui.Dim(strings.Join(lines, "\n")))
-	}
 }
 
 // greetingSet holds the short greetings the fast model may answer. Anything
