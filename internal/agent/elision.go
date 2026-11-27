@@ -4,15 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type ElideStats struct {
@@ -478,7 +477,7 @@ func prepareCall(client *llm.Client, msgs []llm.Message, tools []llm.ToolSpec, i
 // readNotePrefix starts the short reply for a read already in this turn.
 const readNotePrefix = "already read and unchanged"
 
-func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, msgs []llm.Message, out io.Writer) (bool, llm.Message) {
+func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, msgs []llm.Message, cfg Config) (bool, llm.Message) {
 	type hasResolved interface{ ResolvedPath() string }
 	rp, ok := action.(hasResolved)
 	if !ok {
@@ -498,10 +497,7 @@ func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, m
 		return false, llm.Message{}
 	}
 	summary := action.Summary()
-	if out != nil {
-		ui.BeforeOutput()
-		fmt.Fprintln(out, ui.CallIndent+ui.FormatToolSummary(summary+" (already shown, skipped)"))
-	}
+	emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary, Notes: true, Skipped: "already shown"})
 	return true, llm.Message{
 		Role:       llm.RoleTool,
 		Content:    fmt.Sprintf("%s since step %d (lines %d-%d); its content is above.", readNotePrefix, sp.step, sp.start, sp.end),
