@@ -17,6 +17,7 @@ import (
 // process stdout/stderr. Empty until the first migration.
 var migratedResultCommands = []string{
 	"help",
+	"doctor",
 	"history",
 	"models",
 	"stats",
