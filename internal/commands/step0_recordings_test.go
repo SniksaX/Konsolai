@@ -377,52 +377,52 @@ var step0Cases = []step0Case{
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		res, err := setOneResult(env, "agent.max_steps.act", []string{"20"}, false)
-		return step0RenderData(t, site, env, out, errb, res, err)
+		code := Default().Dispatch(context.Background(), env, "set", []string{"agent.max_steps.act", "20"})
+		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.show", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
-		res, err := setOneResult(env, "llm.top_p", nil, false)
-		return step0RenderData(t, site, env, out, errb, res, err)
+		code := Default().Dispatch(context.Background(), env, "set", []string{"llm.top_p"})
+		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.theme", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		res, err := setOneResult(env, "ui.theme", []string{"jade"}, false)
-		return step0RenderData(t, site, env, out, errb, res, err)
+		code := Default().Dispatch(context.Background(), env, "set", []string{"theme", "jade"})
+		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.default.theme", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		res, err := setOneResult(env, "ui.theme", []string{"default"}, false)
-		return step0RenderData(t, site, env, out, errb, res, err)
+		code := Default().Dispatch(context.Background(), env, "set", []string{"theme", "default"})
+		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.provider", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
-		code := runSet(context.Background(), env, []string{"model", "add", "pub", "--provider", "openai", "--session"})
+		code := Default().Dispatch(context.Background(), env, "set", []string{"model", "add", "pub", "--provider", "openai", "--session"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.mcp.list", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
-		code := runSet(context.Background(), env, []string{"mcp"})
+		code := Default().Dispatch(context.Background(), env, "set", []string{"mcp"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.mcp.add.http", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
 		env.ConfigPath = step0WriteFile(t, site)
-		code := runSet(context.Background(), env, []string{"mcp", "add", "http", "docs", "https://example.com/mcp"})
+		code := Default().Dispatch(context.Background(), env, "set", []string{"mcp", "add", "http", "docs", "https://example.com/mcp"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "set.unknown", Run: func(t *testing.T, site *step0Site) step0Recording {
 		env, out, errb := site.env()
 		env.Profile = config.Builtin()
-		code := runSet(context.Background(), env, []string{"nope"})
+		code := Default().Dispatch(context.Background(), env, "set", []string{"nope"})
 		return step0Out(t, site, env, out, errb, code)
 	}},
 	{Name: "doctor.offline", Run: func(t *testing.T, site *step0Site) step0Recording {
