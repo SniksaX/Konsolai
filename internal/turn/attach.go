@@ -2,7 +2,6 @@ package turn
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
-	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 const attachCap = 32 * 1024
@@ -73,20 +71,6 @@ func ExpandMentions(ctx context.Context, cwd, text string) (string, []Attachment
 		blocks.WriteString("\n</attached>")
 	}
 	return blocks.String(), atts
-}
-
-func PrintAttachments(w io.Writer, atts []Attachment) {
-	p := ui.Current()
-	for _, a := range atts {
-		fmt.Fprintln(w, p.Muted(fmt.Sprintf("attached %s (%s)", a.Display, formatAttachSize(a.Size))))
-	}
-}
-
-func formatAttachSize(n int) string {
-	if n < 1024 {
-		return fmt.Sprintf("%d B", n)
-	}
-	return fmt.Sprintf("%.1f KiB", float64(n)/1024)
 }
 
 func isWordBoundary(r rune) bool {
