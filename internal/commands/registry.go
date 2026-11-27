@@ -356,9 +356,9 @@ func Default() *Registry {
 			Args: []Arg{{Name: "window", Help: "today, week, or all"}}, Tree: statsTree, Example: "/stats week", Run: runStats, RunResult: statsData},
 		Command{Name: "doctor", Usage: "doctor", Summary: "Check config, endpoints, database, and local tools", Example: "/doctor", Run: runDoctor, RunResult: doctorData},
 		Command{Name: "save", Usage: "save [file] [--force]", Summary: "Write the last answer to a Markdown file",
-			Args: []Arg{{Name: "file", Help: "output path"}}, Tree: fileTree, Example: "/save", Run: runSave},
+			Args: []Arg{{Name: "file", Help: "output path"}}, Tree: fileTree, Example: "/save", Run: runSave, RunResult: saveData},
 		Command{Name: "pdf", Usage: "pdf [file] [--force]", Summary: "Render the last answer to a PDF",
-			Args: []Arg{{Name: "file", Help: "output path"}}, Tree: fileTree, Example: "/pdf", Run: runPDF},
+			Args: []Arg{{Name: "file", Help: "output path"}}, Tree: fileTree, Example: "/pdf", Run: runPDF, RunResult: pdfData},
 		Command{Name: "explain", Usage: "explain", Summary: "Explain the last failed shell command (set PROMPT_COMMAND=\"history -a\")",
 			Example: "/explain", Run: runExplain},
 	}
