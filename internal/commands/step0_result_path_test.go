@@ -2,6 +2,8 @@ package commands
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -103,4 +105,47 @@ func TestStep0ResultPathReadOnlyData(t *testing.T) {
 	t.Run("recall.offline", func(t *testing.T) {
 		run(t, "recall.offline", "recall", []string{"auth"}, nil)
 	})
+}
+
+// TestStep0ResultPathConfigInit pins the /config init bytes that had no Step-0
+// recording: the fresh write, the existing-file refusal and the usage error.
+func TestStep0ResultPathConfigInit(t *testing.T) {
+	cases := []struct {
+		name     string
+		prewrite bool
+		args     []string
+		wantOut  string
+		wantErr  string
+		wantCode int
+	}{
+		{"fresh", false, []string{"init"}, "<tmp>/config.yaml\n", "", 0},
+		{"exists", true, []string{"init"}, "", "konsolai: config: <tmp>/config.yaml already exists (use --force to overwrite)\n", 1},
+		{"bad option", false, []string{"init", "--nope"}, "", "usage: /config path|show|validate|diff|init [--force|--from-current]\n", 2},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			site := newStep0Site(t)
+			env, out, errb := site.env()
+			env.Profile = config.Builtin()
+			path := filepath.Join(site.dir(), "config.yaml")
+			env.ConfigPath = path
+			if c.prewrite {
+				if err := os.WriteFile(path, []byte("defaults: {}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code := Default().Dispatch(context.Background(), env, "config", c.args)
+			got := step0Out(t, site, env, out, errb, code)
+			if got.Out != c.wantOut || got.Err != c.wantErr || got.Code != c.wantCode {
+				t.Fatalf("config %s data path changed\n got out=%q err=%q code=%d\nwant out=%q err=%q code=%d",
+					c.name, got.Out, got.Err, got.Code, c.wantOut, c.wantErr, c.wantCode)
+			}
+			if c.name == "fresh" {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("init did not write the file: %v", err)
+				}
+			}
+		})
+	}
 }
