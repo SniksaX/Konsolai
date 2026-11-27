@@ -9,57 +9,56 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
-	"github.com/SniksaX/Konsolai/internal/ui"
-	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 func runHistory(ctx context.Context, env *Env, args []string) int {
+	res, err := historyData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// historyData is the typed data path for /history: one no-pad table keeps the
+// historical column widths and the frozen unpadded working-directory column.
+func historyData(ctx context.Context, env *Env, args []string) (result.Result, error) {
 	n, here, errMsg := parseHistoryArgs(args)
 	if errMsg != "" {
-		fmt.Fprintln(env.errw(), errMsg)
-		return 2
+		return result.Result{Items: []result.Item{result.Error{Text: errMsg}}, ExitCode: 2}, nil
 	}
 	items := loadHistory(ctx, env, n, here)
 	if len(items) == 0 {
-		fmt.Fprintln(env.out(), "no sessions")
-		return 0
+		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "no sessions"}}}, nil
 	}
-	rows := make([][5]string, len(items))
-	var widths [5]int
+	rows := make([][]result.Cell, len(items))
 	for i, it := range items {
-		rows[i] = [5]string{strconv.Itoa(i + 1), ageLabel(it.Age), orDash(it.Mode), orDash(it.Status), clipTitle(it.Title)}
-		for j, cell := range rows[i] {
-			widths[j] = max(widths[j], theme.DisplayWidth(cell))
-		}
-	}
-	p := ui.Current()
-	for i, it := range items {
-		r := rows[i]
-		cwd := orDash(it.CWD)
+		cwdStyle := result.StyleNone
 		if it.Other {
-			cwd = p.Muted(cwd)
+			cwdStyle = result.StyleMuted
 		}
-		fmt.Fprintf(env.out(), "%s  %s  %s  %s  %s  %s\n",
-			padCell(r[0], widths[0], true), p.Muted(padCell(r[1], widths[1], false)),
-			p.Accent(padCell(r[2], widths[2], false)), statusCell(r[3], widths[3]),
-			padCell(r[4], widths[4], false), cwd)
+		rows[i] = []result.Cell{
+			{Text: strconv.Itoa(i + 1)},
+			{Text: ageLabel(it.Age), Style: result.StyleMuted},
+			{Text: orDash(it.Mode), Style: result.StyleAccent},
+			{Text: orDash(it.Status), Style: historyStatusStyle(it.Status)},
+			{Text: clipTitle(it.Title)},
+			{Text: orDash(it.CWD), Style: cwdStyle},
+		}
 	}
-	return 0
+	columns := []result.Column{{Align: result.AlignRight}, {}, {}, {}, {}, {}}
+	return result.Result{Items: []result.Item{
+		result.Table{Columns: columns, Rows: rows, NoPad: true},
+	}}, nil
 }
 
-// statusCell pads a session status and colours it by outcome.
-func statusCell(status string, width int) string {
-	cell := padCell(status, width, false)
-	p := ui.Current()
+// historyStatusStyle names the outcome colour of a session row.
+func historyStatusStyle(status string) string {
 	switch status {
 	case "failed":
-		return p.Error(cell)
+		return result.StyleError
 	case "aborted":
-		return p.Warn(cell)
+		return result.StyleWarn
 	case "finished":
-		return p.Muted(cell)
+		return result.StyleMuted
 	}
-	return cell
+	return result.StyleNone
 }
 
 func parseHistoryArgs(args []string) (int, bool, string) {
