@@ -26,6 +26,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repl"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -325,6 +326,11 @@ func run() int {
 	// the same terminal interactor the REPL uses; the REPL installs its own
 	// interactor and keeps the historical stdin private-server prompt.
 	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes }})
+	// The frontend owns every terminal byte: the runner asks this interactor
+	// for plan answers and the terminal sink for tool progress.
+	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) { return interactor, func() {}, nil }
+	runner.ToolBusy = ui.ToolBusy
+	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
 	// One corestate runtime per process: the remote decision, the MCP private
 	// answers and the llm policy memory live here and are passed down. The REPL
 	// installs its own prompt hook on top of it while it runs.
