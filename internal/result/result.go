@@ -81,6 +81,18 @@ type Cell struct {
 	Style string `json:"style,omitempty"`
 }
 
+// Run is one styled segment of inline text. Style is one of the Style names;
+// the frontend paints it and writes no separator of its own.
+type Run struct {
+	Text  string `json:"text"`
+	Style string `json:"style,omitempty"`
+}
+
+// Runs is one or more styled segments written back to back.
+type Runs struct {
+	Runs []Run `json:"runs"`
+}
+
 // Table is unaligned data; the frontend computes widths and padding. NoPad
 // keeps the last cell of each row unpadded, for a frozen trailing column.
 type Table struct {
@@ -157,6 +169,7 @@ type Error struct {
 func (Text) itemType() string      { return "text" }
 func (Table) itemType() string     { return "table" }
 func (Heading) itemType() string   { return "heading" }
+func (Runs) itemType() string      { return "runs" }
 func (KeyValues) itemType() string { return "key_values" }
 func (List) itemType() string      { return "list" }
 func (Diff) itemType() string      { return "diff" }
