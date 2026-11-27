@@ -64,6 +64,7 @@ func TestRunAnswerEscalateRerunsAsAct(t *testing.T) {
 	r.Profile = config.Builtin()
 	r.Profile.Name = "default"
 	r.Profile.UI.Badge = true
+	wireTestSink(r, true, false)
 	res := r.RunTurn(context.Background(), Request{
 		Text: "okey kill it", Intent: "answer", Yes: true, Plain: true, Cwd: t.TempDir(), New: true,
 	})
