@@ -24,7 +24,7 @@ func runReadTurn(t *testing.T, root string, replies []llm.Message) *replay {
 		t.Fatal(err)
 	}
 	client, rep := newReplay(t, replies)
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 8,
 	}, "sys", "task")
@@ -137,7 +137,7 @@ func TestReadDedupeKeepsConfigMasked(t *testing.T) {
 		`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"3","type":"function","function":{"name":"finish","arguments":"{\"summary\":\"done\"}"}}]}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`,
 	}
 	client, bodies := fakeCapture(t, replies)
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 4, Intent: "act",
 	}, "sys", "read the config twice"); err != nil {
@@ -185,7 +185,7 @@ func TestReadDedupeKeepsSecretsRefused(t *testing.T) {
 		`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"3","type":"function","function":{"name":"finish","arguments":"{\"summary\":\"done\"}"}}]}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`,
 	}
 	client, bodies := fakeCapture(t, replies)
-	if err := Run(context.Background(), Config{
+	if err := testRun(context.Background(), Config{
 		Client: client, Tools: reg, Confirmer: stubConfirm{d: interaction.Approve},
 		Out: io.Discard, Err: io.Discard, MaxSteps: 6, Intent: "act",
 		IdenticalRejects: 5,
