@@ -88,20 +88,22 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 
 The remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
 
-## Command classification (Batch 3b Step 4)
+## Command classification (Batch 3c)
 
-`internal/result` is the neutral data a command returns: `Text`, `Table`, `KeyValues`, `List`, `Diff`, `Status`, `Notice`, `Progress`, `Error` and a `Result` with items, exit code and side effects. `commands.Command.RunResult` returns it; `Registry.Dispatch` renders it through `ui.NewResultRenderer` and returns its exit code. A command that is still on the legacy path keeps writing `Env.Out`/`Env.Err` and returns an exit code through `Run`. The migrated command list is pinned by `migratedResultCommands` in `internal/commands/result_guard_test.go`; that guard fails if a migrated command writes a byte.
+`internal/result` is the neutral data a command returns: `Text`, `Heading`, `Table` (with a no-pad last column and per-cell styles incl. `Meta`), `KeyValues`, `List`, `Diff`, `Status`, `Notice`, `Progress`, `Error` and a `Result` with items, exit code and side effects. `commands.Command.RunResult` returns it; `Registry.Dispatch` renders it through `ui.NewResultRenderer` and returns its exit code. A command that is still on the legacy path keeps writing `Env.Out`/`Env.Err` and returns an exit code through `Run`. The migrated command list is pinned by `migratedResultCommands` in `internal/commands/result_guard_test.go`; that guard fails if a migrated command writes a byte.
 
-The 37 registered commands split as follows (Batch 3b Step 4 tip):
+The 37 registered commands split as follows (Batch 3c tip):
 
 | class | count | commands |
 | --- | --- | --- |
-| Data (`RunResult`) | 7 | `config`, `diff`, `facts`, `output`, `recall`, `show`, `status` |
+| Data (`RunResult`) | 10 | `config`, `diff`, `facts`, `history`, `models`, `output`, `recall`, `show`, `stats`, `status` |
 | Interactive (asks through `Interactor`, a REPL picker or the prompt line) | 6 | `index`, `mcp`, `run`, `set`, `theme`, `undo` |
 | TerminalOnly (`ReplOnly`) | 10 | `cd`, `clear`, `cmd`, `compact`, `exit`, `model`, `remote`, `think`, `trace`, `yes` |
-| Data-shaped but still old-path | 14 | `copy`, `doctor`, `explain`, `forget`, `help`, `history`, `models`, `new`, `pdf`, `prune`, `remember`, `resume`, `save`, `stats` |
+| Data-shaped but still old-path | 11 | `copy`, `doctor`, `explain`, `forget`, `help`, `new`, `pdf`, `prune`, `remember`, `resume`, `save` |
 
 TerminalOnly reasons: `exit`, `clear` and `cd` own the REPL loop, screen and process working directory; `cmd` enters the in-REPL shell; `compact` mutates the live runner history; `model`, `think`, `trace`, `yes` and `remote` change session-scoped runner/prompt state, and `remote` also asks the per-process remote gate. They cannot become a pure data result without a frontend-owned session command channel.
+
+`/history` is one no-pad `Table` (the frozen working-directory column is unpadded), `/stats` is `Heading` plus `Table` blocks with `Meta` numerics, and `/models` renders the model listing extracted from `/set model` as single-row tables (the extraction keeps `/set model` bytes unchanged). Their Step-0 recordings and result-path tests assert the same bytes through `Dispatch` and the terminal renderer.
 
 `/config` is fully data: `configData` covers `path`, `show`, `init`, `validate` and `diff`, and the legacy `runConfig` wrapper only renders it for extension callers. `/set` is deliberately mixed: the scalar show and write leaves (`setOneResult`, `commitKeyResult`) are data and are guarded, but the command-level dispatch stays legacy because the no-argument menu, theme and model pickers, secret prompts and MCP add prompts write the terminal and must stay there. The frozen Step-0 recordings for `config.*` and the scalar `set.*` cases now assert the data path bytes (through `Dispatch` for `/config`, through the data function plus `ui.NewResultRenderer` for `/set`), while the remaining `/set` cases keep the legacy bytes.
 
