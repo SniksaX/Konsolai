@@ -328,7 +328,7 @@ func (s *EventSink) toolFinished(ev event.ToolFinished) {
 
 func (s *EventSink) toolRejected(ev event.ToolRejected) {
 	BeforeOutput()
-	callLine, rejectLine := RejectCall(ev.Tool, "", ev.Reason)
+	callLine, rejectLine := RejectCall(ev.Tool, ev.Args, ev.Reason)
 	fmt.Fprintln(s.out, CallIndent+callLine)
 	fmt.Fprintln(s.out, OutIndent+rejectLine)
 }
