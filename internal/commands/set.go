@@ -37,15 +37,7 @@ func modelsData(ctx context.Context, env *Env, _ []string) (result.Result, error
 }
 
 func runSet(ctx context.Context, env *Env, args []string) int {
-	session := false
-	rest := make([]string, 0, len(args))
-	for _, a := range args {
-		if a == "--session" {
-			session = true
-			continue
-		}
-		rest = append(rest, a)
-	}
+	session, rest := splitSetArgs(args)
 	if len(rest) == 0 {
 		if env != nil && env.InRepl && pickerInteractive() {
 			return runSetMenu(ctx, env, session)
