@@ -19,7 +19,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
-	"github.com/SniksaX/Konsolai/internal/ui/theme"
 	"github.com/SniksaX/Konsolai/internal/welcome"
 	"golang.org/x/term"
 )
@@ -886,15 +885,38 @@ func applyLive(env *Env, k config.Key) {
 	if env == nil {
 		return
 	}
+	applyLiveState(env, k)
+	ui.ApplyResultEffects(env.out(), liveSideEffects(env, k))
+}
+
+// applyLiveState applies the in-process live state a setting change needs. It
+// writes no terminal bytes; the terminal effects are reported separately.
+func applyLiveState(env *Env, k config.Key) {
+	if env == nil {
+		return
+	}
 	switch k.Path {
 	case "ui.theme", "ui.appearance", "ui.code_highlight", "ui.strip_emoji", "ui.cursor_color":
 		ui.ApplyUIOpts(env.Profile.PaletteName(), env.Profile.Appearance(), env.Plain, env.Profile.CodeHighlightOn(), env.Profile.StripEmojiOn())
-		if env.Profile.CursorColorOn() && theme.Enabled() {
-			theme.ApplyCursor(env.out())
-		}
 	case "docs.render_timeout_ms":
 		docrender.SetRenderTimeout(time.Duration(env.Profile.Docs.RenderTimeoutMS) * time.Millisecond)
 	}
+}
+
+// liveSideEffects reports the terminal effects a setting change must run. A
+// data path returns them for the frontend executor; the legacy path applies
+// them in-process so its bytes do not change.
+func liveSideEffects(env *Env, k config.Key) []result.SideEffect {
+	if env == nil {
+		return nil
+	}
+	switch k.Path {
+	case "ui.theme", "ui.appearance", "ui.code_highlight", "ui.strip_emoji", "ui.cursor_color":
+		if env.Profile.CursorColorOn() {
+			return []result.SideEffect{{Kind: result.SideEffectCursorColor, Detail: "on"}}
+		}
+	}
+	return nil
 }
 
 func configPath(env *Env) string {
