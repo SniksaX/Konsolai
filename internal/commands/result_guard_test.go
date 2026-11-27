@@ -18,6 +18,9 @@ import (
 var migratedResultCommands = []string{
 	"help",
 	"doctor",
+	"remember",
+	"forget",
+	"prune",
 	"history",
 	"models",
 	"stats",
