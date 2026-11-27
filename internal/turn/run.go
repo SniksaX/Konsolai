@@ -465,20 +465,23 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return rag.SearchTune(ctx, mem.Store(), r.Embed, r.Embed, r.Profile.Name, projectID, query, scope, k, rag.TuneFrom(r.Profile))
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		reg := tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), tools.Options{
-			ReadOnlyShell:       dec.Intent == intent.Lookup,
-			DocsTask:            dec.Task == intent.TaskDocs,
-			Request:             req.Text,
-			OnWebFetch:          onWeb,
-			Recall:              onRecall,
-			DisplayLines:        r.Profile.DisplayLines(),
-			ShellDefaultTimeout: r.Profile.ShellDefaultTimeout(),
-			ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
-			ShellWaitDelay:      r.Profile.ShellWaitDelay(),
-			DisableWeb:          !r.Profile.WebOn(),
-			Busy:                r.ToolBusy,
-			Quiet:               r.ToolQuiet,
-		})
+		reg := r.Tools
+		if reg == nil {
+			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), tools.Options{
+				ReadOnlyShell:       dec.Intent == intent.Lookup,
+				DocsTask:            dec.Task == intent.TaskDocs,
+				Request:             req.Text,
+				OnWebFetch:          onWeb,
+				Recall:              onRecall,
+				DisplayLines:        r.Profile.DisplayLines(),
+				ShellDefaultTimeout: r.Profile.ShellDefaultTimeout(),
+				ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
+				ShellWaitDelay:      r.Profile.ShellWaitDelay(),
+				DisableWeb:          !r.Profile.WebOn(),
+				Busy:                r.ToolBusy,
+				Quiet:               r.ToolQuiet,
+			})
+		}
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		if r.MCPRuntime != nil {
