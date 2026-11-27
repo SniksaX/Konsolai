@@ -165,7 +165,7 @@ func assertNoLeak(t *testing.T, where, key, text string) {
 func leakTurnRunner(t *testing.T, prof config.Config, mem *memory.Guard, out, errw io.Writer) *Runner {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	return &Runner{
+	r := &Runner{
 		Profile: prof,
 		Mem:     mem,
 		Out:     out,
@@ -174,6 +174,8 @@ func leakTurnRunner(t *testing.T, prof config.Config, mem *memory.Guard, out, er
 			return autoConfirm{}, func() {}, nil
 		},
 	}
+	wireTestSink(r, false, true)
+	return r
 }
 
 // runLeakTurn runs one answer turn against the fake server in the given key
