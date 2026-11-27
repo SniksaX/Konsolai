@@ -22,6 +22,7 @@ var migratedResultCommands = []string{
 	"diff",
 	"output",
 	"recall",
+	"config",
 }
 
 type resultSpy struct {
