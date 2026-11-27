@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -91,23 +92,27 @@ func orDash(s string) string {
 }
 
 func runShow(ctx context.Context, env *Env, args []string) int {
+	res, err := showData(ctx, env, args)
+	return renderCommandResult(env, res, err)
+}
+
+// showData is the typed data path for /show: the committed markdown replays the
+// session pairs and the renderer keeps the historical bytes.
+func showData(ctx context.Context, env *Env, args []string) (result.Result, error) {
 	n, errMsg := parseN(args, 0, 50)
 	if errMsg != "" || n < 1 {
-		fmt.Fprintln(env.errw(), "usage: /show <n>")
-		return 2
+		return result.Result{Items: []result.Item{result.Error{Text: "usage: /show <n>"}}, ExitCode: 2}, nil
 	}
 	items := loadHistory(ctx, env, 50, false)
 	if n > len(items) {
-		fmt.Fprintln(env.errw(), "no such session")
-		return 1
+		return result.Result{Items: []result.Item{result.Error{Text: "no such session"}}, ExitCode: 1}, nil
 	}
 	pairs := pairsFromMsgs(items[n-1].Msgs)
-	rend := ui.NewRenderer(env.out(), env.Plain)
+	var b strings.Builder
 	for _, p := range pairs {
-		_, _ = rend.Write([]byte("### Prompt\n\n" + p.Prompt + "\n\n### Answer\n\n" + p.Answer + "\n\n"))
+		b.WriteString("### Prompt\n\n" + p.Prompt + "\n\n### Answer\n\n" + p.Answer + "\n\n")
 	}
-	_ = rend.Flush()
-	return 0
+	return result.Result{Items: []result.Item{result.Text{Text: b.String(), Markdown: true}}}, nil
 }
 
 func runResume(ctx context.Context, env *Env, args []string) int {
