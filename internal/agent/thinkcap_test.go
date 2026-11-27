@@ -23,7 +23,7 @@ func TestThinkingCapKeepsPartialPlan(t *testing.T) {
 		assistant(call("2", "finish", `{"summary":"kept the partial plan"}`)),
 	})
 	rep.truncates = []bool{true}
-	err = Run(context.Background(), Config{
+	err = testRun(context.Background(), Config{
 		Client: client, Tools: tools.NewRegistry(g, io.Discard, nil, nil, nil),
 		Confirmer: stubConfirm{d: interaction.Approve}, Out: io.Discard, MaxSteps: 6,
 		Intent: "act", RequirePlan: true, ThinkingPolicy: ThinkOn,
