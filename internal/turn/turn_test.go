@@ -20,6 +20,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type autoConfirm struct{}
@@ -90,6 +91,21 @@ func testRunner(t *testing.T, client *llm.Client, conf agent.Confirmer) *Runner 
 			return conf, func() {}, nil
 		},
 	}
+}
+
+func wireTestSink(r *Runner, plain, trace bool) {
+	out, errw := r.Out, r.Err
+	if out == nil {
+		out = io.Discard
+	}
+	if errw == nil {
+		errw = io.Discard
+	}
+	r.Sink = ui.NewEventSink(ui.EventSinkOptions{
+		Out: out, Err: errw, Plain: plain,
+		Panel: r.Profile.AnswerPanelOn(), JSONMaxLines: r.Profile.JSONMaxLines(),
+		Trace: trace, ShowSummary: r.Profile.ShowStatsLine(),
+	})
 }
 
 func TestLanguagePromptIgnoresRouterSpanish(t *testing.T) {
@@ -183,6 +199,7 @@ func TestRunTurnResumeLocal(t *testing.T) {
 	r := testRunner(t, client, autoConfirm{})
 	var out strings.Builder
 	r.Out = &out
+	wireTestSink(r, false, false)
 	res := r.RunTurn(context.Background(), Request{Text: "and then?", Intent: "answer", Yes: true, Cwd: cwd})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d", res.ExitCode)
@@ -279,6 +296,7 @@ func TestFastUnreachableFallsBack(t *testing.T) {
 	r.FastClient = llm.NewFast(r.Profile.FastEndpoint(), "mini")
 	var errB strings.Builder
 	r.Err = &errB
+	wireTestSink(r, false, true)
 	res := r.RunTurn(context.Background(), Request{Text: "hi", Trace: true, Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d %s", res.ExitCode, errB.String())
@@ -439,6 +457,7 @@ func TestFastSkippedWhenHistoryTooLarge(t *testing.T) {
 	r.FastClient = llm.NewFast(fast.URL+"/v1", "mini")
 	var errB strings.Builder
 	r.Err = &errB
+	wireTestSink(r, false, true)
 	res := r.RunTurn(context.Background(), Request{Text: "hi", Trace: true, Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d %s", res.ExitCode, errB.String())
