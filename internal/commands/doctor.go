@@ -18,7 +18,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
-	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 	"golang.org/x/term"
 )
@@ -49,21 +48,11 @@ type doctorCheck struct {
 	fix    string
 }
 
-func runDoctor(ctx context.Context, env *Env, _ []string) int {
-	if env == nil {
-		return 1
-	}
-	fail := 0
-	for _, c := range doctorChecks(ctx, env) {
-		writeDoctor(env.out(), c)
-		if c.mark == "✗" {
-			fail++
-		}
-	}
-	if fail > 0 {
-		return 1
-	}
-	return 0
+// runDoctor is the compatibility wrapper for the legacy Run field; the data
+// path is doctorData and Dispatch prefers Command.RunResult.
+func runDoctor(ctx context.Context, env *Env, args []string) int {
+	res, err := doctorData(ctx, env, args)
+	return renderCommandResult(env, res, err)
 }
 
 func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
@@ -549,21 +538,4 @@ func envInt(key string) (int, bool) {
 		return 0, false
 	}
 	return n, true
-}
-
-func writeDoctor(w io.Writer, c doctorCheck) {
-	p := ui.Current()
-	mark := c.mark
-	switch c.mark {
-	case "✓":
-		mark = p.Success(c.mark)
-	case "!":
-		mark = p.Warn(c.mark)
-	case "✗":
-		mark = p.Error(c.mark)
-	}
-	fmt.Fprintf(w, "%s  %s  %s\n", mark, p.Muted(padCell(c.name, 16, false)), c.detail)
-	if c.mark != "✓" && c.fix != "" {
-		fmt.Fprintf(w, "   %s\n", p.Muted("fix: "+c.fix))
-	}
 }
