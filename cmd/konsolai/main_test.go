@@ -17,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -275,7 +276,8 @@ func TestStreamAnswerRetryThenEmpty(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := llm.New(srv.URL+"/v1", "main-model")
 	var buf bytes.Buffer
-	out, _, err := turn.StreamAnswer(context.Background(), c, []llm.Message{{Role: llm.RoleUser, Content: "q"}}, false, true, &buf, io.Discard, 0, 0)
+	out, _, err := turn.StreamAnswer(context.Background(), c, []llm.Message{{Role: llm.RoleUser, Content: "q"}}, false, true, &buf, io.Discard, 0, 0,
+		ui.NewEventSink(ui.EventSinkOptions{Out: &buf, Err: io.Discard, Plain: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +285,8 @@ func TestStreamAnswerRetryThenEmpty(t *testing.T) {
 		t.Fatalf("first %q buf %q", out, buf.String())
 	}
 	buf.Reset()
-	out, _, err = turn.StreamAnswer(context.Background(), c, []llm.Message{{Role: llm.RoleUser, Content: "q"}}, false, true, &buf, io.Discard, 0, 0)
+	out, _, err = turn.StreamAnswer(context.Background(), c, []llm.Message{{Role: llm.RoleUser, Content: "q"}}, false, true, &buf, io.Discard, 0, 0,
+		ui.NewEventSink(ui.EventSinkOptions{Out: &buf, Err: io.Discard, Plain: true}))
 	if err != nil || out != "hi" || strings.TrimSpace(buf.String()) != "hi" {
 		t.Fatalf("retry %q buf %q %v", out, buf.String(), err)
 	}
