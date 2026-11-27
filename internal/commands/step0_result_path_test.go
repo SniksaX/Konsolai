@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/config"
 )
 
 // The data path of a migrated command must reproduce the frozen Step-0 bytes
@@ -31,5 +33,20 @@ func TestStep0ResultPathShow(t *testing.T) {
 					c.name, got.Out, got.Err, got.Code, want.Out, want.Err, want.Code)
 			}
 		})
+	}
+}
+
+func TestStep0ResultPathStatus(t *testing.T) {
+	site := newStep0Site(t)
+	env, out, errb := site.env()
+	env.Profile = config.WithMain("http://127.0.0.1:9/v1", "m")
+	env.Profile.Name = "home"
+	env.Profile.UI.ProbeTimeoutMS = 300
+	code := Default().Dispatch(context.Background(), env, "status", nil)
+	got := step0Out(t, site, env, out, errb, code)
+	want := step0Golden["status.offline"]
+	if got != want {
+		t.Fatalf("status data path changed\n got out=%q err=%q code=%d\nwant out=%q err=%q code=%d",
+			got.Out, got.Err, got.Code, want.Out, want.Err, want.Code)
 	}
 }
