@@ -15,7 +15,9 @@ import (
 // migratedResultCommands lists the commands whose data path must not write the
 // terminal itself. The guard below fails if one of them writes Env.Out or the
 // process stdout/stderr. Empty until the first migration.
-var migratedResultCommands = []string{}
+var migratedResultCommands = []string{
+	"show",
+}
 
 type resultSpy struct {
 	bytes.Buffer
