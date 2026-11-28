@@ -13,6 +13,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -45,6 +46,24 @@ func (NopRecorder) FileChange(context.Context, tools.FileChange) error { return 
 type Confirmer interface {
 	Confirm(summary, preview string) (interaction.Decision, string, error)
 	ConfirmForced(summary, preview string) (interaction.Decision, string, error)
+}
+
+// sensitiveConfirmer is the optional never-auto-approvable question. The core
+// never sends the code-running write through plain Confirm: a frontend that
+// does not implement ConfirmSensitive gets ConfirmForced, which ignores an
+// earlier approve-all decision.
+type sensitiveConfirmer interface {
+	ConfirmSensitive(summary, preview string) (interaction.Decision, string, error)
+}
+
+// confirmSensitive asks the separate code-running question. It prefers the
+// never-auto-approvable method and otherwise uses the forced prompt; plain
+// Confirm (which can auto-answer after approve-all) is never used here.
+func confirmSensitive(conf Confirmer, summary, preview string) (interaction.Decision, string, error) {
+	if c, ok := conf.(sensitiveConfirmer); ok {
+		return c.ConfirmSensitive(summary, preview)
+	}
+	return conf.ConfirmForced(summary, preview)
 }
 
 type Config struct {
@@ -867,7 +886,50 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if _, ok := action.(interface{ MCPServer() string }); ok {
 				st.MCPCalls++
 			}
-			result, err := action.Run(ctx)
+			var result tools.Result
+			codeRunning := false
+			if sensitive, ok := action.(interface{ SensitiveReason() string }); ok && kind == tools.Mutating && strings.TrimSpace(sensitive.SensitiveReason()) != "" {
+				reason := sensitive.SensitiveReason()
+				codeRunning = true
+				switch {
+				case cfg.AutoApprove:
+					decision = "code_running_refused"
+					result = tools.Result{Output: "refused: " + action.Summary() + " runs code later; the user must approve this write themselves", IsError: true}
+				default:
+					summary := "runs code later: " + action.Summary()
+					preview := redact.String(action.Preview())
+					// The sensitive reason is the heading, not preview content:
+					// the prompter numbers preview lines, so leaving the reason
+					// in the preview shifted the file content to line 2+. The
+					// trailing newline keeps the historical blank line between
+					// the heading and the numbered file preview.
+					summary += "\n" + reason + "\n"
+					if strings.TrimSpace(preview) == "" {
+						preview = ""
+					}
+					d, rejectReason, derr := confirmSensitive(cfg.Confirmer, summary, preview)
+					if derr != nil {
+						return derr
+					}
+					switch d {
+					case interaction.Approve, interaction.ApproveAll:
+						decision = "code_running_approved"
+						codeRunning = false
+					case interaction.Quit:
+						return ErrAborted
+					default:
+						decision = "code_running_rejected"
+						msg := "user rejected the code-running write"
+						if strings.TrimSpace(rejectReason) != "" {
+							msg += ": " + rejectReason
+						}
+						result = tools.Result{Output: msg, IsError: true, Meta: reason}
+					}
+				}
+			}
+			if !codeRunning {
+				result, err = action.Run(ctx)
+			}
 			elapsed := time.Since(start)
 			if err == nil && !result.IsError {
 				if d, ok := action.(tools.Discoverer); ok {

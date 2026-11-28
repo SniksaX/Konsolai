@@ -29,12 +29,26 @@ func OpenPrompter(autoApprove bool) (*Prompter, error) {
 	return &Prompter{autoApprove: autoApprove, out: os.Stdout}, nil
 }
 
+// NewPrompter returns a prompter over an explicit writer, for tests and for a
+// frontend that owns its output. OpenPrompter keeps writing to os.Stdout.
+func NewPrompter(out io.Writer, autoApprove bool) *Prompter {
+	return &Prompter{autoApprove: autoApprove, out: out}
+}
+
 func (p *Prompter) ConfirmForced(summary, preview string) (Decision, string, error) {
 	return p.confirm(summary, preview, true)
 }
 
 func (p *Prompter) Confirm(summary, preview string) (Decision, string, error) {
 	return p.confirm(summary, preview, false)
+}
+
+// ConfirmSensitive asks the separate "this file runs code later" question. It
+// NEVER auto-answers: an earlier approve-all decision and autoApprove (--yes)
+// are both ignored, so a frontend cannot skip the explicit prompt. The core
+// treats this as the never-auto-approvable code-running question.
+func (p *Prompter) ConfirmSensitive(summary, preview string) (Decision, string, error) {
+	return p.prompt(summary, preview)
 }
 
 func (p *Prompter) writer() io.Writer {
@@ -71,6 +85,12 @@ func (p *Prompter) confirm(summary, preview string, force bool) (Decision, strin
 	if p.autoApprove || (!force && p.approveAll) {
 		return Approve, "", nil
 	}
+	return p.prompt(summary, preview)
+}
+
+// prompt renders the historical question and reads one decision. It has no
+// auto-answer path; Confirm/ConfirmForced/ConfirmSensitive decide that first.
+func (p *Prompter) prompt(summary, preview string) (Decision, string, error) {
 	w := p.writer()
 	BeforeOutput()
 	fmt.Fprintln(w)

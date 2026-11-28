@@ -117,6 +117,9 @@ type Options struct {
 	// Quiet draws a spinner only after the shell child stays silent; nil
 	// passes the output through without one.
 	Quiet Quiet
+	// ExtraSensitive are project-relative globs that run code later and need
+	// their own confirmation (config safety.extra_sensitive_paths).
+	ExtraSensitive []string
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -148,19 +151,19 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	if facts == nil {
 		facts = NopFactStore{}
 	}
-	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay)
+	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay).withExtraSensitive(o.ExtraSensitive)
 	shell.quiet = o.Quiet
-	export := newExportDoc(g)
+	export := newExportDoc(g).withExtraSensitive(o.ExtraSensitive)
 	export.busy = o.Busy
 	list := []Tool{
 		shell,
-		newWriteFile(g, o.DocsTask),
+		newWriteFile(g, o.DocsTask).withExtraSensitive(o.ExtraSensitive),
 		newReadFile(g),
 		newListDir(g),
 		newSearch(g, files),
 		newFindFiles(g, files),
-		newEditFile(g, o.DocsTask),
-		newProposePlan(o.DocsTask, o.Request),
+		newEditFile(g, o.DocsTask).withExtraSensitive(o.ExtraSensitive),
+		newProposePlan(o.DocsTask, o.Request).withGuard(g).withExtraSensitive(o.ExtraSensitive),
 		newRemember(facts),
 	}
 	if !o.DisableWeb {

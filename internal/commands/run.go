@@ -76,6 +76,7 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 		Quiet: func(label string, silence time.Duration) tools.QuietSink {
 			return ui.ToolQuiet(label, silence)
 		},
+		ExtraSensitive: env.Profile.Safety.ExtraSensitivePaths,
 	})
 	tool, ok := reg.Get("run_shell")
 	if !ok {

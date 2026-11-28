@@ -22,6 +22,7 @@ const (
 	IndexConfirm
 	RunConfirm
 	UndoConfirm
+	SensitiveWrite
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -43,6 +44,8 @@ func (k Kind) String() string {
 		return "run_confirm"
 	case UndoConfirm:
 		return "undo_confirm"
+	case SensitiveWrite:
+		return "sensitive_write"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -173,6 +176,14 @@ func IndexConfirmQuestion(title string) Question {
 	return Question{Kind: IndexConfirm, Title: title, Choices: confirmChoices(), Default: ChoiceReject}
 }
 
+// SensitiveWriteQuestion asks before a write that can run code later. It is
+// NEVER auto-answerable: every frontend must ask the user even when approve-all
+// or an auto-approve mode is set. The terminal prompt uses the historical
+// confirmation bytes; a data frontend distinguishes the kind and its controls.
+func SensitiveWriteQuestion(title, preview string) Question {
+	return Question{Kind: SensitiveWrite, Title: title, Detail: preview, Choices: confirmChoices(), Default: ChoiceReject}
+}
+
 // UndoConfirmQuestion asks before undoing the last answer's file changes.
 func UndoConfirmQuestion(title string) Question {
 	return Question{Kind: UndoConfirm, Title: title, Choices: confirmChoices(), Default: ChoiceReject}
@@ -203,6 +214,11 @@ func (q Question) Subject() string {
 	}
 	return strings.TrimSpace(q.Title)
 }
+
+// NeverAutoAnswered reports whether a frontend must refuse to answer this
+// question from approve-all or auto-approve state. The code-running write
+// question is the only one: it always requires the user.
+func (q Question) NeverAutoAnswered() bool { return q.Kind == SensitiveWrite }
 
 // ChoiceAllowed reports whether a choice is offered by the question.
 func (q Question) ChoiceAllowed(c Choice) bool {

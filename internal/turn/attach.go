@@ -24,6 +24,12 @@ type Attachment struct {
 }
 
 func ExpandMentions(ctx context.Context, cwd, text string) (string, []Attachment) {
+	return ExpandMentionsWithExtra(ctx, cwd, text, nil)
+}
+
+// ExpandMentionsWithExtra is ExpandMentions with the profile's extra sensitive
+// globs, so an attached outline registry classifies writes the same way.
+func ExpandMentionsWithExtra(ctx context.Context, cwd, text string, extra []string) (string, []Attachment) {
 	if strings.TrimSpace(text) == "" {
 		return text, nil
 	}
@@ -47,7 +53,7 @@ func ExpandMentions(ctx context.Context, cwd, text string) (string, []Attachment
 			}
 			tok := text[i+1 : j]
 			if tok != "" {
-				if att, ok := loadAttach(ctx, g, cwd, tok); ok {
+				if att, ok := loadAttach(ctx, g, cwd, tok, extra); ok {
 					atts = append(atts, att)
 					i = j
 					continue
@@ -81,7 +87,7 @@ func isTokenEnd(r rune) bool {
 	return unicode.IsSpace(r) || r == ',' || r == ';' || r == ')' || r == ']' || r == '}'
 }
 
-func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string) (Attachment, bool) {
+func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string, extra []string) (Attachment, bool) {
 	abs, err := g.ResolvePath(tok)
 	if err != nil {
 		return Attachment{}, false
@@ -93,11 +99,11 @@ func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string) (Attachme
 	if r, err := filepath.Rel(cwd, abs); err == nil {
 		rel = filepath.ToSlash(r)
 	}
-	body, n := attachBody(ctx, g, cwd, abs)
+	body, n := attachBody(ctx, g, cwd, abs, extra)
 	return Attachment{Path: abs, Display: rel, Size: n, Body: body}, true
 }
 
-func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string) (string, int) {
+func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string, extra []string) (string, int) {
 	fi, err := os.Stat(abs)
 	if err != nil {
 		return "", 0
@@ -108,7 +114,7 @@ func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string) (string, 
 			rel = abs
 		}
 		lister := func(context.Context) ([]string, error) { return repo.Files(ctx, repo.Root(cwd)) }
-		reg := tools.NewRegistry(g, io.Discard, lister, nil, nil)
+		reg := tools.NewRegistry(g, io.Discard, lister, nil, nil, tools.Options{ExtraSensitive: extra})
 		t, ok := reg.Get("outline")
 		if !ok {
 			return "", 0

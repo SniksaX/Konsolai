@@ -86,10 +86,20 @@ func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interacti
 	if err := ctx.Err(); err != nil {
 		return interaction.Answer{}, err
 	}
-	if i.autoApprove() {
+	if q.NeverAutoAnswered() {
+		// The code-running write question is never auto-answerable: fall
+		// through to the prompt even when approve-all or --yes is set.
+	} else if i.autoApprove() {
 		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
 	}
 	switch q.Kind {
+	case interaction.SensitiveWrite:
+		p := i.prompter()
+		d, _, err := p.ConfirmSensitive(q.Title, q.Detail)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
 	case interaction.PlanApproval, interaction.OutsidePlan, interaction.RunConfirm,
 		interaction.SetConfirm, interaction.IndexConfirm, interaction.UndoConfirm:
 		p := i.prompter()
@@ -212,6 +222,16 @@ func (i *Interactor) Confirm(summary, preview string) (interaction.Decision, str
 func (i *Interactor) ConfirmForced(summary, preview string) (interaction.Decision, string, error) {
 	d, reason, err := i.askPlan(summary, preview, true)
 	return neutralDecision(d), reason, err
+}
+
+// ConfirmSensitive implements agent's never-auto-approvable code-running
+// question through the same typed question seam.
+func (i *Interactor) ConfirmSensitive(summary, preview string) (interaction.Decision, string, error) {
+	ans, err := i.Ask(context.Background(), interaction.SensitiveWriteQuestion(summary, preview))
+	if err != nil {
+		return interaction.Cancelled, "", err
+	}
+	return ans.Decision(), "", nil
 }
 
 // neutralDecision maps the terminal decision onto the neutral interaction one.
