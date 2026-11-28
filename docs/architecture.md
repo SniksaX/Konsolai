@@ -172,12 +172,18 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 - `Protect(path) (kind, ok)` classifies this service's active config, its `config.yaml.bak-*` backups, the `config.yaml`/backup names in the same directory, and the secrets file, following symlinks. `MaskedView(path, content) (string, bool)` refuses secrets and masks config/backup content with the existing masker.
 - `ClassifierInputs() (builtin, extra []string)` returns `safety.CodeRunningPatterns()` plus the snapshot's `safety.extra_sensitive_paths`.
 
-Inventory of the current call sites (the service is additive in this batch; these still call `internal/config` directly and are the bypass list to port next):
+Wired read paths (Batch 3i Step 2):
 
-- load + per-turn snapshot: `cmd/konsolai/main.go:209-219 run` (`config.ResolveConfigPath`, `config.Load`, `File.Resolve`); `commands/config_result.go:26,67 configData` (`RealPath`, `Load`); `commands/doctor.go:99 checkConfigFile` (`Load`).
-- `/set` writers and live effects: `commands/set.go:238 resetAllDefaults` (`WriteAtomic`), `:286 backupActiveConfig` (`RealPath`), `:650 setKey` (`SecretPath`), `:671 addModelProvider` (`ApplyProvider`); `commands/set_result.go:50,63 commitKeyResult` (`Apply` column check, `SetFileKey`); `config/edit.go` (`SetFileKey`, `UpsertModel`), `config/mcp_edit.go` (`UpsertMCPServer`), `config/show.go` (`WriteInit`/`WriteCurrent`), `config/palette.go` (`SetTheme`).
-- protection: `tools/fs.go:91-92,278-280 writeFile Prepare/Run` (`IsProtectedWritePath`, `ProtectedKindOf`, `ProtectedSecrets`, `ProtectedReadHint`); `tools/edit.go:87-88 editFile Prepare`; `tools/export.go:90-91 exportDoc Prepare`; `tools/search.go:126-128 search Run`; `tools/shell.go:234 shell Prepare` (`ShellProtected`/`ProtectedRefusal`); `config/protect.go` (`ActiveConfigPath`, `ProtectedPaths`, `ProtectedKindOf`, `IsProtectedWritePath`, `ShellProtected`, `MaskConfigContent`).
-- active path/runtime gates: `cmd/konsolai/main.go:445 commandEnv` (`ConfigPath`), `:326,344 setActive/remote hooks`; `repl/repl.go:224-225` and `repl/remote_prompt.go:72-75` install/restore remote gates; `config/remote_gate.go` owns per-runtime state.
+- entry: `cmd/konsolai` builds one `configsvc.New(Options{Flag,Path,Profile})`, loads the profile through `Load()`, prints the service `Notice()`, and shares the instance with `turn.Runner.Config` and `commands.Env.ConfigSvc` (which the REPL receives through its `commands.Env`). `ConfigPath` is `Service.Path()`, so `--config`/`KONSOLAI_CONFIG`/XDG resolution is unchanged.
+- per-turn snapshot: `turn.Runner.RunTurn` copies `Service.Snapshot()` into the runner profile once at the start of each turn; a service/file change during the turn is invisible until the next turn.
+- `/config path|show|validate|diff`: `commands/config_result.go` uses the service (`Path`/`ResolvedPath`, `Snapshot().ShowYAML`, `Validate`, `DiffText`); the old `ConfigPath`/`internal/config` fallback remains for a frontend or test without a service, with the same bytes and exit codes.
+
+Still calling `internal/config` directly (the remaining bypass list):
+
+- `commands/doctor.go:99 checkConfigFile` (`Load`) for the diagnostic row.
+- `/set` writers and live effects: `commands/set.go` (`WriteAtomic`, `RealPath`, `SecretPath`, `ApplyProvider`), `commands/set_result.go` (`Apply` column, `SetFileKey`), `config/edit.go`, `config/mcp_edit.go`, `config/show.go`, `config/palette.go`.
+- protection: `tools/fs.go`, `tools/edit.go`, `tools/export.go`, `tools/search.go`, `tools/shell.go`, `config/protect.go`.
+- active path/runtime gates: `cmd/konsolai` command env fallback path, `setActiveConfigFromFlag`/remote hooks, `repl` remote-gate install/restore, `config/remote_gate.go` per-runtime state.
 - defaults only (no file): `commands/args.go:46,315,343,367`, `commands/set.go:243,257,922,930,952,1274`, `memory/memory.go:132`, `rag/tune.go:16,30,35`, `repl/escseq_unix.go:18`, `repl/prompt.go:160`, `repl/readline.go:463`, `repl/welcome_bridge.go:27-29`, `store/dim.go:87`, `store/migrate.go:30`, `store/store.go:28,133,137,1003`, `tools/shell.go:43`, `turn/stats.go:80`, `welcome/data.go:137,428,474`, `welcome/limits.go:8`, `welcome/paint.go:22`.
 
 Pure caches that stay process-wide (no cross-service state): config host classification (`config/remote.go`) and llm reachability (`llm`); the service itself holds only its path/profile/snapshot under a mutex, so two services on two files share nothing.
