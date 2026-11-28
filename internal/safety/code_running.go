@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/redact"
@@ -448,4 +449,16 @@ func nextVerb(fields []string, i int) (string, bool) {
 		return strings.ToLower(fields[i]), true
 	}
 	return "", false
+}
+
+// CodeRunningPatterns returns the built-in code-running basenames and globs
+// as a stable sorted copy, for a frontend that configures its own classifier.
+func CodeRunningPatterns() []string {
+	out := make([]string, 0, len(exactSensitiveNames)+len(sensitivePathGlobs))
+	for name := range exactSensitiveNames {
+		out = append(out, name)
+	}
+	out = append(out, sensitivePathGlobs...)
+	sort.Strings(out)
+	return out
 }
