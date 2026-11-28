@@ -9,6 +9,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/clip"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
@@ -88,9 +89,12 @@ type Env struct {
 	Embed        *embed.Client
 	ProjectID    *int64
 	ConfigPath   string
-	Session      map[string]string
-	MCP          MCPManager
-	seen         *serverSeen
+	// ConfigSvc is the process config service. When set, the read-only /config
+	// forms use it; ConfigPath stays for frontends and tests without a service.
+	ConfigSvc *configsvc.Service
+	Session   map[string]string
+	MCP       MCPManager
+	seen      *serverSeen
 	// Interactor is the typed confirmation seam. When set, commands that
 	// confirm through the adapter ask it first and fall back to Confirm only
 	// when it is nil.
