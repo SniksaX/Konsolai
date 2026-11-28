@@ -53,10 +53,10 @@ func HistoryWithSummary(msgs []llm.Message, summary string, after int) []llm.Mes
 }
 
 func LoadCompacted(ctx context.Context, mem *memory.Guard, sessionID, profile, cwd string) []llm.Message {
-	if sessionID != "" && mem != nil && mem.Store() != nil {
-		s := mem.Store()
-		sess, err := s.SessionByID(ctx, sessionID)
-		msgs, merr := s.LoadMessages(ctx, sessionID)
+	if sessionID != "" && mem != nil && mem.Service() != nil {
+		svc := mem.Service()
+		sess, err := svc.SessionByID(ctx, sessionID)
+		msgs, merr := svc.LoadMessages(ctx, sessionID)
 		if merr != nil {
 			mem.Fail(merr)
 			return nil
@@ -120,12 +120,13 @@ func CompactMessages(ctx context.Context, client *llm.Client, msgs []llm.Message
 }
 
 func PersistCompact(ctx context.Context, mem *memory.Guard, sessionID, profile, cwd, summary string, upto int, msgs []llm.Message) {
-	if mem != nil && mem.Store() != nil && sessionID != "" {
+	if mem != nil && mem.Service() != nil && sessionID != "" {
+		svc := mem.Service()
 		uptoSeq := upto
-		if rows, err := mem.Store().LoadMessages(ctx, sessionID); err == nil && len(rows) > compactKeep {
+		if rows, err := svc.LoadMessages(ctx, sessionID); err == nil && len(rows) > compactKeep {
 			uptoSeq = safeCompactSeq(rows, len(rows)-compactKeep-1)
 		}
-		if err := mem.Store().SetCompact(ctx, sessionID, uptoSeq, summary); err != nil {
+		if err := svc.SetCompact(ctx, sessionID, uptoSeq, summary); err != nil {
 			mem.Fail(err)
 		}
 	}
