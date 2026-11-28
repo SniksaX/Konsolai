@@ -73,7 +73,16 @@ func TestPTYSetStepsFreeText(t *testing.T) {
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("steps ", screenHasAll("current 15", "default 15", "range"))
 	s.view().typeKeys("20\r", func(*screen) bool { return strings.Contains(s.readCfg(), "20") })
-	s.view().typeKeys("/set steps default\r", func(*screen) bool { return !strings.Contains(s.readCfg(), "20") })
+	s.view().typeKeys("/set steps default", nil)
+	// Wait for the free-text menu to settle on the full line before sending
+	// Enter, so the submit cannot land while the menu is repainting.
+	s.view().expect("steps menu settled", func(sc *screen) bool {
+		below := belowPrompt(sc)
+		return strings.Contains(screenPrompt(sc), "/set steps default") &&
+			strings.Contains(below, "act turn step cap") &&
+			strings.Contains(below, "select · enter")
+	})
+	s.view().typeKeys("\r", func(*screen) bool { return !strings.Contains(s.readCfg(), "20") })
 	s.quiet("")
 	t.Log("pass: steps free-text saved 20 and default restored it")
 }
