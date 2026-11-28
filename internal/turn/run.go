@@ -29,6 +29,13 @@ import (
 // body keeps its historical control flow; the terminal sink is silent for these
 // two events, so the bytes are unchanged.
 func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
+	// One immutable profile per turn: the service snapshot is copied and the
+	// turn never re-reads the file, so a live change applies from the next turn.
+	if r.Config != nil {
+		if snap := r.Config.Snapshot(); snap.Name != "" {
+			r.Profile = snap
+		}
+	}
 	if r.Sink != nil {
 		r.Sink.Emit(event.TurnStarted{})
 	}
