@@ -11,6 +11,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/event"
@@ -44,7 +45,11 @@ func ParseThinkMode(s string) (ThinkMode, bool) {
 }
 
 type Runner struct {
-	Profile          config.Profile
+	Profile config.Profile
+	// Config is the process config service. When set, every turn starts from
+	// its immutable Snapshot(), so a file change during a turn cannot alter the
+	// profile that turn is using.
+	Config           *configsvc.Service
 	Client           *llm.Client
 	FastClient       *llm.Client
 	ThinkMode        ThinkMode
