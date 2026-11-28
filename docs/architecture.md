@@ -161,6 +161,27 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 
 `cmd/konsolai` decides one-shot versus REPL, builds the profile, the shared MCP runtime and **one terminal event sink** (`ui.NewEventSink`) installed on `turn.Runner.Sink`; a REPL reuses the same runner, so its turns and the one-shot path share the sink wiring. It hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
 
+## Config service (Batch 3g)
+
+`internal/configsvc` is the neutral configuration port. It sequences the existing YAML parser/key table/writer; it does not replace them.
+
+- `New(Options{Flag,Path,Profile})`, `Path()`, `ResolvedPath()` (symlinks resolved through `config.RealPath`).
+- `Load() (config.Config,error)` parses via `config.Load`, resolves the profile, stores an immutable snapshot; `Validate()` loads then calls `config.Validate`.
+- `Snapshot() config.Config` returns a deep copy of the last loaded profile; mutating it never changes the service.
+- `Apply(Change{Key,Value,Remove}) (Effect, config.Config, error)` uses `config.SetFileKey` (atomic, comment-preserving), validates the result and refreshes the snapshot. A failure restores the previous file bytes (or removes a file it created) and leaves the snapshot unchanged. `Effect` is `ApplyNow`, `ApplyNextTurn` or `ApplyRestart` from the key's `Apply` column.
+- `Protect(path) (kind, ok)` classifies this service's active config, its `config.yaml.bak-*` backups, the `config.yaml`/backup names in the same directory, and the secrets file, following symlinks. `MaskedView(path, content) (string, bool)` refuses secrets and masks config/backup content with the existing masker.
+- `ClassifierInputs() (builtin, extra []string)` returns `safety.CodeRunningPatterns()` plus the snapshot's `safety.extra_sensitive_paths`.
+
+Inventory of the current call sites (the service is additive in this batch; these still call `internal/config` directly and are the bypass list to port next):
+
+- load + per-turn snapshot: `cmd/konsolai/main.go:209-219 run` (`config.ResolveConfigPath`, `config.Load`, `File.Resolve`); `commands/config_result.go:26,67 configData` (`RealPath`, `Load`); `commands/doctor.go:99 checkConfigFile` (`Load`).
+- `/set` writers and live effects: `commands/set.go:238 resetAllDefaults` (`WriteAtomic`), `:286 backupActiveConfig` (`RealPath`), `:650 setKey` (`SecretPath`), `:671 addModelProvider` (`ApplyProvider`); `commands/set_result.go:50,63 commitKeyResult` (`Apply` column check, `SetFileKey`); `config/edit.go` (`SetFileKey`, `UpsertModel`), `config/mcp_edit.go` (`UpsertMCPServer`), `config/show.go` (`WriteInit`/`WriteCurrent`), `config/palette.go` (`SetTheme`).
+- protection: `tools/fs.go:91-92,278-280 writeFile Prepare/Run` (`IsProtectedWritePath`, `ProtectedKindOf`, `ProtectedSecrets`, `ProtectedReadHint`); `tools/edit.go:87-88 editFile Prepare`; `tools/export.go:90-91 exportDoc Prepare`; `tools/search.go:126-128 search Run`; `tools/shell.go:234 shell Prepare` (`ShellProtected`/`ProtectedRefusal`); `config/protect.go` (`ActiveConfigPath`, `ProtectedPaths`, `ProtectedKindOf`, `IsProtectedWritePath`, `ShellProtected`, `MaskConfigContent`).
+- active path/runtime gates: `cmd/konsolai/main.go:445 commandEnv` (`ConfigPath`), `:326,344 setActive/remote hooks`; `repl/repl.go:224-225` and `repl/remote_prompt.go:72-75` install/restore remote gates; `config/remote_gate.go` owns per-runtime state.
+- defaults only (no file): `commands/args.go:46,315,343,367`, `commands/set.go:243,257,922,930,952,1274`, `memory/memory.go:132`, `rag/tune.go:16,30,35`, `repl/escseq_unix.go:18`, `repl/prompt.go:160`, `repl/readline.go:463`, `repl/welcome_bridge.go:27-29`, `store/dim.go:87`, `store/migrate.go:30`, `store/store.go:28,133,137,1003`, `tools/shell.go:43`, `turn/stats.go:80`, `welcome/data.go:137,428,474`, `welcome/limits.go:8`, `welcome/paint.go:22`.
+
+Pure caches that stay process-wide (no cross-service state): config host classification (`config/remote.go`) and llm reachability (`llm`); the service itself holds only its path/profile/snapshot under a mutex, so two services on two files share nothing.
+
 ## Session service (Batch 3f)
 
 `internal/session` is the neutral session port. It is small on purpose: only the calls the migrated call sites make are in the interface.
