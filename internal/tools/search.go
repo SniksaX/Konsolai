@@ -26,9 +26,12 @@ const (
 )
 
 type searchTool struct {
-	guard *safety.Guard
-	files FileLister
+	guard  *safety.Guard
+	files  FileLister
+	config configPort
 }
+
+func (t *searchTool) setConfig(p configPort) { t.config = p }
 
 func newSearch(g *safety.Guard, files FileLister) *searchTool {
 	return &searchTool{guard: g, files: files}
@@ -61,6 +64,7 @@ type searchAction struct {
 	globRe   *regexp.Regexp
 	pattern  string
 	walkRoot string
+	config   configPort
 }
 
 func (t *searchTool) Prepare(rawArgs string) (Action, error) {
@@ -105,7 +109,7 @@ func (t *searchTool) Prepare(rawArgs string) (Action, error) {
 			return nil, fmt.Errorf("tools: search glob: %w", err)
 		}
 	}
-	return &searchAction{guard: t.guard, files: t.files, re: re, prefix: prefix, glob: args.Glob, globRe: globRe, pattern: args.Pattern, walkRoot: walk}, nil
+	return &searchAction{guard: t.guard, files: t.files, re: re, prefix: prefix, glob: args.Glob, globRe: globRe, pattern: args.Pattern, walkRoot: walk, config: t.config}, nil
 }
 
 func (a *searchAction) Summary() string  { return "search " + a.pattern }
@@ -122,20 +126,20 @@ func (a *searchAction) Run(ctx context.Context) (Result, error) {
 	searchOne := func(resolved, display, rel string) {
 		// The active config and its backups are masked; the secrets file is
 		// skipped, so no raw config bytes can reach the model through search.
-		maskConfig := false
-		if kind, ok := config.ProtectedKindOf(resolved); ok {
+		var mask func(string) string
+		if kind, ok := a.config.protect(resolved); ok {
 			switch kind {
 			case config.ProtectedSecrets:
 				hits = append(hits, fmt.Sprintf("%s: [secrets file: skipped; the configuration is changed only through /set]", display))
 				return
 			default:
-				maskConfig = true
+				mask = func(text string) string { return a.config.maskContent(resolved, text) }
 			}
 		}
 		if safety.SensitiveRead(resolved) {
 			return
 		}
-		n, skip, err := searchFile(resolved, display, rel, a.re, searchCap-len(hits), maskConfig)
+		n, skip, err := searchFile(resolved, display, rel, a.re, searchCap-len(hits), mask)
 		if err != nil || skip {
 			return
 		}
@@ -208,7 +212,7 @@ type searchHits struct {
 	masked int
 }
 
-func searchFile(abs, display, rel string, re *regexp.Regexp, room int, maskConfig bool) (searchHits, bool, error) {
+func searchFile(abs, display, rel string, re *regexp.Regexp, room int, mask func(string) string) (searchHits, bool, error) {
 	fi, err := os.Stat(abs)
 	if err != nil {
 		return searchHits{}, true, err
@@ -232,8 +236,8 @@ func searchFile(abs, display, rel string, re *regexp.Regexp, room int, maskConfi
 	}
 	data := append(peek[:n], rest...)
 	text := string(data)
-	if maskConfig {
-		text = config.MaskConfigContent(text)
+	if mask != nil {
+		text = mask(text)
 	}
 	var hits searchHits
 	for i, line := range strings.Split(text, "\n") {
