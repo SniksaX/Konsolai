@@ -93,7 +93,6 @@ func TestProtectionEquivalence(t *testing.T) {
 		t.Fatalf("unexpected extra patterns %v", extra)
 	}
 
-	var shellDiffs []string
 	for _, c := range cases {
 		resolved, err := g.ResolvePath(c.raw)
 		if err != nil {
@@ -145,17 +144,19 @@ func TestProtectionEquivalence(t *testing.T) {
 			}
 		}
 
-		// Shell route: old ShellProtected is textual and can be broader than
-		// path classification for an unrelated sibling config.yaml. Record it.
-		cmd := fmt.Sprintf("printf x > %q", resolved)
-		oldName, oldShell := config.ShellProtected(cmd)
-		if oldShell != wantOK || (oldShell && !wantOK) {
-			shellDiffs = append(shellDiffs, fmt.Sprintf("%s: old shell %q/%v, service kind %q/%v", c.name, oldName, oldShell, gotKind, gotOK))
-		}
-		if oldShell && !wantOK {
-			// Known difference: shell names any config.yaml/secrets text, not
-			// only this service's protected paths.
-			t.Logf("recorded shell difference for %s", c.name)
+		// Shell route: the service must reproduce the historical textual
+		// check exactly, including the broader sibling-config.yaml cases.
+		for _, cmd := range []string{
+			fmt.Sprintf("printf x > %q", resolved),
+			fmt.Sprintf("cat %q", resolved),
+			fmt.Sprintf("sed -i s/a/b/ %q", resolved),
+			fmt.Sprintf("cp x %q", resolved),
+		} {
+			oldName, oldShell := config.ShellProtected(cmd)
+			gotName, gotShell := svc.ShellProtected(cmd)
+			if oldName != gotName || oldShell != gotShell {
+				t.Fatalf("%s shell %q: old %q/%v, service %q/%v", c.name, cmd, oldName, oldShell, gotName, gotShell)
+			}
 		}
 	}
 
@@ -169,7 +170,5 @@ func TestProtectionEquivalence(t *testing.T) {
 	if !ok || gotMasked != wantMasked {
 		t.Fatalf("masked view differs for active config:\n got %q\nwant %q", gotMasked, wantMasked)
 	}
-	if len(shellDiffs) > 0 {
-		t.Logf("shell route differences (documented, not silent changes):\n%s", strings.Join(shellDiffs, "\n"))
-	}
+
 }
