@@ -11,28 +11,21 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
-type Backend interface {
-	NextSeq(ctx context.Context, sessionID string) (int, error)
-	AppendMessage(ctx context.Context, sessionID string, seq int, m store.Message) error
-	TouchSession(ctx context.Context, id string) error
-	RecordAction(ctx context.Context, a store.ActionIn) error
-	RecordFileChange(ctx context.Context, c store.FileChangeIn) error
-	GetWebCache(ctx context.Context, url string) (title, text string, ok bool, err error)
-	PutWebCache(ctx context.Context, url, title, text string, ttl time.Duration) error
-	AddUserFact(ctx context.Context, profile, fact, source string) (int64, error)
-	AddProjectFact(ctx context.Context, projectID int64, fact string, sourceSession *string) (int64, error)
-	Close()
-}
+// Backend is the recorder subset of the session service. It stays an alias so
+// existing callers that pass *store.Store or a test fake keep compiling.
+type Backend = session.RecorderService
 
 var _ Backend = (*store.Store)(nil)
 
 type Guard struct {
 	mu       sync.Mutex
 	store    Backend
+	service  session.Service
 	disabled bool
 	onFail   func(error)
 	isolated time.Duration
@@ -50,7 +43,43 @@ func NewGuard(s Backend, onFail func(error)) *Guard {
 	if isNilBackend(s) {
 		return &Guard{onFail: onFail, disabled: true}
 	}
-	return &Guard{store: s, onFail: onFail}
+	g := &Guard{store: s, onFail: onFail}
+	if st, ok := s.(*store.Store); ok && st != nil {
+		g.service = session.NewPostgres(st)
+	} else if svc, ok := s.(session.Service); ok {
+		g.service = svc
+	}
+	return g
+}
+
+// NewGuardService builds a guard over a session service. The Postgres service
+// is the production choice; the in-memory service is explicit test-only and no
+// entry point passes it.
+func NewGuardService(svc session.Service, onFail func(error)) *Guard {
+	if svc == nil {
+		return &Guard{onFail: onFail, disabled: true}
+	}
+	return &Guard{store: svc, service: svc, onFail: onFail}
+}
+
+// Service returns the session service behind the guard, or nil when memory is
+// disabled. Legacy callers keep using Store().
+func (g *Guard) Service() session.Service {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.disabled || g.store == nil {
+		return nil
+	}
+	if g.service != nil {
+		return g.service
+	}
+	if st, ok := g.store.(*store.Store); ok && st != nil {
+		g.service = session.NewPostgres(st)
+	}
+	return g.service
 }
 
 func (g *Guard) Disabled() bool {
@@ -131,6 +160,7 @@ func (g *Guard) disable(err error) {
 		g.store.Close()
 		g.store = nil
 	}
+	g.service = nil
 	if g.onFail != nil {
 		g.onFail(err)
 	}
