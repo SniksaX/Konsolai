@@ -25,12 +25,12 @@ func UpsertProject(ctx context.Context, mem *memory.Guard, cwd string) *int64 {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		return nil
 	}
-	s := mem.Store()
-	if s == nil {
+	svc := mem.Service()
+	if svc == nil {
 		return nil
 	}
 	p := repo.Detect(root)
-	id, err := s.UpsertProject(ctx, root, p.Kinds, p.Commands)
+	id, err := svc.UpsertProject(ctx, root, p.Kinds, p.Commands)
 	if err != nil {
 		mem.Fail(err)
 		return nil
@@ -40,7 +40,8 @@ func UpsertProject(ctx context.Context, mem *memory.Guard, cwd string) *int64 {
 
 func FindCandidates(ctx context.Context, mem *memory.Guard, prof config.Profile, projectID *int64, cwd string) []ResumeCandidate {
 	idle := time.Duration(prof.Memory.SessionIdleMinutes) * time.Minute
-	if mem.Store() == nil {
+	svc := mem.Service()
+	if svc == nil {
 		if sess, ok := memory.LoadLast(prof.Name, cwd, idle); ok {
 			age := time.Duration(0)
 			if !sess.UpdatedAt.IsZero() {
@@ -52,7 +53,7 @@ func FindCandidates(ctx context.Context, mem *memory.Guard, prof config.Profile,
 		}
 		return nil
 	}
-	rows, err := mem.Store().RecentSessions(ctx, prof.Name, projectID, cwd, idle, 3)
+	rows, err := svc.RecentSessions(ctx, prof.Name, projectID, cwd, idle, 3)
 	if err != nil {
 		mem.Fail(err)
 		return nil
@@ -93,15 +94,15 @@ func ApplyResume(newSession bool, dec intent.Decision, cands []ResumeCandidate) 
 }
 
 func CreateSession(ctx context.Context, mem *memory.Guard, prof config.Profile, projectID *int64, cwd, mode, request string) string {
-	s := mem.Store()
-	if s == nil {
+	svc := mem.Service()
+	if svc == nil {
 		return ""
 	}
 	title := request
 	if utf8.RuneCountInString(title) > 80 {
 		title = string([]rune(title)[:80])
 	}
-	id, err := s.CreateSession(ctx, store.NewSession{
+	id, err := svc.CreateSession(ctx, store.NewSession{
 		Profile: prof.Name, ProjectID: projectID, CWD: cwd,
 		Mode: mode, Model: prof.MainModelID(), Title: title,
 	})
@@ -113,11 +114,11 @@ func CreateSession(ctx context.Context, mem *memory.Guard, prof config.Profile, 
 }
 
 func LoadFactsBlock(ctx context.Context, mem *memory.Guard, profile string, projectID *int64) string {
-	s := mem.Store()
-	if s == nil {
+	svc := mem.Service()
+	if svc == nil {
 		return ""
 	}
-	user, proj, err := s.ListFacts(ctx, profile, projectID)
+	user, proj, err := svc.ListFacts(ctx, profile, projectID)
 	if err != nil {
 		mem.Fail(err)
 		return ""
