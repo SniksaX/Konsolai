@@ -319,6 +319,9 @@ func cloneConfig(c config.Config) config.Config {
 	if err := yaml.Unmarshal(b, &out); err != nil {
 		return c
 	}
+	// Name is runtime-only (yaml:"-"), so the round trip drops it; keep the
+	// resolved profile name on every detached snapshot.
+	out.Name = c.Name
 	return out
 }
 
