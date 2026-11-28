@@ -211,6 +211,90 @@ func (s *Service) Apply(change Change) (Effect, config.Config, error) {
 	return effect, cloneConfig(prof), nil
 }
 
+// ReplaceFile writes a whole config body through the existing atomic writer
+// (the /set reset path). It refreshes the snapshot from the written file.
+func (s *Service) ReplaceFile(body string) error {
+	if s == nil {
+		return errors.New("configsvc: nil service")
+	}
+	if err := config.WriteAtomic(s.path, []byte(body)); err != nil {
+		return err
+	}
+	_, err := s.Load()
+	return err
+}
+
+// WriteInit writes the built-in config through the existing writer.
+func (s *Service) WriteInit(force bool) error {
+	if s == nil {
+		return errors.New("configsvc: nil service")
+	}
+	if err := config.WriteInit(s.path, force); err != nil {
+		return err
+	}
+	_, err := s.Load()
+	return err
+}
+
+// WriteCurrent writes the effective config through the existing writer.
+func (s *Service) WriteCurrent(force bool) error {
+	if s == nil {
+		return errors.New("configsvc: nil service")
+	}
+	if err := config.WriteCurrent(s.path, force); err != nil {
+		return err
+	}
+	_, err := s.Load()
+	return err
+}
+
+// ApplyModel writes one named model through the existing atomic model writer,
+// validates the result and refreshes the snapshot. A failure restores the file
+// and snapshot.
+func (s *Service) ApplyModel(name string, m config.Model, remove bool) (config.Config, error) {
+	if s == nil {
+		return config.Config{}, errors.New("configsvc: nil service")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := s.snapshot
+	oldBytes, oldExists, err := readFile(s.path)
+	if err != nil {
+		return before, err
+	}
+	if err := config.UpsertModel(s.path, name, m, remove); err != nil {
+		return before, err
+	}
+	restore := func() {
+		if oldExists {
+			if len(oldBytes) > 0 {
+				_ = config.WriteAtomic(s.path, oldBytes)
+			}
+		} else {
+			_ = os.Remove(s.path)
+		}
+		s.snapshot = before
+	}
+	file, err := config.Load(s.path)
+	if err != nil {
+		restore()
+		return before, err
+	}
+	prof, err := file.Resolve(s.profile)
+	if err != nil {
+		restore()
+		return before, err
+	}
+	if err := config.Validate(prof); err != nil {
+		restore()
+		return before, err
+	}
+	s.snapshot = cloneConfig(prof)
+	s.notice = file.Notice
+	s.loaded = true
+	return cloneConfig(prof), nil
+}
+
 // Protect classifies a path as the active config, a backup or the secrets
 // file, using this service's file rather than the process-global active path.
 func (s *Service) Protect(path string) (string, bool) {
