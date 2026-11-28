@@ -210,6 +210,14 @@ func (s *Service) Protect(path string) (string, bool) {
 	return "", false
 }
 
+// ShellProtected delegates the shell route to the historical textual check.
+// The shell route must never become narrower than the v0.5.x protection: a
+// command that mentions the active config, a backup or the secrets file stays
+// refused even when it names a sibling config.yaml in another directory.
+func (s *Service) ShellProtected(command string) (string, bool) {
+	return config.ShellProtected(command)
+}
+
 // MaskedView returns the model-facing view of protected content. Secret files
 // are refused; the config and backups use the existing masker. The second
 // result reports whether the content was protected.
