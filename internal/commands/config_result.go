@@ -71,7 +71,13 @@ func configData(ctx context.Context, env *Env, args []string) (result.Result, er
 			}
 		}
 		var err error
-		if fromCurrent {
+		if svc != nil {
+			if fromCurrent {
+				err = svc.WriteCurrent(force)
+			} else {
+				err = svc.WriteInit(force)
+			}
+		} else if fromCurrent {
 			err = config.WriteCurrent(path, force)
 		} else {
 			err = config.WriteInit(path, force)
