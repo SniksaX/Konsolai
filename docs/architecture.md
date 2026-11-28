@@ -178,6 +178,13 @@ Wired read paths (Batch 3i Step 2):
 - per-turn snapshot: `turn.Runner.RunTurn` copies `Service.Snapshot()` into the runner profile once at the start of each turn; a service/file change during the turn is invisible until the next turn.
 - `/config path|show|validate|diff`: `commands/config_result.go` uses the service (`Path`/`ResolvedPath`, `Snapshot().ShowYAML`, `Validate`, `DiffText`); the old `ConfigPath`/`internal/config` fallback remains for a frontend or test without a service, with the same bytes and exit codes.
 
+Wired writers (Batch 3i Step 4):
+
+- `/set` scalar/data forms (`setOneResult`/`commitKeyResult`) call `ConfigSvc.Apply`; model writes (`writeModel`, including the provider presets and endpoint/context fields) call `ConfigSvc.ApplyModel`; `/config init` calls `ConfigSvc.WriteInit`/`WriteCurrent`; the factory reset replaces the body through `ConfigSvc.ReplaceFile` after the existing backup.
+- The service still sequences the existing `config.SetFileKey`/`UpsertModel`/atomic writer and validation, preserving comment/order bytes, backups, rollback and the `applied now`/next-turn/restart phrases. A nil `Env.ConfigSvc` keeps the historical direct-writer fallback for tests/frontends; the production entry always passes the process service.
+- The secrets file (`/set key`) is not the config YAML and stays on its 0600 writer; theme/model/MCP interactive pickers keep their editors.
+- Remote-gate runtime state stays in `corestate.State.Remote()` per frontend/process; a config service holds only path/profile/snapshot, so two services share no runtime gate state.
+
 Wired protection routes (Batch 3i Step 3):
 
 - `internal/tools` carries the service on `Options.Config`; the registry binds it to `read_file`, `write_file`, `edit_file`, `export_doc`, `search` and `run_shell`. Those routes ask `Protect`, `MaskedView`, `ShellProtected` and `ClassifierInputs` instead of the direct `internal/config` helpers. `Options.Config` nil keeps the historical helpers for tests and frontends that never build a service.
@@ -188,7 +195,7 @@ Wired protection routes (Batch 3i Step 3):
 Still calling `internal/config` directly (the remaining bypass list):
 
 - `commands/doctor.go:99 checkConfigFile` (`Load`) for the diagnostic row.
-- `/set` writers and live effects: `commands/set.go` (`WriteAtomic`, `RealPath`, `SecretPath`, `ApplyProvider`), `commands/set_result.go` (`Apply` column, `SetFileKey`), `config/edit.go`, `config/mcp_edit.go`, `config/show.go`, `config/palette.go`.
+- `/set` secrets/theme pickers and MCP add prompts still write through their editors: `commands/set.go` `setKey` (the secrets file, not the config file), `config/mcp_edit.go`, `config/palette.go`; `config/edit.go`/`config/show.go` remain the writer primitives the service calls.
 - protection fallback only: `tools/config_port.go` calls `config.ProtectedKindOf`/`IsProtectedWritePath`/`MaskConfigContent`/`ShellProtected` when the registry carries no service.
 - `tools/propose_plan` classifier extras still come from `Options.ExtraSensitive`, not `ClassifierInputs` (it is not one of the Batch 3i routes).
 - active path/runtime gates: `cmd/konsolai` command env fallback path, `setActiveConfigFromFlag`/remote hooks, `repl` remote-gate install/restore, `config/remote_gate.go` per-runtime state.
