@@ -235,7 +235,12 @@ func resetAllDefaults(env *Env, session, yes bool) int {
 		if backup != "" {
 			fmt.Fprintln(env.out(), backup)
 		}
-		if err := config.WriteAtomic(configPath(env), []byte(body)); err != nil {
+		if env.ConfigSvc != nil {
+			if err := env.ConfigSvc.ReplaceFile(body); err != nil {
+				fmt.Fprintln(env.errw(), err)
+				return 1
+			}
+		} else if err := config.WriteAtomic(configPath(env), []byte(body)); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -652,6 +657,16 @@ func setKey(env *Env, args []string) int {
 	return 0
 }
 
+// writeModel writes a model through the config service when one is installed,
+// keeping the direct atomic writer for a frontend/test without a service.
+func writeModel(env *Env, name string, m config.Model, remove bool) error {
+	if env != nil && env.ConfigSvc != nil {
+		_, err := env.ConfigSvc.ApplyModel(name, m, remove)
+		return err
+	}
+	return config.UpsertModel(configPath(env), name, m, remove)
+}
+
 // addModelProvider adds a model from a provider preset and prints what it set.
 func addModelProvider(env *Env, name, provider string, session bool) int {
 	if strings.TrimSpace(name) == "" {
@@ -680,7 +695,7 @@ func addModelProvider(env *Env, name, provider string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, m, false); err != nil {
+		if err := writeModel(env, name, m, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -718,7 +733,7 @@ func setModelEndpoint(env *Env, name, endpoint string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, m, false); err != nil {
+		if err := writeModel(env, name, m, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -753,7 +768,7 @@ func setModelID(env *Env, name, id string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, m, false); err != nil {
+		if err := writeModel(env, name, m, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -792,7 +807,7 @@ func setModelReasoning(env *Env, name, value string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, m, false); err != nil {
+		if err := writeModel(env, name, m, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -842,7 +857,7 @@ func addModel(env *Env, name, endpoint, id string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, m, false); err != nil {
+		if err := writeModel(env, name, m, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -864,7 +879,7 @@ func removeModel(env *Env, name string, session bool) int {
 		env.Runner.RebindNext = true
 	}
 	if !session {
-		if err := config.UpsertModel(configPath(env), name, config.Model{}, true); err != nil {
+		if err := writeModel(env, name, config.Model{}, true); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
