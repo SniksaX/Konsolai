@@ -161,6 +161,23 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 
 `cmd/konsolai` decides one-shot versus REPL, builds the profile, the shared MCP runtime and **one terminal event sink** (`ui.NewEventSink`) installed on `turn.Runner.Sink`; a REPL reuses the same runner, so its turns and the one-shot path share the sink wiring. It hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
 
+## Session service (Batch 3f)
+
+`internal/session` is the neutral session port. It is small on purpose: only the calls the migrated call sites make are in the interface.
+
+- `session.RecorderService`: `NextSeq`, `AppendMessage`, `TouchSession`, `RecordAction` (including the v0.5.1 `code_running_*` decisions), `RecordFileChange`, `GetWebCache`/`PutWebCache`, `AddUserFact`/`AddProjectFact`, `Close`.
+- `session.Service` adds `UpsertProject`, `CreateSession`, `RecentSessions`, `EndSession`, `SessionByID`, `LoadMessages`, `SetCompact`, `ListFacts`, `NumberedSessions`, `ListFileChanges`, `DeleteFact`.
+- Backends: `session.Postgres` wraps the existing `store.Store` one-to-one (zero behaviour change), and `session.Memory` is a bounded, mutex-guarded in-memory backend.
+- `memory.Guard` keeps its public API (`NewGuard`, `Store`, `Disabled`, `Fail`, `Do`, `NewRecorder`, `NewWebCache`, `NewFactStore`) and adds `NewGuardService`/`Service`. `Backend` is now the `RecorderService` contract, so `*store.Store`, the Postgres service and the in-memory service all satisfy it. A guard over a closed or disabled service disables itself, and recorder/web/fact calls stay harmless no-ops; memory failures never change an exit code or lose an answer.
+- `turn` (`session.go`, `compact.go`, `run.go`) asks `mem.Service()` for project/session/message/fact/compact/end calls. When the service is nil it keeps the local-last-session fallback exactly as recorded without a database URL.
+- Still on the concrete store (listed so a later batch can port them): `commands` (`loadHistory` via `NumberedSessions`/`LoadMessages`/`ListFileChanges`, facts via `ListFacts`/`DeleteFact`, `/save`), `rag` (chunk index/search + `RAGAvailable`), and `welcome` (`WelcomeRows`, `ModelRate`). Those call sites only use `Guard.Store()` today.
+
+In-memory caps (`session.MemoryOptions`): **64 sessions**, **256 messages/session**, **512 facts** (per scope) plus bounded web cache (256 entries) and file changes (128/session); the oldest item is evicted on overflow, so the backend never grows without bound. `session.NewMemory` is an explicit constructor: no entry point passes it (pinned by `TestMemoryBackendIsNotUsedByEntryPoints`); one-shot and REPL still degrade to the local last-session file when `database.url` is empty.
+
+The one shared contract suite runs against both backends (Postgres skips without the test database), including the `code_running_approved`/`code_running_rejected`/`code_running_refused` decision values, plus memory caps and parallel append/read tests.
+
+The code-running write question is the only interaction question that is never auto-answered: `interaction.SensitiveWriteQuestion`/`NeverAutoAnswered`, the terminal `ui.Interactor.ConfirmSensitive`, the `NonInteractive` adapter (refuses even with `--yes`) and the hotfix agent branch all enforce it; `docs/safety.md` describes the rules.
+
 ## Event stream (Batch 2)
 
 The core emits a typed, versioned stream; a frontend renders it. `internal/event` holds the closed set:
