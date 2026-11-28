@@ -60,6 +60,7 @@ type Service struct {
 	path     string
 	profile  string
 	snapshot config.Config
+	notice   string
 	loaded   bool
 }
 
@@ -103,9 +104,21 @@ func (s *Service) Load() (config.Config, error) {
 	}
 	s.mu.Lock()
 	s.snapshot = cloneConfig(prof)
+	s.notice = file.Notice
 	s.loaded = true
 	s.mu.Unlock()
 	return cloneConfig(prof), nil
+}
+
+// Notice returns the load notice the last Load or Apply produced (a migration
+// or configuration warning). It is empty when the file was clean.
+func (s *Service) Notice() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.notice
 }
 
 // Validate loads the file and checks the resolved profile.
@@ -128,6 +141,22 @@ func (s *Service) Snapshot() config.Config {
 		return config.Config{}
 	}
 	return cloneConfig(s.snapshot)
+}
+
+// DiffText lists the effective values that differ from the built-in defaults,
+// reading the file fresh through this service's path and resolved profile.
+func (s *Service) DiffText() (string, error) {
+	if s == nil {
+		return "", errors.New("configsvc: nil service")
+	}
+	s.mu.Lock()
+	path := s.path
+	name := s.snapshot.Name
+	if name == "" {
+		name = s.profile
+	}
+	s.mu.Unlock()
+	return config.DiffText(path, name)
 }
 
 // Apply writes one key through the existing atomic comment-preserving writer,
@@ -177,6 +206,7 @@ func (s *Service) Apply(change Change) (Effect, config.Config, error) {
 		return effect, before, err
 	}
 	s.snapshot = cloneConfig(prof)
+	s.notice = file.Notice
 	s.loaded = true
 	return effect, cloneConfig(prof), nil
 }
