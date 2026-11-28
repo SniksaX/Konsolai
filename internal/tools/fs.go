@@ -32,6 +32,12 @@ type writeFileTool struct {
 	guard    *safety.Guard
 	docsTask bool
 	extra    []string
+	config   configPort
+}
+
+func (t *writeFileTool) setConfig(p configPort) {
+	t.config = p
+	t.extra = p.classifierExtra(t.extra)
 }
 
 func (t *writeFileTool) withExtraSensitive(extra []string) *writeFileTool {
@@ -88,7 +94,7 @@ func (t *writeFileTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.IsProtectedWritePath(resolved) {
+	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: write_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
 	_, statErr := os.Lstat(resolved)
@@ -204,7 +210,12 @@ func atomicWrite(path, content string) error {
 	return nil
 }
 
-type readFileTool struct{ guard *safety.Guard }
+type readFileTool struct {
+	guard  *safety.Guard
+	config configPort
+}
+
+func (t *readFileTool) setConfig(p configPort) { t.config = p }
 
 func newReadFile(g *safety.Guard) *readFileTool { return &readFileTool{guard: g} }
 
@@ -230,6 +241,7 @@ type readFileAction struct {
 	display   string
 	startLine int
 	endLine   int
+	config    configPort
 }
 
 func (t *readFileTool) Prepare(rawArgs string) (Action, error) {
@@ -246,7 +258,7 @@ func (t *readFileTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &readFileAction{path: resolved, display: args.Path, startLine: args.StartLine, endLine: args.EndLine}, nil
+	return &readFileAction{path: resolved, display: args.Path, startLine: args.StartLine, endLine: args.EndLine, config: t.config}, nil
 }
 
 func (a *readFileAction) Summary() string      { return "read " + a.display }
@@ -275,11 +287,11 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	}
 	text := string(allBytes)
 	masked := 0
-	if kind, ok := config.ProtectedKindOf(a.path); ok {
+	if kind, view, protected := a.config.maskedRead(a.path, text); protected {
 		if kind == config.ProtectedSecrets {
-			return Result{Output: "error: " + config.ProtectedReadHint, IsError: true, Meta: "refused"}, nil
+			return Result{Output: view, IsError: true, Meta: "refused"}, nil
 		}
-		text = config.MaskConfigContent(text)
+		text = view
 		masked = 1
 	} else if redact.SensitivePath(a.path) || redact.SensitivePath(a.display) {
 		text, masked = redact.MaskValues(text)
