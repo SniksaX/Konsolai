@@ -17,9 +17,15 @@ import (
 )
 
 type exportDocTool struct {
-	guard *safety.Guard
-	busy  Busy
-	extra []string
+	guard  *safety.Guard
+	busy   Busy
+	extra  []string
+	config configPort
+}
+
+func (t *exportDocTool) setConfig(p configPort) {
+	t.config = p
+	t.extra = p.classifierExtra(t.extra)
 }
 
 func (t *exportDocTool) withExtraSensitive(extra []string) *exportDocTool {
@@ -87,7 +93,7 @@ func (t *exportDocTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.IsProtectedWritePath(resolved) {
+	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: export_doc: %s: %s", args.Path, config.ProtectedRefusal)
 	}
 	srcDisplay := strings.TrimSuffix(args.Path, filepath.Ext(args.Path)) + ".md"
