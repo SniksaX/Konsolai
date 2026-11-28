@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -24,12 +25,18 @@ type Attachment struct {
 }
 
 func ExpandMentions(ctx context.Context, cwd, text string) (string, []Attachment) {
-	return ExpandMentionsWithExtra(ctx, cwd, text, nil)
+	return ExpandMentionsWithConfig(ctx, cwd, text, nil, nil)
 }
 
 // ExpandMentionsWithExtra is ExpandMentions with the profile's extra sensitive
 // globs, so an attached outline registry classifies writes the same way.
 func ExpandMentionsWithExtra(ctx context.Context, cwd, text string, extra []string) (string, []Attachment) {
+	return ExpandMentionsWithConfig(ctx, cwd, text, extra, nil)
+}
+
+// ExpandMentionsWithConfig is ExpandMentionsWithExtra with the process config
+// service, so an attached outline registry reads protection from the service.
+func ExpandMentionsWithConfig(ctx context.Context, cwd, text string, extra []string, svc *configsvc.Service) (string, []Attachment) {
 	if strings.TrimSpace(text) == "" {
 		return text, nil
 	}
@@ -53,7 +60,7 @@ func ExpandMentionsWithExtra(ctx context.Context, cwd, text string, extra []stri
 			}
 			tok := text[i+1 : j]
 			if tok != "" {
-				if att, ok := loadAttach(ctx, g, cwd, tok, extra); ok {
+				if att, ok := loadAttach(ctx, g, cwd, tok, extra, svc); ok {
 					atts = append(atts, att)
 					i = j
 					continue
@@ -87,7 +94,7 @@ func isTokenEnd(r rune) bool {
 	return unicode.IsSpace(r) || r == ',' || r == ';' || r == ')' || r == ']' || r == '}'
 }
 
-func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string, extra []string) (Attachment, bool) {
+func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string, extra []string, svc *configsvc.Service) (Attachment, bool) {
 	abs, err := g.ResolvePath(tok)
 	if err != nil {
 		return Attachment{}, false
@@ -99,11 +106,11 @@ func loadAttach(ctx context.Context, g *safety.Guard, cwd, tok string, extra []s
 	if r, err := filepath.Rel(cwd, abs); err == nil {
 		rel = filepath.ToSlash(r)
 	}
-	body, n := attachBody(ctx, g, cwd, abs, extra)
+	body, n := attachBody(ctx, g, cwd, abs, extra, svc)
 	return Attachment{Path: abs, Display: rel, Size: n, Body: body}, true
 }
 
-func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string, extra []string) (string, int) {
+func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string, extra []string, svc *configsvc.Service) (string, int) {
 	fi, err := os.Stat(abs)
 	if err != nil {
 		return "", 0
@@ -114,7 +121,7 @@ func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string, extra []s
 			rel = abs
 		}
 		lister := func(context.Context) ([]string, error) { return repo.Files(ctx, repo.Root(cwd)) }
-		reg := tools.NewRegistry(g, io.Discard, lister, nil, nil, tools.Options{ExtraSensitive: extra})
+		reg := tools.NewRegistry(g, io.Discard, lister, nil, nil, tools.Options{ExtraSensitive: extra, Config: svc})
 		t, ok := reg.Get("outline")
 		if !ok {
 			return "", 0
