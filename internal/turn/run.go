@@ -96,7 +96,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if strings.TrimSpace(text) == "" {
 		return Result{ExitCode: 2}
 	}
-	expanded, atts := ExpandMentionsWithExtra(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths)
+	expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
 	if len(atts) > 0 {
 		r.printAttachments(atts)
 		text = expanded
@@ -488,6 +488,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				Busy:                r.ToolBusy,
 				Quiet:               r.ToolQuiet,
 				ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
+				Config:              r.Config,
 			})
 		}
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
