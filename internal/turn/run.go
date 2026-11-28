@@ -262,10 +262,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	r.lastUser = spoken
 	r.lastAssistant = answer
 	if sessionID != "" && !req.KeepOpen {
-		if s := mem.Store(); s != nil {
+		if svc := mem.Service(); svc != nil {
 			endCtx, cancel := mem.Isolated(ctx)
 			defer cancel()
-			if err := s.EndSession(endCtx, sessionID, SessionStatus(code)); err != nil {
+			if err := svc.EndSession(endCtx, sessionID, SessionStatus(code)); err != nil {
 				mem.Fail(err)
 			}
 		}
@@ -277,7 +277,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 		r.Ingest.EnqueueTurn(projectID, req.Text, answer, sessionID, title, 0)
 	}
-	if mem.Store() == nil {
+	if mem.Service() == nil {
 		title := req.Text
 		if utf8.RuneCountInString(title) > 80 {
 			title = string([]rune(title)[:80])
