@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/docrender"
 	"github.com/SniksaX/Konsolai/internal/embed"
@@ -206,19 +207,17 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 
-	cfgPath := config.ResolveConfigPath(inv.Config)
-	file, err := config.Load(cfgPath)
+	// One config service per process: entry, the turn runner and the command
+	// environment all share this instance. Tests and embedders that build a
+	// runner without one keep the historical static profile.
+	configSvc := configsvc.New(configsvc.Options{Flag: inv.Config, Profile: inv.Profile})
+	prof, err := configSvc.Load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "konsolai:", err)
 		return 1
 	}
-	if file.Notice != "" {
-		fmt.Fprintln(os.Stderr, ui.Current().Muted(file.Notice))
-	}
-	prof, err := file.Resolve(inv.Profile)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "konsolai:", err)
-		return 1
+	if notice := configSvc.Notice(); notice != "" {
+		fmt.Fprintln(os.Stderr, ui.Current().Muted(notice))
 	}
 	ui.ApplyUIOpts(prof.PaletteName(), prof.Appearance(), inv.Plain, prof.CodeHighlightOn(), prof.StripEmojiOn())
 	theme.SetCursorColor(prof.CursorColorOn())
@@ -288,6 +287,7 @@ func run() int {
 	}
 	runner := &turn.Runner{
 		Profile:    prof,
+		Config:     configSvc,
 		Client:     client,
 		FastClient: fastClient,
 		Mem:        mem,
@@ -384,7 +384,7 @@ func run() int {
 	}
 
 	if isRepl {
-		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb)
+		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb, configSvc)
 		if mcpRT != nil {
 			env.MCP = mcpStatusAdapter{rt: mcpRT}
 		}
@@ -401,7 +401,7 @@ func run() int {
 	}
 
 	if inv.Slash != "" || inv.Cmd != cmdRequest {
-		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb)
+		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb, configSvc)
 		if mcpRT != nil {
 			env.MCP = mcpStatusAdapter{rt: mcpRT}
 		}
@@ -429,7 +429,7 @@ func run() int {
 	return res.ExitCode
 }
 
-func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd string, projectID *int64, inv invocation, emb *embed.Client) *commands.Env {
+func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd string, projectID *int64, inv invocation, emb *embed.Client, configSvc *configsvc.Service) *commands.Env {
 	return &commands.Env{
 		Runner:     runner,
 		Mem:        mem,
@@ -442,7 +442,8 @@ func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd
 		Plain:      inv.Plain,
 		Embed:      emb,
 		ProjectID:  projectID,
-		ConfigPath: config.ResolveConfigPath(inv.Config),
+		ConfigPath: configSvc.Path(),
+		ConfigSvc:  configSvc,
 		Undo: func(ctx context.Context, ia interaction.Interactor) int {
 			return runUndo(ctx, mem, projectID, cwd, inv.Yes, ia)
 		},
