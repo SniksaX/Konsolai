@@ -49,6 +49,19 @@ func (g *Guard) Root() string {
 	return g.root
 }
 
+// InsideAllowed reports whether an absolute path is inside the project root or
+// one of the extra roots (named, plan). It resolves symlinks first.
+func (g *Guard) InsideAllowed(p string) bool {
+	if g == nil {
+		return false
+	}
+	p = ResolvePhysical(p)
+	if p == "" {
+		return false
+	}
+	return g.allowedAbs(p)
+}
+
 func (g *Guard) Base() string {
 	return g.base
 }
