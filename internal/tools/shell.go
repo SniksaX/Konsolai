@@ -33,6 +33,12 @@ type shellTool struct {
 	maxTimeout     time.Duration
 	waitDelay      time.Duration
 	quiet          Quiet
+	config         configPort
+}
+
+func (t *shellTool) setConfig(p configPort) {
+	t.config = p
+	t.extra = p.classifierExtra(t.extra)
 }
 
 func newShell(g *safety.Guard, out io.Writer, readOnlyOnly, docsTask bool) *shellTool {
@@ -230,7 +236,7 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if err := t.guard.CheckCommandPaths(cmd, resolved); err != nil {
 		return nil, err
 	}
-	if name, ok := config.ShellProtected(cmd); ok {
+	if name, ok := t.config.shellProtected(cmd); ok {
 		return nil, fmt.Errorf("tools: run_shell: %s is protected: %s", name, config.ProtectedRefusal)
 	}
 	sec := args.TimeoutSec
