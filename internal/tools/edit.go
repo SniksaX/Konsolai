@@ -18,6 +18,12 @@ type editFileTool struct {
 	guard    *safety.Guard
 	docsTask bool
 	extra    []string
+	config   configPort
+}
+
+func (t *editFileTool) setConfig(p configPort) {
+	t.config = p
+	t.extra = p.classifierExtra(t.extra)
 }
 
 func (t *editFileTool) withExtraSensitive(extra []string) *editFileTool {
@@ -84,7 +90,7 @@ func (t *editFileTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.IsProtectedWritePath(resolved) {
+	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: edit_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
 	b, err := os.ReadFile(resolved)
