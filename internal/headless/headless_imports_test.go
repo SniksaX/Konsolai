@@ -16,6 +16,7 @@ var allowedDirectImports = map[string]bool{
 	"github.com/SniksaX/Konsolai/internal/agent":       true,
 	"github.com/SniksaX/Konsolai/internal/commands":    true,
 	"github.com/SniksaX/Konsolai/internal/config":      true,
+	"github.com/SniksaX/Konsolai/internal/configsvc":   true,
 	"github.com/SniksaX/Konsolai/internal/corestate":   true,
 	"github.com/SniksaX/Konsolai/internal/event":       true,
 	"github.com/SniksaX/Konsolai/internal/interaction": true,
