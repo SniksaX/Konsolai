@@ -16,6 +16,9 @@ func TestNoticeAndDiffTextUseTheServiceFile(t *testing.T) {
 	if got := svc.Notice(); got != "" {
 		t.Fatalf("notice %q", got)
 	}
+	if got := svc.Snapshot().Name; got != "default" {
+		t.Fatalf("snapshot name %q", got)
+	}
 	diff, err := svc.DiffText()
 	if err != nil {
 		t.Fatal(err)
