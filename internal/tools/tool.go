@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 )
@@ -118,8 +119,14 @@ type Options struct {
 	// passes the output through without one.
 	Quiet Quiet
 	// ExtraSensitive are project-relative globs that run code later and need
-	// their own confirmation (config safety.extra_sensitive_paths).
+	// their own confirmation (config safety.extra_sensitive_paths). It is the
+	// fallback when Config is nil; with a service the snapshot's list wins.
 	ExtraSensitive []string
+	// Config is the process ConfigService. When set, the protected file tools
+	// ask it for protection, masking, shell checks and classifier inputs. A nil
+	// service keeps the historical internal/config behaviour for tests and
+	// frontends that never build one.
+	Config *configsvc.Service
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -177,6 +184,12 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		newOutline(g, files),
 		newFinish(),
 	)
+	port := configPort{svc: o.Config}
+	for _, t := range list {
+		if c, ok := t.(interface{ setConfig(configPort) }); ok {
+			c.setConfig(port)
+		}
+	}
 	byName := make(map[string]Tool, len(list))
 	for _, t := range list {
 		byName[t.Spec().Function.Name] = t
