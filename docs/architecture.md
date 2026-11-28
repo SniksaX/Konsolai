@@ -192,6 +192,12 @@ Wired protection routes (Batch 3i Step 3):
 - `ShellProtected` delegates to the historical textual check, so the shell route is never narrower than v0.5.x; the file routes classify the resolved path.
 - `ClassifierInputs` supplies `safety.extra_sensitive_paths` for the write/edit/export/shell classifiers; the built-in list stays inside `safety`.
 
+Headless config-service proof (Batch 3i Step 5):
+
+- `internal/headless/headless_config_test.go` drives a real model turn with a `recordingSink` and scripted interactor, with `Runner.Config` set to a service over the turn's active config. Writes through `write_file`, `edit_file`, `export_doc` and `run_shell` (redirect, `tee`, `sed -i`, `mv`, `cp`) are each refused; the recording Sink observes a `ToolRejected` reason containing the `/set` pointer and the config file (and backup/renamed targets) are unchanged.
+- A second test applies `ui.theme` through `ConfigService.Apply` between turns: the running/finished turn keeps the old snapshot, the next turn starts from the new snapshot, and a fresh service over the same file loads the new value.
+- Nil-service fallback rule: every wired caller keeps the v0.5.x direct `internal/config` path when its service pointer is nil (`tools.Options.Config`, `commands.Env.ConfigSvc`, `turn.Runner.Config`), so tests and frontends that never construct a service see identical protected refusals, masks and bytes. The production entry always passes one process service; no entry point constructs a second one.
+
 Still calling `internal/config` directly (the remaining bypass list):
 
 - `commands/doctor.go:99 checkConfigFile` (`Load`) for the diagnostic row.
