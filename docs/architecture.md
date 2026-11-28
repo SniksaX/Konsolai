@@ -178,11 +178,19 @@ Wired read paths (Batch 3i Step 2):
 - per-turn snapshot: `turn.Runner.RunTurn` copies `Service.Snapshot()` into the runner profile once at the start of each turn; a service/file change during the turn is invisible until the next turn.
 - `/config path|show|validate|diff`: `commands/config_result.go` uses the service (`Path`/`ResolvedPath`, `Snapshot().ShowYAML`, `Validate`, `DiffText`); the old `ConfigPath`/`internal/config` fallback remains for a frontend or test without a service, with the same bytes and exit codes.
 
+Wired protection routes (Batch 3i Step 3):
+
+- `internal/tools` carries the service on `Options.Config`; the registry binds it to `read_file`, `write_file`, `edit_file`, `export_doc`, `search` and `run_shell`. Those routes ask `Protect`, `MaskedView`, `ShellProtected` and `ClassifierInputs` instead of the direct `internal/config` helpers. `Options.Config` nil keeps the historical helpers for tests and frontends that never build a service.
+- `turn/run.go` passes `Runner.Config`, `commands/run.go` passes `Env.ConfigSvc`, and `turn/attach.go` threads the service into the mention-outline registry.
+- `ShellProtected` delegates to the historical textual check, so the shell route is never narrower than v0.5.x; the file routes classify the resolved path.
+- `ClassifierInputs` supplies `safety.extra_sensitive_paths` for the write/edit/export/shell classifiers; the built-in list stays inside `safety`.
+
 Still calling `internal/config` directly (the remaining bypass list):
 
 - `commands/doctor.go:99 checkConfigFile` (`Load`) for the diagnostic row.
 - `/set` writers and live effects: `commands/set.go` (`WriteAtomic`, `RealPath`, `SecretPath`, `ApplyProvider`), `commands/set_result.go` (`Apply` column, `SetFileKey`), `config/edit.go`, `config/mcp_edit.go`, `config/show.go`, `config/palette.go`.
-- protection: `tools/fs.go`, `tools/edit.go`, `tools/export.go`, `tools/search.go`, `tools/shell.go`, `config/protect.go`.
+- protection fallback only: `tools/config_port.go` calls `config.ProtectedKindOf`/`IsProtectedWritePath`/`MaskConfigContent`/`ShellProtected` when the registry carries no service.
+- `tools/propose_plan` classifier extras still come from `Options.ExtraSensitive`, not `ClassifierInputs` (it is not one of the Batch 3i routes).
 - active path/runtime gates: `cmd/konsolai` command env fallback path, `setActiveConfigFromFlag`/remote hooks, `repl` remote-gate install/restore, `config/remote_gate.go` per-runtime state.
 - defaults only (no file): `commands/args.go:46,315,343,367`, `commands/set.go:243,257,922,930,952,1274`, `memory/memory.go:132`, `rag/tune.go:16,30,35`, `repl/escseq_unix.go:18`, `repl/prompt.go:160`, `repl/readline.go:463`, `repl/welcome_bridge.go:27-29`, `store/dim.go:87`, `store/migrate.go:30`, `store/store.go:28,133,137,1003`, `tools/shell.go:43`, `turn/stats.go:80`, `welcome/data.go:137,428,474`, `welcome/limits.go:8`, `welcome/paint.go:22`.
 
