@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/result"
 )
 
@@ -17,13 +18,26 @@ func configData(ctx context.Context, env *Env, args []string) (result.Result, er
 	if env != nil && env.ConfigPath != "" {
 		path = env.ConfigPath
 	}
+	var svc *configsvc.Service
+	if env != nil {
+		svc = env.ConfigSvc
+	}
+	if svc != nil {
+		path = svc.Path()
+	}
 	sub := "path"
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
 	}
 	switch sub {
 	case "path":
-		real, err := config.RealPath(path)
+		real := path
+		var err error
+		if svc != nil {
+			real, err = svc.ResolvedPath()
+		} else {
+			real, err = config.RealPath(path)
+		}
 		if err != nil {
 			return configError(err, 1), nil
 		}
@@ -32,7 +46,13 @@ func configData(ctx context.Context, env *Env, args []string) (result.Result, er
 		if env == nil {
 			return result.Result{ExitCode: 1}, nil
 		}
-		text, err := env.Profile.ShowYAML()
+		prof := env.Profile
+		if svc != nil {
+			if snap := svc.Snapshot(); snap.Name != "" {
+				prof = snap
+			}
+		}
+		text, err := prof.ShowYAML()
 		if err != nil {
 			return configError(fmt.Errorf("konsolai: %w", err), 1), nil
 		}
@@ -64,6 +84,12 @@ func configData(ctx context.Context, env *Env, args []string) (result.Result, er
 			SideEffects: []result.SideEffect{{Kind: "config_write", Path: path}},
 		}, nil
 	case "validate":
+		if svc != nil {
+			if err := svc.Validate(); err != nil {
+				return configError(err, 1), nil
+			}
+			return result.Result{Items: []result.Item{result.Text{Text: "ok\n"}}}, nil
+		}
 		f, err := config.Load(path)
 		if err != nil {
 			return configError(err, 1), nil
@@ -77,6 +103,13 @@ func configData(ctx context.Context, env *Env, args []string) (result.Result, er
 		}
 		return result.Result{Items: []result.Item{result.Text{Text: "ok\n"}}}, nil
 	case "diff":
+		if svc != nil {
+			text, err := svc.DiffText()
+			if err != nil {
+				return configError(err, 1), nil
+			}
+			return result.Result{Items: []result.Item{result.Text{Text: text}}}, nil
+		}
 		name := ""
 		if env != nil {
 			name = env.Profile.Name
