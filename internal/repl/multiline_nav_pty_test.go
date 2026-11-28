@@ -1,9 +1,11 @@
 package repl
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/commands"
 )
@@ -55,13 +57,27 @@ func runNavCases(t *testing.T, testName string, cases []navCase) {
 				sc.v.write(key)
 			}
 			if len(tc.wantRows) > 0 {
+				// Wait for a complete frame: the cursor is shown only after the
+				// repaint has positioned it. A partial repaint can pass through
+				// the expected row and column before its final cursor move.
 				sc.v.expect("cursor moved", func(screen *screen) bool {
+					if !bytes.HasSuffix(sc.v.raw(), []byte("\x1b[?25h")) {
+						return false
+					}
 					dump := screen.dump()
 					row := lastRowOf(dump, tc.wantRows...)
 					if row < 0 || screen.r != row {
 						return false
 					}
-					return !tc.checkCol || screen.c == tc.wantCol
+					if !tc.checkCol {
+						return true
+					}
+					// The cursor marker in the expected input is authoritative;
+					// the prompt prefix is two cells on every input line.
+					if col, ok := cursorColOf(tc.want); ok {
+						return screen.c == col
+					}
+					return screen.c == tc.wantCol
 				})
 			}
 			sc.v.typeKeys("|", nil)
@@ -392,4 +408,16 @@ func TestMultiLineFallbackForms(t *testing.T) {
 			t.Errorf("fallbackEdit(%q) = %q, want %q", tail, got, action)
 		}
 	}
+}
+
+// cursorColOf returns the rendered column of the "|" marker in the expected
+// input, so a complete frame is checked against the input text rather than a
+// cursor move seen mid-repaint.
+func cursorColOf(want string) (int, bool) {
+	for _, line := range strings.Split(want, "\n") {
+		if i := strings.IndexByte(line, '|'); i >= 0 {
+			return 2 + utf8.RuneCountInString(line[:i]), true
+		}
+	}
+	return 0, false
 }
