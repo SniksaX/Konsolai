@@ -305,6 +305,9 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		var denied *safety.DeniedError
 		if errors.As(err, &denied) {
+			if denied.Detail != "" {
+				cwd = denied.Detail
+			}
 			return nil, fmt.Errorf("cwd outside the project: %s", cwd)
 		}
 		return nil, err
