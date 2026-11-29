@@ -21,8 +21,8 @@ func newNamedShellEnv(t *testing.T) *namedShellEnv {
 	t.Helper()
 	base := t.TempDir()
 	e := &namedShellEnv{
-		base: base, home: filepath.Join(base, "home"),
-		proj: filepath.Join(base, "proj"), named: filepath.Join(base, "home", "named"),
+		base: base, home: filepath.Join(base, "userhome"),
+		proj: filepath.Join(base, "proj"), named: filepath.Join(base, "userhome", "named"),
 		outside: filepath.Join(base, "outside"),
 	}
 	for _, d := range []string{e.home, e.proj, e.named, filepath.Join(e.named, "sub"), e.outside, filepath.Join(e.home, ".ssh")} {
@@ -77,7 +77,7 @@ func TestNamedRootShellAllows(t *testing.T) {
 	cases := []struct{ name, cmd, cwd string }{
 		{"npm tilde prefix", "npm --prefix ~/named run typecheck 2>&1 | tail -20", ""},
 		{"npm absolute prefix", "npm --prefix " + e.named + " run typecheck 2>&1 | tail -20", ""},
-		{"cwd dotdot inside named", "ls", "../home/named/sub"},
+		{"cwd dotdot inside named", "ls", "../userhome/named/sub"},
 		{"quoted slash literal", `node -p "'a' + ' / ' + 'b'"`, ""},
 		{"leading cd named", "cd ~/named && ls", ""},
 		{"mkdir then cd named", "mkdir -p ~/named && cd ~/named && ls", ""},
@@ -96,7 +96,7 @@ func TestNamedRootShellRefused(t *testing.T) {
 		{"prefix sharing", "npm --prefix ~/named-evil run typecheck", "", "denied by rule tilde"},
 		{"outside absolute", "printf x > " + filepath.Join(e.outside, "written"), "", "denied by rule escape"},
 		{"symlink out", "printf x > " + filepath.Join(e.named, "link-out", "written"), "", "symlink-escape"},
-		{"cwd dotdot leaves named", "ls", "../home/named/../other", "cwd outside the project"},
+		{"cwd dotdot leaves named", "ls", "../userhome/named/../other", "cwd outside the project"},
 		{"cwd home sensitive", "ls", "~/.ssh", "cwd outside the project"},
 		{"root cwd", "ls", "/", "cwd outside the project"},
 		{"cd elsewhere", "cd /tmp && ls", "", "cwd outside the project"},
