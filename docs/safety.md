@@ -27,3 +27,11 @@ Some writes can run code later: build and task files (`Makefile`, `justfile`, `p
 - **Never writable:** git metadata (`.git`, a gitdir pointer, `commondir`, git config writes, `git init --template`, `git update-index --chmod`). The agent refuses with "this is git metadata; the user changes it themselves"; reads stay as today.
 - **Confirm separately:** a code-running write gets its own prompt naming the file and reason, after the plan/outside-plan decision. Plan approval and `a` (approve all) do not cover it. With `--yes` or a non-interactive run it is refused and recorded as a tool error.
 - Safe writes (source, `go.mod`, README, tests, `.gitignore`, dependency-only `package.json`) keep the normal path. The install note for `npm/pip/go/cargo install` is shown in the preview without blocking.
+
+## Running a file written earlier in the turn
+
+A shell command that executes a file the agent wrote or edited earlier in the same turn asks for its own confirmation. Covered forms: `./file`, `bash|sh|python|node <file>`, `make` when the Makefile was written this turn, and `npm run` when the package.json was written this turn. The question names the file and says it runs a file written earlier in this turn. It is never auto-answered: approve-all and a plan approval do not cover it, and `--yes` or a non-interactive run refuses it. Run targets are resolved against the command's effective working directory (including an explicit `cwd` or a rewritten leading `cd`), then physically with symlinks, before comparing with the per-turn written set. Files created by a shell redirect, `tee`, `sed -i`, or a `cp`/`mv`/`ln`/`install`/`truncate` destination earlier in the turn count as written. Running a file that was not written this turn, or reading one with `cat`/`ls`, does not ask.
+
+A one-shot turn that ends with a code-running write or a run-after-write refused by `--yes`, a non-interactive run, or the user exits with code 6 (refused). A turn without such a refusal keeps its previous code; the answer text still states what was refused.
+
+An approved root stops at the file's parent on purpose. A path above it, such as the folder that contains the approved root, is still refused; the message names the approved root and says that naming the folder in the request grants it.
