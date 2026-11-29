@@ -73,20 +73,21 @@ type memFileChange struct {
 
 // Memory is the bounded, concurrency-safe in-memory session service.
 type Memory struct {
-	mu        sync.Mutex
-	opts      MemoryOptions
-	closed    bool
-	nextID    int64
-	nextFact  int64
-	sessions  map[string]*memSession
-	order     []string // creation order for eviction
-	projects  map[int64]*memProject
-	projBy    map[string]int64
-	userFacts []memFact
-	projFacts map[int64][]memFact
-	web       map[string]memWeb
-	files     map[string][]store.FileChangeRow
-	actions   int
+	mu             sync.Mutex
+	opts           MemoryOptions
+	closed         bool
+	nextID         int64
+	nextFact       int64
+	sessions       map[string]*memSession
+	order          []string // creation order for eviction
+	projects       map[int64]*memProject
+	projBy         map[string]int64
+	userFacts      []memFact
+	projFacts      map[int64][]memFact
+	web            map[string]memWeb
+	files          map[string][]store.FileChangeRow
+	closedSessions map[string]bool
+	actions        int
 }
 
 var _ Service = (*Memory)(nil)
@@ -94,13 +95,14 @@ var _ Service = (*Memory)(nil)
 // NewMemory returns an empty in-memory backend with the given caps.
 func NewMemory(opts MemoryOptions) *Memory {
 	return &Memory{
-		opts:      opts.withDefaults(),
-		sessions:  map[string]*memSession{},
-		projects:  map[int64]*memProject{},
-		projBy:    map[string]int64{},
-		projFacts: map[int64][]memFact{},
-		web:       map[string]memWeb{},
-		files:     map[string][]store.FileChangeRow{},
+		opts:           opts.withDefaults(),
+		sessions:       map[string]*memSession{},
+		projects:       map[int64]*memProject{},
+		projBy:         map[string]int64{},
+		projFacts:      map[int64][]memFact{},
+		web:            map[string]memWeb{},
+		files:          map[string][]store.FileChangeRow{},
+		closedSessions: map[string]bool{},
 	}
 }
 
@@ -531,3 +533,77 @@ func cutRunes(s string, n int) string {
 	}
 	return string(r[:n])
 }
+
+func (m *Memory) ListActions(context.Context, string) ([]store.ActionRow, error) {
+	return nil, nil
+}
+
+func (m *Memory) RecentShellOutputs(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
+func (m *Memory) CloseSessions(_ context.Context, profile string, projectID *int64, cwd string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, s := range m.sessions {
+		if s.Profile != profile || m.closedSessions[s.ID] || !here(projectID, cwd, s.Session) {
+			continue
+		}
+		m.closedSessions[s.ID] = true
+		n++
+	}
+	return n, nil
+}
+
+func (m *Memory) UsageReport(context.Context, *time.Time) (store.UsageReport, error) {
+	return store.UsageReport{}, nil
+}
+
+func (m *Memory) SchemaVersion(context.Context) (int, error) { return 10, nil }
+
+func (m *Memory) WelcomeMemory(_ context.Context, _ string, projectID *int64) (int, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return 0, 0, err
+	}
+	facts := len(m.userFacts)
+	if projectID != nil {
+		facts += len(m.projFacts[*projectID])
+	}
+	return facts, len(m.sessions), nil
+}
+
+func (m *Memory) WelcomeRecent(_ context.Context, profile string, projectID *int64, cwd string, limit int) ([]store.WelcomeRow, store.WelcomeRow, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, store.WelcomeRow{}, false, err
+	}
+	if limit < 1 {
+		limit = 4
+	}
+	var rows []store.WelcomeRow
+	for _, id := range m.sortedIDs() {
+		s := m.sessions[id]
+		if s.Profile != profile || m.closedSessions[id] {
+			continue
+		}
+		if len(rows) == limit {
+			break
+		}
+		rows = append(rows, store.WelcomeRow{Title: s.Title, FirstUser: cutRunes(firstUser(s.messages), 120), Intent: s.Mode, CWD: s.CWD, LastAt: s.LastActivity, Here: here(projectID, cwd, s.Session)})
+	}
+	if len(rows) == 0 {
+		return nil, store.WelcomeRow{}, false, nil
+	}
+	return rows, rows[0], true, nil
+}
+
+func (m *Memory) ModelRate(context.Context, string, int) (*float64, error) { return nil, nil }
+
+func (m *Memory) PruneIfDue(context.Context, int) error { return nil }
