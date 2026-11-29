@@ -32,13 +32,13 @@ func statsData(ctx context.Context, env *Env, args []string) (result.Result, err
 	if !ok {
 		return result.Result{Items: []result.Item{result.Error{Text: "usage: /stats [today|week|all]"}}, ExitCode: 2}, nil
 	}
-	if env == nil || env.Mem == nil || env.Mem.Store() == nil {
+	if env == nil || env.Mem == nil || env.Mem.Service() == nil {
 		if env == nil {
 			return result.Result{ExitCode: 1}, nil
 		}
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "stats need the database (memory is not configured)"}}, ExitCode: 1}, nil
 	}
-	rep, err := env.Mem.Store().UsageReport(ctx, since)
+	rep, err := env.Mem.Service().UsageReport(ctx, since)
 	if err != nil {
 		env.Mem.Fail(err)
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: "stats need the database (memory is not configured)"}}, ExitCode: 1}, nil
