@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -106,11 +107,86 @@ func recordWrittenFile(guard *safety.Guard, state *runState, display string) {
 	state.written[abs] = display
 }
 
-func writtenRunTarget(guard *safety.Guard, written map[string]string, command string) (string, bool) {
+func actionCwd(action tools.Action, guard *safety.Guard) string {
+	if c, ok := action.(interface{ EffectiveCwd() string }); ok {
+		if cwd := strings.TrimSpace(c.EffectiveCwd()); cwd != "" {
+			return cwd
+		}
+	}
+	if guard != nil {
+		return guard.Base()
+	}
+	return ""
+}
+
+var (
+	shellRedirectWrite = regexp.MustCompile(`(?:^|[^>])>>?\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)`)
+	shellTeeWrite      = regexp.MustCompile(`(?:^|[;&|]\s*)tee\s+(?:-a\s+)?("[^"]*"|'[^']*'|[^\s;&|<>]+)`)
+	shellSedWrite      = regexp.MustCompile(`(?:^|[;&|]\s*)sed\s+-i[^\s]*\s+(?:[^;&|]*?\s+)?("[^"]*"|'[^']*'|[^\s;&|]+)`)
+	shellSegments      = regexp.MustCompile(`[;&|]+`)
+)
+
+// shellWrittenTargets lists the files one successful shell command creates or
+// modifies: redirects, tee, sed -i, and cp/mv/ln/install/truncate destinations.
+func shellWrittenTargets(command string) []string {
+	var out []string
+	add := func(tok string) {
+		tok = strings.Trim(strings.TrimSpace(tok), "\"'")
+		if tok == "" || strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "$") || strings.HasPrefix(tok, "/dev/") || tok == "&1" || tok == "&2" {
+			return
+		}
+		out = append(out, tok)
+	}
+	for _, re := range []*regexp.Regexp{shellRedirectWrite, shellTeeWrite, shellSedWrite} {
+		for _, m := range re.FindAllStringSubmatch(command, -1) {
+			add(m[1])
+		}
+	}
+	for _, seg := range shellSegments.Split(command, -1) {
+		fields := strings.Fields(seg)
+		if len(fields) < 3 {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "cp", "mv", "ln", "install", "truncate":
+			add(fields[len(fields)-1])
+		}
+	}
+	return out
+}
+
+// recordShellWrites remembers files a successful shell line wrote, resolved
+// against the command's effective cwd and symlinks.
+func recordShellWrites(guard *safety.Guard, state *runState, command, cwd string) {
+	if guard == nil || state == nil || state.written == nil {
+		return
+	}
+	if cwd == "" {
+		cwd = guard.Base()
+	}
+	for _, target := range shellWrittenTargets(command) {
+		abs := filepath.FromSlash(target)
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(cwd, abs)
+		}
+		abs = safety.ResolvePhysical(abs)
+		if abs == "" || !guard.InsideAllowed(abs) {
+			continue
+		}
+		if _, seen := state.written[abs]; !seen {
+			state.written[abs] = target
+		}
+	}
+}
+
+func writtenRunTarget(guard *safety.Guard, written map[string]string, command, cwd string) (string, bool) {
 	if guard == nil || len(written) == 0 || strings.TrimSpace(command) == "" {
 		return "", false
 	}
-	base := guard.Base()
+	base := strings.TrimSpace(cwd)
+	if base == "" {
+		base = guard.Base()
+	}
 	resolve := func(p string) (string, bool) {
 		p = strings.Trim(p, "\"'")
 		if p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "$") {
@@ -1039,7 +1115,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			if !codeRunning && call.Function.Name == "run_shell" {
 				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
-					if target, written := writtenRunTarget(cfg.Guard, state.written, cmdAction.PlanCommand()); written {
+					cwd := actionCwd(action, cfg.Guard)
+					if target, written := writtenRunTarget(cfg.Guard, state.written, cmdAction.PlanCommand(), cwd); written {
 						d, derr := confirmWrittenRun(cfg, target, cmdAction.PlanCommand())
 						if derr != nil {
 							return derr
@@ -1093,6 +1170,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				_ = rec.FileChange(ctx, *result.Change)
 				if !result.IsError {
 					recordWrittenFile(cfg.Guard, state, result.Change.Path)
+				}
+			}
+			if call.Function.Name == "run_shell" && !result.IsError {
+				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
+					recordShellWrites(cfg.Guard, state, cmdAction.PlanCommand(), actionCwd(action, cfg.Guard))
 				}
 			}
 			if !result.IsError {
