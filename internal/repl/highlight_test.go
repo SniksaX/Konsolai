@@ -56,7 +56,7 @@ func TestHighlightSlashOnPTY(t *testing.T) {
 	undo := theme.Force(true, true, "amber", theme.Dark)
 	defer undo()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHighlightSlashOnPTY$")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=highlight", "INPUTRC=/dev/null", "TERM=xterm-256color")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=highlight", "INPUTRC=/dev/null", "TERM=xterm-256color")
 	pt, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
