@@ -170,14 +170,7 @@ func startScenarioPTY(t *testing.T, testName, scenario, cwd string) *remoteConfi
 	home := t.TempDir()
 	logPath := filepath.Join(t.TempDir(), "requests.log")
 	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
-	var base []string
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "NO_COLOR=") || strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "COLORTERM=") {
-			continue
-		}
-		base = append(base, kv)
-	}
-	cmd.Env = append(base,
+	cmd.Env = ptyChildEnv(t,
 		"KONSOLAI_PTY_CHILD=v050-"+scenario,
 		"KONSOLAI_SCENARIO="+scenario,
 		"KONSOLAI_REMOTE_LOG="+logPath,
@@ -187,6 +180,11 @@ func startScenarioPTY(t *testing.T, testName, scenario, cwd string) *remoteConfi
 		"XDG_STATE_HOME="+filepath.Join(home, "state"),
 		"COLUMNS=120", "LINES=40", "INPUTRC=/dev/null", "TERM=xterm-256color", "COLORTERM=truecolor",
 	)
+	// Some scenarios select a config file through the parent test's KONSOLAI_CONFIG;
+	// pass only that explicit value through the otherwise hermetic child env.
+	if cfg := os.Getenv("KONSOLAI_CONFIG"); cfg != "" {
+		cmd.Env = append(cmd.Env, "KONSOLAI_CONFIG="+cfg)
+	}
 	cmd.Env = append(strings.Split(os.Getenv("KONSOLAI_EXTRA_ENV"), "\n"), cmd.Env...)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
