@@ -22,6 +22,24 @@ func (g *Guard) AllowRoots(roots []string) {
 	}
 }
 
+// ancestorHint explains a refusal when the path is the parent of an approved
+// named or plan root: the grant stops at that root on purpose.
+func (g *Guard) ancestorHint(abs string) string {
+	if g == nil {
+		return ""
+	}
+	for _, e := range g.extra {
+		re := ResolvePhysical(e)
+		if re == "" || re == abs {
+			continue
+		}
+		if containsPath(abs, re) {
+			return " (this is the parent of an approved root " + re + "; name the folder in the request to grant it)"
+		}
+	}
+	return ""
+}
+
 // InsideExtra reports whether an absolute path is inside a named or plan root
 // rather than the project root itself. It resolves symlinks first.
 func (g *Guard) InsideExtra(p string) bool {
