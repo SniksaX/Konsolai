@@ -194,10 +194,10 @@ func TestRunWrittenEffectiveCwdRefusedByYes(t *testing.T) {
 	g, _, named := namedRootGuard(t)
 	conf := &cwdRunConfirm{}
 	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil)
-	build := filepath.Join(named, "build.sh")
+	build := filepath.Join(named, "build")
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("w1", "write_file", `{"path":"`+build+`","content":"echo hi"}`)),
-		assistant(call("r1", "run_shell", shellCallJSON(named, "./build.sh"))),
+		assistant(call("r1", "run_shell", shellCallJSON(named, "./build"))),
 		assistant(call("f1", "finish", `{"summary":"done"}`)),
 	}, conf, Config{Guard: g, Tools: reg, MaxSteps: 5, AutoApprove: true})
 	if !errorsIsRefused(err) {
