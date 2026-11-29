@@ -65,7 +65,7 @@ func startEdit(t *testing.T, shell bool) *ptyView {
 	if shell {
 		env = append(env, "KONSOLAI_EDIT_SHELL=1")
 	}
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(ptyChildEnv(t), env...)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)

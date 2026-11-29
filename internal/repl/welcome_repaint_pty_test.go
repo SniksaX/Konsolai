@@ -35,7 +35,7 @@ func TestLateWelcomeUpdateKeepsTheFirstPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLateWelcomeUpdateKeepsTheFirstPrompt$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD=welcome-repaint",
 		"HOME="+home,
 		"KONSOLAI_THEME_CWD="+dir,

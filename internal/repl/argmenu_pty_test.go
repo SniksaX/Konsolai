@@ -187,7 +187,7 @@ func startArgREPL(t *testing.T, testName string) *argREPL {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD=argmenu",
 		"HOME="+home,
 		"KONSOLAI_ARG_CWD="+dir,

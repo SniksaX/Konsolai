@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,28 +84,54 @@ func TestStartAfterDelay(t *testing.T) {
 	}
 }
 
+// waitForLabel waits with an explicit condition instead of assuming a sleep
+// length: the quiet watch runs on its own goroutine, so the assertion must be
+// about the observed bytes, not the wall clock.
+func waitForLabel(t *testing.T, buf *safeBuffer, label string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(buf.String(), label) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q: %q", label, buf.String())
+}
+
 func TestQuietStartsAfterSilenceAndRestarts(t *testing.T) {
 	var buf safeBuffer
-	restore := TestHook(&buf, true, 5*time.Millisecond, nil)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	now := base
+	advance := func(d time.Duration) {
+		mu.Lock()
+		now = now.Add(d)
+		mu.Unlock()
+	}
+	restore := TestHook(&buf, true, 5*time.Millisecond, func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	})
 	defer restore()
 	q := NewQuiet("running", 20*time.Millisecond)
-	time.Sleep(60 * time.Millisecond)
-	if !strings.Contains(buf.String(), "running") {
-		q.Stop()
-		t.Fatalf("missing first run: %q", buf.String())
+	defer q.Stop()
+
+	// The injected clock only moves when this test moves it, so a starved
+	// goroutine can never turn the assertion "no spinner after output" into a
+	// legitimate restart before the check.
+	advance(25 * time.Millisecond)
+	waitForLabel(t, &buf, "running")
+	if _, err := q.Write([]byte("out")); err != nil {
+		t.Fatal(err)
 	}
-	_, _ = q.Write([]byte("out"))
 	buf.Reset()
-	time.Sleep(8 * time.Millisecond)
 	if strings.Contains(buf.String(), "running") {
-		q.Stop()
 		t.Fatalf("still spinning after output: %q", buf.String())
 	}
-	time.Sleep(40 * time.Millisecond)
-	q.Stop()
-	if !strings.Contains(buf.String(), "running") {
-		t.Fatalf("did not restart: %q", buf.String())
-	}
+	advance(25 * time.Millisecond)
+	waitForLabel(t, &buf, "running")
 }
 
 func TestQuietClearedBeforeForwardedOutput(t *testing.T) {

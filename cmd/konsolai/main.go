@@ -327,7 +327,7 @@ func run() int {
 	// One-shot runs ask the remote-model and private-server questions through
 	// the same terminal interactor the REPL uses; the REPL installs its own
 	// interactor and keeps the historical stdin private-server prompt.
-	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes }})
+	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes || prof.Agent.Approve == "all_safe" }})
 	// The frontend owns every terminal byte: the runner asks this interactor
 	// for plan answers and the terminal sink for tool progress.
 	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) { return interactor, func() {}, nil }

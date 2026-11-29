@@ -26,7 +26,7 @@ func TestCdSwitchesFooterOnPTY(t *testing.T) {
 	writeRepo(t, a, "alpha", "OLD_MARKER")
 	writeRepo(t, b, "beta", "NEW_MARKER")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCdSwitchesFooterOnPTY$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD=chdir",
 		"KONSOLAI_CHDIR_A="+a,
 		"KONSOLAI_CHDIR_B="+b,
