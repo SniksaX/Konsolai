@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,6 +65,109 @@ func confirmSensitive(conf Confirmer, summary, preview string) (interaction.Deci
 		return c.ConfirmSensitive(summary, preview)
 	}
 	return conf.ConfirmForced(summary, preview)
+}
+
+// runWrittenConfirmer is the optional never-auto-approvable run question.
+type runWrittenConfirmer interface {
+	ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error)
+}
+
+func confirmRunWritten(conf Confirmer, summary, preview string) (interaction.Decision, error) {
+	if c, ok := conf.(runWrittenConfirmer); ok {
+		d, _, err := c.ConfirmRunWritten(summary, preview)
+		return d, err
+	}
+	return interaction.Reject, nil
+}
+
+func confirmWrittenRun(cfg Config, target, command string) (interaction.Decision, error) {
+	if cfg.AutoApprove {
+		return interaction.Reject, nil
+	}
+	return confirmRunWritten(cfg.Confirmer, "this runs a file written earlier in this turn: "+target, command)
+}
+
+func recordWrittenFile(guard *safety.Guard, state *runState, display string) {
+	if guard == nil || state == nil || state.written == nil {
+		return
+	}
+	display = strings.TrimSpace(display)
+	if display == "" {
+		return
+	}
+	abs := filepath.FromSlash(display)
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(guard.Base(), abs)
+	}
+	abs = safety.ResolvePhysical(abs)
+	if abs == "" {
+		return
+	}
+	state.written[abs] = display
+}
+
+func writtenRunTarget(guard *safety.Guard, written map[string]string, command string) (string, bool) {
+	if guard == nil || len(written) == 0 || strings.TrimSpace(command) == "" {
+		return "", false
+	}
+	base := guard.Base()
+	resolve := func(p string) (string, bool) {
+		p = strings.Trim(p, "\"'")
+		if p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "$") {
+			return "", false
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(base, filepath.FromSlash(p))
+		}
+		abs := safety.ResolvePhysical(p)
+		display, ok := written[abs]
+		return display, ok
+	}
+	for _, seg := range safety.SplitPlanCommand(command) {
+		fields := strings.Fields(seg)
+		if len(fields) == 0 {
+			continue
+		}
+		bin := strings.ToLower(filepath.Base(fields[0]))
+		switch bin {
+		case "bash", "sh", "python", "python3", "node":
+			for i := 1; i < len(fields); i++ {
+				if strings.HasPrefix(fields[i], "-") {
+					continue
+				}
+				if display, ok := resolve(fields[i]); ok {
+					return display, true
+				}
+				break
+			}
+		case "make":
+			makefile := "Makefile"
+			for i := 1; i < len(fields); i++ {
+				if i+1 < len(fields) && (fields[i] == "-f" || fields[i] == "--file") {
+					makefile = fields[i+1]
+					break
+				}
+				if strings.HasPrefix(fields[i], "-f") && len(fields[i]) > 2 {
+					makefile = fields[i][2:]
+					break
+				}
+			}
+			if display, ok := resolve(makefile); ok {
+				return display, true
+			}
+		case "npm", "npm.cmd":
+			if display, ok := resolve("package.json"); ok {
+				return display, true
+			}
+		default:
+			if strings.Contains(fields[0], "/") || strings.HasPrefix(fields[0], ".") {
+				if display, ok := resolve(fields[0]); ok {
+					return display, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 type Config struct {
@@ -158,6 +262,7 @@ var (
 	ErrNoAnswer        = errors.New("agent: no answer")
 	ErrNoPlan          = errors.New("agent: the model did not call propose_plan after the nudge")
 	ErrRejected        = errors.New("agent: the same rejected call was repeated")
+	ErrRefused         = errors.New("agent: the action was refused")
 	ErrContextOverflow = errors.New("konsolai: the conversation no longer fits the model's context; start a new session with `new`.")
 )
 
@@ -181,6 +286,8 @@ const (
 // runState holds the flags, counters and slices that the steps of one Run
 // share. Run keeps the control flow; the struct only gives the state a name.
 type runState struct {
+	written           map[string]string
+	refused           bool
 	seenFail          map[string]struct{}
 	seenRead          map[string]struct{}
 	prepRejectKey     string
@@ -279,6 +386,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	defer func() { RecordMissingToolReplies(ctx, rec, msgs) }()
 	specs := cfg.Tools.Specs()
 	state := &runState{
+		written:      make(map[string]string),
 		seenFail:     make(map[string]struct{}),
 		seenRead:     make(map[string]struct{}),
 		planApproved: cfg.ResumePlan,
@@ -894,6 +1002,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				switch {
 				case cfg.AutoApprove:
 					decision = "code_running_refused"
+					state.refused = true
 					result = tools.Result{Output: "refused: " + action.Summary() + " runs code later; the user must approve this write themselves", IsError: true}
 				default:
 					summary := "runs code later: " + action.Summary()
@@ -919,11 +1028,33 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						return ErrAborted
 					default:
 						decision = "code_running_rejected"
+						state.refused = true
 						msg := "user rejected the code-running write"
 						if strings.TrimSpace(rejectReason) != "" {
 							msg += ": " + rejectReason
 						}
 						result = tools.Result{Output: msg, IsError: true, Meta: reason}
+					}
+				}
+			}
+			if !codeRunning && call.Function.Name == "run_shell" {
+				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
+					if target, written := writtenRunTarget(cfg.Guard, state.written, cmdAction.PlanCommand()); written {
+						d, derr := confirmWrittenRun(cfg, target, cmdAction.PlanCommand())
+						if derr != nil {
+							return derr
+						}
+						switch d {
+						case interaction.Approve, interaction.ApproveAll:
+							decision = "run_written_approved"
+						case interaction.Quit:
+							return ErrAborted
+						default:
+							decision = "run_written_rejected"
+							state.refused = true
+							result = tools.Result{Output: "user rejected running " + target + " written earlier in this turn", IsError: true, Meta: target}
+							codeRunning = true
+						}
 					}
 				}
 			}
@@ -960,6 +1091,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			})
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
+				if !result.IsError {
+					recordWrittenFile(cfg.Guard, state, result.Change.Path)
+				}
 			}
 			if !result.IsError {
 				state.verified = append(state.verified, VerifiedCall{
@@ -1008,6 +1142,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
 				for _, claim := range UnverifiedClaims(text, state.verified) {
 					sinkWarnLine(cfg, "· not verified: "+claim)
+				}
+				if state.refused {
+					return ErrRefused
 				}
 				return nil
 			}
