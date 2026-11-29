@@ -471,7 +471,7 @@ func startPTYSized(t *testing.T, testName, mode string, withMCP bool, env map[st
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	childEnv := append([]string(nil), os.Environ()...)
+	childEnv := ptyChildEnv(t)
 	for _, k := range keys {
 		childEnv = append(childEnv, k+"="+env[k])
 	}
