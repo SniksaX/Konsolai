@@ -292,7 +292,7 @@ func TestReadlineSubmittedOnceOnPTY(t *testing.T) {
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestReadlineSubmittedOnceOnPTY")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=1")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=1")
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestSlashMenuDownReplacesLineOnPTY(t *testing.T) {
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=TestSlashMenuDownReplacesLineOnPTY")
 	logf := filepath.Join(t.TempDir(), "slash.log")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=slash-down", "COLUMNS=80", "INPUTRC=/dev/null", "KONSOLAI_SLASH_LOG="+logf)
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=slash-down", "COLUMNS=80", "INPUTRC=/dev/null", "KONSOLAI_SLASH_LOG="+logf)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestFrameNoPartialRuleAfterTurn(t *testing.T) {
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestFrameNoPartialRuleAfterTurn")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=turn", "COLUMNS=80")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=turn", "COLUMNS=80")
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -485,7 +485,7 @@ func runSlashChild() {
 func driveSlashPTY(t *testing.T, testName string, keys []byte) *screen {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run="+testName)
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=slash", "COLUMNS=80")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=slash", "COLUMNS=80")
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -974,7 +974,7 @@ func drivePlaceholder(t *testing.T, keys string) string {
 func driveKeys(t *testing.T, testName, child, keys, done string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD="+child, "COLUMNS=80", "INPUTRC=/dev/null")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD="+child, "COLUMNS=80", "INPUTRC=/dev/null")
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
