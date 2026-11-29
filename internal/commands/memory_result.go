@@ -23,7 +23,7 @@ func rememberData(ctx context.Context, env *Env, args []string) (result.Result, 
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return result.Result{Items: []result.Item{result.Error{Text: `usage: /remember [--project] "<fact>"`}}, ExitCode: 2}, nil
 	}
-	s := env.Mem.Store()
+	s := env.Mem.Service()
 	if s == nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "memory is not configured (see ~/.config/konsolai/config.yaml)"}}, ExitCode: 1}, nil
 	}
@@ -55,7 +55,7 @@ func forgetData(ctx context.Context, env *Env, args []string) (result.Result, er
 	if err != nil || id < 1 {
 		return result.Result{Items: []result.Item{result.Error{Text: "usage: /forget user|project <id>"}}, ExitCode: 2}, nil
 	}
-	s := env.Mem.Store()
+	s := env.Mem.Service()
 	if s == nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "memory is not configured (see ~/.config/konsolai/config.yaml)"}}, ExitCode: 1}, nil
 	}
@@ -69,7 +69,7 @@ func pruneData(ctx context.Context, env *Env, _ []string) (result.Result, error)
 	if env.Prune != nil {
 		return result.Result{ExitCode: env.Prune(ctx)}, nil
 	}
-	s := env.Mem.Store()
+	s := env.Mem.Service()
 	if s == nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "memory is not configured (see ~/.config/konsolai/config.yaml)"}}, ExitCode: 1}, nil
 	}
