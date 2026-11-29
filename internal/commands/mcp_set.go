@@ -131,7 +131,7 @@ func mcpRemove(env *Env, args []string, session bool) int {
 		env.Runner.Profile = c
 	}
 	if !session {
-		if err := config.UpsertMCPServer(configPath(env), name, config.MCPServer{}, true); err != nil {
+		if err := writeMCPServer(env, name, config.MCPServer{}, true); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
@@ -274,6 +274,16 @@ func mcpSetValue(env *Env, kind string, args []string, session bool) int {
 
 // mcpApply validates the whole config, updates the profile and writes the
 // server into the file unless the change is for this REPL session only.
+// writeMCPServer routes the MCP server write through the config service when
+// one is installed, keeping the direct atomic editor fallback.
+func writeMCPServer(env *Env, name string, server config.MCPServer, remove bool) error {
+	if env != nil && env.ConfigSvc != nil {
+		_, err := env.ConfigSvc.ApplyMCPServer(name, server, remove)
+		return err
+	}
+	return config.UpsertMCPServer(configPath(env), name, server, remove)
+}
+
 func mcpApply(env *Env, name string, server config.MCPServer, session bool) int {
 	c := env.Profile
 	servers := make(map[string]config.MCPServer, len(c.MCP.Servers)+1)
@@ -291,7 +301,7 @@ func mcpApply(env *Env, name string, server config.MCPServer, session bool) int 
 		env.Runner.Profile = c
 	}
 	if !session {
-		if err := config.UpsertMCPServer(configPath(env), name, server, false); err != nil {
+		if err := writeMCPServer(env, name, server, false); err != nil {
 			fmt.Fprintln(env.errw(), err)
 			return 1
 		}
