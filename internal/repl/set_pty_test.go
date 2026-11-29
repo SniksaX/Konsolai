@@ -31,7 +31,7 @@ func TestSetMenuPicksEnum(t *testing.T) {
 		t.Fatal(err)
 	}
 	init := exec.Command("git", "init", "-b", "dev", dir)
-	init.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+	init.Env = append(ptyChildEnv(t), "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := init.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
@@ -40,7 +40,7 @@ func TestSetMenuPicksEnum(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSetMenuPicksEnum$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD=set-menu",
 		"HOME="+home,
 		"KONSOLAI_THEME_CWD="+dir,
@@ -200,7 +200,7 @@ func driveSetDefault(t *testing.T, testName, child, cfgBody, keys string) ([]byt
 		t.Fatal(err)
 	}
 	init := exec.Command("git", "init", "-b", "dev", dir)
-	init.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+	init.Env = append(ptyChildEnv(t), "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := init.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
@@ -209,7 +209,7 @@ func driveSetDefault(t *testing.T, testName, child, cfgBody, keys string) ([]byt
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD="+child,
 		"HOME="+home,
 		"KONSOLAI_THEME_CWD="+dir,
