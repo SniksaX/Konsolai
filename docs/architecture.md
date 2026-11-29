@@ -266,3 +266,9 @@ must therefore consume the event stream and Interactor, not the legacy
 Confirmer. `PlanShown` remains data-only for the same batch: a prompt-writing
 frontend omits it until a Sink capability flag is defined in Batch 3; it is
 declared in `internal/event` so the wire shape is stable.
+
+## Batch 4f (v0.6.0) status
+
+The run-after-write question (`RunWrittenFile`) is a core-level question alongside `SensitiveWrite` and is never auto-answered. Written files are tracked per turn in the core, resolved against the command's effective working directory and physically, so an explicit `cwd` and a rewritten leading `cd` are covered. The one-shot refused exit code is 6. The config service is wired for the remaining doctor, MCP-prompt and plan-classifier accessors. The PTY tests build an explicit child environment.
+
+Remaining old-path work: `rag` (chunk index/search and `RAGAvailable`) and the `index`/`recall`/`status`/`doctor`/`embeddim` commands still use the concrete store, so the session port does not expose them and the in-memory backend reports RAG unavailable; the headless proof still reaches terminal packages transitively through the command registry, and a successful tool turn still writes one layout newline to `Runner.Out` while failed turns write `konsolai:` diagnostics to `Runner.Err`. `copy`, `explain` and `resume` remain old-path commands. These are the next cycle.
