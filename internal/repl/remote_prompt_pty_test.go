@@ -169,7 +169,7 @@ func startRemoteConfirmPTY(t *testing.T, testName, mode string) *remoteConfirmVi
 	cwd := t.TempDir()
 	logPath := filepath.Join(t.TempDir(), "requests.log")
 	cmd := exec.Command(os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD="+mode,
 		"KONSOLAI_REMOTE_LOG="+logPath,
 		"KONSOLAI_REMOTE_CWD="+cwd,
