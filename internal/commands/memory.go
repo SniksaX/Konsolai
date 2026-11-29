@@ -23,10 +23,10 @@ func runFacts(ctx context.Context, env *Env, args []string) int {
 // factsData is the typed data path for /facts: the same headers and numbered
 // rows as Text items, the offline refusal as an Error item.
 func factsData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
-	if env == nil || env.Mem == nil || env.Mem.Store() == nil {
+	if env == nil || env.Mem == nil || env.Mem.Service() == nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "memory is not configured (see ~/.config/konsolai/config.yaml)"}}, ExitCode: 1}, nil
 	}
-	s := env.Mem.Store()
+	s := env.Mem.Service()
 	user, proj, err := s.ListFacts(ctx, env.Profile.Name, projectIDOf(ctx, env))
 	if err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
