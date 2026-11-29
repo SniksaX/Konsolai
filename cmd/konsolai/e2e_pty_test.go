@@ -121,6 +121,35 @@ type e2eSess struct {
 	rows, cols int
 }
 
+// e2eChildEnv builds the child environment from an allowlist so the test does
+// not inherit the developer's shell, desktop or proxy settings.
+func e2eChildEnv(t *testing.T, xdg string) []string {
+	t.Helper()
+	home := filepath.Join(xdg, "home")
+	for _, dir := range []string{home, filepath.Join(xdg, "cache"), filepath.Join(xdg, "data"), filepath.Join(xdg, "state"), filepath.Join(xdg, "runtime")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home,
+		"TERM=xterm-256color",
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+		"XDG_CONFIG_HOME=" + xdg,
+		"XDG_CACHE_HOME=" + filepath.Join(xdg, "cache"),
+		"XDG_DATA_HOME=" + filepath.Join(xdg, "data"),
+		"XDG_STATE_HOME=" + filepath.Join(xdg, "state"),
+		"XDG_RUNTIME_DIR=" + filepath.Join(xdg, "runtime"),
+		"INPUTRC=/dev/null",
+		"NO_COLOR=1",
+		"COLUMNS=100",
+		"LINES=40",
+		"KONSOLAI_TEST_DATABASE_URL=",
+	}
+}
+
 func startE2E(t *testing.T, endpoint, cwd string) *e2eSess {
 	t.Helper()
 	xdg := t.TempDir()
@@ -149,14 +178,7 @@ func startE2E(t *testing.T, endpoint, cwd string) *e2eSess {
 	}
 	cmd := exec.Command(e2eKonsolai(t), "--plain")
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(),
-		"XDG_CONFIG_HOME="+xdg,
-		"INPUTRC=/dev/null",
-		"TERM=xterm-256color",
-		"NO_COLOR=1",
-		"COLUMNS=100",
-		"LINES=40",
-	)
+	cmd.Env = e2eChildEnv(t, xdg)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
