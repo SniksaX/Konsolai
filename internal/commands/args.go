@@ -853,11 +853,11 @@ func factChoices(env *Env, scope string) []Choice {
 		Terminal: true, Description: "fact id",
 		FreeText: &FreeText{Placeholder: "<id>", Validate: validN(1, 1<<30)},
 	}
-	if env == nil || env.Mem == nil || env.Mem.Store() == nil {
+	if env == nil || env.Mem == nil || env.Mem.Service() == nil {
 		return []Choice{id}
 	}
 	ctx := context.Background()
-	user, proj, err := env.Mem.Store().ListFacts(ctx, env.Profile.Name, projectIDOf(ctx, env))
+	user, proj, err := env.Mem.Service().ListFacts(ctx, env.Profile.Name, projectIDOf(ctx, env))
 	if err != nil {
 		return []Choice{id}
 	}

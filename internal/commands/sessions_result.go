@@ -21,7 +21,7 @@ func newData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
 			return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 		}
 	} else if env.Mem != nil {
-		if s := env.Mem.Store(); s != nil {
+		if s := env.Mem.Service(); s != nil {
 			pid := projectIDOf(ctx, env)
 			if _, err := s.CloseSessions(ctx, env.Profile.Name, pid, env.Cwd); err != nil {
 				return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil

@@ -256,7 +256,13 @@ func welcomeInput(env *commands.Env, info banner.Info) welcome.Input {
 	if env.Cwd == "" {
 		in.CWD = info.Dir
 	}
-	in.Store = storeOf(env.Mem)
+	if env.Mem != nil {
+		if svc := env.Mem.Service(); svc != nil {
+			in.Store = svc
+		} else {
+			in.Store = storeOf(env.Mem)
+		}
+	}
 	in.ProbeBudget = env.Profile.ProbeDeadline()
 	in.ProbeTimeout = env.Profile.ProbeTimeout()
 	in.RemoteProbeTimeout = env.Profile.RemoteProbeTimeout()

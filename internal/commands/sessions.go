@@ -177,8 +177,8 @@ func diffData(ctx context.Context, env *Env, args []string) (result.Result, erro
 	}
 	it := items[n-1]
 	chs := it.Changes
-	if len(chs) == 0 && it.ID != "" && env.Mem != nil && env.Mem.Store() != nil {
-		rows, err := env.Mem.Store().ListFileChanges(ctx, it.ID)
+	if len(chs) == 0 && it.ID != "" && env.Mem != nil && env.Mem.Service() != nil {
+		rows, err := env.Mem.Service().ListFileChanges(ctx, it.ID)
 		if err != nil {
 			return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + err.Error()}}, ExitCode: 1}, nil
 		}

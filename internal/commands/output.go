@@ -34,8 +34,8 @@ func outputData(ctx context.Context, env *Env, args []string) (result.Result, er
 			out, found = s, true
 		}
 	}
-	if !found && env.Mem != nil && env.Mem.Store() != nil && env.Profile.Name != "" {
-		outs, err := env.Mem.Store().RecentShellOutputs(ctx, env.Profile.Name, idx+1)
+	if !found && env.Mem != nil && env.Mem.Service() != nil && env.Profile.Name != "" {
+		outs, err := env.Mem.Service().RecentShellOutputs(ctx, env.Profile.Name, idx+1)
 		if err == nil && idx < len(outs) {
 			out, found = outs[idx], true
 		}

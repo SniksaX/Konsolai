@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -113,7 +114,7 @@ func projectIDOf(ctx context.Context, env *Env) *int64 {
 	if env == nil || env.Mem == nil {
 		return nil
 	}
-	s := env.Mem.Store()
+	s := env.Mem.Service()
 	if s == nil {
 		return nil
 	}
@@ -139,7 +140,7 @@ func loadHistory(ctx context.Context, env *Env, limit int, hereOnly bool) []hist
 	}
 	cwd := env.Cwd
 	if env.Mem != nil {
-		if s := env.Mem.Store(); s != nil {
+		if s := env.Mem.Service(); s != nil {
 			var pid *int64
 			if id := projectIDOf(ctx, env); id != nil {
 				pid = id
@@ -230,17 +231,17 @@ func lastRunShell(ctx context.Context, env *Env) string {
 	if cmds := items[0].ShellCmds; len(cmds) > 0 {
 		return cmds[len(cmds)-1]
 	}
-	if items[0].ID == "" || env.Mem == nil || env.Mem.Store() == nil {
+	if items[0].ID == "" || env.Mem == nil || env.Mem.Service() == nil {
 		return ""
 	}
-	cmds := shellCmdsOf(ctx, env.Mem.Store(), items[0].ID)
+	cmds := shellCmdsOf(ctx, env.Mem.Service(), items[0].ID)
 	if len(cmds) == 0 {
 		return ""
 	}
 	return cmds[len(cmds)-1]
 }
 
-func shellCmdsOf(ctx context.Context, s *store.Store, sessionID string) []string {
+func shellCmdsOf(ctx context.Context, s session.Service, sessionID string) []string {
 	if s == nil || sessionID == "" {
 		return nil
 	}
@@ -263,7 +264,7 @@ func shellCmdsOf(ctx context.Context, s *store.Store, sessionID string) []string
 	return out
 }
 
-func changesOf(ctx context.Context, s *store.Store, sessionID string) []fileChange {
+func changesOf(ctx context.Context, s session.Service, sessionID string) []fileChange {
 	if s == nil || sessionID == "" {
 		return nil
 	}

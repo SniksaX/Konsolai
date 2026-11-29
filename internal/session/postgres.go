@@ -190,3 +190,75 @@ func (p *Postgres) Close() {
 		p.s.Close()
 	}
 }
+
+func (p *Postgres) ListActions(ctx context.Context, sessionID string) ([]store.ActionRow, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListActions(ctx, sessionID)
+}
+
+func (p *Postgres) RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.RecentShellOutputs(ctx, profile, limit)
+}
+
+func (p *Postgres) CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.CloseSessions(ctx, profile, projectID, cwd)
+}
+
+func (p *Postgres) UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error) {
+	s, err := p.store()
+	if err != nil {
+		return store.UsageReport{}, err
+	}
+	return s.UsageReport(ctx, since)
+}
+
+func (p *Postgres) SchemaVersion(ctx context.Context) (int, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.SchemaVersion(ctx)
+}
+
+func (p *Postgres) WelcomeMemory(ctx context.Context, profile string, projectID *int64) (int, int, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, 0, err
+	}
+	return s.WelcomeMemory(ctx, profile, projectID)
+}
+
+func (p *Postgres) WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) ([]store.WelcomeRow, store.WelcomeRow, bool, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, store.WelcomeRow{}, false, err
+	}
+	return s.WelcomeRecent(ctx, profile, projectID, cwd, limit)
+}
+
+func (p *Postgres) ModelRate(ctx context.Context, model string, lastN int) (*float64, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ModelRate(ctx, model, lastN)
+}
+
+func (p *Postgres) PruneIfDue(ctx context.Context, retentionDays int) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.PruneIfDue(ctx, retentionDays)
+}
