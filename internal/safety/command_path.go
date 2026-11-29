@@ -26,8 +26,8 @@ func (g *Guard) CheckCommandPaths(cmd, dir string) error {
 			}
 			continue
 		}
-		for _, w := range strings.Fields(seg) {
-			for _, p := range wordPaths(w) {
+		for _, w := range tokenizeWords(seg) {
+			for _, p := range wordPaths(w.word) {
 				if _, err := g.resolve(p, dir); err != nil {
 					return err
 				}
