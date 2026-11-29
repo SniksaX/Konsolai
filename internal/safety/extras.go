@@ -22,6 +22,27 @@ func (g *Guard) AllowRoots(roots []string) {
 	}
 }
 
+// InsideExtra reports whether an absolute path is inside a named or plan root
+// rather than the project root itself. It resolves symlinks first.
+func (g *Guard) InsideExtra(p string) bool {
+	if g == nil {
+		return false
+	}
+	p = ResolvePhysical(p)
+	if p == "" || containsPath(g.root, p) {
+		return false
+	}
+	for _, e := range g.extra {
+		if re := ResolvePhysical(e); re != "" {
+			e = re
+		}
+		if containsPath(e, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *Guard) allowedAbs(abs string) bool {
 	if containsPath(g.root, abs) {
 		return true
