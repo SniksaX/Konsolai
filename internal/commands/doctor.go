@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -85,7 +86,12 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 }
 
 func checkConfigFile(env *Env) (doctorCheck, doctorCheck) {
+	var svc *configsvc.Service
 	path := env.ConfigPath
+	if env.ConfigSvc != nil {
+		svc = env.ConfigSvc
+		path = svc.Path()
+	}
 	if path == "" {
 		path = config.DefaultPath()
 	}
@@ -96,16 +102,22 @@ func checkConfigFile(env *Env) (doctorCheck, doctorCheck) {
 		return missing, mode
 	}
 	file := doctorCheck{mark: "✓", name: "config file", detail: path}
-	f, err := config.Load(path)
-	if err != nil {
-		file = doctorCheck{mark: "✗", name: "config file", detail: firstLine(err.Error()), fix: "konsolai /config validate"}
-	} else {
-		name := env.Profile.Name
-		if name == "" {
-			name = "default"
-		}
-		if _, err := f.Resolve(name); err != nil {
+	if svc != nil {
+		if _, err := svc.Load(); err != nil {
 			file = doctorCheck{mark: "✗", name: "config file", detail: firstLine(err.Error()), fix: "konsolai /config validate"}
+		}
+	} else {
+		f, err := config.Load(path)
+		if err != nil {
+			file = doctorCheck{mark: "✗", name: "config file", detail: firstLine(err.Error()), fix: "konsolai /config validate"}
+		} else {
+			name := env.Profile.Name
+			if name == "" {
+				name = "default"
+			}
+			if _, err := f.Resolve(name); err != nil {
+				file = doctorCheck{mark: "✗", name: "config file", detail: firstLine(err.Error()), fix: "konsolai /config validate"}
+			}
 		}
 	}
 	perm := fi.Mode().Perm()
