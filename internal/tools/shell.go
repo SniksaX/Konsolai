@@ -356,6 +356,11 @@ func (a *shellAction) Kind() ActionKind { return a.kind }
 func (a *shellAction) SensitiveReason() string { return a.sensitive }
 func (a *shellAction) PlanCommand() string     { return a.cmd }
 
+// EffectiveCwd is the resolved directory the command will run in, including a
+// rewritten leading cd. The core uses it to resolve a target for the
+// run-after-write question.
+func (a *shellAction) EffectiveCwd() string { return a.cwd }
+
 func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	if a.createCwd {
 		if err := os.MkdirAll(a.cwd, 0o755); err != nil {
