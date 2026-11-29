@@ -308,6 +308,9 @@ func (g *gate) setModel(i int, m Model) {
 // snapshotLocked fills the derived counters. The caller holds g.mu.
 func (g *gate) snapshotLocked() Data {
 	d := g.d
+	// Probes keep running after Gather returns; the snapshot must not share
+	// the Models backing array with the gate or a later repaint races the caller.
+	d.Models = append([]Model(nil), g.d.Models...)
 	d.Total = len(d.Models)
 	d.Up = 0
 	for _, m := range d.Models {
