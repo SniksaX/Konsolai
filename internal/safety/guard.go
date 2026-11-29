@@ -224,7 +224,7 @@ func (g *Guard) resolve(p, joinRoot string) (string, error) {
 		if strings.HasPrefix(raw, "~") {
 			rule = "tilde"
 		}
-		return "", &DeniedError{Rule: rule, Detail: raw}
+		return "", &DeniedError{Rule: rule, Detail: raw + g.ancestorHint(abs)}
 	}
 	resolved, err := evalDeepest(abs)
 	if err != nil {
