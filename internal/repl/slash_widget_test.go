@@ -76,7 +76,7 @@ func TestSlashPTYDownSubmitsHelp(t *testing.T) {
 	}
 	lineFile := t.TempDir() + "/line"
 	cmd := exec.Command(os.Args[0], "-test.run=TestSlashPTYDownSubmitsHelp")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=slashdown", "KONSOLAI_LINE_FILE="+lineFile)
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=slashdown", "KONSOLAI_LINE_FILE="+lineFile)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
