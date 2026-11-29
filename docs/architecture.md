@@ -200,10 +200,10 @@ Headless config-service proof (Batch 3i Step 5):
 
 Still calling `internal/config` directly (the remaining bypass list):
 
-- `commands/doctor.go:99 checkConfigFile` (`Load`) for the diagnostic row.
-- `/set` secrets/theme pickers and MCP add prompts still write through their editors: `commands/set.go` `setKey` (the secrets file, not the config file), `config/mcp_edit.go`, `config/palette.go`; `config/edit.go`/`config/show.go` remain the writer primitives the service calls.
+- `commands/doctor.go checkConfigFile` now asks the service when one is installed (`Load` on the service path); the direct `config.Load` remains for a nil-service frontend/test.
+- `/set key` writes the 0600 secrets file, not the config YAML; `config/edit.go`/`config/show.go`/`config/mcp_edit.go` remain the writer primitives the service calls. MCP add/remove prompts now write through `ConfigSvc.ApplyMCPServer`; the palette picker has no config writer call site (theme writes use the scalar `/set` service path).
 - protection fallback only: `tools/config_port.go` calls `config.ProtectedKindOf`/`IsProtectedWritePath`/`MaskConfigContent`/`ShellProtected` when the registry carries no service.
-- `tools/propose_plan` classifier extras still come from `Options.ExtraSensitive`, not `ClassifierInputs` (it is not one of the Batch 3i routes).
+- `tools/propose_plan` classifier extras now come from `ClassifierInputs` when a service is installed (`Options.ExtraSensitive` remains the nil-service fallback).
 - active path/runtime gates: `cmd/konsolai` command env fallback path, `setActiveConfigFromFlag`/remote hooks, `repl` remote-gate install/restore, `config/remote_gate.go` per-runtime state.
 - defaults only (no file): `commands/args.go:46,315,343,367`, `commands/set.go:243,257,922,930,952,1274`, `memory/memory.go:132`, `rag/tune.go:16,30,35`, `repl/escseq_unix.go:18`, `repl/prompt.go:160`, `repl/readline.go:463`, `repl/welcome_bridge.go:27-29`, `store/dim.go:87`, `store/migrate.go:30`, `store/store.go:28,133,137,1003`, `tools/shell.go:43`, `turn/stats.go:80`, `welcome/data.go:137,428,474`, `welcome/limits.go:8`, `welcome/paint.go:22`.
 

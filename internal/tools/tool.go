@@ -170,7 +170,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		newSearch(g, files),
 		newFindFiles(g, files),
 		newEditFile(g, o.DocsTask).withExtraSensitive(o.ExtraSensitive),
-		newProposePlan(o.DocsTask, o.Request).withGuard(g).withExtraSensitive(o.ExtraSensitive),
+		newProposePlan(o.DocsTask, o.Request).withGuard(g).withExtraSensitive(configPort{svc: o.Config}.classifierExtra(o.ExtraSensitive)),
 		newRemember(facts),
 	}
 	if !o.DisableWeb {
