@@ -43,4 +43,13 @@ type Service interface {
 	NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]store.ListedSession, error)
 	ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error)
 	DeleteFact(ctx context.Context, scope string, id int64) error
+	ListActions(ctx context.Context, sessionID string) ([]store.ActionRow, error)
+	RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error)
+	CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error)
+	UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error)
+	SchemaVersion(ctx context.Context) (int, error)
+	WelcomeMemory(ctx context.Context, profile string, projectID *int64) (facts, sessions int, err error)
+	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
+	ModelRate(ctx context.Context, model string, lastN int) (*float64, error)
+	PruneIfDue(ctx context.Context, retentionDays int) error
 }
