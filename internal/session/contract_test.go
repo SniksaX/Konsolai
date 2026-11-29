@@ -171,12 +171,39 @@ func runContract(t *testing.T, svc Service) {
 	if err != nil || sess.CompactSummary != "summary" {
 		t.Fatalf("compact %+v %v", sess, err)
 	}
+	if _, err := svc.ListActions(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecentShellOutputs(ctx, "p", 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.WelcomeMemory(ctx, "p", &pid); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, _, err := svc.WelcomeRecent(ctx, "p", &pid, "/work/app", 4); err != nil || len(rows) != 1 {
+		t.Fatalf("welcome recent %+v %v", rows, err)
+	}
+	if _, err := svc.ModelRate(ctx, "m", 3); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := svc.SchemaVersion(ctx); err != nil || version != 10 {
+		t.Fatalf("schema %d %v", version, err)
+	}
+	if _, err := svc.UsageReport(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.PruneIfDue(ctx, 30); err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.EndSession(ctx, id, "finished"); err != nil {
 		t.Fatal(err)
 	}
 	sess, err = svc.SessionByID(ctx, id)
 	if err != nil || sess.Status != "finished" {
 		t.Fatalf("end %+v %v", sess, err)
+	}
+	if n, err := svc.CloseSessions(ctx, "p", &pid, "/work/app"); err != nil || n != 1 {
+		t.Fatalf("close sessions %d %v", n, err)
 	}
 }
 
