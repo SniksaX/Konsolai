@@ -70,6 +70,7 @@ type proposePlanArgs struct {
 }
 
 type proposePlanAction struct {
+	guard          *safety.Guard
 	summary        string
 	steps          []string
 	files          []string
@@ -150,7 +151,7 @@ func (t *proposePlanTool) Prepare(rawArgs string) (Action, error) {
 		}
 		declared = append(declared, name)
 	}
-	return &proposePlanAction{summary: args.Summary, steps: args.Steps, files: nonempty(args.Files), commands: cmds, tools: nonempty(declared), sensitiveFiles: sensitiveFiles}, nil
+	return &proposePlanAction{guard: t.guard, summary: args.Summary, steps: args.Steps, files: nonempty(args.Files), commands: cmds, tools: nonempty(declared), sensitiveFiles: sensitiveFiles}, nil
 }
 
 // planToolDisplay shows a declared MCP tool with its server and tool, whether
@@ -417,7 +418,7 @@ func (a *proposePlanAction) Preview() string {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(f)
+			b.WriteString(displayPath(a.guard, f))
 			if _, sensitive := a.sensitiveFiles[f]; sensitive {
 				b.WriteString(" (runs code later: asks separately)")
 			}
@@ -426,7 +427,11 @@ func (a *proposePlanAction) Preview() string {
 	}
 	if len(a.commands) > 0 {
 		b.WriteString("commands: ")
-		b.WriteString(strings.Join(a.commands, ", "))
+		shown := make([]string, len(a.commands))
+		for i, c := range a.commands {
+			shown[i] = displayCommandPaths(a.guard, c)
+		}
+		b.WriteString(strings.Join(shown, ", "))
 		b.WriteByte('\n')
 	}
 	if len(a.tools) > 0 {
