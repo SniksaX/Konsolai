@@ -131,6 +131,7 @@ func TestRunWrittenNotWrittenDoesNotAsk(t *testing.T) {
 		assistant(call("w1", "write_file", `{"path":"`+filepath.Join(named, "build.sh")+`","content":"echo hi"}`)),
 		assistant(call("r1", "run_shell", shellCallJSON(named, "./other.sh"))),
 		assistant(call("r2", "run_shell", shellCallJSON(named, "cat build.sh"))),
+		assistant(call("r3", "run_shell", shellCallJSON(named, "ls build.sh"))),
 		assistant(call("f1", "finish", `{"summary":"done"}`)),
 	})
 	if err != nil {
@@ -184,5 +185,25 @@ func TestShellWritesCountAsWritten(t *testing.T) {
 				t.Fatalf("run question %q", conf.asked)
 			}
 		})
+	}
+}
+
+// TestRunWrittenEffectiveCwdRefusedByYes shows --yes refuses the question even
+// when the run target is resolved through an explicit cwd in a named root.
+func TestRunWrittenEffectiveCwdRefusedByYes(t *testing.T) {
+	g, _, named := namedRootGuard(t)
+	conf := &cwdRunConfirm{}
+	reg := tools.NewRegistry(g, io.Discard, nil, nil, nil)
+	build := filepath.Join(named, "build.sh")
+	_, _, err := setupCfg(t, []llm.Message{
+		assistant(call("w1", "write_file", `{"path":"`+build+`","content":"echo hi"}`)),
+		assistant(call("r1", "run_shell", shellCallJSON(named, "./build.sh"))),
+		assistant(call("f1", "finish", `{"summary":"done"}`)),
+	}, conf, Config{Guard: g, Tools: reg, MaxSteps: 5, AutoApprove: true})
+	if !errorsIsRefused(err) {
+		t.Fatalf("err %v, want refused", err)
+	}
+	if len(conf.asked) != 0 {
+		t.Fatalf("--yes asked instead of refusing: %q", conf.asked)
 	}
 }
