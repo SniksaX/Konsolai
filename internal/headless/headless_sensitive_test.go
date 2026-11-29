@@ -82,8 +82,10 @@ func TestHeadlessExtraSensitiveProfileReachesTheRegistry(t *testing.T) {
 	}, []string{"deploy/*.txt"})
 	runner.Profile.Safety.ExtraSensitivePaths = []string{"deploy/*.txt"}
 	res := runner.RunTurn(context.Background(), turn.Request{Text: "write a deploy file", Cwd: root})
-	if res.ExitCode != 0 {
-		t.Fatalf("exit %d", res.ExitCode)
+	// The rejected code-running write is the turn's final refusal, so the
+	// one-shot run exits with the dedicated refused code.
+	if res.ExitCode != 6 {
+		t.Fatalf("exit %d, want 6", res.ExitCode)
 	}
 	questions := fake.questions()
 	var sensitive interaction.Question
