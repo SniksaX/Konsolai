@@ -37,8 +37,8 @@ func TestE2ESlashMenuFilterTab(t *testing.T) {
 	s.expect("prompt", slashHas("›"))
 	s.typeKeys("/", slashHas("/help"))
 	s.typeKeys("co", func(sc *slashScreen) bool {
-		d := sc.dump()
-		return strings.Contains(d, "/copy") && !strings.Contains(d, "/help")
+		menu := slashMenuBlock(sc)
+		return strings.Contains(menu, "/copy") && !strings.Contains(menu, "/help")
 	})
 	s.typeKeys("\x1b[B", slashPromptIs("› /copy"))
 	s.typeKeys("\t", slashPromptIs("› /copy"))
@@ -127,7 +127,7 @@ func TestE2ESlashMenuCloseClearsRows(t *testing.T) {
 	s.typeKeys("/", slashHas("/help"))
 	s.typeKeys("\x1b", func(sc *slashScreen) bool {
 		p := slashPromptText(sc)
-		return strings.HasPrefix(p, "› /") && !strings.Contains(sc.dump(), "select")
+		return strings.HasPrefix(p, "› /") && slashMenuBlock(sc) == ""
 	})
 	s.typeKeys("\x1b", func(sc *slashScreen) bool {
 		p := slashPromptText(sc)
@@ -303,14 +303,38 @@ func slashPromptCursor(sc *slashScreen) (row, col int, ok bool) {
 	return 0, 0, false
 }
 
-func slashMenuLeftover(sc *slashScreen) string {
-	for _, line := range sc.lines() {
-		plain := strings.TrimSpace(ansiReE2E.ReplaceAllString(line, ""))
-		if strings.Contains(plain, "/help") || strings.Contains(plain, "select") || strings.Contains(plain, " more") {
-			return plain
-		}
+// slashMenuBlock returns the menu rows directly below the prompt, stopping at
+// the blank/separator before the footer. Scrollback such as the welcome tip is
+// not menu state and must not be read as one.
+func slashMenuBlock(sc *slashScreen) string {
+	row, _, ok := slashPromptCursor(sc)
+	if !ok {
+		return ""
 	}
-	return ""
+	lines := sc.lines()
+	var out []string
+	for i := row + 1; i < len(lines); i++ {
+		plain := strings.TrimSpace(ansiReE2E.ReplaceAllString(lines[i], ""))
+		if plain == "" {
+			if len(out) > 0 {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(plain, "─") {
+			break
+		}
+		out = append(out, plain)
+	}
+	return strings.Join(out, "\n")
+}
+
+func slashMenuLeftover(sc *slashScreen) string {
+	block := slashMenuBlock(sc)
+	if block == "" {
+		return ""
+	}
+	return strings.Split(block, "\n")[0]
 }
 
 type slashScreen struct {
