@@ -1,3 +1,23 @@
+## v0.6.0
+
+### Added
+- A shell command that runs a file written or edited earlier in the same turn asks first: `./file`, `bash/sh/python/node <file>`, `make` with a written Makefile, and `npm run` with a written package.json. The question names the file, is never auto-answered, and is asked even after approve-all or a plan approval; `--yes` and non-interactive runs refuse it.
+- Shell commands can use a folder named in the request or by an approved plan as their working directory, including through a leading `cd` or `mkdir -p ... && cd ...`; the same folder can appear as a command path. Quoted literals are no longer mistaken for paths, and an ancestor of an approved root is still refused with a message that names the approved root.
+- A one-shot turn whose code-running write or run-after-write was refused exits with the new code 6 (refused); a turn without such a refusal keeps its previous code.
+
+### Changed
+- The one-shot confirmation policy now follows `--yes` and the configured approval policy for both one-shot and REPL paths.
+- The internal interfaces for events, interactions, command results, sessions and configuration now form the frontend boundary; the existing surfaces are unchanged.
+
+### Fixed
+- The welcome snapshot no longer shares its model slice with late probes (race).
+- The quiet spinner test no longer depends on wall-clock sleeps.
+- The PTY tests run with an explicit child environment, so local shell and desktop settings cannot change their result.
+
+### Known issues
+- Session history and memory still require Postgres; without it the documented local fallback is used.
+- The headless test package still reaches terminal packages through the command registry; the remaining headless cleanup is the next cycle.
+
 ## v0.5.1
 
 ### Security
