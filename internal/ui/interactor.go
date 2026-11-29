@@ -100,6 +100,13 @@ func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interacti
 			return interaction.Answer{}, err
 		}
 		return planAnswer(d), nil
+	case interaction.RunWrittenFile:
+		p := i.prompter()
+		d, _, err := p.ConfirmRunWritten(q.Title, q.Detail)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
 	case interaction.PlanApproval, interaction.OutsidePlan, interaction.RunConfirm,
 		interaction.SetConfirm, interaction.IndexConfirm, interaction.UndoConfirm:
 		p := i.prompter()

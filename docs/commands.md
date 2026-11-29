@@ -58,9 +58,10 @@ Exit codes of a one-shot run:
 | 3 | Aborted: you quit at an approval prompt |
 | 4 | Max steps: the step budget ran out before the task finished |
 | 5 | Rejected: the model repeated the same rejected tool call and the turn was stopped; the task was not completed |
+| 6 | Refused: a code-running write, or a run of a file the turn wrote, was refused; the turn ended without it |
 | 130 | Interrupted (Ctrl-C) |
 
-A session is recorded as `finished` on 0, `aborted` on 3 and 130, and `failed` on every other code.
+A session is recorded as `finished` on 0, `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
 
 ## Intents
 

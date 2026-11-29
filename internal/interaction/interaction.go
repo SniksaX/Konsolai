@@ -23,6 +23,7 @@ const (
 	RunConfirm
 	UndoConfirm
 	SensitiveWrite
+	RunWrittenFile
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -46,6 +47,8 @@ func (k Kind) String() string {
 		return "undo_confirm"
 	case SensitiveWrite:
 		return "sensitive_write"
+	case RunWrittenFile:
+		return "run_written_file"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -184,6 +187,18 @@ func SensitiveWriteQuestion(title, preview string) Question {
 	return Question{Kind: SensitiveWrite, Title: title, Detail: preview, Choices: confirmChoices(), Default: ChoiceReject}
 }
 
+// RunWrittenFileQuestion asks before running a file the model wrote earlier in
+// the same turn. It is NEVER auto-answerable: approve-all, a plan approval,
+// --yes and a non-interactive run all refuse or require the user.
+func RunWrittenFileQuestion(file, command string) Question {
+	return Question{
+		Kind:    RunWrittenFile,
+		Title:   "this runs a file written earlier in this turn: " + file,
+		Detail:  command,
+		Choices: confirmChoices(), Default: ChoiceReject,
+	}
+}
+
 // UndoConfirmQuestion asks before undoing the last answer's file changes.
 func UndoConfirmQuestion(title string) Question {
 	return Question{Kind: UndoConfirm, Title: title, Choices: confirmChoices(), Default: ChoiceReject}
@@ -218,7 +233,9 @@ func (q Question) Subject() string {
 // NeverAutoAnswered reports whether a frontend must refuse to answer this
 // question from approve-all or auto-approve state. The code-running write
 // question is the only one: it always requires the user.
-func (q Question) NeverAutoAnswered() bool { return q.Kind == SensitiveWrite }
+func (q Question) NeverAutoAnswered() bool {
+	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile
+}
 
 // ChoiceAllowed reports whether a choice is offered by the question.
 func (q Question) ChoiceAllowed(c Choice) bool {

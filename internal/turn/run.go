@@ -619,6 +619,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
 		}
+		if errors.Is(err, agent.ErrRefused) {
+			// The answer already states the refusal; the one-shot run exits with
+			// the dedicated refused code.
+			return 6, "", tok, true
+		}
 		if errors.Is(err, agent.ErrNoAnswer) {
 			fmt.Fprintln(r.errw(), "konsolai: the model returned no answer")
 			return 1, "", tok, true

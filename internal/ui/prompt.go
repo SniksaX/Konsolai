@@ -43,6 +43,13 @@ func (p *Prompter) Confirm(summary, preview string) (Decision, string, error) {
 	return p.confirm(summary, preview, false)
 }
 
+// ConfirmRunWritten asks the separate "this runs a file written earlier in this
+// turn" question. Like ConfirmSensitive it NEVER auto-answers: approve-all and
+// autoApprove (--yes) are both ignored.
+func (p *Prompter) ConfirmRunWritten(summary, preview string) (Decision, string, error) {
+	return p.prompt(summary, preview)
+}
+
 // ConfirmSensitive asks the separate "this file runs code later" question. It
 // NEVER auto-answers: an earlier approve-all decision and autoApprove (--yes)
 // are both ignored, so a frontend cannot skip the explicit prompt. The core

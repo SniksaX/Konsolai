@@ -169,7 +169,7 @@ A new setting is one entry in `internal/config/keys.go`. Secrets are refused: a 
 
 ## Commands
 
-The REPL and one-shot forms share one registry. Requests fall into four intents (`answer`, `lookup`, `act`, `build`), and every command appears in the slash table. The full slash table, REPL details, one-shot stdin rules, exit codes, memory commands, and export are in [docs/commands.md](docs/commands.md).
+The REPL and one-shot forms share one registry. Requests fall into four intents (`answer`, `lookup`, `act`, `build`), and every command appears in the slash table. The full slash table, REPL details, one-shot stdin rules, exit codes (including the refused code 6), memory commands, and export are in [docs/commands.md](docs/commands.md).
 
 ## Safety
 
