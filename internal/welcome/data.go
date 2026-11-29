@@ -96,6 +96,14 @@ type Limits struct {
 	FrameWidth   int
 }
 
+// MemorySource is the session-service subset the welcome reads. *store.Store
+// and the session service both implement it.
+type MemorySource interface {
+	WelcomeMemory(ctx context.Context, profile string, projectID *int64) (facts, sessions int, err error)
+	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
+	ModelRate(ctx context.Context, model string, lastN int) (*float64, error)
+}
+
 // Input is everything Gather needs. Tests inject endpoints, a store, and Now.
 type Input struct {
 	Endpoint       string
@@ -106,7 +114,7 @@ type Input struct {
 	RerankEndpoint string
 	Profile        string
 	ProjectID      *int64
-	Store          *store.Store
+	Store          MemorySource
 	CWD            string
 	Version        string
 	Now            func() time.Time
