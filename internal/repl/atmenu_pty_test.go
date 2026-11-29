@@ -157,7 +157,7 @@ func runAtChild() {
 func startAt(t *testing.T, dir string) *ptyView {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestAtMenuOnPTY$")
-	cmd.Env = append(os.Environ(), "KONSOLAI_PTY_CHILD=at", "KONSOLAI_AT_DIR="+dir, "COLUMNS=100", "INPUTRC=/dev/null")
+	cmd.Env = append(ptyChildEnv(t), "KONSOLAI_PTY_CHILD=at", "KONSOLAI_AT_DIR="+dir, "COLUMNS=100", "INPUTRC=/dev/null")
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
