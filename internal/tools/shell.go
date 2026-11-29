@@ -97,8 +97,10 @@ type shellArgs struct {
 }
 
 type shellAction struct {
+	guard        *safety.Guard
 	cmd          string
 	cwd          string
+	createCwd    bool
 	timeout      time.Duration
 	waitDelay    time.Duration
 	out          io.Writer
@@ -155,6 +157,70 @@ func rewriteLeadingCD(cmd, cwd string) (string, string, bool) {
 	return rest, cwd, true
 }
 
+// rewriteLeadingMkdir turns a leading "mkdir [-p] DIR && rest" or
+// "mkdir [-p] DIR; rest" into cwd=DIR for the rest, but only when DIR resolves
+// inside a named or plan root. The directory is created before the rest runs.
+func rewriteLeadingMkdir(cmd, cwd string, guard *safety.Guard) (string, string, bool) {
+	s := strings.TrimLeft(cmd, " \t\n")
+	if !strings.HasPrefix(s, "mkdir ") && !strings.HasPrefix(s, "mkdir\t") {
+		return cmd, cwd, false
+	}
+	i := 5
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	word, next, ok := takeShellWord(s, i)
+	for ok && strings.HasPrefix(word, "-") {
+		for next < len(s) && (s[next] == ' ' || s[next] == '\t') {
+			next++
+		}
+		word, next, ok = takeShellWord(s, next)
+	}
+	dir := word
+	if !ok || dir == "" || strings.HasPrefix(dir, "-") {
+		return cmd, cwd, false
+	}
+	for next < len(s) && (s[next] == ' ' || s[next] == '\t') {
+		next++
+	}
+	if next >= len(s) {
+		return cmd, cwd, false
+	}
+	sep := 0
+	switch {
+	case strings.HasPrefix(s[next:], "&&"):
+		sep = 2
+	case s[next] == ';':
+		sep = 1
+	default:
+		return cmd, cwd, false
+	}
+	rest := strings.TrimSpace(s[next+sep:])
+	if rest == "" {
+		return cmd, cwd, false
+	}
+	base := strings.TrimSpace(cwd)
+	if base == "" || base == "." {
+		base = guard.Base()
+	}
+	target := dir
+	if strings.HasPrefix(target, "~") {
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			return cmd, cwd, false
+		}
+		target = filepath.Join(home, strings.TrimPrefix(target, "~"))
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(base, target)
+	}
+	resolved, err := guard.ResolvePath(target)
+	if err != nil || !guard.InsideExtra(resolved) {
+		return cmd, cwd, false
+	}
+	return rest, resolved, true
+}
+
 func takeShellWord(s string, i int) (string, int, bool) {
 	if i >= len(s) {
 		return "", i, false
@@ -196,6 +262,14 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if rewritten, dir, ok := rewriteLeadingCD(cmd, args.Cwd); ok {
 		cmd = rewritten
 		args.Cwd = dir
+	}
+	createCwd := false
+	if t.guard != nil {
+		if rest, dir, ok := rewriteLeadingMkdir(cmd, args.Cwd, t.guard); ok {
+			cmd = rest
+			args.Cwd = dir
+			createCwd = true
+		}
 	}
 	if reCD.MatchString(cmd) {
 		return nil, errors.New("do not use cd; set the cwd argument instead (relative to the current directory)")
@@ -247,12 +321,15 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	return &shellAction{cmd: cmd, cwd: resolved, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive}, nil
+	return &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive}, nil
 }
 
 func (a *shellAction) Summary() string { return "run: " + CommandHeadline(a.cmd) }
 func (a *shellAction) Preview() string {
 	preview := ""
+	if shown := displayCommandPaths(a.guard, a.cmd); shown != a.cmd {
+		preview = shown
+	}
 	if strings.Count(strings.TrimRight(a.cmd, "\n"), "\n") != 0 {
 		preview = a.cmd
 	}
@@ -271,6 +348,11 @@ func (a *shellAction) SensitiveReason() string { return a.sensitive }
 func (a *shellAction) PlanCommand() string     { return a.cmd }
 
 func (a *shellAction) Run(ctx context.Context) (Result, error) {
+	if a.createCwd {
+		if err := os.MkdirAll(a.cwd, 0o755); err != nil {
+			return Result{Output: err.Error(), IsError: true, Meta: err.Error()}, nil
+		}
+	}
 	if fi, err := os.Stat(a.cwd); err != nil || !fi.IsDir() {
 		msg := fmt.Sprintf("cwd does not exist: %s", a.cwd)
 		if err != nil && !os.IsNotExist(err) {
