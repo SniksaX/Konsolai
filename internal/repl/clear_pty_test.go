@@ -138,7 +138,7 @@ func startClear(t *testing.T, mode string, pin bool) (*exec.Cmd, *os.File) {
 		pinVal = "1"
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^Test(ClearHeader|PinnedHeader)OnPTY$")
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(ptyChildEnv(t),
 		"KONSOLAI_PTY_CHILD=clear",
 		"KONSOLAI_CLEAR_MODE="+mode,
 		"KONSOLAI_PIN="+pinVal,
