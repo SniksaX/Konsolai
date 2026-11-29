@@ -269,6 +269,12 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 			cmd = rest
 			args.Cwd = dir
 			createCwd = true
+			// The mkdir rewrite created the named/plan root, so a following
+			// "cd <same root> && rest" is the same target.
+			if rewritten, cdDir, ok := rewriteLeadingCD(cmd, args.Cwd); ok {
+				cmd = rewritten
+				args.Cwd = cdDir
+			}
 		}
 	}
 	if reCD.MatchString(cmd) {
