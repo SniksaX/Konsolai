@@ -207,3 +207,21 @@ func TestRunWrittenEffectiveCwdRefusedByYes(t *testing.T) {
 		t.Fatalf("--yes asked instead of refusing: %q", conf.asked)
 	}
 }
+
+// TestRunWrittenLeadingCDRewrite covers the leading-cd rewrite: the effective
+// cwd comes from the rewritten shell action, not the guard base.
+func TestRunWrittenLeadingCDRewrite(t *testing.T) {
+	g, _, named := namedRootGuard(t)
+	build := filepath.Join(named, "build.sh")
+	conf, err := runInNamedRoot(t, g, []llm.Message{
+		assistant(call("w1", "write_file", `{"path":"`+build+`","content":"echo hi"}`)),
+		assistant(call("r1", "run_shell", shellCallJSON("", "cd "+named+" && ./build.sh"))),
+		assistant(call("f1", "finish", `{"summary":"done"}`)),
+	})
+	if !errorsIsRefused(err) {
+		t.Fatalf("err %v, want refused", err)
+	}
+	if len(conf.asked) != 1 || !strings.Contains(conf.asked[0], "build.sh") {
+		t.Fatalf("run question %q", conf.asked)
+	}
+}
