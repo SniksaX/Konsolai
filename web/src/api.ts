@@ -9,6 +9,7 @@ import type {
   SessionsQuery,
   SessionsResponse,
   SessionDetail,
+  StatusResponse,
   StreamEventType,
   StreamFrame,
   TrajectoryResponse,
@@ -19,12 +20,16 @@ import type {
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status: number;
+  readonly method: string;
+  readonly path: string;
 
-  constructor(code: ApiErrorCode, message: string, status: number) {
+  constructor(code: ApiErrorCode, message: string, status: number, method = "", path = "") {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.method = method;
+    this.path = path;
   }
 }
 
@@ -39,11 +44,14 @@ export interface StreamHandlers {
   readonly onEvent: (frame: StreamFrame) => void;
   readonly onError: (error: Error) => void;
   readonly onOpen?: () => void;
+  readonly onIdle?: () => void;
   readonly onReconnect?: (attempt: number) => void;
 }
 
 export interface WebClient {
   bootstrap(): Promise<Bootstrap>;
+  /** Optional because an older adapter may not expose GET /api/status yet. */
+  status?(): Promise<StatusResponse>;
   sessions(query?: SessionsQuery): Promise<SessionsResponse>;
   session(id: string): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
@@ -76,7 +84,7 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   return isErrorCode(error["code"]) && typeof error["message"] === "string";
 }
 
-async function errorFrom(response: Response): Promise<ApiError> {
+async function errorFrom(response: Response, method = "", path = ""): Promise<ApiError> {
   let code: ApiErrorCode = "internal";
   let message = response.statusText.length > 0 ? response.statusText : `request failed (${response.status})`;
   try {
@@ -88,7 +96,7 @@ async function errorFrom(response: Response): Promise<ApiError> {
   } catch {
     // A non-JSON error body keeps the status line text.
   }
-  return new ApiError(code, message, response.status);
+  return new ApiError(code, message, response.status, method, path);
 }
 
 export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
@@ -228,6 +236,10 @@ export class ApiClient implements WebClient {
     return this.request<Bootstrap>("/api/bootstrap");
   }
 
+  async status(): Promise<StatusResponse> {
+    return this.request<StatusResponse>("/api/status");
+  }
+
   async sessions(query?: SessionsQuery): Promise<SessionsResponse> {
     const params = new URLSearchParams();
     if (query?.project !== undefined && query.project.length > 0) {
@@ -291,8 +303,14 @@ export class ApiClient implements WebClient {
             headers,
             signal: controller.signal,
           });
+          if (response.status === 204) {
+            // The contract returns 204 for a session with no active turn: idle
+            // is not an error and there is nothing to stream yet.
+            handlers.onIdle?.();
+            return;
+          }
           if (!response.ok) {
-            const error = await errorFrom(response);
+            const error = await errorFrom(response, "GET", url.pathname + url.search);
             // A missing adapter (404/501) and a refused cookie (401/403) do
             // not heal by reconnecting; tell the UI and stop.
             if (error.status === 401 || error.status === 403 || error.status === 404 || error.status === 501) {
@@ -348,7 +366,7 @@ export class ApiClient implements WebClient {
       headers: { ...headers, ...init?.headers },
     });
     if (!response.ok) {
-      throw await errorFrom(response);
+      throw await errorFrom(response, init?.method ?? "GET", path);
     }
     return (await response.json()) as T;
   }
@@ -364,7 +382,7 @@ export class ApiClient implements WebClient {
       headers: { ...headers, ...init?.headers },
     });
     if (!response.ok) {
-      throw await errorFrom(response);
+      throw await errorFrom(response, init?.method ?? "GET", path);
     }
   }
 }
