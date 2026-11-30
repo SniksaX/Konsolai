@@ -466,3 +466,18 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
+
+// Shutdown cancels the active turn (if any) and releases its pending
+// questions. The server stops listening; a second signal is the caller's
+// decision.
+func (s *Server) Shutdown() {
+	if s == nil {
+		return
+	}
+	s.turnMu.Lock()
+	lt := s.active
+	s.turnMu.Unlock()
+	if lt != nil {
+		lt.cancel()
+	}
+}

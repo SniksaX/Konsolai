@@ -45,6 +45,7 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	go func() { errCh <- httpSrv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
+		srv.Shutdown()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdown)
