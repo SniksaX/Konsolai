@@ -28,16 +28,30 @@ import (
 
 // runWebCommand serves the local web UI. It is the "web" subcommand and is
 // handled before the normal request parser because "web" is not a request.
-// nonInteractiveConfirmer refuses every question: the browser cannot answer
-// until the approval step lands, and nothing may be auto-approved.
-type nonInteractiveConfirmer struct{}
-
-func (nonInteractiveConfirmer) Confirm(string, string) (interaction.Decision, string, error) {
-	return interaction.Reject, "", nil
+// webConfirmer adapts the neutral question seam to agent.Confirmer. The
+// interaction.Policy has already applied the never-auto and approve-all rules.
+type webConfirmer struct {
+	ctx context.Context
+	ask interaction.Interactor
 }
 
-func (nonInteractiveConfirmer) ConfirmForced(string, string) (interaction.Decision, string, error) {
-	return interaction.Reject, "", nil
+func (w webConfirmer) Confirm(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.PlanApprovalQuestion(title, preview))
+}
+
+func (w webConfirmer) ConfirmForced(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.OutsidePlanQuestion(title, preview))
+}
+
+func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision, string, error) {
+	if w.ask == nil {
+		return interaction.Reject, "", nil
+	}
+	ans, err := w.ask.Ask(w.ctx, q)
+	if err != nil {
+		return interaction.Cancelled, "", err
+	}
+	return ans.Decision(), "", nil
 }
 
 func runWebCommand(args []string) int {
@@ -93,14 +107,15 @@ func runWebCommand(args []string) int {
 	runner := app.NewRunner(app.RunnerOptions{
 		Profile: profile, Config: configSvc, Client: client, Mem: mem,
 		Runtime: rt, Out: io.Discard, Err: io.Discard, Version: version,
-		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
-			return nonInteractiveConfirmer{}, func() {}, nil
-		},
 	})
-	startTurn := func(ctx context.Context, req web.TurnRequest, sink event.Sink) turn.Result {
+	startTurn := func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
 		// One turn is active per process, so the shared runner is safe to reuse:
-		// the per-turn sink is attached immediately before the run.
+		// the per-turn sink and question seam are attached immediately before
+		// the run. The question answers go through the shared interaction.Policy.
 		runner.Sink = sink
+		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
+			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
+		}
 		cwd, _ := os.Getwd()
 		return runner.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: cwd, Plain: true})
 	}
