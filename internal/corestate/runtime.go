@@ -1,7 +1,7 @@
 // Package corestate owns the mutable policy state of one core runtime.
 //
-// A Runtime is created once at process entry (or once per isolated core, for a
-// second frontend) and passed down explicitly. Two Runtime values never share a
+// A Runtime is created once at process entry (or once per isolated core, so
+// another session in the same process has its own) and passed down explicitly. Two Runtime values never share a
 // decision: a remote-use decline, an MCP private-server confirmation, or an llm
 // tool_choice/reasoning downgrade held by one is invisible to the other.
 //
@@ -79,8 +79,8 @@ func (r *Runtime) LLM() *LLMPolicy {
 }
 
 // SessionState is the per-session handle passed into one turn. It shares its
-// Runtime's policy today; the handle exists so a future frontend can give one
-// session a narrower view without a new global.
+// Runtime's policy today; the handle lets one session take a narrower view
+// without a new global.
 type SessionState struct {
 	mu      sync.Mutex
 	runtime *Runtime
