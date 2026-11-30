@@ -42,6 +42,13 @@ CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
     "internal/config/recordings_batch3_data_test.go": 4,
 }
+# Later test-setup fixes add lines beside the safety key; they must not remove
+# or rewrite an expected byte (the key lines are still checked line by line).
+EXTRA_SETUP_ADDED = {
+    "internal/commands/step0_recordings_test.go": [
+        '\tt.Setenv("KONSOLAI_CHROME", "")',
+    ],
+}
 
 
 def git(*args: str) -> str:
@@ -84,6 +91,14 @@ def main() -> int:
 
     for path, count in CONST_FILES.items():
         removed, got = diff_lines(path)
+        extras = list(EXTRA_SETUP_ADDED.get(path, []))
+        for extra in list(extras):
+            if extra in got:
+                got.remove(extra)
+                extras.remove(extra)
+        if extras:
+            errors.append(f"{path}: unexpected setup additions {extras}")
+            continue
         if len(removed) != count or len(got) != count:
             errors.append(f"{path}: expected {count} changed lines, got {len(removed)}/{len(got)}")
             continue
