@@ -196,13 +196,18 @@ func skipWithoutChrome(t *testing.T) {
 		// have; skip instead of running a render that cannot start.
 		t.Skip("KONSOLAI_CHROME does not exist")
 	}
-	for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave", "brave-browser"} {
+	for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome"} {
 		if _, err := exec.LookPath(name); err == nil {
 			return
 		}
 	}
-	if _, err := docrender.FindChrome(); err == nil {
-		return
+	// A browser installed for the desktop (for example Brave) can hang in a
+	// minimal test environment; only render when one of the canonical headless
+	// browsers or an explicit KONSOLAI_CHROME is available.
+	if p, err := docrender.FindChrome(); err == nil {
+		if base := strings.ToLower(filepath.Base(p)); !strings.Contains(base, "brave") {
+			return
+		}
 	}
 	t.Skip("needs chromium")
 }
