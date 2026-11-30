@@ -81,7 +81,7 @@ func TestStartTurnEmitsOrderedAnswerEvents(t *testing.T) {
 	profile := config.Builtin()
 	profile.Name = "default"
 	var errBuf bytes.Buffer
-	start := func(ctx context.Context, req TurnRequest, sink event.Sink) turn.Result {
+	start := func(ctx context.Context, req TurnRequest, sink event.Sink, _ interaction.Interactor) turn.Result {
 		r := &turn.Runner{
 			Profile: profile, Client: client,
 			Mem: memory.NewGuard(nil, nil), Out: io.Discard, Err: &errBuf,
@@ -92,7 +92,7 @@ func TestStartTurnEmitsOrderedAnswerEvents(t *testing.T) {
 		return r.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: cwd, Plain: true})
 	}
 	rec := &recorder{}
-	res := start(context.Background(), TurnRequest{Text: "say hello"}, rec)
+	res := start(context.Background(), TurnRequest{Text: "say hello"}, rec, nil)
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d answer %q err %q", res.ExitCode, res.Answer, errBuf.String())
 	}
