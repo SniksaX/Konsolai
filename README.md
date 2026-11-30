@@ -175,6 +175,10 @@ A new setting is one entry in `internal/config/keys.go`. Secrets are refused: a 
 
 The REPL and one-shot forms share one registry. Requests fall into four intents (`answer`, `lookup`, `act`, `build`), and every command appears in the slash table. The full slash table, REPL details, one-shot stdin rules, exit codes (including the refused code 6), memory commands, and export are in [docs/commands.md](docs/commands.md).
 
+## Web UI
+
+`konsolai web` serves a local web frontend over the same core. It binds only to 127.0.0.1, prints a token URL, sets an HttpOnly SameSite=Strict cookie and serves the embedded build, so no Node is needed to run it. The page has a project/session sidebar, a Chat view with tool and plan activity, a Trajectory timeline, question cards for the same approvals as the terminal, a composer with model and approval mode, and a stats footer. The terminal and the web UI run the same Go core and security rules; see [docs/web.md](docs/web.md) and the API contract [docs/web-api.md](docs/web-api.md). One turn is active at a time in a process.
+
 ## Safety
 
 Build turns are planned and approved before any write. Act turns need a plan only at high effort. After approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
