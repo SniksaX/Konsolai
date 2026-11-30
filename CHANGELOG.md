@@ -16,7 +16,6 @@
 
 ### Known issues
 - Session history and memory still require Postgres; without it the documented local fallback is used.
-- The headless test package still reaches terminal packages through the command registry; the remaining headless cleanup is the next cycle.
 
 ## v0.5.1
 
