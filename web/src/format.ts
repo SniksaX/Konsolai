@@ -1,6 +1,6 @@
 // Small, dependency-free formatters shared by the chat and trajectory views.
 
-import type { Decision, Lane, SessionStatus, TurnStats } from "./types";
+import type { Decision, Lane, ModelStatus, SessionStatus, TurnStats } from "./types";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -69,6 +69,22 @@ export function formatBytes(bytes: number): string {
     return `${bytes} B`;
   }
   return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+/** formatVersion keeps exactly one leading v: the backend may already stamp it. */
+export function formatVersion(app: string): string {
+  const trimmed = app.trim();
+  if (trimmed.length === 0) {
+    return "dev";
+  }
+  return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
+}
+
+export function modelStatusLabel(status: ModelStatus): string {
+  if (status === "up" || status === "online") {
+    return "online";
+  }
+  return status;
 }
 
 export function statusLabel(status: SessionStatus): string {
