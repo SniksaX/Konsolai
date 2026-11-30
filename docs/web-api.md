@@ -73,3 +73,21 @@ The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that i
 
 ## Assets
 `GET /` and `/assets/*` serve the embedded `internal/web/dist` build. Unknown paths return `404`. `index.html` is served for `/`, never for API paths.
+
+## Additions for the live UI
+
+`GET /api/status` → `200`
+```json
+{"models": [{"name": "main", "model": "…", "remote": false, "status": "checking", "checked_at": "RFC3339"}]}
+```
+`status` is `checking`, `online`, `degraded` or `offline`, from the same probe the terminal welcome uses; the answer is cached and refreshed at most every 30 s. The endpoint never returns an endpoint URL.
+
+`GET /api/sessions/{id}/trajectory` → `200`
+```json
+{"events": [{"id": "…", "kind": "USER|ASSISTANT|TOOL|CONTEXT", "lane": "input|model|tools", "summary": "…", "detail": "…", "start": "RFC3339", "duration_ms": 0, "tokens": 0, "result": "…"}]}
+```
+Fields that were not stored are `null`. It reads only the SessionService; no new storage.
+
+Optional commands API: `GET /api/commands` → `200 {"commands":[{"name":"…","description":"…","class":"data"}]}` for the Data-class commands; `POST /api/commands/run` body `{"name":"…","args":["…"]}` runs a Data command through the registry and returns `{"result": <result.Result JSON>}`. Interactive and TerminalOnly commands are refused with `403 {"error":{"code":"forbidden","message":"…"}}`. When absent both answer 501.
+
+`GET /events` for a session with no active turn returns `204 No Content` (no stream), so a finished session never produces a spurious "not available" error. Any other event-stream request keeps the SSE contract.
