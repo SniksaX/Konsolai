@@ -1,0 +1,75 @@
+# Web API contract (v1)
+
+`konsolai web [--port N] [--no-open]` serves a local UI over the same core. It binds `127.0.0.1` only. The server prints one URL containing a random token and opens the browser when possible. All responses are JSON unless noted; all API/SSE requests require the cookie set by the first exchange. The contract is versioned `v1`.
+
+## Security model
+
+- First exchange: `GET /?token=<256-bit-token>` sets `konsolai_web=<new-token>; HttpOnly; SameSite=Strict; Path=/` and redirects (302) to `/`. The token is compared in constant time. Every later API, SSE and asset request with the cookie is accepted; a request without it gets `401 {"error":{"code":"unauthorized","message":...}}`.
+- `Host` must be `127.0.0.1:<port>` or `localhost:<port>`. `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`. A mismatch gets `403`.
+- No CORS headers are ever sent. Every response sets:
+  - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+  - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
+  - `Cache-Control: no-store` on API and SSE.
+- Request bodies are capped at 1 MiB; at most 8 concurrent SSE connections; asset paths are cleaned and must stay under the embedded `dist/`.
+- Server-side markdown uses goldmark with raw HTML disabled and unsafe links disabled; output is sanitized HTML with chroma classes. The browser never parses model-controlled HTML otherwise.
+- Secrets never cross the API: no environment values, no secrets file, no raw config, no MCP command lines.
+
+## Bootstrap
+
+`GET /api/bootstrap` → `200`
+```json
+{
+  "version": "v1", "app": "0.7.0", "cwd": "/abs/path", "history": "saved",
+  "models": [{"name": "main", "model": "…", "remote": false, "status": "up|checking|offline"}],
+  "approval": "ask|all_safe",
+  "capabilities": {"web": true, "trajectory": true, "commands": true, "files": true}
+}
+```
+`history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend.
+
+## Sessions
+
+`GET /api/sessions?project=<id|all>&q=<text>` → `200`
+```json
+{"projects": [{"id": "…", "name": "…", "sessions": [{"id": "…", "title": "…", "status": "finished|failed|active", "age_ms": 120000, "updated_at": "RFC3339"}]}]}
+```
+`GET /api/sessions/{id}` → `200`
+```json
+{"id": "…", "title": "…", "status": "…", "created_at": "…", "updated_at": "…",
+ "messages": [{"seq": 1, "role": "user|assistant|tool", "content": "…", "html": "<p>…</p>", "tool_calls": [], "tool_call_id": "", "cwd": "…"}],
+ "actions": [{"seq": 2, "tool": "…", "kind": "…", "decision": "…", "is_error": false, "duration_ms": 0, "output": "…"}],
+ "file_changes": [{"path": "…", "existed": true, "before_hash": "…", "after_hash": "…", "diff": "…"}]}
+```
+`GET /api/sessions/{id}/trajectory` → `200`
+```json
+{"events": [{"id": "…", "kind": "USER|ASSISTANT|TOOL|CONTEXT", "lane": "input|model|tools", "summary": "…", "detail": "…", "start": "RFC3339", "duration_ms": 0, "tokens": 0, "result": "…"}]}
+```
+Fields that were not stored are `null`.
+
+## Turns
+
+`POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional"}`
+→ `201 {"turn_id": "…", "session_id": "…"}`. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
+`POST /api/turns/{id}/cancel` → `204` (the same cancellation as Ctrl+C).
+`POST /api/turns/{id}/answer` body `{"question_id": "…", "decision": "approve|reject|approve_all|quit", "choice": 0}` → `204`. `decision` is required only where the question offers it; `choice` selects an option when `choices` is non-empty. Answers for unknown/expired questions return `404`; a question that is never auto-answerable rejects `approve_all`/`quit` only as the core allows (the buttons sent are exactly `Question.Choices`).
+
+## SSE
+
+`GET /events?session=<id>` (or `?turn=<id>`) → `text/event-stream`. Each frame:
+```
+id: <monotonic-id>
+event: <event-type>
+data: <event JSON as internal/event.Marshal>
+```
+`event-type` is the versioned `internal/event` type name (`turn_started`, `text_delta`, `tool_started`, …). A question is published as:
+```
+event: question
+data: {"version":1,"type":"question","data":{"question_id":"…","kind":"plan_approval","title":"…","detail":"…","choices":[{"label":"…","decision":"approve"}]}}
+```
+The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). The stream ends after `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s.
+
+## Errors
+`{"error":{"code":"unauthorized|forbidden|busy|not_found|bad_request|internal","message":"…"}}` with the matching 4xx/5xx status. Error messages never contain a URL, key, token or file contents.
+
+## Assets
+`GET /` and `/assets/*` serve the embedded `internal/web/dist` build. Unknown paths return `404`. `index.html` is served for `/`, never for API paths.
