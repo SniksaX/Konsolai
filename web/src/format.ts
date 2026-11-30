@@ -1,0 +1,139 @@
+// Small, dependency-free formatters shared by the chat and trajectory views.
+
+import type { Decision, Lane, SessionStatus, TurnStats } from "./types";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export function cx(...names: readonly (string | false | null | undefined)[]): string {
+  return names.filter((name): name is string => typeof name === "string" && name.length > 0).join(" ");
+}
+
+export function formatAge(ageMs: number | null): string {
+  if (ageMs === null || ageMs < 0) {
+    return "unknown";
+  }
+  if (ageMs < MINUTE) {
+    return "now";
+  }
+  if (ageMs < HOUR) {
+    return `${Math.floor(ageMs / MINUTE)}m ago`;
+  }
+  if (ageMs < DAY) {
+    return `${Math.floor(ageMs / HOUR)}h ago`;
+  }
+  return `${Math.floor(ageMs / DAY)}d ago`;
+}
+
+export function formatTimestamp(value: string | null): string {
+  if (value === null) {
+    return "not recorded";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export function formatMs(ms: number | null): string {
+  if (ms === null) {
+    return "n/a";
+  }
+  if (ms < 1000) {
+    return `${ms} ms`;
+  }
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+}
+
+export function formatNs(ns: number | null | undefined): string {
+  if (ns === null || ns === undefined) {
+    return "n/a";
+  }
+  return formatMs(ns / 1_000_000);
+}
+
+export function formatTokens(tokens: number | null | undefined): string {
+  if (tokens === null || tokens === undefined || tokens <= 0) {
+    return "0";
+  }
+  if (tokens < 1000) {
+    return String(tokens);
+  }
+  return `${(tokens / 1000).toFixed(tokens < 10_000 ? 1 : 0)}k`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+export function statusLabel(status: SessionStatus): string {
+  if (status === "active") {
+    return "active";
+  }
+  if (status === "failed") {
+    return "failed";
+  }
+  return "finished";
+}
+
+export function laneLabel(lane: Lane): string {
+  if (lane === "model") {
+    return "Model";
+  }
+  if (lane === "tools") {
+    return "Tools";
+  }
+  return "Input";
+}
+
+export function decisionLabel(decision: Decision): string {
+  if (decision === "approve") {
+    return "Approve";
+  }
+  if (decision === "approve_all") {
+    return "Approve all";
+  }
+  if (decision === "reject") {
+    return "Reject";
+  }
+  return "Quit";
+}
+
+export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted" {
+  if (decision === "approve" || decision === "approve_all") {
+    return "ok";
+  }
+  if (decision === "reject") {
+    return "warn";
+  }
+  return "muted";
+}
+
+export function statsSummary(stats: TurnStats): string {
+  const parts: string[] = [`${stats.steps} step${stats.steps === 1 ? "" : "s"}`];
+  const tokens = (stats.prompt_tokens ?? 0) + (stats.completion_tokens ?? 0);
+  if (tokens > 0) {
+    parts.push(`${formatTokens(tokens)} tokens`);
+  }
+  const model = formatNs(stats.model_time_ns ?? 0);
+  if (model !== "0 ms") {
+    parts.push(`model ${model}`);
+  }
+  if ((stats.tool_time_ns ?? 0) > 0) {
+    parts.push(`tools ${formatNs(stats.tool_time_ns)}`);
+  }
+  return parts.join(" · ");
+}
+
+export function humanKind(kind: string): string {
+  return kind
+    .toLowerCase()
+    .split("_")
+    .map((word) => (word.length === 0 ? word : word[0]?.toUpperCase() + word.slice(1)))
+    .join(" ");
+}

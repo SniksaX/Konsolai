@@ -1,0 +1,12 @@
+{
+  "events": [
+    { "id": "ev_1", "kind": "USER", "lane": "input", "summary": "Retry the flaky upload test", "detail": "The upload test fails about one run in twenty. Can you find the race and fix it?", "start": "2026-11-30T19:10:02Z", "duration_ms": 0, "tokens": 18, "result": null },
+    { "id": "ev_2", "kind": "CONTEXT", "lane": "input", "summary": "Snapshot: /work/atlas, main qwen3-coder-30b", "detail": "Project snapshot, facts and tool catalogue assembled for the turn.", "start": "2026-11-30T19:10:02.100Z", "duration_ms": 12, "tokens": 640, "result": null },
+    { "id": "ev_3", "kind": "ASSISTANT", "lane": "model", "summary": "Read the test and the worker", "detail": "Model decided to read internal/upload/upload_test.go and internal/upload/worker.go.", "start": "2026-11-30T19:10:03Z", "duration_ms": 1840, "tokens": 212, "result": "two read_file calls" },
+    { "id": "ev_4", "kind": "TOOL", "lane": "tools", "summary": "read_file upload_test.go", "detail": "internal/upload/upload_test.go", "start": "2026-11-30T19:10:04.900Z", "duration_ms": 4, "tokens": 0, "result": "approved" },
+    { "id": "ev_5", "kind": "TOOL", "lane": "tools", "summary": "read_file worker.go", "detail": "internal/upload/worker.go", "start": "2026-11-30T19:10:04.910Z", "duration_ms": 3, "tokens": 0, "result": "approved" },
+    { "id": "ev_6", "kind": "ASSISTANT", "lane": "model", "summary": "Arm the retry timer after recording", "detail": "Proposed the worker fix and explained the race.", "start": "2026-11-30T19:10:05Z", "duration_ms": 2320, "tokens": 188, "result": "final answer" },
+    { "id": "ev_7", "kind": "TOOL", "lane": "tools", "summary": "write_file worker.go", "detail": "Move armRetry behind record(outcome) and guard retryable.", "start": "2026-11-30T19:10:07.400Z", "duration_ms": 9, "tokens": 0, "result": "approved" },
+    { "id": "ev_8", "kind": "CONTEXT", "lane": "input", "summary": "Stats: 4 steps, 1 tool call group", "detail": "prompt 1640 tokens, completion 400 tokens, model 4160 ms, tools 16 ms.", "start": "2026-11-30T19:10:07.500Z", "duration_ms": 0, "tokens": 400, "result": "finished" }
+  ]
+}

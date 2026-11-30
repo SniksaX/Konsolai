@@ -1,0 +1,113 @@
+import * as React from "react";
+import type { Bootstrap, SessionDetail } from "../types";
+import { cx, formatTimestamp, statusLabel } from "../format";
+import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute } from "../icons";
+
+export type ViewTab = "chat" | "trajectory";
+
+export interface TopBarProps {
+  readonly bootstrap: Bootstrap;
+  readonly session: SessionDetail | null;
+  readonly tab: ViewTab;
+  readonly turnActive: boolean;
+  readonly onTab: (tab: ViewTab) => void;
+  readonly onToggleSidebar: () => void;
+  readonly onNewSession: () => void;
+}
+
+export function TopBar({
+  bootstrap,
+  session,
+  tab,
+  turnActive,
+  onTab,
+  onToggleSidebar,
+  onNewSession,
+}: TopBarProps): React.ReactElement {
+  const remoteModels = bootstrap.models.filter((model) => model.remote);
+  const tabs: readonly { readonly id: ViewTab; readonly label: string; readonly icon: React.ReactElement }[] = [
+    { id: "chat", label: "Chat", icon: <IconChat /> },
+    { id: "trajectory", label: "Trajectory", icon: <IconRoute /> },
+  ];
+  return (
+    <header className="topbar">
+      <div className="topbar__leading">
+        <button type="button" className="icon-button topbar__menu" onClick={onToggleSidebar} aria-label="Open sessions">
+          <IconMenu />
+        </button>
+        <div className="topbar__title">
+          <div className="topbar__heading">
+            <h1>{session?.title ?? "Konsolai"}</h1>
+            {session !== null ? (
+              <span className={cx("badge", `badge--${session.status}`)}>
+                {turnActive ? (
+                  <React.Fragment>
+                    <span className="pulse-dot" aria-hidden="true" /> running
+                  </React.Fragment>
+                ) : (
+                  statusLabel(session.status)
+                )}
+              </span>
+            ) : (
+              <span className="badge badge--muted">no session</span>
+            )}
+          </div>
+          <p className="topbar__subtitle">
+            <code>{bootstrap.cwd}</code>
+            {session !== null ? <span>updated {formatTimestamp(session.updated_at)}</span> : null}
+          </p>
+        </div>
+      </div>
+
+      <div className="topbar__trailing">
+        <div className="model-chips" aria-label="Active models">
+          {bootstrap.models.slice(0, 2).map((model) => (
+            <span key={model.name} className="model-chip" title={`${model.name}: ${model.model}`}>
+              <span className={cx("status-dot", `status-dot--${model.status}`)} aria-hidden="true" />
+              <span className="model-chip__name">{model.model}</span>
+              <span className="model-chip__role">{model.name}</span>
+              {model.remote ? (
+                <span className="tag tag--remote">
+                  <IconCloud size={12} /> remote
+                </span>
+              ) : null}
+            </span>
+          ))}
+          {remoteModels.length > 0 ? <span className="sr-only">{remoteModels.length} remote models configured</span> : null}
+        </div>
+
+        <div className="tabs" role="tablist" aria-label="Session views">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              id={`tab-${item.id}`}
+              type="button"
+              role="tab"
+              className={cx("tab", tab === item.id && "tab--active")}
+              aria-selected={tab === item.id}
+              aria-controls={`panel-${item.id}`}
+              tabIndex={tab === item.id ? 0 : -1}
+              disabled={item.id === "trajectory" && !bootstrap.capabilities.trajectory}
+              onClick={() => {
+                onTab(item.id);
+              }}
+              onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
+                if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  onTab(tab === "chat" ? "trajectory" : "chat");
+                }
+              }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <button type="button" className="icon-button" onClick={onNewSession} aria-label="New session" title="New session (⌘N)">
+          <IconPlus />
+        </button>
+      </div>
+    </header>
+  );
+}

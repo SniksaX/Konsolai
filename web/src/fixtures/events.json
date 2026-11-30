@@ -1,0 +1,20 @@
+[
+  { "version": 1, "type": "turn_started", "data": { "session": "sess_atlas_20e9", "intent": "act", "model": "qwen3-coder-30b", "role": "main", "remote": false } },
+  { "version": 1, "type": "busy", "data": { "id": "turn-spinner", "label": "working", "on": true } },
+  { "version": 1, "type": "tool_started", "data": { "id": "call_1", "tool": "read_file", "summary": "read_file internal/upload/worker.go", "in_plan": true } },
+  { "version": 1, "type": "tool_finished", "data": { "id": "call_1", "ok": true, "summary": "read_file internal/upload/worker.go", "meta": "96 lines", "duration_ns": 4200000 } },
+  { "version": 1, "type": "tool_rejected", "data": { "id": "call_2", "tool": "write_file", "reason": "outside the plan", "args": "write_file internal/upload/worker.go" } },
+  { "version": 1, "type": "plan_shown", "data": { "plan": { "summary": "plan: fix the retry race", "preview": "Move armRetry behind record(outcome).", "steps": ["Read the worker", "Arm the retry after recording the outcome"], "files": ["internal/upload/worker.go"], "commands": ["go test ./internal/upload -count=1"], "mcp_tools": [], "absolute_paths": [] } } },
+  { "version": 1, "type": "confirm_required", "data": { "question": { "question_id": "q_plan_1", "kind": "plan_approval", "title": "plan: fix the retry race", "detail": "Move armRetry behind record(outcome).", "choices": [ { "label": "Yes", "decision": "approve" }, { "label": "No", "decision": "reject" }, { "label": "Yes, for all", "decision": "approve_all" } ] } } },
+  { "version": 1, "type": "question", "data": { "question_id": "q_plan_1", "kind": "plan_approval", "title": "plan: fix the retry race", "detail": "Move armRetry behind record(outcome).", "choices": [ { "label": "Yes", "decision": "approve" }, { "label": "No", "decision": "reject" }, { "label": "Yes, for all", "decision": "approve_all" } ] } },
+  { "version": 1, "type": "text_delta", "data": { "text": "Found it: " } },
+  { "version": 1, "type": "text_delta", "data": { "text": "the retry timer can start before the first send is recorded." } },
+  { "version": 1, "type": "answer_ended", "data": { "text": "Found it: the retry timer can start before the first send is recorded. The fix is to arm the timer after the outcome is stored.", "kind": "final" } },
+  { "version": 1, "type": "diff_stat", "data": { "files": [" internal/upload/worker.go | 4 ++--"] } },
+  { "version": 1, "type": "file_changed", "data": { "path": "internal/upload/worker.go", "kind": "write", "additions": 3, "deletions": 1 } },
+  { "version": 1, "type": "stats_ready", "data": { "stats": { "steps": 4, "rejects": 1, "outside_plan": 0, "mcp_calls": 0, "reasoning_tokens": 0, "max_step_ns": 2320000000, "prompt_tokens": 1640, "completion_tokens": 400, "model_time_ns": 4160000000, "tool_time_ns": 16000000, "intent": "act", "serving": { "name": "main", "id": "qwen3-coder-30b", "role": "main", "remote": false }, "pricing": { "remote": false } } } },
+  { "version": 1, "type": "notice", "data": { "level": "warn", "text": "history is not saved: this session lives in memory only" } },
+  { "version": 1, "type": "turn_ended", "data": { "status": "finished", "exit_code": 0 } },
+  { "version": 1, "type": "context_reset", "data": { "reason": "last event id was evicted; starting from the live tail" } },
+  { "version": 1, "type": "stream_closed", "data": { "reason": "turn_ended" } }
+]

@@ -1,0 +1,375 @@
+// Types for the versioned web API contract in docs/web-api.md. The Go server
+// is the source of truth; the fixtures in ./fixtures mirror every endpoint and
+// event type and this file mirrors their JSON shape.
+
+export const API_VERSION = "v1" as const;
+
+export type HistoryMode = "saved" | "not-saved";
+export type SessionStatus = "finished" | "failed" | "active";
+export type ModelStatus = "up" | "checking" | "offline";
+export type ApprovalPolicy = "ask" | "all_safe";
+export type TurnIntent = "answer" | "lookup" | "act" | "build";
+export type EventKind = "USER" | "ASSISTANT" | "TOOL" | "CONTEXT";
+export type Lane = "input" | "model" | "tools";
+
+export interface ModelInfo {
+  readonly name: string;
+  readonly model: string;
+  readonly remote: boolean;
+  readonly status: ModelStatus;
+}
+
+export interface Capabilities {
+  readonly web: boolean;
+  readonly trajectory: boolean;
+  readonly commands: boolean;
+  readonly files: boolean;
+}
+
+export interface Bootstrap {
+  readonly version: typeof API_VERSION;
+  readonly app: string;
+  readonly cwd: string;
+  readonly history: HistoryMode;
+  readonly models: readonly ModelInfo[];
+  readonly approval: ApprovalPolicy;
+  readonly capabilities: Capabilities;
+}
+
+export interface SessionSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly status: SessionStatus;
+  readonly age_ms: number | null;
+  readonly updated_at: string | null;
+}
+
+export interface ProjectGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly sessions: readonly SessionSummary[];
+}
+
+export interface SessionsResponse {
+  readonly projects: readonly ProjectGroup[];
+}
+
+export type Role = "user" | "assistant" | "tool";
+
+export interface ToolCallFunction {
+  readonly name: string;
+  readonly arguments: string;
+}
+
+export interface ToolCall {
+  readonly id: string;
+  readonly type?: string;
+  readonly function: ToolCallFunction;
+}
+
+export interface Message {
+  readonly seq: number;
+  readonly role: Role;
+  readonly content: string;
+  readonly html: string | null;
+  readonly tool_calls: readonly ToolCall[] | null;
+  readonly tool_call_id: string | null;
+  readonly cwd: string | null;
+}
+
+export interface SessionAction {
+  readonly seq: number;
+  readonly tool: string;
+  readonly kind: string;
+  readonly decision: string;
+  readonly is_error: boolean;
+  readonly duration_ms: number | null;
+  readonly output: string | null;
+}
+
+export interface FileChange {
+  readonly path: string;
+  readonly existed: boolean;
+  readonly before_hash: string | null;
+  readonly after_hash: string | null;
+  readonly diff: string | null;
+}
+
+export interface SessionDetail {
+  readonly id: string;
+  readonly title: string;
+  readonly status: SessionStatus;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly messages: readonly Message[];
+  readonly actions: readonly SessionAction[];
+  readonly file_changes: readonly FileChange[];
+}
+
+export interface TrajectoryEvent {
+  readonly id: string;
+  readonly kind: EventKind;
+  readonly lane: Lane;
+  readonly summary: string;
+  readonly detail: string | null;
+  readonly start: string | null;
+  readonly duration_ms: number | null;
+  readonly tokens: number | null;
+  readonly result: string | null;
+}
+
+export interface TrajectoryResponse {
+  readonly events: readonly TrajectoryEvent[];
+}
+
+export interface TurnRequest {
+  readonly text: string;
+  readonly intent?: TurnIntent;
+  readonly model?: string;
+}
+
+export interface TurnCreated {
+  readonly turn_id: string;
+  readonly session_id: string;
+}
+
+export type QuestionKind =
+  | "plan_approval"
+  | "outside_plan"
+  | "remote_confirm"
+  | "mcp_private"
+  | "set_confirm"
+  | "index_confirm"
+  | "run_confirm"
+  | "undo_confirm"
+  | "sensitive_write"
+  | "run_written_file";
+
+export type Decision = "approve" | "reject" | "approve_all" | "quit";
+
+export interface QuestionChoice {
+  readonly label: string;
+  readonly decision: Decision;
+}
+
+export interface Question {
+  readonly question_id: string;
+  readonly kind: QuestionKind;
+  readonly title: string;
+  readonly detail: string;
+  readonly choices: readonly QuestionChoice[];
+}
+
+export interface AnswerRequest {
+  readonly question_id: string;
+  readonly decision?: Decision;
+  readonly choice?: number;
+}
+
+// Event payloads, mirroring internal/event's JSON. Durations are nanoseconds.
+export interface TurnStartedData {
+  readonly session?: string;
+  readonly intent?: string;
+  readonly model?: string;
+  readonly role?: string;
+  readonly remote?: boolean;
+}
+
+export interface BusyData {
+  readonly id: string;
+  readonly label?: string;
+  readonly on: boolean;
+}
+
+export interface TextDeltaData {
+  readonly text: string;
+}
+
+export type AnswerKind = "stream" | "final";
+
+export interface AnswerEndedData {
+  readonly text: string;
+  readonly kind: AnswerKind;
+}
+
+export interface ToolStartedData {
+  readonly id: string;
+  readonly tool: string;
+  readonly summary?: string;
+  readonly in_plan?: boolean;
+  readonly outside_plan?: boolean;
+  readonly approved_all?: boolean;
+  readonly skipped?: string;
+  readonly notes?: boolean;
+}
+
+export interface ToolFinishedData {
+  readonly id: string;
+  readonly ok: boolean;
+  readonly summary?: string;
+  readonly meta?: string;
+  readonly duration_ns: number;
+}
+
+export interface ToolRejectedData {
+  readonly id: string;
+  readonly tool: string;
+  readonly reason: string;
+  readonly args?: string;
+}
+
+export interface PlanData {
+  readonly summary: string;
+  readonly preview?: string;
+  readonly steps?: readonly string[];
+  readonly files?: readonly string[];
+  readonly commands?: readonly string[];
+  readonly mcp_tools?: readonly string[];
+  readonly absolute_paths?: readonly string[];
+}
+
+export interface PlanShownData {
+  readonly plan: PlanData;
+}
+
+export interface ConfirmRequiredData {
+  readonly question: Question;
+}
+
+export interface DiffStatData {
+  readonly files: readonly string[];
+}
+
+export interface FileChangedData {
+  readonly path: string;
+  readonly kind?: string;
+  readonly additions?: number;
+  readonly deletions?: number;
+}
+
+export interface ServingModel {
+  readonly name?: string;
+  readonly id?: string;
+  readonly role?: string;
+  readonly remote?: boolean;
+}
+
+export interface Pricing {
+  readonly remote?: boolean;
+  readonly price_in?: number;
+  readonly price_out?: number;
+}
+
+export interface TurnStats {
+  readonly steps: number;
+  readonly rejects: number;
+  readonly outside_plan: number;
+  readonly mcp_calls?: number;
+  readonly reasoning_tokens?: number;
+  readonly max_step_ns: number;
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly model_time_ns?: number;
+  readonly tool_time_ns?: number;
+  readonly intent?: string;
+  readonly serving: ServingModel;
+  readonly pricing: Pricing;
+}
+
+export interface StatsReadyData {
+  readonly stats: TurnStats;
+}
+
+export type NoticeLevel = "info" | "warn" | "error" | "muted";
+
+export interface NoticeData {
+  readonly level: NoticeLevel;
+  readonly text: string;
+}
+
+export interface TurnEndedData {
+  readonly status: "finished" | "aborted" | "failed";
+  readonly exit_code: number;
+}
+
+export interface QuestionData {
+  readonly question_id: string;
+  readonly kind: QuestionKind;
+  readonly title: string;
+  readonly detail: string;
+  readonly choices: readonly QuestionChoice[];
+}
+
+export interface ContextResetData {
+  readonly reason?: string;
+}
+
+export interface StreamClosedData {
+  readonly reason?: string;
+}
+
+export type WireEventType =
+  | "turn_started"
+  | "busy"
+  | "text_delta"
+  | "answer_ended"
+  | "tool_started"
+  | "tool_finished"
+  | "tool_rejected"
+  | "plan_shown"
+  | "confirm_required"
+  | "diff_stat"
+  | "file_changed"
+  | "stats_ready"
+  | "notice"
+  | "turn_ended";
+
+export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
+
+export interface StreamEventMap {
+  readonly turn_started: TurnStartedData;
+  readonly busy: BusyData;
+  readonly text_delta: TextDeltaData;
+  readonly answer_ended: AnswerEndedData;
+  readonly tool_started: ToolStartedData;
+  readonly tool_finished: ToolFinishedData;
+  readonly tool_rejected: ToolRejectedData;
+  readonly plan_shown: PlanShownData;
+  readonly confirm_required: ConfirmRequiredData;
+  readonly diff_stat: DiffStatData;
+  readonly file_changed: FileChangedData;
+  readonly stats_ready: StatsReadyData;
+  readonly notice: NoticeData;
+  readonly turn_ended: TurnEndedData;
+  readonly question: QuestionData;
+  readonly context_reset: ContextResetData;
+  readonly stream_closed: StreamClosedData;
+}
+
+export interface StreamFrameOf<T extends StreamEventType> {
+  readonly id: string | null;
+  readonly type: T;
+  readonly data: StreamEventMap[T];
+}
+
+export type StreamFrame = { [K in StreamEventType]: StreamFrameOf<K> }[StreamEventType];
+
+export interface StreamEnvelope {
+  readonly version: number;
+  readonly type: string;
+  readonly data: unknown;
+}
+
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "internal";
+
+export interface ApiErrorBody {
+  readonly error: {
+    readonly code: ApiErrorCode;
+    readonly message: string;
+  };
+}
+
+export interface SessionsQuery {
+  readonly project?: string;
+  readonly q?: string;
+}

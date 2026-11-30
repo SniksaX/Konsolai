@@ -1,0 +1,389 @@
+// Development-only mock transport. It serves the fixtures in ./fixtures and
+// replays a scripted turn, so the whole UI is usable without the Go server.
+// App.tsx imports this module only under import.meta.env.DEV, so it is not in
+// the production bundle.
+
+import { ApiError } from "./api";
+import type { StreamHandlers, StreamTarget, WebClient } from "./api";
+import type {
+  AnswerRequest,
+  Bootstrap,
+  Message,
+  ProjectGroup,
+  Question,
+  SessionDetail,
+  SessionSummary,
+  SessionsQuery,
+  SessionsResponse,
+  StreamEventMap,
+  StreamEventType,
+  StreamFrame,
+  TrajectoryEvent,
+  TrajectoryResponse,
+  TurnCreated,
+  TurnRequest,
+} from "./types";
+import bootstrapFixture from "./fixtures/bootstrap.json";
+import sessionsFixture from "./fixtures/sessions.json";
+import sessionFixture from "./fixtures/session.json";
+import trajectoryFixture from "./fixtures/trajectory.json";
+import errorFixture from "./fixtures/error.json";
+import eventsFixture from "./fixtures/events.json";
+
+const bootstrap = bootstrapFixture as unknown as Bootstrap;
+const seedSessions = sessionsFixture as unknown as SessionsResponse;
+const seedSession = sessionFixture as unknown as SessionDetail;
+const seedTrajectory = trajectoryFixture as unknown as TrajectoryResponse;
+const busyError = errorFixture as unknown as { error: { code: "busy"; message: string } };
+
+interface WireEvent {
+  readonly version: number;
+  readonly type: StreamEventType;
+  readonly data: unknown;
+}
+
+const wireEvents = eventsFixture as unknown as readonly WireEvent[];
+
+function sample<T extends StreamEventType>(type: T): StreamEventMap[T] {
+  const found = wireEvents.find((event) => event.type === type);
+  if (found === undefined) {
+    throw new Error(`web mock: no fixture for event ${type}`);
+  }
+  return found.data as StreamEventMap[T];
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as unknown as T;
+}
+
+function wireQuestion(): Question {
+  return sample("confirm_required").question;
+}
+
+function emptyDetail(summary: SessionSummary): SessionDetail {
+  return {
+    id: summary.id,
+    title: summary.title,
+    status: summary.status,
+    created_at: summary.updated_at ?? new Date().toISOString(),
+    updated_at: summary.updated_at ?? new Date().toISOString(),
+    messages: [],
+    actions: [],
+    file_changes: [],
+  };
+}
+
+export function createMockClient(): WebClient {
+  let projects: ProjectGroup[] = clone(seedSessions.projects) as ProjectGroup[];
+  const details = new Map<string, SessionDetail>();
+  const liveTrajectory = new Map<string, TrajectoryEvent[]>();
+  details.set(seedSession.id, clone(seedSession));
+
+  function summaryFor(id: string): SessionSummary | undefined {
+    for (const project of projects) {
+      const found = project.sessions.find((session) => session.id === id);
+      if (found !== undefined) {
+        return found;
+      }
+    }
+    return undefined;
+  }
+
+  function detailFor(id: string): SessionDetail {
+    const existing = details.get(id);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const summary = summaryFor(id);
+    if (summary === undefined) {
+      throw new ApiError("not_found", `session ${id} not found`, 404);
+    }
+    const detail = emptyDetail(summary);
+    details.set(id, detail);
+    return detail;
+  }
+
+  let activeSessionId = seedSession.id;
+  let openHandlers: StreamHandlers[] = [];
+  let sequence = 0;
+  let activeTurn: { id: string; sessionId: string; cancelled: boolean } | null = null;
+  let pendingQuestion: { turnId: string; resolve: (decision: StreamEventMap["question"]["choices"][number]["decision"]) => void } | null =
+    null;
+
+  function emit<T extends StreamEventType>(type: T, data: StreamEventMap[T]): void {
+    sequence += 1;
+    const event = { id: `mock_${sequence}`, type, data } as unknown as StreamFrame;
+    for (const handlers of openHandlers) {
+      handlers.onEvent(event);
+    }
+  }
+
+  function patchSummary(sessionId: string, patch: Partial<Pick<SessionSummary, "updated_at" | "age_ms" | "status">>): void {
+    projects = projects.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((session) => (session.id === sessionId ? { ...session, ...patch } : session)),
+    }));
+  }
+
+  function appendMessage(sessionId: string, message: Omit<Message, "seq">): void {
+    const detail = detailFor(sessionId);
+    const next: Message = { ...message, seq: detail.messages.length + 1 };
+    const now = new Date().toISOString();
+    patchSummary(sessionId, { updated_at: now, age_ms: 0 });
+    details.set(sessionId, { ...detail, updated_at: now, messages: [...detail.messages, next] });
+  }
+
+  function appendTrajectory(sessionId: string, event: Omit<TrajectoryEvent, "id">): void {
+    const current = liveTrajectory.get(sessionId) ?? [];
+    liveTrajectory.set(sessionId, [...current, { ...event, id: `live_${current.length + 1}` }]);
+  }
+
+  function waitForQuestion(turnId: string): Promise<StreamEventMap["question"]["choices"][number]["decision"]> {
+    return new Promise((resolve) => {
+      pendingQuestion = { turnId, resolve };
+    });
+  }
+
+  async function runTurn(turnId: string, sessionId: string, text: string, model: string): Promise<void> {
+    activeSessionId = sessionId;
+    appendMessage(sessionId, {
+      role: "user",
+      content: text,
+      html: null,
+      tool_calls: null,
+      tool_call_id: null,
+      cwd: bootstrap.cwd,
+    });
+    const started = new Date().toISOString();
+    appendTrajectory(sessionId, {
+      kind: "USER",
+      lane: "input",
+      summary: text.length > 64 ? `${text.slice(0, 61)}…` : text,
+      detail: text,
+      start: started,
+      duration_ms: 0,
+      tokens: Math.max(4, Math.round(text.length / 4)),
+      result: null,
+    });
+
+    emit("turn_started", {
+      session: sessionId,
+      intent: "act",
+      model,
+      role: "main",
+      remote: false,
+    });
+    emit("busy", { id: turnId, label: "working", on: true });
+    await delay(260);
+    if (activeTurn?.cancelled === true) {
+      return;
+    }
+
+    emit("tool_started", { ...sample("tool_started"), id: "mock_read_1" });
+    await delay(220);
+    emit("tool_finished", { ...sample("tool_finished"), id: "mock_read_1" });
+    appendTrajectory(sessionId, {
+      kind: "TOOL",
+      lane: "tools",
+      summary: "read_file worker.go",
+      detail: "internal/upload/worker.go",
+      start: new Date().toISOString(),
+      duration_ms: 4,
+      tokens: 0,
+      result: "approved",
+    });
+    emit("plan_shown", sample("plan_shown"));
+    const question = wireQuestion();
+    emit("confirm_required", { question });
+    emit("question", {
+      question_id: question.question_id,
+      kind: question.kind,
+      title: question.title,
+      detail: question.detail,
+      choices: question.choices,
+    });
+    appendTrajectory(sessionId, {
+      kind: "ASSISTANT",
+      lane: "model",
+      summary: "Plan the retry fix",
+      detail: question.detail,
+      start: new Date().toISOString(),
+      duration_ms: 1_840,
+      tokens: 212,
+      result: "waiting for approval",
+    });
+
+    const decision = await waitForQuestion(turnId);
+    pendingQuestion = null;
+    activeTurn = null;
+    emit("busy", { id: turnId, label: "working", on: false });
+    if (decision === "reject" || decision === "quit") {
+      const detail = detailFor(sessionId);
+      appendMessage(sessionId, {
+        role: "assistant",
+        content: "Plan rejected. Nothing was written; the worker is unchanged.",
+        html: "<p>Plan rejected. Nothing was written; the worker is unchanged.</p>",
+        tool_calls: null,
+        tool_call_id: null,
+        cwd: null,
+      });
+      details.set(sessionId, { ...detail, status: "finished" });
+      emit("notice", { level: "warn", text: "turn aborted: the plan was rejected" });
+      emit("turn_ended", { status: "aborted", exit_code: 3 });
+      emit("stream_closed", { reason: "turn_ended" });
+      return;
+    }
+
+    emit("busy", { id: turnId, label: "writing", on: true });
+    await delay(280);
+    emit("tool_started", {
+      id: "mock_write_1",
+      tool: "write_file",
+      summary: "write_file internal/upload/worker.go",
+      in_plan: true,
+    });
+    await delay(240);
+    emit("tool_finished", {
+      id: "mock_write_1",
+      ok: true,
+      summary: "write_file internal/upload/worker.go",
+      meta: "+3 −1",
+      duration_ns: 9_000_000,
+    });
+    const answer = [
+      "Found it: the retry timer can start before the first send is recorded, so a fast failure schedules two timers.",
+      "The fix arms the retry only after the outcome is stored, which keeps one timer per attempt.",
+    ];
+    let streamed = "";
+    for (const part of answer) {
+      streamed += `${streamed.length > 0 ? "\n\n" : ""}${part}`;
+      emit("text_delta", { text: part });
+      await delay(180);
+    }
+    const html = answer.map((part) => `<p>${part}</p>`).join("\n");
+    appendMessage(sessionId, {
+      role: "assistant",
+      content: streamed,
+      html,
+      tool_calls: null,
+      tool_call_id: null,
+      cwd: null,
+    });
+    const detail = detailFor(sessionId);
+    details.set(sessionId, {
+      ...detail,
+      status: "finished",
+      file_changes: [
+        ...detail.file_changes,
+        {
+          path: "internal/upload/worker.go",
+          existed: true,
+          before_hash: "4f1c9a0d",
+          after_hash: "8b62e77f",
+          diff: "--- a/internal/upload/worker.go\n+++ b/internal/upload/worker.go\n@@ -88,7 +88,8 @@\n-\tw.armRetry()\n \tw.record(outcome)\n+\tif outcome.retryable {\n+\t\tw.armRetry()\n+\t}\n",
+        },
+      ],
+    });
+    appendTrajectory(sessionId, {
+      kind: "ASSISTANT",
+      lane: "model",
+      summary: "Arm the retry after recording",
+      detail: streamed,
+      start: new Date().toISOString(),
+      duration_ms: 2_320,
+      tokens: 188,
+      result: "final answer",
+    });
+    emit("answer_ended", { text: streamed, kind: "final" });
+    emit("diff_stat", { files: [" internal/upload/worker.go | 4 ++--"] });
+    emit("file_changed", { path: "internal/upload/worker.go", kind: "write", additions: 3, deletions: 1 });
+    emit("stats_ready", {
+      stats: {
+        steps: 4,
+        rejects: 1,
+        outside_plan: 0,
+        mcp_calls: 0,
+        reasoning_tokens: 0,
+        max_step_ns: 2_320_000_000,
+        prompt_tokens: 1_640,
+        completion_tokens: 400,
+        model_time_ns: 4_160_000_000,
+        tool_time_ns: 16_000_000,
+        intent: "act",
+        serving: { name: "main", id: model, role: "main", remote: false },
+        pricing: { remote: false },
+      },
+    });
+    emit("notice", { level: "info", text: "history is not saved: this session lives in memory only" });
+    emit("busy", { id: turnId, label: "writing", on: false });
+    emit("turn_ended", { status: "finished", exit_code: 0 });
+    emit("stream_closed", { reason: "turn_ended" });
+  }
+
+  return {
+    bootstrap: async (): Promise<Bootstrap> => bootstrap,
+    sessions: async (query?: SessionsQuery): Promise<SessionsResponse> => {
+      const q = (query?.q ?? "").trim().toLowerCase();
+      const projectFilter = query?.project ?? "all";
+      const filtered = projects
+        .filter((project) => projectFilter === "all" || project.id === projectFilter)
+        .map((project) => ({
+          ...project,
+          sessions: project.sessions.filter((session) => q.length === 0 || session.title.toLowerCase().includes(q)),
+        }))
+        .filter((project) => project.sessions.length > 0 || q.length === 0);
+      return { projects: filtered };
+    },
+    session: async (id: string): Promise<SessionDetail> => {
+      activeSessionId = id;
+      return clone(detailFor(id));
+    },
+    trajectory: async (id: string): Promise<TrajectoryResponse> => {
+      const base = id === seedSession.id ? seedTrajectory.events : [];
+      return { events: [...base, ...(liveTrajectory.get(id) ?? [])] };
+    },
+    createTurn: async (request: TurnRequest): Promise<TurnCreated> => {
+      if (activeTurn !== null) {
+        throw new ApiError(busyError.error.code, busyError.error.message, 409);
+      }
+      sequence += 1;
+      const turn: TurnCreated = { turn_id: `turn_mock_${sequence}`, session_id: activeSessionId };
+      activeTurn = { id: turn.turn_id, sessionId: turn.session_id, cancelled: false };
+      const model = request.model !== undefined && request.model.length > 0 ? request.model : bootstrap.models[0]?.model ?? "qwen3-coder-30b";
+      void runTurn(turn.turn_id, turn.session_id, request.text, model);
+      return turn;
+    },
+    cancelTurn: async (turnId: string): Promise<void> => {
+      if (activeTurn === null || activeTurn.id !== turnId) {
+        throw new ApiError("not_found", "no active turn with that id", 404);
+      }
+      activeTurn.cancelled = true;
+      emit("busy", { id: turnId, label: "working", on: false });
+      emit("notice", { level: "warn", text: "turn cancelled" });
+      emit("turn_ended", { status: "aborted", exit_code: 130 });
+      emit("stream_closed", { reason: "cancelled" });
+      activeTurn = null;
+    },
+    answer: async (turnId: string, request: AnswerRequest): Promise<void> => {
+      if (pendingQuestion === null || pendingQuestion.turnId !== turnId) {
+        throw new ApiError("not_found", "the question expired", 404);
+      }
+      const chosen = request.decision ?? "reject";
+      pendingQuestion.resolve(chosen);
+    },
+    openEvents: (target: StreamTarget, handlers: StreamHandlers): (() => void) => {
+      void target;
+      openHandlers = [...openHandlers, handlers];
+      handlers.onOpen?.();
+      return () => {
+        openHandlers = openHandlers.filter((item) => item !== handlers);
+      };
+    },
+  };
+}

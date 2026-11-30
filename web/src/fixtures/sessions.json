@@ -1,0 +1,21 @@
+{
+  "projects": [
+    {
+      "id": "atlas",
+      "name": "atlas",
+      "sessions": [
+        { "id": "sess_atlas_7f3a", "title": "Retry the flaky upload test", "status": "finished", "age_ms": 120000, "updated_at": "2026-11-30T19:20:00Z" },
+        { "id": "sess_atlas_51c2", "title": "Explain the retry budget", "status": "failed", "age_ms": 5400000, "updated_at": "2026-11-30T18:00:00Z" },
+        { "id": "sess_atlas_20e9", "title": "Add a Makefile target", "status": "active", "age_ms": 900000, "updated_at": "2026-11-30T19:05:00Z" }
+      ]
+    },
+    {
+      "id": "scratch",
+      "name": "scratch",
+      "sessions": [
+        { "id": "sess_scratch_18aa", "title": "Notes on SSE retry", "status": "finished", "age_ms": 86400000, "updated_at": "2026-11-29T19:30:00Z" }
+      ]
+    },
+    { "id": "empty", "name": "empty", "sessions": [] }
+  ]
+}
