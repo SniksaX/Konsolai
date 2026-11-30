@@ -1,0 +1,230 @@
+import * as React from "react";
+
+export interface IconProps {
+  readonly size?: number;
+  readonly className?: string;
+}
+
+function svgProps(size: number, className?: string): Record<string, unknown> {
+  return {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.7,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    className,
+    "aria-hidden": "true",
+    focusable: "false",
+  };
+}
+
+export function IconLogo({ size = 22, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" />
+      <path d="M8 12h8M12 8v8" />
+    </svg>
+  );
+}
+
+export function IconPlus({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+export function IconSearch({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m16 16 4 4" />
+    </svg>
+  );
+}
+
+export function IconChat({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 5h16v11H9l-5 4z" />
+      <path d="M8 9h8M8 12h5" />
+    </svg>
+  );
+}
+
+export function IconRoute({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="6" cy="18" r="2" />
+      <circle cx="18" cy="6" r="2" />
+      <path d="M8 18h6a4 4 0 0 0 0-8H9a4 4 0 0 1 0-4h7" />
+    </svg>
+  );
+}
+
+export function IconSend({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 12 20 4l-5 16-3.5-7z" />
+      <path d="m11.5 13 3-3" />
+    </svg>
+  );
+}
+
+export function IconStop({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </svg>
+  );
+}
+
+export function IconChevron({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m8 5 7 7-7 7" />
+    </svg>
+  );
+}
+
+export function IconCopy({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M15 5H6a2 2 0 0 0-2 2v9" />
+    </svg>
+  );
+}
+
+export function IconCheck({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m5 12 5 5L20 7" />
+    </svg>
+  );
+}
+
+export function IconFile({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v5h5M10 13h5M10 17h5" />
+    </svg>
+  );
+}
+
+export function IconFolder({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M3 6h7l2 2h9v11H3z" />
+    </svg>
+  );
+}
+
+export function IconTerminal({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="m7 9 3 3-3 3M13 15h4" />
+    </svg>
+  );
+}
+
+export function IconWarning({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M12 3 2 21h20z" />
+      <path d="M12 9v5M12 17h.01" />
+    </svg>
+  );
+}
+
+export function IconInfo({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </svg>
+  );
+}
+
+export function IconCloud({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M6 18a4 4 0 0 1 0-8 6 6 0 0 1 11.5-1.5A4.5 4.5 0 0 1 17.5 18z" />
+    </svg>
+  );
+}
+
+export function IconClose({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="m6 6 12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+export function IconMenu({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
+
+export function IconUser({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </svg>
+  );
+}
+
+export function IconAssistant({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="4" y="7" width="16" height="11" rx="3" />
+      <path d="M12 3v4M9 21v-3M15 21v-3M9 12h.01M15 12h.01" />
+    </svg>
+  );
+}
+
+export function IconTool({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M14.5 4.5a4.5 4.5 0 0 0-5.9 5.9L4 15v5h5l4.6-4.6a4.5 4.5 0 0 0 5.9-5.9l-2.8 2.8-2.1-2.1z" />
+    </svg>
+  );
+}
+
+export function IconContext({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 6h16M4 12h10M4 18h13" />
+      <circle cx="18" cy="12" r="2" />
+    </svg>
+  );
+}
+
+export function IconClock({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+export function IconRefresh({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M20 11a8 8 0 1 0-2.3 6.7" />
+      <path d="M20 5v6h-6" />
+    </svg>
+  );
+}
