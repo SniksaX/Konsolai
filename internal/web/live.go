@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 const ringMax = 4096
@@ -24,22 +25,26 @@ type frame struct {
 }
 
 type liveTurn struct {
-	id     string
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	frames []frame
-	subs   map[chan frame]struct{}
-	done   bool
-	exit   int
+	id      string
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	frames  []frame
+	subs    map[chan frame]struct{}
+	done    bool
+	exit    int
+	pending map[string]*pendingQuestion
+	cancelC chan struct{}
 }
 
 func (s *Server) newTurn(ctx context.Context, req TurnRequest) (*liveTurn, context.Context) {
 	id := randomID()
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	lt := &liveTurn{id: id, cancel: cancel, subs: map[chan frame]struct{}{}}
+	lt := &liveTurn{id: id, cancel: cancel, subs: map[chan frame]struct{}{}, cancelC: make(chan struct{})}
 	go func() {
 		sink := &webSink{server: s, turn: lt}
-		res := s.opts.StartTurn(tctx, req, sink)
+		auto := func() bool { return s.opts.Approval == "all_safe" }
+		ask := interaction.NewPolicy(auto, &webTransport{turn: lt})
+		res := s.opts.StartTurn(tctx, req, sink, ask)
 		lt.finish(res.ExitCode)
 		s.turnMu.Lock()
 		if s.active == lt {
@@ -54,6 +59,7 @@ func (lt *liveTurn) finish(code int) {
 	lt.mu.Lock()
 	lt.done = true
 	lt.exit = code
+	close(lt.cancelC)
 	lt.mu.Unlock()
 	data, _ := json.Marshal(map[string]any{"exit_code": code, "status": statusFor(code)})
 	lt.publish("stream_closed", data)
@@ -274,7 +280,7 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ok && action == "answer" {
-		writeError(w, http.StatusNotImplemented, "internal", "answers are not wired in this adapter yet")
+		s.answerHTTP(w, r, id)
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found", "turn not found")
@@ -284,4 +290,43 @@ func randomID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%x", b)
+}
+
+func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	var body struct {
+		QuestionID string `json:"question_id"`
+		Decision   string `json:"decision"`
+		Choice     string `json:"choice"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err := dec.Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid answer")
+		return
+	}
+	s.turnMu.Lock()
+	lt := s.active
+	if lt == nil || lt.id != turnID {
+		s.turnMu.Unlock()
+		writeError(w, http.StatusConflict, "busy", "turn is not active")
+		return
+	}
+	choice := body.Decision
+	if choice == "" {
+		choice = body.Choice
+	}
+	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(choice)})
+	s.turnMu.Unlock()
+	if status != 204 {
+		code := "bad_request"
+		if status == 409 {
+			code = "busy"
+		}
+		writeError(w, status, code, msg)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

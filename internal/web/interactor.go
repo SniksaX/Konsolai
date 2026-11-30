@@ -1,0 +1,92 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+)
+
+type pendingQuestion struct {
+	id string
+	q  interaction.Question
+	ch chan interaction.Answer
+}
+
+// webTransport publishes a question as an SSE frame and blocks for the answer.
+type webTransport struct {
+	turn *liveTurn
+}
+
+func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	id := fmt.Sprintf("q%d-%d", time.Now().UnixNano(), len(q.Choices))
+	ch := make(chan interaction.Answer, 1)
+	p := &pendingQuestion{id: id, q: q, ch: ch}
+	t.turn.mu.Lock()
+	if t.turn.pending == nil {
+		t.turn.pending = map[string]*pendingQuestion{}
+	}
+	t.turn.pending[id] = p
+	t.turn.mu.Unlock()
+
+	choices := make([]map[string]string, 0, len(q.Choices))
+	for _, c := range q.Choices {
+		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
+	}
+	data, _ := json.Marshal(map[string]any{
+		"question_id": id, "kind": q.Kind.String(), "title": q.Title, "detail": q.Detail,
+		"choices": choices, "default": string(q.Default),
+	})
+	t.turn.publish("question", data)
+
+	select {
+	case ans := <-ch:
+		return ans, nil
+	case <-ctx.Done():
+		t.turn.dropQuestion(id)
+		return interaction.Answer{}, ctx.Err()
+	case <-t.turn.cancelC:
+		t.turn.dropQuestion(id)
+		return interaction.Answer{Cancelled: true}, nil
+	}
+}
+
+// answer validates and delivers one browser answer.
+func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, string) {
+	lt.mu.Lock()
+	p := lt.pending[questionID]
+	lt.mu.Unlock()
+	if p == nil {
+		return 409, "question is not pending"
+	}
+	ok := false
+	for _, c := range p.q.Choices {
+		if c == ans.Choice {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return 400, "choice is not offered"
+	}
+	select {
+	case p.ch <- ans:
+	default:
+		return 409, "already answered"
+	}
+	lt.dropQuestion(questionID)
+	return 204, ""
+}
+
+func (lt *liveTurn) dropQuestion(id string) {
+	lt.mu.Lock()
+	delete(lt.pending, id)
+	lt.mu.Unlock()
+}
+
+var _ interaction.Transport = (*webTransport)(nil)
+
+var _ = sync.Mutex{}

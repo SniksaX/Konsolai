@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -39,7 +40,7 @@ type TurnRequest struct {
 
 // StartTurn runs one turn through the shared core runner. The server supplies
 // the per-turn event sink; the runner is built by the entry with app.NewRunner.
-type StartTurn func(ctx context.Context, req TurnRequest, sink event.Sink) turn.Result
+type StartTurn func(ctx context.Context, req TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result
 
 // Model is one bootstrap model row. It carries no endpoint URL or key.
 type Model struct {
