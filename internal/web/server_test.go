@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -26,7 +27,9 @@ func testServer(t *testing.T) (*Server, *session.Memory) {
 		t.Fatal(err)
 	}
 	srv, err := New(Options{Sessions: mem, CWD: "/tmp/project", Profile: "p", History: "not-saved", Approval: "ask", Port: 0, Token: "exchange-token", Dist: distFS(),
-		StartTurn: func(context.Context, TurnRequest, event.Sink) turn.Result { return turn.Result{} }})
+		StartTurn: func(context.Context, TurnRequest, event.Sink, interaction.Interactor) turn.Result {
+			return turn.Result{}
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
