@@ -1,0 +1,71 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"time"
+)
+
+// RunOptions configures Serve. NoOpen disables the browser launch.
+type RunOptions struct {
+	Options
+	NoOpen bool
+}
+
+// Serve binds 127.0.0.1 on the requested port (0 picks a free one), prints the
+// token URL to out, opens the browser when possible and serves until ctx ends.
+func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ro.Port))
+	if err != nil {
+		return "", fmt.Errorf("web: listen: %w", err)
+	}
+	defer ln.Close()
+	tcp, ok := ln.Addr().(*net.TCPAddr)
+	if !ok {
+		return "", fmt.Errorf("web: not a TCP listener")
+	}
+	ro.Options.Port = tcp.Port
+	srv, err := New(ro.Options)
+	if err != nil {
+		return "", err
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", tcp.Port, srv.Token())
+	if out != nil {
+		out(url)
+	}
+	if !ro.NoOpen {
+		openBrowser(url)
+	}
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpSrv.Serve(ln) }()
+	select {
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdown)
+		return url, nil
+	case err := <-errCh:
+		if err == http.ErrServerClosed {
+			return url, nil
+		}
+		return url, err
+	}
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
+}

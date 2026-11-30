@@ -1,0 +1,398 @@
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+const (
+	Version      = "v1"
+	maxBodyBytes = 1 << 20
+	maxSSE       = 8
+	cookieName   = "konsolai_web"
+	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+// Model is one bootstrap model row. It carries no endpoint URL or key.
+type Model struct {
+	Name   string `json:"name"`
+	Model  string `json:"model"`
+	Remote bool   `json:"remote"`
+	Status string `json:"status"`
+}
+
+// Options configures the local server. Sessions is the session service; a nil
+// service serves the bootstrap with history not-saved.
+type Options struct {
+	Sessions session.Service
+	CWD      string
+	Profile  string
+	Version  string
+	History  string // "saved" or "not-saved"
+	Approval string
+	Models   []Model
+	Port     int
+	Token    string // tests; empty generates one
+	Dist     fs.FS  // tests; nil uses the embedded build
+}
+
+// Server is the local web adapter.
+type Server struct {
+	opts     Options
+	token    string
+	dist     fs.FS
+	mu       sync.Mutex
+	handlers http.Handler
+}
+
+// New builds a server. It never listens.
+func New(opts Options) (*Server, error) {
+	if opts.Port < 0 || opts.Port > 65535 {
+		return nil, errors.New("web: invalid port")
+	}
+	tok := strings.TrimSpace(opts.Token)
+	if tok == "" {
+		var b [32]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, err
+		}
+		tok = hex.EncodeToString(b[:])
+	}
+	dist := opts.Dist
+	if dist == nil {
+		dist = distFS()
+	}
+	if opts.History == "" {
+		opts.History = "not-saved"
+	}
+	if opts.Version == "" {
+		opts.Version = "0.7.0"
+	}
+	s := &Server{opts: opts, token: tok, dist: dist}
+	s.handlers = s.security(s.routes())
+	return s, nil
+}
+
+// Token is the exchange token (never logged by the server).
+func (s *Server) Token() string { return s.token }
+
+// Handler is the full middleware/handler chain.
+func (s *Server) Handler() http.Handler { return s.handlers }
+
+func (s *Server) allowedHost(r *http.Request) bool {
+	host := r.Host
+	port := ""
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		port = host[i+1:]
+	}
+	if s.opts.Port > 0 && port != strconv.Itoa(s.opts.Port) {
+		return false
+	}
+	name := host
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		name = host[:i]
+	}
+	return name == "127.0.0.1" || name == "localhost"
+}
+
+func (s *Server) allowedOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	u := origin
+	if !strings.HasPrefix(u, "http://") {
+		return false
+	}
+	u = strings.TrimPrefix(u, "http://")
+	return s.allowedHost(&http.Request{Host: u})
+}
+
+func (s *Server) security(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", headerPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		if !s.allowedHost(r) {
+			writeError(w, http.StatusForbidden, "forbidden", "host is not allowed")
+			return
+		}
+		if !s.allowedOrigin(r.Header.Get("Origin")) {
+			writeError(w, http.StatusForbidden, "forbidden", "origin is not allowed")
+			return
+		}
+		// First exchange: GET /?token=... sets the cookie.
+		if r.URL.Path == "/" && r.Method == http.MethodGet && r.URL.Query().Get("token") != "" {
+			got := r.URL.Query().Get("token")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "invalid token")
+				return
+			}
+			cookie := s.newCookie()
+			http.SetCookie(w, cookie)
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		if strings.Contains(r.URL.Path, "..") {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		if !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid session")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) newCookie() *http.Cookie {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return &http.Cookie{Name: cookieName, Value: hex.EncodeToString(b[:]), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	c, err := r.Cookie(cookieName)
+	return err == nil && len(c.Value) >= 32
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.index)
+	mux.HandleFunc("/assets/", s.asset)
+	mux.HandleFunc("/api/bootstrap", s.bootstrap)
+	mux.HandleFunc("/api/sessions", s.sessions)
+	mux.HandleFunc("/api/sessions/", s.sessionOne)
+	mux.HandleFunc("/events", s.events)
+	mux.HandleFunc("/api/turns", s.turn)
+	mux.HandleFunc("/api/turns/", s.turnAction)
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fs.ReadFile(s.dist, "index.html")
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "no frontend build")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
+	p := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/assets/"))
+	if strings.Contains(p, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fs.ReadFile(s.dist, path.Join("assets", strings.TrimPrefix(p, "/")))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	models := append([]Model(nil), s.opts.Models...)
+	if models == nil {
+		models = []Model{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
+		"models": models, "approval": s.opts.Approval,
+		"capabilities": map[string]bool{"web": true, "trajectory": true, "commands": true, "files": true},
+	})
+}
+
+type sessionRow struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	AgeMS     int64  `json:"age_ms"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type projectRow struct {
+	ID       string       `json:"id"`
+	Name     string       `json:"name"`
+	Sessions []sessionRow `json:"sessions"`
+}
+
+func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	if s.opts.Sessions == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"projects": []projectRow{}})
+		return
+	}
+	rows, err := s.opts.Sessions.NumberedSessions(r.Context(), s.opts.Profile, nil, s.opts.CWD, 100, false)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not list sessions")
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	projects := map[string]*projectRow{}
+	for _, row := range rows {
+		if q != "" && !strings.Contains(strings.ToLower(row.Title+" "+row.FirstUser), q) {
+			continue
+		}
+		key := "all"
+		name := "all"
+		if row.ProjectID != nil {
+			key = strconv.FormatInt(*row.ProjectID, 10)
+			name = path.Base(row.CWD)
+		}
+		p := projects[key]
+		if p == nil {
+			p = &projectRow{ID: key, Name: name}
+			projects[key] = p
+		}
+		p.Sessions = append(p.Sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
+			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339)})
+	}
+	keys := make([]string, 0, len(projects))
+	for k := range projects {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]projectRow, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, *projects[k])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
+}
+
+type messageJSON struct {
+	Seq        int             `json:"seq"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	HTML       string          `json:"html"`
+	ToolCalls  json.RawMessage `json:"tool_calls"`
+	ToolCallID string          `json:"tool_call_id"`
+	CWD        string          `json:"cwd"`
+}
+
+type actionJSON struct {
+	Seq        int    `json:"seq"`
+	Tool       string `json:"tool"`
+	Kind       string `json:"kind"`
+	Decision   any    `json:"decision"`
+	IsError    any    `json:"is_error"`
+	DurationMS any    `json:"duration_ms"`
+	Output     string `json:"output"`
+}
+
+type fileChangeJSON struct {
+	Path       string `json:"path"`
+	Existed    bool   `json:"existed"`
+	BeforeHash string `json:"before_hash"`
+	AfterHash  string `json:"after_hash"`
+	Diff       string `json:"diff"`
+}
+
+func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || s.opts.Sessions == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	sess, err := s.opts.Sessions.SessionByID(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "session not found")
+		return
+	}
+	msgs, _ := s.opts.Sessions.LoadMessages(r.Context(), id)
+	acts, _ := s.opts.Sessions.ListActions(r.Context(), id)
+	changes, _ := s.opts.Sessions.ListFileChanges(r.Context(), id)
+	msgOut := make([]messageJSON, 0, len(msgs))
+	for _, m := range msgs {
+		var calls json.RawMessage
+		if len(m.ToolCalls) > 0 {
+			calls = append(json.RawMessage(nil), m.ToolCalls...)
+		} else {
+			calls = json.RawMessage("[]")
+		}
+		msgOut = append(msgOut, messageJSON{Seq: m.Seq, Role: m.Role, Content: m.Content,
+			HTML: renderMarkdown(m.Content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD})
+	}
+	actOut := make([]actionJSON, 0, len(acts))
+	for _, a := range acts {
+		actOut = append(actOut, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind, Output: a.Output})
+	}
+	changeOut := make([]fileChangeJSON, 0, len(changes))
+	for _, c := range changes {
+		changeOut = append(changeOut, fileChangeJSON{Path: c.Path, Existed: c.ExistedBefore, BeforeHash: c.BeforeHash, AfterHash: c.AfterHash, Diff: c.Diff})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
+		"created_at": sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
+		"messages": msgOut, "actions": actOut, "file_changes": changeOut})
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	writeError(w, http.StatusNotImplemented, "internal", "event stream is not wired in this adapter yet")
+}
+
+func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "body too large")
+		return
+	}
+	writeError(w, http.StatusNotImplemented, "internal", "turns are not wired in this adapter yet")
+}
+
+func (s *Server) turnAction(w http.ResponseWriter, r *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "turn not found")
+}
+
+var _ = context.Background
+var _ = store.Session{}
