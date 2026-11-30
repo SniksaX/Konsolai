@@ -1,14 +1,15 @@
 import * as React from "react";
-import type { Bootstrap, SessionDetail } from "../types";
-import { cx, formatTimestamp, statusLabel } from "../format";
+import type { Bootstrap, ModelInfo, SessionDetail } from "../types";
+import { cx, formatTimestamp, modelStatusLabel, statusLabel } from "../format";
 import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute } from "../icons";
 
 export type ViewTab = "chat" | "trajectory";
 
-export type StreamState = "connecting" | "live" | "reconnecting" | "offline";
+export type StreamState = "connecting" | "live" | "idle" | "reconnecting" | "offline";
 
 export interface TopBarProps {
   readonly bootstrap: Bootstrap;
+  readonly models?: readonly ModelInfo[];
   readonly session: SessionDetail | null;
   readonly tab: ViewTab;
   readonly turnActive: boolean;
@@ -20,6 +21,7 @@ export interface TopBarProps {
 
 export function TopBar({
   bootstrap,
+  models,
   session,
   tab,
   turnActive,
@@ -28,7 +30,8 @@ export function TopBar({
   onToggleSidebar,
   onNewSession,
 }: TopBarProps): React.ReactElement {
-  const remoteModels = bootstrap.models.filter((model) => model.remote);
+  const displayModels = models ?? bootstrap.models;
+  const remoteModels = displayModels.filter((model) => model.remote);
   const tabs: readonly { readonly id: ViewTab; readonly label: string; readonly icon: React.ReactElement }[] = [
     { id: "chat", label: "Chat", icon: <IconChat /> },
     { id: "trajectory", label: "Trajectory", icon: <IconRoute /> },
@@ -65,11 +68,12 @@ export function TopBar({
 
       <div className="topbar__trailing">
         <div className="model-chips" aria-label="Active models">
-          {bootstrap.models.slice(0, 2).map((model) => (
-            <span key={model.name} className="model-chip" title={`${model.name}: ${model.model}`}>
+          {displayModels.slice(0, 2).map((model) => (
+            <span key={model.name} className="model-chip" title={`${model.name}: ${model.model} · ${modelStatusLabel(model.status)}`}>
               <span className={cx("status-dot", `status-dot--${model.status}`)} aria-hidden="true" />
               <span className="model-chip__name">{model.model}</span>
               <span className="model-chip__role">{model.name}</span>
+              <span className="muted">{modelStatusLabel(model.status)}</span>
               {model.remote ? (
                 <span className="tag tag--remote">
                   <IconCloud size={12} /> remote
@@ -85,7 +89,17 @@ export function TopBar({
             "badge",
             streamState === "live" ? "badge--ok" : streamState === "offline" ? "badge--failed" : streamState === "reconnecting" ? "badge--warn" : "badge--muted",
           )}
-          title={streamState === "live" ? "event stream connected" : streamState === "reconnecting" ? "event stream reconnecting with Last-Event-ID" : streamState === "offline" ? "event stream unavailable" : "event stream connecting"}
+          title={
+            streamState === "live"
+              ? "event stream connected"
+              : streamState === "idle"
+                ? "no active turn (the session stream is idle)"
+                : streamState === "reconnecting"
+                  ? "event stream reconnecting with Last-Event-ID"
+                  : streamState === "offline"
+                    ? "event stream unavailable"
+                    : "event stream connecting"
+          }
         >
           {streamState}
         </span>
