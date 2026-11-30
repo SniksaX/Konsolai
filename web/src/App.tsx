@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ApiClient } from "./api";
+import { ApiClient, ApiError } from "./api";
 import type { WebClient } from "./api";
 import { ChatView } from "./components/ChatView";
 import type { DisplayMessage, LiveActivity } from "./components/ChatView";
@@ -9,6 +9,7 @@ import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { BootError, LoadingApp } from "./components/StateViews";
 import { cx } from "./format";
+import { fallbackTrajectory, isTrajectoryUnavailable } from "./trajectoryFallback";
 import type {
   Bootstrap,
   Decision,
@@ -19,6 +20,8 @@ import type {
   SessionDetail,
   StreamFrame,
   TrajectoryResponse,
+  TurnEndedData,
+  TurnOutcome,
   TurnStats,
 } from "./types";
 
@@ -30,6 +33,21 @@ type BootState =
 interface TurnState {
   readonly id: string;
   readonly sessionId: string;
+}
+
+type StreamState = "connecting" | "live" | "reconnecting" | "offline";
+
+function turnEndedNotice(data: TurnEndedData): NoticeData {
+  if (data.exit_code === 6) {
+    return { level: "warn", text: "refused · exit 6: the action was refused and nothing was written" };
+  }
+  if (data.exit_code === 3 || data.exit_code === 130) {
+    return { level: "warn", text: `aborted · exit ${data.exit_code}` };
+  }
+  if (data.exit_code !== 0) {
+    return { level: "error", text: `failed · exit ${data.exit_code}` };
+  }
+  return { level: "muted", text: "finished · exit 0" };
 }
 
 function errorMessage(error: unknown): string {
@@ -103,9 +121,16 @@ export function App(): React.ReactElement {
   const [notices, setNotices] = React.useState<readonly NoticeData[]>([]);
   const [optimisticUser, setOptimisticUser] = React.useState<string | null>(null);
   const [errorBanner, setErrorBanner] = React.useState<string | null>(null);
+  const [answering, setAnswering] = React.useState(false);
+  const [stopping, setStopping] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<TurnOutcome | null>(null);
+  const [streamState, setStreamState] = React.useState<StreamState>("connecting");
+  const [trajectoryFallback, setTrajectoryFallback] = React.useState(false);
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
+  const streamCursorRef = React.useRef("");
+  const answeredRef = React.useRef<Set<string>>(new Set());
   const refreshRef = React.useRef<() => void>(() => undefined);
   selectedIdRef.current = selectedId;
 
@@ -119,6 +144,9 @@ export function App(): React.ReactElement {
     setNotices([]);
     setOptimisticUser(null);
     setErrorBanner(null);
+    setAnswering(false);
+    setStopping(false);
+    setOutcome(null);
   }, []);
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
@@ -156,7 +184,9 @@ export function App(): React.ReactElement {
     };
   }, [loadBoot, retryKey]);
 
-  // Load the selected session and its trajectory together.
+  // Load the selected session first, then its trajectory. The trajectory
+  // endpoint is optional while the server finishes the live adapter: a 404 or
+  // 501 falls back to the committed sample instead of failing the session.
   React.useEffect(() => {
     if (client === null || selectedId === null) {
       return;
@@ -164,25 +194,49 @@ export function App(): React.ReactElement {
     let cancelled = false;
     setSessionLoading(true);
     setSessionError(null);
+    setTrajectory(null);
+    setTrajectoryError(null);
+    setTrajectoryFallback(false);
+    setOutcome(null);
+    setAnswering(false);
+    setStopping(false);
+    answeredRef.current = new Set();
+    streamCursorRef.current = "";
     resetLive();
-    void Promise.all([client.session(selectedId), client.trajectory(selectedId)])
-      .then(([detail, trail]) => {
+    void (async (): Promise<void> => {
+      try {
+        const detail = await client.session(selectedId);
         if (cancelled) {
           return;
         }
         setSession(detail);
-        setTrajectory(trail);
-      })
-      .catch((error: unknown) => {
+        setSessionLoading(false);
+      } catch (error) {
         if (!cancelled) {
           setSessionError(errorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
           setSessionLoading(false);
         }
-      });
+        return;
+      }
+      try {
+        const trail = await client.trajectory(selectedId);
+        if (cancelled) {
+          return;
+        }
+        setTrajectory(trail);
+        setTrajectoryFallback(false);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        if (isTrajectoryUnavailable(error)) {
+          setTrajectory(fallbackTrajectory);
+          setTrajectoryFallback(true);
+        } else {
+          setTrajectoryError(errorMessage(error));
+        }
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -198,15 +252,32 @@ export function App(): React.ReactElement {
         setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
         const target = pendingSessionRef.current ?? selectedIdRef.current;
         if (target !== null) {
-          const [detail, trail] = await Promise.all([client.session(target), client.trajectory(target)]);
+          const detail = await client.session(target);
           setSession(detail);
-          setTrajectory(trail);
+          try {
+            const trail = await client.trajectory(target);
+            setTrajectory(trail);
+            setTrajectoryFallback(false);
+            setTrajectoryError(null);
+          } catch (error) {
+            if (isTrajectoryUnavailable(error)) {
+              setTrajectory(fallbackTrajectory);
+              setTrajectoryFallback(true);
+              setTrajectoryError(null);
+            } else {
+              setTrajectoryError(errorMessage(error));
+            }
+          }
         }
         pendingSessionRef.current = null;
         setOptimisticUser(null);
         setStreamText("");
+        setBusyLabel(null);
+        setAnswering(false);
+        setStopping(false);
       } catch (error) {
         setErrorBanner(errorMessage(error));
+        setStopping(false);
       }
     })();
   }, [client]);
@@ -216,6 +287,10 @@ export function App(): React.ReactElement {
     switch (frame.type) {
       case "turn_started":
         setActivity([]);
+        setOutcome(null);
+        setStreamState("live");
+        setAnswering(false);
+        setStopping(false);
         break;
       case "busy":
         setBusyLabel(frame.data.on ? frame.data.label ?? "working" : null);
@@ -255,9 +330,14 @@ export function App(): React.ReactElement {
         setPlan(frame.data.plan);
         break;
       case "confirm_required":
-        setQuestion(frame.data.question);
+        if (!answeredRef.current.has(frame.data.question.question_id)) {
+          setQuestion(frame.data.question);
+        }
         break;
-      case "question":
+      case "question": {
+        if (answeredRef.current.has(frame.data.question_id)) {
+          break;
+        }
         setQuestion({
           question_id: frame.data.question_id,
           kind: frame.data.kind,
@@ -266,6 +346,7 @@ export function App(): React.ReactElement {
           choices: frame.data.choices,
         });
         break;
+      }
       case "text_delta":
         setStreamText((text) => text + frame.data.text);
         break;
@@ -311,45 +392,92 @@ export function App(): React.ReactElement {
         setNotices((items) => [...items, frame.data]);
         break;
       case "turn_ended":
+        setOutcome({ status: frame.data.status, exitCode: frame.data.exit_code });
         setTurn(null);
         setBusyLabel(null);
         setQuestion(null);
+        setAnswering(false);
+        setStopping(false);
+        setNotices((items) => [...items, turnEndedNotice(frame.data)]);
         refreshRef.current();
         break;
       case "context_reset":
         setNotices((items) => [
           ...items,
-          { level: "warn", text: frame.data.reason ?? "the event stream restarted; refresh to see history" },
+          { level: "warn", text: frame.data.reason ?? "the event stream restarted; resynchronising the session" },
         ]);
+        refreshRef.current();
         break;
       case "stream_closed":
         break;
     }
   }, []);
 
-  // One SSE subscription per selected session, or per active turn for a fresh
-  // session that does not have a stored id yet.
+  // One long-lived SSE subscription per selected session. ApiClient reconnects
+  // with the Last-Event-ID it has seen; a fresh session uses a stream keyed by
+  // the created turn for its first turn.
   const eventHandlerRef = React.useRef<(frame: StreamFrame) => void>(applyEvent);
   eventHandlerRef.current = applyEvent;
+  const onStreamOpen = React.useCallback((): void => {
+    setStreamState("live");
+  }, []);
+  const onStreamReconnect = React.useCallback((): void => {
+    setStreamState("reconnecting");
+  }, []);
+  const onStreamError = React.useCallback((error: Error): void => {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      setStreamState("offline");
+      setErrorBanner("The web session was rejected; reload the page to start a new token exchange.");
+      return;
+    }
+    if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+      setStreamState("offline");
+      setErrorBanner("The live turn stream is not available on this server yet (the web adapter answers 501).");
+      return;
+    }
+    setStreamState("reconnecting");
+    setNotices((items) => [...items, { level: "warn", text: `event stream reconnecting: ${error.message}` }]);
+  }, []);
+  const handleStreamFrame = React.useCallback((frame: StreamFrame): void => {
+    if (frame.id !== null) {
+      streamCursorRef.current = frame.id;
+    }
+    eventHandlerRef.current(frame);
+  }, []);
   const turnId = turn?.id ?? null;
   React.useEffect(() => {
-    if (client === null) {
+    if (client === null || selectedId === null) {
       return;
     }
-    if (selectedId === null && (turnId === null || turnId === "pending")) {
-      return;
-    }
-    const target = selectedId !== null ? { session: selectedId } : { turn: turnId ?? "" };
-    const close = client.openEvents(target, {
-      onEvent: (frame) => {
-        eventHandlerRef.current(frame);
+    const cursor = streamCursorRef.current;
+    const close = client.openEvents(
+      { session: selectedId, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
+      {
+        onEvent: handleStreamFrame,
+        onOpen: onStreamOpen,
+        onReconnect: onStreamReconnect,
+        onError: onStreamError,
       },
-      onError: (error) => {
-        setNotices((items) => [...items, { level: "warn", text: error.message }]);
-      },
-    });
+    );
     return close;
-  }, [client, selectedId, turnId]);
+  }, [client, selectedId, handleStreamFrame, onStreamOpen, onStreamReconnect, onStreamError]);
+  const turnStream = selectedId === null && turnId !== null && turnId !== "pending" ? turnId : null;
+  React.useEffect(() => {
+    if (client === null || turnStream === null) {
+      return;
+    }
+    const cursor = streamCursorRef.current;
+    const close = client.openEvents(
+      { turn: turnStream, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
+      {
+        onEvent: handleStreamFrame,
+        onOpen: onStreamOpen,
+        onReconnect: onStreamReconnect,
+        onError: onStreamError,
+      },
+    );
+    return close;
+  }, [client, turnStream, handleStreamFrame, onStreamOpen, onStreamReconnect, onStreamError]);
 
   const sendTurn = React.useCallback(
     (text: string, model: string): void => {
@@ -358,6 +486,8 @@ export function App(): React.ReactElement {
       }
       resetLive();
       setOptimisticUser(text);
+      setOutcome(null);
+      streamCursorRef.current = "";
       setTurn({ id: "pending", sessionId: session.id });
       void client
         .createTurn({ text, model })
@@ -368,6 +498,14 @@ export function App(): React.ReactElement {
         .catch((error: unknown) => {
           setTurn(null);
           setOptimisticUser(null);
+          if (error instanceof ApiError && error.code === "busy") {
+            setErrorBanner("A turn is already running in this process. Wait for it to finish or stop it, then try again.");
+            return;
+          }
+          if (error instanceof ApiError && error.status === 501) {
+            setErrorBanner("Live turns are not available on this server yet (the web adapter answers 501).");
+            return;
+          }
           setErrorBanner(errorMessage(error));
         });
     },
@@ -376,31 +514,67 @@ export function App(): React.ReactElement {
 
   const answerQuestion = React.useCallback(
     (decision: Decision): void => {
-      if (client === null || turn === null || question === null) {
+      if (client === null || turn === null || question === null || answering) {
         return;
       }
+      if (turn.id === "pending") {
+        setErrorBanner("The turn is still starting; answer the question again in a moment.");
+        return;
+      }
+      const target = question;
+      answeredRef.current.add(target.question_id);
+      setAnswering(true);
       setQuestion(null);
-      void client.answer(turn.id, { question_id: question.question_id, decision }).catch((error: unknown) => {
-        setErrorBanner(errorMessage(error));
-      });
+      void client
+        .answer(turn.id, { question_id: target.question_id, decision })
+        .then(() => {
+          setAnswering(false);
+        })
+        .catch((error: unknown) => {
+          answeredRef.current.delete(target.question_id);
+          setQuestion(target);
+          setAnswering(false);
+          if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
+            setErrorBanner("That question already expired; the turn may already be running.");
+            return;
+          }
+          setErrorBanner(errorMessage(error));
+        });
     },
-    [client, turn, question],
+    [client, turn, question, answering],
   );
 
   const stopTurn = React.useCallback((): void => {
-    if (client === null || turn === null) {
+    if (client === null || turn === null || stopping) {
       return;
     }
-    void client.cancelTurn(turn.id).catch((error: unknown) => {
-      setErrorBanner(errorMessage(error));
-    });
-  }, [client, turn]);
+    if (turn.id === "pending") {
+      setErrorBanner("The turn is still starting; press Stop again in a moment.");
+      return;
+    }
+    setStopping(true);
+    setBusyLabel("stopping");
+    void client
+      .cancelTurn(turn.id)
+      .catch((error: unknown) => {
+        setStopping(false);
+        if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
+          setTurn(null);
+          setBusyLabel(null);
+          setErrorBanner("The turn already finished before the cancel reached the server.");
+          return;
+        }
+        setErrorBanner(errorMessage(error));
+      });
+  }, [client, turn, stopping]);
 
   const selectSession = React.useCallback(
     (id: string): void => {
       setSelectedId(id);
       setSidebarOpen(false);
       setTab("chat");
+      setOutcome(null);
+      setStreamState("connecting");
     },
     [],
   );
@@ -409,10 +583,15 @@ export function App(): React.ReactElement {
     setSelectedId(null);
     setSession(draftSession());
     setTrajectory(null);
+    setTrajectoryFallback(false);
+    setTrajectoryError(null);
     setTab("chat");
     setSidebarOpen(false);
-    resetLive();
+    setOutcome(null);
+    setStreamState("connecting");
+    streamCursorRef.current = "";
     setTurn(null);
+    resetLive();
   }, [resetLive]);
 
   const refreshTrajectory = React.useCallback((): void => {
@@ -425,14 +604,28 @@ export function App(): React.ReactElement {
       .trajectory(selectedId)
       .then((trail) => {
         setTrajectory(trail);
+        setTrajectoryFallback(false);
       })
       .catch((error: unknown) => {
-        setTrajectoryError(errorMessage(error));
+        if (isTrajectoryUnavailable(error)) {
+          setTrajectory(fallbackTrajectory);
+          setTrajectoryFallback(true);
+        } else {
+          setTrajectoryError(errorMessage(error));
+        }
       })
       .finally(() => {
         setTrajectoryLoading(false);
       });
   }, [client, selectedId]);
+
+  // Opening the trajectory tab loads it when the selection pass could not.
+  React.useEffect(() => {
+    if (tab !== "trajectory" || client === null || selectedId === null || trajectory !== null || trajectoryLoading) {
+      return;
+    }
+    refreshTrajectory();
+  }, [tab, client, selectedId, trajectory, trajectoryLoading, refreshTrajectory]);
 
   // Keyboard: ⌘/Ctrl+K search, ⌘/Ctrl+N new session, Esc stops a turn.
   React.useEffect(() => {
@@ -536,6 +729,7 @@ export function App(): React.ReactElement {
           session={session}
           tab={tab}
           turnActive={turn !== null}
+          streamState={streamState}
           onTab={setTab}
           onToggleSidebar={() => {
             setSidebarOpen((open) => !open);
@@ -583,6 +777,9 @@ export function App(): React.ReactElement {
                 notices={notices}
                 turnActive={turn !== null}
                 history={bootstrap.history}
+                answering={answering}
+                stopping={stopping}
+                outcome={outcome}
                 onSend={(text, model) => {
                   sendTurn(text, model);
                 }}
@@ -600,6 +797,7 @@ export function App(): React.ReactElement {
               session={session}
               loading={trajectoryLoading}
               error={trajectoryError}
+              fallback={trajectoryFallback}
               onRefresh={refreshTrajectory}
               onBackToChat={() => {
                 setTab("chat");
