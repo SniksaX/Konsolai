@@ -189,6 +189,9 @@ func main() {
 }
 
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "web" {
+		return runWebCommand(os.Args[2:])
+	}
 	inv, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, usageText)
