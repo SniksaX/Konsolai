@@ -1,6 +1,6 @@
 # Architecture
 
-Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so another frontend can reuse the core instead of duplicating it.
+Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so a frontend can reuse the core instead of duplicating it.
 
 > The interaction section reflects `internal/interaction` and its `internal/ui` adapter; the state-scoping section reflects `internal/corestate` (one state object per frontend, one session handle per session). The wiring points are `config/remote_gate.go`, `agent/agent.go`, `turn/turn.go`, `turn/run.go`, `ui/prompt.go` and the one-shot entry point; a call path with no runtime or interactor keeps its previous per-call or per-client behaviour. The layering rules are enforced by the tests in `internal/architecture`.
 
@@ -58,7 +58,7 @@ The first two rules are enforced by `internal/architecture`:
 
 To allow one new edge, add an entry with a reason; to fix one, delete the entry. The tests print the current count (`total`, `allowlisted`, `new`, `stale`) so a change of policy is visible in the test log.
 
-At the `v0.6.0` batch 1 base the scans found 6 core -> frontend imports and 4 direct stdio pairs. Batch 3b reached **0 core -> frontend imports** and **0 direct stdio pairs**: the Batch 2 Step-0 recordings now run through `ui.EventSink` (the recordings are the oracle), a nil sink draws nothing, and the legacy agent/turn renderers, spinners and prompt fallback were deleted. A few residual lines that are not events (narration, the intent badge, resume/compaction/attachment lines and per-step traces) use optional sink capabilities implemented by `ui.EventSink`; a sink that does not implement them omits those lines.
+The architecture scan found 6 core -> frontend imports and 4 direct stdio pairs at the v0.6.0 starting point; the current tree has **0 core -> frontend imports** and **0 direct stdio pairs**. The frozen recordings now run through `ui.EventSink` (the recordings are the oracle), a nil sink draws nothing, and the legacy agent/turn renderers, spinners and prompt fallback were deleted. A few residual lines that are not events (narration, the intent badge, resume/compaction/attachment lines and per-step traces) use optional sink capabilities implemented by `ui.EventSink`; a sink that does not implement them omits those lines.
 
 ## Ports
 
@@ -66,12 +66,12 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 
 | port | status | current seam |
 | --- | --- | --- |
-| Interaction | exists (Batch 1; neutral `Confirmer` in Batch 3a) | `internal/interaction` plus the `internal/ui` terminal adapter; `agent.Confirmer` and `Env.Confirm` now use the neutral `interaction.Decision` |
-| Event sink | exists (Batch 2; plan capability Batch 3a) | `internal/event` types + `event.Sink`; `ui.EventSink` is the terminal implementation and opts out of plan events. `PlanEventSink{WantsPlanEvents() bool}` lets a data sink receive `PlanShown` + `ConfirmRequired` once per proposed plan. `agent.Recorder` remains the legacy persistence recorder |
+| Interaction | exists | `internal/interaction` plus the `internal/ui` terminal adapter; `agent.Confirmer` and `Env.Confirm` now use the neutral `interaction.Decision` |
+| Event sink | exists | `internal/event` types + `event.Sink`; `ui.EventSink` is the terminal implementation and opts out of plan events. `PlanEventSink{WantsPlanEvents() bool}` lets a data sink receive `PlanShown` + `ConfirmRequired` once per proposed plan. `agent.Recorder` remains the legacy persistence recorder |
 | Renderer | not yet a port | `ui` renderer, panels and markdown are created inside `turn`/`agent` |
-| Command results | partially a port (Batch 3b) | `commands.Command.RunResult` returns `result.Result` items that `ui.NewResultRenderer` renders; `Command.Run` stays for the commands not migrated yet (classification below) |
-| Session service | not yet a port | `store.Store` plus the `memory.Guard` adapter; there is no in-memory transcript backend |
-| Config service | not yet a port | `config.File`/`Resolve` per process; `/set` writes the file |
+| Command results | partially a port | `commands.Command.RunResult` returns `result.Result` items that `ui.NewResultRenderer` renders; `Command.Run` stays for the commands not migrated yet (classification below) |
+| Session service | exists | `internal/session` defines the port (`RecorderService`/`Service`); `session.Postgres` wraps `store.Store` one-to-one and `session.Memory` is a bounded in-memory backend. Commands, rag and welcome still use the concrete store in the places listed below |
+| Config service | exists | `internal/configsvc` (`Load`/`Snapshot`/`Apply`/`Protect`) wraps the existing parser, key table and atomic writer; entry, `/config`, tools protection and `/set` writers use it, with the nil-service fallback |
 | Approval policy | in `agent`/`safety` | plan gate and `safety.MatchPlan` decide; the frontend only answers the question |
 
 `Interaction` is the typed question/answer boundary:
@@ -81,18 +81,18 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 - Kinds: `PlanApproval`, `OutsidePlan`, `RemoteConfirm`, `MCPPrivate`, `SetConfirm`, `IndexConfirm`, `RunConfirm`, `UndoConfirm`.
 - Headless: `interaction.NewNonInteractive(yes)` accepts every question with `--yes` and refuses it without; a scripted double lives in `internal/interaction/fake`.
 - Terminal adapter: `ui.NewInteractor(ui.InteractorOptions{AutoApprove, Out, In, Err, LineReader})` implements `Ask` and `Reset`, the `agent.Confirmer` methods `Confirm`/`ConfirmForced`, `AskRemote` for `config.SetRemotePrompt`, and `AskMCPPrivate` for `Runner.MCPPrivateConfirm`. The editor hook is `ui.SetPromptLineReader` over `ui.PromptLineFromEditor`.
-- `commands.Env.Interactor` carries the typed port; `Env.Confirm` was retired in Batch 3a and command confirmations (`/run`, `/index`, `/set`, undo, rag callback) route through it, with a fresh terminal prompt fallback when no interactor is installed.
-- `agent.Confirmer` returns neutral `interaction.Decision` (Batch 3a); the terminal adapter `turn.prompterConfirmer` keeps the same prompt bytes and cancellation ownership.
+- `commands.Env.Interactor` carries the typed port; `Env.Confirm` was retired and command confirmations (`/run`, `/index`, `/set`, undo, rag callback) route through it, with a fresh terminal prompt fallback when no interactor is installed.
+- `agent.Confirmer` returns neutral `interaction.Decision`; the terminal adapter `turn.prompterConfirmer` keeps the same prompt bytes and cancellation ownership.
 - `PlanShown` is emitted only when the sink implements `PlanEventSink` and returns true; the terminal `ui.EventSink` returns false because the terminal prompt already writes the plan block, so terminal bytes are unchanged. `ConfirmRequired` carries the same question detail as data.
 - The REPL installs the terminal interactor and its prompt-line reader per run. Its prompt-line hook is process-wide for the lifetime of that terminal UI and is restored on exit; one TTY frontend owns the process editor while it runs.
 
 The remaining rows name today's seam so an extraction has a reference point. A frontend that needs a port should consume the typed API, not the concrete `ui` type.
 
-## Command classification (Batch 3c)
+## Command classification
 
 `internal/result` is the neutral data a command returns: `Text`, `Heading`, `Runs` (styled inline segments), `Table` (with a no-pad last column and per-cell styles incl. `Meta`), `KeyValues`, `List`, `Diff`, `Status`, `Notice`, `Progress`, `Error` and a `Result` with items, exit code and side effects. `commands.Command.RunResult` returns it; `Registry.Dispatch` renders it through `ui.NewResultRenderer` and returns its exit code. When both `Run` and `RunResult` are set, `Command.UseResult` picks the path by arguments. `Result.SideEffects` are data; the terminal frontend executes them (`ui.ApplyResultEffects`, e.g. `cursor_color`) before rendering, so a data path writes no terminal bytes. A command that is still on the legacy path keeps writing `Env.Out`/`Env.Err` and returns an exit code through `Run`. The migrated command list is pinned by `migratedResultCommands` in `internal/commands/result_guard_test.go`; that guard fails if a migrated command writes a byte.
 
-The 37 registered commands split as follows (Batch 3c Step 4 tip):
+The 37 registered commands split as follows:
 
 | class | count | commands |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ session := state.NewSession()
 
 The state and its session handle are passed down to the turn, the LLM clients and the MCP runtime. A nil runtime is safe, and an LLM client that was not attached keeps its per-client fallback policy.
 
-| state | owner after batch 1 |
+| state | owner |
 | --- | --- |
 | **Policy** (moved out of package globals) | |
 | Remote-model asked/agreed/tokens decision, prompt hook and interactive check | `corestate.State.Remote()`: `SetPrompt`, `SetInteractive`, `SetHooks`, `Reset`, `Snapshot() (asked, agreed, tokens)`, `Remember(bool)`, `NoteTokens(n)`, `Interactive()`, `Ask(host)`; wired from `config/remote_gate.go` |
@@ -139,7 +139,7 @@ The state and its session handle are passed down to the turn, the LLM clients an
 | MCP trust/private labels, allow/deny globs and inline cap | re-read per turn via `UseProfile` |
 | Per-turn agent `runState` and per-client notes | per turn / per client |
 
-The **Policy** rows are the state a second session or a second frontend must not share; the other two groups are safe at the scope shown.
+The **Policy** rows are the state another session in the same process must not share; the other two groups are safe at the scope shown.
 
 ## Extension hooks
 
@@ -161,7 +161,7 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 
 `cmd/konsolai` decides one-shot versus REPL, builds the profile, the shared MCP runtime and **one terminal event sink** (`ui.NewEventSink`) installed on `turn.Runner.Sink`; a REPL reuses the same runner, so its turns and the one-shot path share the sink wiring. It hands them to either the one-shot dispatcher or `repl`. `repl` owns readline, the slash menu, the welcome repaint and the footer; it builds the `ui.Interactor`, installs the prompt-line reader and restores the process hook on exit, and passes the typed port through `commands.Env`. A one-shot run uses the terminal interactor when it can ask on the terminal and the non-interactive adapter otherwise (`--yes` approves every question; a run that cannot ask refuses them). `commands` formats output and asks through the interactor; `ui` and `ui/theme` own every ANSI sequence and the markdown/panel rendering; `welcome` and `banner` own the startup screen. None of that is required by `turn.Runner`, which only needs writers, a confirmer and a tool registry.
 
-## Config service (Batch 3g)
+## Config service
 
 `internal/configsvc` is the neutral configuration port. It sequences the existing YAML parser/key table/writer; it does not replace them.
 
@@ -172,27 +172,27 @@ These are the shapes pinned by the extension-hook test so they cannot drift sile
 - `Protect(path) (kind, ok)` classifies this service's active config, its `config.yaml.bak-*` backups, the `config.yaml`/backup names in the same directory, and the secrets file, following symlinks. `MaskedView(path, content) (string, bool)` refuses secrets and masks config/backup content with the existing masker.
 - `ClassifierInputs() (builtin, extra []string)` returns `safety.CodeRunningPatterns()` plus the snapshot's `safety.extra_sensitive_paths`.
 
-Wired read paths (Batch 3i Step 2):
+Wired read paths:
 
 - entry: `cmd/konsolai` builds one `configsvc.New(Options{Flag,Path,Profile})`, loads the profile through `Load()`, prints the service `Notice()`, and shares the instance with `turn.Runner.Config` and `commands.Env.ConfigSvc` (which the REPL receives through its `commands.Env`). `ConfigPath` is `Service.Path()`, so `--config`/`KONSOLAI_CONFIG`/XDG resolution is unchanged.
 - per-turn snapshot: `turn.Runner.RunTurn` copies `Service.Snapshot()` into the runner profile once at the start of each turn; a service/file change during the turn is invisible until the next turn.
 - `/config path|show|validate|diff`: `commands/config_result.go` uses the service (`Path`/`ResolvedPath`, `Snapshot().ShowYAML`, `Validate`, `DiffText`); the old `ConfigPath`/`internal/config` fallback remains for a frontend or test without a service, with the same bytes and exit codes.
 
-Wired writers (Batch 3i Step 4):
+Wired writers:
 
 - `/set` scalar/data forms (`setOneResult`/`commitKeyResult`) call `ConfigSvc.Apply`; model writes (`writeModel`, including the provider presets and endpoint/context fields) call `ConfigSvc.ApplyModel`; `/config init` calls `ConfigSvc.WriteInit`/`WriteCurrent`; the factory reset replaces the body through `ConfigSvc.ReplaceFile` after the existing backup.
 - The service still sequences the existing `config.SetFileKey`/`UpsertModel`/atomic writer and validation, preserving comment/order bytes, backups, rollback and the `applied now`/next-turn/restart phrases. A nil `Env.ConfigSvc` keeps the historical direct-writer fallback for tests/frontends; the production entry always passes the process service.
 - The secrets file (`/set key`) is not the config YAML and stays on its 0600 writer; theme/model/MCP interactive pickers keep their editors.
 - Remote-gate runtime state stays in `corestate.State.Remote()` per frontend/process; a config service holds only path/profile/snapshot, so two services share no runtime gate state.
 
-Wired protection routes (Batch 3i Step 3):
+Wired protection routes:
 
 - `internal/tools` carries the service on `Options.Config`; the registry binds it to `read_file`, `write_file`, `edit_file`, `export_doc`, `search` and `run_shell`. Those routes ask `Protect`, `MaskedView`, `ShellProtected` and `ClassifierInputs` instead of the direct `internal/config` helpers. `Options.Config` nil keeps the historical helpers for tests and frontends that never build a service.
 - `turn/run.go` passes `Runner.Config`, `commands/run.go` passes `Env.ConfigSvc`, and `turn/attach.go` threads the service into the mention-outline registry.
 - `ShellProtected` delegates to the historical textual check, so the shell route is never narrower than v0.5.x; the file routes classify the resolved path.
 - `ClassifierInputs` supplies `safety.extra_sensitive_paths` for the write/edit/export/shell classifiers; the built-in list stays inside `safety`.
 
-Headless config-service proof (Batch 3i Step 5):
+Headless config-service proof:
 
 - `internal/headless/headless_config_test.go` drives a real model turn with a `recordingSink` and scripted interactor, with `Runner.Config` set to a service over the turn's active config. Writes through `write_file`, `edit_file`, `export_doc` and `run_shell` (redirect, `tee`, `sed -i`, `mv`, `cp`) are each refused; the recording Sink observes a `ToolRejected` reason containing the `/set` pointer and the config file (and backup/renamed targets) are unchanged.
 - A second test applies `ui.theme` through `ConfigService.Apply` between turns: the running/finished turn keeps the old snapshot, the next turn starts from the new snapshot, and a fresh service over the same file loads the new value.
@@ -209,7 +209,7 @@ Still calling `internal/config` directly (the remaining bypass list):
 
 Pure caches that stay process-wide (no cross-service state): config host classification (`config/remote.go`) and llm reachability (`llm`); the service itself holds only its path/profile/snapshot under a mutex, so two services on two files share nothing.
 
-## Session service (Batch 3f)
+## Session service
 
 `internal/session` is the neutral session port. It is small on purpose: only the calls the migrated call sites make are in the interface.
 
@@ -218,7 +218,7 @@ Pure caches that stay process-wide (no cross-service state): config host classif
 - Backends: `session.Postgres` wraps the existing `store.Store` one-to-one (zero behaviour change), and `session.Memory` is a bounded, mutex-guarded in-memory backend.
 - `memory.Guard` keeps its public API (`NewGuard`, `Store`, `Disabled`, `Fail`, `Do`, `NewRecorder`, `NewWebCache`, `NewFactStore`) and adds `NewGuardService`/`Service`. `Backend` is now the `RecorderService` contract, so `*store.Store`, the Postgres service and the in-memory service all satisfy it. A guard over a closed or disabled service disables itself, and recorder/web/fact calls stay harmless no-ops; memory failures never change an exit code or lose an answer.
 - `turn` (`session.go`, `compact.go`, `run.go`) asks `mem.Service()` for project/session/message/fact/compact/end calls. When the service is nil it keeps the local-last-session fallback exactly as recorded without a database URL.
-- Batch 4e (track 2) extends the port with `ListActions`, `RecentShellOutputs`, `CloseSessions`, `UsageReport`, `SchemaVersion`, `WelcomeMemory`, `WelcomeRecent`, `ModelRate` and `PruneIfDue`; both backends implement them and the shared contract suite covers them. `commands` history/show/resume/diff, facts/remember/forget/prune, stats, recent output and close-session calls go through `mem.Service()`; `welcome.Gather` takes the session `MemorySource` interface instead of a concrete store. The remaining concrete-store users are `rag` (chunk index/search + `RAGAvailable`; the in-memory service reports RAG unavailable and cannot serve those calls) and the commands that still touch `rag`/schema/status internals (`index`, `recall`, `status`, `doctor`, `embeddim`); they keep the v0.5.1 disabled/closed-store fallbacks. The in-memory backend stays explicit-only (entry-point scan test unchanged).
+- The port also covers `ListActions`, `RecentShellOutputs`, `CloseSessions`, `UsageReport`, `SchemaVersion`, `WelcomeMemory`, `WelcomeRecent`, `ModelRate` and `PruneIfDue`; both backends implement them and the shared contract suite covers them. `commands` history/show/resume/diff, facts/remember/forget/prune, stats, recent output and close-session calls go through `mem.Service()`; `welcome.Gather` takes the session `MemorySource` interface instead of a concrete store. The remaining concrete-store users are `rag` (chunk index/search + `RAGAvailable`; the in-memory service reports RAG unavailable and cannot serve those calls) and the commands that still touch `rag`/schema/status internals (`index`, `recall`, `status`, `doctor`, `embeddim`); they keep the v0.5.1 disabled/closed-store fallbacks. The in-memory backend stays explicit-only (entry-point scan test unchanged).
 
 In-memory caps (`session.MemoryOptions`): **64 sessions**, **256 messages/session**, **512 facts** (per scope) plus bounded web cache (256 entries) and file changes (128/session); the oldest item is evicted on overflow, so the backend never grows without bound. `session.NewMemory` is an explicit constructor: no entry point passes it (pinned by `TestMemoryBackendIsNotUsedByEntryPoints`); one-shot and REPL still degrade to the local last-session file when `database.url` is empty.
 
@@ -226,7 +226,7 @@ The one shared contract suite runs against both backends (Postgres skips without
 
 The code-running write question is the only interaction question that is never auto-answered: `interaction.SensitiveWriteQuestion`/`NeverAutoAnswered`, the terminal `ui.Interactor.ConfirmSensitive`, the `NonInteractive` adapter (refuses even with `--yes`) and the hotfix agent branch all enforce it; `docs/safety.md` describes the rules.
 
-## Event stream (Batch 2)
+## Event stream
 
 The core emits a typed, versioned stream; a frontend renders it. `internal/event` holds the closed set:
 
@@ -249,26 +249,14 @@ The core never formats: `turn/run.go` and `agent` emit data only, and the termin
 
 Spinner cancellation ownership: the core decides when work starts/stops and emits `Busy`; the frontend owns the spinner goroutine and its clear/stop, so an interrupted turn emits `Busy{On:false}` on every exit path and the frontend's context/renderer teardown does the terminal cleanup. `ui.EventSink` is the only code that calls `ui.StartLive`/`Stop` on the wired path.
 
-`PlanShown` is declared data but **not emitted in Batch 2**. A frontend that writes its own prompt (the terminal one) omits it; it stays deferred until a Sink capability flag lands so a prompt-writing frontend does not double-render the plan. Plan approval keeps the legacy `agent.Confirmer` seam (next section).
+`PlanShown` is emitted as data when the sink implements `PlanEventSink` and returns true; the terminal sink opts out because the terminal prompt already writes the plan block, so a prompt-writing frontend does not double-render it. `ConfirmRequired` carries the same question detail for a frontend that consumes the event stream.
 
-## Frozen compatibility seam: `agent.Confirmer` (Batch 2 deviation)
+## `agent.Confirmer` and the neutral question seam
 
-Batch 2 does **not** retype `agent.Confirmer`. Its methods keep returning
-`ui.Decision`, and the legacy terminal Prompter path stays the compatibility
-seam. The reason is the behaviour-frozen rule: the Batch 1 characterization
-tests (`internal/agent/confirmer_characterization_test.go`,
-`internal/turn/confirm_characterization_test.go`) implement the old signature and
-must stay unmodified. Commands and rag already reach the user through the neutral
-`interaction.Interactor`; the remaining Confirmer call sites move to neutral
-`interaction.Decision` in **Batch 3**, together with a characterization-test
-migration and the renderer/command-result seams. A browser frontend in Batch 3
-must therefore consume the event stream and Interactor, not the legacy
-Confirmer. `PlanShown` remains data-only for the same batch: a prompt-writing
-frontend omits it until a Sink capability flag is defined in Batch 3; it is
-declared in `internal/event` so the wire shape is stable.
+`agent.Confirmer` returns `interaction.Decision`; the terminal adapter keeps the historical prompt bytes. The behaviour-frozen confirmation characterization tests stay unmodified, and commands and rag reach the user through the neutral `interaction.Interactor`. The run-after-write and code-running questions are new `interaction.Kind` values answered through the same neutral seam. The renderer and the command-result interface are the remaining presentation seams; the terminal `ui` package renders them.
 
-## Batch 4f (v0.6.0) status
+## Current implementation status
 
 The run-after-write question (`RunWrittenFile`) is a core-level question alongside `SensitiveWrite` and is never auto-answered. Written files are tracked per turn in the core, resolved against the command's effective working directory and physically, so an explicit `cwd` and a rewritten leading `cd` are covered. The one-shot refused exit code is 6. The config service is wired for the remaining doctor, MCP-prompt and plan-classifier accessors. The PTY tests build an explicit child environment.
 
-Remaining old-path work: `rag` (chunk index/search and `RAGAvailable`) and the `index`/`recall`/`status`/`doctor`/`embeddim` commands still use the concrete store, so the session port does not expose them and the in-memory backend reports RAG unavailable; the headless proof still reaches terminal packages transitively through the command registry, and a successful tool turn still writes one layout newline to `Runner.Out` while failed turns write `konsolai:` diagnostics to `Runner.Err`. `copy`, `explain` and `resume` remain old-path commands. These are the next cycle.
+Remaining old-path work: `rag` (chunk index/search and `RAGAvailable`) and the `index`/`recall`/`status`/`doctor`/`embeddim` commands still use the concrete store, so the session port does not expose them and the in-memory backend reports RAG unavailable; the headless proof still reaches terminal packages transitively through the command registry, and a successful tool turn still writes one layout newline to `Runner.Out` while failed turns write `konsolai:` diagnostics to `Runner.Err`. `copy`, `explain` and `resume` remain old-path commands. These are the current old-path list.
