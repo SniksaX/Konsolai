@@ -1,7 +1,6 @@
 // Package interaction is the typed seam between core decisions and whatever
 // frontend asks the user. It imports no terminal or ui package: a terminal, a
-// future browser frontend, a scripted test double, or a non-interactive run
-// can all implement Interactor.
+// scripted test double, or a non-interactive run can all implement Interactor.
 package interaction
 
 import (
