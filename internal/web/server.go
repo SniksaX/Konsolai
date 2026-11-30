@@ -371,6 +371,10 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	if strings.HasSuffix(id, "/trajectory") {
+		s.trajectory(w, r, strings.TrimSuffix(id, "/trajectory"))
+		return
+	}
 	if id == "" || strings.Contains(id, "/") {
 		http.NotFound(w, r)
 		return
@@ -415,3 +419,50 @@ func (s *Server) turnAction(w http.ResponseWriter, r *http.Request) { s.turnActi
 
 var _ = context.Background
 var _ = store.Session{}
+
+type trajectoryEvent struct {
+	ID         string  `json:"id"`
+	Kind       string  `json:"kind"`
+	Lane       string  `json:"lane"`
+	Summary    string  `json:"summary"`
+	Detail     string  `json:"detail"`
+	Start      *string `json:"start"`
+	DurationMS *int64  `json:"duration_ms"`
+	Tokens     *int    `json:"tokens"`
+	Result     *string `json:"result"`
+}
+
+// trajectory derives the session view from stored messages and actions only.
+func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := s.opts.Sessions.SessionByID(r.Context(), id); err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "session not found")
+		return
+	}
+	msgs, _ := s.opts.Sessions.LoadMessages(r.Context(), id)
+	acts, _ := s.opts.Sessions.ListActions(r.Context(), id)
+	events := make([]trajectoryEvent, 0, len(msgs)+len(acts))
+	for _, m := range msgs {
+		kind := "CONTEXT"
+		lane := "input"
+		switch m.Role {
+		case "user":
+			kind = "USER"
+		case "assistant":
+			kind, lane = "ASSISTANT", "model"
+		case "tool":
+			kind, lane = "TOOL", "tools"
+		}
+		events = append(events, trajectoryEvent{ID: "m" + strconv.Itoa(m.Seq), Kind: kind, Lane: lane,
+			Summary: m.Content, Detail: m.Content})
+	}
+	for _, a := range acts {
+		out := a.Output
+		events = append(events, trajectoryEvent{ID: "a" + strconv.Itoa(a.Seq), Kind: "TOOL", Lane: "tools",
+			Summary: a.Tool, Detail: a.Output, Result: &out})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}

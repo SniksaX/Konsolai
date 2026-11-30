@@ -131,6 +131,10 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	s.turnMu.Unlock()
 	if lt == nil {
+		if r.URL.Query().Get("session") != "" || r.URL.Query().Get("turn") != "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		writeError(w, http.StatusNotFound, "not_found", "no turn stream")
 		return
 	}

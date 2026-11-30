@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
@@ -102,7 +103,20 @@ func runWebCommand(args []string) int {
 	if profile.Main().Context > 0 {
 		client.PinContext(profile.Main().Context)
 	}
-	rt := corestate.New(corestate.Options{RemoteInteractive: func() bool { return false }})
+	var askMu sync.Mutex
+	var activeAsk interaction.Interactor
+	setActiveAsk := func(ask interaction.Interactor) {
+		askMu.Lock()
+		activeAsk = ask
+		askMu.Unlock()
+	}
+	remoteAsk := func(host string) (bool, error) {
+		askMu.Lock()
+		ask := activeAsk
+		askMu.Unlock()
+		return web.RemotePrompt(ask)(host)
+	}
+	rt := corestate.New(corestate.Options{RemotePrompt: remoteAsk, RemoteInteractive: func() bool { return true }})
 	client.SetRuntime(rt)
 	runner := app.NewRunner(app.RunnerOptions{
 		Profile: profile, Config: configSvc, Client: client, Mem: mem,
@@ -113,6 +127,8 @@ func runWebCommand(args []string) int {
 		// the per-turn sink and question seam are attached immediately before
 		// the run. The question answers go through the shared interaction.Policy.
 		runner.Sink = sink
+		setActiveAsk(ask)
+		defer setActiveAsk(nil)
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
 		}
