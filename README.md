@@ -14,13 +14,13 @@
   <img alt="models" src="https://img.shields.io/badge/models-OpenAI--compatible-orange">
 </p>
 
-**Latest release: [v0.4.0](https://github.com/SniksaX/Konsolai/releases/tag/v0.4.0)** · [Release notes and downloads](https://github.com/SniksaX/Konsolai/releases/latest) · [Changelog](CHANGELOG.md)
+**Latest release: [v0.6.0](https://github.com/SniksaX/Konsolai/releases/tag/v0.6.0)** · [Release notes and downloads](https://github.com/SniksaX/Konsolai/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
 ### 1. Install
 
-The release binary is the shortest path. Download it with the published SHA256SUMS, verify it, then install it on your PATH.
+The release binary is the shortest path. Download it with the published SHA256SUMS, verify it, then install it on your PATH. On ARM Linux, use `konsolai-linux-arm64` in place of `konsolai-linux-amd64`.
 
 ```sh
 curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.6.0/konsolai-linux-amd64
@@ -103,7 +103,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 | --- | --- | --- |
 | OpenAI-compatible chat server | Every request | vLLM, llama.cpp, Ollama, or any server that serves `/v1/chat/completions` and `/v1/models`. |
 | Go 1.27.1 | Build from source only | The version in `go.mod`. Release binaries and the Docker image already include the toolchain. |
-| Postgres with pgvector | Memory and RAG | Off when `database.url` is empty. `docker compose up -d` starts a local one. |
+| Postgres with pgvector | Memory, session history and RAG | Off when `database.url` is empty. `docker compose up -d` starts a local one. |
 | Embedding and rerank servers | RAG recall | Both are optional. The client posts `/embed` and `/rerank`. |
 | Headless Chromium | PDF and Mermaid export | `/pdf`, `/pdf` from a plan, and `export_doc`. `KONSOLAI_CHROME` overrides the search. |
 | Clipboard tool | `/copy` | `wl-copy`, `xclip`, `xsel`, or OSC 52 on the TTY. |
@@ -112,6 +112,10 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 
 - A welcome screen with the current model, memory state, and recent sessions for the project.
 - A plan before every build turn, one approval, then visible steps and a recovery path when a step fails.
+- Local models by default; cloud models with API keys behind a one-time confirmation per process.
+- An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
+- Separate confirmations for files that run code later and for running a file written earlier in the turn.
+- Folders you name in a request become writable roots, for file tools and shell commands alike.
 - One command registry for the REPL and one-shot use, with `/` completion and an inline help screen.
 - Six palettes and three welcome layouts, applied without restarting.
 
@@ -159,7 +163,7 @@ konsolai /mcp test files
 
 Servers can be scoped by trust (`ask`, `read_only`, `auto`), tool globs and a per-server timeout; env and header values take `${ENV_VAR}` references instead of literals, and `/set mcp` refuses a value that looks like a stored secret. `/mcp tools <name>` shows each tool with its read-only or mutating classification and why a tool is hidden, and `/mcp test <name>` connects once and reports the latency and tool count. In a planned turn the plan lists the MCP tools it will call; anything else is outside the plan. Above `mcp.max_inline_tools` the model searches with `mcp_find_tool` and can call a tool it found in the same turn. `private` servers stay away from a remote main model unless you confirm them or pass `--yes`. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, `/status` and `/doctor` add per-server rows, and `--trace` counts MCP calls on the stats line.
 
-Setup, trust levels, filesystem and database examples, and the threat model are in [docs/mcp.md](docs/mcp.md).
+Only you add or trust a server: the model has no tool that changes the MCP configuration. Setup, trust levels, filesystem and database examples, and the threat model are in [docs/mcp.md](docs/mcp.md).
 
 ## Configuration
 
@@ -173,7 +177,7 @@ The REPL and one-shot forms share one registry. Requests fall into four intents 
 
 ## Safety
 
-Build turns are planned and approved before any write. Act turns need a plan only at high effort. After approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. Sensitive paths, dangerous commands, and stored secrets are filtered. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
+Build turns are planned and approved before any write. Act turns need a plan only at high effort. After approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
 
 ## Troubleshooting
 
@@ -183,11 +187,15 @@ Build turns are planned and approved before any write. Act turns need a plan onl
 | Cannot reach the model server | Run `konsolai /doctor`. Check that the endpoint answers `<endpoint>/models`, that it ends in `/v1`, and that the model id exists. In a container, the host is `host.docker.internal`, not `localhost`. |
 | Memory offline | Memory is off when `database.url` is empty, or it disables itself after the first store error and prints one line. Start the local database with `docker compose up -d`, then check `konsolai /doctor`. |
 | Where is the config file? | `konsolai /config path` prints the active path and the resolved path. Order: `--config`, then `KONSOLAI_CONFIG`, then `$XDG_CONFIG_HOME/konsolai/config.yaml` or `~/.config/konsolai/config.yaml`. |
+| Exit code 6 | A write that runs code later, or a run of a file written earlier in the turn, was refused: by `--yes`, by a non-interactive run, or by answering no. Approve it in the REPL, or write the file yourself. |
+| `the configuration is changed only through /set` | The agent cannot edit the config file. Use `/set` or `/config`. |
 | Something else is wrong | Run `konsolai /doctor` first. Each `✗` line carries the fix it expects. |
 
 ## Development
 
 Leaves do not import `konsolai/internal`. The TTY side is `ui`, `banner`, `repl`, `shellmode`, `commands`, and `cmd/konsolai`; a turn is `intent`, `turn`, `agent`, and `tools`; persistence is `store`, `memory`, `rag`, and `welcome`. Tests that need Postgres read `KONSOLAI_TEST_DATABASE_URL`; `scripts/test-db.sh up` starts a throwaway database.
+
+The core packages import no terminal code; they emit typed events and ask questions through one interaction port, and the terminal renders both. [docs/architecture.md](docs/architecture.md) lists the ports and the rules.
 
 Commits go to `dev` only, one commit per file, with `[TYPE|SIZE] Title`. The working rules and the decisions that must not regress are in [AGENTS.md](AGENTS.md).
 
