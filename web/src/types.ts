@@ -292,6 +292,12 @@ export interface TurnEndedData {
   readonly exit_code: number;
 }
 
+/** The final frame of a turn, kept for the footer after the stream ends. */
+export interface TurnOutcome {
+  readonly status: TurnEndedData["status"];
+  readonly exitCode: number;
+}
+
 export interface QuestionData {
   readonly question_id: string;
   readonly kind: QuestionKind;
