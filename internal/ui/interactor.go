@@ -35,9 +35,11 @@ type InteractorOptions struct {
 // the installed editor line reader, falling back to the historical stdin text.
 type Interactor struct {
 	mu   sync.Mutex
+	pmu  sync.Mutex
 	p    *Prompter
 	in   *bufio.Reader
 	opts InteractorOptions
+	pol  *interaction.Policy
 }
 
 // NewInteractor returns the terminal interactor.
@@ -51,6 +53,29 @@ func (i *Interactor) Reset() {
 	if i.p != nil {
 		i.p.approveAll = false
 	}
+	i.pmu.Lock()
+	if i.pol != nil {
+		i.pol.ResetAll()
+	}
+	i.pmu.Unlock()
+}
+
+// policy returns the shared interaction policy around the terminal transport.
+// Approve-all memory, the never-auto rule and cancellation mapping live there.
+func (i *Interactor) policy() *interaction.Policy {
+	i.pmu.Lock()
+	defer i.pmu.Unlock()
+	if i.pol == nil {
+		i.pol = interaction.NewPolicy(i.autoApprove, terminalTransport{i: i})
+	}
+	return i.pol
+}
+
+// terminalTransport only renders the question and reads one raw answer.
+type terminalTransport struct{ i *Interactor }
+
+func (t terminalTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	return t.i.askRaw(ctx, q)
 }
 
 func (i *Interactor) autoApprove() bool {
@@ -63,7 +88,6 @@ func (i *Interactor) prompter() *Prompter {
 	if i.p == nil {
 		i.p = &Prompter{out: i.opts.Out}
 	}
-	i.p.autoApprove = i.autoApprove()
 	return i.p
 }
 
@@ -81,17 +105,14 @@ func planAnswer(d Decision) interaction.Answer {
 	}
 }
 
-// Ask implements interaction.Interactor.
+// Ask implements interaction.Interactor through the shared policy.
 func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
-	if err := ctx.Err(); err != nil {
-		return interaction.Answer{}, err
-	}
-	if q.NeverAutoAnswered() {
-		// The code-running write question is never auto-answerable: fall
-		// through to the prompt even when approve-all or --yes is set.
-	} else if i.autoApprove() {
-		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
-	}
+	return i.policy().Ask(ctx, q)
+}
+
+// askRaw renders one question and reads one raw answer. It never auto-approves
+// and lets the policy map cancellation.
+func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	switch q.Kind {
 	case interaction.SensitiveWrite:
 		p := i.prompter()
@@ -180,9 +201,6 @@ func (i *Interactor) askRemote(ctx context.Context, q interaction.Question) (int
 	for attempt := 0; attempt < 2; attempt++ {
 		line, err := i.promptLine(ctx, remoteLinePrompt(q.Title))
 		if err != nil {
-			if lineCancelled(err) {
-				return interaction.Answer{Cancelled: true}, nil
-			}
 			return interaction.Answer{}, err
 		}
 		switch strings.ToLower(strings.TrimSpace(line)) {
@@ -205,9 +223,6 @@ func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) 
 	}
 	line, err := i.promptLine(ctx, remoteLinePrompt(q.Title))
 	if err != nil {
-		if lineCancelled(err) {
-			return interaction.Answer{Cancelled: true}, nil
-		}
 		return interaction.Answer{}, err
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {

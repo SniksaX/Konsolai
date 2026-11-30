@@ -13,15 +13,10 @@ type NonInteractive struct {
 // NewNonInteractive returns a headless interactor for one run.
 func NewNonInteractive(yes bool) NonInteractive { return NonInteractive{Yes: yes} }
 
-// Ask answers approve or reject. It never cancels and never fails. A question
-// that is never auto-answerable (the code-running write) is always refused,
-// even with --yes: a non-interactive run cannot confirm it.
-func (n NonInteractive) Ask(_ context.Context, q Question) (Answer, error) {
-	if q.NeverAutoAnswered() {
-		return Answer{Choice: ChoiceReject}, nil
-	}
-	if n.Yes {
-		return Answer{Choice: ChoiceApprove}, nil
-	}
-	return Answer{Choice: ChoiceReject}, nil
+// Ask answers approve or reject through the shared policy. It never cancels
+// and never fails. A question that is never auto-answerable (the code-running
+// write) is always refused, even with --yes: the policy sends it to the
+// rejecting transport.
+func (n NonInteractive) Ask(ctx context.Context, q Question) (Answer, error) {
+	return NewPolicy(func() bool { return n.Yes }, rejectTransport{}).Ask(ctx, q)
 }
