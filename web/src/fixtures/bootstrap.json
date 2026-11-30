@@ -1,0 +1,13 @@
+{
+  "version": "v1",
+  "app": "0.7.0",
+  "cwd": "/work/atlas",
+  "history": "not-saved",
+  "models": [
+    { "name": "main", "model": "qwen3-coder-30b", "remote": false, "status": "up" },
+    { "name": "fast", "model": "qwen3-4b", "remote": false, "status": "up" },
+    { "name": "smart", "model": "deepseek-v3", "remote": true, "status": "up" }
+  ],
+  "approval": "ask",
+  "capabilities": { "web": true, "trajectory": true, "commands": true, "files": true }
+}
