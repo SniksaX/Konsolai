@@ -8,6 +8,7 @@ import type {
   PlanData,
   Question,
   SessionDetail,
+  TurnOutcome,
   TurnStats,
 } from "../types";
 import { cx, decisionLabel, formatNs, formatTokens, humanKind, statsSummary } from "../format";
@@ -60,6 +61,9 @@ export interface ChatViewProps {
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
   readonly turnActive: boolean;
+  readonly answering?: boolean;
+  readonly stopping?: boolean;
+  readonly outcome?: TurnOutcome | null;
   readonly history: HistoryMode;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
@@ -213,9 +217,11 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
 
 function QuestionCard({
   question,
+  answering,
   onAnswer,
 }: {
   readonly question: Question;
+  readonly answering: boolean;
   readonly onAnswer: (decision: Decision) => void;
 }): React.ReactElement {
   const neverAuto = question.kind === "sensitive_write" || question.kind === "run_written_file";
@@ -238,11 +244,13 @@ function QuestionCard({
             key={`${choice.decision}-${choice.label}`}
             type="button"
             className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
+            disabled={answering}
+            aria-busy={answering}
             onClick={() => {
               onAnswer(choice.decision);
             }}
           >
-            {choice.label.length > 0 ? choice.label : decisionLabel(choice.decision)}
+            {answering ? "Sending…" : choice.label.length > 0 ? choice.label : decisionLabel(choice.decision)}
           </button>
         ))}
       </div>
@@ -315,11 +323,32 @@ function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): R
   );
 }
 
-function StatsFooter({ stats, session, history }: { readonly stats: TurnStats | null; readonly session: SessionDetail | null; readonly history: HistoryMode }): React.ReactElement {
+function StatsFooter({
+  stats,
+  session,
+  history,
+  outcome,
+}: {
+  readonly stats: TurnStats | null;
+  readonly session: SessionDetail | null;
+  readonly history: HistoryMode;
+  readonly outcome: TurnOutcome | null;
+}): React.ReactElement {
   return (
     <footer className="stats-footer" aria-label="Turn statistics">
       <span className="stats-footer__line">
         {stats !== null ? statsSummary(stats) : session !== null ? `${session.messages.length} messages · ${session.actions.length} actions` : "no turn yet"}
+        {outcome !== null ? (
+          <>
+            {" · "}
+            <span
+              className={cx("badge", outcome.exitCode === 0 ? "badge--ok" : outcome.exitCode === 6 ? "badge--warn" : "badge--failed")}
+              title="last turn exit code"
+            >
+              {outcome.exitCode === 6 ? `refused · exit ${outcome.exitCode}` : `exit ${outcome.exitCode}`}
+            </span>
+          </>
+        ) : null}
       </span>
       <span className="stats-footer__meta">
         {stats !== null && stats.prompt_tokens !== undefined ? (
@@ -378,12 +407,14 @@ function Composer({
   bootstrap,
   disabled,
   active,
+  stopping,
   onSend,
   onStop,
 }: {
   readonly bootstrap: Bootstrap;
   readonly disabled: boolean;
   readonly active: boolean;
+  readonly stopping: boolean;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
 }): React.ReactElement {
@@ -450,8 +481,8 @@ function Composer({
           <kbd className="kbd">Enter</kbd> send · <kbd className="kbd">Shift+Enter</kbd> newline
         </span>
         {active ? (
-          <button type="button" className="button button--danger" onClick={onStop}>
-            <IconStop /> Stop
+          <button type="button" className="button button--danger" onClick={onStop} disabled={stopping} aria-busy={stopping}>
+            <IconStop /> {stopping ? "Stopping…" : "Stop"}
           </button>
         ) : (
           <button type="button" className="button button--primary" disabled={!canSend} onClick={submit}>
@@ -476,6 +507,9 @@ export function ChatView({
   stats,
   notices,
   turnActive,
+  answering = false,
+  stopping = false,
+  outcome = null,
   history,
   onSend,
   onStop,
@@ -546,7 +580,7 @@ export function ChatView({
         ))}
         <ActivityGroup activity={activity} busyLabel={busyLabel} />
         {plan !== null ? <PlanCard plan={plan} /> : null}
-        {question !== null ? <QuestionCard question={question} onAnswer={onAnswer} /> : null}
+        {question !== null ? <QuestionCard question={question} answering={answering} onAnswer={onAnswer} /> : null}
         {streamText.length > 0 ? (
           <AnswerPanel
             text={streamText}
@@ -580,8 +614,8 @@ export function ChatView({
         ) : null}
         <NoticeList notices={notices} />
       </div>
-      <Composer bootstrap={bootstrap} disabled={turnActive} active={turnActive} onSend={onSend} onStop={onStop} />
-      <StatsFooter stats={stats} session={session} history={history} />
+      <Composer bootstrap={bootstrap} disabled={turnActive} active={turnActive} stopping={stopping} onSend={onSend} onStop={onStop} />
+      <StatsFooter stats={stats} session={session} history={history} outcome={outcome} />
     </div>
   );
 }
