@@ -11,7 +11,6 @@ import type {
   Message,
   ProjectGroup,
   Question,
-  QuestionChoice,
   SessionDetail,
   SessionSummary,
   SessionsQuery,
@@ -29,12 +28,29 @@ import sessionsFixture from "./fixtures/sessions.json";
 import sessionFixture from "./fixtures/session.json";
 import trajectoryFixture from "./fixtures/trajectory.json";
 import errorFixture from "./fixtures/error.json";
+import eventsFixture from "./fixtures/events.json";
 
 const bootstrap = bootstrapFixture as unknown as Bootstrap;
 const seedSessions = sessionsFixture as unknown as SessionsResponse;
 const seedSession = sessionFixture as unknown as SessionDetail;
 const seedTrajectory = trajectoryFixture as unknown as TrajectoryResponse;
 const busyError = errorFixture as unknown as { error: { code: "busy"; message: string } };
+
+interface WireEvent {
+  readonly version: number;
+  readonly type: StreamEventType;
+  readonly data: unknown;
+}
+
+const wireEvents = eventsFixture as unknown as readonly WireEvent[];
+
+function sample<T extends StreamEventType>(type: T): StreamEventMap[T] {
+  const found = wireEvents.find((event) => event.type === type);
+  if (found === undefined) {
+    throw new Error(`web mock: no fixture for event ${type}`);
+  }
+  return found.data as StreamEventMap[T];
+}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -46,19 +62,8 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as unknown as T;
 }
 
-function planQuestion(): Question {
-  return {
-    question_id: "q_mock_plan",
-    kind: "plan_approval",
-    title: "plan: arm the retry after recording the outcome",
-    detail:
-      "1. Read internal/upload/worker.go\n2. Move armRetry behind record(outcome)\n3. Run go test ./internal/upload -count=1",
-    choices: [
-      { label: "Yes", decision: "approve" },
-      { label: "No", decision: "reject" },
-      { label: "Yes, for all", decision: "approve_all" },
-    ],
-  };
+function wireQuestion(): Question {
+  return sample("confirm_required").question;
 }
 
 function emptyDetail(summary: SessionSummary): SessionDetail {
@@ -139,10 +144,6 @@ export function createMockClient(): WebClient {
     liveTrajectory.set(sessionId, [...current, { ...event, id: `live_${current.length + 1}` }]);
   }
 
-  function questionChoices(): readonly QuestionChoice[] {
-    return planQuestion().choices;
-  }
-
   function waitForQuestion(turnId: string): Promise<StreamEventMap["question"]["choices"][number]["decision"]> {
     return new Promise((resolve) => {
       pendingQuestion = { turnId, resolve };
@@ -184,20 +185,9 @@ export function createMockClient(): WebClient {
       return;
     }
 
-    emit("tool_started", {
-      id: "mock_read_1",
-      tool: "read_file",
-      summary: "read_file internal/upload/worker.go",
-      in_plan: true,
-    });
+    emit("tool_started", { ...sample("tool_started"), id: "mock_read_1" });
     await delay(220);
-    emit("tool_finished", {
-      id: "mock_read_1",
-      ok: true,
-      summary: "read_file internal/upload/worker.go",
-      meta: "96 lines",
-      duration_ns: 4_200_000,
-    });
+    emit("tool_finished", { ...sample("tool_finished"), id: "mock_read_1" });
     appendTrajectory(sessionId, {
       kind: "TOOL",
       lane: "tools",
@@ -208,25 +198,15 @@ export function createMockClient(): WebClient {
       tokens: 0,
       result: "approved",
     });
-    emit("plan_shown", {
-      plan: {
-        summary: "plan: arm the retry after recording the outcome",
-        preview: "Move armRetry behind record(outcome) so one failure schedules one timer.",
-        steps: ["Read the worker", "Arm the retry after recording the outcome", "Run the upload tests"],
-        files: ["internal/upload/worker.go"],
-        commands: ["go test ./internal/upload -count=1"],
-        mcp_tools: [],
-        absolute_paths: [],
-      },
-    });
-    const question = planQuestion();
+    emit("plan_shown", sample("plan_shown"));
+    const question = wireQuestion();
     emit("confirm_required", { question });
     emit("question", {
       question_id: question.question_id,
       kind: question.kind,
       title: question.title,
       detail: question.detail,
-      choices: questionChoices(),
+      choices: question.choices,
     });
     appendTrajectory(sessionId, {
       kind: "ASSISTANT",
