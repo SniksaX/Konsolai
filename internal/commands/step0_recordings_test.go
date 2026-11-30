@@ -51,6 +51,7 @@ func newStep0Site(t *testing.T) *step0Site {
 	t.Setenv("KONSOLAI_FAST_MODEL", "")
 	t.Setenv("KONSOLAI_EMBED_ENDPOINT", "")
 	t.Setenv("KONSOLAI_DATABASE_URL", "")
+	t.Setenv("KONSOLAI_CHROME", "")
 	return &step0Site{t: t}
 }
 
