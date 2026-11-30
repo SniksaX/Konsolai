@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"net/http"
 	"path"
@@ -73,6 +72,10 @@ type Server struct {
 	dist     fs.FS
 	mu       sync.Mutex
 	handlers http.Handler
+
+	turnMu sync.Mutex
+	active *liveTurn
+	last   *liveTurn
 }
 
 // New builds a server. It never listens.
@@ -403,25 +406,11 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		"messages": msgOut, "actions": actOut, "file_changes": changeOut})
 }
 
-func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotImplemented, "internal", "event stream is not wired in this adapter yet")
-}
+func (s *Server) events(w http.ResponseWriter, r *http.Request) { s.serveEvents(w, r) }
 
-func (s *Server) turn(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
-		return
-	}
-	if _, err := io.Copy(io.Discard, r.Body); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "body too large")
-		return
-	}
-	writeError(w, http.StatusNotImplemented, "internal", "turns are not wired in this adapter yet")
-}
+func (s *Server) turn(w http.ResponseWriter, r *http.Request) { s.startTurnHTTP(w, r) }
 
-func (s *Server) turnAction(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "not_found", "turn not found")
-}
+func (s *Server) turnAction(w http.ResponseWriter, r *http.Request) { s.turnActionHTTP(w, r) }
 
 var _ = context.Background
 var _ = store.Session{}
