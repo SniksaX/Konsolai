@@ -17,8 +17,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 const (
@@ -28,6 +30,17 @@ const (
 	cookieName   = "konsolai_web"
 	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+
+// TurnRequest is the validated input for one web turn.
+type TurnRequest struct {
+	Text   string
+	Intent string
+	Model  string
+}
+
+// StartTurn runs one turn through the shared core runner. The server supplies
+// the per-turn event sink; the runner is built by the entry with app.NewRunner.
+type StartTurn func(ctx context.Context, req TurnRequest, sink event.Sink) turn.Result
 
 // Model is one bootstrap model row. It carries no endpoint URL or key.
 type Model struct {
@@ -40,16 +53,17 @@ type Model struct {
 // Options configures the local server. Sessions is the session service; a nil
 // service serves the bootstrap with history not-saved.
 type Options struct {
-	Sessions session.Service
-	CWD      string
-	Profile  string
-	Version  string
-	History  string // "saved" or "not-saved"
-	Approval string
-	Models   []Model
-	Port     int
-	Token    string // tests; empty generates one
-	Dist     fs.FS  // tests; nil uses the embedded build
+	Sessions  session.Service
+	CWD       string
+	Profile   string
+	Version   string
+	History   string // "saved" or "not-saved"
+	Approval  string
+	Models    []Model
+	Port      int
+	Token     string    // tests; empty generates one
+	Dist      fs.FS     // tests; nil uses the embedded build
+	StartTurn StartTurn // nil keeps the turn endpoints at 501
 }
 
 // Server is the local web adapter.
