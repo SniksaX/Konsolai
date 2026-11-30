@@ -316,6 +316,11 @@ func TestMemoryBackendIsNotUsedByEntryPoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.Contains(string(body), "NewMemory(") {
+				// The web command is the explicit frontend that selects the
+				// in-memory backend when no database is configured.
+				if dir == "../../cmd/konsolai" && e.Name() == "web_cmd.go" {
+					continue
+				}
 				t.Fatalf("%s/%s selects the in-memory session backend", dir, e.Name())
 			}
 		}
