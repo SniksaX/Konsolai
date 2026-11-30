@@ -31,12 +31,15 @@ export class ApiError extends Error {
 export interface StreamTarget {
   readonly session?: string;
   readonly turn?: string;
+  /** Resume after this SSE id (sent as the Last-Event-ID request header). */
+  readonly lastEventId?: string;
 }
 
 export interface StreamHandlers {
   readonly onEvent: (frame: StreamFrame) => void;
   readonly onError: (error: Error) => void;
   readonly onOpen?: () => void;
+  readonly onReconnect?: (attempt: number) => void;
 }
 
 export interface WebClient {
@@ -108,10 +111,23 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "stream_closed",
 ];
 
-function parseFrame(type: StreamEventType, id: string, raw: string): StreamFrame | null {
+function isStreamEventType(value: string): value is StreamEventType {
+  return (STREAM_EVENT_TYPES as readonly string[]).includes(value);
+}
+
+function parseFrame(eventName: string, id: string, raw: string): StreamFrame | null {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) {
+    if (!isRecord(parsed) || parsed["version"] !== 1) {
+      return null;
+    }
+    const declared = parsed["type"];
+    const type = isStreamEventType(eventName)
+      ? eventName
+      : typeof declared === "string" && isStreamEventType(declared)
+        ? declared
+        : null;
+    if (type === null) {
       return null;
     }
     return {
@@ -122,6 +138,89 @@ function parseFrame(type: StreamEventType, id: string, raw: string): StreamFrame
   } catch {
     return null;
   }
+}
+
+const streamRetryBaseMs = 1000;
+const streamRetryMaxMs = 15000;
+
+function streamDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+// readEventStream parses one text/event-stream body. It returns the last SSE id
+// seen so a reconnect can send it as Last-Event-ID, and emits whole frames at
+// each blank line (comments are the 20 s keepalives).
+async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame: StreamFrame) => void): Promise<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let lastId = "";
+  let currentId = "";
+  let currentEvent = "";
+  let data: string[] = [];
+  const dispatch = (): void => {
+    if (currentId.length > 0) {
+      lastId = currentId;
+    }
+    if (currentEvent.length > 0 && data.length > 0) {
+      const frame = parseFrame(currentEvent, currentId, data.join("\n"));
+      if (frame !== null) {
+        onFrame(frame);
+      }
+    }
+    currentId = "";
+    currentEvent = "";
+    data = [];
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      for (;;) {
+        const newline = buffer.indexOf("\n");
+        if (newline < 0) {
+          break;
+        }
+        let line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        if (line.endsWith("\r")) {
+          line = line.slice(0, -1);
+        }
+        if (line === "") {
+          dispatch();
+          continue;
+        }
+        if (line.startsWith(":")) {
+          continue;
+        }
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        let fieldValue = colon < 0 ? "" : line.slice(colon + 1);
+        if (fieldValue.startsWith(" ")) {
+          fieldValue = fieldValue.slice(1);
+        }
+        if (field === "id") {
+          currentId = fieldValue;
+        } else if (field === "event") {
+          currentEvent = fieldValue;
+        } else if (field === "data") {
+          data.push(fieldValue);
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.length > 0 && buffer.endsWith("\n")) {
+      dispatch();
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return lastId;
 }
 
 export class ApiClient implements WebClient {
@@ -175,30 +274,66 @@ export class ApiClient implements WebClient {
     if (target.turn !== undefined) {
       url.searchParams.set("turn", target.turn);
     }
-    const source = new EventSource(url.toString());
-    for (const type of STREAM_EVENT_TYPES) {
-      source.addEventListener(type, (event: Event) => {
-        if (!(event instanceof MessageEvent)) {
+    const controller = new AbortController();
+    let stopped = false;
+    let lastEventId = target.lastEventId ?? "";
+    let attempt = 0;
+    const run = async (): Promise<void> => {
+      while (!stopped) {
+        let clean = false;
+        try {
+          const headers: Record<string, string> = { Accept: "text/event-stream" };
+          if (lastEventId.length > 0) {
+            headers["Last-Event-ID"] = lastEventId;
+          }
+          const response = await fetch(url.toString(), {
+            credentials: "same-origin",
+            headers,
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const error = await errorFrom(response);
+            // A missing adapter (404/501) and a refused cookie (401/403) do
+            // not heal by reconnecting; tell the UI and stop.
+            if (error.status === 401 || error.status === 403 || error.status === 404 || error.status === 501) {
+              handlers.onError(error);
+              return;
+            }
+            throw error;
+          }
+          if (response.body === null) {
+            throw new Error("event stream has no body");
+          }
+          attempt = 0;
+          handlers.onOpen?.();
+          lastEventId = await readEventStream(response.body, (frame) => {
+            if (frame.id !== null) {
+              lastEventId = frame.id;
+            }
+            handlers.onEvent(frame);
+          });
+          clean = true;
+        } catch (error) {
+          if (stopped) {
+            return;
+          }
+          handlers.onError(error instanceof Error ? error : new Error("event stream failed"));
+        }
+        if (stopped) {
           return;
         }
-        const raw: unknown = event.data;
-        if (typeof raw !== "string") {
-          return;
+        attempt += 1;
+        if (!clean) {
+          handlers.onReconnect?.(attempt);
         }
-        const frame = parseFrame(type, event.lastEventId, raw);
-        if (frame !== null) {
-          handlers.onEvent(frame);
-        }
-      });
-    }
-    source.onopen = () => {
-      handlers.onOpen?.();
+        const wait = Math.min(streamRetryMaxMs, streamRetryBaseMs * 2 ** Math.min(attempt - 1, 4));
+        await streamDelay(wait);
+      }
     };
-    source.onerror = () => {
-      handlers.onError(new Error("event stream disconnected"));
-    };
+    void run();
     return () => {
-      source.close();
+      stopped = true;
+      controller.abort();
     };
   }
 

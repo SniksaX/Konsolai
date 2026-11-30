@@ -22,6 +22,26 @@ mock a scripted turn demonstrates the SSE event sequence (tool activity, plan
 question, streamed answer, stats, notices); the trajectory tab is served from
 `src/fixtures/trajectory.json`.
 
+## Live wiring
+
+Production runs use the same contract the server will expose:
+
+- the composer posts `POST /api/turns`; a second start while one is active shows
+  the server's `409 busy` message instead of a generic error;
+- `/events` drives the chat: turns, tool activity, plans, questions, streamed
+  text, stats and the final `turn_ended` frame (the footer badge and the notice
+  show the exit code, including `refused · exit 6`);
+- the stream is read with `fetch`, keeps the last SSE id and reconnects with the
+  `Last-Event-ID` header; `context_reset` resynchronises the session, and a
+  missing live adapter (`404`/`501`) is shown as an offline stream rather than
+  retried forever;
+- question cards post `POST /api/turns/{id}/answer` and disable while the answer
+  is in flight; the same question is not shown again if the stream replays it;
+- Stop calls `POST /api/turns/{id}/cancel` and shows a stopping state;
+- the trajectory tab fetches `GET /api/sessions/{id}/trajectory`; while that
+  endpoint is missing (the current adapter answers 404/501) it shows the
+  committed sample and labels it `sample data`.
+
 ## Build output
 
 The build writes exactly three committed files:

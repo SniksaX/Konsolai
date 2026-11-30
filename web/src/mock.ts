@@ -113,6 +113,7 @@ export function createMockClient(): WebClient {
   let openHandlers: StreamHandlers[] = [];
   let sequence = 0;
   let activeTurn: { id: string; sessionId: string; cancelled: boolean } | null = null;
+  const cancelledTurns = new Set<string>();
   let pendingQuestion: { turnId: string; resolve: (decision: StreamEventMap["question"]["choices"][number]["decision"]) => void } | null =
     null;
 
@@ -151,7 +152,8 @@ export function createMockClient(): WebClient {
   }
 
   async function runTurn(turnId: string, sessionId: string, text: string, model: string): Promise<void> {
-    activeSessionId = sessionId;
+    try {
+      activeSessionId = sessionId;
     appendMessage(sessionId, {
       role: "user",
       content: text,
@@ -181,12 +183,15 @@ export function createMockClient(): WebClient {
     });
     emit("busy", { id: turnId, label: "working", on: true });
     await delay(260);
-    if (activeTurn?.cancelled === true) {
+    if (cancelledTurns.has(turnId)) {
       return;
     }
 
     emit("tool_started", { ...sample("tool_started"), id: "mock_read_1" });
     await delay(220);
+    if (cancelledTurns.has(turnId)) {
+      return;
+    }
     emit("tool_finished", { ...sample("tool_finished"), id: "mock_read_1" });
     appendTrajectory(sessionId, {
       kind: "TOOL",
@@ -221,7 +226,9 @@ export function createMockClient(): WebClient {
 
     const decision = await waitForQuestion(turnId);
     pendingQuestion = null;
-    activeTurn = null;
+    if (cancelledTurns.has(turnId)) {
+      return;
+    }
     emit("busy", { id: turnId, label: "working", on: false });
     if (decision === "reject" || decision === "quit") {
       const detail = detailFor(sessionId);
@@ -242,6 +249,9 @@ export function createMockClient(): WebClient {
 
     emit("busy", { id: turnId, label: "writing", on: true });
     await delay(280);
+    if (cancelledTurns.has(turnId)) {
+      return;
+    }
     emit("tool_started", {
       id: "mock_write_1",
       tool: "write_file",
@@ -249,6 +259,9 @@ export function createMockClient(): WebClient {
       in_plan: true,
     });
     await delay(240);
+    if (cancelledTurns.has(turnId)) {
+      return;
+    }
     emit("tool_finished", {
       id: "mock_write_1",
       ok: true,
@@ -265,6 +278,9 @@ export function createMockClient(): WebClient {
       streamed += `${streamed.length > 0 ? "\n\n" : ""}${part}`;
       emit("text_delta", { text: part });
       await delay(180);
+      if (cancelledTurns.has(turnId)) {
+        return;
+      }
     }
     const html = answer.map((part) => `<p>${part}</p>`).join("\n");
     appendMessage(sessionId, {
@@ -324,6 +340,12 @@ export function createMockClient(): WebClient {
     emit("busy", { id: turnId, label: "writing", on: false });
     emit("turn_ended", { status: "finished", exit_code: 0 });
     emit("stream_closed", { reason: "turn_ended" });
+    } finally {
+      cancelledTurns.delete(turnId);
+      if (activeTurn !== null && activeTurn.id === turnId) {
+        activeTurn = null;
+      }
+    }
   }
 
   return {
@@ -364,6 +386,7 @@ export function createMockClient(): WebClient {
         throw new ApiError("not_found", "no active turn with that id", 404);
       }
       activeTurn.cancelled = true;
+      cancelledTurns.add(turnId);
       emit("busy", { id: turnId, label: "working", on: false });
       emit("notice", { level: "warn", text: "turn cancelled" });
       emit("turn_ended", { status: "aborted", exit_code: 130 });

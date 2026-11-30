@@ -8,6 +8,7 @@ export interface TrajectoryViewProps {
   readonly session: SessionDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly fallback?: boolean;
   readonly onRefresh: () => void;
   readonly onBackToChat: () => void;
 }
@@ -193,6 +194,7 @@ export function TrajectoryView({
   session,
   loading,
   error,
+  fallback = false,
   onRefresh,
   onBackToChat,
 }: TrajectoryViewProps): React.ReactElement {
@@ -225,6 +227,7 @@ export function TrajectoryView({
             <h2>Trajectory</h2>
             <p className="muted">
               {session !== null ? session.title : "No session"} · {events.length} events
+              {fallback ? " · sample data (live trajectory endpoint unavailable)" : ""}
             </p>
           </div>
           <div className="trajectory__actions">
