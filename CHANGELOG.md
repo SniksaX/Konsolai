@@ -61,7 +61,7 @@
 - MCP `trust` and `private` are caller-side policies: the session manager carries the labels but does not enforce them, and the per-server spec (enabled at start, command, URL, timeout) is fixed at construction, so changing it needs a restart.
 - MCP behavior is covered by fake stdio and HTTP servers only, not a live vendor server. The stdio process-group kill is Unix-only, and the HTTPS-to-HTTP redirect policy has no live test.
 - `/mcp tools` checks the inline cap per inspected server and ignores the plan phase.
-- Shell commands cannot yet run inside a folder named outside the project; such plans may show extra outside-plan prompts.
+- Shell commands could not run inside a folder named outside the project; such plans could show extra outside-plan prompts.
 - Fast-model cost attribution is unit-tested only, and identity questions are answered without a model only for the EN/FR phrase list.
 - Provider presets other than DeepSeek and OpenAI (live-tested) stay documentation-derived; `anthropic` is experimental.
 - The shell check for the protected config paths is textual, so a path built from fragments can evade it.
@@ -90,4 +90,4 @@
 - Errors show the HTTP status and the provider's message; identity questions answered from the real configuration.
 
 ### Known issues
-- Shell commands cannot yet run inside a folder named outside the project; such plans may show extra "outside plan" prompts.
+- Shell commands could not run inside a folder named outside the project; such plans could show extra "outside plan" prompts.
