@@ -1,0 +1,587 @@
+import * as React from "react";
+import type {
+  Bootstrap,
+  Decision,
+  HistoryMode,
+  Message,
+  NoticeData,
+  PlanData,
+  Question,
+  SessionDetail,
+  TurnStats,
+} from "../types";
+import { cx, decisionLabel, formatNs, formatTokens, humanKind, statsSummary } from "../format";
+import {
+  IconAssistant,
+  IconCheck,
+  IconChevron,
+  IconClock,
+  IconCopy,
+  IconFile,
+  IconInfo,
+  IconRoute,
+  IconSend,
+  IconStop,
+  IconTerminal,
+  IconTool,
+  IconUser,
+  IconWarning,
+} from "../icons";
+
+export interface LiveActivity {
+  readonly id: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: "running" | "ok" | "error" | "rejected";
+  readonly meta: string | null;
+  readonly durationNs: number | null;
+  readonly reason: string | null;
+  readonly inPlan: boolean;
+}
+
+export interface DisplayMessage {
+  readonly seq: number;
+  readonly role: Message["role"];
+  readonly content: string;
+  readonly html: string | null;
+  readonly live: boolean;
+}
+
+export interface ChatViewProps {
+  readonly bootstrap: Bootstrap;
+  readonly session: SessionDetail | null;
+  readonly loading: boolean;
+  readonly messages: readonly DisplayMessage[];
+  readonly activity: readonly LiveActivity[];
+  readonly plan: PlanData | null;
+  readonly question: Question | null;
+  readonly streamText: string;
+  readonly busyLabel: string | null;
+  readonly stats: TurnStats | null;
+  readonly notices: readonly NoticeData[];
+  readonly turnActive: boolean;
+  readonly history: HistoryMode;
+  readonly onSend: (text: string, model: string) => void;
+  readonly onStop: () => void;
+  readonly onAnswer: (decision: Decision) => void;
+  readonly onRegenerate: () => void;
+  readonly onOpenTrajectory: () => void;
+}
+
+function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement {
+  const tone = item.status === "ok" ? "ok" : item.status === "running" ? "run" : "bad";
+  return (
+    <li className={cx("tool-line", `tool-line--${tone}`)}>
+      <span className="tool-line__dot" aria-hidden="true" />
+      <span className="tool-line__tool">{item.tool}</span>
+      <span className="tool-line__summary">{item.summary}</span>
+      {item.reason !== null ? <span className="tool-line__reason">{item.reason}</span> : null}
+      <span className="tool-line__meta">
+        {item.inPlan ? <span className="tag tag--plan">in plan</span> : null}
+        {item.status === "rejected" ? <span className="tag tag--warn">rejected</span> : null}
+        {item.meta !== null ? <span>{item.meta}</span> : null}
+        {item.durationNs !== null ? <span>{formatNs(item.durationNs)}</span> : null}
+      </span>
+    </li>
+  );
+}
+
+function ActivityGroup({
+  activity,
+  busyLabel,
+}: {
+  readonly activity: readonly LiveActivity[];
+  readonly busyLabel: string | null;
+}): React.ReactElement | null {
+  const [open, setOpen] = React.useState(true);
+  if (activity.length === 0 && busyLabel === null) {
+    return null;
+  }
+  const running = activity.filter((item) => item.status === "running").length + (busyLabel !== null ? 1 : 0);
+  const failed = activity.filter((item) => item.status === "error" || item.status === "rejected").length;
+  return (
+    <section className="activity" aria-label="Tool activity">
+      <button
+        type="button"
+        className="activity__header"
+        onClick={() => {
+          setOpen((value) => !value);
+        }}
+        aria-expanded={open}
+      >
+        <IconChevron className={cx("chevron", open && "chevron--open")} />
+        <span className="activity__title">
+          Activity <span className="muted">{activity.length}</span>
+        </span>
+        {running > 0 ? (
+          <span className="badge badge--active">
+            <span className="pulse-dot" aria-hidden="true" /> {busyLabel ?? "working"}
+          </span>
+        ) : null}
+        {failed > 0 ? <span className="badge badge--failed">{failed} rejected</span> : null}
+      </button>
+      {open ? (
+        activity.length > 0 ? (
+          <ul className="activity__list">
+            {activity.map((item) => (
+              <ToolLine key={item.id} item={item} />
+            ))}
+          </ul>
+        ) : (
+          <p className="activity__empty">{busyLabel ?? "working"}</p>
+        )
+      ) : null}
+    </section>
+  );
+}
+
+function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
+  return (
+    <section className="card card--plan" aria-label="Proposed plan">
+      <header className="card__header">
+        <span className="tag tag--plan">plan</span>
+        <h2>{plan.summary}</h2>
+      </header>
+      {plan.preview !== undefined && plan.preview.length > 0 ? <p className="card__preview">{plan.preview}</p> : null}
+      <div className="plan-grid">
+        {plan.steps !== undefined && plan.steps.length > 0 ? (
+          <div className="plan-column">
+            <h3>Steps</h3>
+            <ol className="plan-steps">
+              {plan.steps.map((step, index) => (
+                <li key={`${index}-${step}`}>{step}</li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
+        {plan.files !== undefined && plan.files.length > 0 ? (
+          <div className="plan-column">
+            <h3>Files</h3>
+            <ul className="plan-list">
+              {plan.files.map((file) => (
+                <li key={file}>
+                  <IconFile />
+                  <code>{file}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {plan.commands !== undefined && plan.commands.length > 0 ? (
+          <div className="plan-column">
+            <h3>Commands</h3>
+            <ul className="plan-list">
+              {plan.commands.map((command) => (
+                <li key={command}>
+                  <IconTool />
+                  <code>{command}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {plan.mcp_tools !== undefined && plan.mcp_tools.length > 0 ? (
+          <div className="plan-column">
+            <h3>MCP tools</h3>
+            <ul className="plan-list">
+              {plan.mcp_tools.map((tool) => (
+                <li key={tool}>
+                  <IconTool />
+                  <code>{tool}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {plan.absolute_paths !== undefined && plan.absolute_paths.length > 0 ? (
+          <div className="plan-column plan-column--wide">
+            <h3>Named write roots</h3>
+            <ul className="plan-list">
+              {plan.absolute_paths.map((path) => (
+                <li key={path}>
+                  <IconFile />
+                  <code>{path}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function QuestionCard({
+  question,
+  onAnswer,
+}: {
+  readonly question: Question;
+  readonly onAnswer: (decision: Decision) => void;
+}): React.ReactElement {
+  const neverAuto = question.kind === "sensitive_write" || question.kind === "run_written_file";
+  const choices = question.choices.length > 0 ? question.choices : [{ label: "Reject", decision: "reject" as const }];
+  return (
+    <section className="card card--question" role="group" aria-label={humanKind(question.kind)}>
+      <header className="card__header">
+        <span className="tag tag--ask">{humanKind(question.kind)}</span>
+        <h2>{question.title}</h2>
+      </header>
+      <pre className="card__detail">{question.detail}</pre>
+      {neverAuto ? (
+        <p className="card__note">
+          <IconWarning /> This question is never answered automatically, even with approve-all.
+        </p>
+      ) : null}
+      <div className="question-actions">
+        {choices.map((choice) => (
+          <button
+            key={`${choice.decision}-${choice.label}`}
+            type="button"
+            className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
+            onClick={() => {
+              onAnswer(choice.decision);
+            }}
+          >
+            {choice.label.length > 0 ? choice.label : decisionLabel(choice.decision)}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AnswerPanel({
+  text,
+  html,
+  streaming,
+  onCopy,
+  onRegenerate,
+  onOpenTrajectory,
+}: {
+  readonly text: string;
+  readonly html: string | null;
+  readonly streaming: boolean;
+  readonly onCopy: () => void;
+  readonly onRegenerate: () => void;
+  readonly onOpenTrajectory: () => void;
+}): React.ReactElement {
+  const paragraphs = text.split(/\n{2,}/).filter((part) => part.length > 0);
+  return (
+    <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
+      <div className="answer__body">
+        {html !== null ? (
+          // The server sanitizes this HTML: goldmark with raw HTML and unsafe
+          // links disabled, chroma classes only. The browser never parses model
+          // HTML anywhere else.
+          <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
+        ) : (
+          paragraphs.map((part, index) => <p key={index}>{part}</p>)
+        )}
+      </div>
+      {streaming ? (
+        <p className="answer__streaming" role="status">
+          streaming…
+        </p>
+      ) : (
+        <div className="action-row">
+          <button type="button" className="button button--ghost button--small" onClick={onCopy}>
+            <IconCopy /> Copy
+          </button>
+          <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
+            <IconCheck /> Regenerate
+          </button>
+          <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
+            <IconRoute /> View trajectory
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
+  if (notices.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="notices" aria-label="Notices">
+      {notices.map((notice, index) => (
+        <li key={`${index}-${notice.text}`} className={cx("notice", `notice--${notice.level}`)}>
+          {notice.level === "warn" || notice.level === "error" ? <IconWarning /> : <IconInfo />}
+          <span>{notice.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function StatsFooter({ stats, session, history }: { readonly stats: TurnStats | null; readonly session: SessionDetail | null; readonly history: HistoryMode }): React.ReactElement {
+  return (
+    <footer className="stats-footer" aria-label="Turn statistics">
+      <span className="stats-footer__line">
+        {stats !== null ? statsSummary(stats) : session !== null ? `${session.messages.length} messages · ${session.actions.length} actions` : "no turn yet"}
+      </span>
+      <span className="stats-footer__meta">
+        {stats !== null && stats.prompt_tokens !== undefined ? (
+          <React.Fragment>
+            <IconClock /> {formatTokens(stats.prompt_tokens)} prompt
+          </React.Fragment>
+        ) : null}
+        <span className={cx("badge", history === "saved" ? "badge--ok" : "badge--warn")}>
+          {history === "saved" ? "history saved" : "history not saved"}
+        </span>
+      </span>
+    </footer>
+  );
+}
+
+function MessageRow({ message }: { readonly message: DisplayMessage }): React.ReactElement {
+  if (message.role === "user") {
+    return (
+      <article className="message message--user">
+        <div className="message__avatar" aria-hidden="true">
+          <IconUser />
+        </div>
+        <div className="message__body">
+          <p>{message.content}</p>
+        </div>
+      </article>
+    );
+  }
+  if (message.role === "tool") {
+    return (
+      <article className="message message--tool">
+        <IconTerminal />
+        <pre>{message.content}</pre>
+      </article>
+    );
+  }
+  return (
+    <article className="message message--assistant">
+      <div className="message__avatar" aria-hidden="true">
+        <IconAssistant />
+      </div>
+      <div className="message__body">
+        {message.html !== null ? (
+          // Server-sanitized HTML, see AnswerPanel.
+          <div className="markdown" dangerouslySetInnerHTML={{ __html: message.html }} />
+        ) : (
+          <p>{message.content}</p>
+        )}
+        {message.live ? <span className="tag tag--live">live</span> : null}
+      </div>
+    </article>
+  );
+}
+
+function Composer({
+  bootstrap,
+  disabled,
+  active,
+  onSend,
+  onStop,
+}: {
+  readonly bootstrap: Bootstrap;
+  readonly disabled: boolean;
+  readonly active: boolean;
+  readonly onSend: (text: string, model: string) => void;
+  readonly onStop: () => void;
+}): React.ReactElement {
+  const [text, setText] = React.useState("");
+  const [model, setModel] = React.useState<string>(bootstrap.models[0]?.name ?? "main");
+  const canSend = !disabled && text.trim().length > 0;
+  const submit = (): void => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0 || disabled) {
+      return;
+    }
+    onSend(trimmed, model);
+    setText("");
+  };
+  return (
+    <div className="composer">
+      <label className="sr-only" htmlFor="composer-text">
+        Ask Konsolai
+      </label>
+      <textarea
+        id="composer-text"
+        className="composer__text"
+        rows={3}
+        value={text}
+        placeholder="Ask Konsolai to inspect, explain or change the project…"
+        onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+          setText(event.target.value);
+        }}
+        onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+        disabled={disabled}
+      />
+      <div className="composer__tools">
+        <label className="field">
+          <span>Model</span>
+          <select
+            value={model}
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+              setModel(event.target.value);
+            }}
+            disabled={disabled}
+          >
+            {bootstrap.models.map((option) => (
+              <option key={option.name} value={option.name}>
+                {option.model} · {option.name}
+                {option.remote ? " · remote" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" title="The approval policy is server-side; change it with /set.">
+          <span>Approval</span>
+          <select value={bootstrap.approval} disabled>
+            <option value="ask">ask</option>
+            <option value="all_safe">all_safe</option>
+          </select>
+        </label>
+        <span className="composer__spacer" />
+        <span className="composer__hint">
+          <kbd className="kbd">Enter</kbd> send · <kbd className="kbd">Shift+Enter</kbd> newline
+        </span>
+        {active ? (
+          <button type="button" className="button button--danger" onClick={onStop}>
+            <IconStop /> Stop
+          </button>
+        ) : (
+          <button type="button" className="button button--primary" disabled={!canSend} onClick={submit}>
+            <IconSend /> Send
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ChatView({
+  bootstrap,
+  session,
+  loading,
+  messages,
+  activity,
+  plan,
+  question,
+  streamText,
+  busyLabel,
+  stats,
+  notices,
+  turnActive,
+  history,
+  onSend,
+  onStop,
+  onAnswer,
+  onRegenerate,
+  onOpenTrajectory,
+}: ChatViewProps): React.ReactElement {
+  const scroller = React.useRef<HTMLDivElement | null>(null);
+  const lastCount = messages.length;
+  React.useEffect(() => {
+    const node = scroller.current;
+    if (node !== null) {
+      node.scrollTop = node.scrollHeight;
+    }
+  }, [lastCount, streamText, activity.length, question]);
+
+  if (loading) {
+    return (
+      <div className="chat chat--loading" role="status" aria-label="Loading session">
+        <div className="skeleton skeleton--title" />
+        <div className="skeleton skeleton--line" />
+        <div className="skeleton skeleton--line skeleton--short" />
+        <div className="skeleton skeleton--block" />
+      </div>
+    );
+  }
+
+  if (session === null) {
+    return (
+      <div className="chat chat--empty">
+        <div className="empty-state">
+          <span className="empty-state__mark" aria-hidden="true">
+            <IconAssistant size={30} />
+          </span>
+          <h2>Pick a session, or start a new one</h2>
+          <p>
+            Konsolai runs locally. The sidebar lists projects and sessions; the composer below starts a turn in the
+            selected session.
+          </p>
+          <ul className="empty-state__list">
+            <li>Ask a question about the project.</li>
+            <li>Request a change; a plan is shown before writes.</li>
+            <li>Open Trajectory to inspect the model and tool timeline.</li>
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+  const copyText = (value: string): void => {
+    if (value.length > 0) {
+      void navigator.clipboard.writeText(value);
+    }
+  };
+
+  return (
+    <div className="chat-column">
+      <div className="chat" ref={scroller} role="log" aria-live="polite" aria-label="Conversation">
+        {messages.length === 0 ? (
+          <div className="session-intro">
+            <h2>{session.title}</h2>
+            <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
+          </div>
+        ) : null}
+        {messages.map((message) => (
+          <MessageRow key={`${message.seq}-${message.role}`} message={message} />
+        ))}
+        <ActivityGroup activity={activity} busyLabel={busyLabel} />
+        {plan !== null ? <PlanCard plan={plan} /> : null}
+        {question !== null ? <QuestionCard question={question} onAnswer={onAnswer} /> : null}
+        {streamText.length > 0 ? (
+          <AnswerPanel
+            text={streamText}
+            html={null}
+            streaming={turnActive}
+            onCopy={() => {
+              copyText(streamText);
+            }}
+            onRegenerate={onRegenerate}
+            onOpenTrajectory={onOpenTrajectory}
+          />
+        ) : null}
+        {!turnActive && lastAssistant !== undefined ? (
+          <div className="action-row action-row--history">
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={() => {
+                copyText(lastAssistant.content);
+              }}
+            >
+              <IconCopy /> Copy answer
+            </button>
+            <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
+              <IconCheck /> Regenerate
+            </button>
+            <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
+              <IconRoute /> View trajectory
+            </button>
+          </div>
+        ) : null}
+        <NoticeList notices={notices} />
+      </div>
+      <Composer bootstrap={bootstrap} disabled={turnActive} active={turnActive} onSend={onSend} onStop={onStop} />
+      <StatsFooter stats={stats} session={session} history={history} />
+    </div>
+  );
+}
