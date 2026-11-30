@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -25,7 +26,7 @@ func starter(t *testing.T) StartTurn {
 	client := (&fakeProvider{}).client(t)
 	profile := config.Builtin()
 	profile.Name = "default"
-	return func(ctx context.Context, req TurnRequest, sink event.Sink) turn.Result {
+	return func(ctx context.Context, req TurnRequest, sink event.Sink, _ interaction.Interactor) turn.Result {
 		r := &turn.Runner{Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 			Out: io.Discard, Err: io.Discard, Version: "test", Sink: sink,
 			OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return refuseConfirmer{}, func() {}, nil }}
@@ -135,7 +136,7 @@ func TestWebAnswerTurnSSE(t *testing.T) {
 
 func TestWebSecondTurn409(t *testing.T) {
 	release := make(chan struct{})
-	start := func(ctx context.Context, _ TurnRequest, _ event.Sink) turn.Result {
+	start := func(ctx context.Context, _ TurnRequest, _ event.Sink, _ interaction.Interactor) turn.Result {
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -154,7 +155,7 @@ func TestWebSecondTurn409(t *testing.T) {
 }
 
 func TestWebCancelTurn(t *testing.T) {
-	start := func(ctx context.Context, _ TurnRequest, _ event.Sink) turn.Result {
+	start := func(ctx context.Context, _ TurnRequest, _ event.Sink, _ interaction.Interactor) turn.Result {
 		<-ctx.Done()
 		return turn.Result{ExitCode: 3}
 	}
