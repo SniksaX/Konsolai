@@ -5,11 +5,14 @@ import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute } from "../icons";
 
 export type ViewTab = "chat" | "trajectory";
 
+export type StreamState = "connecting" | "live" | "reconnecting" | "offline";
+
 export interface TopBarProps {
   readonly bootstrap: Bootstrap;
   readonly session: SessionDetail | null;
   readonly tab: ViewTab;
   readonly turnActive: boolean;
+  readonly streamState?: StreamState;
   readonly onTab: (tab: ViewTab) => void;
   readonly onToggleSidebar: () => void;
   readonly onNewSession: () => void;
@@ -20,6 +23,7 @@ export function TopBar({
   session,
   tab,
   turnActive,
+  streamState = "connecting",
   onTab,
   onToggleSidebar,
   onNewSession,
@@ -75,6 +79,16 @@ export function TopBar({
           ))}
           {remoteModels.length > 0 ? <span className="sr-only">{remoteModels.length} remote models configured</span> : null}
         </div>
+
+        <span
+          className={cx(
+            "badge",
+            streamState === "live" ? "badge--ok" : streamState === "offline" ? "badge--failed" : streamState === "reconnecting" ? "badge--warn" : "badge--muted",
+          )}
+          title={streamState === "live" ? "event stream connected" : streamState === "reconnecting" ? "event stream reconnecting with Last-Event-ID" : streamState === "offline" ? "event stream unavailable" : "event stream connecting"}
+        >
+          {streamState}
+        </span>
 
         <div className="tabs" role="tablist" aria-label="Session views">
           {tabs.map((item) => (
