@@ -1,10 +1,11 @@
 import * as React from "react";
-import type { Bootstrap, ProjectGroup } from "../types";
-import { cx, formatAge, statusLabel } from "../format";
+import type { Bootstrap, ModelInfo, ProjectGroup } from "../types";
+import { cx, formatAge, formatVersion, modelStatusLabel, statusLabel } from "../format";
 import { IconClose, IconFile, IconFolder, IconLogo, IconPlus, IconSearch } from "../icons";
 
 export interface SidebarProps {
   readonly bootstrap: Bootstrap;
+  readonly models?: readonly ModelInfo[];
   readonly projects: readonly ProjectGroup[];
   readonly selectedId: string | null;
   readonly search: string;
@@ -16,6 +17,7 @@ export interface SidebarProps {
 
 export function Sidebar({
   bootstrap,
+  models,
   projects,
   selectedId,
   search,
@@ -24,6 +26,7 @@ export function Sidebar({
   onNewSession,
   onClose,
 }: SidebarProps): React.ReactElement {
+  const displayModels = models ?? bootstrap.models;
   const totalSessions = projects.reduce((count, project) => count + project.sessions.length, 0);
   const filtered = projects.filter((project) => project.sessions.length > 0 || search.length === 0);
   return (
@@ -115,14 +118,15 @@ export function Sidebar({
             {bootstrap.history === "saved" ? "history saved" : "history not saved"}
           </span>
           <span className="muted">
-            v{bootstrap.app} · {totalSessions} sessions
+            {formatVersion(bootstrap.app)} · {totalSessions} sessions
           </span>
         </div>
         <div className="model-list" aria-label="Models">
-          {bootstrap.models.map((model) => (
-            <span key={model.name} className="model-pill" title={`${model.name}: ${model.model}`}>
+          {displayModels.map((model) => (
+            <span key={model.name} className="model-pill" title={`${model.name}: ${model.model} · ${modelStatusLabel(model.status)}`}>
               <span className={cx("status-dot", `status-dot--${model.status}`)} aria-hidden="true" />
               <span>{model.model}</span>
+              <span className="muted">{modelStatusLabel(model.status)}</span>
               {model.remote ? <span className="tag tag--remote">remote</span> : null}
             </span>
           ))}

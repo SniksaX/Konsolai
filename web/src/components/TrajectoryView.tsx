@@ -8,7 +8,6 @@ export interface TrajectoryViewProps {
   readonly session: SessionDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly fallback?: boolean;
   readonly onRefresh: () => void;
   readonly onBackToChat: () => void;
 }
@@ -194,7 +193,6 @@ export function TrajectoryView({
   session,
   loading,
   error,
-  fallback = false,
   onRefresh,
   onBackToChat,
 }: TrajectoryViewProps): React.ReactElement {
@@ -227,7 +225,6 @@ export function TrajectoryView({
             <h2>Trajectory</h2>
             <p className="muted">
               {session !== null ? session.title : "No session"} · {events.length} events
-              {fallback ? " · sample data (live trajectory endpoint unavailable)" : ""}
             </p>
           </div>
           <div className="trajectory__actions">
@@ -239,7 +236,17 @@ export function TrajectoryView({
             </button>
           </div>
         </header>
-        <Timeline bars={bars} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
+        {events.length === 0 ? (
+          <div className="empty-state empty-state--inline">
+            <h3>No trajectory recorded for this session</h3>
+            <p className="muted">Run a turn and the input, model and tool events appear here.</p>
+            <button type="button" className="button button--ghost button--small" onClick={onRefresh}>
+              <IconRefresh /> Refresh
+            </button>
+          </div>
+        ) : (
+          <Timeline bars={bars} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
+        )}
         <ul className="event-list" aria-label="Events">
           {events.map((event) => (
             <li key={event.id}>
@@ -262,7 +269,7 @@ export function TrajectoryView({
             </li>
           ))}
         </ul>
-        {events.length === 0 ? <p className="muted">No trajectory recorded yet.</p> : null}
+
       </div>
       <Detail event={selected} />
     </div>

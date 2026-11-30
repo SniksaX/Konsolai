@@ -15,6 +15,7 @@ import type {
   SessionSummary,
   SessionsQuery,
   SessionsResponse,
+  StatusResponse,
   StreamEventMap,
   StreamEventType,
   StreamFrame,
@@ -350,6 +351,15 @@ export function createMockClient(): WebClient {
 
   return {
     bootstrap: async (): Promise<Bootstrap> => bootstrap,
+    status: async (): Promise<StatusResponse> => ({
+      models: bootstrap.models.map((model) => ({
+        name: model.name,
+        model: model.model,
+        remote: model.remote,
+        status: model.status === "up" ? "online" : model.status,
+        checked_at: new Date().toISOString(),
+      })),
+    }),
     sessions: async (query?: SessionsQuery): Promise<SessionsResponse> => {
       const q = (query?.q ?? "").trim().toLowerCase();
       const projectFilter = query?.project ?? "all";
@@ -401,7 +411,12 @@ export function createMockClient(): WebClient {
       pendingQuestion.resolve(chosen);
     },
     openEvents: (target: StreamTarget, handlers: StreamHandlers): (() => void) => {
-      void target;
+      // The contract answers 204 for a session with no active turn; the dev
+      // mock mirrors that as an idle callback with no registration.
+      if (target.session !== undefined && activeTurn === null) {
+        handlers.onIdle?.();
+        return () => undefined;
+      }
       openHandlers = [...openHandlers, handlers];
       handlers.onOpen?.();
       return () => {

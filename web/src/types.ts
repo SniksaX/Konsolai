@@ -6,7 +6,7 @@ export const API_VERSION = "v1" as const;
 
 export type HistoryMode = "saved" | "not-saved";
 export type SessionStatus = "finished" | "failed" | "active";
-export type ModelStatus = "up" | "checking" | "offline";
+export type ModelStatus = "up" | "checking" | "online" | "degraded" | "offline";
 export type ApprovalPolicy = "ask" | "all_safe";
 export type TurnIntent = "answer" | "lookup" | "act" | "build";
 export type EventKind = "USER" | "ASSISTANT" | "TOOL" | "CONTEXT";
@@ -17,6 +17,18 @@ export interface ModelInfo {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+}
+
+export interface StatusModel {
+  readonly name: string;
+  readonly model: string;
+  readonly remote: boolean;
+  readonly status: ModelStatus;
+  readonly checked_at: string;
+}
+
+export interface StatusResponse {
+  readonly models: readonly StatusModel[];
 }
 
 export interface Capabilities {
@@ -126,6 +138,8 @@ export interface TurnRequest {
   readonly text: string;
   readonly intent?: TurnIntent;
   readonly model?: string;
+  /** Per-turn approval mode: ask, or all_safe to auto-approve safe questions. */
+  readonly approval?: ApprovalPolicy;
 }
 
 export interface TurnCreated {
@@ -158,6 +172,7 @@ export interface Question {
   readonly title: string;
   readonly detail: string;
   readonly choices: readonly QuestionChoice[];
+  readonly default?: string;
 }
 
 export interface AnswerRequest {
@@ -304,6 +319,7 @@ export interface QuestionData {
   readonly title: string;
   readonly detail: string;
   readonly choices: readonly QuestionChoice[];
+  readonly default?: string;
 }
 
 export interface ContextResetData {
