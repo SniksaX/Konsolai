@@ -224,7 +224,22 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	ctype := "text/plain; charset=utf-8"
+	switch path.Ext(p) {
+	case ".js":
+		ctype = "text/javascript; charset=utf-8"
+	case ".css":
+		ctype = "text/css; charset=utf-8"
+	case ".html":
+		ctype = "text/html; charset=utf-8"
+	case ".svg":
+		ctype = "image/svg+xml"
+	case ".json":
+		ctype = "application/json; charset=utf-8"
+	case ".woff2":
+		ctype = "font/woff2"
+	}
+	w.Header().Set("Content-Type", ctype)
 	_, _ = w.Write(b)
 }
 
