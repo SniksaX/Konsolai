@@ -7,17 +7,21 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
+import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
-import { cx } from "./format";
-import { fallbackTrajectory, isTrajectoryUnavailable } from "./trajectoryFallback";
+import { decisionLabel, cx } from "./format";
 import type {
+  ApprovalPolicy,
   Bootstrap,
   Decision,
+  ModelInfo,
   NoticeData,
   PlanData,
   ProjectGroup,
   Question,
   SessionDetail,
+  StatusModel,
+  StatusResponse,
   StreamFrame,
   TrajectoryResponse,
   TurnEndedData,
@@ -35,7 +39,12 @@ interface TurnState {
   readonly sessionId: string;
 }
 
-type StreamState = "connecting" | "live" | "reconnecting" | "offline";
+type StreamState = "connecting" | "live" | "idle" | "reconnecting" | "offline";
+
+interface AnsweredQuestion {
+  readonly question: Question;
+  readonly label: string;
+}
 
 function turnEndedNotice(data: TurnEndedData): NoticeData {
   if (data.exit_code === 6) {
@@ -55,6 +64,23 @@ function errorMessage(error: unknown): string {
     return error.message;
   }
   return "unexpected error";
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName.toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    const where = error.method.length > 0 && error.path.length > 0 ? `${error.method} ${error.path}` : "";
+    const status = error.status > 0 ? ` (${error.status})` : "";
+    return where.length > 0 ? `${where}${status}: ${error.message}` : error.message;
+  }
+  return errorMessage(error);
 }
 
 function draftSession(): SessionDetail {
@@ -125,7 +151,10 @@ export function App(): React.ReactElement {
   const [stopping, setStopping] = React.useState(false);
   const [outcome, setOutcome] = React.useState<TurnOutcome | null>(null);
   const [streamState, setStreamState] = React.useState<StreamState>("connecting");
-  const [trajectoryFallback, setTrajectoryFallback] = React.useState(false);
+  const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
+  const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
+  const [answeredQuestion, setAnsweredQuestion] = React.useState<AnsweredQuestion | null>(null);
+  const [showShortcuts, setShowShortcuts] = React.useState(false);
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
@@ -147,6 +176,7 @@ export function App(): React.ReactElement {
     setAnswering(false);
     setStopping(false);
     setOutcome(null);
+    setAnsweredQuestion(null);
   }, []);
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
@@ -161,6 +191,7 @@ export function App(): React.ReactElement {
         return;
       }
       setClient(nextClient);
+      setApprovalMode(bootstrap.approval);
       setBoot({ phase: "ready", bootstrap, projects: sessions.projects });
       const first = sessions.projects.flatMap((project) => project.sessions)[0];
       if (first !== undefined) {
@@ -170,7 +201,7 @@ export function App(): React.ReactElement {
       }
     } catch (error) {
       if (!isCancelled()) {
-        setBoot({ phase: "error", message: errorMessage(error) });
+        setBoot({ phase: "error", message: describeError(error) });
       }
     }
   }, []);
@@ -184,6 +215,49 @@ export function App(): React.ReactElement {
     };
   }, [loadBoot, retryKey]);
 
+  // GET /api/status is polled while the page is visible (30 s) and on return
+  // to the tab. A missing endpoint keeps the bootstrap statuses, no banner.
+  React.useEffect(() => {
+    if (client === null || client.status === undefined) {
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    const status = client.status;
+    const poll = async (): Promise<void> => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      try {
+        const response: StatusResponse = await status.call(client);
+        if (!cancelled) {
+          setStatusModels(response.models);
+        }
+      } catch {
+        // Optional endpoint: keep the bootstrap model states.
+      }
+    };
+    void poll();
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    }, 30000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+      }
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [client, retryKey]);
+
   // Load the selected session first, then its trajectory. The trajectory
   // endpoint is optional while the server finishes the live adapter: a 404 or
   // 501 falls back to the committed sample instead of failing the session.
@@ -196,7 +270,6 @@ export function App(): React.ReactElement {
     setSessionError(null);
     setTrajectory(null);
     setTrajectoryError(null);
-    setTrajectoryFallback(false);
     setOutcome(null);
     setAnswering(false);
     setStopping(false);
@@ -213,7 +286,7 @@ export function App(): React.ReactElement {
         setSessionLoading(false);
       } catch (error) {
         if (!cancelled) {
-          setSessionError(errorMessage(error));
+          setSessionError(describeError(error));
           setSessionLoading(false);
         }
         return;
@@ -224,16 +297,16 @@ export function App(): React.ReactElement {
           return;
         }
         setTrajectory(trail);
-        setTrajectoryFallback(false);
       } catch (error) {
         if (cancelled) {
           return;
         }
-        if (isTrajectoryUnavailable(error)) {
-          setTrajectory(fallbackTrajectory);
-          setTrajectoryFallback(true);
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+          // The adapter is allowed to be absent: an empty trajectory, not a
+          // sample and not a spurious error banner.
+          setTrajectory({ events: [] });
         } else {
-          setTrajectoryError(errorMessage(error));
+          setTrajectoryError(describeError(error));
         }
       }
     })();
@@ -250,22 +323,28 @@ export function App(): React.ReactElement {
       try {
         const sessions = await client.sessions();
         setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
-        const target = pendingSessionRef.current ?? selectedIdRef.current;
+        const pending = pendingSessionRef.current;
+        const known = selectedIdRef.current;
+        let target = pending !== null && pending.length > 0 ? pending : known;
+        if (target === null) {
+          target = sessions.projects.flatMap((project) => project.sessions)[0]?.id ?? null;
+          if (target !== null) {
+            setSelectedId(target);
+          }
+        }
         if (target !== null) {
           const detail = await client.session(target);
           setSession(detail);
           try {
             const trail = await client.trajectory(target);
             setTrajectory(trail);
-            setTrajectoryFallback(false);
             setTrajectoryError(null);
           } catch (error) {
-            if (isTrajectoryUnavailable(error)) {
-              setTrajectory(fallbackTrajectory);
-              setTrajectoryFallback(true);
+            if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+              setTrajectory({ events: [] });
               setTrajectoryError(null);
             } else {
-              setTrajectoryError(errorMessage(error));
+              setTrajectoryError(describeError(error));
             }
           }
         }
@@ -276,7 +355,7 @@ export function App(): React.ReactElement {
         setAnswering(false);
         setStopping(false);
       } catch (error) {
-        setErrorBanner(errorMessage(error));
+        setErrorBanner(describeError(error));
         setStopping(false);
       }
     })();
@@ -413,30 +492,33 @@ export function App(): React.ReactElement {
     }
   }, []);
 
-  // One long-lived SSE subscription per selected session. ApiClient reconnects
-  // with the Last-Event-ID it has seen; a fresh session uses a stream keyed by
-  // the created turn for its first turn.
+  // A session stream is opened only while no turn is active; the contract
+  // answers 204 for a finished session, which is an idle state, not an error.
+  // An active turn gets its own turn-keyed stream. ApiClient reconnects with
+  // Last-Event-ID and stops retrying on 4xx adapter/cookie failures.
   const eventHandlerRef = React.useRef<(frame: StreamFrame) => void>(applyEvent);
   eventHandlerRef.current = applyEvent;
   const onStreamOpen = React.useCallback((): void => {
     setStreamState("live");
   }, []);
+  const onStreamIdle = React.useCallback((): void => {
+    setStreamState("idle");
+  }, []);
   const onStreamReconnect = React.useCallback((): void => {
     setStreamState("reconnecting");
   }, []);
-  const onStreamError = React.useCallback((error: Error): void => {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      setStreamState("offline");
-      setErrorBanner("The web session was rejected; reload the page to start a new token exchange.");
-      return;
-    }
+  const onSessionStreamError = React.useCallback((error: Error): void => {
     if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-      setStreamState("offline");
-      setErrorBanner("The live turn stream is not available on this server yet (the web adapter answers 501).");
+      // No live adapter for an idle session: keep the idle state, no banner.
+      setStreamState("idle");
       return;
     }
-    setStreamState("reconnecting");
-    setNotices((items) => [...items, { level: "warn", text: `event stream reconnecting: ${error.message}` }]);
+    setStreamState(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting");
+    setErrorBanner(describeError(error));
+  }, []);
+  const onTurnStreamError = React.useCallback((error: Error): void => {
+    setStreamState(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting");
+    setErrorBanner(describeError(error));
   }, []);
   const handleStreamFrame = React.useCallback((frame: StreamFrame): void => {
     if (frame.id !== null) {
@@ -446,38 +528,41 @@ export function App(): React.ReactElement {
   }, []);
   const turnId = turn?.id ?? null;
   React.useEffect(() => {
-    if (client === null || selectedId === null) {
+    if (client === null || selectedId === null || turnId !== null) {
       return;
     }
     const cursor = streamCursorRef.current;
+    setStreamState("connecting");
     const close = client.openEvents(
       { session: selectedId, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
       {
         onEvent: handleStreamFrame,
         onOpen: onStreamOpen,
+        onIdle: onStreamIdle,
         onReconnect: onStreamReconnect,
-        onError: onStreamError,
+        onError: onSessionStreamError,
       },
     );
     return close;
-  }, [client, selectedId, handleStreamFrame, onStreamOpen, onStreamReconnect, onStreamError]);
-  const turnStream = selectedId === null && turnId !== null && turnId !== "pending" ? turnId : null;
+  }, [client, selectedId, turnId, handleStreamFrame, onStreamOpen, onStreamIdle, onStreamReconnect, onSessionStreamError]);
+  const turnStream = turnId !== null && turnId !== "pending" ? turnId : null;
   React.useEffect(() => {
     if (client === null || turnStream === null) {
       return;
     }
     const cursor = streamCursorRef.current;
+    setStreamState("connecting");
     const close = client.openEvents(
       { turn: turnStream, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
       {
         onEvent: handleStreamFrame,
         onOpen: onStreamOpen,
         onReconnect: onStreamReconnect,
-        onError: onStreamError,
+        onError: onTurnStreamError,
       },
     );
     return close;
-  }, [client, turnStream, handleStreamFrame, onStreamOpen, onStreamReconnect, onStreamError]);
+  }, [client, turnStream, handleStreamFrame, onStreamOpen, onStreamReconnect, onTurnStreamError]);
 
   const sendTurn = React.useCallback(
     (text: string, model: string): void => {
@@ -490,26 +575,22 @@ export function App(): React.ReactElement {
       streamCursorRef.current = "";
       setTurn({ id: "pending", sessionId: session.id });
       void client
-        .createTurn({ text, model })
+        .createTurn({ text, model, approval: approvalMode })
         .then((created) => {
-          pendingSessionRef.current = created.session_id;
+          pendingSessionRef.current = created.session_id.length > 0 ? created.session_id : null;
           setTurn({ id: created.turn_id, sessionId: created.session_id });
         })
         .catch((error: unknown) => {
           setTurn(null);
           setOptimisticUser(null);
           if (error instanceof ApiError && error.code === "busy") {
-            setErrorBanner("A turn is already running in this process. Wait for it to finish or stop it, then try again.");
+            setErrorBanner("POST /api/turns (409): one turn is already running in this process. Wait for it to finish or stop it, then try again.");
             return;
           }
-          if (error instanceof ApiError && error.status === 501) {
-            setErrorBanner("Live turns are not available on this server yet (the web adapter answers 501).");
-            return;
-          }
-          setErrorBanner(errorMessage(error));
+          setErrorBanner(describeError(error));
         });
     },
-    [client, session, turn, resetLive],
+    [client, session, turn, resetLive, approvalMode],
   );
 
   const answerQuestion = React.useCallback(
@@ -522,23 +603,30 @@ export function App(): React.ReactElement {
         return;
       }
       const target = question;
+      const choiceIndex = target.choices.findIndex((choice) => choice.decision === decision);
+      const label = choiceIndex >= 0 ? target.choices[choiceIndex]?.label ?? decisionLabel(decision) : decisionLabel(decision);
       answeredRef.current.add(target.question_id);
       setAnswering(true);
-      setQuestion(null);
       void client
-        .answer(turn.id, { question_id: target.question_id, decision })
+        .answer(turn.id, {
+          question_id: target.question_id,
+          decision,
+          ...(choiceIndex >= 0 ? { choice: choiceIndex } : {}),
+        })
         .then(() => {
           setAnswering(false);
+          setQuestion(null);
+          setAnsweredQuestion({ question: target, label });
         })
         .catch((error: unknown) => {
           answeredRef.current.delete(target.question_id);
-          setQuestion(target);
           setAnswering(false);
           if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
+            setQuestion(null);
             setErrorBanner("That question already expired; the turn may already be running.");
             return;
           }
-          setErrorBanner(errorMessage(error));
+          setErrorBanner(describeError(error));
         });
     },
     [client, turn, question, answering],
@@ -564,35 +652,43 @@ export function App(): React.ReactElement {
           setErrorBanner("The turn already finished before the cancel reached the server.");
           return;
         }
-        setErrorBanner(errorMessage(error));
+        setErrorBanner(describeError(error));
       });
   }, [client, turn, stopping]);
 
   const selectSession = React.useCallback(
     (id: string): void => {
+      if (turn !== null) {
+        return;
+      }
       setSelectedId(id);
       setSidebarOpen(false);
       setTab("chat");
       setOutcome(null);
       setStreamState("connecting");
+      setAnsweredQuestion(null);
     },
-    [],
+    [turn],
   );
 
   const newSession = React.useCallback((): void => {
+    if (turn !== null) {
+      return;
+    }
     setSelectedId(null);
     setSession(draftSession());
     setTrajectory(null);
-    setTrajectoryFallback(false);
     setTrajectoryError(null);
+    setAnsweredQuestion(null);
     setTab("chat");
     setSidebarOpen(false);
     setOutcome(null);
     setStreamState("connecting");
     streamCursorRef.current = "";
+    setAnsweredQuestion(null);
     setTurn(null);
     resetLive();
-  }, [resetLive]);
+  }, [resetLive, turn]);
 
   const refreshTrajectory = React.useCallback((): void => {
     if (client === null || selectedId === null) {
@@ -604,14 +700,12 @@ export function App(): React.ReactElement {
       .trajectory(selectedId)
       .then((trail) => {
         setTrajectory(trail);
-        setTrajectoryFallback(false);
       })
       .catch((error: unknown) => {
-        if (isTrajectoryUnavailable(error)) {
-          setTrajectory(fallbackTrajectory);
-          setTrajectoryFallback(true);
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+          setTrajectory({ events: [] });
         } else {
-          setTrajectoryError(errorMessage(error));
+          setTrajectoryError(describeError(error));
         }
       })
       .finally(() => {
@@ -627,10 +721,21 @@ export function App(): React.ReactElement {
     refreshTrajectory();
   }, [tab, client, selectedId, trajectory, trajectoryLoading, refreshTrajectory]);
 
-  // Keyboard: ⌘/Ctrl+K search, ⌘/Ctrl+N new session, Esc stops a turn.
+  // Keyboard: ⌘/Ctrl+K search, ⌘/Ctrl+N new session, ? shortcuts,
+  // Esc closes the overlay/sidebar or stops a turn.
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const command = event.metaKey || event.ctrlKey;
+      if (event.key === "Escape" && showShortcuts) {
+        event.preventDefault();
+        setShowShortcuts(false);
+        return;
+      }
+      if (event.key === "?" && !isTypingTarget(event.target) && !command) {
+        event.preventDefault();
+        setShowShortcuts(true);
+        return;
+      }
       if (command && event.key.toLowerCase() === "k") {
         event.preventDefault();
         document.getElementById("session-search")?.focus();
@@ -653,7 +758,7 @@ export function App(): React.ReactElement {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [turn, sidebarOpen, stopTurn, newSession]);
+  }, [turn, sidebarOpen, stopTurn, newSession, showShortcuts]);
 
   if (boot.phase === "loading") {
     return <LoadingApp />;
@@ -670,6 +775,10 @@ export function App(): React.ReactElement {
   }
 
   const bootstrap = boot.bootstrap;
+  const displayModels: readonly ModelInfo[] =
+    statusModels !== null
+      ? statusModels.map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+      : bootstrap.models;
   const normalizedSearch = search.trim().toLowerCase();
   const visibleProjects = boot.projects
     .map((project) => ({
@@ -705,6 +814,7 @@ export function App(): React.ReactElement {
       </a>
       <Sidebar
         bootstrap={bootstrap}
+        models={displayModels}
         projects={visibleProjects}
         selectedId={selectedId}
         search={search}
@@ -726,6 +836,7 @@ export function App(): React.ReactElement {
       <main className="main" id="main">
         <TopBar
           bootstrap={bootstrap}
+          models={displayModels}
           session={session}
           tab={tab}
           turnActive={turn !== null}
@@ -780,6 +891,9 @@ export function App(): React.ReactElement {
                 answering={answering}
                 stopping={stopping}
                 outcome={outcome}
+                answeredQuestion={answeredQuestion}
+                approvalMode={approvalMode}
+                onApprovalChange={setApprovalMode}
                 onSend={(text, model) => {
                   sendTurn(text, model);
                 }}
@@ -797,7 +911,6 @@ export function App(): React.ReactElement {
               session={session}
               loading={trajectoryLoading}
               error={trajectoryError}
-              fallback={trajectoryFallback}
               onRefresh={refreshTrajectory}
               onBackToChat={() => {
                 setTab("chat");
@@ -806,6 +919,13 @@ export function App(): React.ReactElement {
           )}
         </div>
       </main>
+      {showShortcuts ? (
+        <ShortcutsOverlay
+          onClose={() => {
+            setShowShortcuts(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
