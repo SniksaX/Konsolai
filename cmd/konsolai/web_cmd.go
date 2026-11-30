@@ -98,10 +98,11 @@ func runWebCommand(args []string) int {
 		},
 	})
 	startTurn := func(ctx context.Context, req web.TurnRequest, sink event.Sink) turn.Result {
-		r := *runner
-		r.Sink = sink
+		// One turn is active per process, so the shared runner is safe to reuse:
+		// the per-turn sink is attached immediately before the run.
+		runner.Sink = sink
 		cwd, _ := os.Getwd()
-		return r.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: cwd, Plain: true})
+		return runner.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: cwd, Plain: true})
 	}
 	models := []web.Model{{
 		Name:   "main",
