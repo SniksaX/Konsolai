@@ -233,6 +233,9 @@ func skipWithoutChrome(t *testing.T) {
 		if _, err := exec.LookPath(p); err == nil {
 			return
 		}
+		// The CI environment may name a browser that this machine does not
+		// have; skip instead of running a render that cannot start.
+		t.Skip("KONSOLAI_CHROME does not exist")
 	}
 	for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "brave", "brave-browser"} {
 		if _, err := exec.LookPath(name); err == nil {
