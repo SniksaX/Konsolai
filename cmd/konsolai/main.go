@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
@@ -288,7 +289,7 @@ func run() int {
 		}
 		fastClient.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 	}
-	runner := &turn.Runner{
+	runner := app.NewRunner(app.RunnerOptions{
 		Profile:    prof,
 		Config:     configSvc,
 		Client:     client,
@@ -302,7 +303,7 @@ func run() int {
 		// reach a remote main model; --yes skips it, a non-interactive run
 		// refuses it and the runtime remembers either answer.
 		MCPPrivateConfirm: mcpPrivatePrompt,
-	}
+	})
 	var mcpRT *turn.MCPRuntime
 	if len(prof.MCP.Servers) > 0 {
 		if rt, mcpErr := turn.NewMCPRuntime(prof, cwd, version); mcpErr != nil {
