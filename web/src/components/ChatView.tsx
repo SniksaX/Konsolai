@@ -1,9 +1,11 @@
 import * as React from "react";
 import type {
+  ApprovalPolicy,
   Bootstrap,
   Decision,
   HistoryMode,
   Message,
+  ModelInfo,
   NoticeData,
   PlanData,
   Question,
@@ -11,7 +13,9 @@ import type {
   TurnOutcome,
   TurnStats,
 } from "../types";
-import { cx, decisionLabel, formatNs, formatTokens, humanKind, statsSummary } from "../format";
+import { filterSlashCommands } from "../slashCommands";
+import type { SlashCommand } from "../slashCommands";
+import { cx, formatNs, formatTokens, humanKind, statsSummary } from "../format";
 import {
   IconAssistant,
   IconCheck,
@@ -40,6 +44,11 @@ export interface LiveActivity {
   readonly inPlan: boolean;
 }
 
+export interface AnsweredQuestionView {
+  readonly question: Question;
+  readonly label: string;
+}
+
 export interface DisplayMessage {
   readonly seq: number;
   readonly role: Message["role"];
@@ -64,6 +73,9 @@ export interface ChatViewProps {
   readonly answering?: boolean;
   readonly stopping?: boolean;
   readonly outcome?: TurnOutcome | null;
+  readonly answeredQuestion?: AnsweredQuestionView | null;
+  readonly approvalMode?: ApprovalPolicy;
+  readonly onApprovalChange?: (mode: ApprovalPolicy) => void;
   readonly history: HistoryMode;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
@@ -76,6 +88,9 @@ function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement
   const tone = item.status === "ok" ? "ok" : item.status === "running" ? "run" : "bad";
   return (
     <li className={cx("tool-line", `tool-line--${tone}`)}>
+      <span className={cx("tool-line__mark", `tool-line__mark--${tone}`)} aria-hidden="true">
+        {item.status === "ok" ? "✓" : item.status === "running" ? "…" : "✗"}
+      </span>
       <span className="tool-line__dot" aria-hidden="true" />
       <span className="tool-line__tool">{item.tool}</span>
       <span className="tool-line__summary">{item.summary}</span>
@@ -215,47 +230,211 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
   );
 }
 
+const QUESTION_TAG: Record<string, string> = {
+  plan_approval: "Plan approval",
+  outside_plan: "Outside the plan",
+  remote_confirm: "Remote model",
+  mcp_private: "Private MCP server",
+  set_confirm: "Change a setting",
+  index_confirm: "Index the project",
+  run_confirm: "Run a command",
+  undo_confirm: "Undo file changes",
+  sensitive_write: "Code-running write",
+  run_written_file: "Run a written file",
+};
+
+function questionHeading(question: Question, plan: PlanData | null): string {
+  if (question.kind === "plan_approval" && plan !== null) {
+    return plan.summary;
+  }
+  return question.title;
+}
+
+function numberedPreview(detail: string): string {
+  const width = String(detail.split("\n").length).length;
+  return detail
+    .split("\n")
+    .map((line, index) => `${String(index + 1).padStart(width, " ")}  ${line}`)
+    .join("\n");
+}
+
+function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
+  if (kind === "remote_confirm") {
+    return [
+      `Your prompts, project context and file contents go to ${subject}.`,
+      "The model's answer comes back from that host.",
+      "Nothing is sent until you approve this question.",
+    ];
+  }
+  if (kind === "mcp_private") {
+    return [
+      `Tool results from the private MCP server ${subject} go to the remote model.`,
+      "The tool arguments and the server command line are not shown to it.",
+      "Nothing is sent until you approve this question.",
+    ];
+  }
+  return [];
+}
+
 function QuestionCard({
   question,
+  plan,
   answering,
   onAnswer,
 }: {
   readonly question: Question;
+  readonly plan: PlanData | null;
   readonly answering: boolean;
   readonly onAnswer: (decision: Decision) => void;
 }): React.ReactElement {
   const neverAuto = question.kind === "sensitive_write" || question.kind === "run_written_file";
-  const choices = question.choices.length > 0 ? question.choices : [{ label: "Reject", decision: "reject" as const }];
+  const tag = QUESTION_TAG[question.kind] ?? humanKind(question.kind);
+  const leaves = whatLeaves(question.kind, question.detail);
+  const showPlan = question.kind === "plan_approval" && plan !== null;
+  const numbered = question.kind === "sensitive_write";
   return (
-    <section className="card card--question" role="group" aria-label={humanKind(question.kind)}>
+    <section className="card card--question" role="group" aria-label={tag} aria-busy={answering}>
       <header className="card__header">
-        <span className="tag tag--ask">{humanKind(question.kind)}</span>
-        <h2>{question.title}</h2>
+        <span className="tag tag--ask">{tag}</span>
+        <h2>{questionHeading(question, plan)}</h2>
+        {question.default !== undefined && question.default.length > 0 ? (
+          <span className="card__default muted">default: {question.default}</span>
+        ) : null}
       </header>
-      <pre className="card__detail">{question.detail}</pre>
+      {showPlan ? (
+        <div className="plan-grid">
+          {plan.steps !== undefined && plan.steps.length > 0 ? (
+            <div className="plan-column">
+              <h3>Steps</h3>
+              <ol className="plan-steps">
+                {plan.steps.map((step, index) => (
+                  <li key={`${index}-${step}`}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
+          {plan.files !== undefined && plan.files.length > 0 ? (
+            <div className="plan-column">
+              <h3>Files</h3>
+              <ul className="plan-list">
+                {plan.files.map((file) => (
+                  <li key={file}>
+                    <IconFile />
+                    <code>{file}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {plan.commands !== undefined && plan.commands.length > 0 ? (
+            <div className="plan-column">
+              <h3>Commands</h3>
+              <ul className="plan-list">
+                {plan.commands.map((command) => (
+                  <li key={command}>
+                    <IconTool />
+                    <code>{command}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {plan.mcp_tools !== undefined && plan.mcp_tools.length > 0 ? (
+            <div className="plan-column">
+              <h3>MCP tools</h3>
+              <ul className="plan-list">
+                {plan.mcp_tools.map((tool) => (
+                  <li key={tool}>
+                    <IconTool />
+                    <code>{tool}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {leaves.length > 0 ? (
+        <div className="question-leaves">
+          <h3>What leaves this machine</h3>
+          <ul>
+            {leaves.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {question.detail.length > 0 ? (
+        <div className="question-preview">
+          <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
+          <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(question.detail) : question.detail}</pre>
+        </div>
+      ) : null}
+      {question.kind === "outside_plan" ? (
+        <p className="card__note">
+          <IconWarning /> This call is outside the approved plan and will ask again.
+        </p>
+      ) : null}
       {neverAuto ? (
         <p className="card__note">
           <IconWarning /> This question is never answered automatically, even with approve-all.
         </p>
       ) : null}
       <div className="question-actions">
-        {choices.map((choice) => (
-          <button
-            key={`${choice.decision}-${choice.label}`}
-            type="button"
-            className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
-            disabled={answering}
-            aria-busy={answering}
-            onClick={() => {
-              onAnswer(choice.decision);
-            }}
-          >
-            {answering ? "Sending…" : choice.label.length > 0 ? choice.label : decisionLabel(choice.decision)}
-          </button>
-        ))}
+        {question.choices.length === 0 ? (
+          <p className="muted">No choices were offered by the core.</p>
+        ) : (
+          question.choices.map((choice) => (
+            <button
+              key={`${choice.decision}-${choice.label}`}
+              type="button"
+              className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
+              disabled={answering}
+              aria-busy={answering}
+              onClick={() => {
+                onAnswer(choice.decision);
+              }}
+            >
+              {answering ? "Sending…" : choice.label}
+            </button>
+          ))
+        )}
       </div>
     </section>
   );
+}
+
+function AnsweredQuestionCard({ item }: { readonly item: AnsweredQuestionView }): React.ReactElement {
+  const tag = QUESTION_TAG[item.question.kind] ?? humanKind(item.question.kind);
+  return (
+    <section className="card card--answered" aria-label={`Answered: ${tag}`}>
+      <span className="tag tag--ask">{tag}</span>
+      <span className="answered__title">{item.question.title}</span>
+      <span className="badge badge--ok">{item.label}</span>
+    </section>
+  );
+}
+
+function renderLiveAnswer(text: string): React.ReactNode[] {
+  const parts = text.split("```");
+  const nodes: React.ReactNode[] = [];
+  parts.forEach((part, index) => {
+    if (index % 2 === 1) {
+      const newline = part.indexOf("\n");
+      const language = newline >= 0 ? part.slice(0, newline).trim() : "";
+      const code = newline >= 0 ? part.slice(newline + 1) : part;
+      nodes.push(
+        <pre key={`code-${index}`} className="answer__code">
+          <code className={language.length > 0 ? `language-${language}` : undefined}>{code.replace(/\n$/, "")}</code>
+        </pre>,
+      );
+      return;
+    }
+    for (const paragraph of part.split(/\n{2,}/).filter((value) => value.trim().length > 0)) {
+      nodes.push(<p key={`text-${index}-${paragraph.length}-${nodes.length}`}>{paragraph}</p>);
+    }
+  });
+  return nodes;
 }
 
 function AnswerPanel({
@@ -273,7 +452,6 @@ function AnswerPanel({
   readonly onRegenerate: () => void;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
-  const paragraphs = text.split(/\n{2,}/).filter((part) => part.length > 0);
   return (
     <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
       <div className="answer__body">
@@ -283,7 +461,7 @@ function AnswerPanel({
           // HTML anywhere else.
           <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
-          paragraphs.map((part, index) => <p key={index}>{part}</p>)
+          renderLiveAnswer(text)
         )}
       </div>
       {streaming ? (
@@ -405,22 +583,41 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
 
 function Composer({
   bootstrap,
+  models,
   disabled,
   active,
   stopping,
+  approvalMode,
+  onApprovalChange,
   onSend,
   onStop,
 }: {
   readonly bootstrap: Bootstrap;
+  readonly models?: readonly ModelInfo[];
   readonly disabled: boolean;
   readonly active: boolean;
   readonly stopping: boolean;
+  readonly approvalMode: ApprovalPolicy;
+  readonly onApprovalChange: (mode: ApprovalPolicy) => void;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
 }): React.ReactElement {
+  const displayModels = models ?? bootstrap.models;
   const [text, setText] = React.useState("");
-  const [model, setModel] = React.useState<string>(bootstrap.models[0]?.name ?? "main");
+  const [model, setModel] = React.useState<string>(displayModels[0]?.name ?? "main");
+  const [paletteIndex, setPaletteIndex] = React.useState(0);
+  const [paletteHidden, setPaletteHidden] = React.useState(false);
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const suggestions: readonly SlashCommand[] = paletteHidden ? [] : filterSlashCommands(text);
   const canSend = !disabled && text.trim().length > 0;
+  React.useEffect(() => {
+    setPaletteIndex(0);
+  }, [text]);
+  const complete = (item: SlashCommand): void => {
+    setText(`${item.command} `);
+    setPaletteHidden(true);
+    textareaRef.current?.focus();
+  };
   const submit = (): void => {
     const trimmed = text.trim();
     if (trimmed.length === 0 || disabled) {
@@ -428,22 +625,72 @@ function Composer({
     }
     onSend(trimmed, model);
     setText("");
+    setPaletteHidden(false);
   };
   return (
     <div className="composer">
       <label className="sr-only" htmlFor="composer-text">
         Ask Konsolai
       </label>
+      {suggestions.length > 0 ? (
+        <ul className="slash-palette" role="listbox" aria-label="Slash commands">
+          {suggestions.map((item, index) => (
+            <li key={item.command}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === paletteIndex}
+                className={cx("slash-palette__item", index === paletteIndex && "slash-palette__item--active")}
+                onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
+                  event.preventDefault();
+                  complete(item);
+                }}
+              >
+                <code>{item.command}</code>
+                <span>{item.description}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <textarea
         id="composer-text"
+        ref={textareaRef}
         className="composer__text"
         rows={3}
         value={text}
-        placeholder="Ask Konsolai to inspect, explain or change the project…"
+        placeholder="Ask Konsolai…  / commands, @ files, ? shortcuts"
         onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
           setText(event.target.value);
+          setPaletteHidden(false);
         }}
         onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+          if (suggestions.length > 0) {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setPaletteIndex((index) => (index + 1) % suggestions.length);
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setPaletteIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
+              return;
+            }
+            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+              event.preventDefault();
+              const item = suggestions[Math.min(paletteIndex, suggestions.length - 1)];
+              if (item !== undefined) {
+                complete(item);
+              }
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setPaletteHidden(true);
+              return;
+            }
+          }
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             submit();
@@ -461,7 +708,7 @@ function Composer({
             }}
             disabled={disabled}
           >
-            {bootstrap.models.map((option) => (
+            {displayModels.map((option) => (
               <option key={option.name} value={option.name}>
                 {option.model} · {option.name}
                 {option.remote ? " · remote" : ""}
@@ -469,9 +716,15 @@ function Composer({
             ))}
           </select>
         </label>
-        <label className="field" title="The approval policy is server-side; change it with /set.">
+        <label className="field" title="Sent with the turn: ask keeps every confirmation; all_safe auto-approves safe questions only.">
           <span>Approval</span>
-          <select value={bootstrap.approval} disabled>
+          <select
+            value={approvalMode}
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+              onApprovalChange(event.target.value === "all_safe" ? "all_safe" : "ask");
+            }}
+            disabled={disabled}
+          >
             <option value="ask">ask</option>
             <option value="all_safe">all_safe</option>
           </select>
@@ -510,6 +763,9 @@ export function ChatView({
   answering = false,
   stopping = false,
   outcome = null,
+  answeredQuestion = null,
+  approvalMode = bootstrap.approval,
+  onApprovalChange,
   history,
   onSend,
   onStop,
@@ -580,7 +836,11 @@ export function ChatView({
         ))}
         <ActivityGroup activity={activity} busyLabel={busyLabel} />
         {plan !== null ? <PlanCard plan={plan} /> : null}
-        {question !== null ? <QuestionCard question={question} answering={answering} onAnswer={onAnswer} /> : null}
+        {question !== null ? (
+          <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
+        ) : answeredQuestion !== null ? (
+          <AnsweredQuestionCard item={answeredQuestion} />
+        ) : null}
         {streamText.length > 0 ? (
           <AnswerPanel
             text={streamText}
@@ -614,7 +874,17 @@ export function ChatView({
         ) : null}
         <NoticeList notices={notices} />
       </div>
-      <Composer bootstrap={bootstrap} disabled={turnActive} active={turnActive} stopping={stopping} onSend={onSend} onStop={onStop} />
+      <Composer
+        bootstrap={bootstrap}
+        models={bootstrap.models}
+        disabled={turnActive}
+        active={turnActive}
+        stopping={stopping}
+        approvalMode={approvalMode}
+        onApprovalChange={onApprovalChange ?? (() => undefined)}
+        onSend={onSend}
+        onStop={onStop}
+      />
       <StatsFooter stats={stats} session={session} history={history} outcome={outcome} />
     </div>
   );
