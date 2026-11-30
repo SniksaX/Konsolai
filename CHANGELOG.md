@@ -1,3 +1,11 @@
+## Unreleased
+
+### Added
+- `konsolai web` serves a local web frontend over the same core: a project/session sidebar, Chat with tool/plan activity and question cards, a Trajectory timeline, a composer with model and approval mode, and a stats footer. The Go server does the agent, plan, safety, memory and MCP work; the browser renders events and returns answers. The build is embedded in the binary.
+
+### Security
+- The web server binds to loopback only, requires a random token exchange (constant-time, HttpOnly SameSite=Strict cookie), checks Host and Origin, sends no CORS headers, enforces a CSP that allows only same-origin scripts/styles, renders markdown with raw HTML and unsafe links disabled, caps request bodies, confines assets to the embedded build, and never returns secrets, config or MCP command lines.
+
 ## v0.6.0
 
 ### Added
