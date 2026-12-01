@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "scenario": "history-clear-project",
+  "description": "clear project deletes only the configured project's sessions and keeps facts",
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/api/sessions/clear",
+      "status": 200,
+      "body": {
+        "deleted": {
+          "actions": 0,
+          "file_changes": 0,
+          "messages": 1,
+          "project_facts": 0,
+          "sessions": 2,
+          "turn_stats": 0,
+          "user_facts": 0
+        },
+        "include_facts": false,
+        "scope": "project"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions",
+      "status": 200,
+      "body": {
+        "projects": [
+          {
+            "id": "all",
+            "name": "all",
+            "sessions": [
+              {
+                "age_ms": 0,
+                "id": "session-2",
+                "status": "active",
+                "title": "Other project session to keep",
+                "updated_at": "TIMESTAMP"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "history-cleared",
+      "session-list"
+    ]
+  }
+}
