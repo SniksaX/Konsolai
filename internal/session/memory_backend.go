@@ -170,6 +170,70 @@ func (m *Memory) TouchSession(_ context.Context, id string) error {
 	return nil
 }
 
+// SetSessionOwner records the owning process and refreshes the activity time.
+func (m *Memory) SetSessionOwner(_ context.Context, id string, o store.Owner) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	s, ok := m.sessions[id]
+	if !ok {
+		return errNoSession
+	}
+	s.OwnerHost, s.OwnerPID, s.OwnerStart = o.Host, o.PID, o.Start
+	s.LastActivity = time.Now()
+	return nil
+}
+
+// CloseDeadOwnedSessions is the in-memory form of the store cleanup: the same
+// abandonment rule, the same bounded scan (oldest activity first, at most
+// store.DeadSessionScanLimit rows) and the same aborted end state.
+func (m *Memory) CloseDeadOwnedSessions(_ context.Context, me store.Owner, unknownOlderThan time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return 0, err
+	}
+	if unknownOlderThan <= 0 {
+		return 0, errors.New("session: unknown-owner threshold must be positive")
+	}
+	now := time.Now()
+	type candidate struct {
+		id   string
+		last time.Time
+	}
+	cands := make([]candidate, 0, len(m.sessions))
+	for id, s := range m.sessions {
+		if s.Status == "active" {
+			cands = append(cands, candidate{id: id, last: s.LastActivity})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].last.Equal(cands[j].last) {
+			return cands[i].id < cands[j].id
+		}
+		return cands[i].last.Before(cands[j].last)
+	})
+	if len(cands) > store.DeadSessionScanLimit {
+		cands = cands[:store.DeadSessionScanLimit]
+	}
+	var closed int64
+	for _, c := range cands {
+		s := m.sessions[c.id]
+		owner := store.Owner{Host: s.OwnerHost, PID: s.OwnerPID, Start: s.OwnerStart}
+		if !store.IsAbandoned(me, owner, s.LastActivity, now, unknownOlderThan) {
+			continue
+		}
+		s.Status = "aborted"
+		ended := now
+		s.EndedAt = &ended
+		s.LastActivity = now
+		closed++
+	}
+	return closed, nil
+}
+
 func (m *Memory) RecordAction(context.Context, store.ActionIn) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
