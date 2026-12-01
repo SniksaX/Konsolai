@@ -1,0 +1,390 @@
+package web_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/web"
+)
+
+// approvalDeadline bounds one approval test. Every request and every stream
+// read must finish inside it, so a hung or half-wired turn fails loudly
+// instead of blocking the package until the go test timeout.
+const approvalDeadline = 20 * time.Second
+
+// approvalActDecision is the scripted router reply: an act turn at high
+// effort, which needs a plan under the built-in profile.
+const approvalActDecision = `{"intent":"act","language":"en","reason":"test","reasoning":true,"effort":"high","task":"other","continues_session":0,"needs_memory":false}`
+
+// approvalServer is one real web server over httptest: the handler is the
+// production chain and StartTurn is app.WebStarter, so the run goes through
+// the shared core exactly as `konsolai web` does. The project directory is a
+// throwaway temp dir and the process cwd is moved into it (t.Chdir), so the
+// guard base equals the project dir as it does in production.
+type approvalServer struct {
+	t          *testing.T
+	base       string
+	browser    *http.Client
+	projectDir string
+	srv        *web.Server
+}
+
+// startApprovalServer wires the real server to the shared runner and a
+// scripted provider, exchanges the token for the cookie and returns the ready
+// client.
+func startApprovalServer(t *testing.T, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+
+	client, _, endpoint := testsupport.NewProvider(t, approvalActDecision, replies...)
+	profile := approvalProfile(endpoint)
+	runtime := corestate.New(corestate.Options{})
+	startTurn := app.WebStarter(app.WebStarterOptions{
+		Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
+		Runtime: runtime, Version: "test", CWD: projectDir,
+	})
+	srv, err := web.New(web.Options{
+		Sessions: session.NewMemory(session.MemoryOptions{}),
+		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
+		Approval: "ask", Models: []web.Model{{Name: "main", Model: "test"}}, StartTurn: startTurn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httptest.NewServer(srv.Handler())
+	t.Cleanup(h.Close)
+	t.Cleanup(srv.Shutdown) // cancel a stuck turn before the listener closes
+
+	browser := approvalExchange(t, srv, h.URL)
+	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv}
+}
+
+// approvalProfile is the built-in profile pointed at the scripted provider:
+// local main model, no database, quiet terminal output, ask approval.
+func approvalProfile(endpoint string) config.Profile {
+	prof := config.Builtin()
+	prof.Name = "web-approval"
+	prof.SetMain(endpoint, "test", false)
+	prof.Database.URL = ""
+	prof.RAG.Enabled = false
+	prof.Agent.Approve = "ask"
+	prof.Agent.MaxSteps.Act = 8
+	prof.UI.Stats = false
+	prof.UI.Trace = false
+	prof.UI.Badge = false
+	prof.UI.AnswerPanel = false
+	prof.UI.DisplayLines = 1
+	return prof
+}
+
+// approvalExchange walks the real token exchange: GET /?token=... sets the
+// HttpOnly cookie and redirects, and every later request carries it.
+func approvalExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := browser.Get(rawURL + "/?token=" + srv.Token())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("token exchange: status %d", resp.StatusCode)
+	}
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "konsolai_web" {
+		t.Fatalf("token exchange: cookie %+v", cookies)
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(u, cookies)
+	return browser
+}
+
+// postTurn POSTs one turn and returns its id.
+func (a *approvalServer) postTurn(text, intent string) string {
+	a.t.Helper()
+	body, err := json.Marshal(map[string]string{"text": text, "intent": intent})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns", bytes.NewReader(body))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		a.t.Fatalf("POST /api/turns: status %d body %s", resp.StatusCode, raw)
+	}
+	var out struct {
+		TurnID string `json:"turn_id"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		a.t.Fatalf("POST /api/turns: decode %s: %v", raw, err)
+	}
+	if out.TurnID == "" {
+		a.t.Fatalf("POST /api/turns: no turn_id in %s", raw)
+	}
+	return out.TurnID
+}
+
+// answerQuestion POSTs one answer to the active turn.
+func (a *approvalServer) answerQuestion(turnID, questionID, decision string) {
+	a.t.Helper()
+	body, err := json.Marshal(map[string]string{"question_id": questionID, "decision": decision})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns/"+turnID+"/answer", bytes.NewReader(body))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusNoContent {
+		a.t.Fatalf("POST answer: status %d body %s", resp.StatusCode, raw)
+	}
+}
+
+// projectFiles lists the files under the project dir as sorted, slash-separated
+// relative paths.
+func (a *approvalServer) projectFiles() []string {
+	a.t.Helper()
+	var files []string
+	err := filepath.WalkDir(a.projectDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(a.projectDir, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		a.t.Fatalf("list project dir: %v", err)
+	}
+	sort.Strings(files)
+	return files
+}
+
+// readFile reads one file of the project dir.
+func (a *approvalServer) readFile(name string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(a.projectDir, filepath.FromSlash(name)))
+	return string(b), err
+}
+
+// approvalFrame is one decoded SSE frame. Data is the event JSON payload; a
+// wire frame decodes into its event value, a question frame into its typed
+// payload.
+type approvalFrame struct {
+	ID   string
+	Type string
+	Data json.RawMessage
+}
+
+// wire decodes the payload as the versioned internal/event value.
+func (f approvalFrame) wire(t *testing.T) event.Event {
+	t.Helper()
+	ev, err := event.Unmarshal(f.Data)
+	if err != nil {
+		t.Fatalf("decode %q frame: %v (data %s)", f.Type, err, f.Data)
+	}
+	return ev
+}
+
+// question decodes a question frame payload.
+func (f approvalFrame) question(t *testing.T) approvalQuestion {
+	t.Helper()
+	var q approvalQuestion
+	if err := json.Unmarshal(f.Data, &q); err != nil {
+		t.Fatalf("decode question frame: %v (data %s)", err, f.Data)
+	}
+	if q.QuestionID == "" {
+		t.Fatalf("question frame without question_id: %s", f.Data)
+	}
+	return q
+}
+
+// approvalQuestion is the typed payload of one question frame.
+type approvalQuestion struct {
+	QuestionID string `json:"question_id"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	Detail     string `json:"detail"`
+}
+
+func frameTypes(frames []approvalFrame) []string {
+	types := make([]string, len(frames))
+	for i, f := range frames {
+		types[i] = f.Type
+	}
+	return types
+}
+
+// approvalStream reads one live SSE response. Reads are bounded by
+// approvalDeadline through the request context.
+type approvalStream struct {
+	t      *testing.T
+	body   io.ReadCloser
+	r      *bufio.Reader
+	cancel context.CancelFunc
+	closed bool
+}
+
+// openEvents opens GET /events for the active turn.
+func (a *approvalServer) openEvents() *approvalStream {
+	a.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), approvalDeadline)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/events", nil)
+	if err != nil {
+		cancel()
+		a.t.Fatal(err)
+	}
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		cancel()
+		a.t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		cancel()
+		a.t.Fatalf("GET /events: status %d", resp.StatusCode)
+	}
+	s := &approvalStream{t: a.t, body: resp.Body, r: bufio.NewReader(resp.Body), cancel: cancel}
+	a.t.Cleanup(s.close)
+	return s
+}
+
+// close releases the stream; safe to call twice.
+func (s *approvalStream) close() {
+	if s == nil || s.closed {
+		return
+	}
+	s.closed = true
+	s.cancel()
+	_ = s.body.Close()
+}
+
+// next reads one frame. The bool is false only on a clean EOF after the server
+// closed the stream.
+func (s *approvalStream) next() (approvalFrame, bool) {
+	s.t.Helper()
+	var f approvalFrame
+	for {
+		line, err := s.r.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return f, false
+			}
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				s.t.Fatalf("timed out after %s waiting for an SSE frame", approvalDeadline)
+			}
+			s.t.Fatalf("read event stream: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if f.Type != "" || len(f.Data) > 0 {
+				return f, true
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "id":
+			f.ID = value
+		case "event":
+			f.Type = value
+		case "data":
+			if len(f.Data) > 0 {
+				f.Data = append(f.Data, '\n')
+			}
+			f.Data = append(f.Data, value...)
+		}
+	}
+}
+
+// collectUntilQuestion reads frames up to and including the first question.
+func (s *approvalStream) collectUntilQuestion() ([]approvalFrame, approvalFrame) {
+	s.t.Helper()
+	var frames []approvalFrame
+	for {
+		f, ok := s.next()
+		if !ok {
+			s.t.Fatalf("stream ended before a question; frames %v", frameTypes(frames))
+		}
+		frames = append(frames, f)
+		switch f.Type {
+		case "question":
+			return frames, f
+		case "turn_ended", "stream_closed":
+			s.t.Fatalf("turn ended before asking a question; frames %v", frameTypes(frames))
+		}
+	}
+}
+
+// collectUntilClosed reads frames up to and including stream_closed.
+func (s *approvalStream) collectUntilClosed() []approvalFrame {
+	s.t.Helper()
+	var frames []approvalFrame
+	for {
+		f, ok := s.next()
+		if !ok {
+			s.t.Fatalf("stream ended without stream_closed; frames %v", frameTypes(frames))
+		}
+		frames = append(frames, f)
+		if f.Type == "stream_closed" {
+			return frames
+		}
+	}
+}
