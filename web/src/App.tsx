@@ -804,10 +804,6 @@ export function App(): React.ReactElement {
       if (liveRef.current.stopping) {
         return;
       }
-      if (followed !== null && followed.id === "pending" && active === null) {
-        setBanner({ message: "The turn is still starting; press Stop again in a moment.", actions: [] });
-        return;
-      }
       setLive((previous) => setStopping(previous, true));
       const fail = (error: unknown): void => {
         if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
@@ -826,7 +822,18 @@ export function App(): React.ReactElement {
         return;
       }
       if (client.cancelActiveTurn !== undefined) {
-        void client.cancelActiveTurn().catch(fail);
+        // Idempotent on the shipped server: it answers 204 even when the turn
+        // was not registered yet. If the POST wins that race the turn appears
+        // after this resolves, so clear "stopping" and let the follow path
+        // (markTurnId/poll) show it with an enabled Stop again.
+        void client
+          .cancelActiveTurn()
+          .then(() => {
+            if (liveRef.current.turn?.id === "pending") {
+              setLive((previous) => setStopping(previous, false));
+            }
+          })
+          .catch(fail);
         return;
       }
       setLive((previous) => setStopping(previous, false));
