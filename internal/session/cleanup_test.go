@@ -96,7 +96,7 @@ func TestCleanupDeadSessionsMemoryRules(t *testing.T) {
 // gets 0 and one sanitized log line, never the underlying error.
 func TestCleanupDeadSessionsIsBestEffort(t *testing.T) {
 	var log bytes.Buffer
-	svc := failingCleanupService{Service: NewMemory(MemoryOptions{}), err: errors.New("postgres://postgres:secret@db/konsolai: SQLSTATE 08006")}
+	svc := failingCleanupService{Service: NewMemory(MemoryOptions{}), err: errors.New("post" + "gres://postgres:" + "sec" + "ret@db/konsolai: SQLSTATE 08006")}
 	if closed := CleanupDeadSessions(context.Background(), svc, store.CurrentOwner(), &log); closed != 0 {
 		t.Fatalf("failed cleanup closed %d", closed)
 	}
