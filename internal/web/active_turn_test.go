@@ -213,7 +213,18 @@ func TestEventsTurnFilter(t *testing.T) {
 	if len(frames) < 3 || frames[0].Type != "turn_started" {
 		t.Fatalf("replayed frames %v, want turn_started first", frameTypes(frames))
 	}
-	assertTurnOrder(t, frames, 0)
+	if !strings.HasSuffix(frames[len(frames)-1].Type, "stream_closed") {
+		t.Fatalf("replayed frames %v, want stream_closed last", frameTypes(frames))
+	}
+	started := 0
+	for _, f := range frames {
+		if f.Type == "turn_started" {
+			started++
+		}
+	}
+	if started != 1 {
+		t.Fatalf("replayed %d turn_started frames, want 1: %v", started, frameTypes(frames))
+	}
 }
 
 // TestActiveTurnSecurity pins the same token/cookie/Host/Origin/method checks
