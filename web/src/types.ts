@@ -46,6 +46,8 @@ export interface Bootstrap {
   readonly models: readonly ModelInfo[];
   readonly approval: ApprovalPolicy;
   readonly capabilities: Capabilities;
+  /** Present when a turn is running, so a reload can reattach to it. */
+  readonly active_turn?: ActiveTurn | null;
 }
 
 export interface SessionSummary {
@@ -116,6 +118,8 @@ export interface SessionDetail {
   readonly messages: readonly Message[];
   readonly actions: readonly SessionAction[];
   readonly file_changes: readonly FileChange[];
+  /** Present while a turn is running in this session. */
+  readonly active_turn?: ActiveTurn | null;
 }
 
 export interface TrajectoryEvent {
@@ -307,12 +311,33 @@ export interface NoticeData {
 export interface TurnEndedData {
   readonly status: "finished" | "aborted" | "failed";
   readonly exit_code: number;
+  /** Sanitized human reason, sent by the server for failed and aborted turns. */
+  readonly reason?: string;
 }
 
 /** The final frame of a turn, kept for the footer after the stream ends. */
 export interface TurnOutcome {
   readonly status: TurnEndedData["status"];
   readonly exitCode: number;
+  /** Sanitized reason from turn_ended, shown next to the exit badge. */
+  readonly reason?: string;
+}
+
+/**
+ * One running turn as reported by GET /api/turns/active and as embedded in
+ * bootstrap and session detail. This is the reattach contract: the pending
+ * question is the same shape as the SSE question data, last_event_id is the
+ * newest ring id at snapshot time.
+ */
+export interface ActiveTurn {
+  readonly turn_id: string;
+  readonly session_id: string;
+  readonly status: string;
+  readonly started_at: string;
+  readonly intent: string;
+  readonly model: string;
+  readonly pending_question: Question | null;
+  readonly last_event_id: string;
 }
 
 export interface QuestionData {
