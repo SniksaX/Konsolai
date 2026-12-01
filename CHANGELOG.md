@@ -15,7 +15,7 @@
 - History deletion, renaming and clearing are `DELETE`/`POST` routes only and no model tool can reach them; the page's command palette runs only the read-only Data-class commands, never a shell command, a tool or a model request.
 
 ### Fixed
-- A crashed run left its session stuck as active forever: sessions now record their owning process, and a startup closes a session whose owner is not alive on this host (or whose owner is unknown and last active more than 24 h ago) as aborted while never touching a session owned by another live process, so two web servers can share one database.
+- A crashed run left its session stuck as active forever: sessions now record their owning process, and a startup closes a session whose owner is not alive on this host (or whose owner is unknown and last active more than 24 h ago) as aborted, reports `konsolai: closed N session(s) left active by a dead process` and never touches a session owned by another live process, so two web servers can share one database.
 - A code-running write could be auto-approved by `all_safe`: the web confirmer now implements the separate sensitive-write question, so the write always asks the page and no approve-all answer covers it.
 - A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
 - Remote turns were refused without a question: the web starter installs its corestate runtime into the configuration remote gate, so the remote-model confirmation reaches the page.
