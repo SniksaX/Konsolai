@@ -154,6 +154,18 @@ func e2eGetJSON(t *testing.T, a *approvalServer, target string, dst any) *http.R
 	return resp
 }
 
+// e2eStatus is the /api/status body the page polls; the model rows carry no
+// endpoint URL or key.
+type e2eStatus struct {
+	Models []struct {
+		Name      string `json:"name"`
+		Model     string `json:"model"`
+		Remote    bool   `json:"remote"`
+		Status    string `json:"status"`
+		CheckedAt string `json:"checked_at"`
+	} `json:"models"`
+}
+
 // e2eAssertSecurityHeaders checks the headers the docs promise on every page,
 // asset and API response.
 func e2eAssertSecurityHeaders(t *testing.T, resp *http.Response) {
@@ -426,6 +438,16 @@ func TestE2EPageFlowHasNoPlaceholder501(t *testing.T) {
 		Events []json.RawMessage `json:"events"`
 	}
 	e2eGetJSON(t, a, "/api/sessions/"+url.PathEscape(sessionID)+"/trajectory", &trajectory)
+
+	// The status endpoint is part of the page load too. A nil StatusProbe (this
+	// server wires none) keeps every configured model at "checking"; it must
+	// never answer the old 501 placeholder or wait on a probe.
+	var status e2eStatus
+	statusResp := e2eGetJSON(t, a, "/api/status", &status)
+	if len(status.Models) != 1 || status.Models[0].Name != "main" || status.Models[0].Status != "checking" {
+		t.Fatalf("/api/status models %+v, want one main row checking", status.Models)
+	}
+	e2eAssertSecurityHeaders(t, statusResp)
 }
 
 // TestE2EInMemoryBootstrapHistoryNotSaved pins the honest bootstrap: without the
