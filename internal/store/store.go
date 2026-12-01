@@ -57,6 +57,12 @@ type Session struct {
 	EndedAt        *time.Time
 	CompactedUpto  *int
 	CompactSummary string
+	// Owner fields identify the last process that worked on the row; an empty
+	// host means the owner is unknown (a row created before migration 0011, or
+	// by a process that could not identify itself).
+	OwnerHost  string
+	OwnerPID   int
+	OwnerStart string
 }
 
 type NewSession struct {
@@ -438,10 +444,12 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	var sess Session
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, '')
+		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
+		       owner_host, owner_pid, owner_start
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary)
+		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
+		&sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart)
 	if err != nil {
 		return Session{}, fmt.Errorf("store: session by id: %w", err)
 	}
