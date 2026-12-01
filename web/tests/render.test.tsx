@@ -159,7 +159,7 @@ test("ChatView renders malformed session, messages and props without throwing", 
   assert.match(html, /Confirmation required/);
   assert.match(html, /real/);
   assert.match(html, /a\.go/);
-  assert.match(html, /many steps/);
+  assert.match(html, /0 steps/);
 });
 
 test("ChatView renders a tool-call-only assistant message as compact tool lines", () => {
