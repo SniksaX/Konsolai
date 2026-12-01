@@ -502,16 +502,48 @@ func (s *approvalStream) next() (approvalFrame, bool) {
 
 // waitForKeepalives reads until n keepalive comments arrived and returns the
 // frames read meanwhile. A stream that closes first fails the test: a silent
-// turn must keep its connection open.
+// turn must keep its connection open. It reads lines directly (next() blocks
+// until a frame, and during a silent model call only comments arrive).
 func (s *approvalStream) waitForKeepalives(n int) []approvalFrame {
 	s.t.Helper()
 	var frames []approvalFrame
+	var current approvalFrame
 	for s.comments < n {
-		f, ok := s.next()
-		if !ok {
-			s.t.Fatalf("stream closed after %d keepalives, want %d; frames %v", s.comments, n, frameTypes(frames))
+		line, err := s.r.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				s.t.Fatalf("stream closed after %d keepalives, want %d; frames %v", s.comments, n, frameTypes(frames))
+			}
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				s.t.Fatalf("timed out after %s waiting for %d keepalives (got %d)", approvalDeadline, n, s.comments)
+			}
+			s.t.Fatalf("read event stream: %v", err)
 		}
-		frames = append(frames, f)
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if current.Type != "" || len(current.Data) > 0 {
+				frames = append(frames, current)
+				current = approvalFrame{}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			s.comments++
+			continue
+		}
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "id":
+			current.ID = value
+		case "event":
+			current.Type = value
+		case "data":
+			if len(current.Data) > 0 {
+				current.Data = append(current.Data, '\n')
+			}
+			current.Data = append(current.Data, value...)
+		}
 	}
 	return frames
 }
