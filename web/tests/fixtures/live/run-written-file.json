@@ -1,0 +1,432 @@
+{
+  "version": 1,
+  "scenario": "run-written-file",
+  "description": "a run_shell of a file written earlier in the turn: the run_written_file card is asked and approved",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "plan_shown",
+      "data": {
+        "data": {
+          "plan": {
+            "commands": [
+              "sh tool.sh run"
+            ],
+            "files": [
+              "tool.sh"
+            ],
+            "preview": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
+            "steps": [
+              "step one"
+            ],
+            "summary": "plan: write and run a script"
+          }
+        },
+        "type": "plan_shown",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "confirm_required",
+      "data": {
+        "data": {
+          "question": {
+            "Choices": [
+              "approve",
+              "reject",
+              "approve_all",
+              "quit"
+            ],
+            "Default": "",
+            "Detail": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
+            "Kind": 0,
+            "Title": "plan: write and run a script"
+          }
+        },
+        "type": "confirm_required",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "question",
+      "data": {
+        "choices": [
+          {
+            "decision": "approve",
+            "label": "approve"
+          },
+          {
+            "decision": "reject",
+            "label": "reject"
+          },
+          {
+            "decision": "approve_all",
+            "label": "approve_all"
+          },
+          {
+            "decision": "quit",
+            "label": "quit"
+          }
+        ],
+        "default": "reject",
+        "detail": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
+        "kind": "plan_approval",
+        "question_id": "q1",
+        "title": "plan: write and run a script"
+      }
+    },
+    {
+      "id": "10",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "plan-1",
+          "notes": true,
+          "summary": "plan: write and run a script",
+          "tool": "propose_plan"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "plan-1",
+          "meta": "plan",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "13",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "14",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "15",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "w1",
+          "in_plan": true,
+          "notes": true,
+          "summary": "write tool.sh (27 B, new)",
+          "tool": "write_file"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "16",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "w1",
+          "meta": "27 B",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "17",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "18",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "19",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "20",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "s1",
+          "in_plan": true,
+          "notes": true,
+          "summary": "run: sh tool.sh run",
+          "tool": "run_shell"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "21",
+      "event": "question",
+      "data": {
+        "choices": [
+          {
+            "decision": "approve",
+            "label": "approve"
+          },
+          {
+            "decision": "reject",
+            "label": "reject"
+          },
+          {
+            "decision": "approve_all",
+            "label": "approve_all"
+          },
+          {
+            "decision": "quit",
+            "label": "quit"
+          }
+        ],
+        "default": "reject",
+        "detail": "sh tool.sh run",
+        "kind": "run_written_file",
+        "question_id": "q2",
+        "title": "this runs a file written earlier in this turn: tool.sh"
+      }
+    },
+    {
+      "id": "22",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "s1",
+          "meta": "exit 0",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "23",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "24",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "25",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "26",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "final",
+          "text": "done"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "27",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "28",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "plan",
+      "question:plan_approval",
+      "tool:propose_plan",
+      "tool:write_file",
+      "tool:run_shell",
+      "question:run_written_file",
+      "answer:final"
+    ]
+  }
+}
