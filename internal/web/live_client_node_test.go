@@ -1,0 +1,97 @@
+package web_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/testsupport"
+)
+
+// TestLiveClientNode is the real-client contract test: it starts the production
+// web server over the scripted provider, then runs a Node script that imports the
+// REAL built web/src/api.ts (Vite SSR build inside the script, with small
+// window/fetch shims) and drives the page flows the client owns:
+//
+//  1. POST a build turn, stream it and answer the plan question from the client;
+//  2. have a second client discover the running turn via GET /api/turns/active
+//     and cancel it via POST /api/turns/active/cancel;
+//  3. drop the stream of a third turn, reattach from the active-turn snapshot and
+//     receive the pending plan question exactly once before the final frames.
+//
+// The script reports through stdout MARK lines and its exit code; both are
+// asserted here. The test skips when node is not on PATH or the web dependencies
+// are not installed (the SSR build needs vite from web/node_modules).
+func TestLiveClientNode(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH; the live client test needs the real web client")
+	}
+	webDir, err := filepath.Abs(filepath.Join("..", "..", "web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(webDir, "tests", "live", "client.mjs")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("live client script %s: %v", script, err)
+	}
+	if _, err := os.Stat(filepath.Join(webDir, "node_modules", "vite", "package.json")); err != nil {
+		t.Skip("web/node_modules is not installed; run npm ci in web/ before the live client test")
+	}
+
+	// Replies in order: turn 1 plan+finish, turn 2's silent reply (consumed while
+	// held and cancelled), turn 3 plan+finish.
+	server := startApprovalServerDecision(t, buildDecision,
+		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		testsupport.FinishCall(),
+		testsupport.ContentMessage("held for the cancel"),
+		approvalPlan("write the docs", []string{"docs/web.md"}, []string{"go build ./..."}),
+		testsupport.FinishCall(),
+	)
+
+	// The silent model call of turn 2 is a server-side seam the Go test owns: the
+	// script asks for it with one HTTP call right before it starts that turn.
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/arm-hold" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		hold := make(chan struct{})
+		server.provider.HoldNextReply(hold)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(control.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, script, server.base, server.srv.Token(), control.URL)
+	cmd.Dir = webDir
+	output, err := cmd.CombinedOutput()
+	t.Logf("live client output:\n%s", output)
+	if err != nil {
+		t.Fatalf("the real client script failed: %v", err)
+	}
+	text := string(output)
+	for _, marker := range []string{
+		"MARK turn1-plan-question id=true",
+		"MARK turn1-finished status=finished exit=0",
+		"MARK turn2-active-discovered turn=true",
+		"MARK turn2-cancel-requested",
+		"MARK turn2-cancelled status=aborted exit=130",
+		"MARK turn3-pending-question kind=plan_approval",
+		"MARK turn3-question-once count=1",
+		"MARK turn3-finished status=finished exit=0",
+		"MARK idle-after-finish",
+		"LIVE-CLIENT-OK",
+	} {
+		if !strings.Contains(text, marker) {
+			t.Fatalf("live client output misses %q\n%s", marker, text)
+		}
+	}
+}
