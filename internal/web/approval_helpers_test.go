@@ -159,6 +159,33 @@ func approvalProfile(endpoint string) config.Profile {
 	return prof
 }
 
+// sameOriginTransport adds the loopback Origin header to every state-changing
+// request, exactly like a same-origin browser fetch: the server requires it for
+// CSRF, and the real page never posts without it. GET/HEAD stay untouched, so
+// SSE and asset reads are unaffected.
+type sameOriginTransport struct {
+	base   http.RoundTripper
+	origin string
+}
+
+func (t sameOriginTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Origin", t.origin)
+	}
+	return t.base.RoundTrip(r)
+}
+
+// withLoopbackOrigin makes a test browser behave like the real page: every
+// non-GET request carries the loopback Origin of the server it talks to.
+func withLoopbackOrigin(client *http.Client, rawURL string) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return
+	}
+	client.Transport = sameOriginTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
+}
+
 // approvalExchange walks the real token exchange: GET /?token=... sets the
 // HttpOnly cookie and redirects, and every later request carries it.
 func approvalExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client {
@@ -187,6 +214,7 @@ func approvalExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client
 		t.Fatal(err)
 	}
 	jar.SetCookies(u, cookies)
+	withLoopbackOrigin(browser, rawURL)
 	return browser
 }
 
