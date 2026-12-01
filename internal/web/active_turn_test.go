@@ -170,9 +170,24 @@ func TestActiveTurnPendingQuestion(t *testing.T) {
 		t.Fatal("active turn last_event_id is 0 with a question frame published")
 	}
 
+	// A reattaching client that only knows the turn id rebuilds the pending
+	// question exactly once from the start of the ring, then the same answer
+	// still settles the turn.
+	reattached := server.openEventsForTurn(turnID)
+	defer reattached.close()
+	replayFrames, replayFrame := reattached.collectUntilQuestion()
+	if got := questionCount(replayFrames); got != 1 {
+		t.Fatalf("turn replay delivered %d questions, want 1: %v", got, frameTypes(replayFrames))
+	}
+	if replayFrame.question(t).QuestionID != question.QuestionID {
+		t.Fatal("turn replay delivered a different question")
+	}
+
 	server.answerQuestion(turnID, question.QuestionID, "approve")
 	tail := stream.collectUntilClosed()
 	assertTurnEnd(t, tail, 0, "finished")
+	reattachedTail := reattached.collectUntilClosed()
+	assertTurnEnd(t, reattachedTail, 0, "finished")
 	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
 		t.Fatalf("active turn after the end: status %d, want 204", status)
 	}
