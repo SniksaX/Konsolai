@@ -27,6 +27,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repl"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -263,6 +264,12 @@ func run() int {
 			mem.Fail(err)
 		}
 	}
+	// Dead-owner startup cleanup: one shared session/store function closes the
+	// sessions a dead process left active, so a crash never leaves a session
+	// "active" forever. Best-effort: it logs one line and the run continues.
+	owner := store.CurrentOwner()
+	turn.SetProcessOwner(owner)
+	session.CleanupDeadSessions(ctx, mem.Service(), owner, os.Stderr)
 
 	cwd, err := os.Getwd()
 	if err != nil {
