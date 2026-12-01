@@ -13,6 +13,7 @@ import {
   readClearCounts,
   readClearMetadata,
   readClearScopeInfo,
+  readRenamedTitle,
   removeSessionFromProjects,
   renameSessionInProjects,
   sessionIdAfterDelete,
@@ -157,4 +158,12 @@ test("clearSummaryText reads naturally", () => {
     clearSummaryText("all", { sessions: null, messages: null, actions: null, fileChanges: null, turnStats: null, userFacts: null, projectFacts: null }),
     "Cleared history from all sessions.",
   );
+});
+
+test("readRenamedTitle prefers the server echo", () => {
+  assert.equal(readRenamedTitle({ id: "a", title: "  Stored title  " }, "draft"), "Stored title");
+  assert.equal(readRenamedTitle({ id: "a", title: "" }, "draft"), "draft");
+  assert.equal(readRenamedTitle({ id: "a" }, "draft"), "draft");
+  assert.equal(readRenamedTitle(null, "draft"), "draft");
+  assert.equal(readRenamedTitle("no", "draft"), "draft");
 });
