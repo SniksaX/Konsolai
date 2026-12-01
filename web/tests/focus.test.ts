@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { clampIndex, FOCUSABLE_SELECTOR, nextIndex, tabIndex, wrapIndex } from "../src/focus.ts";
+import { clampIndex, dialogKeyAction, FOCUSABLE_SELECTOR, nextIndex, tabIndex, wrapIndex } from "../src/focus.ts";
 
 test("wrapIndex wraps in both directions and rejects empty lists", () => {
   assert.equal(wrapIndex(0, 3), 0);
@@ -39,5 +39,13 @@ test("clampIndex keeps a non-wrapping list index in range", () => {
 test("the focusable selector covers the dialog controls", () => {
   for (const fragment of ["a[href]", "button:not([disabled])", "input:not([disabled])", "textarea:not([disabled])"]) {
     assert.equal(FOCUSABLE_SELECTOR.includes(fragment), true, fragment);
+  }
+});
+
+test("dialogKeyAction owns Escape and Tab only", () => {
+  assert.equal(dialogKeyAction("Escape"), "close");
+  assert.equal(dialogKeyAction("Tab"), "tab");
+  for (const key of ["Enter", "a", "ArrowDown", ""]) {
+    assert.equal(dialogKeyAction(key), "none", key);
   }
 });
