@@ -83,6 +83,7 @@
       "data": {
         "data": {
           "exit_code": 1,
+          "reason": "the model server returned an error",
           "status": "failed"
         },
         "type": "turn_ended",
@@ -101,7 +102,8 @@
   "expect": {
     "final": {
       "status": "failed",
-      "exit_code": 1
+      "exit_code": 1,
+      "reason": "the model server returned an error"
     },
     "cards": []
   }
