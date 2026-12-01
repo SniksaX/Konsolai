@@ -52,7 +52,14 @@ func (s *Server) newTurn(ctx context.Context, sessionID string) (*liveTurn, cont
 func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	req.SessionID = lt.session
 	sink := &webSink{server: s, turn: lt}
-	auto := func() bool { return s.opts.Approval == "all_safe" }
+	// The page may pick "ask" or "all_safe" for one turn; an absent value keeps
+	// the process approval mode. The never-auto rules are inside the policy, so
+	// a per-turn mode cannot widen them.
+	approval := req.Approval
+	if approval == "" {
+		approval = s.opts.Approval
+	}
+	auto := func() bool { return approval == "all_safe" }
 	ask := NewInteractor(auto, &webTransport{turn: lt})
 	res := s.opts.StartTurn(tctx, req, sink, ask)
 	// Free the active slot before the final frame is published: once a client
@@ -273,6 +280,12 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Model != "" && !s.modelAllowed(req.Model) {
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown model")
+		return
+	}
+	switch req.Approval {
+	case "", "ask", "all_safe":
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "unknown approval mode")
 		return
 	}
 	s.turnMu.Lock()
