@@ -83,6 +83,9 @@ func histStartSite(t *testing.T, svc session.Service, start StartTurn, cwd, prof
 		t.Fatal(err)
 	}
 	jar.SetCookies(u, cookies)
+	// The CSRF rule requires the same-origin Origin header on state-changing
+	// requests; the real page sends it, so the test browser must too.
+	browser.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 	// Only one handler exists now; keep the alias so every request helper stays
 	// pointed at the shipped route table.
 	return &histSite{t: t, srv: srv, sessions: svc, real: real, history: real, browser: browser, cwd: cwd}
