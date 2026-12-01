@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -158,6 +160,19 @@ func runWebCommand(args []string) int {
 		Runtime: rt, MCPRuntime: mcpRT, ModelClient: modelClient,
 		Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
+	// The page command API runs only Data-class commands from the same registry
+	// the terminal dispatches. The Env writers are discarded and the interactor
+	// is the non-interactive policy: a command question is refused instead of
+	// blocking or reading a terminal, and no shell, tool or model path is
+	// reachable from the route.
+	commandEnv := func(context.Context) *commands.Env {
+		return &commands.Env{
+			Profile: profile, Cwd: filepath.Clean(cwd), Version: version,
+			Mem: mem, ConfigSvc: configSvc,
+			Out: io.Discard, Err: io.Discard,
+			Interactor: interaction.NewNonInteractive(false),
+		}
+	}
 	// One owner identity for this process: the startup cleanup uses it to tell a
 	// dead owner from a live one, and every turn stamps it on the session row.
 	owner := store.CurrentOwner()
@@ -206,6 +221,7 @@ func runWebCommand(args []string) int {
 			Approval:    approval,
 			Models:      models,
 			StatusProbe: statusProbe,
+			Commands:    &web.CommandsOptions{Registry: commands.Default(), Env: commandEnv},
 			Port:        *port,
 			StartTurn:   startTurn,
 		},
