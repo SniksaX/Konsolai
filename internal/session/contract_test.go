@@ -186,7 +186,7 @@ func runContract(t *testing.T, svc Service) {
 	if _, err := svc.ModelRate(ctx, "m", 3); err != nil {
 		t.Fatal(err)
 	}
-	if version, err := svc.SchemaVersion(ctx); err != nil || version != 10 {
+	if version, err := svc.SchemaVersion(ctx); err != nil || version != 11 {
 		t.Fatalf("schema %d %v", version, err)
 	}
 	if _, err := svc.UsageReport(ctx, nil); err != nil {
