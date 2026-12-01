@@ -421,6 +421,13 @@ test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
   assert.match(notice.text, /failed · exit 1 — exit 1: no model reply/);
   const label = turnOutcomeLabel({ status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
   assert.equal(label, "failed · exit 1 — exit 1: no model reply");
+
+  // The shipped server reports exit 6 as status "refused" with no reason.
+  const refused = readTurnEnd({ status: "refused", exit_code: 6 });
+  assert.deepEqual(refused, { status: "refused", exitCode: 6, reason: "" });
+  const refusedNotice = turnEndedNotice(refused);
+  assert.equal(refusedNotice.level, "warn");
+  assert.match(refusedNotice.text, /refused · exit 6/);
 });
 
 test("readPlan, readStats and readNotice normalize or reject malformed data", () => {
