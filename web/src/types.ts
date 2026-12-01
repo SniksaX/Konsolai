@@ -89,6 +89,10 @@ export interface Message {
   readonly tool_calls: readonly ToolCall[] | null;
   readonly tool_call_id: string | null;
   readonly cwd: string | null;
+  /** R2: tool-role content is capped server-side and carries the marker. */
+  readonly content_truncated?: boolean;
+  /** Original byte size, present with content_truncated. */
+  readonly content_bytes?: number;
 }
 
 export interface SessionAction {
@@ -99,6 +103,9 @@ export interface SessionAction {
   readonly is_error: boolean;
   readonly duration_ms: number | null;
   readonly output: string | null;
+  /** R2: output is capped server-side and carries the marker. */
+  readonly output_truncated?: boolean;
+  readonly output_bytes?: number;
 }
 
 export interface FileChange {
@@ -107,6 +114,10 @@ export interface FileChange {
   readonly before_hash: string | null;
   readonly after_hash: string | null;
   readonly diff: string | null;
+  /** R2: diff is capped server-side; the page must not cap it again. */
+  readonly diff_truncated?: boolean;
+  /** Original byte size, present with diff_truncated. */
+  readonly diff_bytes?: number;
 }
 
 export interface SessionDetail {
@@ -118,6 +129,10 @@ export interface SessionDetail {
   readonly messages: readonly Message[];
   readonly actions: readonly SessionAction[];
   readonly file_changes: readonly FileChange[];
+  /** R2: more (older) messages exist before this page. */
+  readonly has_more?: boolean;
+  /** R2: opaque cursor for the next older page (null on the oldest page). */
+  readonly next_cursor?: string | null;
   /** Present while a turn is running in this session. */
   readonly active_turn?: ActiveTurn | null;
 }
@@ -426,4 +441,37 @@ export interface ApiErrorBody {
 export interface SessionsQuery {
   readonly project?: string;
   readonly q?: string;
+}
+
+/** One page of a session detail: R2 paging uses before/limit and a cursor. */
+export interface SessionQuery {
+  /** 1..500; the server clamps values above 500 and 400s a non-int. */
+  readonly limit?: number;
+  /** Opaque next_cursor from a previous page; never reinterpreted here. */
+  readonly before?: string;
+}
+
+/** WEB-18 commands API. Interactive/terminal-only commands are listed but
+ * cannot be run from the page. */
+export type CommandClass = "data" | "interactive" | "terminal_only" | "unknown";
+
+export interface CommandInfo {
+  readonly name: string;
+  readonly description: string;
+  readonly class: CommandClass;
+  readonly runnable: boolean;
+}
+
+export interface CommandRunRequest {
+  readonly name: string;
+  readonly args: readonly string[];
+}
+
+/** WEB-18 history API scopes; the page always sends the confirmed phrase. */
+export type ClearScope = "all" | "project";
+
+export interface ClearSessionsRequest {
+  readonly scope: ClearScope;
+  readonly include_facts: boolean;
+  readonly confirm: string;
 }
