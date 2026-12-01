@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import type { ProjectGroup } from "../src/types.ts";
 import {
+  clearSummaryText,
   countSessions,
   findProjectOfSession,
   findSession,
@@ -16,6 +17,7 @@ import {
   renameSessionInProjects,
   sessionIdAfterDelete,
   sessionTitleOf,
+  validateTitle,
 } from "../src/history.ts";
 
 const PROJECTS = [
@@ -122,4 +124,37 @@ test("sessionIdAfterDelete picks the neighbour of the deleted row", () => {
   assert.equal(sessionIdAfterDelete(PROJECTS, "a", "b"), "b");
   assert.equal(sessionIdAfterDelete(PROJECTS, "b", "a"), "a");
   assert.equal(sessionIdAfterDelete([], "a", null), null);
+});
+
+test("validateTitle mirrors the server rules", () => {
+  assert.deepEqual(validateTitle("  Fix the retry  "), { ok: true, value: "Fix the retry", error: null });
+  assert.equal(validateTitle("").ok, false);
+  assert.equal(validateTitle("   ").ok, false);
+  assert.equal(validateTitle(null).ok, false);
+  // Control runes are stripped before the length check.
+  const stripped = validateTitle("a\u0000b\u001fc");
+  assert.equal(stripped.ok, true);
+  assert.equal(stripped.value, "abc");
+  const long = validateTitle("x".repeat(121));
+  assert.equal(long.ok, false);
+  assert.match(long.error ?? "", /too long|max 120/);
+  assert.equal(validateTitle("x".repeat(120)).ok, true);
+});
+
+test("clearSummaryText reads naturally", () => {
+  const counts = {
+    sessions: 1,
+    messages: 3,
+    actions: 1,
+    fileChanges: 0,
+    turnStats: 1,
+    userFacts: 0,
+    projectFacts: 2,
+  };
+  assert.equal(clearSummaryText("project", counts), "Cleared 1 session and 2 remembered facts from this project.");
+  assert.equal(clearSummaryText("all", { ...counts, sessions: 3 }), "Cleared 3 sessions and 2 remembered facts from all sessions.");
+  assert.equal(
+    clearSummaryText("all", { sessions: null, messages: null, actions: null, fileChanges: null, turnStats: null, userFacts: null, projectFacts: null }),
+    "Cleared history from all sessions.",
+  );
 });
