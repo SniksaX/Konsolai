@@ -68,6 +68,12 @@ export interface LiveState {
    * match so later, live questions are not affected.
    */
   readonly reattachedPendingId: string | null;
+  /**
+   * The active-turn snapshot's newest ring id. While set, frames at or below
+   * it are replay: question frames among them are stale unless they are the
+   * snapshot's pending question, which the server replays exactly once.
+   */
+  readonly reattachLastEventId: number | null;
   /** Wall clock of the last applied frame, used for running durations. */
   readonly nowMs: number;
 }
@@ -145,6 +151,7 @@ export function createLiveState(now = Date.now()): LiveState {
     outcome: null,
     optimisticUser: null,
     reattachedPendingId: null,
+    reattachLastEventId: null,
     nowMs: now,
   };
 }
@@ -212,7 +219,9 @@ export function sanitizeReason(value: unknown): string {
   return `${cleaned.slice(0, MAX_REASON_LENGTH - 1)}…`;
 }
 
-const DECISIONS: ReadonlySet<string> = new Set(["approve", "reject", "approve_all", "quit"]);
+// yes/no are the remote_confirm and mcp_private choices; the server maps them
+// onto approve/reject, so they must stay selectable on the page.
+const DECISIONS: ReadonlySet<string> = new Set(["approve", "reject", "approve_all", "quit", "yes", "no"]);
 const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
 
 function readChoice(value: unknown): QuestionChoice | null {
@@ -392,6 +401,13 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
   if (turnId.length === 0) {
     return null;
   }
+  // The server sends last_event_id as a JSON number; older prompts described a
+  // string, so both are accepted and normalized to a decimal string.
+  const rawLastEventId = value["last_event_id"];
+  const lastEventId =
+    typeof rawLastEventId === "number" && Number.isFinite(rawLastEventId)
+      ? String(Math.max(0, Math.trunc(rawLastEventId)))
+      : str(rawLastEventId);
   return {
     turn_id: turnId,
     session_id: sessionId.length > 0 ? sessionId : "",
@@ -400,8 +416,17 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
     intent: str(value["intent"]),
     model: str(value["model"]),
     pending_question: readQuestion(value["pending_question"]),
-    last_event_id: str(value["last_event_id"]),
+    last_event_id: lastEventId,
   };
+}
+
+/** parseEventId reads a decimal ring id; anything else is no marker (null). */
+function parseEventId(value: string): number | null {
+  if (value.length === 0 || !/^\d+$/.test(value)) {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 /** The normalized end of a turn: status, exit code and a readable reason. */
@@ -599,6 +624,7 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
     question: active.pending_question,
     reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
+    reattachLastEventId: parseEventId(active.last_event_id),
     notices:
       active.pending_question !== null
         ? [{ level: "info", text: "reattached to the running turn; its pending question is below" }]
@@ -681,22 +707,36 @@ export function recordAnswer(state: LiveState, question: Question, label: string
     ...state,
     question: null,
     reattachedPendingId: null,
+    reattachLastEventId: null,
     answered,
     trajectory: upsertTrajectory(withQuestion, answerEvent),
   };
 }
 
-function applyQuestion(state: LiveState, question: Question, now: number): LiveState {
+function applyQuestion(state: LiveState, question: Question, now: number, frameId: number): LiveState {
   if (state.answered.some((item) => item.question.question_id === question.question_id)) {
     return state;
   }
-  if (state.reattachedPendingId !== null && state.reattachedPendingId !== question.question_id) {
+  const replaying =
+    state.reattachLastEventId !== null && frameId <= state.reattachLastEventId;
+  if (replaying && question.question_id !== state.reattachedPendingId) {
     // Stale ring replay of an older question: the active-turn snapshot named
     // the only question that is still pending.
     return state;
   }
-  const clearedReplay: LiveState =
-    state.reattachedPendingId === question.question_id ? { ...state, reattachedPendingId: null } : state;
+  if (
+    state.reattachLastEventId === null &&
+    state.reattachedPendingId !== null &&
+    state.reattachedPendingId !== question.question_id &&
+    frameId < 0
+  ) {
+    return state;
+  }
+  const clearedReplay: LiveState = {
+    ...state,
+    reattachedPendingId: null,
+    reattachLastEventId: replaying ? null : state.reattachLastEventId,
+  };
   const questionEvent = trajectoryEvent(
     `live-question-${question.question_id}`,
     "ASSISTANT",
@@ -774,14 +814,26 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
   }
   const at = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
   const data: Record<string, unknown> | null = isRecord(frame["data"]) ? frame["data"] : null;
-  const next = applyFrame(state, type as StreamEventType, data, at);
+  const rawId = str(frame["id"]).trim();
+  const frameId = /^\d+$/.test(rawId) ? Number(rawId) : null;
+  const next = applyFrame(state, type as StreamEventType, data, at, frameId);
   if (next === state) {
     return state;
   }
-  return { ...next, reconnecting: false, nowMs: at };
+  const replayMarker =
+    next.reattachLastEventId !== null && frameId !== null && frameId > next.reattachLastEventId
+      ? null
+      : next.reattachLastEventId;
+  return { ...next, reconnecting: false, reattachLastEventId: replayMarker, nowMs: at };
 }
 
-function applyFrame(state: LiveState, type: StreamEventType, data: Record<string, unknown> | null, now: number): LiveState {
+function applyFrame(
+  state: LiveState,
+  type: StreamEventType,
+  data: Record<string, unknown> | null,
+  now: number,
+  frameId: number | null,
+): LiveState {
   switch (type) {
     case "turn_started": {
       const session = data !== null ? str(data["session"]).trim() : "";
@@ -990,11 +1042,11 @@ function applyFrame(state: LiveState, type: StreamEventType, data: Record<string
         return state;
       }
       const question = readQuestion(data["question"]);
-      return question === null ? state : applyQuestion(state, question, now);
+      return question === null ? state : applyQuestion(state, question, now, frameId === null ? -1 : frameId);
     }
     case "question": {
       const question = readQuestion(data);
-      return question === null ? state : applyQuestion(state, question, now);
+      return question === null ? state : applyQuestion(state, question, now, frameId === null ? -1 : frameId);
     }
     case "diff_stat": {
       if (data === null) {
@@ -1086,6 +1138,7 @@ function applyFrame(state: LiveState, type: StreamEventType, data: Record<string
           busyLabel: null,
           question: null,
           reattachedPendingId: null,
+          reattachLastEventId: null,
           outcome,
           activity,
           trajectory: upsertTrajectory(finishedTrajectory, endEvent),
