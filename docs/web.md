@@ -6,14 +6,23 @@ Opening the token URL exchanges it for an `HttpOnly`, `SameSite=Strict` cookie a
 
 ## What the page shows
 
-- The sidebar groups sessions by project, with the title, status and age of each session, a search box that filters on the title and first message, a New session button, and the working directory, version, session count, history state and model list in its footer. The session count reads `1 session` or `N sessions`.
-- The top bar shows the current session title and status (`running` while a turn is active), the model chips (each model's label — its id, or the configured model name when it has no id — its role when that differs, the remote marker and a status dot), the event-stream state, the Chat | Trajectory tabs and Stop while a turn is active.
-- Chat shows the user and assistant messages, the streamed answer text, the collapsible Activity group with one line per tool call (in-plan and rejected markers included), plan cards with the plan's steps, files, commands and MCP tools, and question cards. An assistant message that only called tools renders as compact one-line tool rows instead of an empty assistant bubble.
+- The sidebar groups sessions by project, with the title, status and age of each session, a search box that filters on the title and first message, a New session button, and the working directory, version, session count, history state and model list in its footer. The session count reads `1 session` or `N sessions`. A session can be renamed in place and deleted from the sidebar; a history menu clears the project's or all stored history.
+- The top bar shows the current session title and status (`running` while a turn is active), the model chips (each model's label — its id, or the configured model name when it has no id — its role when that differs, the remote marker and a status dot), the event-stream state, the Chat | Changes | Trajectory tabs and Stop while a turn is active.
+- Chat shows the user and assistant messages, the streamed answer text, the collapsible Activity group with one line per tool call (in-plan and rejected markers included), plan cards with the plan's steps, files, commands and MCP tools, and question cards. An assistant message that only called tools renders as compact one-line tool rows instead of an empty assistant bubble. Fenced code blocks are highlighted on the server, carry a copy button and collapse when long; a long tool output collapses until it is opened.
+- Changes lists the files the selected session wrote or edited: each file's diff is collapsed to a one-line summary with its added and removed counts until it is opened, then shows the highlighted diff.
 - Trajectory shows the events of the selected session on an SVG timeline with input, model and tools lanes, an event list, and an inspector with summary, detail and result tabs. While a turn runs it updates as the turn's frames arrive, with a `live` badge and running durations, so the timeline needs no manual refresh.
 - The composer has the message box, the `/` command palette, a model select (configured model names from the bootstrap list), an approval-mode select (`ask` or `all_safe`, applied to the next turn) and Send, which becomes Stop for as long as a turn is active; Enter sends and Shift+Enter inserts a newline. The footer shows the turn stats (steps, tokens, the model that served the turn and tool time), the last turn's exit code with the reason for a failed or aborted turn, and whether history is saved.
-- A render error shows an error card with the message and a Reload button instead of a blank page: the shell and each view are wrapped separately, so a broken view does not take the rest of the page down.
+- The page is keyboard-operable: every action has a focusable control and an accessible name, Escape closes the palette, dialogs and overlays, and focus returns to the control that opened them. A render error shows an error card with the message and a Reload button instead of a blank page: the shell and each view are wrapped separately, so a broken view does not take the rest of the page down.
 
 The Go server does the work: the agent loop, plan gate, safety rules, memory and MCP are the same code the terminal runs. The browser renders events and returns answers. The build is embedded in the Go binary, so building or installing the CLI needs no Node.
+
+## Commands from the page
+
+The composer's `/` palette offers the commands the server exposes for the page. Read-only commands (the Data class, such as `/status`, `/history`, `/facts`, `/diff` and `/models`) can be run from the page; the answer appears as a result card in the chat. Terminal-only and interactive commands are listed with a marker and cannot be run from the page. The page never runs a shell command, a tool or a model request through this path, and a command that changes the session or the configuration stays in the terminal.
+
+## History actions
+
+A session can be renamed inline and deleted; a running session cannot be deleted. Clearing history asks for a scope (the project or all sessions) and for the exact confirmation phrase it prints, and offers to delete the stored facts with the history; without that checkbox the facts stay. The same actions exist in the terminal through `/history delete` and `/history clear`, which ask the same confirmation question through the shared interaction policy. The model has no tool that deletes, renames or clears sessions or facts: only the page and the terminal user can.
 
 ## Turns
 
@@ -44,16 +53,21 @@ The composer's model select sends one configured model name from the bootstrap l
 
 ## Security model
 
-- The server binds `127.0.0.1` only and rejects a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. An `Origin`, when present, must be `http://` on one of those two hosts. No CORS headers are sent, and a mismatch gets `403`. The active-turn lookup, the replayed stream and both cancel routes pass the same checks, so a page can only see and stop the turn of the server it is talking to.
+- The server binds `127.0.0.1` only and rejects a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. An `Origin`, when present, must be `http://` on one of those two hosts. No CORS headers are sent, and a mismatch gets `403`. Every non-GET request must also carry the same-origin `Origin`; the active-turn routes, the replayed stream and both cancel routes pass the same checks, so a page can only see and stop the turn of the server it is talking to.
 - The first visit compares the random token in constant time, sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`. API, SSE and asset requests without the cookie get `401`.
-- Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, same-origin scripts and styles, same-origin or data images) plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. The page loads no remote scripts, styles, fonts or images.
+- Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, same-origin scripts and styles, same-origin or data images, `frame-ancestors 'none'`) plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, including error responses and the favicon route. The page loads no remote scripts, styles, fonts or images.
 - Markdown is rendered on the server with raw HTML omitted and unsafe link schemes stripped, so the browser never parses model-controlled HTML.
 - Request bodies are capped at 1 MiB, asset paths stay under the embedded build, and a path containing `..` is refused.
 - The API returns no secrets: no environment values, no secrets file content, no raw configuration and no MCP command lines.
+- Destructive history actions are POST or DELETE routes only, never GET, and are never reachable by a model tool. The page's command palette runs only the Data-class commands, never a shell command, a tool or a model request.
 
 ## Sessions and history
 
 With a reachable `database.url`, the web server reads and writes sessions through the Postgres-backed session service, so the sidebar, Chat and Trajectory show stored history and a restart keeps it. Without a database URL the server uses the in-memory backend: sessions live for the process only and the page reports history not saved. Memory and RAG are off in that mode.
+
+A session detail is paged: the first request returns the newest 200 messages (a `limit` up to 500 picks a larger page) and older pages load through the `has_more`/`next_cursor` cursor, so a long session opens quickly. A stored tool output is capped at 8 KiB and marked as truncated, with the full size reported; a file diff is capped at 64 KiB the same way. The caps apply to the API response only, so the stored rows keep the full output.
+
+Every session records its owner (host, pid and a process start marker) while a turn runs. On startup the REPL, a one-shot run and `konsolai web` close abandoned `active` sessions as `aborted`: a session whose owner is dead on this host, or whose owner is unknown and last active more than 24 h ago. They examine at most 500 candidates, print `konsolai: closed N session(s) left active by a dead process` when they closed any, and never touch a session owned by another live process. Two web servers can therefore share one database without closing each other's running sessions; the page shows an abandoned session as aborted after the restart.
 
 ## Stopping
 
