@@ -7,9 +7,12 @@ import type {
   ApiErrorBody,
   ApiErrorCode,
   Bootstrap,
+  ClearSessionsRequest,
+  CommandRunRequest,
   SessionsQuery,
   SessionsResponse,
   SessionDetail,
+  SessionQuery,
   StatusResponse,
   StreamEventType,
   StreamFrame,
@@ -72,8 +75,17 @@ export interface WebClient {
   activeTurn?(): Promise<ActiveTurn | null>;
   /** Optional: cancel whatever turn is active, when this tab does not know its id. */
   cancelActiveTurn?(): Promise<void>;
+  /** Optional WEB-18 commands API; absent on an older server (501 there too). */
+  commands?(): Promise<unknown>;
+  runCommand?(request: CommandRunRequest): Promise<unknown>;
+  /** Optional WEB-18 history API. */
+  deleteSession?(id: string): Promise<void>;
+  renameSession?(id: string, title: string): Promise<unknown>;
+  clearHistoryMetadata?(): Promise<unknown>;
+  clearSessions?(request: ClearSessionsRequest): Promise<unknown>;
   sessions(query?: SessionsQuery): Promise<SessionsResponse>;
-  session(id: string): Promise<SessionDetail>;
+  /** R2: an optional older-messages page (before=next_cursor). */
+  session(id: string, query?: SessionQuery): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
   createTurn(request: TurnRequest): Promise<TurnCreated>;
   cancelTurn(turnId: string): Promise<void>;
@@ -305,8 +317,53 @@ export class ApiClient implements WebClient {
     return this.request<SessionsResponse>(`/api/sessions${suffix.length > 0 ? `?${suffix}` : ""}`);
   }
 
-  async session(id: string): Promise<SessionDetail> {
-    return this.request<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
+  async session(id: string, query?: SessionQuery): Promise<SessionDetail> {
+    const params = new URLSearchParams();
+    if (query?.before !== undefined && query.before.length > 0) {
+      params.set("before", query.before);
+    }
+    if (query?.limit !== undefined) {
+      params.set("limit", String(query.limit));
+    }
+    const suffix = params.toString();
+    return this.request<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}${suffix.length > 0 ? `?${suffix}` : ""}`);
+  }
+
+  async commands(): Promise<unknown> {
+    return this.request<unknown>("/api/commands");
+  }
+
+  async runCommand(request: CommandRunRequest): Promise<unknown> {
+    return this.request<unknown>("/api/commands/run", {
+      method: "POST",
+      body: JSON.stringify({ name: request.name, args: request.args }),
+    });
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    await this.requestEmpty(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  async renameSession(id: string, title: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+  }
+
+  async clearHistoryMetadata(): Promise<unknown> {
+    return this.request<unknown>("/api/sessions/clear");
+  }
+
+  async clearSessions(request: ClearSessionsRequest): Promise<unknown> {
+    return this.request<unknown>("/api/sessions/clear", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: request.scope,
+        include_facts: request.include_facts,
+        confirm: request.confirm,
+      }),
+    });
   }
 
   async trajectory(id: string): Promise<TrajectoryResponse> {
