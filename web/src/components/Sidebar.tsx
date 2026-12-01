@@ -1,7 +1,11 @@
 import * as React from "react";
-import type { Bootstrap, ModelInfo, ProjectGroup } from "../types";
-import { cx, formatAge, formatVersion, modelStatusLabel, statusLabel } from "../format";
+import type { Bootstrap, ModelInfo, ProjectGroup, SessionSummary } from "../types";
+import { cx, formatAge, formatVersion, modelDisplayName, modelStatusLabel, sessionCountLabel, statusLabel } from "../format";
 import { IconClose, IconFile, IconFolder, IconLogo, IconPlus, IconSearch } from "../icons";
+
+function sessionsOf(project: ProjectGroup): readonly SessionSummary[] {
+  return Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : [];
+}
 
 export interface SidebarProps {
   readonly bootstrap: Bootstrap;
@@ -26,9 +30,12 @@ export function Sidebar({
   onNewSession,
   onClose,
 }: SidebarProps): React.ReactElement {
-  const displayModels = models ?? bootstrap.models;
-  const totalSessions = projects.reduce((count, project) => count + project.sessions.length, 0);
-  const filtered = projects.filter((project) => project.sessions.length > 0 || search.length === 0);
+  const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
+  const displayModels = (Array.isArray(models) ? models : Array.isArray(bootstrap?.models) ? bootstrap.models : []).filter(
+    (model): model is ModelInfo => model !== null && typeof model === "object",
+  );
+  const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
+  const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
@@ -74,13 +81,13 @@ export function Sidebar({
               <h2 className="project__title">
                 <IconFolder className="project__icon" />
                 <span>{project.name}</span>
-                <span className="project__count">{project.sessions.length}</span>
+                <span className="project__count">{sessionsOf(project).length}</span>
               </h2>
-              {project.sessions.length === 0 ? (
+              {sessionsOf(project).length === 0 ? (
                 <p className="project__empty">No sessions in this project yet.</p>
               ) : (
                 <ul className="session-list">
-                  {project.sessions.map((session) => (
+                  {sessionsOf(project).map((session) => (
                     <li key={session.id}>
                       <button
                         type="button"
@@ -118,18 +125,26 @@ export function Sidebar({
             {bootstrap.history === "saved" ? "history saved" : "history not saved"}
           </span>
           <span className="muted">
-            {formatVersion(bootstrap.app)} · {totalSessions} sessions
+            {formatVersion(bootstrap.app)} · {sessionCountLabel(totalSessions)}
           </span>
         </div>
         <div className="model-list" aria-label="Models">
-          {displayModels.map((model) => (
-            <span key={model.name} className="model-pill" title={`${model.name}: ${model.model} · ${modelStatusLabel(model.status)}`}>
-              <span className={cx("status-dot", `status-dot--${model.status}`)} aria-hidden="true" />
-              <span>{model.model}</span>
-              <span className="muted">{modelStatusLabel(model.status)}</span>
-              {model.remote ? <span className="tag tag--remote">remote</span> : null}
-            </span>
-          ))}
+          {displayModels.map((model, index) => {
+            const label = modelDisplayName(model);
+            const status = typeof model.status === "string" && model.status.length > 0 ? model.status : "unknown";
+            return (
+              <span
+                key={`${label}-${index}`}
+                className="model-pill"
+                title={`${label}${typeof model.name === "string" && model.name.length > 0 ? ` (${model.name})` : ""} · ${modelStatusLabel(status)}`}
+              >
+                <span className={cx("status-dot", `status-dot--${status}`)} aria-hidden="true" />
+                <span>{label}</span>
+                <span className="muted">{modelStatusLabel(status)}</span>
+                {model.remote === true ? <span className="tag tag--remote">remote</span> : null}
+              </span>
+            );
+          })}
         </div>
       </footer>
     </aside>
