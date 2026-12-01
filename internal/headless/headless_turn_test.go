@@ -18,6 +18,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
@@ -52,20 +53,20 @@ type scenario struct {
 	runner *turn.Runner
 	out    *bytes.Buffer
 	errb   *bytes.Buffer
-	sink   *recordingSink
-	fake   *scriptedInteractor
+	sink   *testsupport.RecordingSink
+	fake   *testsupport.ScriptedInteractor
 }
 
 func newScenario(t *testing.T, decision string, replies []llm.Message, answers []interaction.Answer, extra ...tools.Tool) *scenario {
 	t.Helper()
 	root := t.TempDir()
-	client, _, endpoint := newProvider(t, decision, replies...)
+	client, _, endpoint := testsupport.NewProvider(t, decision, replies...)
 	runtime := corestate.New(corestate.Options{
 		RemotePrompt:      func(host string) (bool, error) { return true, nil },
 		RemoteInteractive: func() bool { return true },
 	})
-	fake := newScriptedInteractor(answers...)
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor(answers...)
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	runner := &turn.Runner{
 		Profile: headlessProfile(endpoint),
@@ -78,7 +79,7 @@ func newScenario(t *testing.T, decision string, replies []llm.Message, answers [
 		Tools:   headlessTools(t, root, extra...),
 		Version: "headless",
 		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
-			return confirmerAdapter{fake}, func() {}, nil
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
 		},
 	}
 	client.SetRuntime(runtime)
@@ -102,7 +103,7 @@ func eventTypes(events []event.Event) []string {
 
 func assertStreamShape(t *testing.T, s *scenario) []event.Event {
 	t.Helper()
-	events := s.sink.snapshot()
+	events := s.sink.Snapshot()
 	if len(events) == 0 {
 		t.Fatal("no events")
 	}
@@ -228,7 +229,7 @@ func decisionJSON(intent, effort string, reasoning bool) string {
 }
 
 func TestHeadlessAnswerTurn(t *testing.T) {
-	s := newScenario(t, decisionJSON("answer", "low", false), []llm.Message{contentMessage("Hello there.")}, nil)
+	s := newScenario(t, decisionJSON("answer", "low", false), []llm.Message{testsupport.ContentMessage("Hello there.")}, nil)
 	res := s.run(t, turn.Request{Text: "hi"})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d", res.ExitCode)
@@ -255,8 +256,8 @@ func TestHeadlessAnswerTurn(t *testing.T) {
 
 func TestHeadlessLookupToolCalls(t *testing.T) {
 	s := newScenario(t, decisionJSON("lookup", "low", false), []llm.Message{
-		assistant(toolCall("t1", "read_file", `{"path":"a.txt"}`)),
-		finishCall(),
+		testsupport.Assistant(testsupport.ToolCall("t1", "read_file", `{"path":"a.txt"}`)),
+		testsupport.FinishCall(),
 	}, nil)
 	s.run(t, turn.Request{Text: "read a.txt"})
 	events := assertStreamShape(t, s)
@@ -275,15 +276,17 @@ func TestHeadlessLookupToolCalls(t *testing.T) {
 
 func TestHeadlessActPlanApproval(t *testing.T) {
 	root := gitRepo(t)
-	client, _, endpoint := newProvider(t, decisionJSON("act", "high", true), planCall("write a file", "a.txt"), assistant(toolCall("w1", "write_file", `{"path":"a.txt","content":"headless\n"}`)), finishCall())
+	client, _, endpoint := testsupport.NewProvider(t, decisionJSON("act", "high", true), testsupport.PlanCall("write a file", "a.txt"), testsupport.Assistant(testsupport.ToolCall("w1", "write_file", `{"path":"a.txt","content":"headless\n"}`)), testsupport.FinishCall())
 	runtime := corestate.New(corestate.Options{})
-	fake := newScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceApprove})
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceApprove})
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	runner := &turn.Runner{
 		Profile: headlessProfile(endpoint), Client: client, Mem: memory.NewGuard(nil, nil),
 		Out: &out, Err: &errb, Sink: sink, Runtime: runtime, Tools: headlessTools(t, root), Version: "headless",
-		OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return confirmerAdapter{fake}, func() {}, nil },
+		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
+		},
 	}
 	client.SetRuntime(runtime)
 	res := runner.RunTurn(context.Background(), turn.Request{Text: "write a file", Cwd: root})
@@ -299,15 +302,17 @@ func TestHeadlessActPlanApproval(t *testing.T) {
 
 func TestHeadlessBuildDiff(t *testing.T) {
 	root := gitRepo(t)
-	client, _, endpoint := newProvider(t, decisionJSON("build", "low", false), planCall("write a file", "a.txt"), assistant(toolCall("w1", "write_file", `{"path":"a.txt","content":"new\n"}`)), finishCall())
+	client, _, endpoint := testsupport.NewProvider(t, decisionJSON("build", "low", false), testsupport.PlanCall("write a file", "a.txt"), testsupport.Assistant(testsupport.ToolCall("w1", "write_file", `{"path":"a.txt","content":"new\n"}`)), testsupport.FinishCall())
 	runtime := corestate.New(corestate.Options{})
-	fake := newScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceApprove})
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceApprove})
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	runner := &turn.Runner{
 		Profile: headlessProfile(endpoint), Client: client, Mem: memory.NewGuard(nil, nil),
 		Out: &out, Err: &errb, Sink: sink, Runtime: runtime, Tools: headlessTools(t, root), Version: "headless",
-		OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return confirmerAdapter{fake}, func() {}, nil },
+		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
+		},
 	}
 	client.SetRuntime(runtime)
 	runner.RunTurn(context.Background(), turn.Request{Text: "write a file", Cwd: root})
@@ -327,7 +332,7 @@ func TestHeadlessBuildDiff(t *testing.T) {
 }
 
 func TestHeadlessDeclinedTurn(t *testing.T) {
-	s := newScenario(t, decisionJSON("act", "high", true), []llm.Message{planCall("write a file", "a.txt")}, []interaction.Answer{{Choice: interaction.ChoiceReject}})
+	s := newScenario(t, decisionJSON("act", "high", true), []llm.Message{testsupport.PlanCall("write a file", "a.txt")}, []interaction.Answer{{Choice: interaction.ChoiceReject}})
 	res := s.run(t, turn.Request{Text: "write a file"})
 	events := assertStreamShape(t, s)
 	assertPlanOnce(t, events)
@@ -342,10 +347,10 @@ func TestHeadlessDeclinedTurn(t *testing.T) {
 
 func TestHeadlessRejectedToolCall(t *testing.T) {
 	s := newScenario(t, decisionJSON("act", "high", true), []llm.Message{
-		assistant(toolCall("bad", "unknown_tool", `{}`)),
-		planCall("touch a.txt", "a.txt"),
-		finishCall(),
-	}, []interaction.Answer{{Choice: interaction.ChoiceApprove}}, fakeTool{name: "danger", kind: tools.Mutating, summary: "danger", output: "no"})
+		testsupport.Assistant(testsupport.ToolCall("bad", "unknown_tool", `{}`)),
+		testsupport.PlanCall("touch a.txt", "a.txt"),
+		testsupport.FinishCall(),
+	}, []interaction.Answer{{Choice: interaction.ChoiceApprove}}, testsupport.NewFakeTool("danger", tools.Mutating, "danger", "no", ""))
 	s.run(t, turn.Request{Text: "touch a.txt"})
 	events := assertStreamShape(t, s)
 	rejected := 0
@@ -364,9 +369,9 @@ func TestHeadlessRejectedToolCall(t *testing.T) {
 
 func TestHeadlessMCPToolCall(t *testing.T) {
 	s := newScenario(t, decisionJSON("act", "low", false), []llm.Message{
-		assistant(toolCall("m1", "srv__read", `{}`)),
-		finishCall(),
-	}, nil, fakeTool{name: "srv__read", kind: tools.ReadOnly, summary: "srv__read", output: "mcp text", mcp: "srv"})
+		testsupport.Assistant(testsupport.ToolCall("m1", "srv__read", `{}`)),
+		testsupport.FinishCall(),
+	}, nil, testsupport.NewFakeTool("srv__read", tools.ReadOnly, "srv__read", "mcp text", "srv"))
 	s.run(t, turn.Request{Text: "read through mcp"})
 	events := assertStreamShape(t, s)
 	found := false
@@ -384,8 +389,8 @@ func TestHeadlessMCPToolCall(t *testing.T) {
 func TestHeadlessRemoteConfirmRefusal(t *testing.T) {
 	config.SetRuntime(nil)
 	remote := llm.New("https://192.0.2.1:1/v1", "remote")
-	fake := newScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceReject})
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceReject})
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	runtime := corestate.New(corestate.Options{
 		RemotePrompt: func(host string) (bool, error) {
@@ -397,7 +402,9 @@ func TestHeadlessRemoteConfirmRefusal(t *testing.T) {
 	runner := &turn.Runner{
 		Profile: headlessProfile("https://192.0.2.1:1/v1"), Client: remote, Mem: memory.NewGuard(nil, nil),
 		Out: &out, Err: &errb, Sink: sink, Runtime: runtime, Version: "headless",
-		OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return confirmerAdapter{fake}, func() {}, nil },
+		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
+		},
 	}
 	remote.SetRuntime(runtime)
 	config.SetRuntime(runtime)
@@ -416,8 +423,8 @@ func TestHeadlessRemoteConfirmRefusal(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatal("remote refusal finished")
 	}
-	if len(fake.questions()) == 0 || fake.questions()[0].Kind != interaction.RemoteConfirm {
-		t.Fatalf("remote question %+v", fake.questions())
+	if len(fake.Questions()) == 0 || fake.Questions()[0].Kind != interaction.RemoteConfirm {
+		t.Fatalf("remote question %+v", fake.Questions())
 	}
 	if strings.Contains(strings.ToLower(out.String()+errb.String()), "remote") {
 		// Out/Err must stay empty; the notice is an event, not a writer byte.

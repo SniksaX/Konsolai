@@ -3,6 +3,7 @@ package headless_test
 import (
 	"bytes"
 	"context"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,9 @@ import (
 // sensitiveConfirmerAdapter asks the dedicated SensitiveWrite question through
 // the scripted headless interactor. An approve-all answer for the plan must not
 // skip it.
-type sensitiveConfirmerAdapter struct{ f *scriptedInteractor }
+type sensitiveConfirmerAdapter struct {
+	f *testsupport.ScriptedInteractor
+}
 
 func (a sensitiveConfirmerAdapter) Confirm(summary, preview string) (interaction.Decision, string, error) {
 	ans, err := a.f.Ask(context.Background(), interaction.PlanApprovalQuestion(summary, preview))
@@ -37,13 +40,13 @@ func (a sensitiveConfirmerAdapter) ConfirmSensitive(summary, preview string) (in
 	return ans.Decision(), "", err
 }
 
-func headlessSensitiveRunner(t *testing.T, decision string, replies []llm.Message, answers []interaction.Answer, extra []string) (*turn.Runner, *bytes.Buffer, *recordingSink, *scriptedInteractor) {
+func headlessSensitiveRunner(t *testing.T, decision string, replies []llm.Message, answers []interaction.Answer, extra []string) (*turn.Runner, *bytes.Buffer, *testsupport.RecordingSink, *testsupport.ScriptedInteractor) {
 	t.Helper()
 	root := t.TempDir()
-	client, _, endpoint := newProvider(t, decision, replies...)
+	client, _, endpoint := testsupport.NewProvider(t, decision, replies...)
 	runtime := corestate.New(corestate.Options{})
-	fake := newScriptedInteractor(answers...)
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor(answers...)
+	sink := &testsupport.RecordingSink{}
 	var out bytes.Buffer
 	prof := headlessProfile(endpoint)
 	prof.Safety.ExtraSensitivePaths = append([]string(nil), extra...)
@@ -73,9 +76,9 @@ func headlessSensitiveRunner(t *testing.T, decision string, replies []llm.Messag
 func TestHeadlessExtraSensitiveProfileReachesTheRegistry(t *testing.T) {
 	root := t.TempDir()
 	runner, _, sink, fake := headlessSensitiveRunner(t, decisionJSON("build", "low", false), []llm.Message{
-		planCall("write a deploy file", "deploy/run.txt"),
-		assistant(toolCall("w1", "write_file", `{"path":"deploy/run.txt","content":"x"}`)),
-		finishCall(),
+		testsupport.PlanCall("write a deploy file", "deploy/run.txt"),
+		testsupport.Assistant(testsupport.ToolCall("w1", "write_file", `{"path":"deploy/run.txt","content":"x"}`)),
+		testsupport.FinishCall(),
 	}, []interaction.Answer{
 		{Choice: interaction.ChoiceApproveAll},
 		{Choice: interaction.ChoiceReject},
@@ -87,7 +90,7 @@ func TestHeadlessExtraSensitiveProfileReachesTheRegistry(t *testing.T) {
 	if res.ExitCode != 6 {
 		t.Fatalf("exit %d, want 6", res.ExitCode)
 	}
-	questions := fake.questions()
+	questions := fake.Questions()
 	var sensitive interaction.Question
 	found := false
 	for _, q := range questions {
@@ -105,7 +108,7 @@ func TestHeadlessExtraSensitiveProfileReachesTheRegistry(t *testing.T) {
 		t.Fatalf("rejected sensitive write exists (err=%v)", err)
 	}
 	finished := 0
-	for _, e := range sink.snapshot() {
+	for _, e := range sink.Snapshot() {
 		if f, ok := e.(event.ToolFinished); ok && !f.OK {
 			finished++
 		}
@@ -123,15 +126,15 @@ func TestHeadlessNeverWritableGitMetadataIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner, _, sink, _ := headlessSensitiveRunner(t, decisionJSON("act", "low", false), []llm.Message{
-		assistant(toolCall("w1", "write_file", `{"path":".git/config","content":"x"}`)),
-		finishCall(),
+		testsupport.Assistant(testsupport.ToolCall("w1", "write_file", `{"path":".git/config","content":"x"}`)),
+		testsupport.FinishCall(),
 	}, nil, nil)
 	runner.RunTurn(context.Background(), turn.Request{Text: "write git config", Cwd: root})
 	if _, err := os.Stat(filepath.Join(root, ".git", "config")); !os.IsNotExist(err) {
 		t.Fatalf("git metadata write exists (err=%v)", err)
 	}
 	refused := false
-	for _, e := range sink.snapshot() {
+	for _, e := range sink.Snapshot() {
 		if r, ok := e.(event.ToolRejected); ok && strings.Contains(r.Reason, "git metadata") {
 			refused = true
 		}

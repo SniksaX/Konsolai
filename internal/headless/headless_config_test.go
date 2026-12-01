@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,12 +59,12 @@ func headlessConfig(t *testing.T, endpoint, theme string) (root, path string, sv
 	return root, path, svc
 }
 
-func configTurnRunner(t *testing.T, root, endpoint string, svc *configsvc.Service, replies ...llm.Message) (*turn.Runner, *recordingSink, *scriptedInteractor) {
+func configTurnRunner(t *testing.T, root, endpoint string, svc *configsvc.Service, replies ...llm.Message) (*turn.Runner, *testsupport.RecordingSink, *testsupport.ScriptedInteractor) {
 	t.Helper()
-	client, _, _ := newProvider(t, decisionJSON("act", "low", false), replies...)
+	client, _, _ := testsupport.NewProvider(t, decisionJSON("act", "low", false), replies...)
 	runtime := corestate.New(corestate.Options{})
-	fake := newScriptedInteractor()
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor()
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	prof := svc.Snapshot()
 	prof.UI.Stats = false
@@ -82,7 +83,7 @@ func configTurnRunner(t *testing.T, root, endpoint string, svc *configsvc.Servic
 		Config:  svc,
 		Version: "headless",
 		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
-			return confirmerAdapter{fake}, func() {}, nil
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
 		},
 	}
 	client.SetRuntime(runtime)
@@ -115,8 +116,8 @@ func TestHeadlessConfigWritesRefusedViaEveryRoute(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reply := assistant(toolCall("t1", route.tool, route.args))
-			runner, sink, _ := configTurnRunner(t, root, "http://127.0.0.1:9/v1", svc, reply, finishCall())
+			reply := testsupport.Assistant(testsupport.ToolCall("t1", route.tool, route.args))
+			runner, sink, _ := configTurnRunner(t, root, "http://127.0.0.1:9/v1", svc, reply, testsupport.FinishCall())
 			res := runner.RunTurn(context.Background(), turn.Request{Text: "write the active config", Cwd: root})
 			if res.ExitCode != 0 {
 				t.Fatalf("exit %d", res.ExitCode)
@@ -134,7 +135,7 @@ func TestHeadlessConfigWritesRefusedViaEveryRoute(t *testing.T) {
 				}
 			}
 			refused := false
-			for _, e := range sink.snapshot() {
+			for _, e := range sink.Snapshot() {
 				if r, ok := e.(event.ToolRejected); ok && strings.Contains(r.Reason, "/set") {
 					refused = true
 				}
@@ -152,17 +153,19 @@ func TestHeadlessConfigApplyIsVisibleNextTurnOnly(t *testing.T) {
 	root, path, svc := headlessConfig(t, "http://127.0.0.1:9/v1", "jade")
 	_ = path
 	// Two answer turns from the same fake provider.
-	client, _, _ := newProvider(t, decisionJSON("answer", "low", false), contentMessage("one"), contentMessage("two"))
+	client, _, _ := testsupport.NewProvider(t, decisionJSON("answer", "low", false), testsupport.ContentMessage("one"), testsupport.ContentMessage("two"))
 	runtime := corestate.New(corestate.Options{})
-	fake := newScriptedInteractor()
-	sink := &recordingSink{}
+	fake := testsupport.NewScriptedInteractor()
+	sink := &testsupport.RecordingSink{}
 	var out, errb bytes.Buffer
 	prof := svc.Snapshot()
 	prof.UI.Stats, prof.UI.Trace, prof.UI.Badge, prof.UI.AnswerPanel = false, false, false, false
 	runner := &turn.Runner{
 		Profile: prof, Client: client, Mem: memory.NewGuard(nil, nil),
 		Out: &out, Err: &errb, Sink: sink, Runtime: runtime, Config: svc, Version: "headless",
-		OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return confirmerAdapter{fake}, func() {}, nil },
+		OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
+			return testsupport.NewConfirmerAdapter(fake), func() {}, nil
+		},
 	}
 	client.SetRuntime(runtime)
 	runner.RunTurn(context.Background(), turn.Request{Text: "one", Cwd: root})

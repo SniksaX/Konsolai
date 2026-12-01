@@ -24,6 +24,7 @@ var allowedDirectImports = map[string]bool{
 	"github.com/SniksaX/Konsolai/internal/memory":      true,
 	"github.com/SniksaX/Konsolai/internal/result":      true,
 	"github.com/SniksaX/Konsolai/internal/safety":      true,
+	"github.com/SniksaX/Konsolai/internal/testsupport": true,
 	"github.com/SniksaX/Konsolai/internal/tools":       true,
 	"github.com/SniksaX/Konsolai/internal/turn":        true,
 }

@@ -3,6 +3,7 @@ package headless_test
 import (
 	"bytes"
 	"context"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"strings"
 	"sync"
 	"testing"
@@ -63,16 +64,18 @@ func TestHeadlessRuntimePolicyIsolation(t *testing.T) {
 }
 
 func TestHeadlessTwoTurnsTwoSinks(t *testing.T) {
-	newRun := func(text string) (*turn.Runner, *recordingSink, *bytes.Buffer, *bytes.Buffer) {
-		client, _, endpoint := newProvider(t, decisionJSON("answer", "low", false), contentMessage("reply "+text))
+	newRun := func(text string) (*turn.Runner, *testsupport.RecordingSink, *bytes.Buffer, *bytes.Buffer) {
+		client, _, endpoint := testsupport.NewProvider(t, decisionJSON("answer", "low", false), testsupport.ContentMessage("reply "+text))
 		runtime := corestate.New(corestate.Options{})
-		fake := newScriptedInteractor()
-		sink := &recordingSink{}
+		fake := testsupport.NewScriptedInteractor()
+		sink := &testsupport.RecordingSink{}
 		var out, errb bytes.Buffer
 		runner := &turn.Runner{
 			Profile: headlessProfile(endpoint), Client: client, Mem: memory.NewGuard(nil, nil),
 			Out: &out, Err: &errb, Sink: sink, Runtime: runtime, Version: "headless",
-			OpenConfirm: func(bool) (agent.Confirmer, func(), error) { return confirmerAdapter{fake}, func() {}, nil },
+			OpenConfirm: func(bool) (agent.Confirmer, func(), error) {
+				return testsupport.NewConfirmerAdapter(fake), func() {}, nil
+			},
 		}
 		client.SetRuntime(runtime)
 		return runner, sink, &out, &errb
@@ -92,8 +95,8 @@ func TestHeadlessTwoTurnsTwoSinks(t *testing.T) {
 	go run(rb, "beta")
 	wg.Wait()
 
-	for name, s := range map[string]*recordingSink{"alpha": sa, "beta": sb} {
-		events := s.snapshot()
+	for name, s := range map[string]*testsupport.RecordingSink{"alpha": sa, "beta": sb} {
+		events := s.Snapshot()
 		if len(events) == 0 {
 			t.Fatalf("%s: no events", name)
 		}
@@ -108,12 +111,12 @@ func TestHeadlessTwoTurnsTwoSinks(t *testing.T) {
 		t.Fatalf("beta writers out=%q err=%q", outb.String(), errb.String())
 	}
 	// The two streams are independent: each sink contains only its own answer.
-	for name, s := range map[string]*recordingSink{"alpha": sa, "beta": sb} {
+	for name, s := range map[string]*testsupport.RecordingSink{"alpha": sa, "beta": sb} {
 		other := "reply beta"
 		if name == "beta" {
 			other = "reply alpha"
 		}
-		for _, e := range s.snapshot() {
+		for _, e := range s.Snapshot() {
 			if ended, ok := e.(event.AnswerEnded); ok && strings.Contains(ended.Text, other) {
 				t.Fatalf("%s sink saw the other turn's answer %q", name, ended.Text)
 			}
@@ -127,9 +130,9 @@ func TestHeadlessTwoTurnsTwoSinks(t *testing.T) {
 
 }
 
-func answerText(s *recordingSink) string {
+func answerText(s *testsupport.RecordingSink) string {
 	var b strings.Builder
-	for _, e := range s.snapshot() {
+	for _, e := range s.Snapshot() {
 		if ended, ok := e.(event.AnswerEnded); ok {
 			b.WriteString(ended.Text)
 		}
