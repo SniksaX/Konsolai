@@ -177,7 +177,7 @@ The REPL and one-shot forms share one registry. Requests fall into four intents 
 
 ## Web UI
 
-`konsolai web` serves a local web frontend over the same core. It binds only to 127.0.0.1, prints a token URL, sets an HttpOnly SameSite=Strict cookie and serves the embedded build, so no Node is needed to run it. The page has a project/session sidebar, a Chat view with tool and plan activity, a Trajectory timeline, question cards for the same approvals as the terminal, a composer with model and approval mode, and a stats footer. The terminal and the web UI run the same Go core and security rules; see [docs/web.md](docs/web.md) and the API contract [docs/web-api.md](docs/web-api.md). One turn is active at a time in a process.
+`konsolai web [--port N] [--no-open]` serves a local web UI over the same core. It binds only to 127.0.0.1 (a free port unless `--port` is given), prints one URL carrying a random access token, tries to open it in the browser, and serves the build embedded in the binary, so no Node is needed to run it. Opening the URL exchanges the token for an HttpOnly SameSite=Strict cookie. The page has a project/session sidebar, a Chat view with live turn activity, plan and question cards for the same approvals as the terminal, a Trajectory timeline, a composer with model and approval mode, and a stats footer. One turn is active per process; a second start returns 409. The terminal and the web UI run the same Go core and security rules; see [docs/web.md](docs/web.md) for the UI and its security model and [docs/web-api.md](docs/web-api.md) for the API contract.
 
 ## Safety
 
