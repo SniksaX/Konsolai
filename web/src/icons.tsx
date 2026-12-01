@@ -228,3 +228,49 @@ export function IconRefresh({ size = 15, className }: IconProps): React.ReactEle
     </svg>
   );
 }
+
+export function IconTrash({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13" />
+      <path d="M10 11v5M14 11v5" />
+    </svg>
+  );
+}
+
+export function IconEdit({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M4 20h4l11-11-4-4L4 16z" />
+      <path d="m13 6 4 4" />
+    </svg>
+  );
+}
+
+export function IconMore({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <circle cx="12" cy="5" r="1.2" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="12" cy="19" r="1.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconCommand({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M8 4a3 3 0 1 0 3 3v10a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z" />
+    </svg>
+  );
+}
+
+export function IconDiff({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M7 4v10M4 8h6" />
+      <path d="M17 20V10M14 17h6" />
+      <path d="M4 20h16" />
+    </svg>
+  );
+}
