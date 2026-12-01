@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 const ringMax = 4096
@@ -294,10 +295,15 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is already running in this process")
 		return
 	}
-	sessionID, status, code, message := s.turnSessionID(r.Context(), req)
+	if req.SessionID == "" {
+		req.UpdateRouting = true
+	}
+	sessionID, status, code, message := s.turnSessionID(w, r, req)
 	if status != 0 {
 		s.turnMu.Unlock()
-		writeError(w, status, code, message)
+		if message != "" {
+			writeError(w, status, code, message)
+		}
 		return
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID)
@@ -311,7 +317,8 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 // turnSessionID resolves the session for one turn. A given id must exist; an
 // absent one creates a new session, so a turn never resumes an older session
 // by cwd or idle time. A nil session service leaves the id empty.
-func (s *Server) turnSessionID(ctx context.Context, req TurnRequest) (string, int, string, string) {
+func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnRequest) (string, int, string, string) {
+	ctx := r.Context()
 	if s.opts.Sessions == nil {
 		if req.SessionID != "" {
 			return "", http.StatusNotFound, "not_found", "session not found"
@@ -328,13 +335,34 @@ func (s *Server) turnSessionID(ctx context.Context, req TurnRequest) (string, in
 	if utf8.RuneCountInString(title) > 80 {
 		title = string([]rune(title)[:80])
 	}
+	// The intent and serving model are only known after the turn's router runs,
+	// so the pre-created row carries schema-valid placeholders; the turn writes
+	// the routed values back (turn.Request.UpdateRouting).
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
-		Profile: s.opts.Profile, CWD: s.opts.CWD, Mode: req.Intent, Title: title,
+		Profile: s.opts.Profile, CWD: s.opts.CWD, Mode: turn.SessionMode(req.Intent),
+		Model: s.mainModelID(), Title: title,
 	})
 	if err != nil {
-		return "", http.StatusInternalServerError, "internal", "could not create session"
+		s.writeSessionCreateError(w, err)
+		// The response is already written; the sentinel status stops the caller
+		// from writing a second one and from starting a turn with no row.
+		return "", http.StatusInternalServerError, "", ""
 	}
 	return id, 0, "", ""
+}
+
+// mainModelID is the configured main model id the bootstrap models list carries
+// (the sessions.model column needs a value; an empty configured id is allowed).
+func (s *Server) mainModelID() string {
+	for _, m := range s.opts.Models {
+		if m.Name == "main" {
+			return m.Model
+		}
+	}
+	if len(s.opts.Models) > 0 {
+		return s.opts.Models[0].Model
+	}
+	return ""
 }
 
 func (s *Server) modelAllowed(name string) bool {
