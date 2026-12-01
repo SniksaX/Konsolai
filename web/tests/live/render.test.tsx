@@ -18,11 +18,17 @@ import { fileURLToPath } from "node:url";
 
 import { ChatView } from "../../src/components/ChatView";
 import type { ChatViewProps } from "../../src/components/ChatView";
+import { ChangesView } from "../../src/components/ChangesView";
+import { CommandResultView } from "../../src/components/CommandResultView";
+import { ClearHistoryDialog } from "../../src/components/HistoryDialogs";
+import { Sidebar } from "../../src/components/Sidebar";
 import { TrajectoryView } from "../../src/components/TrajectoryView";
+import { readCommandResult } from "../../src/commands";
+import { readClearMetadata } from "../../src/history";
 import { createLiveState, reduceLive, replayFrames, turnOutcomeLabel } from "../../src/live";
 import type { LiveState } from "../../src/live";
 import { createDeduper } from "../../src/stream";
-import type { Bootstrap, SessionDetail, TrajectoryResponse, TurnOutcome } from "../../src/types";
+import type { Bootstrap, ProjectGroup, SessionDetail, TrajectoryResponse, TurnOutcome } from "../../src/types";
 
 const NOW = 1_700_000_000_000;
 // The Vite bundle runs from a temporary directory, so the runner passes the
@@ -310,4 +316,172 @@ test("replaying a sequence twice renders the same view without duplicates", () =
     assert.equal(renderChat(twice), renderChat(once), `${fixture.scenario}: the doubled replay rendered differently`);
     assert.equal(renderTrajectory(twice), renderTrajectory(once), `${fixture.scenario}: the doubled trajectory rendered differently`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// WEB-18 Q1: the recorded page API bodies rendered with the real page
+// components (web/tests/fixtures/live/api/*.json). These are the same responses
+// the real server sends (recorded by internal/web/e2e_web18_test.go); the page
+// renderers must turn them into the documented cards without throwing.
+// ---------------------------------------------------------------------------
+
+const API_FIXTURES = join(FIXTURES, "api");
+
+interface APIStep {
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly body?: unknown;
+}
+
+interface APIFixture {
+  readonly version: number;
+  readonly scenario: string;
+  readonly steps: readonly APIStep[];
+}
+
+function loadAPIFixtures(): APIFixture[] {
+  return readdirSync(API_FIXTURES)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => JSON.parse(readFileSync(join(API_FIXTURES, name), "utf8")) as APIFixture);
+}
+
+function apiFixture(scenario: string): APIFixture {
+  const fixture = loadAPIFixtures().find((item) => item.scenario === scenario);
+  assert.ok(fixture !== undefined, `API fixture ${scenario} is missing`);
+  return fixture;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  return value as Record<string, unknown>;
+}
+
+test("the recorded command result renders through the real command card", () => {
+  const fixture = apiFixture("command-history");
+  const body = fixture.steps[0]?.body;
+  const result = readCommandResult(body);
+  assert.ok(result.items.length > 0);
+  const run = { id: "recorded-income", name: "history", args: [] as string[], state: "ok" as const, result, error: null };
+  let html = "";
+  assert.doesNotThrow(() => {
+    html = renderToString(React.createElement(CommandResultView, { run }));
+  });
+  assert.match(html, /command-run/);
+  assert.match(html, /First stored session/);
+  assert.match(html, /Second stored session/);
+});
+
+test("the recorded rename list renders the renamed session in the sidebar", () => {
+  const fixture = apiFixture("session-rename");
+  const body = record(fixture.steps[1]?.body);
+  const projects = (body["projects"] ?? []) as ProjectGroup[];
+  let html = "";
+  assert.doesNotThrow(() => {
+    html = renderToString(
+      React.createElement(Sidebar, {
+        bootstrap: BOOTSTRAP,
+        projects,
+        selectedId: null,
+        search: "",
+        onSearch: () => undefined,
+        onSelect: () => undefined,
+        onNewSession: () => undefined,
+        onClose: () => undefined,
+      }),
+    );
+  });
+  assert.match(html, /Renamed title/);
+  assert.equal(html.includes("Original title"), false, "the sidebar still shows the old title");
+});
+
+test("the recorded delete leaves no deleted session in the sidebar", () => {
+  const fixture = apiFixture("session-delete");
+  const last = fixture.steps[fixture.steps.length - 1];
+  const projects = (record(last?.body)["projects"] ?? []) as ProjectGroup[];
+  const html = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects,
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+    }),
+  );
+  assert.equal(html.includes("Delete this session"), false);
+});
+
+test("the recorded clear metadata builds the real clear dialog", () => {
+  const fixture = apiFixture("history-clear-metadata");
+  const metadata = readClearMetadata(fixture.steps[0]?.body);
+  assert.ok(metadata !== null, "readClearMetadata dropped the recorded metadata");
+  assert.equal(metadata?.scopes.length, 2);
+  let html = "";
+  assert.doesNotThrow(() => {
+    html = renderToString(
+      React.createElement(ClearHistoryDialog, {
+        metadata,
+        loading: false,
+        error: null,
+        scope: "project",
+        typed: "clear project history",
+        includeFacts: false,
+        busy: false,
+        onScopeChange: () => undefined,
+        onTypedChange: () => undefined,
+        onIncludeFactsChange: () => undefined,
+        onConfirm: () => undefined,
+        onCancel: () => undefined,
+      }),
+    );
+  });
+  assert.match(html, /This project/);
+  assert.match(html, /clear project history/);
+  assert.match(html, /Also delete remembered facts/);
+});
+
+test("the recorded capped diff renders through the real Changes view", () => {
+  const fixture = apiFixture("session-changes");
+  const session = fixture.steps[0]?.body as unknown as SessionDetail;
+  const changes = session.file_changes ?? [];
+  const capped = changes.find((change) => change.diff_truncated === true);
+  assert.ok(capped !== undefined, "the fixture has no capped diff");
+  let html = "";
+  assert.doesNotThrow(() => {
+    html = renderToString(
+      React.createElement(ChangesView, { session, onRefresh: () => undefined, onBackToChat: () => undefined }),
+    );
+  });
+  assert.match(html, /file-2\.txt/);
+  assert.match(html, /truncated/);
+});
+
+test("the recorded bounded message page renders without duplicates", () => {
+  const fixture = apiFixture("session-paging");
+  const first = record(fixture.steps[0]?.body) as unknown as SessionDetail;
+  const older = record(fixture.steps[1]?.body) as unknown as SessionDetail;
+  assert.ok(Array.isArray(first.messages) && first.messages.length === 2);
+  assert.ok(Array.isArray(older.messages) && older.messages.length > 0);
+  const firstSeqs = new Set((first.messages ?? []).map((message) => message.seq));
+  for (const message of older.messages ?? []) {
+    assert.equal(firstSeqs.has(message.seq), false, `message seq ${message.seq} appears on both pages`);
+  }
+  const html = renderToString(
+    React.createElement(ChatView, chatProps(createLiveState(NOW), {
+      messages: (first.messages ?? []).map((message) => ({
+        seq: message.seq,
+        role: message.role,
+        content: message.content,
+        html: message.html,
+        live: false,
+      })),
+      session: first,
+    })),
+  );
+  assert.match(html, /stored message 7/);
+  assert.equal(html.includes("stored message 4"), false, "the first page rendered an older message");
 });
