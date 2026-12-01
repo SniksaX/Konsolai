@@ -415,7 +415,11 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	lt.mu.Unlock()
 	defer s.closeSub(lt, signal)
 
-	ticker := time.NewTicker(20 * time.Second)
+	keepAlive := s.opts.KeepAlive
+	if keepAlive <= 0 {
+		keepAlive = 20 * time.Second
+	}
+	ticker := time.NewTicker(keepAlive)
 	defer ticker.Stop()
 
 	writeFrame := func(f frame) bool {
