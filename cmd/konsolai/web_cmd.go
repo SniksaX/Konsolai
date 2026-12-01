@@ -158,6 +158,10 @@ func runWebCommand(args []string) int {
 		Runtime: rt, MCPRuntime: mcpRT, ModelClient: modelClient,
 		Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
+	// One owner identity for this process: the startup cleanup uses it to tell a
+	// dead owner from a live one, and every turn stamps it on the session row.
+	owner := store.CurrentOwner()
+	turn.SetProcessOwner(owner)
 	// GET /api/status probes the endpoint behind each exposed model name. The
 	// endpoint and key stay in this package; the page only gets the label.
 	statusProbe := func(ctx context.Context, name, model string) llm.ProbeResult {
@@ -194,6 +198,7 @@ func runWebCommand(args []string) int {
 	_, err = web.Serve(ctx, web.RunOptions{
 		Options: web.Options{
 			Sessions:    svc,
+			Owner:       owner,
 			CWD:         filepath.Clean(cwd),
 			Profile:     profile.Name,
 			Version:     version,
