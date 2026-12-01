@@ -243,11 +243,17 @@ const QUESTION_TAG: Record<string, string> = {
   run_written_file: "Run a written file",
 };
 
-function questionHeading(question: Question, plan: PlanData | null): string {
-  if (question.kind === "plan_approval" && plan !== null) {
-    return plan.summary;
+// A plan_approval question shows the plan grid only when it approves THIS
+// plan: the core prefixes "plan: " in some places, so the title and the plan
+// summary match exactly or one ends with the other. Any other plan_approval
+// question (a second write confirmation) keeps its own title and detail.
+function planCoversQuestion(question: Question, plan: PlanData): boolean {
+  const title = question.title.trim();
+  const summary = plan.summary.trim();
+  if (title.length === 0 || summary.length === 0) {
+    return false;
   }
-  return question.title;
+  return title === summary || title.endsWith(summary) || summary.endsWith(title);
 }
 
 function numberedPreview(detail: string): string {
@@ -290,34 +296,34 @@ function QuestionCard({
   const neverAuto = question.kind === "sensitive_write" || question.kind === "run_written_file";
   const tag = QUESTION_TAG[question.kind] ?? humanKind(question.kind);
   const leaves = whatLeaves(question.kind, question.detail);
-  const showPlan = question.kind === "plan_approval" && plan !== null;
+  const matchedPlan = question.kind === "plan_approval" && plan !== null && planCoversQuestion(question, plan) ? plan : null;
   const numbered = question.kind === "sensitive_write";
   return (
     <section className="card card--question" role="group" aria-label={tag} aria-busy={answering}>
       <header className="card__header">
         <span className="tag tag--ask">{tag}</span>
-        <h2>{questionHeading(question, plan)}</h2>
+        <h2>{matchedPlan !== null ? matchedPlan.summary : question.title}</h2>
         {question.default !== undefined && question.default.length > 0 ? (
           <span className="card__default muted">default: {question.default}</span>
         ) : null}
       </header>
-      {showPlan ? (
+      {matchedPlan !== null ? (
         <div className="plan-grid">
-          {plan.steps !== undefined && plan.steps.length > 0 ? (
+          {matchedPlan.steps !== undefined && matchedPlan.steps.length > 0 ? (
             <div className="plan-column">
               <h3>Steps</h3>
               <ol className="plan-steps">
-                {plan.steps.map((step, index) => (
+                {matchedPlan.steps.map((step, index) => (
                   <li key={`${index}-${step}`}>{step}</li>
                 ))}
               </ol>
             </div>
           ) : null}
-          {plan.files !== undefined && plan.files.length > 0 ? (
+          {matchedPlan.files !== undefined && matchedPlan.files.length > 0 ? (
             <div className="plan-column">
               <h3>Files</h3>
               <ul className="plan-list">
-                {plan.files.map((file) => (
+                {matchedPlan.files.map((file) => (
                   <li key={file}>
                     <IconFile />
                     <code>{file}</code>
@@ -326,11 +332,11 @@ function QuestionCard({
               </ul>
             </div>
           ) : null}
-          {plan.commands !== undefined && plan.commands.length > 0 ? (
+          {matchedPlan.commands !== undefined && matchedPlan.commands.length > 0 ? (
             <div className="plan-column">
               <h3>Commands</h3>
               <ul className="plan-list">
-                {plan.commands.map((command) => (
+                {matchedPlan.commands.map((command) => (
                   <li key={command}>
                     <IconTool />
                     <code>{command}</code>
@@ -339,11 +345,11 @@ function QuestionCard({
               </ul>
             </div>
           ) : null}
-          {plan.mcp_tools !== undefined && plan.mcp_tools.length > 0 ? (
+          {matchedPlan.mcp_tools !== undefined && matchedPlan.mcp_tools.length > 0 ? (
             <div className="plan-column">
               <h3>MCP tools</h3>
               <ul className="plan-list">
-                {plan.mcp_tools.map((tool) => (
+                {matchedPlan.mcp_tools.map((tool) => (
                   <li key={tool}>
                     <IconTool />
                     <code>{tool}</code>
