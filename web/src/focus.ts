@@ -37,3 +37,16 @@ export function clampIndex(index: number, count: number): number {
   }
   return Math.min(count - 1, Math.max(0, Math.trunc(index)));
 }
+
+/** DialogKeyAction is what a dialog owns: Escape closes, Tab is trapped. */
+export type DialogKeyAction = "close" | "tab" | "none";
+
+export function dialogKeyAction(key: string): DialogKeyAction {
+  if (key === "Escape") {
+    return "close";
+  }
+  if (key === "Tab") {
+    return "tab";
+  }
+  return "none";
+}
