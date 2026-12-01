@@ -32,6 +32,12 @@ type WebStarterOptions struct {
 // WebStarter returns the function web.Options.StartTurn wants: one shared
 // runner, a per-turn sink and the neutral web interactor on each run.
 func WebStarter(o WebStarterOptions) web.StartTurn {
+	// The remote gate's call sites live in the config leaf; install this web
+	// core's runtime there so the page gets the remote-model question instead of
+	// the headless non-interactive refusal. One web server is one process.
+	if o.Runtime != nil {
+		config.SetRuntime(o.Runtime)
+	}
 	runner := NewRunner(RunnerOptions{
 		Profile: o.Profile, Config: o.Config, Client: o.Client, FastClient: o.FastClient,
 		Mem: o.Mem, Runtime: o.Runtime, Out: io.Discard, Err: io.Discard, Version: o.Version,
