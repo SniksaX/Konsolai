@@ -10,14 +10,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/session"
 )
 
-// historyManageService is the phase-1 seam to the session service history
-// methods. Phase 2 adds them to session.Service; the local interface keeps the
-// terminal extension testable before the shared interface grows.
-type historyManageService interface {
-	DeleteSession(ctx context.Context, profile, id string) (session.HistoryCounts, error)
-	ClearSessions(ctx context.Context, profile, cwd string, all, includeFacts bool) (session.HistoryCounts, error)
-}
-
 // historyManageData parses the /history management forms:
 //
 //	/history delete <n>                     delete one session of the list
@@ -155,9 +147,9 @@ func parseHistoryClearArgs(args []string) (all, includeFacts bool, errMsg string
 	return scope == "all", includeFacts, ""
 }
 
-// historyManageServiceOf resolves the session service history surface and the
-// error result to return when it is unavailable.
-func historyManageServiceOf(env *Env) (historyManageService, result.Result, bool) {
+// historyManageServiceOf resolves the session service and the error result to
+// return when it is unavailable.
+func historyManageServiceOf(env *Env) (session.Service, result.Result, bool) {
 	if env == nil || env.Mem == nil {
 		return nil, result.Result{Items: []result.Item{result.Error{Text: historyNoStore}}, ExitCode: 1}, false
 	}
@@ -165,11 +157,7 @@ func historyManageServiceOf(env *Env) (historyManageService, result.Result, bool
 	if svc == nil {
 		return nil, result.Result{Items: []result.Item{result.Error{Text: historyNoStore}}, ExitCode: 1}, false
 	}
-	hm, ok := svc.(historyManageService)
-	if !ok {
-		return nil, result.Result{Items: []result.Item{result.Error{Text: "history management is not available in this session store"}}, ExitCode: 1}, false
-	}
-	return hm, result.Result{}, true
+	return svc, result.Result{}, true
 }
 
 // historyNoStore is the historical memory-disabled message.
