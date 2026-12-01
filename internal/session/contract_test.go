@@ -104,6 +104,25 @@ func runContract(t *testing.T, svc Service) {
 	if err != nil || len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Content != "hello" {
 		t.Fatalf("messages %+v %v", msgs, err)
 	}
+	// Bounded page reads: the newest page, oldest→newest inside it, and the
+	// beforeSeq cursor selecting the older messages.
+	page, more, err := svc.LoadMessagesPage(ctx, id, 1, 0)
+	if err != nil || !more || len(page) != 1 || page[0].Seq != 2 {
+		t.Fatalf("newest message page %+v more=%v err=%v", page, more, err)
+	}
+	page, more, err = svc.LoadMessagesPage(ctx, id, 1, 2)
+	if err != nil || more || len(page) != 1 || page[0].Seq != 1 {
+		t.Fatalf("older message page %+v more=%v err=%v", page, more, err)
+	}
+	if _, _, err := svc.LoadMessagesPage(ctx, id, 0, 0); err == nil {
+		t.Fatal("zero message page limit accepted")
+	}
+	if _, _, err := svc.ListActionsPage(ctx, id, 10); err != nil {
+		t.Fatalf("list actions page: %v", err)
+	}
+	if _, _, err := svc.ListFileChangesPage(ctx, id, 10); err != nil {
+		t.Fatalf("list changes page: %v", err)
+	}
 	sess, err := svc.SessionByID(ctx, id)
 	if err != nil || sess.ID != id || sess.Title != "hello" || sess.Status != "active" {
 		t.Fatalf("session %+v %v", sess, err)
