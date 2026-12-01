@@ -69,6 +69,19 @@ func (w webConfirmer) Confirm(title, preview string) (interaction.Decision, stri
 func (w webConfirmer) ConfirmForced(title, preview string) (interaction.Decision, string, error) {
 	return w.askQuestion(interaction.OutsidePlanQuestion(title, preview))
 }
+
+// ConfirmSensitive asks the never-auto-answerable code-running write question.
+// Without this method the agent falls back to ConfirmForced, which asks an
+// outside_plan question the policy may auto-answer in all_safe mode.
+func (w webConfirmer) ConfirmSensitive(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.SensitiveWriteQuestion(title, preview))
+}
+
+// ConfirmRunWritten asks the never-auto-answerable run-a-written-file question;
+// without it the agent refuses the run without ever asking the page.
+func (w webConfirmer) ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.RunWrittenFileSummaryQuestion(summary, preview))
+}
 func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision, string, error) {
 	if w.ask == nil {
 		return interaction.Reject, "", nil
