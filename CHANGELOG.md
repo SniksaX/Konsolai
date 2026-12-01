@@ -13,13 +13,15 @@
 - A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
 - Remote turns were refused without a question: the web starter installs its corestate runtime into the configuration remote gate, so the remote-model confirmation reaches the page.
 - The composer's per-turn model and approval were ignored: a chosen configured model now serves that turn on its own endpoint (named by `turn_started`, reported as the serving model, with its remote confirmation asked), and the per-turn approval mode overrides the page default without widening the never-auto questions.
+- A pending question could be missing from the page: the `question` frame was the only stream frame without the versioned envelope, so the browser dropped it and a planned turn could wait with no card to answer. Question frames now carry the envelope and the card renders.
 - The page could lose a turn that was still running: a reload or a new tab showed an empty assistant bubble and Send while the server kept running the turn, and the next send got 409. The page now discovers the active turn, replays its stream (a pending question included), selects its session and keeps Stop visible until the turn ends.
-- A stored message the page could not render blanked the whole window: a view that fails now shows an error card with a Reload button instead of an empty page.
-- A running turn the page had lost could not be seen or stopped: Stop is visible whenever a turn is active, and the 409 banner offers Stop to cancel the running turn and Show to open it.
-- An aborted or failed turn showed only its exit code and no reason: the sanitized reason now arrives with the end of the turn, and the page shows it next to the exit code and in a notice.
-- The Trajectory tab only changed after a manual refresh: it now updates as the turn's events arrive.
+- A render error, including a stored message the page could not read, could blank the page: the shell and each view now show an error card with a Reload button, and malformed stored data no longer crashes a view.
+- A running turn the page had lost could not be seen or stopped: Stop is now in the top bar and the composer whenever a turn is active, and the 409 banner offers Stop the running turn and Show it.
+- A failed or aborted turn showed only `failed · exit 1` with no reason: `turn_ended` now carries a sanitized reason, shown next to the exit badge and in a notice.
+- The Trajectory tab only changed after a manual refresh: it now follows the turn's frames live, with a live badge and running durations.
 - An assistant message that contained only tool calls rendered as an empty bubble: it now renders as compact tool lines.
-- Model chips and the composer select showed the raw model id (empty for the built-in local model) and the sidebar count always said `sessions`: they now show the configured model name and the right singular or plural.
+- The model chips and the model select could show an empty label when the configured model had no id, and the sidebar footer always read `sessions`: both now fall back to the configured model name and use the right singular and plural.
+- A turn that stopped before publishing its end frames could leave the page waiting forever: every accepted turn now ends with exactly one `turn_ended` and `stream_closed`, and a panic inside a turn is recovered as a failed turn with a reason instead of taking the process down.
 
 ### Known issues
 - One turn is active per process; viewing sessions and trajectories stays concurrent, but a second turn returns 409 until the first finishes or is stopped.
