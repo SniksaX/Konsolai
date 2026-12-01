@@ -459,7 +459,7 @@ export interface CommandInfo {
   readonly name: string;
   readonly description: string;
   /** The command's argument usage, e.g. " <n>" or " [--project]". */
-  readonly usage?: string;
+  readonly usage: string;
   readonly class: CommandClass;
   readonly runnable: boolean;
 }
