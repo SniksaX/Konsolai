@@ -193,6 +193,7 @@ func run() int {
 	if len(os.Args) > 1 && os.Args[1] == "web" {
 		return runWebCommand(os.Args[2:])
 	}
+	installSecondInterruptExit()
 	inv, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, usageText)
@@ -431,6 +432,22 @@ func run() int {
 		Trace: inv.Trace, Plain: inv.Plain, New: inv.New, Cwd: cwd,
 	})
 	return res.ExitCode
+}
+
+// installSecondInterruptExit makes a second SIGINT within the same run exit
+// immediately, after the first one has already asked the turn to stop.
+func installSecondInterruptExit() {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, os.Interrupt)
+	go func() {
+		n := 0
+		for range ch {
+			n++
+			if n >= 2 {
+				os.Exit(130)
+			}
+		}
+	}()
 }
 
 func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd string, projectID *int64, inv invocation, emb *embed.Client, configSvc *configsvc.Service) *commands.Env {
