@@ -7,8 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -293,5 +297,141 @@ func TestSessionDetailPagingParams(t *testing.T) {
 	}
 	if page.Messages[0].ContentBytes != len("m1") || page.Messages[0].ContentTruncated {
 		t.Fatalf("small message metadata %+v", page.Messages[0])
+	}
+}
+
+// openR2PostgresStore creates one isolated schema for the paging tests and a
+// pool that can seed rows the API does not write directly (oversized action
+// output). It skips when KONSOLAI_TEST_DATABASE_URL is not set.
+func openR2PostgresStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
+	databaseURL := os.Getenv("KONSOLAI_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("KONSOLAI_TEST_DATABASE_URL not set; run scripts/test-db.sh up")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := strings.ReplaceAll(e2eUniqueName("web18_r2"), "-", "_")
+	ident := pgx.Identifier{schema}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+ident); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+ident+" CASCADE")
+		admin.Close()
+	})
+	st, err := store.OpenWith(ctx, databaseURL, store.OpenOptions{SearchPath: schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	// A direct pool on the same schema seeds rows a client cannot create (an
+	// action output larger than the store's write cap).
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET search_path TO "+ident+", public")
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return st, pool
+}
+
+// TestSessionDetailBoundedPostgres covers the bounded detail over the real
+// Postgres session service: 2000 messages paged exactly once, the newest 200
+// actions with a capped oversized output, and the newest 100 file changes with
+// a capped diff.
+func TestSessionDetailBoundedPostgres(t *testing.T) {
+	st, pool := openR2PostgresStore(t)
+	svc := session.NewPostgres(st)
+	ctx := context.Background()
+	sessionID := seedPagingSession(t, svc, 2000)
+
+	// 250 stored actions, plus one oversized row only a direct insert can make
+	// (the store caps what a turn writes).
+	for i := 1; i <= 250; i++ {
+		if err := svc.RecordAction(ctx, store.ActionIn{SessionID: sessionID, Seq: i, Tool: "read_file", Kind: "readonly", Decision: "auto"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	huge := strings.Repeat("O", 20000)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO actions (session_id, seq, tool, args, kind, decision, is_error, meta, duration_ms, output)
+		VALUES ($1::uuid, 1000, 'run_shell', '{}'::jsonb, 'mutating', 'auto', false, '', 5, $2)`,
+		sessionID, huge); err != nil {
+		t.Fatal(err)
+	}
+	// 150 more file changes bring the history over the 100-change window; the
+	// newest change carries a diff past the API cap.
+	for i := 2; i <= 151; i++ {
+		if err := svc.RecordFileChange(ctx, store.FileChangeIn{
+			SessionID: sessionID, Seq: i, Path: fmt.Sprintf("f%d.txt", i), Diff: "diff",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bigDiff := strings.Repeat("D", 70000)
+	if err := svc.RecordFileChange(ctx, store.FileChangeIn{
+		SessionID: sessionID, Seq: 152, Path: "big.txt", Diff: bigDiff,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, browser, base := startPagingServer(t, svc)
+	status, first, raw := getSessionDetail(t, browser, base, sessionID, "")
+	if status != http.StatusOK {
+		t.Fatalf("detail: %d %s", status, raw)
+	}
+	if len(first.Messages) != 200 || !first.HasMore || first.NextCursor == nil {
+		t.Fatalf("first page messages=%d has_more=%v cursor=%v", len(first.Messages), first.HasMore, first.NextCursor)
+	}
+	if len(first.Actions) != 200 {
+		t.Fatalf("actions %d, want the newest 200", len(first.Actions))
+	}
+	lastAction := first.Actions[len(first.Actions)-1]
+	if lastAction.Seq != 1000 || !lastAction.OutputTruncated || lastAction.OutputBytes != 20000 {
+		t.Fatalf("oversized action %+v, want seq 1000 truncated 20000", lastAction)
+	}
+	wantMarker := "[output truncated: showing the first 8192 of 20000 bytes]"
+	if !strings.Contains(lastAction.Output, wantMarker) {
+		t.Fatalf("action output does not carry marker %q", wantMarker)
+	}
+	if len(first.FileChanges) != 100 {
+		t.Fatalf("file changes %d, want the newest 100", len(first.FileChanges))
+	}
+	if last := first.FileChanges[len(first.FileChanges)-1]; last.Path != "big.txt" {
+		t.Fatalf("newest file change %q, want big.txt", last.Path)
+	}
+	newestChange := first.FileChanges[len(first.FileChanges)-1]
+	if !newestChange.DiffTruncated || newestChange.DiffBytes != 70000 {
+		t.Fatalf("big diff not capped: %+v", newestChange)
+	}
+	wantDiffMarker := "[diff truncated: showing the first 65536 of 70000 bytes]"
+	if !strings.Contains(newestChange.Diff, wantDiffMarker) {
+		t.Fatalf("big diff does not carry marker %q", wantDiffMarker)
+	}
+
+	pages := collectMessagePageSeqs(t, browser, base, sessionID, 250)
+	var seqs []int
+	for i := len(pages) - 1; i >= 0; i-- {
+		seqs = append(seqs, pages[i]...)
+	}
+	if len(seqs) != 2000 {
+		t.Fatalf("paged %d messages, want 2000", len(seqs))
+	}
+	for i, seq := range seqs {
+		if seq != i+1 {
+			t.Fatalf("message %d has seq %d: duplicate or omission", i, seq)
+		}
 	}
 }
