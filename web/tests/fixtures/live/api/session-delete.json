@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "scenario": "session-delete",
+  "description": "DELETE removes one session and its detail becomes a plain 404",
+  "steps": [
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/session-1",
+      "status": 204
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1",
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "not_found",
+          "message": "session not found"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions",
+      "status": 200,
+      "body": {
+        "projects": []
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "session-deleted",
+      "session-not-found",
+      "session-list"
+    ]
+  }
+}
