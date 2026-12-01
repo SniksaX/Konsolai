@@ -80,6 +80,9 @@ func (p *ScriptedProvider) takeControl() scriptedReplyControl {
 // waitReply blocks for one scripted control and reports whether the reply may
 // be written (false when the request was cancelled while waiting).
 func waitReply(r *http.Request, c scriptedReplyControl) bool {
+	if c.hold == nil && c.delay <= 0 {
+		return true
+	}
 	var delayed <-chan time.Time
 	if c.delay > 0 {
 		d := c.delay
