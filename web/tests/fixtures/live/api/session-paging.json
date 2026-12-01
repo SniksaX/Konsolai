@@ -1,0 +1,119 @@
+{
+  "version": 2,
+  "scenario": "session-paging",
+  "description": "bounded session detail pages: the newest messages, the opaque older-page cursor and the validated 400s",
+  "steps": [
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1?limit=2",
+      "status": 200,
+      "body": {
+        "actions": [],
+        "active_turn": null,
+        "created_at": "TIMESTAMP",
+        "file_changes": [],
+        "has_more": true,
+        "id": "session-1",
+        "messages": [
+          {
+            "content": "stored message 6",
+            "content_bytes": 16,
+            "content_truncated": false,
+            "cwd": "",
+            "html": "\u003cp\u003estored message 6\u003c/p\u003e",
+            "role": "assistant",
+            "seq": 6,
+            "tool_call_id": "",
+            "tool_calls": []
+          },
+          {
+            "content": "stored message 7",
+            "content_bytes": 16,
+            "content_truncated": false,
+            "cwd": "",
+            "html": "\u003cp\u003estored message 7\u003c/p\u003e",
+            "role": "user",
+            "seq": 7,
+            "tool_call_id": "",
+            "tool_calls": []
+          }
+        ],
+        "next_cursor": "cursor",
+        "status": "active",
+        "title": "Paged session",
+        "updated_at": "TIMESTAMP"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1?limit=2\u0026before=cursor-1",
+      "status": 200,
+      "body": {
+        "actions": [],
+        "active_turn": null,
+        "created_at": "TIMESTAMP",
+        "file_changes": [],
+        "has_more": true,
+        "id": "session-1",
+        "messages": [
+          {
+            "content": "stored message 4",
+            "content_bytes": 16,
+            "content_truncated": false,
+            "cwd": "",
+            "html": "\u003cp\u003estored message 4\u003c/p\u003e",
+            "role": "assistant",
+            "seq": 4,
+            "tool_call_id": "",
+            "tool_calls": []
+          },
+          {
+            "content": "stored message 5",
+            "content_bytes": 16,
+            "content_truncated": false,
+            "cwd": "",
+            "html": "\u003cp\u003estored message 5\u003c/p\u003e",
+            "role": "user",
+            "seq": 5,
+            "tool_call_id": "",
+            "tool_calls": []
+          }
+        ],
+        "next_cursor": "cursor",
+        "status": "active",
+        "title": "Paged session",
+        "updated_at": "TIMESTAMP"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1?limit=0",
+      "status": 400,
+      "body": {
+        "error": {
+          "code": "bad_request",
+          "message": "invalid limit"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1?before=not-a-cursor",
+      "status": 400,
+      "body": {
+        "error": {
+          "code": "bad_request",
+          "message": "invalid cursor"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "session-page",
+      "session-page",
+      "paging-rejected",
+      "paging-rejected"
+    ]
+  }
+}
