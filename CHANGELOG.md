@@ -13,6 +13,13 @@
 - A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
 - Remote turns were refused without a question: the web starter installs its corestate runtime into the configuration remote gate, so the remote-model confirmation reaches the page.
 - The composer's per-turn model and approval were ignored: a chosen configured model now serves that turn on its own endpoint (named by `turn_started`, reported as the serving model, with its remote confirmation asked), and the per-turn approval mode overrides the page default without widening the never-auto questions.
+- The page could lose a turn that was still running: a reload or a new tab showed an empty assistant bubble and Send while the server kept running the turn, and the next send got 409. The page now discovers the active turn, replays its stream (a pending question included), selects its session and keeps Stop visible until the turn ends.
+- A stored message the page could not render blanked the whole window: a view that fails now shows an error card with a Reload button instead of an empty page.
+- A running turn the page had lost could not be seen or stopped: Stop is visible whenever a turn is active, and the 409 banner offers Stop to cancel the running turn and Show to open it.
+- An aborted or failed turn showed only its exit code and no reason: the sanitized reason now arrives with the end of the turn, and the page shows it next to the exit code and in a notice.
+- The Trajectory tab only changed after a manual refresh: it now updates as the turn's events arrive.
+- An assistant message that contained only tool calls rendered as an empty bubble: it now renders as compact tool lines.
+- Model chips and the composer select showed the raw model id (empty for the built-in local model) and the sidebar count always said `sessions`: they now show the configured model name and the right singular or plural.
 
 ### Known issues
 - One turn is active per process; viewing sessions and trajectories stays concurrent, but a second turn returns 409 until the first finishes or is stopped.
