@@ -23,6 +23,17 @@ declare module "react" {
     props?: Record<string, unknown> | null,
     ...children: ReactNode[]
   ): ReactElement;
+  /**
+   * Class components are the only way React supports error boundaries; the
+   * local subset declares just the lifecycle members this app uses.
+   */
+  export class Component<P = Record<string, unknown>, S = Record<string, unknown>> {
+    constructor(props: P);
+    readonly props: P;
+    state: S;
+    setState(next: S | ((prev: S) => S)): void;
+    render(): ReactNode;
+  }
   export function useState<S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void];
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
@@ -56,6 +67,10 @@ declare module "react" {
     readonly currentTarget: T;
     preventDefault(): void;
   }
+}
+declare module "react-dom/server" {
+  import type { ReactNode } from "react";
+  export function renderToString(node: ReactNode): string;
 }
 declare module "react-dom/client" {
   import type { ReactNode } from "react";
