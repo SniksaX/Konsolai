@@ -46,6 +46,7 @@ export function readCommandInfo(value: unknown): CommandInfo | null {
     return null;
   }
   const description = readTrimmed(record["description"]) || readTrimmed(record["summary"]);
+  const usage = readTrimmed(record["args_usage"]) || readTrimmed(record["usage"]);
   const rawClass = record["class"] ?? record["kind"] ?? record["type"];
   const explicitRunnable = readBool(record["runnable"]);
   const commandClass =
@@ -55,7 +56,7 @@ export function readCommandInfo(value: unknown): CommandInfo | null {
         : "data"
       : normalizeCommandClass(rawClass);
   const runnable = explicitRunnable !== null ? explicitRunnable : commandClass === "data";
-  return { name, description, class: commandClass, runnable };
+  return { name, description, usage, class: commandClass, runnable };
 }
 
 /** readCommandList accepts {commands: [...]}, a bare array, or garbage. */
@@ -434,6 +435,9 @@ export function readCommandResult(value: unknown): CommandResult {
   }
   const record = readRecord(inner);
   const itemsSource = record !== null ? record["items"] : Array.isArray(inner) ? inner : [];
+  // H's run response carries exit_code both inside the result and at the top
+  // level; the top level is authoritative when present.
+  const topLevelExit = wrapper !== null ? readNumber(wrapper["exit_code"]) : null;
   const items: ResultItem[] = [];
   for (const raw of readArray(itemsSource)) {
     const item = readResultItem(raw);
@@ -454,7 +458,8 @@ export function readCommandResult(value: unknown): CommandResult {
       }
     }
   }
-  return { items, exitCode: record !== null ? readNumber(record["exit_code"]) : null, sideEffects };
+  const resultExit = record !== null ? readNumber(record["exit_code"]) : null;
+  return { items, exitCode: topLevelExit !== null ? topLevelExit : resultExit, sideEffects };
 }
 
 /** A command execution the page shows in its result cards. */
@@ -502,8 +507,14 @@ export function readClearSummary(value: unknown): { readonly sessions: number | 
     }
     return null;
   };
+  const userFacts = pick(["user_facts"]);
+  const projectFacts = pick(["project_facts"]);
+  const facts =
+    userFacts !== null || projectFacts !== null
+      ? (userFacts ?? 0) + (projectFacts ?? 0)
+      : pick(["facts", "deleted_facts", "facts_deleted", "removed_facts"]);
   return {
     sessions: pick(["sessions", "deleted_sessions", "sessions_deleted", "removed_sessions"]),
-    facts: pick(["facts", "deleted_facts", "facts_deleted", "removed_facts"]),
+    facts,
   };
 }
