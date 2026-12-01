@@ -128,7 +128,7 @@ func TestMigrationVersionsAreContiguous(t *testing.T) {
 			t.Fatalf("migration numbering %v", versions)
 		}
 	}
-	if len(versions) != 10 {
+	if len(versions) != 11 {
 		t.Fatalf("migration count %d", len(versions))
 	}
 }
