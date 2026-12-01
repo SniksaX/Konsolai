@@ -48,8 +48,8 @@ Fields that were not stored are `null`.
 
 ## Turns
 
-`POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional"}`
-→ `201 {"turn_id": "…", "session_id": "…"}`. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
+`POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional", "session_id": "optional"}`
+→ `201 {"turn_id": "…", "session_id": "…"}`. An absent `session_id` creates a new session; the process never resumes an older session by cwd or idle time. A given `session_id` continues that stored session. An unknown `session_id` returns `404 {"error":{"code":"not_found","message":"session not found"}}` and starts no turn. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
 `POST /api/turns/{id}/cancel` → `204` (the same cancellation as Ctrl+C).
 `POST /api/turns/{id}/answer` body `{"question_id": "…", "decision": "approve|reject|approve_all|quit", "choice": 0}` → `204`. `decision` is required only where the question offers it; `choice` selects an option when `choices` is non-empty. Answers for unknown/expired questions return `404`; a question that is never auto-answerable rejects `approve_all`/`quit` only as the core allows (the buttons sent are exactly `Question.Choices`).
 
@@ -66,7 +66,12 @@ data: <event JSON as internal/event.Marshal>
 event: question
 data: {"version":1,"type":"question","data":{"question_id":"…","kind":"plan_approval","title":"…","detail":"…","choices":[{"label":"…","decision":"approve"}]}}
 ```
-The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). The stream ends after `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s.
+`turn_started` names the session the turn belongs to:
+```
+event: turn_started
+data: {"version":1,"type":"turn_started","data":{"session":"…"}}
+```
+The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). The stream ends after `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s. `GET /events?session=<id>` serves only the active turn of that session and answers `204 No Content` otherwise, so a finished turn is never replayed on a session stream; `GET /events` and `?turn=<id>` keep the replay behaviour (the last finished turn is replayed).
 
 ## Errors
 `{"error":{"code":"unauthorized|forbidden|busy|not_found|bad_request|internal","message":"…"}}` with the matching 4xx/5xx status. Error messages never contain a URL, key, token or file contents.
@@ -90,4 +95,4 @@ Fields that were not stored are `null`. It reads only the SessionService; no new
 
 Optional commands API: `GET /api/commands` → `200 {"commands":[{"name":"…","description":"…","class":"data"}]}` for the Data-class commands; `POST /api/commands/run` body `{"name":"…","args":["…"]}` runs a Data command through the registry and returns `{"result": <result.Result JSON>}`. Interactive and TerminalOnly commands are refused with `403 {"error":{"code":"forbidden","message":"…"}}`. When absent both answer 501.
 
-`GET /events` for a session with no active turn returns `204 No Content` (no stream), so a finished session never produces a spurious "not available" error. Any other event-stream request keeps the SSE contract.
+`GET /events?session=<id>` returns `204 No Content` unless the ACTIVE turn belongs to that session, so a finished session never produces a spurious "not available" error or a replayed stream. Any other event-stream request keeps the SSE contract.
