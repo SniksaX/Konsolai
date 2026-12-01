@@ -12,8 +12,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
@@ -223,5 +225,73 @@ func TestMCPPrivatePromptAsksThePage(t *testing.T) {
 		if len(asked) != 1 || asked[0].Kind != interaction.MCPPrivate || asked[0].Subject() != "private-srv" {
 			t.Fatalf("question %+v", asked)
 		}
+	}
+}
+
+// webStarterLookupDecision is the scripted router reply for a lookup turn. The
+// behavioural MCP test forces the intent anyway; the fixture only needs a live
+// lookup path.
+const webStarterLookupDecision = `{"intent":"lookup","language":"en","reason":"test","reasoning":false,"effort":"low","task":"other","continues_session":0,"needs_memory":false}`
+
+// webStarterMCPCaller is the fake MCP bridge behind the private server; it
+// records that the server was only listed after the page allowed it.
+type webStarterMCPCaller struct{ lists int }
+
+func (c *webStarterMCPCaller) Tools(context.Context, string) ([]mcp.Tool, error) {
+	c.lists++
+	return []mcp.Tool{{Name: "echo", Description: "echo the input", ReadOnly: true}}, nil
+}
+
+func (c *webStarterMCPCaller) Call(context.Context, string, string, map[string]any) (mcp.Result, error) {
+	return mcp.Result{}, nil
+}
+
+// TestWebStarterAsksThePageForAPrivateMCPServer is the behavioural side of the
+// parity fix: on a real turn through the starter a private server behind a
+// remote main model is offered only after the page answers the mcp_private
+// question. Without the runtime and hook wiring the private server is never
+// offered and the page is never asked.
+func TestWebStarterAsksThePageForAPrivateMCPServer(t *testing.T) {
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	client, _, _ := testsupport.NewProvider(t, webStarterLookupDecision, testsupport.ContentMessage("looked up"))
+	prof := config.Builtin()
+	prof.Name = "web-mcp"
+	// The configured main model is remote (the client dials the local scripted
+	// provider); that is what makes a private MCP server need a confirmation.
+	prof.SetMain("http://203.0.113.9/v1", "remote-main", false)
+	prof.Database.URL = ""
+	prof.RAG.Enabled = false
+	private := config.DefaultMCPServer()
+	private.Transport = "stdio"
+	private.Command = "true"
+	private.Private = true
+	prof.MCP.Servers = map[string]config.MCPServer{"private-srv": private}
+
+	caller := &webStarterMCPCaller{}
+	mcpRT := &turn.MCPRuntime{Profile: prof, Bridge: tools.NewMCPBridge(caller, prof), MaxInline: 15}
+	_, start := newWebStarter(WebStarterOptions{
+		Profile: prof, Client: client, Mem: memory.NewGuard(nil, nil),
+		Runtime: corestate.New(corestate.Options{
+			// The remote gate itself is answered by the process, so this test
+			// isolates the private-server question the page must answer.
+			RemotePrompt:      func(string) (bool, error) { return true, nil },
+			RemoteInteractive: func() bool { return true },
+		}),
+		MCPRuntime: mcpRT, Version: "v-parity", CWD: t.TempDir(),
+	})
+	ask := testsupport.NewScriptedInteractor(interaction.Answer{Choice: interaction.ChoiceYes})
+	res := start(context.Background(), web.TurnRequest{Text: "look up the docs", Intent: "lookup"}, &testsupport.RecordingSink{}, ask)
+	if res.ExitCode != 0 {
+		t.Fatalf("lookup turn exit %d", res.ExitCode)
+	}
+	asked := ask.Questions()
+	if len(asked) != 1 {
+		t.Fatalf("page questions %v, want one mcp_private question", asked)
+	}
+	if asked[0].Kind != interaction.MCPPrivate || asked[0].Subject() != "private-srv" {
+		t.Fatalf("question %+v, want mcp_private about private-srv", asked[0])
+	}
+	if caller.lists == 0 {
+		t.Fatal("the private server was never listed after the page allowed it")
 	}
 }
