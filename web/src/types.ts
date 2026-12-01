@@ -6,7 +6,7 @@ export const API_VERSION = "v1" as const;
 
 export type HistoryMode = "saved" | "not-saved";
 export type SessionStatus = "finished" | "failed" | "active";
-export type ModelStatus = "up" | "checking" | "online" | "degraded" | "offline";
+export type ModelStatus = "up" | "checking" | "online" | "degraded" | "offline" | "unknown";
 export type ApprovalPolicy = "ask" | "all_safe";
 export type TurnIntent = "answer" | "lookup" | "act" | "build";
 export type EventKind = "USER" | "ASSISTANT" | "TOOL" | "CONTEXT";
@@ -138,6 +138,8 @@ export interface TurnRequest {
   readonly text: string;
   readonly intent?: TurnIntent;
   readonly model?: string;
+  /** Continue this session. Absent starts a new one. */
+  readonly session_id?: string;
   /** Per-turn approval mode: ask, or all_safe to auto-approve safe questions. */
   readonly approval?: ApprovalPolicy;
 }
