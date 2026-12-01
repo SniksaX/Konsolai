@@ -356,6 +356,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
 		"capabilities": map[string]bool{"web": true, "trajectory": true, "commands": true, "files": true},
+		// active_turn lets a page that just opened attach to a turn it did not
+		// start; null means the process is idle.
+		"active_turn": s.activeTurnView(),
 	})
 }
 
@@ -496,7 +499,10 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
 		"created_at": sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
-		"messages": msgOut, "actions": actOut, "file_changes": changeOut})
+		"messages": msgOut, "actions": actOut, "file_changes": changeOut,
+		// A session detail names the running turn when this session owns it, so
+		// a reloaded page can show Stop again instead of Send.
+		"active_turn": s.activeTurnForSession(sess.ID)})
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) { s.serveEvents(w, r) }
