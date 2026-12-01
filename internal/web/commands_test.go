@@ -11,19 +11,21 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
-// The page command API tests mount commandRoutes behind the real security chain
-// and drive it with the real command registry. Until the phase-2 glue registers
-// the routes in Server.routes, a local mux mounts them; the middleware, the
-// registry and the JSON contract are the production ones.
+// The page command API tests drive Server.Handler end to end, so they exercise
+// the phase-2 route registration inside the production security middleware and
+// the real command registry.
 
 const commandAPIToken = "command-api-token"
 
@@ -35,17 +37,24 @@ type commandAPISite struct {
 	browser *http.Client
 }
 
-// commandAPINew mounts commandRoutes and performs the real token exchange.
-func commandAPINew(t *testing.T, opts *CommandsOptions, active func() bool) *commandAPISite {
+// commandAPINew builds the real server (with the command surface wired through
+// Options.Commands) and performs the real token exchange.
+func commandAPINew(t *testing.T, opts *CommandsOptions) *commandAPISite {
 	t.Helper()
-	srv, err := New(Options{Token: commandAPIToken})
+	return commandAPINewWithStart(t, opts, nil)
+}
+
+// commandAPINewWithStart is commandAPINew with an optional turn starter, so the
+// idle-only rule of POST /api/commands/run can be tested against a real turn.
+func commandAPINewWithStart(t *testing.T, opts *CommandsOptions, start StartTurn) *commandAPISite {
+	t.Helper()
+	srv, err := New(Options{Token: commandAPIToken, Commands: opts, StartTurn: start})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	commandRoutes(mux, opts, active)
-	ts := httptest.NewServer(srv.security(mux))
+	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	t.Cleanup(srv.Shutdown)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +146,7 @@ func commandAPIBuildOptions(t *testing.T, svc session.Service) *CommandsOptions 
 
 func TestCommandAPIList(t *testing.T) {
 	svc := session.NewMemory(session.MemoryOptions{})
-	site := commandAPINew(t, commandAPIBuildOptions(t, svc), nil)
+	site := commandAPINew(t, commandAPIBuildOptions(t, svc))
 	resp, raw := site.do(http.MethodGet, "/api/commands", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/commands: %d %s", resp.StatusCode, raw)
@@ -215,7 +224,7 @@ func TestCommandAPIRunData(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	site := commandAPINew(t, commandAPIBuildOptions(t, svc), nil)
+	site := commandAPINew(t, commandAPIBuildOptions(t, svc))
 	resp, raw := site.do(http.MethodPost, "/api/commands/run", map[string]any{"name": "history"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST run history: %d %s", resp.StatusCode, raw)
@@ -257,7 +266,7 @@ func TestCommandAPIRunData(t *testing.T) {
 }
 
 func TestCommandAPIListWithoutRegistryIs501(t *testing.T) {
-	site := commandAPINew(t, nil, nil)
+	site := commandAPINew(t, nil)
 	for _, tc := range []struct {
 		method, path string
 	}{
@@ -277,7 +286,7 @@ func TestCommandAPIListWithoutRegistryIs501(t *testing.T) {
 
 func TestCommandAPIRefusals(t *testing.T) {
 	svc := session.NewMemory(session.MemoryOptions{})
-	site := commandAPINew(t, commandAPIBuildOptions(t, svc), nil)
+	site := commandAPINew(t, commandAPIBuildOptions(t, svc))
 
 	for _, name := range []string{"resume", "set", "clear", "exit", "cd"} {
 		resp, raw := site.do(http.MethodPost, "/api/commands/run", map[string]any{"name": name})
@@ -331,10 +340,29 @@ func TestCommandAPIRefusals(t *testing.T) {
 
 func TestCommandAPIActiveTurnIsBusy(t *testing.T) {
 	svc := session.NewMemory(session.MemoryOptions{})
-	active := true
-	site := commandAPINew(t, commandAPIBuildOptions(t, svc), func() bool { return active })
+	started := make(chan struct{}, 1)
+	done := make(chan struct{})
+	start := func(ctx context.Context, _ TurnRequest, _ event.Sink, _ interaction.Interactor) turn.Result {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		close(done)
+		return turn.Result{ExitCode: 130}
+	}
+	site := commandAPINewWithStart(t, commandAPIBuildOptions(t, svc), start)
+	resp, raw := site.do(http.MethodPost, "/api/turns", map[string]any{"text": "blocking turn"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/turns: %d %s", resp.StatusCode, raw)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not start")
+	}
 	// Listing stays available while a turn runs.
-	resp, raw := site.do(http.MethodGet, "/api/commands", nil)
+	resp, raw = site.do(http.MethodGet, "/api/commands", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("list during turn: %d %s", resp.StatusCode, raw)
 	}
@@ -346,9 +374,12 @@ func TestCommandAPIActiveTurnIsBusy(t *testing.T) {
 		body.Error.Message != "a turn is active in this process; stop it before running a command" {
 		t.Fatalf("busy error %+v", body)
 	}
-	active = false
-	resp, raw = site.do(http.MethodPost, "/api/commands/run", map[string]any{"name": "history"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("run after turn: %d %s", resp.StatusCode, raw)
+	if resp, raw := site.do(http.MethodPost, "/api/turns/active/cancel", nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("cancel: %d %s", resp.StatusCode, raw)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not stop after cancel")
 	}
 }
