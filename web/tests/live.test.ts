@@ -30,6 +30,7 @@ import {
   shouldRestartStream,
   toolCallLines,
   turnEndedNotice,
+  visibleTrajectory,
   turnOutcomeLabel,
 } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
@@ -510,6 +511,14 @@ test("toolCallLines: stored tool calls become compact lines", () => {
   assert.equal(lines[0]?.summary, "internal/upload/worker.go");
   assert.equal(lines[1]?.summary, "go test ./...");
   assert.deepEqual(toolCallLines(undefined), []);
+});
+
+test("visibleTrajectory prefers the live turn and falls back to stored events", () => {
+  const stored = [{ id: "stored-1", kind: "USER", lane: "input", summary: "hi", detail: null, start: null, duration_ms: 0, tokens: null, result: null }];
+  const live = [{ id: "live-turn-start", kind: "ASSISTANT", lane: "model", summary: "turn started", detail: null, start: null, duration_ms: 0, tokens: null, result: null }];
+  assert.deepEqual(visibleTrajectory(stored as never, live as never, true).map((event) => event.id), ["live-turn-start"]);
+  assert.deepEqual(visibleTrajectory(stored as never, live as never, false).map((event) => event.id), ["stored-1"]);
+  assert.deepEqual(visibleTrajectory(stored as never, [], true).map((event) => event.id), ["stored-1"]);
 });
 
 test("shouldRestartStream reopens only a stream that stopped for good", () => {
