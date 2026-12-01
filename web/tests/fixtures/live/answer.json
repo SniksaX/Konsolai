@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "scenario": "answer",
+  "description": "one plain answer turn: streamed text, the final answer block and the end frames",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "thinking",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "writing · 0 tok",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "text_delta",
+      "data": {
+        "data": {
+          "text": "hello answer"
+        },
+        "type": "text_delta",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "stream",
+          "text": "hello answer"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "10",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "answer:stream"
+    ]
+  }
+}
