@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { Bootstrap, ModelInfo, ProjectGroup, SessionSummary } from "../types";
 import { cx, formatAge, formatVersion, modelDisplayName, modelStatusLabel, sessionCountLabel, statusLabel } from "../format";
-import { IconClose, IconFile, IconFolder, IconLogo, IconPlus, IconSearch } from "../icons";
+import { IconClose, IconEdit, IconFile, IconFolder, IconLogo, IconPlus, IconSearch, IconTrash } from "../icons";
 
 function sessionsOf(project: ProjectGroup): readonly SessionSummary[] {
   return Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : [];
@@ -17,6 +17,21 @@ export interface SidebarProps {
   readonly onSelect: (id: string) => void;
   readonly onNewSession: () => void;
   readonly onClose: () => void;
+  /** History management (WEB-18): optional so an older page build still renders. */
+  readonly onRenameSession?: (session: SessionSummary) => void;
+  readonly onDeleteSession?: (session: SessionSummary) => void;
+  readonly onClearHistory?: () => void;
+  /** The row being renamed inline, plus its draft value. */
+  readonly renameId?: string | null;
+  readonly renameValue?: string;
+  readonly onRenameValueChange?: (value: string) => void;
+  readonly onRenameCommit?: (sessionId: string) => void;
+  readonly onRenameCancel?: () => void;
+  readonly actionsBusy?: boolean;
+}
+
+function sessionTitle(session: SessionSummary): string {
+  return typeof session.title === "string" && session.title.trim().length > 0 ? session.title.trim() : "Untitled session";
 }
 
 export function Sidebar({
@@ -29,6 +44,15 @@ export function Sidebar({
   onSelect,
   onNewSession,
   onClose,
+  onRenameSession,
+  onDeleteSession,
+  onClearHistory,
+  renameId = null,
+  renameValue = "",
+  onRenameValueChange,
+  onRenameCommit,
+  onRenameCancel,
+  actionsBusy = false,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const displayModels = (Array.isArray(models) ? models : Array.isArray(bootstrap?.models) ? bootstrap.models : []).filter(
@@ -87,27 +111,108 @@ export function Sidebar({
                 <p className="project__empty">No sessions in this project yet.</p>
               ) : (
                 <ul className="session-list">
-                  {sessionsOf(project).map((session) => (
-                    <li key={session.id}>
-                      <button
-                        type="button"
-                        className={cx("session-item", session.id === selectedId && "session-item--active")}
-                        onClick={() => {
-                          onSelect(session.id);
-                          onClose();
-                        }}
-                        aria-current={session.id === selectedId ? "page" : undefined}
-                      >
-                        <span className={cx("status-dot", `status-dot--${session.status}`)} aria-hidden="true" />
-                        <span className="session-item__body">
-                          <span className="session-item__title">{session.title}</span>
-                          <span className="session-item__meta">
-                            {statusLabel(session.status)} · {formatAge(session.age_ms)}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                  {sessionsOf(project).map((session) => {
+                    const title = sessionTitle(session);
+                    if (renameId === session.id) {
+                      return (
+                        <li key={session.id}>
+                          <form
+                            className="session-rename"
+                            onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+                              event.preventDefault();
+                              onRenameCommit?.(session.id);
+                            }}
+                          >
+                            <label className="sr-only" htmlFor={`session-rename-${session.id}`}>
+                              Rename session
+                            </label>
+                            <input
+                              id={`session-rename-${session.id}`}
+                              type="text"
+                              value={renameValue}
+                              maxLength={120}
+                              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                                onRenameValueChange?.(event.target.value);
+                              }}
+                              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                                if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  onRenameCancel?.();
+                                }
+                              }}
+                            />
+                            <button type="submit" className="icon-button" aria-label="Save session name" disabled={actionsBusy}>
+                              <IconEdit />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label="Cancel rename"
+                              onClick={() => {
+                                onRenameCancel?.();
+                              }}
+                            >
+                              <IconClose />
+                            </button>
+                          </form>
+                        </li>
+                      );
+                    }
+                    return (
+                      <li key={session.id}>
+                        <div className="session-row">
+                          <button
+                            type="button"
+                            className={cx("session-item", session.id === selectedId && "session-item--active")}
+                            onClick={() => {
+                              onSelect(session.id);
+                              onClose();
+                            }}
+                            aria-current={session.id === selectedId ? "page" : undefined}
+                          >
+                            <span className={cx("status-dot", `status-dot--${session.status}`)} aria-hidden="true" />
+                            <span className="session-item__body">
+                              <span className="session-item__title">{title}</span>
+                              <span className="session-item__meta">
+                                {statusLabel(session.status)} · {formatAge(session.age_ms)}
+                              </span>
+                            </span>
+                          </button>
+                          {(onRenameSession !== undefined || onDeleteSession !== undefined) ? (
+                            <span className="session-row__actions">
+                              {onRenameSession !== undefined ? (
+                                <button
+                                  type="button"
+                                  className="icon-button session-row__action"
+                                  aria-label={`Rename ${title}`}
+                                  title="Rename session"
+                                  onClick={() => {
+                                    onRenameSession(session);
+                                  }}
+                                >
+                                  <IconEdit />
+                                </button>
+                              ) : null}
+                              {onDeleteSession !== undefined ? (
+                                <button
+                                  type="button"
+                                  className="icon-button session-row__action session-row__action--danger"
+                                  aria-label={`Delete ${title}`}
+                                  title="Delete session"
+                                  onClick={() => {
+                                    onDeleteSession(session);
+                                  }}
+                                >
+                                  <IconTrash />
+                                </button>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
@@ -128,6 +233,13 @@ export function Sidebar({
             {formatVersion(bootstrap.app)} · {sessionCountLabel(totalSessions)}
           </span>
         </div>
+        {onClearHistory !== undefined ? (
+          <div className="footer-line footer-line--split">
+            <button type="button" className="button button--ghost button--small sidebar__clear" onClick={onClearHistory}>
+              <IconTrash /> Clear history…
+            </button>
+          </div>
+        ) : null}
         <div className="model-list" aria-label="Models">
           {displayModels.map((model, index) => {
             const label = modelDisplayName(model);
