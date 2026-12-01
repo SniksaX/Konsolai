@@ -127,29 +127,33 @@
       "id": "9",
       "event": "question",
       "data": {
-        "choices": [
-          {
-            "decision": "approve",
-            "label": "approve"
-          },
-          {
-            "decision": "reject",
-            "label": "reject"
-          },
-          {
-            "decision": "approve_all",
-            "label": "approve_all"
-          },
-          {
-            "decision": "quit",
-            "label": "quit"
-          }
-        ],
-        "default": "reject",
-        "detail": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
-        "kind": "plan_approval",
-        "question_id": "q1",
-        "title": "plan: write and run a script"
+        "data": {
+          "choices": [
+            {
+              "decision": "approve",
+              "label": "approve"
+            },
+            {
+              "decision": "reject",
+              "label": "reject"
+            },
+            {
+              "decision": "approve_all",
+              "label": "approve_all"
+            },
+            {
+              "decision": "quit",
+              "label": "quit"
+            }
+          ],
+          "default": "reject",
+          "detail": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
+          "kind": "plan_approval",
+          "question_id": "q1",
+          "title": "plan: write and run a script"
+        },
+        "type": "question",
+        "version": 1
       }
     },
     {
@@ -304,29 +308,33 @@
       "id": "21",
       "event": "question",
       "data": {
-        "choices": [
-          {
-            "decision": "approve",
-            "label": "approve"
-          },
-          {
-            "decision": "reject",
-            "label": "reject"
-          },
-          {
-            "decision": "approve_all",
-            "label": "approve_all"
-          },
-          {
-            "decision": "quit",
-            "label": "quit"
-          }
-        ],
-        "default": "reject",
-        "detail": "sh tool.sh run",
-        "kind": "run_written_file",
-        "question_id": "q2",
-        "title": "this runs a file written earlier in this turn: tool.sh"
+        "data": {
+          "choices": [
+            {
+              "decision": "approve",
+              "label": "approve"
+            },
+            {
+              "decision": "reject",
+              "label": "reject"
+            },
+            {
+              "decision": "approve_all",
+              "label": "approve_all"
+            },
+            {
+              "decision": "quit",
+              "label": "quit"
+            }
+          ],
+          "default": "reject",
+          "detail": "sh tool.sh run",
+          "kind": "run_written_file",
+          "question_id": "q2",
+          "title": "this runs a file written earlier in this turn: tool.sh"
+        },
+        "type": "question",
+        "version": 1
       }
     },
     {
