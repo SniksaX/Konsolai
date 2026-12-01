@@ -79,6 +79,9 @@ func commandAPINewWithStart(t *testing.T, opts *CommandsOptions, start StartTurn
 		t.Fatal(err)
 	}
 	jar.SetCookies(u, cookies)
+	// The CSRF rule requires the same-origin Origin header on state-changing
+	// requests; the real page sends it, so the test browser must too.
+	browser.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 	return &commandAPISite{t: t, srv: srv, base: ts.URL, browser: browser}
 }
 
