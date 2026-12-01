@@ -83,6 +83,7 @@
       "data": {
         "data": {
           "exit_code": 130,
+          "reason": "canceled by user",
           "status": "aborted"
         },
         "type": "turn_ended",
@@ -101,7 +102,8 @@
   "expect": {
     "final": {
       "status": "aborted",
-      "exit_code": 130
+      "exit_code": 130,
+      "reason": "canceled by user"
     },
     "cards": []
   }
