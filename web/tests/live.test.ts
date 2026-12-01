@@ -1,0 +1,490 @@
+// Unit tests for the pure live-view reducer and its defensive readers. Run
+// with the package script (node --test + type stripping); no React, no DOM.
+// Track T's recorded replay tests reuse the same exports from src/live.ts.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  KNOWN_FRAME_TYPES,
+  attachActiveTurn,
+  beginTurn,
+  clearActiveTurn,
+  createLiveState,
+  logUnknownFrameType,
+  markTurnId,
+  readNotice,
+  mergeTrajectoryEvents,
+  readActiveTurn,
+  readPlan,
+  readQuestion,
+  readStats,
+  readTurnEnd,
+  recordAnswer,
+  reduceLive,
+  replayFrames,
+  resetUnknownFrameLog,
+  sanitizeReason,
+  setReconnecting,
+  setStopping,
+  toolCallLines,
+  turnEndedNotice,
+  turnOutcomeLabel,
+} from "../src/live.ts";
+import type { LiveState } from "../src/live.ts";
+
+const NOW = 1_700_000_000_000;
+
+interface AnyFrame {
+  readonly id: string | null;
+  readonly type: string;
+  readonly data: unknown;
+}
+
+function frame(type: string, data: unknown, id: string | null = null): AnyFrame {
+  return { id, type, data };
+}
+
+function replay(frames: readonly AnyFrame[], now = NOW): LiveState {
+  return replayFrames(frames, { now });
+}
+
+const QUESTION = {
+  question_id: "q1",
+  kind: "plan_approval",
+  title: "Apply the plan?",
+  detail: "write internal/upload/worker.go",
+  choices: [
+    { label: "Approve", decision: "approve" },
+    { label: "Reject", decision: "reject" },
+  ],
+};
+
+test("reduceLive: every known frame type is accepted", () => {
+  const dataFor: Record<string, unknown> = {
+    turn_started: { session: "s1", intent: "act", model: "main" },
+    busy: { id: "t1", label: "working", on: true },
+    text_delta: { text: "hello" },
+    answer_ended: { text: "hello there", kind: "final" },
+    tool_started: { id: "call1", tool: "read_file", summary: "read_file a.go" },
+    tool_finished: { id: "call1", ok: true, summary: "read_file a.go", duration_ns: 4_000_000 },
+    tool_rejected: { id: "call2", tool: "write_file", reason: "not approved", args: "a.go" },
+    plan_shown: { plan: { summary: "fix it", steps: ["read", "write"] } },
+    confirm_required: { question: QUESTION },
+    diff_stat: { files: ["a.go | 2 +-"] },
+    file_changed: { path: "a.go", kind: "write", additions: 1, deletions: 1 },
+    stats_ready: { stats: { steps: 3, rejects: 0, outside_plan: 0, max_step_ns: 1, serving: {}, pricing: {} } },
+    notice: { level: "info", text: "a notice" },
+    turn_ended: { status: "finished", exit_code: 0 },
+    question: QUESTION,
+    context_reset: { reason: "stream restarted" },
+    stream_closed: { reason: "turn_ended" },
+  };
+  assert.deepEqual([...KNOWN_FRAME_TYPES].sort(), Object.keys(dataFor).sort());
+  let state = createLiveState(NOW);
+  for (const type of KNOWN_FRAME_TYPES) {
+    state = reduceLive(state, frame(type, dataFor[type]), { now: NOW });
+    assert.equal(state.nowMs, NOW, type);
+    assert.equal(state.reconnecting, false, type);
+  }
+  assert.equal(state.turn, null);
+});
+
+test("reduceLive: unknown frame types are ignored and logged once", () => {
+  resetUnknownFrameLog();
+  const logged: string[] = [];
+  const options = { now: NOW, onUnknownType: (type: string) => logged.push(type) };
+  const state = createLiveState(NOW);
+  const first = reduceLive(state, frame("mystery_event", { a: 1 }), options);
+  const second = reduceLive(first, frame("mystery_event", { a: 2 }), options);
+  assert.equal(first, state);
+  assert.equal(second, state);
+  assert.deepEqual(logged, ["mystery_event"]);
+});
+
+test("reduceLive: the default unknown log fires once per type", () => {
+  resetUnknownFrameLog();
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (message: unknown) => {
+    warnings.push(String(message));
+  };
+  try {
+    logUnknownFrameType("brand_new_event");
+    logUnknownFrameType("brand_new_event");
+    logUnknownFrameType("another_new_event");
+  } finally {
+    console.warn = original;
+    resetUnknownFrameLog();
+  }
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0] ?? "", /brand_new_event/);
+});
+
+test("reduceLive: malformed frames never throw and never change the state", () => {
+  const state = createLiveState(NOW);
+  const malformed: unknown[] = [
+    null,
+    undefined,
+    42,
+    "turn_started",
+    [],
+    {},
+    { type: "" },
+    { type: 42, data: {} },
+    { type: "text_delta" },
+    { type: "text_delta", data: { text: 42 } },
+    { type: "busy", data: { on: "yes" } },
+    { type: "tool_started", data: { id: 42, tool: "x" } },
+    { type: "tool_started", data: { id: "", tool: "x" } },
+    { type: "tool_finished", data: null },
+    { type: "tool_rejected", data: null },
+    { type: "tool_rejected", data: { id: 7 } },
+    { type: "tool_finished", data: { id: "" } },
+    { type: "plan_shown", data: { plan: "not-a-plan" } },
+    { type: "plan_shown", data: { plan: { summary: 42 } } },
+    { type: "confirm_required", data: { question: { kind: "plan_approval" } } },
+    { type: "question", data: { choices: "no" } },
+    { type: "question", data: null },
+    { type: "diff_stat", data: { files: "a.go" } },
+    { type: "file_changed", data: { path: 7 } },
+    { type: "stats_ready", data: { stats: "nope" } },
+    { type: "notice", data: { level: "info", text: "" } },
+    { type: "stream_closed", data: { reason: 42 } },
+  ];
+  for (const bad of malformed) {
+    const next = reduceLive(state, bad, { now: NOW });
+    assert.deepEqual(next, state, JSON.stringify(bad));
+  }
+});
+
+test("reduceLive: a malformed turn_ended still ends the turn without throwing", () => {
+  const started = replay([frame("turn_started", { session: "s1" })]);
+  assert.notEqual(started.turn, null);
+  const ended = reduceLive(started, frame("turn_ended", null), { now: NOW });
+  assert.equal(ended.turn, null);
+  assert.notEqual(ended.outcome, null);
+  assert.equal(ended.outcome?.status, "failed");
+  assert.equal(ended.notices.length, 1);
+});
+
+test("reduceLive: text deltas build one running answer event", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1", intent: "answer", model: "main" }),
+    frame("text_delta", { text: "Found " }),
+    frame("text_delta", { text: "it." }),
+  ]);
+  assert.equal(state.streamText, "Found it.");
+  const answers = state.trajectory.filter((event) => event.id === "live-answer");
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0]?.detail, "Found it.");
+  assert.equal(answers[0]?.duration_ms, 0);
+  assert.equal(answers[0]?.result, null);
+  const ended = reduceLive(state, frame("answer_ended", { text: "Found it.", kind: "final" }), { now: NOW + 2500 });
+  const answer = ended.trajectory.find((event) => event.id === "live-answer");
+  assert.equal(answer?.duration_ms, 2500);
+  assert.equal(answer?.result, "final answer");
+  assert.equal(ended.streamText, "Found it.");
+});
+
+test("reduceLive: tool frames group into one trajectory event with duration", () => {
+  const running = replay([
+    frame("turn_started", { session: "s1", intent: "act", model: "main" }),
+    frame("tool_started", { id: "c1", tool: "read_file", summary: "read_file a.go", in_plan: true }),
+  ]);
+  assert.equal(running.activity.length, 1);
+  assert.equal(running.activity[0]?.status, "running");
+  const finished = reduceLive(
+    running,
+    frame("tool_finished", { id: "c1", ok: true, summary: "read_file a.go", meta: "42 lines", duration_ns: 9_000_000 }),
+    { now: NOW + 9000 },
+  );
+  assert.equal(finished.activity[0]?.status, "ok");
+  const toolEvents = finished.trajectory.filter((event) => event.id === "live-tool-c1");
+  assert.equal(toolEvents.length, 1);
+  assert.equal(toolEvents[0]?.duration_ms, 9);
+  assert.equal(toolEvents[0]?.result, "ok");
+  assert.equal(toolEvents[0]?.kind, "TOOL");
+});
+
+test("reduceLive: a rejected tool is a compact rejected line", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("tool_rejected", { id: "c9", tool: "write_file", reason: "the plan was rejected", args: "b.go" }),
+  ]);
+  assert.equal(state.activity[0]?.status, "rejected");
+  assert.equal(state.activity[0]?.reason, "the plan was rejected");
+  const event = state.trajectory.find((item) => item.id === "live-tool-c9");
+  assert.equal(event?.duration_ms, 0);
+  assert.match(event?.result ?? "", /rejected/);
+});
+
+test("reduceLive: questions show, dedupe and survive a replay", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("confirm_required", { question: QUESTION }, "12"),
+    frame("question", QUESTION, "13"),
+  ]);
+  assert.equal(state.question?.question_id, "q1");
+  assert.equal(state.trajectory.filter((event) => event.id === "live-question-q1").length, 1);
+
+  const answered = recordAnswer(state, state.question ?? readQuestion(QUESTION)!, "Approve", NOW + 1000);
+  assert.equal(answered.question, null);
+  assert.equal(answered.answered.length, 1);
+  assert.equal(answered.trajectory.some((event) => event.id === "live-answer-q1"), true);
+
+  // The ring replay on a reconnect repeats the question frame: it must not
+  // resurrect a question this tab already answered.
+  const replayed = reduceLive(answered, frame("question", QUESTION, "14"), { now: NOW + 2000 });
+  assert.equal(replayed.question, null);
+});
+
+test("reduceLive: a reattached replay ignores an older question and keeps the pending one", () => {
+  const active = readActiveTurn({
+    turn_id: "turn-1",
+    session_id: "s1",
+    pending_question: { ...QUESTION, question_id: "pending" },
+  });
+  assert.notEqual(active, null);
+  const attached = attachActiveTurn(active as never, NOW);
+  assert.equal(attached.question?.question_id, "pending");
+
+  const stale = reduceLive(attached, frame("confirm_required", { question: { ...QUESTION, question_id: "old" } }, "2"), {
+    now: NOW + 1,
+  });
+  assert.equal(stale.question?.question_id, "pending");
+
+  const pending = reduceLive(stale, frame("question", { ...QUESTION, question_id: "pending" }, "3"), { now: NOW + 2 });
+  assert.equal(pending.question?.question_id, "pending");
+
+  // Once the snapshot's question has arrived, a later live question is shown.
+  const next = reduceLive(pending, frame("question", { ...QUESTION, question_id: "next" }, "4"), { now: NOW + 3 });
+  assert.equal(next.question?.question_id, "next");
+});
+
+test("reduceLive: empty choices are valid and an unknown kind is kept", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("question", {
+      question_id: "q2",
+      kind: "some_new_kind",
+      title: "New thing",
+      detail: "",
+      choices: [],
+    }),
+  ]);
+  assert.equal(state.question?.kind, "some_new_kind");
+  assert.deepEqual(state.question?.choices, []);
+});
+
+test("reduceLive: turn_ended records the reason in the outcome, notice and end event", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1", intent: "act", model: "main" }),
+    frame("tool_started", { id: "c1", tool: "read_file", summary: "read_file a.go" }),
+    frame("turn_ended", { status: "failed", exit_code: 1, reason: "model endpoint answered 500\nafter one retry" }),
+  ]);
+  assert.equal(state.turn, null);
+  assert.equal(state.outcome?.status, "failed");
+  assert.equal(state.outcome?.exitCode, 1);
+  assert.equal(state.outcome?.reason, "model endpoint answered 500 after one retry");
+  const notice = state.notices.at(-1);
+  assert.match(notice?.text ?? "", /failed · exit 1/);
+  assert.match(notice?.text ?? "", /model endpoint answered 500/);
+  const endEvent = state.trajectory.find((event) => event.id === "live-turn-end");
+  assert.match(endEvent?.result ?? "", /failed: model endpoint/);
+  // The running tool is not left "running" after the turn ended.
+  assert.equal(state.activity[0]?.status, "error");
+});
+
+test("reduceLive: stream_closed alone never ends the active turn", () => {
+  // S3: the old client settled the turn when the stream ended. Only
+  // turn_ended or GET /api/turns/active may end it now.
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("stream_closed", { reason: "socket closed" }),
+  ]);
+  assert.notEqual(state.turn, null);
+  assert.equal(state.outcome, null);
+});
+
+test("reduceLive: a terminal turn_ended clears a reconnecting notice", () => {
+  const reconnecting = setReconnecting(replay([frame("turn_started", { session: "s1" })]), true);
+  assert.equal(reconnecting.reconnecting, true);
+  assert.match(reconnecting.notices.at(-1)?.text ?? "", /reconnect/);
+  const ended = reduceLive(reconnecting, frame("turn_ended", { status: "finished", exit_code: 0 }), { now: NOW });
+  assert.equal(ended.reconnecting, false);
+  assert.equal(ended.turn, null);
+});
+
+test("readActiveTurn: parses the contract snapshot and rejects malformed ones", () => {
+  const active = readActiveTurn({
+    turn_id: "turn-1",
+    session_id: "session-1",
+    status: "running",
+    started_at: "2026-12-01T20:00:00Z",
+    intent: "build",
+    model: "main",
+    pending_question: QUESTION,
+    last_event_id: "42",
+  });
+  assert.equal(active?.turn_id, "turn-1");
+  assert.equal(active?.session_id, "session-1");
+  assert.equal(active?.pending_question?.question_id, "q1");
+  assert.equal(active?.last_event_id, "42");
+
+  const idleQuestion = readActiveTurn({
+    turn_id: "turn-2",
+    session_id: "session-2",
+    pending_question: null,
+  });
+  assert.equal(idleQuestion?.pending_question, null);
+  assert.equal(readActiveTurn(null), null);
+  assert.equal(readActiveTurn({}), null);
+  assert.equal(readActiveTurn({ turn_id: "" }), null);
+  assert.equal(readActiveTurn("nope"), null);
+});
+
+test("attachActiveTurn: rebuilds the running turn and its pending question", () => {
+  const active = readActiveTurn({
+    turn_id: "turn-7",
+    session_id: "session-7",
+    pending_question: QUESTION,
+    last_event_id: "9",
+  });
+  assert.notEqual(active, null);
+  const state = attachActiveTurn(active as never, NOW);
+  assert.equal(state.turn?.id, "turn-7");
+  assert.equal(state.turn?.sessionId, "session-7");
+  assert.equal(state.turn?.pending, false);
+  assert.equal(state.question?.question_id, "q1");
+  assert.equal(state.outcome, null);
+});
+
+test("beginTurn, markTurnId and clearActiveTurn follow the POST lifecycle", () => {
+  const pending = beginTurn("session-1", NOW);
+  assert.equal(pending.turn?.id, "pending");
+  assert.equal(pending.turn?.pending, true);
+  assert.equal(pending.turn?.sessionId, "session-1");
+
+  const named = markTurnId(pending, "turn-9", "");
+  assert.equal(named.turn?.id, "turn-9");
+  assert.equal(named.turn?.pending, false);
+  assert.equal(named.turn?.sessionId, "session-1");
+
+  const cleared = clearActiveTurn(named, "the server reported no active turn");
+  assert.equal(cleared.turn, null);
+  assert.equal(cleared.notices.length, 1);
+});
+
+test("markTurnId and setStopping keep the turn while the cancel is in flight", () => {
+  const started = markTurnId(beginTurn("s1", NOW), "t1", "s1");
+  const stopping = setStopping(started, true);
+  assert.equal(stopping.stopping, true);
+  assert.equal(stopping.turn?.id, "t1");
+});
+
+test("sanitizeReason collapses control characters and caps the text", () => {
+  assert.equal(sanitizeReason("boom\n\nbad\tthing"), "boom bad thing");
+  assert.equal(sanitizeReason(""), "");
+  const long = sanitizeReason("x".repeat(400));
+  assert.equal(long.endsWith("…"), true);
+  assert.equal(long.length, 240);
+});
+
+test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
+  const end = readTurnEnd({ status: "failed", exit_code: 1, reason: "exit 1: no model reply" });
+  assert.deepEqual(end, { status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
+  const notice = turnEndedNotice(end);
+  assert.equal(notice.level, "error");
+  assert.match(notice.text, /failed · exit 1 — exit 1: no model reply/);
+  const label = turnOutcomeLabel({ status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
+  assert.equal(label, "failed · exit 1 — exit 1: no model reply");
+});
+
+test("readPlan, readStats and readNotice normalize or reject malformed data", () => {
+  assert.equal(readPlan(null), null);
+  assert.equal(readPlan({ steps: [] }), null);
+  const plan = readPlan({ summary: "fix", steps: ["a", 2, "b"], files: ["x.go"] });
+  assert.deepEqual(plan?.steps, ["a", "b"]);
+  assert.deepEqual(plan?.files, ["x.go"]);
+
+  assert.equal(readStats({ steps: "many" }), null);
+  const stats = readStats({
+    steps: 2,
+    rejects: -1,
+    outside_plan: 0,
+    max_step_ns: 5,
+    prompt_tokens: 10,
+    serving: { name: "main", id: "q", remote: false },
+    pricing: { remote: true, price_in: 0.1 },
+  });
+  assert.equal(stats?.steps, 2);
+  assert.equal(stats?.rejects, 0);
+  assert.equal(stats?.serving.name, "main");
+  assert.equal(stats?.pricing.price_in, 0.1);
+
+  assert.equal(readNotice(null), null);
+  assert.equal(readNotice({ text: "hi", level: "shout" })?.level, "info");
+});
+
+test("readQuestion: unknown kind, empty choices and malformed choices", () => {
+  const question = readQuestion({
+    question_id: "q9",
+    kind: "",
+    title: "Generic?",
+    detail: 42,
+    choices: [{ label: "OK", decision: "approve" }, { label: "", decision: "reject" }, { label: "Bad", decision: "nope" }],
+  });
+  assert.equal(question?.kind, "unknown");
+  assert.equal(question?.detail, "");
+  assert.equal(question?.choices.length, 1);
+  assert.equal(readQuestion({}), null);
+});
+
+test("replayFrames: a recorded sequence is deterministic", () => {
+  const frames = [
+    frame("turn_started", { session: "s1", intent: "build", model: "main" }, "1"),
+    frame("busy", { id: "t1", label: "working", on: true }, "2"),
+    frame("plan_shown", { plan: { summary: "Do it", steps: ["read"] } }, "3"),
+    frame("confirm_required", { question: QUESTION }, "4"),
+    frame("question", QUESTION, "5"),
+    frame("text_delta", { text: "Done" }, "6"),
+    frame("turn_ended", { status: "finished", exit_code: 0 }, "7"),
+    frame("stream_closed", { reason: "turn_ended" }, "8"),
+  ];
+  const once = replay(frames);
+  const twice = replay(frames);
+  assert.deepEqual(once, twice);
+  assert.equal(once.turn, null);
+  assert.equal(once.outcome?.status, "finished");
+  assert.equal(once.notices.length, 1);
+});
+
+test("toolCallLines: stored tool calls become compact lines", () => {
+  const lines = toolCallLines([
+    { id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"internal/upload/worker.go"}' } },
+    { id: "c2", type: "function", function: { name: "run_shell", arguments: '{"command":"go test ./..."}' } },
+    { id: "c3", type: "function", function: { name: "", arguments: "{}" } },
+    "nope",
+  ]);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]?.name, "read_file");
+  assert.equal(lines[0]?.summary, "internal/upload/worker.go");
+  assert.equal(lines[1]?.summary, "go test ./...");
+  assert.deepEqual(toolCallLines(undefined), []);
+});
+
+test("mergeTrajectoryEvents appends live events and skips duplicate ids", () => {
+  const stored = [
+    { id: "s1", kind: "USER", lane: "input", summary: "hi", detail: null, start: null, duration_ms: 0, tokens: null, result: null },
+  ];
+  const live = [
+    { id: "s1", kind: "USER", lane: "input", summary: "dup", detail: null, start: null, duration_ms: 0, tokens: null, result: null },
+    { id: "l1", kind: "TOOL", lane: "tools", summary: "read", detail: null, start: null, duration_ms: 1, tokens: null, result: "ok" },
+  ];
+  const merged = mergeTrajectoryEvents(stored as never, live as never);
+  assert.deepEqual(
+    merged.map((event) => event.id),
+    ["s1", "l1"],
+  );
+});
