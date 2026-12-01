@@ -1,0 +1,153 @@
+// Unified-diff reader for the Changes view. The diff text comes from stored
+// sessions (already redacted and possibly capped by the server), so parsing is
+// line-based, tolerant of unknown headers and never throws.
+
+import { readArray, readBool, readNumber, readRecord, readText, readTrimmed } from "./read.ts";
+
+export type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
+
+export interface DiffLine {
+  readonly kind: DiffLineKind;
+  readonly text: string;
+}
+
+export interface ParsedDiff {
+  readonly lines: readonly DiffLine[];
+  readonly added: number;
+  readonly removed: number;
+  readonly hasHunks: boolean;
+}
+
+const HUNK_PREFIX = "@@";
+const META_PREFIXES = [
+  "diff ",
+  "index ",
+  "+++",
+  "---",
+  "new file mode",
+  "deleted file mode",
+  "old mode",
+  "new mode",
+  "similarity index",
+  "rename ",
+  "copy ",
+  "\\ No newline",
+];
+
+function classify(line: string): DiffLineKind {
+  if (line.startsWith(HUNK_PREFIX)) {
+    return "hunk";
+  }
+  for (const prefix of META_PREFIXES) {
+    if (line.startsWith(prefix)) {
+      return "meta";
+    }
+  }
+  if (line.startsWith("+")) {
+    return "add";
+  }
+  if (line.startsWith("-")) {
+    return "del";
+  }
+  return "context";
+}
+
+/** parseUnifiedDiff splits a unified diff into highlighted lines and counts. */
+export function parseUnifiedDiff(value: unknown): ParsedDiff {
+  const diff = readText(value);
+  if (diff.trim().length === 0) {
+    return { lines: [], added: 0, removed: 0, hasHunks: false };
+  }
+  const rawLines = diff.split("\n");
+  // A trailing newline produces one empty final cell; drop only that one.
+  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
+    rawLines.pop();
+  }
+  const lines: DiffLine[] = [];
+  let added = 0;
+  let removed = 0;
+  let hasHunks = false;
+  for (const raw of rawLines) {
+    const kind = classify(raw);
+    if (kind === "add") {
+      added += 1;
+    } else if (kind === "del") {
+      removed += 1;
+    } else if (kind === "hunk") {
+      hasHunks = true;
+    }
+    lines.push({ kind, text: raw });
+  }
+  return { lines, added, removed, hasHunks };
+}
+
+/** One file change as the Changes view renders it. */
+export interface FileChangeView {
+  readonly path: string;
+  readonly existed: boolean;
+  /** R2 cap marker is part of the text; the view must not cap it again. */
+  readonly diff: string | null;
+  /** The server already capped this diff (R2). */
+  readonly truncated: boolean;
+  /** Original byte size when the server reports one. */
+  readonly bytes: number | null;
+  readonly parsed: ParsedDiff;
+}
+
+export function readFileChange(value: unknown): FileChangeView | null {
+  const record = readRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const path = readTrimmed(record["path"]);
+  if (path.length === 0) {
+    return null;
+  }
+  const diff = readText(record["diff"]);
+  return {
+    path,
+    existed: readBool(record["existed"]) === true,
+    diff: diff.length > 0 ? diff : null,
+    truncated: readBool(record["diff_truncated"]) === true,
+    bytes: readNumber(record["diff_bytes"]) === null ? null : Math.max(0, Math.trunc(readNumber(record["diff_bytes"]) as number)),
+    parsed: parseUnifiedDiff(diff),
+  };
+}
+
+/** readFileChanges keeps only usable file entries, in server order. */
+export function readFileChanges(value: unknown): readonly FileChangeView[] {
+  const changes: FileChangeView[] = [];
+  for (const raw of readArray(value)) {
+    const change = readFileChange(raw);
+    if (change !== null) {
+      changes.push(change);
+    }
+  }
+  return changes;
+}
+
+/** changeSummary renders "new" or the added/removed counts for one file. */
+export function changeSummary(change: FileChangeView): string {
+  if (!change.existed) {
+    return "new file";
+  }
+  const parts: string[] = [];
+  if (change.parsed.added > 0) {
+    parts.push(`+${change.parsed.added}`);
+  }
+  if (change.parsed.removed > 0) {
+    parts.push(`−${change.parsed.removed}`);
+  }
+  return parts.length > 0 ? parts.join(" ") : "changed";
+}
+
+/** diffLinePrefix is the gutter marker for one highlighted line. */
+export function diffLinePrefix(kind: DiffLineKind): string {
+  if (kind === "add") {
+    return "+";
+  }
+  if (kind === "del") {
+    return "−";
+  }
+  return " ";
+}
