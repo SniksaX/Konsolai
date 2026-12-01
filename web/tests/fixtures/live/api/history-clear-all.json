@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "scenario": "history-clear-all",
+  "description": "clear all deletes only the configured profile's sessions",
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/api/sessions/clear",
+      "status": 200,
+      "body": {
+        "deleted": {
+          "actions": 0,
+          "file_changes": 0,
+          "messages": 0,
+          "project_facts": 0,
+          "sessions": 1,
+          "turn_stats": 0,
+          "user_facts": 0
+        },
+        "include_facts": false,
+        "scope": "all"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-2",
+      "status": 200,
+      "body": {
+        "actions": [],
+        "active_turn": null,
+        "created_at": "TIMESTAMP",
+        "file_changes": [],
+        "has_more": false,
+        "id": "session-2",
+        "messages": [],
+        "next_cursor": null,
+        "status": "active",
+        "title": "Another profile session",
+        "updated_at": "TIMESTAMP"
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "history-cleared",
+      "session-detail"
+    ]
+  }
+}
