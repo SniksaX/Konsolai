@@ -1,0 +1,90 @@
+{
+  "version": 2,
+  "scenario": "command-history",
+  "description": "a Data-class command run from the page: /history renders the stored sessions as a table",
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/api/commands/run",
+      "status": 200,
+      "body": {
+        "command": "history",
+        "exit_code": 0,
+        "result": {
+          "items": [
+            {
+              "data": {
+                "columns": [
+                  {
+                    "align": "right"
+                  },
+                  {},
+                  {},
+                  {},
+                  {},
+                  {}
+                ],
+                "no_pad": true,
+                "rows": [
+                  [
+                    {
+                      "text": "1"
+                    },
+                    {
+                      "style": "muted",
+                      "text": "AGE"
+                    },
+                    {
+                      "style": "accent",
+                      "text": "answer"
+                    },
+                    {
+                      "text": "active"
+                    },
+                    {
+                      "text": "Second stored session"
+                    },
+                    {
+                      "style": "muted",
+                      "text": "/demo/another"
+                    }
+                  ],
+                  [
+                    {
+                      "text": "2"
+                    },
+                    {
+                      "style": "muted",
+                      "text": "AGE"
+                    },
+                    {
+                      "style": "accent",
+                      "text": "answer"
+                    },
+                    {
+                      "text": "active"
+                    },
+                    {
+                      "text": "First stored session"
+                    },
+                    {
+                      "text": "/demo/contract"
+                    }
+                  ]
+                ]
+              },
+              "type": "table",
+              "version": 1
+            }
+          ],
+          "version": 1
+        }
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "command-result"
+    ]
+  }
+}
