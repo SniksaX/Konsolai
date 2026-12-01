@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
@@ -78,6 +79,12 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			defer o.SetAsk(nil)
 		}
 		runner.Sink = sink
+		// The web sink captures the core's error lines; the server turns them
+		// into the short sanitized reason the terminal frame carries.
+		runner.Err = io.Discard
+		if capture, ok := sink.(io.Writer); ok {
+			runner.Err = capture
+		}
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
 		}
@@ -93,10 +100,12 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// One active turn per process makes the shared-runner swap safe.
 		if req.Model != "" {
 			if o.ModelClient == nil {
+				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
 				return turn.Result{ExitCode: 1}
 			}
 			modelClient, err := o.ModelClient(req.Model)
 			if err != nil || modelClient == nil {
+				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
 				return turn.Result{ExitCode: 1}
 			}
 			profile := runner.Profile
