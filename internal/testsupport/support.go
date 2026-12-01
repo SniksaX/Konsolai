@@ -25,6 +25,7 @@ type ScriptedProvider struct {
 	decision string
 	replies  []llm.Message
 	seen     int
+	requests int
 }
 
 func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Client, *ScriptedProvider, string) {
@@ -37,6 +38,7 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
+		p.requests++
 		if strings.Contains(string(body), "Classify the user's request") {
 			dec := p.decision
 			p.mu.Unlock()
@@ -68,6 +70,13 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return llm.New(srv.URL+"/v1", "test"), p, srv.URL + "/v1"
+}
+
+// Calls reports how many chat-completion requests the provider served.
+func (p *ScriptedProvider) Calls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.requests
 }
 
 // RecordingSink records the typed stream and opts into plan events.
