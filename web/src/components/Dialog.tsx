@@ -1,5 +1,5 @@
 import * as React from "react";
-import { FOCUSABLE_SELECTOR, tabIndex } from "../focus";
+import { dialogKeyAction, FOCUSABLE_SELECTOR, tabIndex } from "../focus";
 import { IconClose } from "../icons";
 
 export interface DialogProps {
@@ -24,13 +24,14 @@ export function Dialog({ title, description, children, footer, onClose }: Dialog
     const first = node?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
     first?.focus?.();
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
+      const action = dialogKeyAction(event.key);
+      if (action === "close") {
         event.preventDefault();
         event.stopPropagation();
         onClose();
         return;
       }
-      if (event.key !== "Tab") {
+      if (action !== "tab") {
         return;
       }
       const elements = Array.from(node?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []);
