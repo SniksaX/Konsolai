@@ -149,11 +149,19 @@ async function main() {
   const cookie = await exchangeToken();
   const { ApiClient } = await loadClient();
 
+  // The page origin the browser would send on state-changing requests: the
+  // server requires a loopback Origin on every non-GET/HEAD request (CSRF), so
+  // the shim sends exactly what the real page sends. GETs stay Origin-less.
+  const pageOrigin = new URL(base).origin;
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => {
     const url = typeof input === "string" ? new URL(input, base).toString() : input;
+    const method = (init.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? {});
     headers.set("Cookie", cookie);
+    if (method !== "GET" && method !== "HEAD") {
+      headers.set("Origin", pageOrigin);
+    }
     return realFetch(url, { ...init, headers });
   };
   globalThis.window = {
