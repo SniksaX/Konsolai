@@ -53,9 +53,16 @@ type approvalServer struct {
 }
 
 // startApprovalServer wires the real server to the shared runner and a
-// scripted provider, exchanges the token for the cookie and returns the ready
-// client.
+// scripted provider with the "ask" approval mode.
 func startApprovalServer(t *testing.T, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startApprovalServerMode(t, "ask", replies...)
+}
+
+// startApprovalServerMode is startApprovalServer with an explicit page approval
+// mode ("ask" or "all_safe"), so a test can prove what the web policy does not
+// auto-answer.
+func startApprovalServerMode(t *testing.T, approval string, replies ...llm.Message) *approvalServer {
 	t.Helper()
 	projectDir := t.TempDir()
 	t.Chdir(projectDir)
@@ -70,7 +77,7 @@ func startApprovalServer(t *testing.T, replies ...llm.Message) *approvalServer {
 	srv, err := web.New(web.Options{
 		Sessions: session.NewMemory(session.MemoryOptions{}),
 		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
-		Approval: "ask", Models: []web.Model{{Name: "main", Model: "test"}}, StartTurn: startTurn,
+		Approval: approval, Models: []web.Model{{Name: "main", Model: "test"}}, StartTurn: startTurn,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +265,20 @@ type approvalQuestion struct {
 	Kind       string `json:"kind"`
 	Title      string `json:"title"`
 	Detail     string `json:"detail"`
+	Choices    []struct {
+		Label    string `json:"label"`
+		Decision string `json:"decision"`
+	} `json:"choices"`
+}
+
+// choiceDecision reports whether the question offers a decision.
+func (q approvalQuestion) choiceDecision(decision string) bool {
+	for _, c := range q.Choices {
+		if c.Decision == decision {
+			return true
+		}
+	}
+	return false
 }
 
 func frameTypes(frames []approvalFrame) []string {
