@@ -205,6 +205,24 @@ test("ChatView renders every question kind and every offered choice", () => {
   }
 });
 
+test("ChatView renders the yes/no remote confirmation choices", () => {
+  const html = renderChat({
+    question: {
+      question_id: "q-remote",
+      kind: "remote_confirm",
+      title: "Send this turn to the remote host?",
+      detail: "0.0.0.0:8080",
+      choices: [
+        { label: "yes", decision: "yes" },
+        { label: "no", decision: "no" },
+      ],
+    } as never,
+  });
+  assert.match(html, />yes</);
+  assert.match(html, />no</);
+  assert.match(html, /What leaves this machine/);
+});
+
 test("ChatView renders an empty choice list and an unknown kind generically", () => {
   const emptyChoices = renderChat({
     question: { ...QUESTION, title: "Nothing offered", choices: [] } as never,
