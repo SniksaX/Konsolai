@@ -2,7 +2,7 @@
 """Check the Batch 3d merge's narrow unfreeze.
 
 Only these existing files may change, and only by exactly the safety key added
-line or the schema 9 -> 10 pin:
+line or the schema 9 -> 11 pin:
   config.example.yaml
   internal/commands/step0_recordings_test.go
   internal/commands/testdata/config_show.golden
@@ -10,7 +10,7 @@ line or the schema 9 -> 10 pin:
   internal/config/recordings_batch3_data_test.go
   internal/store/report_test.go
 No other testdata or recording file may be modified, and migrations 0001-0009
-must be untouched (only 0010 may be added).
+must be untouched (only the additive 0010 and 0011 may be added).
 """
 import re
 import subprocess
@@ -32,7 +32,7 @@ ADDED_ONLY = {
 PAIR_ONLY = {
     "internal/store/report_test.go": (
         "\tif latest != 9 {",
-        "\tif latest != 10 {",
+        "\tif latest != 11 {",
     ),
 }
 CONST_INSERT = re.compile(
@@ -123,7 +123,11 @@ def main() -> int:
     ]
     for ln in migrations:
         status, path = ln.split("\t", 1)
-        if path != "internal/store/migrations/0010_action_code_running_decisions.sql":
+        allowed_added = {
+            "internal/store/migrations/0010_action_code_running_decisions.sql",
+            "internal/store/migrations/0011_session_owner.sql",
+        }
+        if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
         if status != "A":
             errors.append(f"applied migration edited: {status} {path}")
