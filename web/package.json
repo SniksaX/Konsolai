@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test --experimental-strip-types tests/stream.test.ts",
+    "test": "node --test --experimental-strip-types tests/stream.test.ts tests/live.test.ts && node tests/run-render-tests.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
