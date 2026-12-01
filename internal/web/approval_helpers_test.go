@@ -79,6 +79,13 @@ func startApprovalServerDecision(t *testing.T, decision string, replies ...llm.M
 // app.WebStarter; a test with its own runtime or question wiring supplies one.
 func startApprovalSite(t *testing.T, approval, decision string, build func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn, replies ...llm.Message) *approvalServer {
 	t.Helper()
+	return startApprovalSiteModels(t, approval, decision, nil, build, replies...)
+}
+
+// startApprovalSiteModels is startApprovalSite with extra configured model rows
+// exposed by /api/bootstrap and accepted by POST /api/turns.
+func startApprovalSiteModels(t *testing.T, approval, decision string, extraModels []web.Model, build func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn, replies ...llm.Message) *approvalServer {
+	t.Helper()
 	projectDir := t.TempDir()
 	t.Chdir(projectDir)
 
@@ -94,10 +101,12 @@ func startApprovalSite(t *testing.T, approval, decision string, build func(confi
 			Runtime: runtime, Version: "test", CWD: projectDir,
 		})
 	}
+	models := []web.Model{{Name: "main", Model: "test"}}
+	models = append(models, extraModels...)
 	srv, err := web.New(web.Options{
 		Sessions: session.NewMemory(session.MemoryOptions{}),
 		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
-		Approval: approval, Models: []web.Model{{Name: "main", Model: "test"}}, StartTurn: startTurn,
+		Approval: approval, Models: models, StartTurn: startTurn,
 	})
 	if err != nil {
 		t.Fatal(err)
