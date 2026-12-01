@@ -175,7 +175,8 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 		}
 		return "aborted"
 	case 6:
-		return "refused"
+		// A refusal has its own status; no extra reason is needed.
+		return ""
 	}
 	return classifyTurnError(captured)
 }
