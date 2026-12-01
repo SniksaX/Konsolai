@@ -456,6 +456,9 @@ type messageJSON struct {
 	ToolCalls  json.RawMessage `json:"tool_calls"`
 	ToolCallID string          `json:"tool_call_id"`
 	CWD        string          `json:"cwd"`
+	// A tool result is capped in the API view only; the stored row is untouched.
+	ContentTruncated bool `json:"content_truncated"`
+	ContentBytes     int  `json:"content_bytes"`
 }
 
 type actionJSON struct {
@@ -466,6 +469,9 @@ type actionJSON struct {
 	IsError    any    `json:"is_error"`
 	DurationMS any    `json:"duration_ms"`
 	Output     string `json:"output"`
+	// The output is capped in the API view only; the stored row is untouched.
+	OutputTruncated bool `json:"output_truncated"`
+	OutputBytes     int  `json:"output_bytes"`
 }
 
 type fileChangeJSON struct {
@@ -474,6 +480,9 @@ type fileChangeJSON struct {
 	BeforeHash string `json:"before_hash"`
 	AfterHash  string `json:"after_hash"`
 	Diff       string `json:"diff"`
+	// The diff is kept for the Changes view but capped in the API view only.
+	DiffTruncated bool `json:"diff_truncated"`
+	DiffBytes     int  `json:"diff_bytes"`
 }
 
 func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
