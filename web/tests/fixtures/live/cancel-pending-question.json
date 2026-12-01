@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "scenario": "cancel-pending-question",
+  "description": "a turn cancelled from the page while a plan question is pending: the question is released and the turn aborts",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "plan_shown",
+      "data": {
+        "data": {
+          "plan": {
+            "commands": [
+              "step one"
+            ],
+            "files": [
+              "a.txt"
+            ],
+            "preview": "1. step one\nfiles: a.txt\ncommands: step one",
+            "steps": [
+              "step one"
+            ],
+            "summary": "plan: write a file"
+          }
+        },
+        "type": "plan_shown",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "confirm_required",
+      "data": {
+        "data": {
+          "question": {
+            "Choices": [
+              "approve",
+              "reject",
+              "approve_all",
+              "quit"
+            ],
+            "Default": "",
+            "Detail": "1. step one\nfiles: a.txt\ncommands: step one",
+            "Kind": 0,
+            "Title": "plan: write a file"
+          }
+        },
+        "type": "confirm_required",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "question",
+      "data": {
+        "choices": [
+          {
+            "decision": "approve",
+            "label": "approve"
+          },
+          {
+            "decision": "reject",
+            "label": "reject"
+          },
+          {
+            "decision": "approve_all",
+            "label": "approve_all"
+          },
+          {
+            "decision": "quit",
+            "label": "quit"
+          }
+        ],
+        "default": "reject",
+        "detail": "1. step one\nfiles: a.txt\ncommands: step one",
+        "kind": "plan_approval",
+        "question_id": "q1",
+        "title": "plan: write a file"
+      }
+    },
+    {
+      "id": "10",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "plan-1",
+          "notes": true,
+          "summary": "plan: write a file",
+          "tool": "propose_plan"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 130,
+          "status": "aborted"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 130,
+        "status": "aborted"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "aborted",
+      "exit_code": 130
+    },
+    "cards": [
+      "plan",
+      "question:plan_approval",
+      "tool:propose_plan"
+    ]
+  }
+}
