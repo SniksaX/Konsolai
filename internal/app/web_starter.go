@@ -30,9 +30,12 @@ type WebStarterOptions struct {
 	// MCPRuntime is the process MCP runtime built with turn.NewMCPRuntime. A
 	// nil runtime leaves MCP tools off this web process entirely.
 	MCPRuntime *turn.MCPRuntime
-	Version    string
-	CWD        string
-	SetAsk     func(interaction.Interactor)
+	// ModelClient builds the client of one configured model name the page
+	// selected for a turn. Nil means a per-turn model choice cannot be served.
+	ModelClient func(name string) (*llm.Client, error)
+	Version     string
+	CWD         string
+	SetAsk      func(interaction.Interactor)
 }
 
 // newWebRunner builds the one shared runner. The remote gate's call sites live
@@ -76,10 +79,31 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			// goes through the same interactor as the plan questions.
 			runner.MCPPrivateConfirm = MCPPrivatePrompt(ask)
 		}
+		// A page-selected model runs as the main role for this turn: the client
+		// comes from the entry (endpoint/key/quirks stay there) and the profile
+		// copy names it so attribution, pricing and the remote gate use it.
+		// One active turn per process makes the shared-runner swap safe.
+		if req.Model != "" {
+			if o.ModelClient == nil {
+				return turn.Result{ExitCode: 1}
+			}
+			modelClient, err := o.ModelClient(req.Model)
+			if err != nil || modelClient == nil {
+				return turn.Result{ExitCode: 1}
+			}
+			profile := runner.Profile
+			profile.Roles.Main = req.Model
+			profile.Roles.Fast = ""
+			prevProfile, prevClient, prevFast, prevConfig := runner.Profile, runner.Client, runner.FastClient, runner.Config
+			runner.Profile, runner.Client, runner.FastClient, runner.Config = profile, modelClient, nil, nil
+			defer func() {
+				runner.Profile, runner.Client, runner.FastClient, runner.Config = prevProfile, prevClient, prevFast, prevConfig
+			}()
+		}
 		// The web server always starts a new session or pins the one the page
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
-		req2 := turn.Request{Text: req.Text, Intent: req.Intent, Cwd: o.CWD, Plain: true, New: true}
+		req2 := turn.Request{Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: o.CWD, Plain: true, New: true}
 		if req.SessionID != "" {
 			req2.SessionID = req.SessionID
 		}
