@@ -107,9 +107,14 @@ type Runner struct {
 }
 
 type Request struct {
-	Text          string
-	Stdin         string
-	Intent        string
+	Text   string
+	Stdin  string
+	Intent string
+	// Model names the configured main-role model one frontend picked for this
+	// turn. Empty keeps the profile's configured main role. The frontend owns
+	// building the matching client (see turn.Runner.Client); the core only uses
+	// the name for attribution and the remote gate.
+	Model         string
 	Effort        string
 	Yes           bool
 	Trace         bool
