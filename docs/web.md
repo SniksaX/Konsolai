@@ -18,7 +18,7 @@ The Go server does the work: the agent loop, plan gate, safety rules, memory and
 
 ## Commands from the page
 
-The composer's `/` palette lists every command in registry order with its summary and argument usage. A Data-class command (for example `/status`, `/history`, `/facts`, `/diff` and `/models`) runs from the page and its result appears as a card in the chat; Interactive and Terminal-only commands are marked as not runnable and stay in the terminal. A command runs only while no turn is active, its output is not printed to the server terminal, and a question the command asks is auto-refused because the page path is non-interactive. The page never runs a shell command, a tool or a model request through this path.
+The composer's `/` palette lists every command in registry order with its summary and argument usage. A Data-class command (for example `/status`, `/history`, `/facts`, `/diff` and `/models`) runs from the page and its result appears as a card in the chat; Interactive and Terminal-only commands are marked as not runnable and stay in the terminal. A command runs only while no turn is active, its output is not printed to the server terminal, and a question the command asks is auto-refused because the page path is non-interactive. `/history` is a Data-class command, but its destructive `delete`/`clear` forms are terminal-intent: asking for them from the page performs nothing, so history is changed through the page's own dialogs or the terminal. The page never runs a shell command, a tool or a model request through this path.
 
 ## History actions
 
