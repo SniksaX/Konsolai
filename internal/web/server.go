@@ -91,6 +91,12 @@ type Options struct {
 	// production default; tests inject a short interval to prove a silent turn
 	// keeps its stream open.
 	KeepAlive time.Duration
+
+	// Owner is this process's identity (host, pid, process-start marker). The
+	// startup cleanup closes only rows whose recorded owner is proven dead, so
+	// one `konsolai web` never closes another live process's session. An empty
+	// host (tests, embedders) skips the startup cleanup.
+	Owner store.Owner
 }
 
 // Server is the local web adapter.
