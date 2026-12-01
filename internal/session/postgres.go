@@ -57,6 +57,25 @@ func (p *Postgres) TouchSession(ctx context.Context, id string) error {
 	return s.TouchSession(ctx, id)
 }
 
+// SetSessionOwner records the owning process on the stored session row.
+func (p *Postgres) SetSessionOwner(ctx context.Context, id string, o store.Owner) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.SetSessionOwner(ctx, id, o)
+}
+
+// CloseDeadOwnedSessions closes the rows whose recorded owner process is dead;
+// see store.CloseDeadOwnedSessions for the exact rules.
+func (p *Postgres) CloseDeadOwnedSessions(ctx context.Context, me store.Owner, unknownOlderThan time.Duration) (int64, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.CloseDeadOwnedSessions(ctx, me, unknownOlderThan)
+}
+
 func (p *Postgres) RecordAction(ctx context.Context, a store.ActionIn) error {
 	s, err := p.store()
 	if err != nil {
