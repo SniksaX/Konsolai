@@ -85,7 +85,7 @@ The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that i
 ```json
 {"models": [{"name": "main", "model": "…", "remote": false, "status": "checking", "checked_at": "RFC3339"}]}
 ```
-`status` is `checking`, `online`, `degraded` or `offline`, from the same probe the terminal welcome uses; the answer is cached and refreshed at most every 30 s. The endpoint never returns an endpoint URL.
+`status` is `checking`, `online`, `degraded` or `offline`, from the same probe the terminal welcome uses; the answer is cached and refreshed at most every 30 s. `checked_at` is the RFC3339 time that row was last updated. The response never waits for a probe: a stale model keeps its last known status (or `checking` before the first answer) and is re-probed in the background. The endpoint never returns an endpoint URL, a key or a probe error.
 
 `GET /api/sessions/{id}/trajectory` → `200`
 ```json
