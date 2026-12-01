@@ -8,11 +8,16 @@ export interface TrajectoryViewProps {
   readonly session: SessionDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
+  /** C4: the same live frames update this tab; shows a live badge and running durations. */
+  readonly live?: boolean;
+  /** Wall clock for running durations; App ticks it once per second while active. */
+  readonly now?: number | null;
   readonly onRefresh: () => void;
   readonly onBackToChat: () => void;
 }
 
 const LANES: readonly Lane[] = ["input", "model", "tools"];
+const KINDS: ReadonlySet<string> = new Set(["USER", "ASSISTANT", "TOOL", "CONTEXT"]);
 const LANE_HEIGHT = 56;
 const CHART_WIDTH = 960;
 const CHART_PADDING = 24;
@@ -22,6 +27,56 @@ interface Bar {
   readonly x: number;
   readonly width: number;
   readonly laneIndex: number;
+}
+
+function safeText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function safeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * readEvent normalizes one stored or live trajectory event. A malformed entry
+ * is dropped; a missing id or a new kind/lane falls back to a renderable form,
+ * so a version skew cannot blank the tab.
+ */
+function readEvent(value: unknown, index: number): TrajectoryEvent | null {
+  if (value === null || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const rawKind = safeText(record["kind"]);
+  const rawLane = safeText(record["lane"]);
+  const summary = safeText(record["summary"]);
+  if (summary.length === 0 && safeText(record["detail"]).length === 0) {
+    return null;
+  }
+  return {
+    id: safeText(record["id"]).length > 0 ? safeText(record["id"]) : `event-${index}`,
+    kind: (KINDS.has(rawKind) ? rawKind : "CONTEXT") as TrajectoryEvent["kind"],
+    lane: (LANES as readonly string[]).includes(rawLane) ? (rawLane as Lane) : "model",
+    summary: summary.length > 0 ? summary : "(no summary recorded)",
+    detail: safeText(record["detail"]).length > 0 ? safeText(record["detail"]) : null,
+    start: safeText(record["start"]).length > 0 ? safeText(record["start"]) : null,
+    duration_ms: safeNumber(record["duration_ms"]),
+    tokens: safeNumber(record["tokens"]),
+    result: safeText(record["result"]).length > 0 ? safeText(record["result"]) : null,
+  };
+}
+
+function normalizeEvents(trajectory: TrajectoryResponse | null | undefined): readonly TrajectoryEvent[] {
+  const rawEvents =
+    trajectory !== null && typeof trajectory === "object" && Array.isArray(trajectory.events) ? trajectory.events : [];
+  const events: TrajectoryEvent[] = [];
+  rawEvents.forEach((value, index) => {
+    const event = readEvent(value, index);
+    if (event !== null && !events.some((existing) => existing.id === event.id)) {
+      events.push(event);
+    }
+  });
+  return events;
 }
 
 function parseStart(value: string | null): number | null {
@@ -36,12 +91,12 @@ function barsFor(events: readonly TrajectoryEvent[]): { readonly bars: readonly 
   const times = events.map((event) => parseStart(event.start)).filter((time): time is number => time !== null);
   const starts = times.length > 0 ? times : [0];
   const first = Math.min(...starts);
-  const last = Math.max(...starts.map((time, index) => time + (events[index]?.duration_ms ?? 0)));
+  const last = Math.max(...starts.map((time, index) => time + (safeNumber(events[index]?.duration_ms) ?? 0)));
   const span = Math.max(1, last - first);
   const usable = CHART_WIDTH - CHART_PADDING * 2;
   const bars = events.map((event) => {
     const start = parseStart(event.start) ?? first;
-    const duration = event.duration_ms ?? 0;
+    const duration = safeNumber(event.duration_ms) ?? 0;
     const width = Math.max(8, Math.min(usable, (duration / span) * usable + 8));
     const laneIndex = LANES.indexOf(event.lane);
     return {
@@ -65,6 +120,22 @@ function eventIcon(kind: TrajectoryEvent["kind"]): React.ReactElement {
     return <IconTool />;
   }
   return <IconContext />;
+}
+
+/** durationText shows a stored duration, or the running elapsed time live. */
+function durationText(event: TrajectoryEvent, live: boolean, now: number | null): string {
+  const stored = safeNumber(event.duration_ms);
+  if (stored !== null) {
+    return formatMs(stored);
+  }
+  if (!live || now === null) {
+    return "n/a";
+  }
+  const start = parseStart(event.start);
+  if (start === null) {
+    return "running";
+  }
+  return `${formatMs(Math.max(0, now - start))} · running`;
 }
 
 function Timeline({
@@ -107,7 +178,11 @@ function Timeline({
               width={bar.width}
               height={20}
               rx={5}
-              className={cx("timeline__bar", `timeline__bar--${bar.event.kind.toLowerCase()}`, bar.event.id === selectedId && "timeline__bar--selected")}
+              className={cx(
+                "timeline__bar",
+                `timeline__bar--${bar.event.kind.toLowerCase()}`,
+                bar.event.id === selectedId && "timeline__bar--selected",
+              )}
               onClick={() => {
                 onSelect(bar.event.id);
               }}
@@ -125,8 +200,12 @@ function Timeline({
 
 function Detail({
   event,
+  live,
+  now,
 }: {
   readonly event: TrajectoryEvent | null;
+  readonly live: boolean;
+  readonly now: number | null;
 }): React.ReactElement {
   const [tab, setTab] = React.useState<"summary" | "detail" | "result">("summary");
   React.useEffect(() => {
@@ -144,7 +223,12 @@ function Detail({
     { id: "detail", label: "Detail" },
     { id: "result", label: "Result" },
   ];
-  const body = tab === "summary" ? event.summary : tab === "detail" ? event.detail ?? "Not recorded." : event.result ?? "Not recorded.";
+  const body =
+    tab === "summary"
+      ? event.summary
+      : tab === "detail"
+        ? event.detail ?? "Not recorded."
+        : event.result ?? "Not recorded.";
   return (
     <aside className="inspector" aria-label="Event detail">
       <header className="inspector__header">
@@ -158,7 +242,7 @@ function Detail({
         </div>
         <div>
           <dt>Duration</dt>
-          <dd>{formatMs(event.duration_ms)}</dd>
+          <dd>{durationText(event, live, now)}</dd>
         </div>
         <div>
           <dt>Tokens</dt>
@@ -193,12 +277,16 @@ export function TrajectoryView({
   session,
   loading,
   error,
+  live = false,
+  now = null,
   onRefresh,
   onBackToChat,
 }: TrajectoryViewProps): React.ReactElement {
-  const events = trajectory?.events ?? [];
+  const events = normalizeEvents(trajectory);
+  const nowMs = safeNumber(now);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const selected = events.find((event) => event.id === selectedId) ?? events[0] ?? null;
+  const title = safeText(session?.title).trim().length > 0 ? safeText(session?.title) : "No session";
   if (loading) {
     return (
       <div className="trajectory trajectory--loading" role="status" aria-label="Loading trajectory">
@@ -222,9 +310,11 @@ export function TrajectoryView({
       <div className="trajectory__main">
         <header className="trajectory__header">
           <div>
-            <h2>Trajectory</h2>
+            <h2>
+              Trajectory {live ? <span className="tag tag--live">live</span> : null}
+            </h2>
             <p className="muted">
-              {session !== null ? session.title : "No session"} · {events.length} events
+              {title} · {events.length} events{live ? " · updating from the event stream" : ""}
             </p>
           </div>
           <div className="trajectory__actions">
@@ -262,16 +352,15 @@ export function TrajectoryView({
                 <span className="event-row__body">
                   <span className="event-row__summary">{event.summary}</span>
                   <span className="event-row__meta">
-                    {laneLabel(event.lane)} · {formatMs(event.duration_ms)} · {formatTokens(event.tokens)} tokens
+                    {laneLabel(event.lane)} · {durationText(event, live, nowMs)} · {formatTokens(event.tokens)} tokens
                   </span>
                 </span>
               </button>
             </li>
           ))}
         </ul>
-
       </div>
-      <Detail event={selected} />
+      <Detail event={selected} live={live} now={nowMs} />
     </div>
   );
 }
