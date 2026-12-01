@@ -308,17 +308,35 @@ func (f approvalFrame) wire(t *testing.T) event.Event {
 	return ev
 }
 
-// question decodes a question frame payload.
+// question decodes a question frame payload. The contract frame is the
+// version-stamped envelope the browser parses ({"version":1,"type":"question",
+// "data":{...}}); a bare payload is still accepted so an adapter that has not
+// adopted the envelope fails at its own assertion, not here.
 func (f approvalFrame) question(t *testing.T) approvalQuestion {
 	t.Helper()
+	payload := f.questionPayload(t)
 	var q approvalQuestion
-	if err := json.Unmarshal(f.Data, &q); err != nil {
+	if err := json.Unmarshal(payload, &q); err != nil {
 		t.Fatalf("decode question frame: %v (data %s)", err, f.Data)
 	}
 	if q.QuestionID == "" {
 		t.Fatalf("question frame without question_id: %s", f.Data)
 	}
 	return q
+}
+
+// questionPayload returns the inner question object of a question frame.
+func (f approvalFrame) questionPayload(t *testing.T) json.RawMessage {
+	t.Helper()
+	var env struct {
+		Version int             `json:"version"`
+		Type    string          `json:"type"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(f.Data, &env); err == nil && env.Version != 0 && len(env.Data) > 0 {
+		return env.Data
+	}
+	return f.Data
 }
 
 // approvalQuestion is the typed payload of one question frame.
