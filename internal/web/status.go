@@ -1,0 +1,163 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/llm"
+)
+
+const (
+	// statusWindow is how long one cached row stays fresh. GET /api/status
+	// starts at most one probe per model outside it.
+	statusWindow = 30 * time.Second
+	// statusBudget bounds one background probe so an endpoint that never
+	// answers cannot pin a model in flight forever.
+	statusBudget = 10 * time.Second
+)
+
+// StatusProbe probes one configured model the way the terminal welcome does:
+// name is the configured role name ("main", "fast", …) and model its id. The
+// entry wires it to llm.Client.Probe for the endpoint behind that name. A nil
+// seam keeps every model checking and is the only case with no probe at all.
+type StatusProbe func(ctx context.Context, name, model string) llm.ProbeResult
+
+// statusRow is one model in the GET /api/status response. It carries no
+// endpoint URL, key or raw probe error.
+type statusRow struct {
+	Name      string `json:"name"`
+	Model     string `json:"model"`
+	Remote    bool   `json:"remote"`
+	Status    string `json:"status"`
+	CheckedAt string `json:"checked_at"`
+}
+
+// statusSource is the server-owned cache behind GET /api/status: one entry per
+// configured model name. A request returns the cached row at once and, when
+// that row is stale, starts at most one background probe for it.
+type statusSource struct {
+	probe   StatusProbe
+	window  time.Duration
+	budget  time.Duration
+	now     func() time.Time
+	mu      sync.Mutex
+	entries map[string]*statusEntry
+}
+
+type statusEntry struct {
+	row       statusRow
+	fetchedAt time.Time // last completed probe
+	startedAt time.Time // last started probe
+	inFlight  bool
+}
+
+func newStatusSource(probe StatusProbe, window time.Duration) *statusSource {
+	if window <= 0 {
+		window = statusWindow
+	}
+	return &statusSource{
+		probe:   probe,
+		window:  window,
+		budget:  statusBudget,
+		now:     time.Now,
+		entries: map[string]*statusEntry{},
+	}
+}
+
+// serveHTTP answers GET /api/status. The security middleware runs first, so
+// the token, cookie, Host and Origin checks have already passed. Any method
+// other than GET is 405.
+func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, models []Model) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	rows := make([]statusRow, 0, len(models))
+	for _, m := range models {
+		rows = append(rows, src.view(m.Name, m.Model, m.Remote))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": rows})
+}
+
+// view returns the cached row for one model and starts one background probe
+// when that row is stale. It never waits for the probe.
+func (src *statusSource) view(name, model string, remote bool) statusRow {
+	if src == nil {
+		return statusRow{Name: name, Model: model, Remote: remote, Status: "checking",
+			CheckedAt: time.Now().UTC().Format(time.RFC3339)}
+	}
+	now := src.now()
+	src.mu.Lock()
+	e := src.entries[name]
+	if e == nil {
+		e = &statusEntry{row: statusRow{Name: name, Model: model, Remote: remote, Status: "checking",
+			CheckedAt: now.UTC().Format(time.RFC3339)}}
+		src.entries[name] = e
+	}
+	// Identity comes from the configured list, never from a probe.
+	e.row.Name, e.row.Model, e.row.Remote = name, model, remote
+	stale := e.fetchedAt.IsZero() || now.Sub(e.fetchedAt) >= src.window
+	start := stale && !e.inFlight && src.probe != nil &&
+		(e.startedAt.IsZero() || now.Sub(e.startedAt) >= src.window)
+	if start {
+		e.inFlight = true
+		e.startedAt = now
+	}
+	row := e.row
+	src.mu.Unlock()
+	if start {
+		go src.probeOne(name, model)
+	}
+	return row
+}
+
+// probeOne runs one background probe and folds its coarse result into the
+// cache. Its context is never the request's, so a finished GET cannot cancel
+// a probe that is still useful to the next request.
+func (src *statusSource) probeOne(name, model string) {
+	var (
+		res      llm.ProbeResult
+		panicked bool
+	)
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), src.budget)
+		defer cancel()
+		res = src.probe(ctx, name, model)
+	}()
+	now := src.now()
+	src.mu.Lock()
+	if e := src.entries[name]; e != nil {
+		e.inFlight = false
+		if !panicked {
+			e.row.Status = statusLabel(res)
+			e.row.CheckedAt = now.UTC().Format(time.RFC3339)
+			e.fetchedAt = now
+		}
+	}
+	src.mu.Unlock()
+}
+
+// statusLabel maps one probe result to the live-ui status. It mirrors the
+// terminal welcome labels: an answer is online, a probe that ran out of budget
+// or was refused for auth is degraded, and a failed HTTP answer or an
+// unreachable host is offline. A slow success stays online because the
+// endpoint did answer; the welcome adds its latency-based "slow" on top.
+func statusLabel(res llm.ProbeResult) string {
+	switch res.Kind {
+	case llm.ProbeOK:
+		return "online"
+	case llm.ProbeSlow, llm.ProbeAuthFailed:
+		return "degraded"
+	case llm.ProbeHTTPError, llm.ProbeUnreachable:
+		return "offline"
+	default:
+		return "offline"
+	}
+}
