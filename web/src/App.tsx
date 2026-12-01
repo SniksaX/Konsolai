@@ -3,13 +3,36 @@ import { ApiClient, ApiError } from "./api";
 import type { StreamCloseReason, WebClient } from "./api";
 import { ChatView } from "./components/ChatView";
 import type { DisplayMessage } from "./components/ChatView";
+import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
+import {
+  beginCommandRun,
+  failCommandRun,
+  finishCommandRun,
+  readCommandList,
+  readCommandResult,
+} from "./commands";
+import type { CommandRun } from "./commands";
+import {
+  clearSummaryText,
+  findSession,
+  firstSessionId,
+  readClearCounts,
+  readClearMetadata,
+  removeSessionFromProjects,
+  renameSessionInProjects,
+  sessionIdAfterDelete,
+  sessionTitleOf,
+  validateTitle,
+} from "./history";
+import { canLoadOlder, prependOlderPage } from "./session";
 import { decisionLabel, cx } from "./format";
 import { isNoiseNotice } from "./stream";
 import {
@@ -34,6 +57,9 @@ import type {
   ActiveTurn,
   ApprovalPolicy,
   Bootstrap,
+  ClearMetadata,
+  ClearScope,
+  CommandInfo,
   Decision,
   ModelInfo,
   ProjectGroup,
@@ -110,6 +136,7 @@ function displayMessagesFor(session: SessionDetail | null, optimisticUser: strin
       content: typeof message.content === "string" ? message.content : "",
       html: typeof message.html === "string" && message.html.length > 0 ? message.html : null,
       toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : null,
+      serverTruncated: message.content_truncated === true,
       live: false,
     });
   }
@@ -151,6 +178,25 @@ export function App(): React.ReactElement {
   const [banner, setBanner] = React.useState<Banner | null>(null);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   const [clock, setClock] = React.useState(() => Date.now());
+  // WEB-18 P1: slash commands and their rendered result cards.
+  const [commands, setCommands] = React.useState<readonly CommandInfo[]>([]);
+  const [commandRuns, setCommandRuns] = React.useState<readonly CommandRun[]>([]);
+  // WEB-18 P4: history management state.
+  const [renameId, setRenameId] = React.useState<string | null>(null);
+  const [renameValue, setRenameValue] = React.useState("");
+  const [renameBusy, setRenameBusy] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState<SessionSummary | null>(null);
+  const [deleteBusy, setDeleteBusy] = React.useState(false);
+  const [clearOpen, setClearOpen] = React.useState(false);
+  const [clearMetadata, setClearMetadata] = React.useState<ClearMetadata | null>(null);
+  const [clearLoading, setClearLoading] = React.useState(false);
+  const [clearError, setClearError] = React.useState<string | null>(null);
+  const [clearScope, setClearScope] = React.useState<ClearScope>("project");
+  const [clearTyped, setClearTyped] = React.useState("");
+  const [clearIncludeFacts, setClearIncludeFacts] = React.useState(false);
+  const [clearBusy, setClearBusy] = React.useState(false);
+  // R2 paging: an older message page is loading or was requested.
+  const [olderLoading, setOlderLoading] = React.useState(false);
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
@@ -164,10 +210,17 @@ export function App(): React.ReactElement {
   const serverTurnRef = React.useRef<ActiveTurn | null>(serverTurn);
   const activeApiMissingRef = React.useRef(false);
   const streamStateRef = React.useRef<StreamState>(streamState);
+  const bootRef = React.useRef<BootState>(boot);
+  const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
+  const dialogOpenRef = React.useRef(false);
+  const commandIdRef = React.useRef(0);
   selectedIdRef.current = selectedId;
   liveRef.current = live;
   serverTurnRef.current = serverTurn;
   streamStateRef.current = streamState;
+  bootRef.current = boot;
+  projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
+  dialogOpenRef.current = deleteTarget !== null || clearOpen;
 
   const resetLive = React.useCallback((): void => {
     setLive(createLiveState());
@@ -193,6 +246,22 @@ export function App(): React.ReactElement {
       setClient(nextClient);
       setApprovalMode(bootstrap.approval);
       setBoot({ phase: "ready", bootstrap, projects: projectGroups });
+      // P1: the commands registry is optional; a 501/404 keeps the static
+      // display-only palette instead of blocking the page.
+      if (nextClient.commands !== undefined) {
+        void nextClient
+          .commands()
+          .then((raw) => {
+            if (!isCancelled()) {
+              setCommands(readCommandList(raw));
+            }
+          })
+          .catch(() => {
+            if (!isCancelled()) {
+              setCommands([]);
+            }
+          });
+      }
       // C2: a reload or a new tab must reattach to a turn that is still
       // running, from bootstrap if the server embedded it, else from
       // GET /api/turns/active.
@@ -977,6 +1046,316 @@ export function App(): React.ReactElement {
       });
   }, [client, selectedId]);
 
+  // The Changes view refreshes the selected session detail (file changes and,
+  // with R2, the newest message page).
+  const refreshSession = React.useCallback((): void => {
+    if (client === null || selectedIdRef.current === null) {
+      return;
+    }
+    const id = selectedIdRef.current;
+    void client
+      .session(id)
+      .then((detail) => {
+        if (selectedIdRef.current === id) {
+          setSession(detail);
+          setSessionError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        setBanner({ message: describeError(error), actions: [] });
+      });
+  }, [client]);
+
+  // R2: fetch one older message page and prepend it without duplicates; the
+  // button disappears when the server reports the oldest page.
+  const loadOlderMessages = React.useCallback((): void => {
+    if (client === null || session === null || selectedIdRef.current === null || olderLoading) {
+      return;
+    }
+    const cursor = session.next_cursor ?? null;
+    if (!canLoadOlder(session) || cursor === null || cursor.length === 0) {
+      return;
+    }
+    setOlderLoading(true);
+    void client
+      .session(selectedIdRef.current, { before: cursor })
+      .then((page) => {
+        setSession((previous) => (previous === null ? previous : prependOlderPage(previous, page)));
+      })
+      .catch((error: unknown) => {
+        setBanner({ message: `Could not load older messages: ${describeError(error)}`, actions: [] });
+      })
+      .finally(() => {
+        setOlderLoading(false);
+      });
+  }, [client, session, olderLoading]);
+
+  // P1: run one Data-class command through POST /api/commands/run and render
+  // the internal/result items as cards in the conversation column.
+  const runCommand = React.useCallback(
+    (name: string, args: readonly string[]): void => {
+      if (client === null) {
+        return;
+      }
+      if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
+        setBanner({ message: "A turn is already running; stop it before running a command.", actions: [] });
+        return;
+      }
+      const runner = client.runCommand;
+      if (runner === undefined) {
+        setBanner({ message: "This server does not expose the commands API.", actions: [] });
+        return;
+      }
+      commandIdRef.current += 1;
+      const run = beginCommandRun(`cmd-${commandIdRef.current}`, name, args);
+      setCommandRuns((previous) => [run, ...previous].slice(0, 12));
+      void runner
+        .call(client, { name, args })
+        .then((raw) => {
+          const result = readCommandResult(raw);
+          setCommandRuns((previous) =>
+            previous.map((item) => (item.id === run.id ? finishCommandRun(item, result) : item)),
+          );
+        })
+        .catch((error: unknown) => {
+          setCommandRuns((previous) =>
+            previous.map((item) => (item.id === run.id ? failCommandRun(item, describeError(error)) : item)),
+          );
+        });
+    },
+    [client],
+  );
+
+  const handleTerminalCommand = React.useCallback((command: CommandInfo): void => {
+    setBanner({
+      message: `/${command.name} is a terminal-only command; run it in the konsolai terminal.`,
+      actions: [],
+    });
+  }, []);
+
+  const handleUnknownCommand = React.useCallback((name: string): void => {
+    setBanner({ message: `Unknown command /${name}.`, actions: [] });
+  }, []);
+
+  const beginRename = React.useCallback((target: SessionSummary): void => {
+    setRenameId(target.id);
+    setRenameValue(sessionTitleOf(target));
+    setBanner(null);
+  }, []);
+
+  const cancelRename = React.useCallback((): void => {
+    setRenameId(null);
+    setRenameValue("");
+  }, []);
+
+  const commitRename = React.useCallback(
+    (sessionId: string): void => {
+      if (client === null) {
+        return;
+      }
+      const checked = validateTitle(renameValue);
+      if (!checked.ok) {
+        setBanner({ message: checked.error ?? "Enter a title.", actions: [] });
+        return;
+      }
+      const renamer = client.renameSession;
+      if (renamer === undefined) {
+        setBanner({ message: "This server does not expose session rename.", actions: [] });
+        return;
+      }
+      setRenameBusy(true);
+      void renamer
+        .call(client, sessionId, checked.value)
+        .then(() => {
+          setBoot((previous) =>
+            previous.phase === "ready"
+              ? { phase: "ready", bootstrap: previous.bootstrap, projects: renameSessionInProjects(previous.projects, sessionId, checked.value) }
+              : previous,
+          );
+          setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, title: checked.value } : previous));
+          setRenameId(null);
+          setRenameValue("");
+          setRenameBusy(false);
+        })
+        .catch((error: unknown) => {
+          setRenameBusy(false);
+          setBanner({ message: `Could not rename the session: ${describeError(error)}`, actions: [] });
+        });
+    },
+    [client, renameValue],
+  );
+
+  const requestDeleteSession = React.useCallback((target: SessionSummary): void => {
+    const followed = liveRef.current.turn;
+    if (followed !== null && followed.sessionId === target.id) {
+      setBanner({ message: "This session owns the running turn; stop it before deleting the session.", actions: [] });
+      return;
+    }
+    setDeleteTarget(target);
+    setDeleteBusy(false);
+  }, []);
+
+  const cancelDeleteSession = React.useCallback((): void => {
+    if (!deleteBusy) {
+      setDeleteTarget(null);
+    }
+  }, [deleteBusy]);
+
+  const confirmDeleteSession = React.useCallback((): void => {
+    if (client === null || deleteTarget === null) {
+      return;
+    }
+    const remover = client.deleteSession;
+    if (remover === undefined) {
+      setDeleteTarget(null);
+      setBanner({ message: "This server does not expose session delete.", actions: [] });
+      return;
+    }
+    const deletedId = deleteTarget.id;
+    const deletedTitle = sessionTitleOf(deleteTarget);
+    setDeleteBusy(true);
+    void remover
+      .call(client, deletedId)
+      .then(() => {
+        setDeleteTarget(null);
+        setDeleteBusy(false);
+        const known = projectsRef.current;
+        setBoot((previous) =>
+          previous.phase === "ready"
+            ? { phase: "ready", bootstrap: previous.bootstrap, projects: removeSessionFromProjects(previous.projects, deletedId) }
+            : previous,
+        );
+        if (selectedIdRef.current === deletedId) {
+          const next = sessionIdAfterDelete(known, deletedId, selectedIdRef.current);
+          if (next !== null) {
+            setSelectedId(next);
+          } else {
+            setSelectedId(null);
+            setSession(draftSession());
+            setTrajectory(null);
+            setTrajectoryError(null);
+            setTab("chat");
+          }
+        }
+        setBanner({ message: `Deleted “${deletedTitle}”. Remembered facts were kept.`, actions: [] });
+        refreshSessionsRef.current();
+      })
+      .catch((error: unknown) => {
+        setDeleteTarget(null);
+        setDeleteBusy(false);
+        setBanner({ message: `Could not delete the session: ${describeError(error)}`, actions: [] });
+      });
+  }, [client, deleteTarget]);
+
+  // P4: the clear dialog asks GET /api/sessions/clear for the exact scopes and
+  // confirmation phrases, then POSTs the phrase the user typed.
+  const openClearDialog = React.useCallback((): void => {
+    if (client === null) {
+      return;
+    }
+    setClearOpen(true);
+    setClearMetadata(null);
+    setClearError(null);
+    setClearTyped("");
+    setClearIncludeFacts(false);
+    setClearScope("project");
+    const fetchMeta = client.clearHistoryMetadata;
+    if (fetchMeta === undefined) {
+      setClearLoading(false);
+      setClearError("This server does not expose the clear-history API.");
+      return;
+    }
+    setClearLoading(true);
+    void fetchMeta
+      .call(client)
+      .then((raw) => {
+        const metadata = readClearMetadata(raw);
+        if (metadata === null) {
+          setClearError("The clear-history metadata could not be read.");
+          return;
+        }
+        setClearMetadata(metadata);
+        setClearIncludeFacts(metadata.includeFactsDefault);
+        if (metadata.scopes.length > 0) {
+          const first = metadata.scopes[0];
+          if (first !== undefined) {
+            setClearScope(first.scope);
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        setClearError(describeError(error));
+      })
+      .finally(() => {
+        setClearLoading(false);
+      });
+  }, [client]);
+
+  const cancelClearDialog = React.useCallback((): void => {
+    if (!clearBusy) {
+      setClearOpen(false);
+    }
+  }, [clearBusy]);
+
+  const confirmClear = React.useCallback((): void => {
+    if (client === null || clearMetadata === null) {
+      return;
+    }
+    const scopeInfo = clearMetadata.scopes.find((info) => info.scope === clearScope);
+    if (scopeInfo === undefined) {
+      setClearError("Choose a scope to clear.");
+      return;
+    }
+    const typed = clearTyped.trim();
+    if (typed !== scopeInfo.confirm) {
+      setClearError(`Type “${scopeInfo.confirm}” exactly to confirm.`);
+      return;
+    }
+    const clearer = client.clearSessions;
+    if (clearer === undefined) {
+      setClearError("This server does not expose the clear-history API.");
+      return;
+    }
+    setClearError(null);
+    setClearBusy(true);
+    void clearer
+      .call(client, { scope: clearScope, include_facts: clearIncludeFacts, confirm: typed })
+      .then((raw) => {
+        const counts = readClearCounts(raw);
+        setClearBusy(false);
+        setClearOpen(false);
+        setBanner({ message: clearSummaryText(clearScope, counts), actions: [] });
+        // The cleared rows may include the selection: refresh and fall back to
+        // the first remaining session only when the selected one is gone.
+        void client
+          .sessions()
+          .then((sessions) => {
+            const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+            setBoot((previous) =>
+              previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous,
+            );
+            const known = selectedIdRef.current;
+            if (known !== null && findSession(projects, known) === null) {
+              const next = firstSessionId(projects);
+              if (next !== null) {
+                setSelectedId(next);
+              } else {
+                setSelectedId(null);
+                setSession(draftSession());
+                setTrajectory(null);
+                setTrajectoryError(null);
+                setTab("chat");
+              }
+            }
+          })
+          .catch(() => undefined);
+      })
+      .catch((error: unknown) => {
+        setClearBusy(false);
+        setClearError(describeError(error));
+      });
+  }, [client, clearMetadata, clearScope, clearTyped, clearIncludeFacts]);
+
   // Opening the trajectory tab loads it when the selection pass could not.
   React.useEffect(() => {
     if (tab !== "trajectory" || client === null || selectedId === null || trajectory !== null || trajectoryLoading) {
@@ -989,6 +1368,10 @@ export function App(): React.ReactElement {
   // Esc closes the overlay/sidebar or stops a turn.
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (dialogOpenRef.current) {
+        // Dialogs own their key handling (Esc closes, Tab is trapped).
+        return;
+      }
       const command = event.metaKey || event.ctrlKey;
       if (event.key === "Escape" && showShortcuts) {
         event.preventDefault();
@@ -1104,6 +1487,15 @@ export function App(): React.ReactElement {
         onClose={() => {
           setSidebarOpen(false);
         }}
+        onRenameSession={beginRename}
+        onDeleteSession={requestDeleteSession}
+        onClearHistory={openClearDialog}
+        renameId={renameId}
+        renameValue={renameValue}
+        onRenameValueChange={setRenameValue}
+        onRenameCommit={commitRename}
+        onRenameCancel={cancelRename}
+        actionsBusy={renameBusy || deleteBusy || clearBusy}
       />
       <button
         type="button"
@@ -1160,7 +1552,7 @@ export function App(): React.ReactElement {
         <div className="main__body">
           <ErrorBoundary
             key={tab}
-            label={tab === "chat" ? "The conversation view" : "The trajectory view"}
+            label={tab === "chat" ? "The conversation view" : tab === "trajectory" ? "The trajectory view" : "The changes view"}
           >
             {tab === "chat" ? (
               sessionError !== null ? (
@@ -1207,9 +1599,20 @@ export function App(): React.ReactElement {
                   onOpenTrajectory={() => {
                     setTab("trajectory");
                   }}
+                  commands={commands}
+                  commandRuns={commandRuns}
+                  onRunCommand={runCommand}
+                  onTerminalCommand={handleTerminalCommand}
+                  onUnknownCommand={handleUnknownCommand}
+                  onOpenChanges={() => {
+                    setTab("changes");
+                  }}
+                  hasOlder={canLoadOlder(session)}
+                  loadingOlder={olderLoading}
+                  onLoadOlder={loadOlderMessages}
                 />
               )
-            ) : (
+            ) : tab === "trajectory" ? (
               <TrajectoryView
                 trajectory={trajectoryForView}
                 session={session}
@@ -1222,10 +1625,44 @@ export function App(): React.ReactElement {
                   setTab("chat");
                 }}
               />
+            ) : (
+              <ChangesView
+                session={session}
+                loading={sessionLoading}
+                error={sessionError}
+                onRefresh={refreshSession}
+                onBackToChat={() => {
+                  setTab("chat");
+                }}
+              />
             )}
           </ErrorBoundary>
         </div>
       </main>
+      {deleteTarget !== null ? (
+        <DeleteSessionDialog
+          sessionTitle={sessionTitleOf(deleteTarget)}
+          busy={deleteBusy}
+          onConfirm={confirmDeleteSession}
+          onCancel={cancelDeleteSession}
+        />
+      ) : null}
+      {clearOpen ? (
+        <ClearHistoryDialog
+          metadata={clearMetadata}
+          loading={clearLoading}
+          error={clearError}
+          scope={clearScope}
+          typed={clearTyped}
+          includeFacts={clearIncludeFacts}
+          busy={clearBusy}
+          onScopeChange={setClearScope}
+          onTypedChange={setClearTyped}
+          onIncludeFactsChange={setClearIncludeFacts}
+          onConfirm={confirmClear}
+          onCancel={cancelClearDialog}
+        />
+      ) : null}
       {showShortcuts ? (
         <ShortcutsOverlay
           onClose={() => {
