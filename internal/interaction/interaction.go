@@ -148,6 +148,12 @@ func confirmChoices() []Choice {
 	return []Choice{ChoiceApprove, ChoiceReject, ChoiceApproveAll, ChoiceQuit}
 }
 
+// neverAutoChoices is the button set for a question that always needs the user:
+// no approve-all, because a later question of the same kind still asks.
+func neverAutoChoices() []Choice {
+	return []Choice{ChoiceApprove, ChoiceReject, ChoiceQuit}
+}
+
 func yesNoChoices() []Choice {
 	return []Choice{ChoiceYes, ChoiceNo}
 }
@@ -183,19 +189,21 @@ func IndexConfirmQuestion(title string) Question {
 // or an auto-approve mode is set. The terminal prompt uses the historical
 // confirmation bytes; a data frontend distinguishes the kind and its controls.
 func SensitiveWriteQuestion(title, preview string) Question {
-	return Question{Kind: SensitiveWrite, Title: title, Detail: preview, Choices: confirmChoices(), Default: ChoiceReject}
+	return Question{Kind: SensitiveWrite, Title: title, Detail: preview, Choices: neverAutoChoices(), Default: ChoiceReject}
 }
 
 // RunWrittenFileQuestion asks before running a file the model wrote earlier in
 // the same turn. It is NEVER auto-answerable: approve-all, a plan approval,
 // --yes and a non-interactive run all refuse or require the user.
 func RunWrittenFileQuestion(file, command string) Question {
-	return Question{
-		Kind:    RunWrittenFile,
-		Title:   "this runs a file written earlier in this turn: " + file,
-		Detail:  command,
-		Choices: confirmChoices(), Default: ChoiceReject,
-	}
+	return RunWrittenFileSummaryQuestion("this runs a file written earlier in this turn: "+file, command)
+}
+
+// RunWrittenFileSummaryQuestion is the same question when the caller already
+// built the full title (agent.Confirmer's ConfirmRunWritten passes the display
+// summary). Detail is the command.
+func RunWrittenFileSummaryQuestion(summary, command string) Question {
+	return Question{Kind: RunWrittenFile, Title: summary, Detail: command, Choices: confirmChoices(), Default: ChoiceReject}
 }
 
 // UndoConfirmQuestion asks before undoing the last answer's file changes.
