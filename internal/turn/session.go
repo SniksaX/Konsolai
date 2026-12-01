@@ -364,7 +364,10 @@ func (r *Runner) identityAnswer(lang string) string {
 func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string, mem *memory.Guard, projectID *int64) Result {
 	lang := identityLanguage(r, req.Text)
 	answer := r.identityAnswer(lang)
-	sessionID := req.ResumeSession
+	sessionID := req.SessionID
+	if sessionID == "" {
+		sessionID = req.ResumeSession
+	}
 	if sessionID == "" {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(intent.Answer), req.Text)
 	}
