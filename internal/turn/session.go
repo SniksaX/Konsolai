@@ -93,6 +93,30 @@ func ApplyResume(newSession bool, dec intent.Decision, cands []ResumeCandidate) 
 	return cands[dec.ContinuesSession-1]
 }
 
+// SessionMode clamps a routed or requested intent to one the sessions schema
+// accepts. An unknown value falls back to answer.
+func SessionMode(intent string) string {
+	switch intent {
+	case "answer", "lookup", "act", "build", "howto", "do", "code":
+		return intent
+	}
+	return "answer"
+}
+
+// UpdateSessionRoute fills the routed intent, serving model and project into a
+// session row the frontend created before the intent was known. A no-op when
+// memory has no service.
+func UpdateSessionRoute(ctx context.Context, mem *memory.Guard, sessionID, intent, model string, projectID *int64) error {
+	if sessionID == "" {
+		return nil
+	}
+	svc := mem.Service()
+	if svc == nil {
+		return nil
+	}
+	return svc.UpdateSessionRoute(ctx, sessionID, SessionMode(intent), model, projectID)
+}
+
 func CreateSession(ctx context.Context, mem *memory.Guard, prof config.Profile, projectID *int64, cwd, mode, request string) string {
 	svc := mem.Service()
 	if svc == nil {
@@ -370,6 +394,11 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 	}
 	if sessionID == "" {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(intent.Answer), req.Text)
+	}
+	if req.UpdateRouting {
+		if err := UpdateSessionRoute(ctx, mem, sessionID, string(intent.Answer), r.Profile.MainModelID(), projectID); err != nil {
+			fmt.Fprintln(r.errw(), "konsolai: update session route:", err)
+		}
 	}
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	user := llm.Message{Role: llm.RoleUser, Content: req.Text}
