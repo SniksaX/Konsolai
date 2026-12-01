@@ -351,6 +351,23 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 	return id, nil
 }
 
+// UpdateSessionRoute writes the routed intent, serving model and project onto an
+// existing session row. The web frontend creates the row before the intent is
+// known, so the turn fills these in once the router has decided.
+func (s *Store) UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	_, err := s.pool.Exec(ctx, `
+		UPDATE sessions
+		SET mode = $2, model = $3, project_id = COALESCE($4, project_id), last_activity_at = now()
+		WHERE id = $1::uuid`,
+		id, mode, model, projectID)
+	if err != nil {
+		return fmt.Errorf("store: update session route: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) TouchSession(ctx context.Context, id string) error {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
