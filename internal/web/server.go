@@ -87,6 +87,12 @@ type Server struct {
 	turnMu sync.Mutex
 	active *liveTurn
 	last   *liveTurn
+
+	// cookieMu guards cookies, the values this process issued at the token
+	// exchange. A request is authenticated only with one of them, so a local
+	// process cannot forge a long cookie and skip the exchange.
+	cookieMu sync.Mutex
+	cookies  map[string]struct{}
 }
 
 // New builds a server. It never listens.
@@ -112,7 +118,7 @@ func New(opts Options) (*Server, error) {
 	if opts.Version == "" {
 		opts.Version = "0.7.0"
 	}
-	s := &Server{opts: opts, token: tok, dist: dist}
+	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{}}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
@@ -197,12 +203,22 @@ func (s *Server) security(next http.Handler) http.Handler {
 func (s *Server) newCookie() *http.Cookie {
 	var b [32]byte
 	_, _ = rand.Read(b[:])
-	return &http.Cookie{Name: cookieName, Value: hex.EncodeToString(b[:]), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	value := hex.EncodeToString(b[:])
+	s.cookieMu.Lock()
+	s.cookies[value] = struct{}{}
+	s.cookieMu.Unlock()
+	return &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
 }
 
 func (s *Server) authorized(r *http.Request) bool {
 	c, err := r.Cookie(cookieName)
-	return err == nil && len(c.Value) >= 32
+	if err != nil || len(c.Value) < 32 {
+		return false
+	}
+	s.cookieMu.Lock()
+	_, ok := s.cookies[c.Value]
+	s.cookieMu.Unlock()
+	return ok
 }
 
 func (s *Server) routes() http.Handler {
