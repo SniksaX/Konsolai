@@ -126,8 +126,12 @@ type Request struct {
 	// candidate: a new empty session keeps its id, and no other session is
 	// resumed by cwd or idle time.
 	SessionID string
-	KeepOpen  bool
-	Cwd       string
+	// UpdateRouting makes the turn write the routed intent, the serving model
+	// and the project onto a session row the frontend pre-created before the
+	// routing decision (the local web UI).
+	UpdateRouting bool
+	KeepOpen      bool
+	Cwd           string
 }
 
 type Result struct {
