@@ -16,6 +16,8 @@ import type {
   TurnCreated,
   TurnRequest,
 } from "./types";
+import { createDeduper, decideReconnect, isTerminalType } from "./stream";
+import type { StreamEnd } from "./stream";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -45,6 +47,8 @@ export interface StreamHandlers {
   readonly onError: (error: Error) => void;
   readonly onOpen?: () => void;
   readonly onIdle?: () => void;
+  /** Called once when the stream ends for good (terminal frame or retries spent). */
+  readonly onClosed?: () => void;
   readonly onReconnect?: (attempt: number) => void;
 }
 
@@ -159,8 +163,9 @@ function streamDelay(ms: number): Promise<void> {
 
 // readEventStream parses one text/event-stream body. It returns the last SSE id
 // seen so a reconnect can send it as Last-Event-ID, and emits whole frames at
-// each blank line (comments are the 20 s keepalives).
-async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame: StreamFrame) => void): Promise<string> {
+// each blank line (comments are the 20 s keepalives). The callback returns true
+// to stop reading at once (a terminal frame ended the turn).
+async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame: StreamFrame) => boolean): Promise<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -168,22 +173,25 @@ async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame
   let currentId = "";
   let currentEvent = "";
   let data: string[] = [];
-  const dispatch = (): void => {
+  let stopped = false;
+  const dispatch = (): boolean => {
+    let stop = false;
     if (currentId.length > 0) {
       lastId = currentId;
     }
     if (currentEvent.length > 0 && data.length > 0) {
       const frame = parseFrame(currentEvent, currentId, data.join("\n"));
       if (frame !== null) {
-        onFrame(frame);
+        stop = onFrame(frame);
       }
     }
     currentId = "";
     currentEvent = "";
     data = [];
+    return stop;
   };
   try {
-    for (;;) {
+    outer: for (;;) {
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -200,7 +208,10 @@ async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame
           line = line.slice(0, -1);
         }
         if (line === "") {
-          dispatch();
+          if (dispatch()) {
+            stopped = true;
+            break outer;
+          }
           continue;
         }
         if (line.startsWith(":")) {
@@ -221,9 +232,11 @@ async function readEventStream(body: ReadableStream<Uint8Array>, onFrame: (frame
         }
       }
     }
-    buffer += decoder.decode();
-    if (buffer.length > 0 && buffer.endsWith("\n")) {
-      dispatch();
+    if (!stopped) {
+      buffer += decoder.decode();
+      if (buffer.length > 0 && buffer.endsWith("\n")) {
+        dispatch();
+      }
     }
   } finally {
     reader.releaseLock();
@@ -290,9 +303,13 @@ export class ApiClient implements WebClient {
     let stopped = false;
     let lastEventId = target.lastEventId ?? "";
     let attempt = 0;
+    let unexpectedCount = 0;
+    const seen = createDeduper();
     const run = async (): Promise<void> => {
       while (!stopped) {
-        let clean = false;
+        let end: StreamEnd = "error";
+        let sawFreshFrame = false;
+        let terminal = false;
         try {
           const headers: Record<string, string> = { Accept: "text/event-stream" };
           if (lastEventId.length > 0) {
@@ -325,25 +342,41 @@ export class ApiClient implements WebClient {
           attempt = 0;
           handlers.onOpen?.();
           lastEventId = await readEventStream(response.body, (frame) => {
-            if (frame.id !== null) {
-              lastEventId = frame.id;
+            if (!seen(frame.id)) {
+              return false;
+            }
+            sawFreshFrame = true;
+            const isTerminal = isTerminalType(frame.type);
+            if (isTerminal) {
+              terminal = true;
             }
             handlers.onEvent(frame);
+            return isTerminal;
           });
-          clean = true;
+          end = terminal ? "terminal" : "unexpected";
         } catch (error) {
           if (stopped) {
             return;
           }
           handlers.onError(error instanceof Error ? error : new Error("event stream failed"));
+          end = "error";
         }
         if (stopped) {
           return;
         }
-        attempt += 1;
-        if (!clean) {
-          handlers.onReconnect?.(attempt);
+        const decision = decideReconnect(end, unexpectedCount, sawFreshFrame);
+        unexpectedCount = decision.count;
+        if (!decision.reconnect) {
+          // A terminal frame, or a clean end whose retry budget is spent: stop
+          // for good so a finished turn is never replayed in a loop.
+          if (terminal) {
+            controller.abort();
+          }
+          handlers.onClosed?.();
+          return;
         }
+        attempt += 1;
+        handlers.onReconnect?.(attempt);
         const wait = Math.min(streamRetryMaxMs, streamRetryBaseMs * 2 ** Math.min(attempt - 1, 4));
         await streamDelay(wait);
       }
