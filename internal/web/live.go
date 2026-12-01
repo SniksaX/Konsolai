@@ -28,28 +28,58 @@ type frame struct {
 }
 
 type liveTurn struct {
-	id      string
-	session string
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	frames  []frame
-	subs    map[chan frame]struct{}
-	done    bool
-	exit    int
-	pending map[string]*pendingQuestion
-	cancelC chan struct{}
+	id        string
+	session   string
+	cancel    context.CancelFunc
+	startedAt time.Time
+	intent    string
+	model     string
+
+	mu        sync.Mutex
+	frames    []frame
+	nextID    uint64
+	subs      map[chan struct{}]struct{}
+	done      bool
+	exit      int
+	cancelled bool
+	pending   map[string]*pendingQuestion
+	cancelC   chan struct{}
+}
+
+// activeTurnJSON is the discovery view of the one running turn. It is served by
+// GET /api/turns/active and embedded as active_turn in the bootstrap and in the
+// owning session's detail, so a reattaching page can rebuild its live state.
+type activeTurnJSON struct {
+	TurnID          string          `json:"turn_id"`
+	SessionID       string          `json:"session_id"`
+	Status          string          `json:"status"`
+	StartedAt       string          `json:"started_at"`
+	Intent          string          `json:"intent"`
+	Model           string          `json:"model"`
+	PendingQuestion json.RawMessage `json:"pending_question"`
+	LastEventID     uint64          `json:"last_event_id"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
 // under turnMu before starting runTurn, so a turn that finishes at once can
 // never leave a stale active pointer behind.
-func (s *Server) newTurn(ctx context.Context, sessionID string) (*liveTurn, context.Context) {
+func (s *Server) newTurn(ctx context.Context, sessionID string, req TurnRequest) (*liveTurn, context.Context) {
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	lt := &liveTurn{id: randomID(), session: sessionID, cancel: cancel, subs: map[chan frame]struct{}{}, cancelC: make(chan struct{})}
+	model := req.Model
+	if model == "" {
+		model = s.mainModelID()
+	}
+	lt := &liveTurn{
+		id: randomID(), session: sessionID, cancel: cancel, startedAt: time.Now().UTC(),
+		intent: req.Intent, model: model,
+		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
+	}
 	return lt, tctx
 }
 
-// runTurn runs one turn on the shared core and closes its stream.
+// runTurn runs one turn on the shared core and closes its stream. Every path
+// ends with exactly one turn_ended frame, then stream_closed, and frees the
+// active slot, so a page can never be left without a terminal frame.
 func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	req.SessionID = lt.session
 	sink := &webSink{server: s, turn: lt}
@@ -63,26 +93,95 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	auto := func() bool { return approval == "all_safe" }
 	ask := NewInteractor(auto, &webTransport{turn: lt})
 	res := s.opts.StartTurn(tctx, req, sink, ask)
+	end := sink.takeEnded()
+	if end == nil {
+		// The starter returned without publishing a turn_ended (a pre-turn
+		// configuration failure, for instance); synthesize the terminal frame so
+		// the page always gets a status and exit code.
+		end = &turnEnd{status: statusFor(res.ExitCode), exitCode: res.ExitCode}
+	}
+	if lt.wasCancelled() && (end.exitCode == 3 || end.exitCode == 130) {
+		end.exitCode = 130
+		end.status = event.StatusAborted
+	}
+	lt.publishEnded(end)
 	// Free the active slot before the final frame is published: once a client
 	// has seen stream_closed, a session stream request must already answer 204
 	// instead of replaying the finished turn.
+	s.freeActive(lt)
+	lt.finish(end.exitCode)
+}
+
+// freeActive clears the active slot if it still names this turn.
+func (s *Server) freeActive(lt *liveTurn) {
 	s.turnMu.Lock()
 	if s.active == lt {
 		s.active = nil
 	}
 	s.turnMu.Unlock()
-	lt.finish(res.ExitCode)
 }
 
+// turnEnd is the terminal state of one turn before it is framed: the closed
+// status and exit code plus a short sanitized reason for a failed or aborted
+// turn.
+type turnEnd struct {
+	status   string
+	exitCode int
+	reason   string
+}
+
+// turnEndedData is the wire payload of a turn_ended frame.
+type turnEndedData struct {
+	Status   string `json:"status"`
+	ExitCode int    `json:"exit_code"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// publishEnded publishes the single turn_ended frame of the turn.
+func (lt *liveTurn) publishEnded(end *turnEnd) {
+	payload, err := json.Marshal(map[string]any{
+		"version": event.Version, "type": "turn_ended",
+		"data": turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason},
+	})
+	if err != nil {
+		return
+	}
+	lt.publish("turn_ended", payload)
+}
+
+// finish publishes the final stream_closed frame and closes the turn. The done
+// flag and the terminal frame become visible in the same critical section, so a
+// page that opens the stream in that instant always sees the terminal frame
+// before the connection ends.
 func (lt *liveTurn) finish(code int) {
 	lt.mu.Lock()
+	if lt.done {
+		lt.mu.Unlock()
+		return
+	}
 	lt.done = true
 	lt.exit = code
-	close(lt.cancelC)
-	lt.mu.Unlock()
 	data, _ := json.Marshal(map[string]any{"exit_code": code, "status": statusFor(code)})
-	lt.publish("stream_closed", data)
+	subs := lt.appendLocked("stream_closed", data)
+	lt.mu.Unlock()
+	notifySubs(subs)
+	close(lt.cancelC)
 	lt.cancel()
+}
+
+// markCancelled records the user's stop request so the end frame reports the
+// cancellation even when the core exits with its generic abort code.
+func (lt *liveTurn) markCancelled() {
+	lt.mu.Lock()
+	lt.cancelled = true
+	lt.mu.Unlock()
+	lt.cancel()
+}
+
+func (lt *liveTurn) wasCancelled() bool {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	return lt.cancelled
 }
 
 func statusFor(code int) string {
@@ -98,40 +197,143 @@ func statusFor(code int) string {
 	}
 }
 
+// publish appends one frame to the ring and wakes the live subscribers.
 func (lt *liveTurn) publish(typ string, data []byte) {
 	lt.mu.Lock()
-	lt.frames = append(lt.frames, frame{id: uint64(len(lt.frames) + 1), typ: typ, data: data})
+	subs := lt.appendLocked(typ, data)
+	lt.mu.Unlock()
+	notifySubs(subs)
+}
+
+// appendLocked appends one frame to the ring and returns the subscribers to
+// wake. The id is monotonic: after the ring evicts the oldest frames the ids
+// never repeat, so a reconnecting page can dedupe and resume by Last-Event-ID.
+func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
+	lt.nextID++
+	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data})
 	if len(lt.frames) > ringMax {
 		lt.frames = lt.frames[len(lt.frames)-ringMax:]
 	}
-	f := lt.frames[len(lt.frames)-1]
-	subs := make([]chan frame, 0, len(lt.subs))
+	subs := make([]chan struct{}, 0, len(lt.subs))
 	for ch := range lt.subs {
 		subs = append(subs, ch)
 	}
-	lt.mu.Unlock()
+	return subs
+}
+
+func notifySubs(subs []chan struct{}) {
 	for _, ch := range subs {
 		select {
-		case ch <- f:
+		case ch <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// questionPayload builds the question object a question frame carries; the
+// active turn API publishes the very same object as pending_question.
+func questionPayload(p *pendingQuestion) []byte {
+	choices := make([]map[string]string, 0, len(p.q.Choices))
+	for _, c := range p.q.Choices {
+		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"question_id": p.id, "kind": p.q.Kind.String(), "title": p.q.Title, "detail": p.q.Detail,
+		"choices": choices, "default": string(p.q.Default),
+	})
+	return payload
+}
+
+// view snapshots the discovery fields of the running turn.
+func (lt *liveTurn) view() activeTurnJSON {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	return activeTurnJSON{
+		TurnID: lt.id, SessionID: lt.session, Status: "running",
+		StartedAt: lt.startedAt.UTC().Format(time.RFC3339),
+		Intent:    lt.intent, Model: lt.model,
+		PendingQuestion: lt.pendingQuestionJSONLocked(),
+		LastEventID:     lt.nextID,
+	}
+}
+
+func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
+	// At most one core question is open at a time; picking the lowest id keeps
+	// the view stable if an adapter ever publishes two.
+	var chosen *pendingQuestion
+	for _, p := range lt.pending {
+		if chosen == nil || p.id < chosen.id {
+			chosen = p
+		}
+	}
+	if chosen == nil {
+		return nil
+	}
+	return questionPayload(chosen)
+}
+
+// activeTurnView is the running turn, or nil when the process is idle.
+func (s *Server) activeTurnView() *activeTurnJSON {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.active == nil {
+		return nil
+	}
+	view := s.active.view()
+	return &view
+}
+
+// activeTurnForSession is the running turn when it belongs to the session.
+func (s *Server) activeTurnForSession(sessionID string) *activeTurnJSON {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if s.active == nil || s.active.session != sessionID {
+		return nil
+	}
+	view := s.active.view()
+	return &view
 }
 
 type webSink struct {
 	server *Server
 	turn   *liveTurn
 	mu     sync.Mutex
+	ended  *turnEnd
 }
 
 func (w *webSink) WantsPlanEvents() bool { return true }
 
+// takeEnded returns the turn_ended the core published, and forgets it. The
+// server publishes it itself once it knows the reason and the final exit code,
+// so exactly one terminal frame reaches the ring.
+func (w *webSink) takeEnded() *turnEnd {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	end := w.ended
+	w.ended = nil
+	return end
+}
+
+func (w *webSink) recordEnded(e event.TurnEnded) {
+	w.mu.Lock()
+	if w.ended == nil {
+		w.ended = &turnEnd{status: e.Status, exitCode: e.ExitCode}
+	}
+	w.mu.Unlock()
+}
+
 func (w *webSink) Emit(e event.Event) {
-	if started, ok := e.(event.TurnStarted); ok && w.turn.session != "" {
-		// The turn belongs to the session the server resolved before the run,
-		// so the opening frame names it for the page.
-		started.Session = w.turn.session
-		e = started
+	switch ended := e.(type) {
+	case event.TurnStarted:
+		if w.turn.session != "" {
+			// The turn belongs to the session the server resolved before the run,
+			// so the opening frame names it for the page.
+			ended.Session = w.turn.session
+			e = ended
+		}
+	case event.TurnEnded:
+		w.recordEnded(ended)
+		return
 	}
 	data, err := event.Marshal(e)
 	if err != nil {
@@ -150,12 +352,23 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := r.URL.Query().Get("session")
+	turnID := r.URL.Query().Get("turn")
 	s.turnMu.Lock()
 	active := s.active
 	last := s.last
 	s.turnMu.Unlock()
 	var lt *liveTurn
-	if session != "" {
+	switch {
+	case turnID != "":
+		// A turn stream names exactly one turn: the live one, or the last
+		// finished one so a reattaching page can replay its ring. It never
+		// silently streams a different turn.
+		if active != nil && active.id == turnID {
+			lt = active
+		} else if last != nil && last.id == turnID {
+			lt = last
+		}
+	case session != "":
 		// A session stream exists only while that session's turn is the active
 		// one; a finished turn is never replayed on a session stream.
 		if active == nil || active.session != session {
@@ -163,14 +376,14 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		lt = active
-	} else {
+	default:
 		lt = active
 		if lt == nil {
 			lt = last
 		}
 	}
 	if lt == nil {
-		if r.URL.Query().Get("turn") != "" {
+		if turnID != "" || session != "" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -188,76 +401,75 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	// Subscribe before the first snapshot: a frame published in between only
+	// sets the wake signal, so the pull loop below never misses or repeats one.
 	lastID, _ := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64)
+	signal := make(chan struct{}, 1)
 	lt.mu.Lock()
-	frames := append([]frame(nil), lt.frames...)
-	done := lt.done
-	ch := make(chan frame, 64)
-	if !done {
-		lt.subs[ch] = struct{}{}
+	if lastID > 0 && len(lt.frames) > 0 && lastID < lt.frames[0].id-1 {
+		reset, _ := json.Marshal(map[string]any{"version": event.Version, "type": "context_reset", "data": map[string]any{"reason": "history evicted"}})
+		_, _ = fmt.Fprintf(w, "event: context_reset\ndata: %s\n\n", reset)
+		lastID = lt.frames[0].id - 1
 	}
+	lt.subs[signal] = struct{}{}
 	lt.mu.Unlock()
+	defer s.closeSub(lt, signal)
+
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
 
 	writeFrame := func(f frame) bool {
-		if f.id <= lastID {
-			return true
-		}
 		_, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", f.id, f.typ, f.data)
 		return err == nil
 	}
-	if lastID > 0 && len(frames) > 0 && lastID < frames[0].id {
-		reset, _ := json.Marshal(map[string]any{"reason": "history evicted"})
-		_, _ = fmt.Fprintf(w, "event: context_reset\ndata: %s\n\n", reset)
-	}
-	sentClosed := false
-	for _, f := range frames {
-		if !writeFrame(f) {
-			s.closeSub(lt, ch)
+	sent := lastID
+	for {
+		frames, done := lt.framesAfter(sent)
+		for _, f := range frames {
+			if !writeFrame(f) {
+				return
+			}
+			sent = f.id
+			if f.typ == "stream_closed" {
+				flusher.Flush()
+				return
+			}
+		}
+		if len(frames) > 0 {
+			flusher.Flush()
+		}
+		if done {
 			return
 		}
-		if f.typ == "stream_closed" {
-			sentClosed = true
-		}
-	}
-	flusher.Flush()
-	if done {
-		s.closeSub(lt, ch)
-		return
-	}
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-	for {
 		select {
 		case <-r.Context().Done():
-			s.closeSub(lt, ch)
 			return
 		case <-ticker.C:
 			_, _ = io.WriteString(w, ": keepalive\n\n")
 			flusher.Flush()
-		case f, ok := <-ch:
-			if !ok {
-				return
-			}
-			if !writeFrame(f) {
-				s.closeSub(lt, ch)
-				return
-			}
-			flusher.Flush()
-			if f.typ == "stream_closed" {
-				sentClosed = true
-			}
-			if sentClosed {
-				s.closeSub(lt, ch)
-				return
-			}
+		case <-signal:
 		}
 	}
 }
 
-func (s *Server) closeSub(lt *liveTurn, ch chan frame) {
+func (s *Server) closeSub(lt *liveTurn, ch chan struct{}) {
 	lt.mu.Lock()
 	delete(lt.subs, ch)
 	lt.mu.Unlock()
+}
+
+// framesAfter returns every ring frame newer than id, in id order, plus whether
+// the turn has finished.
+func (lt *liveTurn) framesAfter(id uint64) ([]frame, bool) {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	out := make([]frame, 0, len(lt.frames))
+	for _, f := range lt.frames {
+		if f.id > id {
+			out = append(out, f)
+		}
+	}
+	return out, lt.done
 }
 
 func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +518,7 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	lt, tctx := s.newTurn(r.Context(), sessionID)
+	lt, tctx := s.newTurn(r.Context(), sessionID, req)
 	s.active = lt
 	s.last = lt
 	s.turnMu.Unlock()
@@ -376,6 +588,10 @@ func (s *Server) modelAllowed(name string) bool {
 
 func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/turns/")
+	if path == "active" {
+		s.activeTurnHTTP(w, r)
+		return
+	}
 	id, action, ok := strings.Cut(path, "/")
 	_ = id
 	if ok && action == "cancel" && r.Method == http.MethodPost {
@@ -386,7 +602,7 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "turn not found")
 			return
 		}
-		lt.cancel()
+		lt.markCancelled()
 		s.turnMu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -396,6 +612,20 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found", "turn not found")
+}
+
+// activeTurnHTTP serves GET /api/turns/active: 204 when no turn runs, else the
+// discovery view a page uses to attach to (or stop) a turn it did not start.
+func (s *Server) activeTurnHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	if view := s.activeTurnView(); view != nil {
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func randomID() string {
