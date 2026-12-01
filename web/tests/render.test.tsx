@@ -13,6 +13,7 @@ import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { TrajectoryView } from "../src/components/TrajectoryView";
+import { ApiClient } from "../src/api";
 import { KNOWN_FRAME_TYPES, createLiveState, reduceLive } from "../src/live";
 import type { Bootstrap, Question, QuestionKind, SessionDetail, TrajectoryEvent } from "../src/types";
 
@@ -557,4 +558,174 @@ test("Unknown frames are logged once and never rendered", () => {
     renderChat();
   });
   assert.deepEqual(errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// Event-stream reattach loop (C2): the bundled bundle can run the real
+// ApiClient against a fake fetch/window, so the probe-before-reconnect rule is
+// tested end to end instead of only through the pure policy.
+// ---------------------------------------------------------------------------
+
+interface FakeTimers {
+  readonly timers: (() => void)[];
+}
+
+function installFakeStreamEnvironment(): { timers: FakeTimers; restore: () => void } {
+  const global = globalThis as Record<string, unknown>;
+  const realWindow = global["window"];
+  const realFetch = globalThis.fetch;
+  const timers: (() => void)[] = [];
+  const fakeWindow = {
+    location: { origin: "http://127.0.0.1:1" },
+    setTimeout: (callback: () => void) => {
+      timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout: () => undefined,
+  };
+  global["window"] = fakeWindow;
+  // Deliver streamDelay waits immediately so the retry loop has no real sleeps.
+  const flush = setInterval(() => {
+    const pending = timers.splice(0, timers.length);
+    for (const callback of pending) {
+      callback();
+    }
+  }, 1);
+  return {
+    timers: { timers },
+    restore: () => {
+      clearInterval(flush);
+      global["window"] = realWindow;
+      globalThis.fetch = realFetch;
+    },
+  };
+}
+
+function waitFor(condition: () => boolean, label: string, timeoutMs = 4000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const tick = (): void => {
+      if (condition()) {
+        resolve();
+        return;
+      }
+      if (Date.now() - started > timeoutMs) {
+        reject(new Error(`deadline exceeded waiting for ${label}`));
+        return;
+      }
+      setTimeout(tick, 5);
+    };
+    tick();
+  });
+}
+
+test("ApiClient keeps reconnecting while the active probe says the turn runs", async () => {
+  const environment = installFakeStreamEnvironment();
+  try {
+    let fetchCalls = 0;
+    let probeCalls = 0;
+    globalThis.fetch = (() => {
+      fetchCalls += 1;
+      return Promise.reject(new Error("network down"));
+    }) as unknown as typeof fetch;
+    const client = new ApiClient();
+    let closedReason: string | null = null;
+    let idleCalls = 0;
+    client.openEvents(
+      { turn: "turn-1" },
+      {
+        onEvent: () => undefined,
+        onError: () => undefined,
+        onReconnect: () => undefined,
+        onIdle: () => {
+          idleCalls += 1;
+        },
+        onClosed: (reason) => {
+          closedReason = reason;
+        },
+        probeActive: async () => {
+          probeCalls += 1;
+          return probeCalls <= 2 ? "active" : "idle";
+        },
+      },
+    );
+    await waitFor(() => closedReason !== null, "stream close after an idle probe");
+    assert.equal(closedReason, "idle");
+    assert.equal(fetchCalls, 3);
+    assert.equal(probeCalls, 3);
+    assert.equal(idleCalls, 1);
+  } finally {
+    environment.restore();
+  }
+});
+
+test("ApiClient stops at turn_ended without probing the active turn", async () => {
+  const environment = installFakeStreamEnvironment();
+  try {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            'id: 7\nevent: turn_ended\ndata: {"version":1,"type":"turn_ended","data":{"status":"failed","exit_code":1,"reason":"boom"}}\n\n',
+          ),
+        );
+        controller.close();
+      },
+    });
+    globalThis.fetch = (async () => ({ status: 200, ok: true, body })) as unknown as typeof fetch;
+    const client = new ApiClient();
+    const types: string[] = [];
+    let closedReason: string | null = null;
+    let probeCalls = 0;
+    client.openEvents(
+      { turn: "turn-1" },
+      {
+        onEvent: (frame) => {
+          types.push(frame.type);
+        },
+        onError: () => undefined,
+        onClosed: (reason) => {
+          closedReason = reason;
+        },
+        probeActive: async () => {
+          probeCalls += 1;
+          return "active";
+        },
+      },
+    );
+    await waitFor(() => closedReason !== null, "terminal stream close");
+    assert.equal(closedReason, "terminal");
+    assert.deepEqual(types, ["turn_ended"]);
+    assert.equal(probeCalls, 0);
+  } finally {
+    environment.restore();
+  }
+});
+
+test("ApiClient reports idle on a 204 without reconnecting", async () => {
+  const environment = installFakeStreamEnvironment();
+  try {
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return { status: 204, ok: true };
+    }) as unknown as typeof fetch;
+    const client = new ApiClient();
+    let idleCalls = 0;
+    client.openEvents(
+      { turn: "turn-1" },
+      {
+        onEvent: () => undefined,
+        onError: () => undefined,
+        onIdle: () => {
+          idleCalls += 1;
+        },
+        probeActive: async () => "active",
+      },
+    );
+    await waitFor(() => idleCalls === 1, "idle callback");
+    assert.equal(fetchCalls, 1);
+  } finally {
+    environment.restore();
+  }
 });
