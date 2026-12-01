@@ -2,6 +2,7 @@
 // carries the HttpOnly session cookie set by the first token exchange.
 
 import type {
+  ActiveTurn,
   AnswerRequest,
   ApiErrorBody,
   ApiErrorCode,
@@ -16,8 +17,9 @@ import type {
   TurnCreated,
   TurnRequest,
 } from "./types";
-import { createDeduper, decideReconnect, isTerminalType } from "./stream";
-import type { StreamEnd } from "./stream";
+import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, reconnectDelayMs } from "./stream";
+import type { ActiveProbe, StreamEnd } from "./stream";
+import { logUnknownFrameType, readActiveTurn } from "./live";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -42,20 +44,34 @@ export interface StreamTarget {
   readonly lastEventId?: string;
 }
 
+/** Why an event stream stopped for good. */
+export type StreamCloseReason = "terminal" | "idle" | "gave-up";
+
 export interface StreamHandlers {
   readonly onEvent: (frame: StreamFrame) => void;
   readonly onError: (error: Error) => void;
   readonly onOpen?: () => void;
+  /** The server answered 204: it has no active turn for this target. */
   readonly onIdle?: () => void;
-  /** Called once when the stream ends for good (terminal frame or retries spent). */
-  readonly onClosed?: () => void;
+  /** Called once when the stream ends for good. */
+  readonly onClosed?: (reason: StreamCloseReason) => void;
   readonly onReconnect?: (attempt: number) => void;
+  /**
+   * When set, the stream asks the server whether the turn is still running
+   * after every non-terminal end and keeps reconnecting for as long as the
+   * answer is "active". Without it the legacy bounded policy applies.
+   */
+  readonly probeActive?: () => Promise<ActiveProbe> | ActiveProbe;
 }
 
 export interface WebClient {
   bootstrap(): Promise<Bootstrap>;
   /** Optional because an older adapter may not expose GET /api/status yet. */
   status?(): Promise<StatusResponse>;
+  /** Optional because an older server may not expose the active-turn API. */
+  activeTurn?(): Promise<ActiveTurn | null>;
+  /** Optional: cancel whatever turn is active, when this tab does not know its id. */
+  cancelActiveTurn?(): Promise<void>;
   sessions(query?: SessionsQuery): Promise<SessionsResponse>;
   session(id: string): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
@@ -140,6 +156,9 @@ function parseFrame(eventName: string, id: string, raw: string): StreamFrame | n
         ? declared
         : null;
     if (type === null) {
+      if (typeof declared === "string" && declared.length > 0) {
+        logUnknownFrameType(declared);
+      }
       return null;
     }
     return {
@@ -151,9 +170,6 @@ function parseFrame(eventName: string, id: string, raw: string): StreamFrame | n
     return null;
   }
 }
-
-const streamRetryBaseMs = 1000;
-const streamRetryMaxMs = 15000;
 
 function streamDelay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -251,6 +267,30 @@ export class ApiClient implements WebClient {
 
   async status(): Promise<StatusResponse> {
     return this.request<StatusResponse>("/api/status");
+  }
+
+  async activeTurn(): Promise<ActiveTurn | null> {
+    const response = await fetch("/api/turns/active", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (response.status === 204) {
+      return null;
+    }
+    if (!response.ok) {
+      throw await errorFrom(response, "GET", "/api/turns/active");
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return null;
+    }
+    return readActiveTurn(body);
+  }
+
+  async cancelActiveTurn(): Promise<void> {
+    await this.requestEmpty("/api/turns/active/cancel", { method: "POST" });
   }
 
   async sessions(query?: SessionsQuery): Promise<SessionsResponse> {
@@ -364,21 +404,53 @@ export class ApiClient implements WebClient {
         if (stopped) {
           return;
         }
+        if (terminal) {
+          // A terminal frame ends a turn for good: never replay it in a loop.
+          controller.abort();
+          handlers.onClosed?.("terminal");
+          return;
+        }
+        if (handlers.probeActive !== undefined) {
+          // Active-turn stream: the server, not the retry budget, decides
+          // whether the turn is still running. This is what keeps a reloaded
+          // or newly opened tab following an orphaned turn to its end.
+          let probe: ActiveProbe = "unknown";
+          try {
+            probe = await handlers.probeActive();
+          } catch {
+            probe = "unknown";
+          }
+          if (stopped) {
+            return;
+          }
+          const base = sawFreshFrame ? 0 : unexpectedCount;
+          const activeDecision = decideActiveReconnect(end, probe, base);
+          unexpectedCount = activeDecision.count;
+          if (!activeDecision.reconnect) {
+            if (probe === "idle") {
+              handlers.onIdle?.();
+              handlers.onClosed?.("idle");
+            } else {
+              handlers.onClosed?.("gave-up");
+            }
+            return;
+          }
+          attempt += 1;
+          handlers.onReconnect?.(attempt);
+          await streamDelay(reconnectDelayMs(attempt));
+          continue;
+        }
         const decision = decideReconnect(end, unexpectedCount, sawFreshFrame);
         unexpectedCount = decision.count;
         if (!decision.reconnect) {
-          // A terminal frame, or a clean end whose retry budget is spent: stop
-          // for good so a finished turn is never replayed in a loop.
-          if (terminal) {
-            controller.abort();
-          }
-          handlers.onClosed?.();
+          // A clean end whose retry budget is spent: stop for good so a
+          // finished turn is never replayed in a loop.
+          handlers.onClosed?.("gave-up");
           return;
         }
         attempt += 1;
         handlers.onReconnect?.(attempt);
-        const wait = Math.min(streamRetryMaxMs, streamRetryBaseMs * 2 ** Math.min(attempt - 1, 4));
-        await streamDelay(wait);
+        await streamDelay(reconnectDelayMs(attempt));
       }
     };
     void run();
