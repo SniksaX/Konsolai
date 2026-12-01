@@ -465,6 +465,15 @@ export function turnEndedNotice(end: TurnEnd): NoticeData {
   return { level: "muted", text: `finished · exit 0${reason}` };
 }
 
+/**
+ * shouldRestartStream tells App whether a same-turn reattach must reopen the
+ * event stream: after a gave-up close the stream is offline and the stream
+ * effect (keyed by the turn id) would otherwise never run again.
+ */
+export function shouldRestartStream(phase: string): boolean {
+  return phase === "idle" || phase === "offline";
+}
+
 /** The exit-badge text plus the reason, for the footer. */
 export function turnOutcomeLabel(outcome: TurnOutcome): string {
   const base = outcome.exitCode === 6 ? `refused · exit 6` : `${outcome.status} · exit ${outcome.exitCode}`;
