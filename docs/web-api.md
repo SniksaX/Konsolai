@@ -6,6 +6,7 @@
 
 - First exchange: `GET /?token=<256-bit-token>` sets `konsolai_web=<new-token>; HttpOnly; SameSite=Strict; Path=/` and redirects (302) to `/`. The token is compared in constant time. Every later API, SSE and asset request with a cookie value the server issued at an exchange is accepted; a request without one gets `401 {"error":{"code":"unauthorized","message":...}}`.
 - `Host` must be `127.0.0.1:<port>` or `localhost:<port>`. `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`. A mismatch gets `403`.
+- Every non-GET request must carry an `Origin` for `http://127.0.0.1:<port>` or `http://localhost:<port>`: a missing or foreign `Origin` gets `403`, so a page that is not this server cannot rename, delete or clear history through the cookie alone.
 - No CORS headers are ever sent. Every response sets:
   - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
@@ -13,6 +14,7 @@
 - Request bodies are capped at 1 MiB; asset paths are cleaned and must stay under the embedded `dist/`.
 - Server-side markdown uses goldmark with raw HTML disabled and unsafe links disabled; output is sanitized HTML with chroma classes. The browser never parses model-controlled HTML otherwise.
 - Secrets never cross the API: no environment values, no secrets file, no raw config, no MCP command lines.
+- Destructive history routes are `DELETE`/`POST` only and there is no model tool for them. The commands route runs only the read-only Data-class commands: never a shell command, a tool or a model request.
 
 ## Bootstrap
 
@@ -35,20 +37,41 @@
 ```json
 {"projects": [{"id": "…", "name": "…", "sessions": [{"id": "…", "title": "…", "status": "finished|failed|active", "age_ms": 120000, "updated_at": "RFC3339"}]}]}
 ```
-`GET /api/sessions/{id}` → `200`
+`GET /api/sessions/{id}?limit=<n>&before=<cursor>` → `200`
 ```json
 {"id": "…", "title": "…", "status": "…", "created_at": "…", "updated_at": "…",
- "messages": [{"seq": 1, "role": "user|assistant|tool", "content": "…", "html": "<p>…</p>", "tool_calls": [], "tool_call_id": "", "cwd": "…"}],
- "actions": [{"seq": 2, "tool": "…", "kind": "…", "decision": "…", "is_error": false, "duration_ms": 0, "output": "…"}],
- "file_changes": [{"path": "…", "existed": true, "before_hash": "…", "after_hash": "…", "diff": "…"}],
+ "messages": [{"seq": 1, "role": "user|assistant|tool", "content": "…", "html": "<p>…</p>", "tool_calls": [], "tool_call_id": "", "cwd": "…", "content_truncated": false, "content_bytes": 42}],
+ "actions": [{"seq": 2, "tool": "…", "kind": "…", "decision": "…", "is_error": false, "duration_ms": 0, "output": "…", "output_truncated": false, "output_bytes": 42}],
+ "file_changes": [{"path": "…", "existed": true, "before_hash": "…", "after_hash": "…", "diff": "…", "diff_truncated": false, "diff_bytes": 42}],
+ "has_more": false, "next_cursor": null,
  "active_turn": null}
 ```
 `active_turn` is the running turn object (same shape as `GET /api/turns/active`) when this session owns it, and `null` otherwise.
+`limit` is the page size for messages: the default is 200, a value above 500 is clamped to 500, and an invalid value returns `400 {"error":{"code":"bad_request","message":"invalid limit"}}`. The first request returns the newest page; `next_cursor` is the opaque `before` value that loads the older page, and is `null` when `has_more` is false. A malformed `before` returns `400 {"error":{"code":"bad_request","message":"invalid cursor"}}`. Within one page the messages are oldest→newest, so the newest page still reads in order. Actions and file changes follow the same request: the response carries the newest 200 actions and the newest 100 file changes, and neither is paged by the cursor.
+A stored tool-role message content is capped at 8192 bytes: `content_truncated` is then `true`, `content_bytes` carries the full stored size and the content ends with a truncation marker; `html` is rendered from the capped content. An action output is capped at the same 8192 bytes with `output_truncated`, `output_bytes` and the marker `\n\n[output truncated: showing the first 8192 of 123456 bytes]`. A file-change diff is capped at 65536 bytes with `diff_truncated`, `diff_bytes` and a truncation marker. The caps apply to the response only: stored rows are never modified.
+`PATCH /api/sessions/{id}` body `{"title": "…"}` → `200 {"id": "…", "title": "…"}`. The title is trimmed and must be non-empty and within the server's length limit; any other value returns `400 {"error":{"code":"bad_request",...}}`. An unknown session returns `404`.
+`DELETE /api/sessions/{id}` → `204`. An unknown session returns `404 {"error":{"code":"not_found",...}}`. While this session owns the active turn the route returns `409 {"error":{"code":"busy",...}}` and deletes nothing.
+`POST /api/sessions/clear` body `{"scope": "project|all", "include_facts": false, "confirm": "<exact phrase>"}` → `200` with the number of deleted sessions, messages, actions and facts. The `confirm` value must equal the exact phrase the server prints for that scope, otherwise `400 {"error":{"code":"bad_request",...}}` and nothing is deleted. `project` clears the sessions of this server's project; `all` clears every stored session. Stored facts are deleted only when `include_facts` is `true`.
+
+### Session ownership and startup cleanup
+
+Migration `0011_session_owner.sql` adds `owner_host text`, `owner_pid integer` and `owner_start text` to `sessions` (each `NOT NULL DEFAULT ''` or `0`) and the `sessions_owner_activity (status, last_activity_at)` index; it is additive and safe on a populated database. A running turn records the owner and heartbeats `last_activity_at`.
+The owner identity is the host, the pid and a process start marker; on Linux the marker is the `/proc` start time plus the boot id, and it is the empty string when it cannot be read. On startup the REPL, a one-shot run and `konsolai web` (before it serves) call the shared `session.CleanupDeadSessions(ctx, svc, owner, logw)`: it closes only `active` sessions, sets them to `aborted` and updates `ended_at` and `last_activity_at`, and it examines at most 500 candidates per startup. A row owned by another host is never closed. A row owned by this host is dead when its pid is not live, or when the pid is live but its start marker differs from the recorded one (the pid was reused); when both start markers are unknown only the pid is probed. A row with no recorded owner (`owner_host=''`) is closed only when `last_activity_at` is older than `session.UnknownOwnerStaleAfter` = 24 h.
+Cleanup is best-effort: a store error prints one log line and the run continues. When rows were closed the log line is `konsolai: closed N session(s) left active by a dead process`. Two web servers can therefore share one database: each keeps its own active turn, a cancel of the other process's turn answers `404`, and the streams stay isolated.
+
 `GET /api/sessions/{id}/trajectory` → `200`
 ```json
 {"events": [{"id": "…", "kind": "USER|ASSISTANT|TOOL|CONTEXT", "lane": "input|model|tools", "summary": "…", "detail": "…", "start": "RFC3339", "duration_ms": 0, "tokens": 0, "result": "…"}]}
 ```
 Fields that were not stored are `null`.
+
+## Commands
+
+`GET /api/commands` → `200`
+```json
+{"commands": [{"name": "status", "description": "Show version, model, database and environment", "class": "data", "terminal_only": false}]}
+```
+The list carries the read-only Data-class commands the page may run. A command that exists only in the terminal is marked `"terminal_only": true` and the page shows it disabled. `POST /api/commands/run` body `{"name": "status", "args": []}` runs one Data-class command through the registry and returns `200 {"result": <result.Result JSON>}`. An unknown name returns `404 {"error":{"code":"not_found",...}}`; a command that is not Data-class (Interactive or TerminalOnly) returns `403 {"error":{"code":"forbidden",...}}`. The route never runs a shell command, a tool or a model request.
 
 ## Turns
 
@@ -123,7 +146,5 @@ The final `stream_closed` frame stays a plain object: `data: {"exit_code":0,"sta
 {"events": [{"id": "…", "kind": "USER|ASSISTANT|TOOL|CONTEXT", "lane": "input|model|tools", "summary": "…", "detail": "…", "start": "RFC3339", "duration_ms": 0, "tokens": 0, "result": "…"}]}
 ```
 Fields that were not stored are `null`. It reads only the SessionService; no new storage.
-
-Optional commands API: `GET /api/commands` → `200 {"commands":[{"name":"…","description":"…","class":"data"}]}` for the Data-class commands; `POST /api/commands/run` body `{"name":"…","args":["…"]}` runs a Data command through the registry and returns `{"result": <result.Result JSON>}`. Interactive and TerminalOnly commands are refused with `403 {"error":{"code":"forbidden","message":"…"}}`. When absent both answer 501.
 
 `GET /events?session=<id>` returns `204 No Content` unless the ACTIVE turn belongs to that session, so a finished session never produces a spurious "not available" error or a replayed stream. Any other event-stream request keeps the SSE contract.
