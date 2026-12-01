@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "scenario": "lookup-tool-lines",
+  "description": "a lookup turn that runs one read-only tool: the tool lines land between the answer blocks",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "l1",
+          "notes": true,
+          "summary": "list .",
+          "tool": "list_dir"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "l1",
+          "meta": "0 entries",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "10",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "writing · 0 tok",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "final",
+          "text": "the folder is empty"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "13",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "14",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "tool:list_dir",
+      "answer:final"
+    ]
+  }
+}
