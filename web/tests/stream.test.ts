@@ -5,7 +5,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createDeduper, decideReconnect, isNoiseNotice, isTerminalType } from "../src/stream.ts";
+import {
+  ACTIVE_UNKNOWN_RETRY_LIMIT,
+  createDeduper,
+  decideActiveReconnect,
+  decideReconnect,
+  isNoiseNotice,
+  isTerminalType,
+  reconnectDelayMs,
+} from "../src/stream.ts";
 
 test("isTerminalType: stream_closed and turn_ended end a stream", () => {
   assert.equal(isTerminalType("stream_closed"), true);
@@ -59,4 +67,44 @@ test("isNoiseNotice: a real notice is not noise", () => {
   for (const text of ["finished · exit 0", "answer this", "live", "recalled 2 memories", "aborted · exit 3", "one"]) {
     assert.equal(isNoiseNotice(text), false, text);
   }
+});
+
+test("decideActiveReconnect: terminal and idle never reconnect", () => {
+  assert.deepEqual(decideActiveReconnect("terminal", "active", 3), { reconnect: false, count: 0 });
+  assert.deepEqual(decideActiveReconnect("unexpected", "idle", 3), { reconnect: false, count: 0 });
+  assert.deepEqual(decideActiveReconnect("error", "idle", 0), { reconnect: false, count: 0 });
+});
+
+test("decideActiveReconnect: an active server keeps reconnecting without a cap", () => {
+  for (const end of ["unexpected", "error"] as const) {
+    for (const count of [0, 1, 3, 50, 500]) {
+      assert.deepEqual(
+        decideActiveReconnect(end, "active", count),
+        { reconnect: true, count },
+        `${end} ${count}`,
+      );
+    }
+  }
+});
+
+test("decideActiveReconnect: an unknown probe is bounded so a dead server stops", () => {
+  assert.deepEqual(decideActiveReconnect("error", "unknown", 0), { reconnect: true, count: 1 });
+  assert.deepEqual(decideActiveReconnect("error", "unknown", ACTIVE_UNKNOWN_RETRY_LIMIT - 1), {
+    reconnect: true,
+    count: ACTIVE_UNKNOWN_RETRY_LIMIT,
+  });
+  assert.deepEqual(decideActiveReconnect("unexpected", "unknown", ACTIVE_UNKNOWN_RETRY_LIMIT), {
+    reconnect: false,
+    count: ACTIVE_UNKNOWN_RETRY_LIMIT + 1,
+  });
+});
+
+test("reconnectDelayMs: exponential backoff is capped", () => {
+  assert.equal(reconnectDelayMs(1), 1000);
+  assert.equal(reconnectDelayMs(2), 2000);
+  assert.equal(reconnectDelayMs(3), 4000);
+  assert.equal(reconnectDelayMs(4), 8000);
+  assert.equal(reconnectDelayMs(5), 15000);
+  assert.equal(reconnectDelayMs(30), 15000);
+  assert.equal(reconnectDelayMs(0), 1000);
 });
