@@ -548,6 +548,11 @@ func (a *approvalServer) getActiveTurn() (int, activeTurnResponse) {
 		if err := json.Unmarshal(raw, &out); err != nil {
 			a.t.Fatalf("decode active turn: %v (body %s)", err, raw)
 		}
+		// A JSON null decodes into a non-nil RawMessage holding "null"; the
+		// field means "no pending question" only when it is absent or null.
+		if string(out.PendingQuestion) == "null" {
+			out.PendingQuestion = nil
+		}
 	}
 	return status, out
 }
