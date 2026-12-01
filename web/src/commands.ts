@@ -4,6 +4,7 @@
 // shapes, and always return a renderable model instead of throwing.
 
 import type { CommandClass, CommandInfo } from "./types.ts";
+import { filterSlashCommands } from "./slashCommands.ts";
 import {
   readAlignment,
   readArray,
@@ -470,6 +471,57 @@ export interface CommandRun {
   readonly state: "running" | "ok" | "failed";
   readonly result: CommandResult | null;
   readonly error: string | null;
+}
+
+/** One row of the composer's slash palette. */
+export interface PaletteEntry {
+  readonly name: string;
+  readonly description: string;
+  readonly usage: string;
+  readonly runnable: boolean;
+  readonly terminalOnly: boolean;
+  /** The server command, or null for the display-only fallback list. */
+  readonly command: CommandInfo | null;
+}
+
+/**
+ * paletteEntries builds the slash palette for the current composer text. With
+ * the commands API present it lists the server registry (interactive and
+ * terminal-only commands are visible but disabled); without it the static
+ * slash list stays display-only and the text is sent as a model prompt.
+ */
+export function paletteEntries(
+  commands: readonly CommandInfo[] | undefined,
+  text: string,
+  hidden: boolean,
+): readonly PaletteEntry[] {
+  if (hidden) {
+    return [];
+  }
+  const serverCommands = Array.isArray(commands)
+    ? commands.filter((command) => command !== null && typeof command === "object")
+    : [];
+  if (serverCommands.length > 0) {
+    return filterCommands(serverCommands, text).map((command) => {
+      const terminalOnly = !command.runnable || command.class === "interactive" || command.class === "terminal_only";
+      return {
+        name: `/${command.name}`,
+        description: command.description,
+        usage: command.usage,
+        runnable: command.runnable,
+        terminalOnly,
+        command,
+      };
+    });
+  }
+  return filterSlashCommands(text).map((item) => ({
+    name: item.command,
+    description: item.description,
+    usage: "",
+    runnable: true,
+    terminalOnly: false,
+    command: null,
+  }));
 }
 
 export function beginCommandRun(id: string, name: string, args: readonly string[]): CommandRun {
