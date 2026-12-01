@@ -1,10 +1,21 @@
-## Unreleased
+## v0.7.0
 
 ### Added
-- `konsolai web` serves a local web frontend over the same core: a project/session sidebar, Chat with tool/plan activity and question cards, a Trajectory timeline, a composer with model and approval mode, and a stats footer. The Go server does the agent, plan, safety, memory and MCP work; the browser renders events and returns answers. The build is embedded in the binary.
+- A local web UI: `konsolai web [--port N] [--no-open]` serves the page from the Go binary over loopback with a token URL. The sidebar groups sessions by project with search; Chat shows live turn activity, plan cards, question cards and streamed answers; Trajectory shows the input, model and tool timeline, the event list and an inspector; the composer has the message box, `/` command palette, model and approval-mode selects and Send/Stop; the footer shows the turn stats and whether history is saved. The build is embedded in the binary, so no Node is needed to run it.
+- Live turns over the API: `POST /api/turns` starts a turn on the shared core runner, with an optional `session_id` (absent starts a new session, a stored id continues it, an unknown id is 404); one turn is active per process and a second start returns 409. `GET /events` streams the versioned turn events over SSE with `Last-Event-ID` resume and a final `stream_closed` frame, and questions are answered and turns cancelled through the turn endpoints.
 
 ### Security
-- The web server binds to loopback only, requires a random token exchange (constant-time, HttpOnly SameSite=Strict cookie), checks Host and Origin, sends no CORS headers, enforces a CSP that allows only same-origin scripts/styles, renders markdown with raw HTML and unsafe links disabled, caps request bodies, confines assets to the embedded build, and never returns secrets, config or MCP command lines.
+- The web path keeps the terminal's guarantees: loopback only with the random token exchange, an HttpOnly SameSite=Strict cookie, Host and Origin checks, no CORS headers and a strict CSP; markdown is rendered on the server with raw HTML and unsafe links disabled; request bodies and asset paths are bounded; no secrets, configuration or MCP command lines cross the API.
+- approve-all and `all_safe` never cover a code-running write or a run of a file written earlier in the turn; the remote-model confirmation reaches the page, and questions go through the shared interaction policy so the web frontend cannot bypass a rule the terminal has.
+
+### Fixed
+- A code-running write could be auto-approved by `all_safe`: the web confirmer now implements the separate sensitive-write question, so the write always asks the page and no approve-all answer covers it.
+- A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
+- Remote turns were refused without a question: the web starter installs its corestate runtime into the configuration remote gate, so the remote-model confirmation reaches the page.
+
+### Known issues
+- One turn is active per process; viewing sessions and trajectories stays concurrent, but a second turn returns 409 until the first finishes or is stopped.
+- Session history and memory require Postgres; without a database URL the web server uses the in-memory backend and the page reports that history is not saved.
 
 ## v0.6.0
 
