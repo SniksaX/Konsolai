@@ -97,6 +97,11 @@ type Options struct {
 	// one `konsolai web` never closes another live process's session. An empty
 	// host (tests, embedders) skips the startup cleanup.
 	Owner store.Owner
+
+	// Commands is the page command surface: the same registry the terminal
+	// dispatches, wrapped so only Data-class commands can run there. Nil keeps
+	// GET /api/commands and POST /api/commands/run at 501.
+	Commands *CommandsOptions
 }
 
 // Server is the local web adapter.
@@ -257,6 +262,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/events", s.events)
 	mux.HandleFunc("/api/turns", s.turn)
 	mux.HandleFunc("/api/turns/", s.turnAction)
+	// History management and the page command API. The history routes are
+	// method specific, so they never shadow the legacy GET /api/sessions/{id}.
+	s.historyRoutes(mux)
+	commandRoutes(mux, s.opts.Commands, func() bool { return s.activeTurnView() != nil })
 	return mux
 }
 
