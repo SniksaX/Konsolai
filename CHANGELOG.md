@@ -20,7 +20,7 @@
 - A failed or aborted turn showed only `failed · exit 1` with no reason: `turn_ended` now carries a sanitized reason, shown next to the exit badge and in a notice.
 - The Trajectory tab only changed after a manual refresh: it now follows the turn's frames live, with a live badge and running durations.
 - An assistant message that contained only tool calls rendered as an empty bubble: it now renders as compact tool lines.
-- The model chips and the model select could show an empty label when the configured model had no id, and the sidebar footer always read `sessions`: both now fall back to the configured model name and use the right singular and plural.
+- A model with no configured id left the model chips and the sidebar model list blank, the composer's select led with an empty separator, and the sidebar footer always read `sessions`: the labels now fall back to the configured model name instead of an empty id, and the count uses the right singular and plural.
 - A turn that stopped before publishing its end frames could leave the page waiting forever: every accepted turn now ends with exactly one `turn_ended` and `stream_closed`, and a panic inside a turn is recovered as a failed turn with a reason instead of taking the process down.
 
 ### Known issues
