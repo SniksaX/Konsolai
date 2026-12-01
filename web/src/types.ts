@@ -311,7 +311,8 @@ export interface NoticeData {
 }
 
 export interface TurnEndedData {
-  readonly status: "finished" | "aborted" | "failed";
+  /** The shipped server maps exit 6 to "refused"; older adapters may not. */
+  readonly status: "finished" | "aborted" | "failed" | "refused";
   readonly exit_code: number;
   /** Sanitized human reason, sent by the server for failed and aborted turns. */
   readonly reason?: string;
@@ -339,6 +340,8 @@ export interface ActiveTurn {
   readonly intent: string;
   readonly model: string;
   readonly pending_question: Question | null;
+  /** Newest ring id at snapshot time; the server sends a JSON number and the
+   * client normalizes it to a decimal string. */
   readonly last_event_id: string;
 }
 
