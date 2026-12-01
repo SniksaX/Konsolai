@@ -127,29 +127,33 @@
       "id": "9",
       "event": "question",
       "data": {
-        "choices": [
-          {
-            "decision": "approve",
-            "label": "approve"
-          },
-          {
-            "decision": "reject",
-            "label": "reject"
-          },
-          {
-            "decision": "approve_all",
-            "label": "approve_all"
-          },
-          {
-            "decision": "quit",
-            "label": "quit"
-          }
-        ],
-        "default": "reject",
-        "detail": "1. step one\nfiles: a.txt\ncommands: step one",
-        "kind": "plan_approval",
-        "question_id": "q1",
-        "title": "plan: write a file"
+        "data": {
+          "choices": [
+            {
+              "decision": "approve",
+              "label": "approve"
+            },
+            {
+              "decision": "reject",
+              "label": "reject"
+            },
+            {
+              "decision": "approve_all",
+              "label": "approve_all"
+            },
+            {
+              "decision": "quit",
+              "label": "quit"
+            }
+          ],
+          "default": "reject",
+          "detail": "1. step one\nfiles: a.txt\ncommands: step one",
+          "kind": "plan_approval",
+          "question_id": "q1",
+          "title": "plan: write a file"
+        },
+        "type": "question",
+        "version": 1
       }
     },
     {
@@ -172,6 +176,7 @@
       "data": {
         "data": {
           "exit_code": 130,
+          "reason": "canceled by user",
           "status": "aborted"
         },
         "type": "turn_ended",
@@ -190,7 +195,8 @@
   "expect": {
     "final": {
       "status": "aborted",
-      "exit_code": 130
+      "exit_code": 130,
+      "reason": "canceled by user"
     },
     "cards": [
       "plan",
