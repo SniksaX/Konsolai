@@ -18,6 +18,11 @@ func runHistory(ctx context.Context, env *Env, args []string) int {
 // historyData is the typed data path for /history: one no-pad table keeps the
 // historical column widths and the frozen unpadded working-directory column.
 func historyData(ctx context.Context, env *Env, args []string) (result.Result, error) {
+	// The management forms (delete/clear) ask through the interaction port and
+	// keep the listing parser and its frozen bytes below untouched.
+	if res, handled, err := historyManageData(ctx, env, args); handled {
+		return res, err
+	}
 	n, here, errMsg := parseHistoryArgs(args)
 	if errMsg != "" {
 		return result.Result{Items: []result.Item{result.Error{Text: errMsg}}, ExitCode: 2}, nil
