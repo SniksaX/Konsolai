@@ -186,6 +186,49 @@ func runContract(t *testing.T, svc Service) {
 	if _, err := svc.ModelRate(ctx, "m", 3); err != nil {
 		t.Fatal(err)
 	}
+	// Ownership: the process working on a session is recorded on the row, and
+	// the cleanup closes a dead same-host owner but never a live owner or a
+	// foreign host (two processes may share one database).
+	me := store.CurrentOwner()
+	liveID, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/owned", Mode: "answer", Model: "m", Title: "live owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetSessionOwner(ctx, liveID, me); err != nil {
+		t.Fatalf("set owner: %v", err)
+	}
+	owned, err := svc.SessionByID(ctx, liveID)
+	if err != nil || owned.OwnerHost != me.Host || owned.OwnerPID != me.PID || owned.OwnerStart != me.Start {
+		t.Fatalf("stored owner %+v %v", owned, err)
+	}
+	deadID, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/owned", Mode: "answer", Model: "m", Title: "dead owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetSessionOwner(ctx, deadID, store.Owner{Host: me.Host, PID: deadPID}); err != nil {
+		t.Fatal(err)
+	}
+	foreignID, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/owned", Mode: "answer", Model: "m", Title: "foreign owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetSessionOwner(ctx, foreignID, store.Owner{Host: "another-host.invalid", PID: deadPID}); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := svc.CloseDeadOwnedSessions(ctx, me, 24*time.Hour)
+	if err != nil {
+		t.Fatalf("close dead owned: %v", err)
+	}
+	if closed != 1 {
+		t.Fatalf("cleanup closed %d, want only the dead same-host owner", closed)
+	}
+	for id, want := range map[string]string{liveID: "active", deadID: "aborted", foreignID: "active"} {
+		row, err := svc.SessionByID(ctx, id)
+		if err != nil || row.Status != want {
+			t.Fatalf("session %s status %q want %q err=%v", id, row.Status, want, err)
+		}
+	}
+
 	if version, err := svc.SchemaVersion(ctx); err != nil || version != 11 {
 		t.Fatalf("schema %d %v", version, err)
 	}
