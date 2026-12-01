@@ -1,0 +1,74 @@
+package app
+
+import (
+	"context"
+	"io"
+
+	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
+	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/web"
+)
+
+// WebStarterOptions builds the shared runner used by the local web server.
+type WebStarterOptions struct {
+	Profile    config.Profile
+	Config     *configsvc.Service
+	Client     *llm.Client
+	FastClient *llm.Client
+	Mem        *memory.Guard
+	Runtime    *corestate.Runtime
+	Version    string
+	CWD        string
+	SetAsk     func(interaction.Interactor)
+}
+
+// WebStarter returns the function web.Options.StartTurn wants: one shared
+// runner, a per-turn sink and the neutral web interactor on each run.
+func WebStarter(o WebStarterOptions) web.StartTurn {
+	runner := NewRunner(RunnerOptions{
+		Profile: o.Profile, Config: o.Config, Client: o.Client, FastClient: o.FastClient,
+		Mem: o.Mem, Runtime: o.Runtime, Out: io.Discard, Err: io.Discard, Version: o.Version,
+	})
+	return func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
+		if o.SetAsk != nil {
+			o.SetAsk(ask)
+			defer o.SetAsk(nil)
+		}
+		runner.Sink = sink
+		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
+			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
+		}
+		return runner.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: o.CWD, Plain: true})
+	}
+}
+
+// webConfirmer adapts the neutral question seam to agent.Confirmer; the
+// interaction.Policy already applied approve-all and the never-auto rules.
+type webConfirmer struct {
+	ctx context.Context
+	ask interaction.Interactor
+}
+
+func (w webConfirmer) Confirm(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.PlanApprovalQuestion(title, preview))
+}
+func (w webConfirmer) ConfirmForced(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.OutsidePlanQuestion(title, preview))
+}
+func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision, string, error) {
+	if w.ask == nil {
+		return interaction.Reject, "", nil
+	}
+	ans, err := w.ask.Ask(w.ctx, q)
+	if err != nil {
+		return interaction.Cancelled, "", err
+	}
+	return ans.Decision(), "", nil
+}
