@@ -10,6 +10,7 @@ import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
 import { decisionLabel, cx } from "./format";
+import { isNoiseNotice } from "./stream";
 import type {
   ApprovalPolicy,
   Bootstrap,
@@ -152,6 +153,7 @@ export function App(): React.ReactElement {
   const [outcome, setOutcome] = React.useState<TurnOutcome | null>(null);
   const [streamState, setStreamState] = React.useState<StreamState>("connecting");
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
+  const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   const [answeredQuestion, setAnsweredQuestion] = React.useState<AnsweredQuestion | null>(null);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
@@ -161,7 +163,12 @@ export function App(): React.ReactElement {
   const streamCursorRef = React.useRef("");
   const answeredRef = React.useRef<Set<string>>(new Set());
   const refreshRef = React.useRef<() => void>(() => undefined);
+  const refreshSessionsRef = React.useRef<() => void>(() => undefined);
+  const turnRef = React.useRef<TurnState | null>(null);
+  const terminalSeenRef = React.useRef(false);
+  const skipSessionLoadRef = React.useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+  turnRef.current = turn;
 
   const resetLive = React.useCallback((): void => {
     setActivity([]);
@@ -216,25 +223,37 @@ export function App(): React.ReactElement {
   }, [loadBoot, retryKey]);
 
   // GET /api/status is polled while the page is visible (30 s) and on return
-  // to the tab. A missing endpoint keeps the bootstrap statuses, no banner.
+  // to the tab. A missing or failing endpoint marks the bootstrap "checking"
+  // models unknown instead of leaving them checking forever, and keeps polling
+  // so a later adapter is picked up.
   React.useEffect(() => {
-    if (client === null || client.status === undefined) {
+    if (client === null) {
       return;
     }
     let cancelled = false;
     let timer: number | undefined;
-    const status = client.status;
     const poll = async (): Promise<void> => {
       if (document.visibilityState !== "visible") {
+        return;
+      }
+      const status = client.status;
+      if (status === undefined) {
+        if (!cancelled) {
+          setStatusFailed(true);
+        }
         return;
       }
       try {
         const response: StatusResponse = await status.call(client);
         if (!cancelled) {
           setStatusModels(response.models);
+          setStatusFailed(false);
         }
       } catch {
-        // Optional endpoint: keep the bootstrap model states.
+        // Optional endpoint: show unknown instead of a permanent "checking".
+        if (!cancelled) {
+          setStatusFailed(true);
+        }
       }
     };
     void poll();
@@ -263,6 +282,12 @@ export function App(): React.ReactElement {
   // 501 falls back to the committed sample instead of failing the session.
   React.useEffect(() => {
     if (client === null || selectedId === null) {
+      return;
+    }
+    if (skipSessionLoadRef.current === selectedId) {
+      // refreshAfterTurn already put this session on screen; keeping the live
+      // notices and the outcome avoids wiping them mid-refresh.
+      skipSessionLoadRef.current = null;
       return;
     }
     let cancelled = false;
@@ -315,6 +340,25 @@ export function App(): React.ReactElement {
     };
   }, [client, selectedId, resetLive]);
 
+  // The sidebar list is refreshed on its own (e.g. at turn_started) so the new
+  // session appears while the live turn keeps the selected session untouched.
+  const refreshSessions = React.useCallback((): void => {
+    if (client === null) {
+      return;
+    }
+    void client
+      .sessions()
+      .then((sessions) => {
+        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
+      })
+      .catch(() => undefined);
+  }, [client]);
+  refreshSessionsRef.current = refreshSessions;
+
+  // After a turn: reload the list and the turn's session (the one named by
+  // turn_started or the POST answer, else the selected one). With no known id
+  // the conversation on screen is left alone: never fall back to the first
+  // session, which would jump to an old finished conversation.
   const refreshAfterTurn = React.useCallback((): void => {
     if (client === null) {
       return;
@@ -325,35 +369,42 @@ export function App(): React.ReactElement {
         setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
         const pending = pendingSessionRef.current;
         const known = selectedIdRef.current;
-        let target = pending !== null && pending.length > 0 ? pending : known;
-        if (target === null) {
-          target = sessions.projects.flatMap((project) => project.sessions)[0]?.id ?? null;
-          if (target !== null) {
-            setSelectedId(target);
-          }
+        const target = pending !== null && pending.length > 0 ? pending : known;
+        if (target === null || target.length === 0) {
+          setBusyLabel(null);
+          setAnswering(false);
+          setStopping(false);
+          return;
         }
-        if (target !== null) {
-          const detail = await client.session(target);
-          setSession(detail);
-          try {
-            const trail = await client.trajectory(target);
-            setTrajectory(trail);
-            setTrajectoryError(null);
-          } catch (error) {
-            if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-              setTrajectory({ events: [] });
-              setTrajectoryError(null);
-            } else {
-              setTrajectoryError(describeError(error));
-            }
-          }
-        }
-        pendingSessionRef.current = null;
+        const detail = await client.session(target);
+        setSession(detail);
+        setSessionError(null);
+        setSessionLoading(false);
+        // Clear the optimistic bubble and the streamed text only now that the
+        // stored session is on screen, so no duplicate answer flashes.
         setOptimisticUser(null);
         setStreamText("");
         setBusyLabel(null);
         setAnswering(false);
         setStopping(false);
+        if (known !== target) {
+          // Select the turn's session without re-running the load effect: the
+          // live notices and the outcome must stay on screen.
+          skipSessionLoadRef.current = target;
+          setSelectedId(target);
+        }
+        try {
+          const trail = await client.trajectory(target);
+          setTrajectory(trail);
+          setTrajectoryError(null);
+        } catch (error) {
+          if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+            setTrajectory({ events: [] });
+            setTrajectoryError(null);
+          } else {
+            setTrajectoryError(describeError(error));
+          }
+        }
       } catch (error) {
         setErrorBanner(describeError(error));
         setStopping(false);
@@ -365,6 +416,10 @@ export function App(): React.ReactElement {
   const applyEvent = React.useCallback((frame: StreamFrame): void => {
     switch (frame.type) {
       case "turn_started":
+        if (frame.data.session !== undefined && frame.data.session.length > 0) {
+          pendingSessionRef.current = frame.data.session;
+        }
+        refreshSessionsRef.current();
         setActivity([]);
         setOutcome(null);
         setStreamState("live");
@@ -471,6 +526,7 @@ export function App(): React.ReactElement {
         setNotices((items) => [...items, frame.data]);
         break;
       case "turn_ended":
+        terminalSeenRef.current = true;
         setOutcome({ status: frame.data.status, exitCode: frame.data.exit_code });
         setTurn(null);
         setBusyLabel(null);
@@ -488,14 +544,15 @@ export function App(): React.ReactElement {
         refreshRef.current();
         break;
       case "stream_closed":
+        terminalSeenRef.current = true;
         break;
     }
   }, []);
 
-  // A session stream is opened only while no turn is active; the contract
-  // answers 204 for a finished session, which is an idle state, not an error.
-  // An active turn gets its own turn-keyed stream. ApiClient reconnects with
-  // Last-Event-ID and stops retrying on 4xx adapter/cookie failures.
+  // Only the active turn has a stream. A finished session has no live stream,
+  // so a finished turn is never replayed into the page in a reconnect loop.
+  // ApiClient drops duplicate ids, stops for good on a terminal frame and
+  // reconnects with Last-Event-ID only while the policy allows.
   const eventHandlerRef = React.useRef<(frame: StreamFrame) => void>(applyEvent);
   eventHandlerRef.current = applyEvent;
   const onStreamOpen = React.useCallback((): void => {
@@ -507,18 +564,27 @@ export function App(): React.ReactElement {
   const onStreamReconnect = React.useCallback((): void => {
     setStreamState("reconnecting");
   }, []);
-  const onSessionStreamError = React.useCallback((error: Error): void => {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-      // No live adapter for an idle session: keep the idle state, no banner.
-      setStreamState("idle");
-      return;
-    }
-    setStreamState(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting");
-    setErrorBanner(describeError(error));
-  }, []);
   const onTurnStreamError = React.useCallback((error: Error): void => {
     setStreamState(error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting");
     setErrorBanner(describeError(error));
+  }, []);
+  const onTurnStreamClosed = React.useCallback((): void => {
+    setStreamState("idle");
+    if (terminalSeenRef.current) {
+      // turn_ended already settled the turn and refreshed the session.
+      return;
+    }
+    if (turnRef.current === null) {
+      return;
+    }
+    // The stream closed while the turn still looked active: settle it so the
+    // UI cannot stay "running", then reload the stored session.
+    setTurn(null);
+    setBusyLabel(null);
+    setQuestion(null);
+    setStopping(false);
+    setAnswering(false);
+    refreshRef.current();
   }, []);
   const handleStreamFrame = React.useCallback((frame: StreamFrame): void => {
     if (frame.id !== null) {
@@ -527,42 +593,27 @@ export function App(): React.ReactElement {
     eventHandlerRef.current(frame);
   }, []);
   const turnId = turn?.id ?? null;
-  React.useEffect(() => {
-    if (client === null || selectedId === null || turnId !== null) {
-      return;
-    }
-    const cursor = streamCursorRef.current;
-    setStreamState("connecting");
-    const close = client.openEvents(
-      { session: selectedId, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
-      {
-        onEvent: handleStreamFrame,
-        onOpen: onStreamOpen,
-        onIdle: onStreamIdle,
-        onReconnect: onStreamReconnect,
-        onError: onSessionStreamError,
-      },
-    );
-    return close;
-  }, [client, selectedId, turnId, handleStreamFrame, onStreamOpen, onStreamIdle, onStreamReconnect, onSessionStreamError]);
   const turnStream = turnId !== null && turnId !== "pending" ? turnId : null;
   React.useEffect(() => {
     if (client === null || turnStream === null) {
       return;
     }
     const cursor = streamCursorRef.current;
+    terminalSeenRef.current = false;
     setStreamState("connecting");
     const close = client.openEvents(
       { turn: turnStream, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
       {
         onEvent: handleStreamFrame,
         onOpen: onStreamOpen,
+        onIdle: onStreamIdle,
         onReconnect: onStreamReconnect,
+        onClosed: onTurnStreamClosed,
         onError: onTurnStreamError,
       },
     );
     return close;
-  }, [client, turnStream, handleStreamFrame, onStreamOpen, onStreamReconnect, onTurnStreamError]);
+  }, [client, turnStream, handleStreamFrame, onStreamOpen, onStreamIdle, onStreamReconnect, onTurnStreamClosed, onTurnStreamError]);
 
   const sendTurn = React.useCallback(
     (text: string, model: string): void => {
@@ -573,12 +624,24 @@ export function App(): React.ReactElement {
       setOptimisticUser(text);
       setOutcome(null);
       streamCursorRef.current = "";
-      setTurn({ id: "pending", sessionId: session.id });
+      terminalSeenRef.current = false;
+      pendingSessionRef.current = null;
+      const continueSession = selectedIdRef.current;
+      setTurn({ id: "pending", sessionId: continueSession ?? "" });
       void client
-        .createTurn({ text, model, approval: approvalMode })
+        .createTurn({
+          text,
+          model,
+          approval: approvalMode,
+          ...(continueSession !== null ? { session_id: continueSession } : {}),
+        })
         .then((created) => {
-          pendingSessionRef.current = created.session_id.length > 0 ? created.session_id : null;
-          setTurn({ id: created.turn_id, sessionId: created.session_id });
+          // The POST may answer with an empty id (the core creates it inside
+          // the turn): never lose a pending id already learned from the stream.
+          if (created.session_id.length > 0) {
+            pendingSessionRef.current = created.session_id;
+          }
+          setTurn({ id: created.turn_id, sessionId: created.session_id.length > 0 ? created.session_id : continueSession ?? "" });
         })
         .catch((error: unknown) => {
           setTurn(null);
@@ -775,10 +838,15 @@ export function App(): React.ReactElement {
   }
 
   const bootstrap = boot.bootstrap;
+  // Without a working /api/status, a bootstrap model still "checking" is shown
+  // as unknown (muted) instead of checking forever.
   const displayModels: readonly ModelInfo[] =
-    statusModels !== null
-      ? statusModels.map(({ name, model, remote, status }) => ({ name, model, remote, status }))
-      : bootstrap.models;
+    statusFailed
+      ? bootstrap.models.map((model) => (model.status === "checking" ? { ...model, status: "unknown" } : model))
+      : statusModels !== null
+        ? statusModels.map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+        : bootstrap.models;
+  const visibleNotices = notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
   const visibleProjects = boot.projects
     .map((project) => ({
@@ -840,7 +908,7 @@ export function App(): React.ReactElement {
           session={session}
           tab={tab}
           turnActive={turn !== null}
-          streamState={streamState}
+          streamState={turn === null ? "idle" : streamState}
           onTab={setTab}
           onToggleSidebar={() => {
             setSidebarOpen((open) => !open);
@@ -885,7 +953,7 @@ export function App(): React.ReactElement {
                 streamText={streamText}
                 busyLabel={busyLabel}
                 stats={stats}
-                notices={notices}
+                notices={visibleNotices}
                 turnActive={turn !== null}
                 history={bootstrap.history}
                 answering={answering}
