@@ -888,6 +888,9 @@ test("ChatView renders command results and the load-older control", () => {
 
   const loadingOlder = renderChat({ hasOlder: true, loadingOlder: true, onLoadOlder: () => undefined });
   assert.match(loadingOlder, /Loading older messages…/);
+
+  const dismissible = renderChat({ commandRuns: [run], onDismissCommandRun: () => undefined });
+  assert.match(dismissible, /aria-label="Dismiss result of \/history 5"/);
 });
 
 test("Composer renders the server palette with terminal-only entries disabled", () => {
