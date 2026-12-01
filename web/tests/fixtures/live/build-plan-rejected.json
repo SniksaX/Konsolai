@@ -1,0 +1,237 @@
+{
+  "version": 1,
+  "scenario": "build-plan-rejected",
+  "description": "a build turn whose plan the page rejects before the scripted finish",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "plan_shown",
+      "data": {
+        "data": {
+          "plan": {
+            "commands": [
+              "go build ./..."
+            ],
+            "files": [
+              "docs/guide.md"
+            ],
+            "preview": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "steps": [
+              "step one"
+            ],
+            "summary": "plan: write the guide"
+          }
+        },
+        "type": "plan_shown",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "confirm_required",
+      "data": {
+        "data": {
+          "question": {
+            "Choices": [
+              "approve",
+              "reject",
+              "approve_all",
+              "quit"
+            ],
+            "Default": "",
+            "Detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "Kind": 0,
+            "Title": "plan: write the guide"
+          }
+        },
+        "type": "confirm_required",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "question",
+      "data": {
+        "choices": [
+          {
+            "decision": "approve",
+            "label": "approve"
+          },
+          {
+            "decision": "reject",
+            "label": "reject"
+          },
+          {
+            "decision": "approve_all",
+            "label": "approve_all"
+          },
+          {
+            "decision": "quit",
+            "label": "quit"
+          }
+        ],
+        "default": "reject",
+        "detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+        "kind": "plan_approval",
+        "question_id": "q1",
+        "title": "plan: write the guide"
+      }
+    },
+    {
+      "id": "10",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "13",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "final",
+          "text": "done"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "14",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "15",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "plan",
+      "question:plan_approval",
+      "answer:final"
+    ]
+  }
+}
