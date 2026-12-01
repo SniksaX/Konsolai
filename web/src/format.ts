@@ -10,8 +10,8 @@ export function cx(...names: readonly (string | false | null | undefined)[]): st
   return names.filter((name): name is string => typeof name === "string" && name.length > 0).join(" ");
 }
 
-export function formatAge(ageMs: number | null): string {
-  if (ageMs === null || ageMs < 0) {
+export function formatAge(ageMs: number | null | undefined): string {
+  if (typeof ageMs !== "number" || !Number.isFinite(ageMs) || ageMs < 0) {
     return "unknown";
   }
   if (ageMs < MINUTE) {
@@ -26,8 +26,8 @@ export function formatAge(ageMs: number | null): string {
   return `${Math.floor(ageMs / DAY)}d ago`;
 }
 
-export function formatTimestamp(value: string | null): string {
-  if (value === null) {
+export function formatTimestamp(value: string | null | undefined): string {
+  if (typeof value !== "string" || value.length === 0) {
     return "not recorded";
   }
   const date = new Date(value);
@@ -37,8 +37,8 @@ export function formatTimestamp(value: string | null): string {
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-export function formatMs(ms: number | null): string {
-  if (ms === null) {
+export function formatMs(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) {
     return "n/a";
   }
   if (ms < 1000) {
@@ -48,14 +48,11 @@ export function formatMs(ms: number | null): string {
 }
 
 export function formatNs(ns: number | null | undefined): string {
-  if (ns === null || ns === undefined) {
-    return "n/a";
-  }
-  return formatMs(ns / 1_000_000);
+  return formatMs(typeof ns === "number" ? ns / 1_000_000 : null);
 }
 
 export function formatTokens(tokens: number | null | undefined): string {
-  if (tokens === null || tokens === undefined || tokens <= 0) {
+  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) {
     return "0";
   }
   if (tokens < 1000) {
@@ -72,8 +69,8 @@ export function formatBytes(bytes: number): string {
 }
 
 /** formatVersion keeps exactly one leading v: the backend may already stamp it. */
-export function formatVersion(app: string): string {
-  const trimmed = app.trim();
+export function formatVersion(app: string | null | undefined): string {
+  const trimmed = typeof app === "string" ? app.trim() : "";
   if (trimmed.length === 0) {
     return "dev";
   }
@@ -154,7 +151,8 @@ export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted
 }
 
 export function statsSummary(stats: TurnStats): string {
-  const parts: string[] = [`${stats.steps} step${stats.steps === 1 ? "" : "s"}`];
+  const steps = typeof stats.steps === "number" && Number.isFinite(stats.steps) ? Math.max(0, Math.trunc(stats.steps)) : 0;
+  const parts: string[] = [`${steps} step${steps === 1 ? "" : "s"}`];
   const tokens = (stats.prompt_tokens ?? 0) + (stats.completion_tokens ?? 0);
   if (tokens > 0) {
     parts.push(`${formatTokens(tokens)} tokens`);
@@ -170,6 +168,9 @@ export function statsSummary(stats: TurnStats): string {
 }
 
 export function humanKind(kind: string): string {
+  if (typeof kind !== "string" || kind.length === 0) {
+    return "Unknown";
+  }
   return kind
     .toLowerCase()
     .split("_")
