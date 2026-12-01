@@ -1,0 +1,280 @@
+{
+  "version": 2,
+  "scenario": "commands-list",
+  "description": "the full page command list: every class, and runnable only for data commands",
+  "steps": [
+    {
+      "method": "GET",
+      "path": "/api/commands",
+      "status": 200,
+      "body": {
+        "commands": [
+          {
+            "args_usage": "help",
+            "class": "data",
+            "name": "help",
+            "runnable": true,
+            "summary": "Show this list of commands"
+          },
+          {
+            "args_usage": "copy answer|all|code|cmd [n]",
+            "class": "interactive",
+            "name": "copy",
+            "runnable": false,
+            "summary": "Copy the last answer, pair, code block or command"
+          },
+          {
+            "args_usage": "history [n] [--here]",
+            "class": "data",
+            "name": "history",
+            "runnable": true,
+            "summary": "List recent sessions"
+          },
+          {
+            "args_usage": "show \u003cn\u003e",
+            "class": "data",
+            "name": "show",
+            "runnable": true,
+            "summary": "Reprint a session's prompts and answers"
+          },
+          {
+            "args_usage": "resume \u003cn\u003e \"\u003crequest\u003e\"",
+            "class": "interactive",
+            "name": "resume",
+            "runnable": false,
+            "summary": "Continue session n with a new request"
+          },
+          {
+            "args_usage": "new",
+            "class": "data",
+            "name": "new",
+            "runnable": true,
+            "summary": "Close resumable sessions so the next request starts fresh"
+          },
+          {
+            "args_usage": "exit",
+            "class": "terminal_only",
+            "name": "exit",
+            "runnable": false,
+            "summary": "Leave the REPL"
+          },
+          {
+            "args_usage": "clear",
+            "class": "terminal_only",
+            "name": "clear",
+            "runnable": false,
+            "summary": "Clear the screen"
+          },
+          {
+            "args_usage": "cd \u003cdir\u003e",
+            "class": "terminal_only",
+            "name": "cd",
+            "runnable": false,
+            "summary": "Change the working directory"
+          },
+          {
+            "args_usage": "cmd [clear|forget]",
+            "class": "terminal_only",
+            "name": "cmd",
+            "runnable": false,
+            "summary": "Toggle shell mode"
+          },
+          {
+            "args_usage": "remote allow",
+            "class": "terminal_only",
+            "name": "remote",
+            "runnable": false,
+            "summary": "Forget a declined remote confirmation"
+          },
+          {
+            "args_usage": "yes on|off",
+            "class": "terminal_only",
+            "name": "yes",
+            "runnable": false,
+            "summary": "Auto-approve for this REPL session"
+          },
+          {
+            "args_usage": "trace on|off",
+            "class": "terminal_only",
+            "name": "trace",
+            "runnable": false,
+            "summary": "Toggle per-call traces"
+          },
+          {
+            "args_usage": "think on|off|auto",
+            "class": "terminal_only",
+            "name": "think",
+            "runnable": false,
+            "summary": "Override thinking for this session"
+          },
+          {
+            "args_usage": "model",
+            "class": "terminal_only",
+            "name": "model",
+            "runnable": false,
+            "summary": "Show model, window and endpoint"
+          },
+          {
+            "args_usage": "compact",
+            "class": "terminal_only",
+            "name": "compact",
+            "runnable": false,
+            "summary": "Summarize earlier messages in this session"
+          },
+          {
+            "args_usage": "undo",
+            "class": "interactive",
+            "name": "undo",
+            "runnable": false,
+            "summary": "Restore files changed in recent sessions"
+          },
+          {
+            "args_usage": "diff [n]",
+            "class": "data",
+            "name": "diff",
+            "runnable": true,
+            "summary": "Show file diffs from a session"
+          },
+          {
+            "args_usage": "run [k]",
+            "class": "interactive",
+            "name": "run",
+            "runnable": false,
+            "summary": "Run a bash/sh block from the last answer"
+          },
+          {
+            "args_usage": "output [n]",
+            "class": "data",
+            "name": "output",
+            "runnable": true,
+            "summary": "Reprint the full output of a recent command"
+          },
+          {
+            "args_usage": "status",
+            "class": "data",
+            "name": "status",
+            "runnable": true,
+            "summary": "Show version, model, database and environment"
+          },
+          {
+            "args_usage": "config path|show|validate|diff|init [--force|--from-current]",
+            "class": "data",
+            "name": "config",
+            "runnable": true,
+            "summary": "Show or write the YAML config"
+          },
+          {
+            "args_usage": "set [name] [value] [--session]",
+            "class": "interactive",
+            "name": "set",
+            "runnable": false,
+            "summary": "Show or change a setting"
+          },
+          {
+            "args_usage": "mcp [list|tools \u003cname\u003e|test \u003cname\u003e]",
+            "class": "interactive",
+            "name": "mcp",
+            "runnable": false,
+            "summary": "List, inspect or test MCP servers"
+          },
+          {
+            "args_usage": "models",
+            "class": "data",
+            "name": "models",
+            "runnable": true,
+            "summary": "Show configured models"
+          },
+          {
+            "args_usage": "theme [name]",
+            "class": "interactive",
+            "name": "theme",
+            "runnable": false,
+            "summary": "List palettes or apply one"
+          },
+          {
+            "args_usage": "index [path]|status|clear",
+            "class": "interactive",
+            "name": "index",
+            "runnable": false,
+            "summary": "Index the project for recall"
+          },
+          {
+            "args_usage": "recall \"\u003cquery\u003e\" [--scope X]",
+            "class": "data",
+            "name": "recall",
+            "runnable": true,
+            "summary": "Search indexed memory without calling the model"
+          },
+          {
+            "args_usage": "remember [--project] \"\u003cfact\u003e\"",
+            "class": "data",
+            "name": "remember",
+            "runnable": true,
+            "summary": "Store a fact"
+          },
+          {
+            "args_usage": "facts",
+            "class": "data",
+            "name": "facts",
+            "runnable": true,
+            "summary": "List remembered facts"
+          },
+          {
+            "args_usage": "forget user|project \u003cid\u003e",
+            "class": "data",
+            "name": "forget",
+            "runnable": true,
+            "summary": "Delete a fact"
+          },
+          {
+            "args_usage": "prune",
+            "class": "data",
+            "name": "prune",
+            "runnable": true,
+            "summary": "Prune old sessions now"
+          },
+          {
+            "args_usage": "stats [today|week|all]",
+            "class": "data",
+            "name": "stats",
+            "runnable": true,
+            "summary": "Show calls, tokens, and latency"
+          },
+          {
+            "args_usage": "doctor",
+            "class": "data",
+            "name": "doctor",
+            "runnable": true,
+            "summary": "Check config, endpoints, database, and local tools"
+          },
+          {
+            "args_usage": "save [file] [--force]",
+            "class": "data",
+            "name": "save",
+            "runnable": true,
+            "summary": "Write the last answer to a Markdown file"
+          },
+          {
+            "args_usage": "pdf [file] [--force]",
+            "class": "data",
+            "name": "pdf",
+            "runnable": true,
+            "summary": "Render the last answer to a PDF"
+          },
+          {
+            "args_usage": "explain",
+            "class": "interactive",
+            "name": "explain",
+            "runnable": false,
+            "summary": "Explain the last failed shell command (set PROMPT_COMMAND=\"history -a\")"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "commands-list"
+    ]
+  }
+}
