@@ -107,32 +107,33 @@ func seedPagingSession(t *testing.T, svc session.Service, n int) string {
 	return id
 }
 
-// collectAllMessageSeqs walks every page and returns the message seqs in order.
-func collectAllMessageSeqs(t *testing.T, browser *http.Client, base, sessionID string, limit int) []int {
+// collectMessagePageSeqs walks every page from newest to oldest and returns the
+// seqs page by page, each page oldest→newest.
+func collectMessagePageSeqs(t *testing.T, browser *http.Client, base, sessionID string, limit int) [][]int {
 	t.Helper()
-	var seqs []int
+	var pages [][]int
 	query := fmt.Sprintf("?limit=%d", limit)
-	pages := 0
-	for {
-		status, page, raw := getSessionDetail(t, browser, base, sessionID, query)
+	for page := 0; ; page++ {
+		status, detail, raw := getSessionDetail(t, browser, base, sessionID, query)
 		if status != http.StatusOK {
-			t.Fatalf("page %d: status %d body %s", pages, status, raw)
+			t.Fatalf("page %d: status %d body %s", page, status, raw)
 		}
-		for _, m := range page.Messages {
-			seqs = append(seqs, m.Seq)
+		seqs := make([]int, len(detail.Messages))
+		for i, m := range detail.Messages {
+			seqs[i] = m.Seq
 		}
-		if !page.HasMore {
-			if page.NextCursor != nil {
-				t.Fatalf("last page has next_cursor %q", *page.NextCursor)
+		pages = append(pages, seqs)
+		if !detail.HasMore {
+			if detail.NextCursor != nil {
+				t.Fatalf("last page has next_cursor %q", *detail.NextCursor)
 			}
-			return seqs
+			return pages
 		}
-		if page.NextCursor == nil {
-			t.Fatalf("page %d has_more without next_cursor", pages)
+		if detail.NextCursor == nil {
+			t.Fatalf("page %d has_more without next_cursor", page)
 		}
-		query = "?limit=" + fmt.Sprint(limit) + "&before=" + *page.NextCursor
-		pages++
-		if pages > 100 {
+		query = "?limit=" + fmt.Sprint(limit) + "&before=" + *detail.NextCursor
+		if page > 100 {
 			t.Fatal("paging does not terminate")
 		}
 	}
@@ -161,13 +162,27 @@ func TestSessionDetailBoundedMemory(t *testing.T) {
 		t.Fatalf("first page has_more=%v next_cursor=%v", first.HasMore, first.NextCursor)
 	}
 
-	seqs := collectAllMessageSeqs(t, browser, base, sessionID, 250)
+	pages := collectMessagePageSeqs(t, browser, base, sessionID, 250)
+	// Pages arrive newest-first; prepending each older page rebuilds the full
+	// history oldest→newest exactly once.
+	var seqs []int
+	for i := len(pages) - 1; i >= 0; i-- {
+		seqs = append(seqs, pages[i]...)
+	}
 	if len(seqs) != 2000 {
 		t.Fatalf("paged %d messages, want 2000", len(seqs))
 	}
 	for i, seq := range seqs {
 		if seq != i+1 {
 			t.Fatalf("message %d has seq %d: duplicate or omission", i, seq)
+		}
+	}
+	for i := 0; i+1 < len(pages); i++ {
+		if len(pages[i]) == 0 {
+			t.Fatalf("page %d is empty", i)
+		}
+		if last := pages[i][0] - 1; last != pages[i+1][len(pages[i+1])-1] {
+			t.Fatalf("page boundary %d/%d: older page ends at %d", pages[i][len(pages[i])-1], pages[i][0], pages[i+1][len(pages[i+1])-1])
 		}
 	}
 
