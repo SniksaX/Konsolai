@@ -1018,12 +1018,13 @@ export function ChatView({
   const rows = safeArray(messages);
   const activityItems = safeArray(activity);
   const lastCount = rows.length;
+  const commandRunCount = safeArray(commandRuns).length;
   React.useEffect(() => {
     const node = scroller.current;
     if (node !== null) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [lastCount, streamText, activityItems.length, question]);
+  }, [lastCount, streamText, activityItems.length, question, commandRunCount]);
 
   if (loading) {
     return (
