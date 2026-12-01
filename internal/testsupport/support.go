@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/event"
@@ -17,15 +18,86 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
+// scriptedReplyControl is one armed behaviour for a content reply: stay silent
+// until released (or for a bounded delay), or answer with an HTTP error.
+type scriptedReplyControl struct {
+	hold   <-chan struct{}
+	delay  time.Duration
+	status int
+}
+
+// scriptedSilenceCap bounds every scripted silence, so a test that never
+// releases the reply fails at its own deadline instead of hanging the suite.
+const scriptedSilenceCap = 20 * time.Second
+
 // ScriptedProvider is an OpenAI-compatible fake: router prompts get a fixed
 // decision, chat prompts pop the next scripted message. Content replies stream
-// as SSE, tool-call replies return JSON.
+// as SSE, tool-call replies return JSON. A test can arm one reply to stay
+// silent, run late or fail, which is how a slow local model and a broken
+// provider are reproduced without real sleeps.
 type ScriptedProvider struct {
 	mu       sync.Mutex
 	decision string
 	replies  []llm.Message
+	controls []scriptedReplyControl
 	seen     int
 	requests int
+}
+
+// HoldNextReply keeps the next content reply silent until release is closed (or
+// the request is cancelled). The wait is bounded by scriptedSilenceCap.
+func (p *ScriptedProvider) HoldNextReply(release <-chan struct{}) {
+	p.arm(scriptedReplyControl{hold: release})
+}
+
+// DelayNextReply makes the next content reply answer after d, bounded by the
+// request context and scriptedSilenceCap.
+func (p *ScriptedProvider) DelayNextReply(d time.Duration) {
+	p.arm(scriptedReplyControl{delay: d})
+}
+
+// FailNextReply makes the next content reply answer with an HTTP error status.
+func (p *ScriptedProvider) FailNextReply(status int) {
+	p.arm(scriptedReplyControl{status: status})
+}
+
+func (p *ScriptedProvider) arm(c scriptedReplyControl) {
+	p.mu.Lock()
+	p.controls = append(p.controls, c)
+	p.mu.Unlock()
+}
+
+// takeControl pops the control armed for the next content reply.
+func (p *ScriptedProvider) takeControl() scriptedReplyControl {
+	if len(p.controls) == 0 {
+		return scriptedReplyControl{}
+	}
+	c := p.controls[0]
+	p.controls = p.controls[1:]
+	return c
+}
+
+// waitReply blocks for one scripted control and reports whether the reply may
+// be written (false when the request was cancelled while waiting).
+func waitReply(r *http.Request, c scriptedReplyControl) bool {
+	var delayed <-chan time.Time
+	if c.delay > 0 {
+		d := c.delay
+		if d > scriptedSilenceCap {
+			d = scriptedSilenceCap
+		}
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		delayed = timer.C
+	}
+	select {
+	case <-r.Context().Done():
+		return false
+	case <-delayed:
+		return true
+	case <-c.hold:
+		return true
+	}
 }
 
 func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Client, *ScriptedProvider, string) {
@@ -54,7 +126,17 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 		if idx < len(p.replies) {
 			msg = p.replies[idx]
 		}
+		control := p.takeControl()
 		p.mu.Unlock()
+		if control.status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(control.status)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": "scripted provider error"}})
+			return
+		}
+		if !waitReply(r, control) {
+			return
+		}
 		if len(msg.ToolCalls) == 0 {
 			w.Header().Set("Content-Type", "text/event-stream")
 			payload, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"delta": map[string]any{"content": msg.Content}}}})
