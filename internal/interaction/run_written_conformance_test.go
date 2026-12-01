@@ -9,6 +9,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/ui"
+	"github.com/SniksaX/Konsolai/internal/web"
 )
 
 // TestRunWrittenFileQuestionNeverAutoAnswered is the conformance sweep for the
@@ -67,6 +68,41 @@ func TestRunWrittenFileQuestionNeverAutoAnswered(t *testing.T) {
 		ans, err := in.Ask(context.Background(), q)
 		if err != nil || ans.Decision() != interaction.Reject {
 			t.Fatalf("interactor approve-all answered %v %v", ans.Decision(), err)
+		}
+	})
+	t.Run("web interactor auto-approve still asks", func(t *testing.T) {
+		f := fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
+		ask := web.NewInteractor(func() bool { return true }, f)
+		if ans, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil || ans.Decision() != interaction.Approve {
+			t.Fatalf("web auto-approve plan answer %v %v", ans.Decision(), err)
+		}
+		if len(f.Questions()) != 0 {
+			t.Fatalf("web interactor asked an auto-approved plan question: %v", f.Questions())
+		}
+		ans, err := ask.Ask(context.Background(), q)
+		if err != nil || ans.Decision() != interaction.Reject {
+			t.Fatalf("web interactor auto-answered run-written %v %v", ans.Decision(), err)
+		}
+		if last, ok := f.LastQuestion(); !ok || last.Kind != interaction.RunWrittenFile {
+			t.Fatalf("web interactor skipped the run-written question: %v %v", last.Kind, ok)
+		}
+	})
+	t.Run("web interactor approve-all still asks", func(t *testing.T) {
+		f := fake.New(
+			interaction.Answer{Choice: interaction.ChoiceApproveAll},
+			interaction.Answer{Choice: interaction.ChoiceReject},
+		)
+		ask := web.NewInteractor(nil, f)
+		if _, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil {
+			t.Fatal(err)
+		}
+		ans, err := ask.Ask(context.Background(), q)
+		if err != nil || ans.Decision() != interaction.Reject {
+			t.Fatalf("web interactor approve-all answered run-written %v %v", ans.Decision(), err)
+		}
+		asked := f.Questions()
+		if len(asked) != 2 || asked[1].Kind != interaction.RunWrittenFile {
+			t.Fatalf("web interactor questions %v", asked)
 		}
 	})
 }
