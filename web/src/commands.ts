@@ -498,9 +498,13 @@ export function paletteEntries(
   if (hidden) {
     return [];
   }
-  const serverCommands = Array.isArray(commands)
-    ? commands.filter((command) => command !== null && typeof command === "object")
-    : [];
+  const serverCommands: CommandInfo[] = [];
+  for (const raw of Array.isArray(commands) ? commands : []) {
+    const command = readCommandInfo(raw);
+    if (command !== null) {
+      serverCommands.push(command);
+    }
+  }
   if (serverCommands.length > 0) {
     return filterCommands(serverCommands, text).map((command) => {
       const terminalOnly = !command.runnable || command.class === "interactive" || command.class === "terminal_only";
