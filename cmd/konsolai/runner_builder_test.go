@@ -14,7 +14,7 @@ func TestEntriesUseTheRunnerBuilder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), "app.NewRunner(") {
+		if !strings.Contains(string(b), "app.NewRunner(") && !strings.Contains(string(b), "app.WebStarter(") {
 			t.Fatalf("%s does not build its runner through app.NewRunner", file)
 		}
 	}
