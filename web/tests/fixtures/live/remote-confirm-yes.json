@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "scenario": "remote-confirm-yes",
+  "description": "a remote-model turn: the remote_confirm card is answered yes and the model call proceeds",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "question",
+      "data": {
+        "choices": [
+          {
+            "decision": "yes",
+            "label": "yes"
+          },
+          {
+            "decision": "no",
+            "label": "no"
+          }
+        ],
+        "default": "no",
+        "detail": "The request leaves this machine for this host.",
+        "kind": "remote_confirm",
+        "question_id": "q1",
+        "title": "Allow remote model host 0.0.0.0:port?"
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "thinking",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "writing · 0 tok",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "text_delta",
+      "data": {
+        "data": {
+          "text": "remote answer"
+        },
+        "type": "text_delta",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "10",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "stream",
+          "text": "remote answer"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "question:remote_confirm",
+      "answer:stream"
+    ]
+  }
+}
