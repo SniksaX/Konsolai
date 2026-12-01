@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,15 +25,6 @@ const (
 	historyNotWired = "history is not wired in this adapter yet"
 )
 
-// historyService is the phase-1 seam to the session history methods. Phase 2
-// adds DeleteSession/ClearSessions/RenameSession to session.Service; this local
-// interface keeps the adapter testable with both backends until then.
-type historyService interface {
-	DeleteSession(ctx context.Context, profile, id string) (session.HistoryCounts, error)
-	ClearSessions(ctx context.Context, profile, cwd string, all, includeFacts bool) (session.HistoryCounts, error)
-	RenameSession(ctx context.Context, profile, id, title string) (string, error)
-}
-
 // historyRoutes registers the history management routes. They are method
 // specific so the existing GET /api/sessions/{id} detail route keeps answering
 // GET; DELETE and PATCH only ever reach the handlers below. The phase-2 glue
@@ -47,14 +37,13 @@ func (s *Server) historyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/clear", s.clearHistory)
 }
 
-// historyManager resolves the session history surface of the configured
-// session service.
-func (s *Server) historyManager() (historyService, bool) {
+// historyManager resolves the configured session service (it carries the
+// history methods in session.Service), or false when no store is wired.
+func (s *Server) historyManager() (session.Service, bool) {
 	if s == nil || s.opts.Sessions == nil {
 		return nil, false
 	}
-	hm, ok := s.opts.Sessions.(historyService)
-	return hm, ok
+	return s.opts.Sessions, true
 }
 
 // deleteSession removes one session and its transcript rows. The session that
