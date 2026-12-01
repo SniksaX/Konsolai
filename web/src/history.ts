@@ -244,6 +244,20 @@ export function validateTitle(value: unknown): TitleCheck {
   return { ok: true, value: cleaned, error: null };
 }
 
+/**
+ * readRenamedTitle reads the PATCH echo {"id","title"}. The server normalizes
+ * the title (control runes stripped, trimmed), so the sidebar should show the
+ * stored value, not the draft.
+ */
+export function readRenamedTitle(value: unknown, fallback: string): string {
+  const record = readRecord(value);
+  if (record === null) {
+    return fallback;
+  }
+  const title = readTrimmed(record["title"]);
+  return title.length > 0 ? title : fallback;
+}
+
 /** clearSummaryText is the readable banner after a successful clear. */
 export function clearSummaryText(
   scope: ClearScope,
