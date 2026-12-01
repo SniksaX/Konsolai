@@ -27,6 +27,7 @@ import {
   readClearCounts,
   readClearMetadata,
   removeSessionFromProjects,
+  readRenamedTitle,
   renameSessionInProjects,
   sessionIdAfterDelete,
   sessionTitleOf,
@@ -1164,13 +1165,14 @@ export function App(): React.ReactElement {
       setRenameBusy(true);
       void renamer
         .call(client, sessionId, checked.value)
-        .then(() => {
+        .then((raw) => {
+          const stored = readRenamedTitle(raw, checked.value);
           setBoot((previous) =>
             previous.phase === "ready"
-              ? { phase: "ready", bootstrap: previous.bootstrap, projects: renameSessionInProjects(previous.projects, sessionId, checked.value) }
+              ? { phase: "ready", bootstrap: previous.bootstrap, projects: renameSessionInProjects(previous.projects, sessionId, stored) }
               : previous,
           );
-          setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, title: checked.value } : previous));
+          setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, title: stored } : previous));
           setRenameId(null);
           setRenameValue("");
           setRenameBusy(false);
@@ -1185,7 +1187,8 @@ export function App(): React.ReactElement {
 
   const requestDeleteSession = React.useCallback((target: SessionSummary): void => {
     const followed = liveRef.current.turn;
-    if (followed !== null && followed.sessionId === target.id) {
+    const discovered = serverTurnRef.current;
+    if ((followed !== null && followed.sessionId === target.id) || (discovered !== null && discovered.session_id === target.id)) {
       setBanner({ message: "This session owns the running turn; stop it before deleting the session.", actions: [] });
       return;
     }
