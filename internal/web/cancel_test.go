@@ -59,6 +59,9 @@ func TestCancelActiveTurn(t *testing.T) {
 	if status := postEmpty(t, server, "/api/turns/active/cancel"); status != http.StatusNoContent {
 		t.Fatalf("cancel with no active turn: status %d, want 204", status)
 	}
+	if status := postEmpty(t, server, "/api/turns/not-a-turn/cancel"); status != http.StatusNotFound {
+		t.Fatalf("cancel an unknown turn: status %d, want 404", status)
+	}
 
 	turnID, _ := server.postTurnIDs("hello", "")
 	select {
