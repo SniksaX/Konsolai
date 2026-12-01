@@ -10,12 +10,14 @@ import type {
   PlanData,
   Question,
   SessionDetail,
+  ToolCall,
   TurnOutcome,
   TurnStats,
 } from "../types";
 import { filterSlashCommands } from "../slashCommands";
 import type { SlashCommand } from "../slashCommands";
-import { cx, formatNs, formatTokens, humanKind, statsSummary } from "../format";
+import { cx, formatNs, formatTokens, humanKind, modelDisplayName, statsSummary } from "../format";
+import { readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import {
   IconAssistant,
   IconCheck,
@@ -54,7 +56,20 @@ export interface DisplayMessage {
   readonly role: Message["role"];
   readonly content: string;
   readonly html: string | null;
+  /** Stored tool calls: a tool-only assistant message renders as tool lines. */
+  readonly toolCalls?: readonly ToolCall[] | null;
   readonly live: boolean;
+}
+
+// Every renderer below receives data that may come from an older or broken
+// server, so it reads strings and arrays through these two helpers and never
+// trusts a field's declared type.
+function safeText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function safeArray<T>(value: readonly T[] | null | undefined): readonly T[] {
+  return Array.isArray(value) ? value : [];
 }
 
 export interface ChatViewProps {
@@ -84,22 +99,34 @@ export interface ChatViewProps {
   readonly onOpenTrajectory: () => void;
 }
 
-function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement {
-  const tone = item.status === "ok" ? "ok" : item.status === "running" ? "run" : "bad";
+function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement | null {
+  if (item === null || typeof item !== "object") {
+    return null;
+  }
+  const status =
+    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected"
+      ? item.status
+      : "error";
+  const tool = safeText(item.tool) || "tool";
+  const summary = safeText(item.summary) || tool;
+  const reason = safeText(item.reason);
+  const meta = safeText(item.meta);
+  const durationNs = typeof item.durationNs === "number" && Number.isFinite(item.durationNs) ? item.durationNs : null;
+  const tone = status === "ok" ? "ok" : status === "running" ? "run" : "bad";
   return (
     <li className={cx("tool-line", `tool-line--${tone}`)}>
       <span className={cx("tool-line__mark", `tool-line__mark--${tone}`)} aria-hidden="true">
-        {item.status === "ok" ? "✓" : item.status === "running" ? "…" : "✗"}
+        {status === "ok" ? "✓" : status === "running" ? "…" : "✗"}
       </span>
       <span className="tool-line__dot" aria-hidden="true" />
-      <span className="tool-line__tool">{item.tool}</span>
-      <span className="tool-line__summary">{item.summary}</span>
-      {item.reason !== null ? <span className="tool-line__reason">{item.reason}</span> : null}
+      <span className="tool-line__tool">{tool}</span>
+      <span className="tool-line__summary">{summary}</span>
+      {reason.length > 0 ? <span className="tool-line__reason">{reason}</span> : null}
       <span className="tool-line__meta">
-        {item.inPlan ? <span className="tag tag--plan">in plan</span> : null}
-        {item.status === "rejected" ? <span className="tag tag--warn">rejected</span> : null}
-        {item.meta !== null ? <span>{item.meta}</span> : null}
-        {item.durationNs !== null ? <span>{formatNs(item.durationNs)}</span> : null}
+        {item.inPlan === true ? <span className="tag tag--plan">in plan</span> : null}
+        {status === "rejected" ? <span className="tag tag--warn">rejected</span> : null}
+        {meta.length > 0 ? <span>{meta}</span> : null}
+        {durationNs !== null ? <span>{formatNs(durationNs)}</span> : null}
       </span>
     </li>
   );
@@ -113,11 +140,13 @@ function ActivityGroup({
   readonly busyLabel: string | null;
 }): React.ReactElement | null {
   const [open, setOpen] = React.useState(true);
-  if (activity.length === 0 && busyLabel === null) {
+  const items = safeArray(activity).filter((item): item is LiveActivity => item !== null && typeof item === "object");
+  const label = safeText(busyLabel) || null;
+  if (items.length === 0 && label === null) {
     return null;
   }
-  const running = activity.filter((item) => item.status === "running").length + (busyLabel !== null ? 1 : 0);
-  const failed = activity.filter((item) => item.status === "error" || item.status === "rejected").length;
+  const running = items.filter((item) => item.status === "running").length + (label !== null ? 1 : 0);
+  const failed = items.filter((item) => item.status === "error" || item.status === "rejected").length;
   return (
     <section className="activity" aria-label="Tool activity">
       <button
@@ -130,24 +159,24 @@ function ActivityGroup({
       >
         <IconChevron className={cx("chevron", open && "chevron--open")} />
         <span className="activity__title">
-          Activity <span className="muted">{activity.length}</span>
+          Activity <span className="muted">{items.length}</span>
         </span>
         {running > 0 ? (
           <span className="badge badge--active">
-            <span className="pulse-dot" aria-hidden="true" /> {busyLabel ?? "working"}
+            <span className="pulse-dot" aria-hidden="true" /> {label ?? "working"}
           </span>
         ) : null}
         {failed > 0 ? <span className="badge badge--failed">{failed} rejected</span> : null}
       </button>
       {open ? (
-        activity.length > 0 ? (
+        items.length > 0 ? (
           <ul className="activity__list">
-            {activity.map((item) => (
-              <ToolLine key={item.id} item={item} />
+            {items.map((item, index) => (
+              <ToolLine key={safeText(item.id) || `activity-${index}`} item={item} />
             ))}
           </ul>
         ) : (
-          <p className="activity__empty">{busyLabel ?? "working"}</p>
+          <p className="activity__empty">{label ?? "working"}</p>
         )
       ) : null}
     </section>
@@ -155,29 +184,47 @@ function ActivityGroup({
 }
 
 function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
+  const safe = readPlan(plan);
+  if (safe === null) {
+    return (
+      <section className="card card--plan" aria-label="Proposed plan">
+        <header className="card__header">
+          <span className="tag tag--plan">plan</span>
+          <h2>Proposed plan</h2>
+        </header>
+        <p className="muted">The plan details could not be read from this event.</p>
+      </section>
+    );
+  }
+  const steps = safeArray(safe.steps);
+  const files = safeArray(safe.files);
+  const commands = safeArray(safe.commands);
+  const mcpTools = safeArray(safe.mcp_tools);
+  const absolutePaths = safeArray(safe.absolute_paths);
+  const preview = safeText(safe.preview);
   return (
     <section className="card card--plan" aria-label="Proposed plan">
       <header className="card__header">
         <span className="tag tag--plan">plan</span>
-        <h2>{plan.summary}</h2>
+        <h2>{safeText(safe.summary) || "Proposed plan"}</h2>
       </header>
-      {plan.preview !== undefined && plan.preview.length > 0 ? <p className="card__preview">{plan.preview}</p> : null}
+      {preview.length > 0 ? <p className="card__preview">{preview}</p> : null}
       <div className="plan-grid">
-        {plan.steps !== undefined && plan.steps.length > 0 ? (
+        {steps.length > 0 ? (
           <div className="plan-column">
             <h3>Steps</h3>
             <ol className="plan-steps">
-              {plan.steps.map((step, index) => (
+              {steps.map((step, index) => (
                 <li key={`${index}-${step}`}>{step}</li>
               ))}
             </ol>
           </div>
         ) : null}
-        {plan.files !== undefined && plan.files.length > 0 ? (
+        {files.length > 0 ? (
           <div className="plan-column">
             <h3>Files</h3>
             <ul className="plan-list">
-              {plan.files.map((file) => (
+              {files.map((file) => (
                 <li key={file}>
                   <IconFile />
                   <code>{file}</code>
@@ -186,11 +233,11 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
             </ul>
           </div>
         ) : null}
-        {plan.commands !== undefined && plan.commands.length > 0 ? (
+        {commands.length > 0 ? (
           <div className="plan-column">
             <h3>Commands</h3>
             <ul className="plan-list">
-              {plan.commands.map((command) => (
+              {commands.map((command) => (
                 <li key={command}>
                   <IconTool />
                   <code>{command}</code>
@@ -199,11 +246,11 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
             </ul>
           </div>
         ) : null}
-        {plan.mcp_tools !== undefined && plan.mcp_tools.length > 0 ? (
+        {mcpTools.length > 0 ? (
           <div className="plan-column">
             <h3>MCP tools</h3>
             <ul className="plan-list">
-              {plan.mcp_tools.map((tool) => (
+              {mcpTools.map((tool) => (
                 <li key={tool}>
                   <IconTool />
                   <code>{tool}</code>
@@ -212,14 +259,14 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
             </ul>
           </div>
         ) : null}
-        {plan.absolute_paths !== undefined && plan.absolute_paths.length > 0 ? (
+        {absolutePaths.length > 0 ? (
           <div className="plan-column plan-column--wide">
             <h3>Named write roots</h3>
             <ul className="plan-list">
-              {plan.absolute_paths.map((path) => (
-                <li key={path}>
+              {absolutePaths.map((item) => (
+                <li key={item}>
                   <IconFile />
-                  <code>{path}</code>
+                  <code>{item}</code>
                 </li>
               ))}
             </ul>
@@ -293,37 +340,46 @@ function QuestionCard({
   readonly answering: boolean;
   readonly onAnswer: (decision: Decision) => void;
 }): React.ReactElement {
-  const neverAuto = question.kind === "sensitive_write" || question.kind === "run_written_file";
-  const tag = QUESTION_TAG[question.kind] ?? humanKind(question.kind);
-  const leaves = whatLeaves(question.kind, question.detail);
-  const matchedPlan = question.kind === "plan_approval" && plan !== null && planCoversQuestion(question, plan) ? plan : null;
-  const numbered = question.kind === "sensitive_write";
+  // Defensive read: a malformed or unknown-kind question still renders a
+  // generic card with a heading and its offered choices instead of throwing.
+  const safe = readQuestionLoose(question);
+  const kind = safe.kind;
+  const title = safeText(safe.title).trim();
+  const detail = safeText(safe.detail);
+  const choices = safeArray(safe.choices).filter(
+    (choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0,
+  );
+  const neverAuto = kind === "sensitive_write" || kind === "run_written_file";
+  const tag = QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question");
+  const leaves = whatLeaves(kind, detail);
+  const safePlan = readPlan(plan);
+  const matchedPlan =
+    kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
+  const numbered = kind === "sensitive_write";
   return (
     <section className="card card--question" role="group" aria-label={tag} aria-busy={answering}>
       <header className="card__header">
         <span className="tag tag--ask">{tag}</span>
-        <h2>{matchedPlan !== null ? matchedPlan.summary : question.title}</h2>
-        {question.default !== undefined && question.default.length > 0 ? (
-          <span className="card__default muted">default: {question.default}</span>
-        ) : null}
+        <h2>{matchedPlan !== null ? safeText(matchedPlan.summary) : title.length > 0 ? title : "Confirmation required"}</h2>
+        {safeText(safe.default).length > 0 ? <span className="card__default muted">default: {safeText(safe.default)}</span> : null}
       </header>
       {matchedPlan !== null ? (
         <div className="plan-grid">
-          {matchedPlan.steps !== undefined && matchedPlan.steps.length > 0 ? (
+          {safeArray(matchedPlan.steps).length > 0 ? (
             <div className="plan-column">
               <h3>Steps</h3>
               <ol className="plan-steps">
-                {matchedPlan.steps.map((step, index) => (
+                {safeArray(matchedPlan.steps).map((step, index) => (
                   <li key={`${index}-${step}`}>{step}</li>
                 ))}
               </ol>
             </div>
           ) : null}
-          {matchedPlan.files !== undefined && matchedPlan.files.length > 0 ? (
+          {safeArray(matchedPlan.files).length > 0 ? (
             <div className="plan-column">
               <h3>Files</h3>
               <ul className="plan-list">
-                {matchedPlan.files.map((file) => (
+                {safeArray(matchedPlan.files).map((file) => (
                   <li key={file}>
                     <IconFile />
                     <code>{file}</code>
@@ -332,11 +388,11 @@ function QuestionCard({
               </ul>
             </div>
           ) : null}
-          {matchedPlan.commands !== undefined && matchedPlan.commands.length > 0 ? (
+          {safeArray(matchedPlan.commands).length > 0 ? (
             <div className="plan-column">
               <h3>Commands</h3>
               <ul className="plan-list">
-                {matchedPlan.commands.map((command) => (
+                {safeArray(matchedPlan.commands).map((command) => (
                   <li key={command}>
                     <IconTool />
                     <code>{command}</code>
@@ -345,11 +401,11 @@ function QuestionCard({
               </ul>
             </div>
           ) : null}
-          {matchedPlan.mcp_tools !== undefined && matchedPlan.mcp_tools.length > 0 ? (
+          {safeArray(matchedPlan.mcp_tools).length > 0 ? (
             <div className="plan-column">
               <h3>MCP tools</h3>
               <ul className="plan-list">
-                {matchedPlan.mcp_tools.map((tool) => (
+                {safeArray(matchedPlan.mcp_tools).map((tool) => (
                   <li key={tool}>
                     <IconTool />
                     <code>{tool}</code>
@@ -370,13 +426,13 @@ function QuestionCard({
           </ul>
         </div>
       ) : null}
-      {question.detail.length > 0 ? (
+      {detail.length > 0 ? (
         <div className="question-preview">
           <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
-          <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(question.detail) : question.detail}</pre>
+          <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(detail) : detail}</pre>
         </div>
       ) : null}
-      {question.kind === "outside_plan" ? (
+      {kind === "outside_plan" ? (
         <p className="card__note">
           <IconWarning /> This call is outside the approved plan and will ask again.
         </p>
@@ -387,12 +443,12 @@ function QuestionCard({
         </p>
       ) : null}
       <div className="question-actions">
-        {question.choices.length === 0 ? (
+        {choices.length === 0 ? (
           <p className="muted">No choices were offered by the core.</p>
         ) : (
-          question.choices.map((choice) => (
+          choices.map((choice) => (
             <button
-              key={`${choice.decision}-${choice.label}`}
+              key={`${safeText(choice.decision)}-${safeText(choice.label)}`}
               type="button"
               className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
               disabled={answering}
@@ -401,7 +457,7 @@ function QuestionCard({
                 onAnswer(choice.decision);
               }}
             >
-              {answering ? "Sending…" : choice.label}
+              {answering ? "Sending…" : safeText(choice.label)}
             </button>
           ))
         )}
@@ -411,12 +467,13 @@ function QuestionCard({
 }
 
 function AnsweredQuestionCard({ item }: { readonly item: AnsweredQuestionView }): React.ReactElement {
-  const tag = QUESTION_TAG[item.question.kind] ?? humanKind(item.question.kind);
+  const safe = readQuestionLoose(item?.question);
+  const tag = QUESTION_TAG[safe.kind] ?? (safeText(safe.kind).length > 0 ? humanKind(safe.kind) : "Question");
   return (
     <section className="card card--answered" aria-label={`Answered: ${tag}`}>
       <span className="tag tag--ask">{tag}</span>
-      <span className="answered__title">{item.question.title}</span>
-      <span className="badge badge--ok">{item.label}</span>
+      <span className="answered__title">{safeText(safe.title)}</span>
+      <span className="badge badge--ok">{safeText(item?.label) || "answered"}</span>
     </section>
   );
 }
@@ -458,16 +515,18 @@ function AnswerPanel({
   readonly onRegenerate: () => void;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
+  const safeHtml = safeText(html);
+  const safeAnswerText = safeText(text);
   return (
     <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
       <div className="answer__body">
-        {html !== null ? (
+        {safeHtml.length > 0 ? (
           // The server sanitizes this HTML: goldmark with raw HTML and unsafe
           // links disabled, chroma classes only. The browser never parses model
           // HTML anywhere else.
-          <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
+          <div className="markdown" dangerouslySetInnerHTML={{ __html: safeHtml }} />
         ) : (
-          renderLiveAnswer(text)
+          renderLiveAnswer(safeAnswerText)
         )}
       </div>
       {streaming ? (
@@ -492,17 +551,24 @@ function AnswerPanel({
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
-  if (notices.length === 0) {
+  const items = safeArray(notices).filter(
+    (notice): notice is NoticeData => notice !== null && typeof notice === "object" && safeText(notice.text).length > 0,
+  );
+  if (items.length === 0) {
     return null;
   }
   return (
     <ul className="notices" aria-label="Notices">
-      {notices.map((notice, index) => (
-        <li key={`${index}-${notice.text}`} className={cx("notice", `notice--${notice.level}`)}>
-          {notice.level === "warn" || notice.level === "error" ? <IconWarning /> : <IconInfo />}
-          <span>{notice.text}</span>
-        </li>
-      ))}
+      {items.map((notice, index) => {
+        const level =
+          notice.level === "warn" || notice.level === "error" || notice.level === "muted" ? notice.level : "info";
+        return (
+          <li key={`${index}-${notice.text}`} className={cx("notice", `notice--${level}`)}>
+            {level === "warn" || level === "error" ? <IconWarning /> : <IconInfo />}
+            <span>{safeText(notice.text)}</span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -518,19 +584,35 @@ function StatsFooter({
   readonly history: HistoryMode;
   readonly outcome: TurnOutcome | null;
 }): React.ReactElement {
+  const safeOutcome: TurnOutcome | null =
+    outcome !== null && typeof outcome === "object" && typeof outcome.exitCode === "number" && Number.isFinite(outcome.exitCode)
+      ? {
+          status:
+            outcome.status === "finished" || outcome.status === "aborted" || outcome.status === "failed"
+              ? outcome.status
+              : "failed",
+          exitCode: outcome.exitCode,
+          ...(sanitizeReason(outcome.reason).length > 0 ? { reason: sanitizeReason(outcome.reason) } : {}),
+        }
+      : null;
+  const messageCount = session !== null ? safeArray(session.messages).length : 0;
+  const actionCount = session !== null ? safeArray(session.actions).length : 0;
   return (
     <footer className="stats-footer" aria-label="Turn statistics">
       <span className="stats-footer__line">
-        {stats !== null ? statsSummary(stats) : session !== null ? `${session.messages.length} messages · ${session.actions.length} actions` : "no turn yet"}
-        {outcome !== null ? (
+        {stats !== null && typeof stats === "object" ? statsSummary(stats) : session !== null ? `${messageCount} messages · ${actionCount} actions` : "no turn yet"}
+        {safeOutcome !== null ? (
           <>
             {" · "}
             <span
-              className={cx("badge", outcome.exitCode === 0 ? "badge--ok" : outcome.exitCode === 6 ? "badge--warn" : "badge--failed")}
-              title="last turn exit code"
+              className={cx("badge", safeOutcome.exitCode === 0 ? "badge--ok" : safeOutcome.exitCode === 6 ? "badge--warn" : "badge--failed")}
+              title={turnOutcomeLabel(safeOutcome)}
             >
-              {outcome.exitCode === 6 ? `refused · exit ${outcome.exitCode}` : `exit ${outcome.exitCode}`}
+              {safeOutcome.exitCode === 6 ? `refused · exit ${safeOutcome.exitCode}` : `exit ${safeOutcome.exitCode}`}
             </span>
+            {sanitizeReason(safeOutcome.reason).length > 0 ? (
+              <span className="stats-footer__reason">{sanitizeReason(safeOutcome.reason)}</span>
+            ) : null}
           </>
         ) : null}
       </span>
@@ -548,24 +630,57 @@ function StatsFooter({
   );
 }
 
-function MessageRow({ message }: { readonly message: DisplayMessage }): React.ReactElement {
-  if (message.role === "user") {
+function MessageRow({ message }: { readonly message: DisplayMessage }): React.ReactElement | null {
+  const role = safeText(message?.role);
+  const content = safeText(message?.content);
+  const html = safeText(message?.html);
+  const live = message?.live === true;
+  const toolLines = toolCallLines(message?.toolCalls);
+  if (role === "user") {
     return (
       <article className="message message--user">
         <div className="message__avatar" aria-hidden="true">
           <IconUser />
         </div>
         <div className="message__body">
-          <p>{message.content}</p>
+          <p>{content.length > 0 ? content : "(empty message)"}</p>
         </div>
       </article>
     );
   }
-  if (message.role === "tool") {
+  if (role === "tool") {
     return (
       <article className="message message--tool">
         <IconTerminal />
-        <pre>{message.content}</pre>
+        <pre>{content.length > 0 ? content : "(no output recorded)"}</pre>
+      </article>
+    );
+  }
+  // C5: a tool-call-only assistant message (empty content, no HTML) is a
+  // compact tool line list, not an empty assistant bubble.
+  if (content.trim().length === 0 && html.length === 0) {
+    if (toolLines.length === 0) {
+      return null;
+    }
+    return (
+      <article className="message message--assistant message--tools">
+        <div className="message__avatar" aria-hidden="true">
+          <IconAssistant />
+        </div>
+        <div className="message__body message__body--tools">
+          <ul className="tool-call-list" aria-label="Tool calls">
+            {toolLines.map((line) => (
+              <li key={line.id} className="tool-line tool-line--ok">
+                <span className="tool-line__mark tool-line__mark--ok" aria-hidden="true">
+                  ✓
+                </span>
+                <span className="tool-line__tool">{line.name}</span>
+                {line.summary.length > 0 ? <span className="tool-line__summary">{line.summary}</span> : null}
+              </li>
+            ))}
+          </ul>
+          {live ? <span className="tag tag--live">live</span> : null}
+        </div>
       </article>
     );
   }
@@ -575,13 +690,13 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
         <IconAssistant />
       </div>
       <div className="message__body">
-        {message.html !== null ? (
+        {html.length > 0 ? (
           // Server-sanitized HTML, see AnswerPanel.
-          <div className="markdown" dangerouslySetInnerHTML={{ __html: message.html }} />
+          <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
-          <p>{message.content}</p>
+          <p>{content.length > 0 ? content : "(empty message)"}</p>
         )}
-        {message.live ? <span className="tag tag--live">live</span> : null}
+        {live ? <span className="tag tag--live">live</span> : null}
       </div>
     </article>
   );
@@ -608,9 +723,12 @@ function Composer({
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
 }): React.ReactElement {
-  const displayModels = models ?? bootstrap.models;
+  const displayModels = safeArray(models ?? bootstrap.models).filter(
+    (option): option is ModelInfo => option !== null && typeof option === "object",
+  );
+  const firstModel = displayModels.length > 0 ? modelDisplayName(displayModels[0]) : "main";
   const [text, setText] = React.useState("");
-  const [model, setModel] = React.useState<string>(displayModels[0]?.name ?? "main");
+  const [model, setModel] = React.useState<string>(firstModel);
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -714,12 +832,17 @@ function Composer({
             }}
             disabled={disabled}
           >
-            {displayModels.map((option) => (
-              <option key={option.name} value={option.name}>
-                {option.model} · {option.name}
-                {option.remote ? " · remote" : ""}
-              </option>
-            ))}
+            {displayModels.length === 0 ? <option value="">(no models configured)</option> : null}
+            {displayModels.map((option, index) => {
+              const name = safeText(option.name);
+              return (
+                <option key={name.length > 0 ? name : `model-${index}`} value={name}>
+                  {modelDisplayName(option)}
+                  {name.length > 0 && name !== modelDisplayName(option) ? ` · ${name}` : ""}
+                  {option.remote === true ? " · remote" : ""}
+                </option>
+              );
+            })}
           </select>
         </label>
         <label className="field" title="Sent with the turn: ask keeps every confirmation; all_safe auto-approves safe questions only.">
@@ -780,13 +903,15 @@ export function ChatView({
   onOpenTrajectory,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
-  const lastCount = messages.length;
+  const rows = safeArray(messages);
+  const activityItems = safeArray(activity);
+  const lastCount = rows.length;
   React.useEffect(() => {
     const node = scroller.current;
     if (node !== null) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [lastCount, streamText, activity.length, question]);
+  }, [lastCount, streamText, activityItems.length, question]);
 
   if (loading) {
     return (
@@ -821,7 +946,8 @@ export function ChatView({
     );
   }
 
-  const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+  const title = safeText(session.title).trim().length > 0 ? safeText(session.title) : "Untitled session";
+  const lastAssistant = [...rows].reverse().find((message) => safeText(message?.role) === "assistant");
   const copyText = (value: string): void => {
     if (value.length > 0) {
       void navigator.clipboard.writeText(value);
@@ -831,25 +957,25 @@ export function ChatView({
   return (
     <div className="chat-column">
       <div className="chat" ref={scroller} role="log" aria-live="polite" aria-label="Conversation">
-        {messages.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="session-intro">
-            <h2>{session.title}</h2>
+            <h2>{title}</h2>
             <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
           </div>
         ) : null}
-        {messages.map((message) => (
-          <MessageRow key={`${message.seq}-${message.role}`} message={message} />
+        {rows.map((message, index) => (
+          <MessageRow key={`${safeText(message?.seq)}-${safeText(message?.role)}-${index}`} message={message} />
         ))}
-        <ActivityGroup activity={activity} busyLabel={busyLabel} />
+        <ActivityGroup activity={activityItems} busyLabel={busyLabel} />
         {plan !== null ? <PlanCard plan={plan} /> : null}
         {question !== null ? (
           <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
         ) : answeredQuestion !== null ? (
           <AnsweredQuestionCard item={answeredQuestion} />
         ) : null}
-        {streamText.length > 0 ? (
+        {safeText(streamText).length > 0 ? (
           <AnswerPanel
-            text={streamText}
+            text={safeText(streamText)}
             html={null}
             streaming={turnActive}
             onCopy={() => {
@@ -865,7 +991,7 @@ export function ChatView({
               type="button"
               className="button button--ghost button--small"
               onClick={() => {
-                copyText(lastAssistant.content);
+                copyText(safeText(lastAssistant.content));
               }}
             >
               <IconCopy /> Copy answer
@@ -878,7 +1004,7 @@ export function ChatView({
             </button>
           </div>
         ) : null}
-        <NoticeList notices={notices} />
+        <NoticeList notices={safeArray(notices)} />
       </div>
       <Composer
         bootstrap={bootstrap}
