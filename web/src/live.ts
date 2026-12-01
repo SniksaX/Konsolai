@@ -466,6 +466,24 @@ export function turnEndedNotice(end: TurnEnd): NoticeData {
 }
 
 /**
+ * visibleTrajectory is what the Trajectory tab shows: while the live turn is
+ * running its SSE events own the view (replay from the ring gives the whole
+ * turn), so an in-flight GET cannot duplicate rows; after turn_ended App passes
+ * active=false and the reconciled stored trajectory is shown. With no live
+ * events yet the stored events keep the tab useful while the stream connects.
+ */
+export function visibleTrajectory(
+  stored: readonly TrajectoryEvent[],
+  live: readonly TrajectoryEvent[],
+  active: boolean,
+): readonly TrajectoryEvent[] {
+  if (active && live.length > 0) {
+    return [...live];
+  }
+  return [...stored];
+}
+
+/**
  * shouldRestartStream tells App whether a same-turn reattach must reopen the
  * event stream: after a gave-up close the stream is offline and the stream
  * effect (keyed by the turn id) would otherwise never run again.
