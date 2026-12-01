@@ -69,7 +69,8 @@ func applySchemaUpTo(t *testing.T, s *Store, max int) {
 }
 
 // TestMigration0010UpgradesSchema9 proves a v0.5.0 schema-9 database upgrades
-// cleanly to 10 and accepts the code-running decision values.
+// cleanly through 10 to the current schema and accepts the code-running
+// decision values.
 func TestMigration0010UpgradesSchema9(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 9)
@@ -81,11 +82,11 @@ func TestMigration0010UpgradesSchema9(t *testing.T) {
 		t.Fatal(err)
 	}
 	ver, err = s.SchemaVersion(context.Background())
-	if err != nil || ver != 10 {
+	if err != nil || ver != 11 {
 		t.Fatalf("schema after upgrade %d err=%v", ver, err)
 	}
 	latest, err := LatestVersion()
-	if err != nil || latest != 10 {
+	if err != nil || latest != 11 {
 		t.Fatalf("latest %d err=%v", latest, err)
 	}
 	var def string
