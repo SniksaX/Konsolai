@@ -38,6 +38,7 @@ import type {
   ModelInfo,
   ProjectGroup,
   SessionDetail,
+  SessionSummary,
   StatusModel,
   StatusResponse,
   StreamFrame,
@@ -188,9 +189,10 @@ export function App(): React.ReactElement {
       if (isCancelled()) {
         return;
       }
+      const projectGroups: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
       setClient(nextClient);
       setApprovalMode(bootstrap.approval);
-      setBoot({ phase: "ready", bootstrap, projects: sessions.projects });
+      setBoot({ phase: "ready", bootstrap, projects: projectGroups });
       // C2: a reload or a new tab must reattach to a turn that is still
       // running, from bootstrap if the server embedded it, else from
       // GET /api/turns/active.
@@ -215,7 +217,9 @@ export function App(): React.ReactElement {
       if (selectedIdRef.current !== null || liveRef.current.turn !== null) {
         return;
       }
-      const first = sessions.projects.flatMap((project) => project.sessions)[0];
+      const first = projectGroups
+        .flatMap((project) => (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []))
+        .find((item: SessionSummary | null | undefined) => item !== null && item !== undefined && typeof item === "object");
       if (first !== undefined) {
         setSelectedId(first.id);
       } else {
@@ -448,7 +452,8 @@ export function App(): React.ReactElement {
     void client
       .sessions()
       .then((sessions) => {
-        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
+        const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
       })
       .catch(() => undefined);
   }, [client]);
@@ -465,7 +470,8 @@ export function App(): React.ReactElement {
     void (async (): Promise<void> => {
       try {
         const sessions = await client.sessions();
-        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects: sessions.projects } : previous));
+        const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
         const pending = pendingSessionRef.current;
         const known = selectedIdRef.current;
         const target = pending !== null && pending.length > 0 ? pending : known;
@@ -1028,20 +1034,32 @@ export function App(): React.ReactElement {
   const bootstrap = boot.bootstrap;
   // Without a working /api/status, a bootstrap model still "checking" is shown
   // as unknown (muted) instead of checking forever.
-  const displayModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
-    ? statusFailed
-      ? bootstrap.models.map((model) => (model.status === "checking" ? { ...model, status: "unknown" } : model))
-      : statusModels !== null
-        ? statusModels.map(({ name, model, remote, status }) => ({ name, model, remote, status }))
-        : bootstrap.models
+  const configuredModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
+    ? bootstrap.models.filter((model): model is ModelInfo => model !== null && typeof model === "object")
     : [];
+  const displayModels: readonly ModelInfo[] = statusFailed
+    ? configuredModels.map((model) => (model.status === "checking" ? { ...model, status: "unknown" } : model))
+    : statusModels !== null
+      ? statusModels
+          .filter(
+            (model): model is StatusModel =>
+              model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
+          )
+          .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+      : configuredModels;
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
-  const visibleProjects = boot.projects
+  const safeProjects = Array.isArray(boot.projects)
+    ? boot.projects.filter((project) => project !== null && typeof project === "object")
+    : [];
+  const visibleProjects = safeProjects
     .map((project) => ({
       ...project,
-      sessions: project.sessions.filter(
-        (item) => normalizedSearch.length === 0 || item.title.toLowerCase().includes(normalizedSearch),
+      sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
+        (item) =>
+          item !== null &&
+          typeof item === "object" &&
+          (normalizedSearch.length === 0 || (typeof item.title === "string" && item.title.toLowerCase().includes(normalizedSearch))),
       ),
     }))
     .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
@@ -1058,7 +1076,7 @@ export function App(): React.ReactElement {
     const messages = session !== null && Array.isArray(session.messages) ? session.messages : [];
     const lastUser = [...messages].reverse().find((message) => message.role === "user");
     if (lastUser !== undefined) {
-      sendTurn(lastUser.content, bootstrap.models[0]?.name ?? "");
+      sendTurn(lastUser.content, configuredModels[0]?.name ?? "");
     }
   };
 
