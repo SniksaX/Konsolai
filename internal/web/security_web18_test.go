@@ -30,6 +30,7 @@ package web_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,13 +40,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
@@ -2045,5 +2050,989 @@ func TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions(t *testing.T) {
 	}
 	if !hasMessage {
 		t.Fatalf("reaped pg session lost its message: %s", raw)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// WEB-18 H: page command API and session history security (Q2 items 8, 9).
+// Commands may only run Data-class neutral commands, never a shell/tool/model
+// turn or an interactive/TerminalOnly command; delete/rename/clear can only be
+// reached by their own method with the cookie, never by GET and never by the
+// model; every new error is a fixed generic message with no store leak.
+// ---------------------------------------------------------------------------
+
+// securityCommandOptions wires the real command registry over one session
+// service exactly as the entry point must: discarded writers and the
+// non-interactive refusing interactor (a command question can never block).
+func securityCommandOptions(t *testing.T, svc session.Service) *web.CommandsOptions {
+	t.Helper()
+	cwd := t.TempDir()
+	env := &commands.Env{
+		Profile: config.Profile{Name: "web-approval"}, Cwd: cwd, Version: "test",
+		Mem: memory.NewGuardService(svc, nil), Out: io.Discard, Err: io.Discard,
+		Interactor: interaction.NewNonInteractive(false),
+	}
+	return &web.CommandsOptions{
+		Registry: commands.Default(),
+		Env:      func(context.Context) *commands.Env { return env },
+	}
+}
+
+// securityStartCommandSite builds the real web server with the command API
+// wired and the history routes registered.
+func securityStartCommandSite(t *testing.T) *approvalServer {
+	t.Helper()
+	return startApprovalSiteTuned(t, "ask", approvalActDecision, nil,
+		func(opts *web.Options) { opts.Commands = securityCommandOptions(t, opts.Sessions) }, nil)
+}
+
+// securityGetJSON performs one authenticated GET and decodes the JSON body.
+func securityDoJSON(t *testing.T, site *approvalServer, method, target string, body string) (int, []byte) {
+	t.Helper()
+	spec := rawSecurityRequest{
+		method: method, target: target,
+		cookie: securityCookieFromJar(t, site.browser, site.base),
+	}
+	if body != "" {
+		spec.body = strings.NewReader(body)
+		spec.contentType = "application/json"
+	}
+	resp := rawSecurityDo(t, site.base, spec)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("%s %s: read body: %v", method, target, err)
+	}
+	return resp.StatusCode, raw
+}
+
+// securitySessionIDs lists the stored session ids in the page's order.
+func securitySessionIDs(t *testing.T, site *approvalServer) []string {
+	t.Helper()
+	status, raw := securityDoJSON(t, site, http.MethodGet, "/api/sessions", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/sessions: status %d %s", status, raw)
+	}
+	var body struct {
+		Projects []struct {
+			Sessions []struct {
+				ID string `json:"id"`
+			} `json:"sessions"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode sessions: %v (%s)", err, raw)
+	}
+	var ids []string
+	for _, project := range body.Projects {
+		for _, row := range project.Sessions {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids
+}
+
+// TestSecurityCommandAPIRunsOnlyDataClass is Q2 item 8: the page command API
+// lists every command but runs only Data-class neutral commands; interactive,
+// TerminalOnly, shell-ish, tool-ish and unknown names are refused with no side
+// effect, and the terminal-intent /history delete/clear forms auto-refuse.
+func TestSecurityCommandAPIRunsOnlyDataClass(t *testing.T) {
+	site := securityStartCommandSite(t)
+	if _, err := site.sessions.CreateSession(context.Background(), store.NewSession{
+		Profile: "web-approval", CWD: site.projectDir, Mode: "answer", Model: "test", Title: "stored session",
+	}); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	sess := site.sessions
+	_ = sess
+	before := securitySessionIDs(t, site)
+
+	// The listing carries the documented split and marks data runnable.
+	status, raw := securityDoJSON(t, site, http.MethodGet, "/api/commands", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/commands: status %d %s", status, raw)
+	}
+	var listing struct {
+		Commands []struct {
+			Name      string `json:"name"`
+			Summary   string `json:"summary"`
+			ArgsUsage string `json:"args_usage"`
+			Class     string `json:"class"`
+			Runnable  bool   `json:"runnable"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal(raw, &listing); err != nil {
+		t.Fatalf("decode commands: %v (%s)", err, raw)
+	}
+	classes := map[string]int{}
+	byName := map[string]bool{}
+	for _, row := range listing.Commands {
+		classes[row.Class]++
+		byName[row.Name] = row.Runnable
+		if row.Runnable && row.Class != "data" {
+			t.Fatalf("runnable command %q has class %q", row.Name, row.Class)
+		}
+		if row.Name == "" || row.Summary == "" {
+			t.Fatalf("command row %+v has no name/summary", row)
+		}
+	}
+	if classes["data"] != 18 || classes["interactive"] != 9 || classes["terminal_only"] != 10 {
+		t.Fatalf("command classes %+v, want 18/9/10", classes)
+	}
+	if !byName["history"] || byName["set"] || byName["exit"] {
+		t.Fatalf("runnable flags: history=%v set=%v exit=%v", byName["history"], byName["set"], byName["exit"])
+	}
+
+	// interactive and TerminalOnly commands are refused, never executed.
+	for _, name := range []string{"set", "resume", "clear", "exit", "cd"} {
+		status, raw := securityDoJSON(t, site, http.MethodPost, "/api/commands/run", `{"name":"`+name+`"}`)
+		if status != http.StatusForbidden {
+			t.Fatalf("run %q: status %d, want 403 (%s)", name, status, raw)
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "forbidden" ||
+			apiErr.Error.Message != "command is not runnable from the web page" {
+			t.Fatalf("run %q: body %s", name, raw)
+		}
+	}
+
+	// No shell/tool/model/session-management path is reachable by name.
+	for _, name := range []string{
+		"shell", "bash", "sh", "run_shell", "write_file", "read_file",
+		"delete_session", "rename_session", "clear_history", "clear sessions", "turn",
+		"postgres", "'; DROP TABLE sessions; --", securityLeak,
+	} {
+		status, raw := securityDoJSON(t, site, http.MethodPost, "/api/commands/run", `{"name":`+strconv.Quote(name)+`}`)
+		if status != http.StatusBadRequest {
+			t.Fatalf("run %q: status %d, want 400 (%s)", name, status, raw)
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "bad_request" || apiErr.Error.Message != "unknown command" {
+			t.Fatalf("run %q: body %s", name, raw)
+		}
+		assertNoLeak(t, raw, "unknown command "+name)
+	}
+
+	// The terminal-intent /history delete/clear forms are Data-class, but the
+	// web env's non-interactive interactor auto-refuses them: nothing is deleted.
+	if len(before) == 0 {
+		t.Fatalf("no stored session to protect")
+	}
+	target := before[0]
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/commands/run",
+		`{"name":"history","args":["delete","`+target+`"]}`)
+	if status >= 500 {
+		t.Fatalf("history delete form: status %d %s", status, raw)
+	}
+	assertNoLeak(t, raw, "history delete form")
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/commands/run",
+		`{"name":"history","args":["clear","--all"]}`)
+	if status >= 500 {
+		t.Fatalf("history clear form: status %d %s", status, raw)
+	}
+	assertNoLeak(t, raw, "history clear form")
+	if ids := securitySessionIDs(t, site); len(ids) == 0 || !containsString(ids, target) {
+		t.Fatalf("the web command deleted a session: before %v after %v", before, ids)
+	}
+
+	// A malformed body is the fixed contract message, not a decode echo.
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/commands/run", `{`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid command body: status %d, want 400 (%s)", status, raw)
+	}
+	var apiErr securityAPIError
+	if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Message != "invalid command request" {
+		t.Fatalf("invalid command body: %s", raw)
+	}
+	assertNoLeak(t, raw, "invalid command body")
+
+	// An oversized body is refused before it reaches a command.
+	huge := strings.Repeat("x", securityBodyCap+1)
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/commands/run", `{"name":"history","pad":"`+huge+`"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("oversized command body: status %d, want 400 (%s)", status, raw)
+	}
+	assertNoLeak(t, raw, "oversized command body")
+	if ids := securitySessionIDs(t, site); !containsString(ids, target) {
+		t.Fatalf("an oversized command body removed a session: %v", ids)
+	}
+}
+
+// containsString reports whether a string slice contains value.
+func containsString(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// TestSecurityCommandAPIIsIdleOnlyAndLeakFree pins the busy guard and the
+// failure/error paths: a running turn blocks a command run (409, nothing runs),
+// an unwired command API answers 501, a command failure answers the fixed 500
+// with no store error in the body, and a wrong method is a JSON 405.
+func TestSecurityCommandAPIIsIdleOnlyAndLeakFree(t *testing.T) {
+	// Busy: the controlled turn owns the process, so a data command cannot run.
+	ctrl := &controlledStart{started: make(chan struct{}, 1), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	releaseCtrl := func() { releaseOnce.Do(func() { close(ctrl.release) }) }
+	t.Cleanup(releaseCtrl)
+	site := startApprovalSiteTuned(t, "ask", approvalActDecision, nil,
+		func(opts *web.Options) { opts.Commands = securityCommandOptions(t, opts.Sessions) },
+		func(_ config.Profile, _ *llm.Client, _ *testsupport.ScriptedProvider, _ string) web.StartTurn {
+			return ctrl.start()
+		})
+	site.postTurn("hold the process", "")
+	select {
+	case <-ctrl.started:
+	case <-time.After(securityDeadline):
+		t.Fatal("the controlled turn never started")
+	}
+	status, raw := securityDoJSON(t, site, http.MethodPost, "/api/commands/run", `{"name":"history"}`)
+	if status != http.StatusConflict {
+		t.Fatalf("command run during a turn: status %d, want 409 (%s)", status, raw)
+	}
+	var apiErr securityAPIError
+	if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "busy" ||
+		apiErr.Error.Message != "a turn is active in this process; stop it before running a command" {
+		t.Fatalf("command run during a turn: %s", raw)
+	}
+	// The listing itself stays available while the turn runs.
+	if status, raw := securityDoJSON(t, site, http.MethodGet, "/api/commands", ""); status != http.StatusOK {
+		t.Fatalf("GET /api/commands during a turn: status %d (%s)", status, raw)
+	}
+	postEmpty(t, site, "/api/turns/active/cancel")
+	releaseCtrl()
+
+	// Unwired: both routes answer 501 with the documented generic message.
+	bare := startApprovalServerDecision(t, approvalAnswerDecision)
+	for _, spec := range []struct{ method, target string }{
+		{http.MethodGet, "/api/commands"},
+		{http.MethodPost, "/api/commands/run"},
+	} {
+		status, raw := securityDoJSON(t, bare, spec.method, spec.target, `{"name":"history"}`)
+		if status != http.StatusNotImplemented {
+			t.Fatalf("%s %s unwired: status %d, want 501 (%s)", spec.method, spec.target, status, raw)
+		}
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "internal" ||
+			apiErr.Error.Message != "commands are not wired in this adapter yet" {
+			t.Fatalf("%s %s unwired: %s", spec.method, spec.target, raw)
+		}
+	}
+
+	// Wrong methods answer JSON 405, never the mux's text 404.
+	for _, spec := range []struct{ method, target string }{
+		{http.MethodPut, "/api/commands"},
+		{http.MethodDelete, "/api/commands"},
+		{http.MethodGet, "/api/commands/run"},
+	} {
+		status, raw := securityDoJSON(t, bare, spec.method, spec.target, "")
+		if status != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s: status %d, want 405 (%s)", spec.method, spec.target, status, raw)
+		}
+	}
+
+	// A failing data command is the fixed 500, nothing else.
+	failing := commands.New(commands.Command{
+		Name: "failing", Summary: "always fails",
+		RunResult: func(context.Context, *commands.Env, []string) (result.Result, error) {
+			return result.Result{}, fmt.Errorf("%s", securityLeak)
+		},
+	})
+	brokenSite := startApprovalSiteTuned(t, "ask", approvalActDecision, nil,
+		func(opts *web.Options) {
+			cwd := t.TempDir()
+			env := &commands.Env{
+				Profile: config.Profile{Name: "web-approval"}, Cwd: cwd, Version: "test",
+				Mem: memory.NewGuardService(opts.Sessions, nil), Out: io.Discard, Err: io.Discard,
+				Interactor: interaction.NewNonInteractive(false),
+			}
+			opts.Commands = &web.CommandsOptions{Registry: failing, Env: func(context.Context) *commands.Env { return env }}
+		}, nil)
+	status, raw = securityDoJSON(t, brokenSite, http.MethodPost, "/api/commands/run", `{"name":"failing"}`)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("failing command: status %d, want 500 (%s)", status, raw)
+	}
+	if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "internal" || apiErr.Error.Message != "command failed" {
+		t.Fatalf("failing command body: %s", raw)
+	}
+	assertNoLeak(t, raw, "failing command body")
+}
+
+// TestSecuritySessionHistoryRoutes is Q2 item 9: delete/rename/clear only on
+// their own method and cookie, clear metadata never mutates, GET can never
+// delete, the owning turn blocks only its own session, facts survive a session
+// delete, and every error is a fixed generic message with no store leak.
+func TestSecuritySessionHistoryRoutes(t *testing.T) {
+	site := securityStartCommandSite(t)
+	sess := site.sessions
+	ctx := context.Background()
+	profile := "web-approval"
+	cwd := site.projectDir
+	seed := func(t *testing.T, title, dir string) string {
+		t.Helper()
+		id, err := sess.CreateSession(ctx, store.NewSession{
+			Profile: profile, CWD: dir, Mode: "answer", Model: "test", Title: title,
+		})
+		if err != nil {
+			t.Fatalf("seed session %q: %v", title, err)
+		}
+		return id
+	}
+	target := seed(t, "delete me", cwd)
+	kept := seed(t, "keep me", cwd)
+
+	// GET /api/sessions/clear metadata never mutates anything.
+	before := securitySessionIDs(t, site)
+	status, raw := securityDoJSON(t, site, http.MethodGet, "/api/sessions/clear", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET clear metadata: status %d (%s)", status, raw)
+	}
+	assertNoLeak(t, raw, "clear metadata")
+	var meta struct {
+		Scopes []struct {
+			Scope   string `json:"scope"`
+			Confirm string `json:"confirm"`
+		} `json:"scopes"`
+		IncludeFactsDefault bool   `json:"include_facts_default"`
+		Facts               string `json:"facts"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("decode clear metadata: %v (%s)", err, raw)
+	}
+	if len(meta.Scopes) != 2 || meta.Scopes[0].Scope != "project" || meta.Scopes[0].Confirm != "clear project history" ||
+		meta.Scopes[1].Scope != "all" || meta.Scopes[1].Confirm != "clear all history" {
+		t.Fatalf("clear scopes %+v", meta.Scopes)
+	}
+	if meta.IncludeFactsDefault || meta.Facts == "" {
+		t.Fatalf("clear metadata defaults %+v", meta)
+	}
+	if after := securitySessionIDs(t, site); len(after) != len(before) || !containsString(after, target) {
+		t.Fatalf("GET clear metadata mutated history: before %v after %v", before, after)
+	}
+
+	// GET on the delete/rename routes is not a mutation: PATCH/DELETE only.
+	if status, raw := securityDoJSON(t, site, http.MethodGet, "/api/sessions/"+url.PathEscape(target), ""); status != http.StatusOK {
+		t.Fatalf("GET detail before delete: status %d (%s)", status, raw)
+	}
+
+	// DELETE: unknown and crafted ids are 404, no leak.
+	for _, id := range []string{
+		"not-a-session",
+		url.PathEscape(`'; DROP TABLE sessions; --`),
+		strings.Repeat("a", 4096),
+		url.PathEscape(securityLeak),
+	} {
+		status, raw := securityDoJSON(t, site, http.MethodDelete, "/api/sessions/"+id, "")
+		if status != http.StatusNotFound {
+			t.Fatalf("DELETE crafted id: status %d, want 404 (%s)", status, raw)
+		}
+		assertNoLeak(t, raw, "DELETE crafted id")
+		if len(raw) > 2048 {
+			t.Fatalf("DELETE crafted id: error body is %d bytes, want a short generic answer", len(raw))
+		}
+	}
+
+	// PATCH: validation messages, only one session's title changes.
+	for _, spec := range []struct {
+		label, body string
+		wantStatus  int
+		wantMessage string
+	}{
+		{"missing title", `{}`, http.StatusBadRequest, "invalid title request"},
+		{"non-string title", `{"title":5}`, http.StatusBadRequest, "invalid title request"},
+		{"invalid json", `{`, http.StatusBadRequest, "invalid title request"},
+		{"empty title", `{"title":"   "}`, http.StatusBadRequest, "title is required (1-120 characters)"},
+		{"control-only title", `{"title":"\u0000\u0001\u0002"}`, http.StatusBadRequest, "title is required (1-120 characters)"},
+		{"too long title", `{"title":"` + strings.Repeat("a", 121) + `"}`, http.StatusBadRequest, "title is too long (max 120 characters)"},
+	} {
+		status, raw := securityDoJSON(t, site, http.MethodPatch, "/api/sessions/"+url.PathEscape(target), spec.body)
+		if status != spec.wantStatus {
+			t.Fatalf("PATCH %s: status %d, want %d (%s)", spec.label, status, spec.wantStatus, raw)
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Message != spec.wantMessage {
+			t.Fatalf("PATCH %s: body %s, want message %q", spec.label, raw, spec.wantMessage)
+		}
+		assertNoLeak(t, raw, "PATCH "+spec.label)
+	}
+	status, raw = securityDoJSON(t, site, http.MethodPatch, "/api/sessions/"+url.PathEscape(target), `{"title":"  \u0000 My  Title \t "}`)
+	if status != http.StatusOK {
+		t.Fatalf("PATCH normalized title: status %d (%s)", status, raw)
+	}
+	var renamed struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(raw, &renamed); err != nil || renamed.ID != target || renamed.Title != "My  Title" {
+		t.Fatalf("PATCH normalized title body %s", raw)
+	}
+	row, err := sess.SessionByID(ctx, target)
+	if err != nil || row.Title != "My  Title" {
+		t.Fatalf("stored title %q err=%v", row.Title, err)
+	}
+	if row, err := sess.SessionByID(ctx, kept); err != nil || row.Title != "keep me" {
+		t.Fatalf("PATCH changed another session's title: %q err=%v", row.Title, err)
+	}
+	if status, raw := securityDoJSON(t, site, http.MethodPatch, "/api/sessions/not-a-session", `{"title":"x"}`); status != http.StatusNotFound {
+		t.Fatalf("PATCH unknown id: status %d (%s)", status, raw)
+	}
+	if status, raw := securityDoJSON(t, site, http.MethodPatch, "/api/sessions/"+url.PathEscape(securityLeak), `{"title":"x"}`); status != http.StatusNotFound {
+		t.Fatalf("PATCH crafted id: status %d (%s)", status, raw)
+	}
+
+	// DELETE removes that session only; facts are never deleted by a session
+	// delete; a second delete is 404.
+	if _, err := sess.AddUserFact(ctx, profile, "a fact that must survive", "test"); err != nil {
+		t.Fatalf("seed user fact: %v", err)
+	}
+	if status, raw := securityDoJSON(t, site, http.MethodDelete, "/api/sessions/"+url.PathEscape(target), ""); status != http.StatusNoContent {
+		t.Fatalf("DELETE session: status %d (%s)", status, raw)
+	}
+	if _, err := sess.SessionByID(ctx, target); err == nil {
+		t.Fatal("deleted session is still readable")
+	}
+	if row, err := sess.SessionByID(ctx, kept); err != nil || row.Status == "" {
+		t.Fatalf("DELETE removed another session: %v", err)
+	}
+	userFacts, _, err := sess.ListFacts(ctx, profile, nil)
+	if err != nil {
+		t.Fatalf("list facts: %v", err)
+	}
+	foundFact := false
+	for _, fact := range userFacts {
+		if fact.Fact == "a fact that must survive" {
+			foundFact = true
+		}
+	}
+	if !foundFact {
+		t.Fatal("deleting a session deleted its profile facts")
+	}
+	if status, _ := securityDoJSON(t, site, http.MethodDelete, "/api/sessions/"+url.PathEscape(target), ""); status != http.StatusNotFound {
+		t.Fatalf("second DELETE: status %d, want 404", status)
+	}
+
+	// Clear validation: exact scope set and exact confirm phrases.
+	for _, spec := range []struct {
+		label string
+		body  string
+		want  string
+	}{
+		{"invalid body", `{`, "invalid clear request"},
+		{"bad scope", `{"scope":"everything","confirm":"clear all history"}`, `scope must be "project" or "all"`},
+		{"wrong confirm", `{"scope":"project","confirm":"clear project"}`, `confirmation phrase does not match; type "clear project history"`},
+		{"case-sensitive confirm", `{"scope":"project","confirm":"Clear Project History"}`, `confirmation phrase does not match; type "clear project history"`},
+	} {
+		status, raw := securityDoJSON(t, site, http.MethodPost, "/api/sessions/clear", spec.body)
+		if status != http.StatusBadRequest {
+			t.Fatalf("clear %s: status %d, want 400 (%s)", spec.label, status, raw)
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Message != spec.want {
+			t.Fatalf("clear %s: body %s, want %q", spec.label, raw, spec.want)
+		}
+		assertNoLeak(t, raw, "clear "+spec.label)
+	}
+
+	// Clear project keeps another directory's sessions (the sessions-list
+	// project rule) and facts by default; the confirm phrase is trimmed.
+	otherDir := seed(t, "other project", "/tmp/another-project")
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/sessions/clear",
+		`{"scope":"project","confirm":"  clear project history  "}`)
+	if status != http.StatusOK {
+		t.Fatalf("clear project: status %d (%s)", status, raw)
+	}
+	assertNoLeak(t, raw, "clear project")
+	if _, err := sess.SessionByID(ctx, kept); err == nil {
+		t.Fatal("clear project kept a session in the configured project")
+	}
+	if _, err := sess.SessionByID(ctx, otherDir); err != nil {
+		t.Fatalf("clear project removed a session from another project: %v", err)
+	}
+	userFacts, _, err = sess.ListFacts(ctx, profile, nil)
+	if err != nil {
+		t.Fatalf("list facts after clear: %v", err)
+	}
+	if len(userFacts) == 0 {
+		t.Fatal("clear project deleted user facts without include_facts")
+	}
+
+	// Clear all only clears the configured profile: another profile's sessions
+	// survive, and include_facts=false keeps the profile facts.
+	otherProfileID, err := sess.CreateSession(ctx, store.NewSession{
+		Profile: "another-profile", CWD: cwd, Mode: "answer", Model: "test", Title: "other profile",
+	})
+	if err != nil {
+		t.Fatalf("seed other profile: %v", err)
+	}
+	status, raw = securityDoJSON(t, site, http.MethodPost, "/api/sessions/clear",
+		`{"scope":"all","confirm":"clear all history"}`)
+	if status != http.StatusOK {
+		t.Fatalf("clear all: status %d (%s)", status, raw)
+	}
+	assertNoLeak(t, raw, "clear all")
+	if _, err := sess.SessionByID(ctx, otherProfileID); err != nil {
+		t.Fatalf("clear all removed another profile's session: %v", err)
+	}
+	userFacts, _, err = sess.ListFacts(ctx, profile, nil)
+	if err != nil {
+		t.Fatalf("list facts after clear all: %v", err)
+	}
+	if len(userFacts) == 0 {
+		t.Fatal("clear all deleted profile facts without include_facts")
+	}
+
+	// A running turn makes clear a 409; after Stop the same clear succeeds.
+	ctrl := &controlledStart{started: make(chan struct{}, 1), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	releaseCtrl := func() { releaseOnce.Do(func() { close(ctrl.release) }) }
+	t.Cleanup(releaseCtrl)
+	busySite := startApprovalSiteTuned(t, "ask", approvalActDecision, nil, nil,
+		func(_ config.Profile, _ *llm.Client, _ *testsupport.ScriptedProvider, _ string) web.StartTurn {
+			return ctrl.start()
+		})
+	busySite.postTurn("hold the process", "")
+	select {
+	case <-ctrl.started:
+	case <-time.After(securityDeadline):
+		t.Fatal("the controlled turn never started")
+	}
+	status, raw = securityDoJSON(t, busySite, http.MethodPost, "/api/sessions/clear",
+		`{"scope":"project","confirm":"clear project history"}`)
+	if status != http.StatusConflict {
+		t.Fatalf("clear during a turn: status %d, want 409 (%s)", status, raw)
+	}
+	var apiErr securityAPIError
+	if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Message != "a turn is active in this process; stop it before clearing history" {
+		t.Fatalf("clear during a turn: %s", raw)
+	}
+	postEmpty(t, busySite, "/api/turns/active/cancel")
+	releaseCtrl()
+	status, raw = securityDoJSON(t, busySite, http.MethodPost, "/api/sessions/clear",
+		`{"scope":"project","confirm":"clear project history"}`)
+	if status != http.StatusOK {
+		t.Fatalf("clear after Stop: status %d (%s)", status, raw)
+	}
+
+	// Body caps: oversized clear and rename bodies are refused before the store.
+	bodyTarget := seed(t, "body cap target", cwd)
+	huge := strings.Repeat("x", securityBodyCap+1)
+	if status, raw := securityDoJSON(t, site, http.MethodPost, "/api/sessions/clear",
+		`{"scope":"project","confirm":"clear project history","pad":"`+huge+`"}`); status != http.StatusBadRequest {
+		t.Fatalf("oversized clear body: status %d, want 400 (%s)", status, raw)
+	}
+	if status, raw := securityDoJSON(t, site, http.MethodPatch, "/api/sessions/"+url.PathEscape(bodyTarget),
+		`{"title":"`+huge+`"}`); status != http.StatusBadRequest {
+		t.Fatalf("oversized rename body: status %d, want 400 (%s)", status, raw)
+	}
+	if row, err := sess.SessionByID(ctx, bodyTarget); err != nil || row.Title != "body cap target" {
+		t.Fatalf("oversized rename changed the title: %q err=%v", row.Title, err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// WEB-18 R2: bounded session detail paging security (Q2 follow-up). The page
+// passes opaque limit/before query parameters; they are validated before any
+// store call, they can only shrink the bounded response (never raise a cap),
+// they never change stored rows, and every failure is a fixed generic message.
+// ---------------------------------------------------------------------------
+
+// pagingFailSessions fails only the bounded message page load, with the
+// secret-shaped error, to pin the 500 redaction on the detail route.
+type pagingFailSessions struct {
+	session.Service
+	err error
+}
+
+func (f pagingFailSessions) LoadMessagesPage(context.Context, string, int, int) ([]store.Message, bool, error) {
+	return nil, false, f.err
+}
+
+// pagingDetail is the decoded bounded session detail response.
+type pagingDetail struct {
+	HasMore    bool    `json:"has_more"`
+	NextCursor *string `json:"next_cursor"`
+	Messages   []struct {
+		Seq              int    `json:"seq"`
+		Role             string `json:"role"`
+		Content          string `json:"content"`
+		ContentTruncated bool   `json:"content_truncated"`
+		ContentBytes     int    `json:"content_bytes"`
+	} `json:"messages"`
+	Actions []struct {
+		Seq             int    `json:"seq"`
+		Output          string `json:"output"`
+		OutputTruncated bool   `json:"output_truncated"`
+		OutputBytes     int    `json:"output_bytes"`
+	} `json:"actions"`
+	FileChanges []struct {
+		Path          string `json:"path"`
+		Diff          string `json:"diff"`
+		DiffTruncated bool   `json:"diff_truncated"`
+		DiffBytes     int    `json:"diff_bytes"`
+	} `json:"file_changes"`
+}
+
+// securityShortBody truncates a body for a failure message: a paged detail can
+// carry megabytes of intentionally capped content.
+func securityShortBody(raw []byte) string {
+	if len(raw) <= 400 {
+		return string(raw)
+	}
+	return string(raw[:400]) + "…"
+}
+
+// decodePagingDetail GETs one bounded detail path and decodes it.
+func decodePagingDetail(t *testing.T, site *approvalServer, path string) pagingDetail {
+	t.Helper()
+	status, raw := securityDoJSON(t, site, http.MethodGet, path, "")
+	if status != http.StatusOK {
+		t.Fatalf("GET %s: status %d (%s)", path, status, securityShortBody(raw))
+	}
+	var detail pagingDetail
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatalf("decode %s: %v (%s)", path, err, securityShortBody(raw))
+	}
+	return detail
+}
+
+// seedPagingSession stores one in-memory session with n messages plus one huge
+// tool message and 120 file changes (one with a huge diff).
+func seedSecurityPagingSession(t *testing.T, site *approvalServer, n int) (sessionID string, bigToolContent, bigDiff string) {
+	t.Helper()
+	svc := site.sessions
+	ctx := context.Background()
+	id, err := svc.CreateSession(ctx, store.NewSession{
+		Profile: "web-approval", CWD: site.projectDir, Mode: "answer", Model: "test", Title: "paged session",
+	})
+	if err != nil {
+		t.Fatalf("seed paging session: %v", err)
+	}
+	for index := 0; index < n; index++ {
+		seq, err := svc.NextSeq(ctx, id)
+		if err != nil {
+			t.Fatalf("seed message seq: %v", err)
+		}
+		role := "user"
+		if index%2 == 1 {
+			role = "assistant"
+		}
+		if err := svc.AppendMessage(ctx, id, seq, store.Message{Role: role, Content: fmt.Sprintf("message %d", index+1)}); err != nil {
+			t.Fatalf("seed message: %v", err)
+		}
+	}
+	bigToolContent = strings.Repeat("tool-output ", 900) // ~10.8 KiB, above the 8 KiB cap
+	seq, err := svc.NextSeq(ctx, id)
+	if err != nil {
+		t.Fatalf("seed tool seq: %v", err)
+	}
+	if err := svc.AppendMessage(ctx, id, seq, store.Message{Role: "tool", Content: bigToolContent}); err != nil {
+		t.Fatalf("seed tool message: %v", err)
+	}
+	bigDiff = "diff --git a/big b/big\n" + strings.Repeat("+added line\n", 6000) // above the 64 KiB cap
+	for index := 1; index <= 120; index++ {
+		diff := "diff --git a/small b/small\n+small\n"
+		if index == 40 {
+			diff = bigDiff
+		}
+		if err := svc.RecordFileChange(ctx, store.FileChangeIn{
+			SessionID: id, Seq: index, Path: fmt.Sprintf("file-%03d.txt", index),
+			AfterHash: "after", Diff: diff,
+		}); err != nil {
+			t.Fatalf("seed file change %d: %v", index, err)
+		}
+	}
+	return id, bigToolContent, bigDiff
+}
+
+// TestSecuritySessionPagingValidation pins the query validation: only positive
+// integers for limit (clamped above the maximum) and a previously issued cursor
+// for before; every other value is a fixed 400 bad_request, before any store
+// call, with no SQL or store text echoed.
+func TestSecuritySessionPagingValidation(t *testing.T) {
+	site := securityStartCommandSite(t)
+	id, _, _ := seedSecurityPagingSession(t, site, 6)
+	base := "/api/sessions/" + url.PathEscape(id)
+
+	// The first page: bounded page size, a cursor for the older page.
+	page1 := decodePagingDetail(t, site, base+"?limit=2")
+	if len(page1.Messages) != 2 || !page1.HasMore || page1.NextCursor == nil || *page1.NextCursor == "" {
+		t.Fatalf("page1 messages=%d has_more=%v cursor=%v", len(page1.Messages), page1.HasMore, page1.NextCursor)
+	}
+	// The next page is strictly older and never overlaps the first.
+	page2 := decodePagingDetail(t, site, base+"?limit=2&before="+url.QueryEscape(*page1.NextCursor))
+	if len(page2.Messages) == 0 {
+		t.Fatal("page2 is empty")
+	}
+	page1Seqs := map[int]struct{}{}
+	for _, message := range page1.Messages {
+		page1Seqs[message.Seq] = struct{}{}
+	}
+	for _, message := range page2.Messages {
+		if _, overlap := page1Seqs[message.Seq]; overlap {
+			t.Fatalf("message seq %d appears on both pages", message.Seq)
+		}
+	}
+	if page2.Messages[len(page2.Messages)-1].Seq >= page1.Messages[0].Seq {
+		t.Fatalf("page2 is not older than page1: %d..%d vs %d..%d",
+			page2.Messages[0].Seq, page2.Messages[len(page2.Messages)-1].Seq,
+			page1.Messages[0].Seq, page1.Messages[len(page1.Messages)-1].Seq)
+	}
+
+	// Walk every page: all messages appear exactly once and the walk terminates.
+	seen := map[int]int{}
+	cursor := ""
+	for page := 0; page < 20; page++ {
+		path := base + "?limit=2"
+		if cursor != "" {
+			path += "&before=" + url.QueryEscape(cursor)
+		}
+		detail := decodePagingDetail(t, site, path)
+		if len(detail.Messages) == 0 {
+			break
+		}
+		for _, message := range detail.Messages {
+			seen[message.Seq]++
+		}
+		if !detail.HasMore || detail.NextCursor == nil || *detail.NextCursor == cursor {
+			break
+		}
+		cursor = *detail.NextCursor
+	}
+	if len(seen) != 7 {
+		t.Fatalf("paged walk saw %d distinct messages, want all 7: %v", len(seen), seen)
+	}
+	for seq, count := range seen {
+		if count != 1 {
+			t.Fatalf("message seq %d appeared %d times in the paged walk", seq, count)
+		}
+	}
+
+	// Invalid limit values are fixed 400 bad_request answers.
+	for _, limit := range []string{"0", "-1", "abc", "1.5", " ", "9e3", "0x10"} {
+		status, raw := securityDoJSON(t, site, http.MethodGet, base+"?limit="+url.QueryEscape(limit), "")
+		if status != http.StatusBadRequest {
+			t.Fatalf("limit %q: status %d, want 400 (%s)", limit, status, raw)
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "bad_request" || apiErr.Error.Message != "invalid limit" {
+			t.Fatalf("limit %q: body %s, want bad_request/invalid limit", limit, raw)
+		}
+		assertNoLeak(t, raw, "invalid limit")
+	}
+	// Invalid cursors are fixed 400 bad_request answers too, even SQL-shaped.
+	for _, cursor := range []string{
+		"not-a-cursor", "%%%", "!!!", "m:12", "bTox!", "=",
+		securityLeak,
+		strings.Repeat("a", 4096),
+	} {
+		status, raw := securityDoJSON(t, site, http.MethodGet, base+"?before="+url.QueryEscape(cursor), "")
+		if status != http.StatusBadRequest {
+			t.Fatalf("cursor %q: status %d, want 400 (%s)", cursor, status, securityShortBody(raw))
+		}
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "bad_request" || apiErr.Error.Message != "invalid cursor" {
+			t.Fatalf("cursor %q: body %s, want bad_request/invalid cursor", cursor, securityShortBody(raw))
+		}
+		assertNoLeak(t, raw, "invalid cursor")
+	}
+	// A syntactically valid cursor that was never issued is a valid request: the
+	// server clamps it against the stored range and never answers a 500 or runs
+	// anything with the decoded value.
+	neverIssued := base64.RawURLEncoding.EncodeToString([]byte("m:9999"))
+	status, raw := securityDoJSON(t, site, http.MethodGet, base+"?limit=2&before="+url.QueryEscape(neverIssued), "")
+	if status != http.StatusOK {
+		t.Fatalf("never-issued cursor: status %d, want 200 (%s)", status, securityShortBody(raw))
+	}
+	var older pagingDetail
+	if err := json.Unmarshal(raw, &older); err != nil || len(older.Messages) > 2 {
+		t.Fatalf("never-issued cursor page is not bounded: %s", securityShortBody(raw))
+	}
+}
+
+// TestSecuritySessionPagingCapsCannotBeRaised pins the bounded response: query
+// parameters cannot raise the message/action/change/diff/content caps, the
+// stored rows are unchanged by a capped read, and the failure path is a fixed
+// generic 500 with no store leak.
+func TestSecuritySessionPagingCapsCannotBeRaised(t *testing.T) {
+	site := securityStartCommandSite(t)
+	id, bigToolContent, bigDiff := seedSecurityPagingSession(t, site, 6)
+	base := "/api/sessions/" + url.PathEscape(id)
+
+	// A huge limit is clamped, not honoured, and extra params are ignored.
+	detail := decodePagingDetail(t, site, base+"?limit=100000&actions=99999&file_changes=99999&messages=99999")
+	if len(detail.Messages) > 500 {
+		t.Fatalf("message page has %d rows, want at most 500", len(detail.Messages))
+	}
+	if len(detail.Actions) > 200 {
+		t.Fatalf("action page has %d rows, want at most 200", len(detail.Actions))
+	}
+	if len(detail.FileChanges) > 100 {
+		t.Fatalf("file change page has %d rows, want at most 100", len(detail.FileChanges))
+	}
+
+	// The oversized tool message is capped with its original size recorded.
+	foundTool := false
+	for _, message := range detail.Messages {
+		if message.Role != "tool" {
+			continue
+		}
+		foundTool = true
+		if len(message.Content) >= len(bigToolContent) {
+			t.Fatalf("tool message was not capped: %d bytes, stored %d", len(message.Content), len(bigToolContent))
+		}
+		if !message.ContentTruncated || message.ContentBytes != len(bigToolContent) {
+			t.Fatalf("tool message cap flags: truncated=%v bytes=%d, want true/%d", message.ContentTruncated, message.ContentBytes, len(bigToolContent))
+		}
+		if !strings.Contains(message.Content, "truncated") {
+			t.Fatalf("capped tool message has no truncation marker: %q", message.Content[len(message.Content)-80:])
+		}
+	}
+	if !foundTool {
+		t.Fatalf("the newest message page did not include the tool result")
+	}
+
+	// The oversized diff is capped the same way, and the stored row still has
+	// the full diff after the capped read (the API view only is capped).
+	foundBigDiff := false
+	for _, change := range detail.FileChanges {
+		if !change.DiffTruncated {
+			continue
+		}
+		foundBigDiff = true
+		if len(change.Diff) >= len(bigDiff) {
+			t.Fatalf("diff was not capped: %d bytes, stored %d", len(change.Diff), len(bigDiff))
+		}
+		if change.DiffBytes != len(bigDiff) {
+			t.Fatalf("diff cap bytes %d, want %d", change.DiffBytes, len(bigDiff))
+		}
+		if !strings.Contains(change.Diff, "diff truncated") {
+			t.Fatalf("capped diff has no truncation marker")
+		}
+	}
+	if !foundBigDiff {
+		t.Fatal("the newest file-change page did not include the oversized diff")
+	}
+	storedMessages, err := site.sessions.LoadMessages(context.Background(), id)
+	if err != nil {
+		t.Fatalf("load stored messages: %v", err)
+	}
+	storedBig := false
+	for _, message := range storedMessages {
+		if message.Role == "tool" && len(message.Content) == len(bigToolContent) {
+			storedBig = true
+		}
+	}
+	if !storedBig {
+		t.Fatal("the capped read changed the stored tool message")
+	}
+	storedChanges, err := site.sessions.ListFileChanges(context.Background(), id)
+	if err != nil {
+		t.Fatalf("load stored changes: %v", err)
+	}
+	storedDiff := false
+	for _, change := range storedChanges {
+		if len(change.Diff) == len(bigDiff) {
+			storedDiff = true
+		}
+	}
+	if !storedDiff {
+		t.Fatal("the capped read changed the stored diff")
+	}
+
+	// The bounded-page read error is a fixed 500 with no store text in the body.
+	leaky := pagingFailSessions{Service: site.sessions, err: fmt.Errorf("%s", securityLeak)}
+	var log strings.Builder
+	broken, err := web.New(web.Options{
+		Sessions: leaky, CWD: site.projectDir, Profile: "web-approval", Version: "test",
+		History: "saved", Approval: "ask", LogWriter: &log, Token: securityToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokenSrv := httptest.NewServer(broken.Handler())
+	t.Cleanup(brokenSrv.Close)
+	t.Cleanup(broken.Shutdown)
+	brokenBrowser := approvalExchange(t, broken, brokenSrv.URL)
+	brokenBase := &approvalServer{t: t, base: brokenSrv.URL, browser: brokenBrowser, projectDir: site.projectDir, srv: broken, sessions: site.sessions}
+	if status, raw := securityDoJSON(t, brokenBase, http.MethodGet, base, ""); status != http.StatusInternalServerError {
+		t.Fatalf("paging store failure: status %d, want 500 (%s)", status, raw)
+	} else {
+		var apiErr securityAPIError
+		if err := json.Unmarshal(raw, &apiErr); err != nil || apiErr.Error.Code != "internal" || apiErr.Error.Message != "could not load session messages" {
+			t.Fatalf("paging store failure body: %s", raw)
+		}
+		assertNoLeak(t, raw, "paging store failure")
+	}
+
+	// Postgres action output caps and the 200-row action bound.
+	databaseURL := os.Getenv("KONSOLAI_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		return
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(st.Close)
+	pgService := session.NewPostgres(st)
+	pgID, err := pgService.CreateSession(ctx, store.NewSession{
+		Profile: "q2-paging-" + e2eUniqueName("p"), CWD: "/tmp/project", Mode: "answer", Model: "test", Title: "pg paged",
+	})
+	if err != nil {
+		t.Fatalf("seed pg session: %v", err)
+	}
+	const actionRows = 250
+	bigOutput := strings.Repeat("action-output ", 900)
+	for index := 1; index <= actionRows; index++ {
+		output := "small output"
+		if index == actionRows {
+			output = bigOutput
+		}
+		if err := pgService.RecordAction(ctx, store.ActionIn{
+			SessionID: pgID, Seq: index, Tool: "read_file", Kind: "readonly", Decision: "auto", Output: output,
+		}); err != nil {
+			t.Fatalf("seed pg action %d: %v", index, err)
+		}
+	}
+	pgServer, err := web.New(web.Options{
+		Sessions: pgService, CWD: "/tmp/project", Profile: "web-approval", Version: "test",
+		History: "saved", Approval: "ask", Token: securityToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgHTTP := httptest.NewServer(pgServer.Handler())
+	t.Cleanup(pgHTTP.Close)
+	t.Cleanup(pgServer.Shutdown)
+	pgBrowser := approvalExchange(t, pgServer, pgHTTP.URL)
+	pgBase := &approvalServer{t: t, base: pgHTTP.URL, browser: pgBrowser, projectDir: "/tmp/project", srv: pgServer, sessions: pgService}
+	pgDetail := decodePagingDetail(t, pgBase, "/api/sessions/"+url.PathEscape(pgID)+"?limit=1&actions=99999")
+	if len(pgDetail.Actions) > 200 {
+		t.Fatalf("pg action page has %d rows, want at most 200", len(pgDetail.Actions))
+	}
+	storedActions, _, err := pgService.ListActionsPage(ctx, pgID, 250)
+	if err != nil || len(storedActions) == 0 {
+		t.Fatalf("load stored pg actions: %d err=%v", len(storedActions), err)
+	}
+	storedBySeq := map[int]string{}
+	for _, action := range storedActions {
+		storedBySeq[action.Seq] = action.Output
+	}
+	newest := pgDetail.Actions[len(pgDetail.Actions)-1]
+	stored, ok := storedBySeq[newest.Seq]
+	if !ok {
+		t.Fatalf("action seq %d is not in the store", newest.Seq)
+	}
+	if len(newest.Output) > len(stored) {
+		t.Fatalf("the API showed %d bytes for an action whose stored output is %d bytes", len(newest.Output), len(stored))
+	}
+	if len(newest.Output) > 8192+128 {
+		t.Fatalf("action output is %d bytes, above the 8 KiB cap (plus marker)", len(newest.Output))
+	}
+	if newest.OutputTruncated && newest.OutputBytes != len(stored) {
+		t.Fatalf("action cap bytes %d, want the stored output size %d", newest.OutputBytes, len(stored))
 	}
 }
