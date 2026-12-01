@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "scenario": "command-refusals",
+  "description": "the page command API refuses an interactive command and an unknown name",
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/api/commands/run",
+      "status": 403,
+      "body": {
+        "error": {
+          "code": "forbidden",
+          "message": "command is not runnable from the web page"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/commands/run",
+      "status": 400,
+      "body": {
+        "error": {
+          "code": "bad_request",
+          "message": "unknown command"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "command-refused"
+    ]
+  }
+}
