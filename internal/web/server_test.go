@@ -40,6 +40,22 @@ func storeSession() store.NewSession {
 	return store.NewSession{Profile: "p", Title: "demo", CWD: "/tmp/project", Mode: "answer"}
 }
 
+// originTransport adds the loopback Origin header to every state-changing
+// request, like a same-origin browser fetch: the server requires it for CSRF.
+// GET/HEAD stay untouched so SSE and asset reads are unaffected.
+type originTransport struct {
+	base   http.RoundTripper
+	origin string
+}
+
+func (t originTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") == "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Origin", t.origin)
+	}
+	return t.base.RoundTrip(r)
+}
+
 func exchange(t *testing.T, h http.Handler) (*http.Client, string) {
 	t.Helper()
 	ts := httptest.NewServer(h)
@@ -60,6 +76,7 @@ func exchange(t *testing.T, h http.Handler) (*http.Client, string) {
 	}
 	u, _ := url.Parse(ts.URL)
 	jar.SetCookies(u, cookies)
+	c.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 	return c, ts.URL
 }
 
