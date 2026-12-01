@@ -110,6 +110,7 @@ export interface ChatViewProps {
   readonly commands?: readonly CommandInfo[];
   readonly commandRuns?: readonly CommandRun[];
   readonly onRunCommand?: (name: string, args: readonly string[]) => void;
+  readonly onDismissCommandRun?: (id: string) => void;
   readonly onTerminalCommand?: (command: CommandInfo) => void;
   readonly onUnknownCommand?: (name: string) => void;
   readonly onOpenChanges?: () => void;
@@ -770,6 +771,7 @@ export function Composer({
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
   readonly onRunCommand?: (name: string, args: readonly string[]) => void;
+  readonly onDismissCommandRun?: (id: string) => void;
   readonly onTerminalCommand?: (command: CommandInfo) => void;
   readonly onUnknownCommand?: (name: string) => void;
   /** Testable initial draft; the page always starts empty. */
@@ -1007,6 +1009,7 @@ export function ChatView({
   commands,
   commandRuns,
   onRunCommand,
+  onDismissCommandRun,
   onTerminalCommand,
   onUnknownCommand,
   onOpenChanges,
@@ -1095,7 +1098,10 @@ export function ChatView({
           busyLabel={busyLabel}
           {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
         />
-        <CommandResults runs={safeArray(commandRuns)} />
+        <CommandResults
+          runs={safeArray(commandRuns)}
+          {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})}
+        />
         {plan !== null ? <PlanCard plan={plan} /> : null}
         {question !== null ? (
           <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
