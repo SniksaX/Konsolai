@@ -5,15 +5,16 @@
 ## Security model
 
 - First exchange: `GET /?token=<256-bit-token>` sets `konsolai_web=<new-token>; HttpOnly; SameSite=Strict; Path=/` and redirects (302) to `/`. The token is compared in constant time. Every later API, SSE and asset request with a cookie value the server issued at an exchange is accepted; a request without one gets `401 {"error":{"code":"unauthorized","message":...}}`.
-- `Host` must be `127.0.0.1:<port>` or `localhost:<port>`. `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`. A mismatch gets `403`.
-- Every non-GET request must carry an `Origin` for `http://127.0.0.1:<port>` or `http://localhost:<port>`: a missing or foreign `Origin` gets `403`, so a page that is not this server cannot rename, delete or clear history through the cookie alone.
+- `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (when the server has a fixed port, the Host port must be that port). `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`; this holds on every method, including non-GET requests that carry a valid cookie, and a foreign `Origin` gets `403` before any handler runs. A request with no `Origin` and an issued cookie is accepted: the `HttpOnly`, `SameSite=Strict` cookie is what keeps a cross-site browser request from carrying the cookie, and the present-Origin check is the backstop. The token exchange is the only cookie-less route.
 - No CORS headers are ever sent. Every response sets:
   - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
   - `Cache-Control: no-store` on API and SSE.
-- Request bodies are capped at 1 MiB; asset paths are cleaned and must stay under the embedded `dist/`.
+  These headers are set on every response, including errors and the favicon route.
+- Request bodies are capped at 1 MiB on every mutating route; asset paths are cleaned and must stay under the embedded `dist/`.
 - Server-side markdown uses goldmark with raw HTML disabled and unsafe links disabled; output is sanitized HTML with chroma classes. The browser never parses model-controlled HTML otherwise.
-- Secrets never cross the API: no environment values, no secrets file, no raw config, no MCP command lines.
+- Secrets never cross the API: no environment values, no secrets file, no raw config, no MCP command lines, no SQL and no file contents in an error message.
+- A web process can see and control only its own active turn: another process's turn id answers `404`, its cancel does nothing here, and the event streams stay isolated.
 - Destructive history routes are `DELETE`/`POST` only and there is no model tool for them. The commands route runs only the read-only Data-class commands: never a shell command, a tool or a model request.
 
 ## Bootstrap
