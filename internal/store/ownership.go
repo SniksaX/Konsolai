@@ -124,6 +124,28 @@ func pidAlive(pid int) bool {
 	return true
 }
 
+// IsAbandoned reports whether one active session row must be closed as
+// abandoned by a cleanup running as me. It is the single rule shared by the
+// Postgres store and the in-memory backend:
+//   - no recorded owner: only a row whose activity is older than the
+//     conservative threshold is abandoned;
+//   - the owner is on another host: never abandoned here (two processes on two
+//     machines may share one database);
+//   - the owner is on this host: abandoned exactly when it is not alive (a
+//     reused pid does not count as alive).
+func IsAbandoned(me Owner, rowOwner Owner, lastActivity, now time.Time, unknownOlderThan time.Duration) bool {
+	if unknownOlderThan <= 0 {
+		unknownOlderThan = 24 * time.Hour
+	}
+	if rowOwner.Host == "" {
+		return now.Sub(lastActivity) > unknownOlderThan
+	}
+	if me.Host == "" || rowOwner.Host != me.Host {
+		return false
+	}
+	return !rowOwner.Alive()
+}
+
 // SetSessionOwner records the process working on one session and refreshes its
 // activity time. It is best-effort at the turn level; the caller does not stop
 // a run when it fails.
@@ -177,21 +199,8 @@ func (s *Store) CloseDeadOwnedSessions(ctx context.Context, me Owner, unknownOld
 			rows.Close()
 			return 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
 		}
-		owner := Owner{Host: host, PID: pid, Start: start}
-		switch {
-		case host == "":
-			// Unknown owner: only a conservatively old row is abandoned.
-			if now.Sub(lastActivity) > unknownOlderThan {
-				dead = append(dead, id)
-			}
-		case host == me.Host:
-			if !owner.Alive() {
-				dead = append(dead, id)
-			}
-		default:
-			// Another host: its liveness is not observable from here, and two
-			// `konsolai web` processes or two REPLs may share this database.
-			// Leave it alone.
+		if IsAbandoned(me, Owner{Host: host, PID: pid, Start: start}, lastActivity, now, unknownOlderThan) {
+			dead = append(dead, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
