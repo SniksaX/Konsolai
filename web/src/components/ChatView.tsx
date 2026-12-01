@@ -14,8 +14,8 @@ import type {
   TurnOutcome,
   TurnStats,
 } from "../types";
-import { filterSlashCommands } from "../slashCommands";
-import { filterCommands, lookupCommand, parseSlashInput } from "../commands";
+import { lookupCommand, paletteEntries, parseSlashInput } from "../commands";
+import type { PaletteEntry } from "../commands";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
@@ -743,46 +743,7 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
   );
 }
 
-interface PaletteEntry {
-  readonly name: string;
-  readonly description: string;
-  readonly usage: string;
-  readonly runnable: boolean;
-  readonly terminalOnly: boolean;
-  readonly command: CommandInfo | null;
-}
-
-function paletteEntries(commands: readonly CommandInfo[] | undefined, text: string, hidden: boolean): readonly PaletteEntry[] {
-  if (hidden) {
-    return [];
-  }
-  const serverCommands = Array.isArray(commands) ? commands.filter((command) => command !== null && typeof command === "object") : [];
-  if (serverCommands.length > 0) {
-    return filterCommands(serverCommands, text).map((command) => {
-      const terminalOnly = !command.runnable || command.class === "interactive" || command.class === "terminal_only";
-      return {
-        name: `/${command.name}`,
-        description: command.description,
-        usage: command.usage,
-        runnable: command.runnable,
-        terminalOnly,
-        command,
-      };
-    });
-  }
-  // No commands API (older server): the palette stays display-only and the
-  // text is sent to the model exactly as before.
-  return filterSlashCommands(text).map((item) => ({
-    name: item.command,
-    description: item.description,
-    usage: "",
-    runnable: true,
-    terminalOnly: false,
-    command: null,
-  }));
-}
-
-function Composer({
+export function Composer({
   bootstrap,
   models,
   disabled,
@@ -796,6 +757,7 @@ function Composer({
   onRunCommand,
   onTerminalCommand,
   onUnknownCommand,
+  initialText = "",
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -810,12 +772,14 @@ function Composer({
   readonly onRunCommand?: (name: string, args: readonly string[]) => void;
   readonly onTerminalCommand?: (command: CommandInfo) => void;
   readonly onUnknownCommand?: (name: string) => void;
+  /** Testable initial draft; the page always starts empty. */
+  readonly initialText?: string;
 }): React.ReactElement {
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
   const firstModel = displayModels.length > 0 ? modelDisplayName(displayModels[0]) : "main";
-  const [text, setText] = React.useState("");
+  const [text, setText] = React.useState(initialText ?? "");
   const [model, setModel] = React.useState<string>(firstModel);
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
