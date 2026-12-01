@@ -165,7 +165,9 @@ export type QuestionKind =
   | "sensitive_write"
   | "run_written_file";
 
-export type Decision = "approve" | "reject" | "approve_all" | "quit";
+/** The wire answer values the core offers; yes/no cover remote and MCP
+ * confirmations, which the server maps onto approve/reject. */
+export type Decision = "approve" | "reject" | "approve_all" | "quit" | "yes" | "no";
 
 export interface QuestionChoice {
   readonly label: string;
