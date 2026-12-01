@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
@@ -36,6 +37,10 @@ type WebStarterOptions struct {
 	Version     string
 	CWD         string
 	SetAsk      func(interaction.Interactor)
+	// Tools overrides the per-turn tool registry. Tests inject a deterministic
+	// registry (a fake tool, a panicking tool); production leaves it nil and the
+	// runner builds the real registry.
+	Tools *tools.Registry
 }
 
 // newWebRunner builds the one shared runner. The remote gate's call sites live
@@ -56,6 +61,9 @@ func newWebRunner(o WebStarterOptions) *turn.Runner {
 		// refused rather than allowed silently. Every turn rebinds the hook to
 		// that turn's page interactor below.
 		runner.MCPPrivateConfirm = MCPPrivatePrompt(nil)
+	}
+	if o.Tools != nil {
+		runner.Tools = o.Tools
 	}
 	return runner
 }
