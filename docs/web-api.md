@@ -4,13 +4,13 @@
 
 ## Security model
 
-- First exchange: `GET /?token=<256-bit-token>` sets `konsolai_web=<new-token>; HttpOnly; SameSite=Strict; Path=/` and redirects (302) to `/`. The token is compared in constant time. Every later API, SSE and asset request with the cookie is accepted; a request without it gets `401 {"error":{"code":"unauthorized","message":...}}`.
+- First exchange: `GET /?token=<256-bit-token>` sets `konsolai_web=<new-token>; HttpOnly; SameSite=Strict; Path=/` and redirects (302) to `/`. The token is compared in constant time. Every later API, SSE and asset request with a cookie value the server issued at an exchange is accepted; a request without one gets `401 {"error":{"code":"unauthorized","message":...}}`.
 - `Host` must be `127.0.0.1:<port>` or `localhost:<port>`. `Origin`, when present, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`. A mismatch gets `403`.
 - No CORS headers are ever sent. Every response sets:
   - `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
   - `Cache-Control: no-store` on API and SSE.
-- Request bodies are capped at 1 MiB; at most 8 concurrent SSE connections; asset paths are cleaned and must stay under the embedded `dist/`.
+- Request bodies are capped at 1 MiB; asset paths are cleaned and must stay under the embedded `dist/`.
 - Server-side markdown uses goldmark with raw HTML disabled and unsafe links disabled; output is sanitized HTML with chroma classes. The browser never parses model-controlled HTML otherwise.
 - Secrets never cross the API: no environment values, no secrets file, no raw config, no MCP command lines.
 
@@ -51,7 +51,7 @@ Fields that were not stored are `null`.
 `POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional", "session_id": "optional"}`
 → `201 {"turn_id": "…", "session_id": "…"}`. An absent `session_id` creates a new session; the process never resumes an older session by cwd or idle time. A given `session_id` continues that stored session. An unknown `session_id` returns `404 {"error":{"code":"not_found","message":"session not found"}}` and starts no turn. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
 `POST /api/turns/{id}/cancel` → `204` (the same cancellation as Ctrl+C).
-`POST /api/turns/{id}/answer` body `{"question_id": "…", "decision": "approve|reject|approve_all|quit", "choice": 0}` → `204`. `decision` is required only where the question offers it; `choice` selects an option when `choices` is non-empty. Answers for unknown/expired questions return `404`; a question that is never auto-answerable rejects `approve_all`/`quit` only as the core allows (the buttons sent are exactly `Question.Choices`).
+`POST /api/turns/{id}/answer` body `{"question_id": "…", "decision": "approve|reject|approve_all|quit", "choice": 0}` → `204`. `decision` is required only where the question offers it; `choice` selects an option when `choices` is non-empty. An answer for a turn that is not active, an unknown/expired question, a choice the question does not offer, or a second answer to the same question returns `400 {"error":{"code":"bad_request",...}}` and leaves a pending question answerable. `404` is returned for an unknown turn id on cancel. A question that is never auto-answerable rejects `approve_all`/`quit` only as the core allows (the buttons sent are exactly `Question.Choices`).
 
 ## SSE
 
@@ -66,12 +66,13 @@ data: <event JSON as internal/event.Marshal>
 event: question
 data: {"version":1,"type":"question","data":{"question_id":"…","kind":"plan_approval","title":"…","detail":"…","choices":[{"label":"…","decision":"approve"}]}}
 ```
+The remote-model and private MCP-server confirmations reach the page the same way, as `remote_confirm` and `mcp_private` questions; their answers are remembered by the process runtime.
 `turn_started` names the session the turn belongs to:
 ```
 event: turn_started
 data: {"version":1,"type":"turn_started","data":{"session":"…"}}
 ```
-The stream keeps a per-session ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). The stream ends after `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s. `GET /events?session=<id>` serves only the active turn of that session and answers `204 No Content` otherwise, so a finished turn is never replayed on a session stream; `GET /events` and `?turn=<id>` keep the replay behaviour (the last finished turn is replayed).
+The stream keeps a per-turn ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). The stream ends after `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s. `GET /events?session=<id>` serves only the active turn of that session and answers `204 No Content` otherwise, so a finished turn is never replayed on a session stream; `GET /events` and `?turn=<id>` keep the replay behaviour (the last finished turn is replayed).
 
 ## Errors
 `{"error":{"code":"unauthorized|forbidden|busy|not_found|bad_request|internal","message":"…"}}` with the matching 4xx/5xx status. Error messages never contain a URL, key, token or file contents.
