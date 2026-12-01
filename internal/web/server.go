@@ -31,11 +31,13 @@ const (
 	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
-// TurnRequest is the validated input for one web turn.
+// TurnRequest is the validated input for one web turn. An empty SessionID
+// starts a new session; a set one continues that session.
 type TurnRequest struct {
-	Text   string
-	Intent string
-	Model  string
+	Text      string
+	Intent    string
+	Model     string
+	SessionID string `json:"session_id"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
