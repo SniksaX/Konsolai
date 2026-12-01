@@ -469,6 +469,57 @@ func (m *Memory) LoadMessages(_ context.Context, sessionID string) ([]store.Mess
 	return append([]store.Message(nil), s.messages...), nil
 }
 
+// LoadMessagesPage is the in-memory form of the stored message page: the same
+// oldest→newest page, the same exclusive beforeSeq boundary and hasMore flag.
+func (m *Memory) LoadMessagesPage(_ context.Context, sessionID string, limit, beforeSeq int) ([]store.Message, bool, error) {
+	if limit < 1 {
+		return nil, false, errors.New("session: load messages page: limit must be positive")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, false, err
+	}
+	s, ok := m.sessions[sessionID]
+	if !ok {
+		return nil, false, errNoSession
+	}
+	hi := len(s.messages)
+	if beforeSeq > 0 {
+		// Messages are stored in seq order; find the exclusive upper bound.
+		hi = sort.Search(len(s.messages), func(i int) bool { return s.messages[i].Seq >= beforeSeq })
+	}
+	lo := hi - limit
+	if lo < 0 {
+		lo = 0
+	}
+	page := append([]store.Message(nil), s.messages[lo:hi]...)
+	return page, lo > 0, nil
+}
+
+// ListActionsPage keeps the memory backend's actions empty, like ListActions.
+func (m *Memory) ListActionsPage(context.Context, string, int) ([]store.ActionRow, bool, error) {
+	return nil, false, nil
+}
+
+// ListFileChangesPage loads the newest bounded page of in-memory file changes.
+func (m *Memory) ListFileChangesPage(_ context.Context, sessionID string, limit int) ([]store.FileChangeRow, bool, error) {
+	if limit < 1 {
+		return nil, false, errors.New("session: list file changes page: limit must be positive")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, false, err
+	}
+	rows := m.files[sessionID]
+	lo := len(rows) - limit
+	if lo < 0 {
+		lo = 0
+	}
+	return append([]store.FileChangeRow(nil), rows[lo:]...), lo > 0, nil
+}
+
 func (m *Memory) SetCompact(_ context.Context, id string, upto int, summary string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
