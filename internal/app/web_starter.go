@@ -16,7 +16,10 @@ import (
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
-// WebStarterOptions builds the shared runner used by the local web server.
+// WebStarterOptions builds the shared runner used by the local web server. It
+// carries the same process pieces the terminal entry point gives its runner:
+// the config snapshot service, the model clients, the memory guard, the
+// corestate runtime, the process MCP runtime and the version.
 type WebStarterOptions struct {
 	Profile    config.Profile
 	Config     *configsvc.Service
@@ -24,25 +27,41 @@ type WebStarterOptions struct {
 	FastClient *llm.Client
 	Mem        *memory.Guard
 	Runtime    *corestate.Runtime
+	// MCPRuntime is the process MCP runtime built with turn.NewMCPRuntime. A
+	// nil runtime leaves MCP tools off this web process entirely.
+	MCPRuntime *turn.MCPRuntime
 	Version    string
 	CWD        string
 	SetAsk     func(interaction.Interactor)
 }
 
-// WebStarter returns the function web.Options.StartTurn wants: one shared
-// runner, a per-turn sink and the neutral web interactor on each run.
-func WebStarter(o WebStarterOptions) web.StartTurn {
-	// The remote gate's call sites live in the config leaf; install this web
-	// core's runtime there so the page gets the remote-model question instead of
-	// the headless non-interactive refusal. One web server is one process.
+// newWebRunner builds the one shared runner. The remote gate's call sites live
+// in the config leaf; install this web core's runtime there so the page gets
+// the remote-model question instead of the headless non-interactive refusal.
+// One web server is one process.
+func newWebRunner(o WebStarterOptions) *turn.Runner {
 	if o.Runtime != nil {
 		config.SetRuntime(o.Runtime)
 	}
 	runner := NewRunner(RunnerOptions{
 		Profile: o.Profile, Config: o.Config, Client: o.Client, FastClient: o.FastClient,
 		Mem: o.Mem, Runtime: o.Runtime, Out: io.Discard, Err: io.Discard, Version: o.Version,
+		MCPRuntime: o.MCPRuntime,
 	})
-	return func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
+	if o.MCPRuntime != nil {
+		// No page interactor exists before a turn starts, so a private server is
+		// refused rather than allowed silently. Every turn rebinds the hook to
+		// that turn's page interactor below.
+		runner.MCPPrivateConfirm = MCPPrivatePrompt(nil)
+	}
+	return runner
+}
+
+// newWebStarter builds the runner and the function web.Options.StartTurn wants:
+// one shared runner, a per-turn sink and the neutral web interactor on each run.
+func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
+	runner := newWebRunner(o)
+	start := func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
 		if o.SetAsk != nil {
 			o.SetAsk(ask)
 			defer o.SetAsk(nil)
@@ -50,6 +69,12 @@ func WebStarter(o WebStarterOptions) web.StartTurn {
 		runner.Sink = sink
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
+		}
+		if o.MCPRuntime != nil {
+			// A private MCP server's results must reach the remote main model
+			// only after the page says yes; the neutral mcp_private question
+			// goes through the same interactor as the plan questions.
+			runner.MCPPrivateConfirm = MCPPrivatePrompt(ask)
 		}
 		// The web server always starts a new session or pins the one the page
 		// selected; it never lets the core resume an older session by cwd or
@@ -59,6 +84,31 @@ func WebStarter(o WebStarterOptions) web.StartTurn {
 			req2.SessionID = req.SessionID
 		}
 		return runner.RunTurn(ctx, req2)
+	}
+	return runner, start
+}
+
+// WebStarter returns the function web.Options.StartTurn wants: one shared
+// runner, a per-turn sink and the neutral web interactor on each run.
+func WebStarter(o WebStarterOptions) web.StartTurn {
+	_, start := newWebStarter(o)
+	return start
+}
+
+// MCPPrivatePrompt adapts the page interactor to the runner's private-server
+// confirmation hook: the page sees the neutral mcp_private question and the
+// corestate runtime remembers the answer. A nil interactor (no active turn)
+// refuses without asking, so a private server is never enabled silently.
+func MCPPrivatePrompt(ask interaction.Interactor) func(server string) (bool, error) {
+	return func(server string) (bool, error) {
+		if ask == nil {
+			return false, nil
+		}
+		ans, err := ask.Ask(context.Background(), interaction.MCPPrivateQuestion(server))
+		if err != nil {
+			return false, err
+		}
+		return ans.Decision() == interaction.Approve, nil
 	}
 }
 
