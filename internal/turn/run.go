@@ -221,6 +221,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	sessionID, history := picked.ID, picked.Messages
 	r.setStatSession(sessionID)
+	if req.UpdateRouting {
+		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
+			fmt.Fprintln(r.errw(), "konsolai: update session route:", err)
+		}
+	}
 	win := client.ContextWindow()
 	r.LastWindow = win
 	if ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
