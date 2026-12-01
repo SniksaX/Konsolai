@@ -281,8 +281,20 @@ type approvalStream struct {
 // openEvents opens GET /events for the active turn.
 func (a *approvalServer) openEvents() *approvalStream {
 	a.t.Helper()
+	return a.openEventsURL(a.base + "/events")
+}
+
+// openEventsForSession opens GET /events?session=<id>.
+func (a *approvalServer) openEventsForSession(sessionID string) *approvalStream {
+	a.t.Helper()
+	return a.openEventsURL(a.base + "/events?session=" + url.QueryEscape(sessionID))
+}
+
+// openEventsURL opens one bounded event-stream request.
+func (a *approvalServer) openEventsURL(target string) *approvalStream {
+	a.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), approvalDeadline)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		cancel()
 		a.t.Fatal(err)
@@ -295,7 +307,7 @@ func (a *approvalServer) openEvents() *approvalStream {
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		cancel()
-		a.t.Fatalf("GET /events: status %d", resp.StatusCode)
+		a.t.Fatalf("GET %s: status %d", target, resp.StatusCode)
 	}
 	s := &approvalStream{t: a.t, body: resp.Body, r: bufio.NewReader(resp.Body), cancel: cancel}
 	a.t.Cleanup(s.close)
