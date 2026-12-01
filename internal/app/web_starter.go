@@ -103,7 +103,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// The web server always starts a new session or pins the one the page
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
-		req2 := turn.Request{Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: o.CWD, Plain: true, New: true}
+		req2 := turn.Request{Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: o.CWD, Plain: true, New: true, UpdateRouting: req.UpdateRouting}
 		if req.SessionID != "" {
 			req2.SessionID = req.SessionID
 		}
