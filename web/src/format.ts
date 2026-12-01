@@ -131,23 +131,23 @@ export function laneLabel(lane: Lane): string {
 }
 
 export function decisionLabel(decision: Decision): string {
-  if (decision === "approve") {
-    return "Approve";
+  if (decision === "approve" || decision === "yes") {
+    return decision === "yes" ? "Yes" : "Approve";
   }
   if (decision === "approve_all") {
     return "Approve all";
   }
-  if (decision === "reject") {
-    return "Reject";
+  if (decision === "reject" || decision === "no") {
+    return decision === "no" ? "No" : "Reject";
   }
   return "Quit";
 }
 
 export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted" {
-  if (decision === "approve" || decision === "approve_all") {
+  if (decision === "approve" || decision === "approve_all" || decision === "yes") {
     return "ok";
   }
-  if (decision === "reject") {
+  if (decision === "reject" || decision === "no") {
     return "warn";
   }
   return "muted";
