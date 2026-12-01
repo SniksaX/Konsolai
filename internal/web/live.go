@@ -315,7 +315,7 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 	lt := s.active
 	if lt == nil || lt.id != turnID {
 		s.turnMu.Unlock()
-		writeError(w, http.StatusConflict, "busy", "turn is not active")
+		writeError(w, http.StatusBadRequest, "bad_request", "turn is not active")
 		return
 	}
 	choice := body.Decision
@@ -325,11 +325,7 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(choice)})
 	s.turnMu.Unlock()
 	if status != 204 {
-		code := "bad_request"
-		if status == 409 {
-			code = "busy"
-		}
-		writeError(w, status, code, msg)
+		writeError(w, status, "bad_request", msg)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -60,7 +60,7 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	p := lt.pending[questionID]
 	lt.mu.Unlock()
 	if p == nil {
-		return 409, "question is not pending"
+		return 400, "question is not pending"
 	}
 	ok := false
 	for _, c := range p.q.Choices {
@@ -75,7 +75,7 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	select {
 	case p.ch <- ans:
 	default:
-		return 409, "already answered"
+		return 400, "already answered"
 	}
 	lt.dropQuestion(questionID)
 	return 204, ""
