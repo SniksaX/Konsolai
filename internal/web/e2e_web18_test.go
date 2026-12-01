@@ -354,6 +354,11 @@ func liveAPIScenarios() []liveAPIScenario {
 			description: "bounded session detail pages: the newest messages, the opaque older-page cursor and the validated 400s",
 			run:         liveScenarioSessionPaging,
 		},
+		{
+			name:        "session-changes",
+			description: "the bounded detail caps one oversized file-change diff and marks it without changing the store",
+			run:         liveScenarioSessionChanges,
+		},
 	}
 }
 
@@ -477,6 +482,32 @@ func liveScenarioSessionPaging(t *testing.T, rec *liveAPIRecorder) []liveAPIStep
 	}
 }
 
+// liveScenarioSessionChanges records a detail whose diff is capped by the
+// bounded page view (the Changes view renders the capped diff and its marker).
+func liveScenarioSessionChanges(t *testing.T, rec *liveAPIRecorder) []liveAPIStep {
+	t.Helper()
+	id := rec.seed("Changed session", liveAPICWD)
+	small := "diff --git a/small.txt b/small.txt\n+small\n"
+	big := "diff --git a/big.txt b/big.txt\n" + strings.Repeat("+added line\n", 6000)
+	for index, diff := range []string{small, big} {
+		if err := rec.sessions.RecordFileChange(context.Background(), store.FileChangeIn{
+			SessionID: id, Seq: index + 1, Path: fmt.Sprintf("file-%d.txt", index+1),
+			AfterHash: "after", Diff: diff,
+		}); err != nil {
+			t.Fatalf("seed file change %d: %v", index+1, err)
+		}
+	}
+	return []liveAPIStep{rec.step(http.MethodGet, "/api/sessions/"+url.PathEscape(id), nil)}
+}
+
+// recordFromBody narrows one recorded body to an object, or nil.
+func recordFromBody(body any) map[string]any {
+	if object, ok := body.(map[string]any); ok {
+		return object
+	}
+	return nil
+}
+
 // recordValue narrows one decoded response to an object.
 func recordValue(value any) map[string]any {
 	if object, ok := value.(map[string]any); ok {
@@ -549,6 +580,15 @@ func liveAPICards(steps []liveAPIStep) []string {
 			cards = append(cards, "session-page")
 		case step.Method == http.MethodGet && step.Status == http.StatusOK && strings.HasPrefix(step.Path, "/api/sessions/"):
 			cards = append(cards, "session-detail")
+			if object := recordFromBody(step.Body); object != nil {
+				if changes, ok := object["file_changes"].([]any); ok {
+					for _, change := range changes {
+						if item, ok := change.(map[string]any); ok && item["diff_truncated"] == true {
+							cards = append(cards, "capped-diff")
+						}
+					}
+				}
+			}
 		case step.Method == http.MethodGet && step.Status == http.StatusBadRequest && strings.HasPrefix(step.Path, "/api/sessions/"):
 			cards = append(cards, "paging-rejected")
 		case step.Method == http.MethodGet && step.Path == "/api/sessions" && step.Status == http.StatusOK:
