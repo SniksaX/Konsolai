@@ -19,7 +19,6 @@ import {
   clearQuestion,
   createLiveState,
   markTurnId,
-  mergeTrajectoryEvents,
   readActiveTurn,
   recordAnswer,
   reduceLive,
@@ -28,6 +27,7 @@ import {
   setStopping,
   shouldRestartStream,
   tickLive,
+  visibleTrajectory,
 } from "./live";
 import type { LiveState, LiveTurn } from "./live";
 import type {
@@ -1050,7 +1050,7 @@ export function App(): React.ReactElement {
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
-    events: live.turn !== null ? mergeTrajectoryEvents(storedEvents, live.trajectory) : storedEvents,
+    events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
   };
   const shownStreamState: StreamState = turnActive ? streamState : "idle";
 
