@@ -263,6 +263,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
 	}
 	r.setStatSession(sessionID)
+	// One shared ownership rule for the REPL, one-shot and web entries: the
+	// process that works on a session records its identity on the row, and a
+	// running turn keeps its activity fresh for the startup cleanup.
+	RecordSessionOwner(ctx, mem, sessionID)
+	stopHeartbeat := startSessionHeartbeat(ctx, mem, sessionID)
+	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...)}
 	if len(tap.msgs) > 20 {
