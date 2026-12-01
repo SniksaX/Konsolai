@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/interaction/fake"
 	"github.com/SniksaX/Konsolai/internal/ui"
+	"github.com/SniksaX/Konsolai/internal/web"
 )
 
 // keys installs a byte stream as the process key reader and counts reads.
@@ -131,6 +132,41 @@ func TestSensitiveWriteQuestionIsNeverAutoAnswered(t *testing.T) {
 		d, _, err := in.ConfirmSensitive(q.Title, q.Detail)
 		if err != nil || d != interaction.Approve {
 			t.Fatalf("sensitive confirmer %v %v", d, err)
+		}
+	})
+	t.Run("web interactor auto-approve still asks", func(t *testing.T) {
+		f := fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
+		ask := web.NewInteractor(func() bool { return true }, f)
+		if ans, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil || ans.Decision() != interaction.Approve {
+			t.Fatalf("web auto-approve plan answer %v %v", ans.Decision(), err)
+		}
+		if len(f.Questions()) != 0 {
+			t.Fatalf("web interactor asked an auto-approved plan question: %v", f.Questions())
+		}
+		ans, err := ask.Ask(context.Background(), q)
+		if err != nil || ans.Decision() != interaction.Reject {
+			t.Fatalf("web interactor auto-answered sensitive %v %v", ans.Decision(), err)
+		}
+		if last, ok := f.LastQuestion(); !ok || last.Kind != interaction.SensitiveWrite {
+			t.Fatalf("web interactor skipped the sensitive question: %v %v", last.Kind, ok)
+		}
+	})
+	t.Run("web interactor approve-all still asks", func(t *testing.T) {
+		f := fake.New(
+			interaction.Answer{Choice: interaction.ChoiceApproveAll},
+			interaction.Answer{Choice: interaction.ChoiceReject},
+		)
+		ask := web.NewInteractor(nil, f)
+		if _, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil {
+			t.Fatal(err)
+		}
+		ans, err := ask.Ask(context.Background(), q)
+		if err != nil || ans.Decision() != interaction.Reject {
+			t.Fatalf("web interactor approve-all answered sensitive %v %v", ans.Decision(), err)
+		}
+		asked := f.Questions()
+		if len(asked) != 2 || asked[1].Kind != interaction.SensitiveWrite {
+			t.Fatalf("web interactor questions %v", asked)
 		}
 	})
 }
