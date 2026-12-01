@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "scenario": "cancel-silent-model-call",
+  "description": "a turn cancelled from the page while the answer model call is silent: no text, a closed aborted turn",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "thinking",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 130,
+          "status": "aborted"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 130,
+        "status": "aborted"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "aborted",
+      "exit_code": 130
+    },
+    "cards": []
+  }
+}
