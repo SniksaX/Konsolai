@@ -15,9 +15,16 @@ import type {
   TurnStats,
 } from "../types";
 import { filterSlashCommands } from "../slashCommands";
-import type { SlashCommand } from "../slashCommands";
+import { filterCommands, lookupCommand, parseSlashInput } from "../commands";
+import { copyText } from "../clipboard";
+import type { CommandRun } from "../commands";
+import type { CommandInfo } from "../types";
 import { cx, formatNs, formatTokens, humanKind, modelDisplayName, statsSummary } from "../format";
 import { readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
+import { plainText } from "../markdown";
+import { CodeBlock, MarkdownBlock } from "./CodeBlock";
+import { CollapsibleText } from "./CollapsibleText";
+import { CommandResults } from "./CommandResultView";
 import {
   IconAssistant,
   IconCheck,
@@ -58,6 +65,8 @@ export interface DisplayMessage {
   readonly html: string | null;
   /** Stored tool calls: a tool-only assistant message renders as tool lines. */
   readonly toolCalls?: readonly ToolCall[] | null;
+  /** R2 capped this tool message's content; never collapse it client-side. */
+  readonly serverTruncated?: boolean;
   readonly live: boolean;
 }
 
@@ -97,6 +106,17 @@ export interface ChatViewProps {
   readonly onAnswer: (decision: Decision) => void;
   readonly onRegenerate: () => void;
   readonly onOpenTrajectory: () => void;
+  /** WEB-18: server-side slash commands and their results (optional). */
+  readonly commands?: readonly CommandInfo[];
+  readonly commandRuns?: readonly CommandRun[];
+  readonly onRunCommand?: (name: string, args: readonly string[]) => void;
+  readonly onTerminalCommand?: (command: CommandInfo) => void;
+  readonly onUnknownCommand?: (name: string) => void;
+  readonly onOpenChanges?: () => void;
+  /** R2: an older page of messages exists. */
+  readonly hasOlder?: boolean;
+  readonly loadingOlder?: boolean;
+  readonly onLoadOlder?: () => void;
 }
 
 function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement | null {
@@ -135,9 +155,11 @@ function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement
 function ActivityGroup({
   activity,
   busyLabel,
+  onOpenChanges,
 }: {
   readonly activity: readonly LiveActivity[];
   readonly busyLabel: string | null;
+  readonly onOpenChanges?: () => void;
 }): React.ReactElement | null {
   const [open, setOpen] = React.useState(true);
   const items = safeArray(activity).filter((item): item is LiveActivity => item !== null && typeof item === "object");
@@ -178,6 +200,13 @@ function ActivityGroup({
         ) : (
           <p className="activity__empty">{label ?? "working"}</p>
         )
+      ) : null}
+      {onOpenChanges !== undefined && items.some((item) => item.tool === "file" || item.tool === "diff") ? (
+        <div className="activity__footer">
+          <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
+            View changes
+          </button>
+        </div>
       ) : null}
     </section>
   );
@@ -492,9 +521,7 @@ function renderLiveAnswer(text: string): React.ReactNode[] {
       const language = newline >= 0 ? part.slice(0, newline).trim() : "";
       const code = newline >= 0 ? part.slice(newline + 1) : part;
       nodes.push(
-        <pre key={`code-${index}`} className="answer__code">
-          <code className={language.length > 0 ? `language-${language}` : undefined}>{code.replace(/\n$/, "")}</code>
-        </pre>,
+        <CodeBlock key={`code-${index}`} language={language} text={code.replace(/\n$/, "")} />,
       );
       return;
     }
@@ -516,20 +543,22 @@ function AnswerPanel({
   readonly text: string;
   readonly html: string | null;
   readonly streaming: boolean;
-  readonly onCopy: () => void;
+  readonly onCopy: (value: string) => void;
   readonly onRegenerate: () => void;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
   const safeHtml = safeText(html);
   const safeAnswerText = safeText(text);
+  // Every code block gets its own Copy button; the fallback is the whole answer.
+  const copyValue = safeHtml.length > 0 ? plainText(safeHtml) : safeAnswerText;
   return (
     <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
       <div className="answer__body">
         {safeHtml.length > 0 ? (
           // The server sanitizes this HTML: goldmark with raw HTML and unsafe
-          // links disabled, chroma classes only. The browser never parses model
-          // HTML anywhere else.
-          <div className="markdown" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+          // links disabled. MarkdownBlock lifts fenced code blocks into
+          // CodeBlock components with Copy buttons and language labels.
+          <MarkdownBlock html={safeHtml} />
         ) : (
           renderLiveAnswer(safeAnswerText)
         )}
@@ -540,7 +569,7 @@ function AnswerPanel({
         </p>
       ) : (
         <div className="action-row">
-          <button type="button" className="button button--ghost button--small" onClick={onCopy}>
+          <button type="button" className="button button--ghost button--small" onClick={() => onCopy(copyValue)}>
             <IconCopy /> Copy
           </button>
           <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
@@ -660,7 +689,11 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
     return (
       <article className="message message--tool">
         <IconTerminal />
-        <pre>{content.length > 0 ? content : "(no output recorded)"}</pre>
+        <CollapsibleText
+          text={content.length > 0 ? content : "(no output recorded)"}
+          serverTruncated={message?.serverTruncated === true}
+          label="tool output"
+        />
       </article>
     );
   }
@@ -699,8 +732,8 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
       </div>
       <div className="message__body">
         {html.length > 0 ? (
-          // Server-sanitized HTML, see AnswerPanel.
-          <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
+          // Server-sanitized markdown; fenced code becomes copyable CodeBlocks.
+          <MarkdownBlock html={html} />
         ) : (
           <p>{content.length > 0 ? content : "(empty message)"}</p>
         )}
@@ -710,6 +743,45 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
   );
 }
 
+interface PaletteEntry {
+  readonly name: string;
+  readonly description: string;
+  readonly usage: string;
+  readonly runnable: boolean;
+  readonly terminalOnly: boolean;
+  readonly command: CommandInfo | null;
+}
+
+function paletteEntries(commands: readonly CommandInfo[] | undefined, text: string, hidden: boolean): readonly PaletteEntry[] {
+  if (hidden) {
+    return [];
+  }
+  const serverCommands = Array.isArray(commands) ? commands.filter((command) => command !== null && typeof command === "object") : [];
+  if (serverCommands.length > 0) {
+    return filterCommands(serverCommands, text).map((command) => {
+      const terminalOnly = !command.runnable || command.class === "interactive" || command.class === "terminal_only";
+      return {
+        name: `/${command.name}`,
+        description: command.description,
+        usage: command.usage,
+        runnable: command.runnable,
+        terminalOnly,
+        command,
+      };
+    });
+  }
+  // No commands API (older server): the palette stays display-only and the
+  // text is sent to the model exactly as before.
+  return filterSlashCommands(text).map((item) => ({
+    name: item.command,
+    description: item.description,
+    usage: "",
+    runnable: true,
+    terminalOnly: false,
+    command: null,
+  }));
+}
+
 function Composer({
   bootstrap,
   models,
@@ -717,9 +789,13 @@ function Composer({
   active,
   stopping,
   approvalMode,
+  commands,
   onApprovalChange,
   onSend,
   onStop,
+  onRunCommand,
+  onTerminalCommand,
+  onUnknownCommand,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -727,9 +803,13 @@ function Composer({
   readonly active: boolean;
   readonly stopping: boolean;
   readonly approvalMode: ApprovalPolicy;
+  readonly commands?: readonly CommandInfo[];
   readonly onApprovalChange: (mode: ApprovalPolicy) => void;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
+  readonly onRunCommand?: (name: string, args: readonly string[]) => void;
+  readonly onTerminalCommand?: (command: CommandInfo) => void;
+  readonly onUnknownCommand?: (name: string) => void;
 }): React.ReactElement {
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
@@ -740,19 +820,44 @@ function Composer({
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const suggestions: readonly SlashCommand[] = paletteHidden ? [] : filterSlashCommands(text);
+  const serverCommands = Array.isArray(commands) ? commands.filter((command) => command !== null && typeof command === "object") : [];
+  const suggestions = paletteEntries(serverCommands, text, paletteHidden);
   const canSend = !disabled && text.trim().length > 0;
+  const selected = suggestions.length > 0 ? suggestions[Math.min(paletteIndex, suggestions.length - 1)] : undefined;
   React.useEffect(() => {
     setPaletteIndex(0);
   }, [text]);
-  const complete = (item: SlashCommand): void => {
-    setText(`${item.command} `);
+  const complete = (entry: PaletteEntry): void => {
+    setText(`${entry.name} `);
     setPaletteHidden(true);
     textareaRef.current?.focus();
   };
   const submit = (): void => {
     const trimmed = text.trim();
     if (trimmed.length === 0 || disabled) {
+      return;
+    }
+    // With the commands API present, a slash input is a command invocation,
+    // never a model prompt; without it the old send behaviour is kept.
+    if (serverCommands.length > 0 && trimmed.startsWith("/")) {
+      const parsed = parseSlashInput(trimmed);
+      if (parsed === null) {
+        setPaletteHidden(false);
+        return;
+      }
+      const command = lookupCommand(serverCommands, parsed.name);
+      setText("");
+      setPaletteHidden(false);
+      if (command === null) {
+        onUnknownCommand?.(parsed.name);
+        return;
+      }
+      if (!command.runnable || command.class === "interactive" || command.class === "terminal_only") {
+        onTerminalCommand?.(command);
+        return;
+      }
+      onRunCommand?.(command.name, parsed.args);
+      textareaRef.current?.focus();
       return;
     }
     onSend(trimmed, model);
@@ -766,23 +871,37 @@ function Composer({
       </label>
       {suggestions.length > 0 ? (
         <ul className="slash-palette" role="listbox" aria-label="Slash commands">
-          {suggestions.map((item, index) => (
-            <li key={item.command}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={index === paletteIndex}
-                className={cx("slash-palette__item", index === paletteIndex && "slash-palette__item--active")}
-                onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
-                  event.preventDefault();
-                  complete(item);
-                }}
-              >
-                <code>{item.command}</code>
-                <span>{item.description}</span>
-              </button>
-            </li>
-          ))}
+          {suggestions.map((entry, index) => {
+            const activeEntry = index === paletteIndex;
+            return (
+              <li key={entry.name}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={activeEntry}
+                  aria-disabled={entry.terminalOnly ? true : undefined}
+                  disabled={entry.terminalOnly}
+                  className={cx(
+                    "slash-palette__item",
+                    activeEntry && "slash-palette__item--active",
+                    entry.terminalOnly && "slash-palette__item--disabled",
+                  )}
+                  title={entry.usage.length > 0 ? `${entry.name} ${entry.usage}` : entry.name}
+                  onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
+                    event.preventDefault();
+                    if (!entry.terminalOnly) {
+                      complete(entry);
+                    }
+                  }}
+                >
+                  <code>{entry.name}</code>
+                  {entry.usage.length > 0 ? <span className="slash-palette__usage">{entry.usage}</span> : null}
+                  <span className="slash-palette__description">{entry.description}</span>
+                  {entry.terminalOnly ? <span className="tag tag--warn">terminal only</span> : null}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       <textarea
@@ -810,10 +929,16 @@ function Composer({
             }
             if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
               event.preventDefault();
-              const item = suggestions[Math.min(paletteIndex, suggestions.length - 1)];
-              if (item !== undefined) {
-                complete(item);
+              if (selected === undefined) {
+                return;
               }
+              if (selected.terminalOnly) {
+                if (event.key === "Enter" && selected.command !== null) {
+                  onTerminalCommand?.(selected.command);
+                }
+                return;
+              }
+              complete(selected);
               return;
             }
             if (event.key === "Escape") {
@@ -909,6 +1034,15 @@ export function ChatView({
   onAnswer,
   onRegenerate,
   onOpenTrajectory,
+  commands,
+  commandRuns,
+  onRunCommand,
+  onTerminalCommand,
+  onUnknownCommand,
+  onOpenChanges,
+  hasOlder = false,
+  loadingOlder = false,
+  onLoadOlder,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
   const rows = safeArray(messages);
@@ -956,15 +1090,26 @@ export function ChatView({
 
   const title = safeText(session.title).trim().length > 0 ? safeText(session.title) : "Untitled session";
   const lastAssistant = [...rows].reverse().find((message) => safeText(message?.role) === "assistant");
-  const copyText = (value: string): void => {
-    if (value.length > 0) {
-      void navigator.clipboard.writeText(value);
-    }
+  const copyValue = (value: string): void => {
+    void copyText(value);
   };
 
   return (
     <div className="chat-column">
       <div className="chat" ref={scroller} role="log" aria-live="polite" aria-label="Conversation">
+        {hasOlder && onLoadOlder !== undefined ? (
+          <div className="chat__older">
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={onLoadOlder}
+              disabled={loadingOlder}
+              aria-busy={loadingOlder}
+            >
+              {loadingOlder ? "Loading older messages…" : "Load older messages"}
+            </button>
+          </div>
+        ) : null}
         {rows.length === 0 ? (
           <div className="session-intro">
             <h2>{title}</h2>
@@ -974,7 +1119,12 @@ export function ChatView({
         {rows.map((message, index) => (
           <MessageRow key={`${safeText(message?.seq)}-${safeText(message?.role)}-${index}`} message={message} />
         ))}
-        <ActivityGroup activity={activityItems} busyLabel={busyLabel} />
+        <ActivityGroup
+          activity={activityItems}
+          busyLabel={busyLabel}
+          {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+        />
+        <CommandResults runs={safeArray(commandRuns)} />
         {plan !== null ? <PlanCard plan={plan} /> : null}
         {question !== null ? (
           <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
@@ -986,9 +1136,7 @@ export function ChatView({
             text={safeText(streamText)}
             html={null}
             streaming={turnActive}
-            onCopy={() => {
-              copyText(streamText);
-            }}
+            onCopy={copyValue}
             onRegenerate={onRegenerate}
             onOpenTrajectory={onOpenTrajectory}
           />
@@ -999,7 +1147,8 @@ export function ChatView({
               type="button"
               className="button button--ghost button--small"
               onClick={() => {
-                copyText(safeText(lastAssistant.content));
+                const stored = safeText(lastAssistant.html);
+                copyValue(stored.length > 0 ? plainText(stored) : safeText(lastAssistant.content));
               }}
             >
               <IconCopy /> Copy answer
@@ -1024,6 +1173,10 @@ export function ChatView({
         onApprovalChange={onApprovalChange ?? (() => undefined)}
         onSend={onSend}
         onStop={onStop}
+        {...(commands !== undefined ? { commands } : {})}
+        {...(onRunCommand !== undefined ? { onRunCommand } : {})}
+        {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
+        {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
       />
       <StatsFooter stats={stats} session={session} history={history} outcome={outcome} />
     </div>
