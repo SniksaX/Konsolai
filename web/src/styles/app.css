@@ -2159,3 +2159,87 @@ kbd.kbd {
     order: 2;
   }
 }
+
+/* ---- WEB-17: error card, live tool lines, turn reasons ------------------ */
+
+.error-boundary {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 0;
+  padding: 28px;
+  overflow: auto;
+}
+
+.error-boundary__card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 540px;
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.error-boundary__mark {
+  color: var(--warn);
+}
+
+.error-boundary__card h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.error-boundary__message {
+  margin: 0;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.error-boundary__card .button {
+  align-self: flex-start;
+}
+
+.banner__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.banner__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.message--tools .message__body--tools {
+  padding-top: 3px;
+}
+
+.tool-call-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-call-list .tool-line {
+  margin: 0;
+}
+
+.stats-footer__reason {
+  max-width: 46ch;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__stop {
+  margin-left: 4px;
+}
