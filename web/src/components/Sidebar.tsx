@@ -1,7 +1,17 @@
 import * as React from "react";
 import type { Bootstrap, ModelInfo, ProjectGroup, SessionSummary } from "../types";
 import { cx, formatAge, formatVersion, modelDisplayName, modelStatusLabel, sessionCountLabel, statusLabel } from "../format";
-import { IconClose, IconEdit, IconFile, IconFolder, IconLogo, IconPlus, IconSearch, IconTrash } from "../icons";
+import {
+  IconCheck,
+  IconClose,
+  IconEdit,
+  IconFile,
+  IconFolder,
+  IconLogo,
+  IconPlus,
+  IconSearch,
+  IconTrash,
+} from "../icons";
 
 function sessionsOf(project: ProjectGroup): readonly SessionSummary[] {
   return Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : [];
@@ -143,7 +153,7 @@ export function Sidebar({
                               }}
                             />
                             <button type="submit" className="icon-button" aria-label="Save session name" disabled={actionsBusy}>
-                              <IconEdit />
+                              <IconCheck />
                             </button>
                             <button
                               type="button"
