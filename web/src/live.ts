@@ -1,0 +1,1127 @@
+// The pure live-view reducer: SSE frames in, everything the chat and
+// trajectory views render out. No React and no DOM; App.tsx only dispatches
+// frames and side effects. Track T's replay tests call reduceLive/replayFrames
+// with recorded fixtures; the malformed-frame behaviour below is the contract
+// the render tests and the replay tests share.
+
+import { humanKind } from "./format.ts";
+import type {
+  ActiveTurn,
+  Decision,
+  NoticeData,
+  NoticeLevel,
+  PlanData,
+  Question,
+  QuestionChoice,
+  QuestionKind,
+  StreamEventType,
+  TrajectoryEvent,
+  TurnOutcome,
+  TurnStats,
+} from "./types";
+
+/** One live tool line. */
+export interface LiveActivity {
+  readonly id: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: "running" | "ok" | "error" | "rejected";
+  readonly meta: string | null;
+  readonly durationNs: number | null;
+  readonly reason: string | null;
+  readonly inPlan: boolean;
+}
+
+/** A question this tab has already answered in the live view. */
+export interface AnsweredQuestionView {
+  readonly question: Question;
+  readonly label: string;
+}
+
+/** The turn this tab is following, locally started or reattached. */
+export interface LiveTurn {
+  readonly id: string;
+  readonly sessionId: string;
+  /** True between the POST and the turn id in its answer. */
+  readonly pending: boolean;
+}
+
+export interface LiveState {
+  readonly turn: LiveTurn | null;
+  readonly stopping: boolean;
+  readonly reconnecting: boolean;
+  readonly activity: readonly LiveActivity[];
+  readonly trajectory: readonly TrajectoryEvent[];
+  readonly plan: PlanData | null;
+  readonly question: Question | null;
+  readonly answered: readonly AnsweredQuestionView[];
+  readonly streamText: string;
+  readonly busyLabel: string | null;
+  readonly stats: TurnStats | null;
+  readonly notices: readonly NoticeData[];
+  readonly outcome: TurnOutcome | null;
+  readonly optimisticUser: string | null;
+  /**
+   * Set while a reattached replay is running: the only question frame the ring
+   * may contain is the pending one from the active-turn snapshot. A frame with
+   * another id is stale replay and is ignored; the marker clears at the first
+   * match so later, live questions are not affected.
+   */
+  readonly reattachedPendingId: string | null;
+  /** Wall clock of the last applied frame, used for running durations. */
+  readonly nowMs: number;
+}
+
+export interface ReduceOptions {
+  /** Wall clock to record; defaults to Date.now so production is pure enough. */
+  readonly now?: number;
+  /** Injected sink for the once-per-type unknown-frame log (tests spy here). */
+  readonly onUnknownType?: (type: string) => void;
+}
+
+/** The frame types reduceLive knows. Anything else is ignored and logged once. */
+export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
+  "turn_started",
+  "busy",
+  "text_delta",
+  "answer_ended",
+  "tool_started",
+  "tool_finished",
+  "tool_rejected",
+  "plan_shown",
+  "confirm_required",
+  "diff_stat",
+  "file_changed",
+  "stats_ready",
+  "notice",
+  "turn_ended",
+  "question",
+  "context_reset",
+  "stream_closed",
+];
+
+const KNOWN_FRAME_SET: ReadonlySet<string> = new Set(KNOWN_FRAME_TYPES);
+
+const NOTICE_LIMIT = 60;
+const ACTIVITY_LIMIT = 200;
+const MAX_REASON_LENGTH = 240;
+
+const loggedUnknownTypes = new Set<string>();
+
+/**
+ * logUnknownFrameType logs an ignored event type once per type. An unknown
+ * frame must never crash the page, but silently dropping it makes a version
+ * skew impossible to see, so it is logged to the console exactly once.
+ */
+export function logUnknownFrameType(type: string): void {
+  if (loggedUnknownTypes.has(type)) {
+    return;
+  }
+  loggedUnknownTypes.add(type);
+  if (typeof console !== "undefined" && typeof console.warn === "function") {
+    console.warn(`web: ignoring unknown event type ${JSON.stringify(type)}`);
+  }
+}
+
+/** resetUnknownFrameLog makes the once-per-type rule testable. */
+export function resetUnknownFrameLog(): void {
+  loggedUnknownTypes.clear();
+}
+
+export function createLiveState(now = Date.now()): LiveState {
+  return {
+    turn: null,
+    stopping: false,
+    reconnecting: false,
+    activity: [],
+    trajectory: [],
+    plan: null,
+    question: null,
+    answered: [],
+    streamText: "",
+    busyLabel: null,
+    stats: null,
+    notices: [],
+    outcome: null,
+    optimisticUser: null,
+    reattachedPendingId: null,
+    nowMs: now,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Defensive readers. Every value below comes from the wire or from stored
+// history, so it is treated as unknown and normalized; malformed input returns
+// null and the caller ignores that frame/data instead of throwing.
+// ---------------------------------------------------------------------------
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function strArray(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string") {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+function startTimeMs(event: TrajectoryEvent): number | null {
+  if (event.start === null || event.start.length === 0) {
+    return null;
+  }
+  const parsed = new Date(event.start).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * sanitizeReason keeps a server reason readable: control characters and
+ * newlines collapse to single spaces and the text is capped. React escapes it
+ * at render time, so this is display hygiene, not HTML handling.
+ */
+export function sanitizeReason(value: unknown): string {
+  const raw = str(value);
+  if (raw.length === 0) {
+    return "";
+  }
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= MAX_REASON_LENGTH) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, MAX_REASON_LENGTH - 1)}…`;
+}
+
+const DECISIONS: ReadonlySet<string> = new Set(["approve", "reject", "approve_all", "quit"]);
+const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
+
+function readChoice(value: unknown): QuestionChoice | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const label = str(value["label"]).trim();
+  const decision = str(value["decision"]).trim();
+  if (label.length === 0 || !DECISIONS.has(decision)) {
+    return null;
+  }
+  return { label, decision: decision as Decision };
+}
+
+/**
+ * readQuestion normalizes one confirmation question. A question without an id
+ * cannot be answered and is dropped (null); an unknown kind is kept so the
+ * renderer can fall back to a generic card; malformed choices are dropped; an
+ * empty choice list is valid and renders the "no choices" note.
+ */
+export function readQuestion(value: unknown): Question | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const id = str(value["question_id"]).trim();
+  if (id.length === 0) {
+    return null;
+  }
+  const kind = str(value["kind"]).trim();
+  const rawChoices = value["choices"];
+  const choices: QuestionChoice[] = [];
+  if (Array.isArray(rawChoices)) {
+    for (const raw of rawChoices) {
+      const choice = readChoice(raw);
+      if (choice !== null) {
+        choices.push(choice);
+      }
+    }
+  }
+  const question: Question = {
+    question_id: id,
+    kind: (kind.length > 0 ? kind : "unknown") as QuestionKind,
+    title: str(value["title"]),
+    detail: str(value["detail"]),
+    choices,
+  };
+  const fallback = str(value["default"]).trim();
+  if (fallback.length > 0) {
+    return { ...question, default: fallback };
+  }
+  return question;
+}
+
+/**
+ * readQuestionLoose is the renderer-side reader: it never returns null and
+ * fills placeholders so a malformed question still renders a generic card.
+ */
+export function readQuestionLoose(value: unknown): Question {
+  return (
+    readQuestion(value) ?? {
+      question_id: "question",
+      kind: "unknown" as QuestionKind,
+      title: "",
+      detail: "",
+      choices: [],
+    }
+  );
+}
+
+export function readPlan(value: unknown): PlanData | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const summary = str(value["summary"]).trim();
+  const preview = str(value["preview"]);
+  const steps = strArray(value["steps"]);
+  const files = strArray(value["files"]);
+  const commands = strArray(value["commands"]);
+  const mcpTools = strArray(value["mcp_tools"]);
+  const absolutePaths = strArray(value["absolute_paths"]);
+  if (
+    summary.length === 0 &&
+    preview.length === 0 &&
+    steps.length === 0 &&
+    files.length === 0 &&
+    commands.length === 0 &&
+    mcpTools.length === 0 &&
+    absolutePaths.length === 0
+  ) {
+    return null;
+  }
+  const plan: PlanData = {
+    summary,
+    ...(preview.length > 0 ? { preview } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    ...(commands.length > 0 ? { commands } : {}),
+    ...(mcpTools.length > 0 ? { mcp_tools: mcpTools } : {}),
+    ...(absolutePaths.length > 0 ? { absolute_paths: absolutePaths } : {}),
+  };
+  return plan;
+}
+
+export function readNotice(value: unknown): NoticeData | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const text = str(value["text"]).trim();
+  if (text.length === 0) {
+    return null;
+  }
+  const level = str(value["level"]).trim();
+  return { text, level: (NOTICE_LEVELS.has(level) ? level : "info") as NoticeLevel };
+}
+
+export function readStats(value: unknown): TurnStats | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const steps = num(value["steps"]);
+  if (steps === null) {
+    return null;
+  }
+  const serving = isRecord(value["serving"]) ? value["serving"] : {};
+  const pricing = isRecord(value["pricing"]) ? value["pricing"] : {};
+  const rawName = str(serving["name"]);
+  const rawId = str(serving["id"]);
+  const rawRole = str(serving["role"]);
+  const rawServing: TurnStats["serving"] = {
+    ...(rawName.length > 0 ? { name: rawName } : {}),
+    ...(rawId.length > 0 ? { id: rawId } : {}),
+    ...(rawRole.length > 0 ? { role: rawRole } : {}),
+    ...(typeof serving["remote"] === "boolean" ? { remote: serving["remote"] } : {}),
+  };
+  const rawPricing: TurnStats["pricing"] = {
+    ...(typeof pricing["remote"] === "boolean" ? { remote: pricing["remote"] } : {}),
+    ...(num(pricing["price_in"]) !== null ? { price_in: num(pricing["price_in"]) as number } : {}),
+    ...(num(pricing["price_out"]) !== null ? { price_out: num(pricing["price_out"]) as number } : {}),
+  };
+  const stats: {
+    -readonly [K in keyof TurnStats]: TurnStats[K];
+  } = {
+    steps: Math.max(0, Math.trunc(steps)),
+    rejects: Math.max(0, Math.trunc(num(value["rejects"]) ?? 0)),
+    outside_plan: Math.max(0, Math.trunc(num(value["outside_plan"]) ?? 0)),
+    max_step_ns: Math.max(0, num(value["max_step_ns"]) ?? 0),
+    serving: rawServing,
+    pricing: rawPricing,
+  };
+  for (const key of [
+    "mcp_calls",
+    "reasoning_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "model_time_ns",
+    "tool_time_ns",
+  ] as const) {
+    const parsed = num(value[key]);
+    if (parsed !== null) {
+      stats[key] = Math.max(0, parsed);
+    }
+  }
+  const intent = str(value["intent"]);
+  if (intent.length > 0) {
+    stats.intent = intent;
+  }
+  return stats;
+}
+
+/** readActiveTurn normalizes GET /api/turns/active (or the embedded snapshot). */
+export function readActiveTurn(value: unknown): ActiveTurn | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const turnId = str(value["turn_id"]).trim();
+  const sessionId = str(value["session_id"]).trim();
+  if (turnId.length === 0) {
+    return null;
+  }
+  return {
+    turn_id: turnId,
+    session_id: sessionId.length > 0 ? sessionId : "",
+    status: str(value["status"]).trim() || "active",
+    started_at: str(value["started_at"]),
+    intent: str(value["intent"]),
+    model: str(value["model"]),
+    pending_question: readQuestion(value["pending_question"]),
+    last_event_id: str(value["last_event_id"]),
+  };
+}
+
+/** The normalized end of a turn: status, exit code and a readable reason. */
+export interface TurnEnd {
+  readonly status: TurnOutcome["status"];
+  readonly exitCode: number;
+  readonly reason: string;
+}
+
+export function readTurnEnd(value: unknown): TurnEnd {
+  const data: Record<string, unknown> | null = isRecord(value) ? value : null;
+  const rawStatus = data !== null ? str(data["status"]).trim() : "";
+  const status: TurnEnd["status"] =
+    rawStatus === "finished" || rawStatus === "aborted" || rawStatus === "failed" ? rawStatus : "failed";
+  const exitCode = data !== null ? num(data["exit_code"]) : null;
+  const reason =
+    data !== null && str(data["reason"]).length > 0
+      ? sanitizeReason(data["reason"])
+      : data !== null
+        ? ""
+        : "the server sent no turn detail";
+  return { status, exitCode: exitCode === null ? -1 : Math.trunc(exitCode), reason };
+}
+
+export function turnEndedNotice(end: TurnEnd): NoticeData {
+  const reason = end.reason.length > 0 ? ` — ${end.reason}` : "";
+  if (end.exitCode === 6) {
+    return { level: "warn", text: `refused · exit 6: the action was refused and nothing was written${reason}` };
+  }
+  if (end.exitCode === 3 || end.exitCode === 130) {
+    return { level: "warn", text: `aborted · exit ${end.exitCode}${reason}` };
+  }
+  if (end.exitCode !== 0) {
+    return { level: "error", text: `failed · exit ${end.exitCode}${reason}` };
+  }
+  return { level: "muted", text: `finished · exit 0${reason}` };
+}
+
+/** The exit-badge text plus the reason, for the footer. */
+export function turnOutcomeLabel(outcome: TurnOutcome): string {
+  const base = outcome.exitCode === 6 ? `refused · exit 6` : `${outcome.status} · exit ${outcome.exitCode}`;
+  const reason = sanitizeReason(outcome.reason);
+  return reason.length > 0 ? `${base} — ${reason}` : base;
+}
+
+// ---------------------------------------------------------------------------
+// Trajectory helpers. Live events get deterministic ids so a replay test and
+// a render test see the same list, and so text deltas update one event.
+// ---------------------------------------------------------------------------
+
+function upsertTrajectory(events: readonly TrajectoryEvent[], next: TrajectoryEvent): readonly TrajectoryEvent[] {
+  const index = events.findIndex((event) => event.id === next.id);
+  if (index < 0) {
+    return [...events, next];
+  }
+  return events.map((event, position) => (position === index ? next : event));
+}
+
+export function mergeTrajectoryEvents(
+  stored: readonly TrajectoryEvent[],
+  live: readonly TrajectoryEvent[],
+): readonly TrajectoryEvent[] {
+  if (live.length === 0) {
+    return [...stored];
+  }
+  const seen = new Set(stored.map((event) => event.id));
+  const extra = live.filter((event) => !seen.has(event.id));
+  return extra.length === 0 ? [...stored] : [...stored, ...extra];
+}
+
+function trajectoryEvent(
+  id: string,
+  kind: TrajectoryEvent["kind"],
+  lane: TrajectoryEvent["lane"],
+  summary: string,
+  detail: string | null,
+  start: string,
+): TrajectoryEvent {
+  return { id, kind, lane, summary, detail, start, duration_ms: null, tokens: null, result: null };
+}
+
+function finishRunning(events: readonly TrajectoryEvent[], now: number, result: string): readonly TrajectoryEvent[] {
+  return events.map((event) => {
+    if (event.duration_ms !== null || event.start === null) {
+      return event;
+    }
+    const start = startTimeMs(event);
+    if (start === null) {
+      return event;
+    }
+    return { ...event, duration_ms: Math.max(0, now - start), result: event.result ?? result };
+  });
+}
+
+/**
+ * Reading a stored session message. A tool-call-only assistant message carries
+ * its calls in tool_calls and an empty content: it renders as compact tool
+ * lines, never as an empty assistant bubble.
+ */
+export function toolCallLines(value: unknown): readonly { readonly id: string; readonly name: string; readonly summary: string }[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const lines: { id: string; name: string; summary: string }[] = [];
+  value.forEach((raw, index) => {
+    if (!isRecord(raw)) {
+      return;
+    }
+    const fn = isRecord(raw["function"]) ? raw["function"] : null;
+    if (fn === null) {
+      return;
+    }
+    const name = str(fn["name"]).trim();
+    if (name.length === 0) {
+      return;
+    }
+    const id = str(raw["id"]).trim() || `tool-call-${index}`;
+    const summary = summarizeToolArguments(fn["arguments"]);
+    lines.push({ id, name, summary });
+  });
+  return lines;
+}
+
+function summarizeToolArguments(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return "";
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return truncate(value.replace(/\s+/g, " ").trim(), 90);
+  }
+  if (!isRecord(parsed)) {
+    return truncate(value.replace(/\s+/g, " ").trim(), 90);
+  }
+  for (const key of ["path", "file", "file_path", "command", "cmd", "query", "pattern", "url", "name"]) {
+    const entry = parsed[key];
+    if (typeof entry === "string" && entry.trim().length > 0) {
+      return truncate(entry.trim(), 90);
+    }
+  }
+  const flattened = Object.entries(parsed)
+    .map(([key, entry]) => `${key}=${typeof entry === "string" ? entry : JSON.stringify(entry)}`)
+    .join(" ");
+  return truncate(flattened, 90);
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+// ---------------------------------------------------------------------------
+// State transitions used by App for the parts that are not a frame.
+// ---------------------------------------------------------------------------
+
+function withNotice(state: LiveState, notice: NoticeData): LiveState {
+  if (state.notices.length >= NOTICE_LIMIT) {
+    return { ...state, notices: [...state.notices.slice(state.notices.length - NOTICE_LIMIT + 1), notice] };
+  }
+  return { ...state, notices: [...state.notices, notice] };
+}
+
+/** beginTurn clears the previous live view and starts a locally sent turn. */
+export function beginTurn(sessionId: string, now = Date.now()): LiveState {
+  const fresh = createLiveState(now);
+  return { ...fresh, turn: { id: "pending", sessionId, pending: true } };
+}
+
+export function setOptimisticUser(state: LiveState, text: string | null): LiveState {
+  return { ...state, optimisticUser: text };
+}
+
+/** markTurnId records the POST answer that names the running turn. */
+export function markTurnId(state: LiveState, turnId: string, sessionId: string): LiveState {
+  const current = state.turn;
+  if (current === null) {
+    return { ...state, turn: { id: turnId, sessionId, pending: false } };
+  }
+  return {
+    ...state,
+    turn: {
+      id: turnId.length > 0 ? turnId : current.id,
+      sessionId: sessionId.length > 0 ? sessionId : current.sessionId,
+      pending: false,
+    },
+  };
+}
+
+/** attachActiveTurn rebuilds the live view from one GET /api/turns/active snapshot. */
+export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveState {
+  const fresh = createLiveState(now);
+  return {
+    ...fresh,
+    turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
+    question: active.pending_question,
+    reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
+    notices:
+      active.pending_question !== null
+        ? [{ level: "info", text: "reattached to the running turn; its pending question is below" }]
+        : [{ level: "info", text: "reattached to the running turn" }],
+  };
+}
+
+/** clearActiveTurn ends the local following state without inventing an outcome. */
+export function clearActiveTurn(state: LiveState, reason: string | null = null): LiveState {
+  const next: LiveState = {
+    ...state,
+    turn: null,
+    stopping: false,
+    reconnecting: false,
+    busyLabel: null,
+    question: null,
+  };
+  if (reason === null || reason.length === 0) {
+    return next;
+  }
+  return withNotice(next, { level: "warn", text: reason });
+}
+
+export function setStopping(state: LiveState, value: boolean): LiveState {
+  return { ...state, stopping: value };
+}
+
+export function setReconnecting(state: LiveState, value: boolean): LiveState {
+  if (state.reconnecting === value) {
+    return state;
+  }
+  if (!value) {
+    return { ...state, reconnecting: false };
+  }
+  return withNotice({ ...state, reconnecting: true }, {
+    level: "warn",
+    text: "the event stream dropped; reconnecting to the running turn",
+  });
+}
+
+export function clearQuestion(state: LiveState): LiveState {
+  return { ...state, question: null };
+}
+
+/** tickLive advances the running-duration clock without touching anything else. */
+export function tickLive(state: LiveState, now: number): LiveState {
+  return { ...state, nowMs: now };
+}
+
+/**
+ * recordAnswer marks one question answered: the card is replaced by the
+ * answered line and the trajectory shows the question and its answer.
+ */
+export function recordAnswer(state: LiveState, question: Question, label: string, now = Date.now()): LiveState {
+  if (state.answered.some((item) => item.question.question_id === question.question_id)) {
+    return state;
+  }
+  const answered: AnsweredQuestionView[] = [...state.answered, { question, label }];
+  const updatedQuestionEvent = (event: TrajectoryEvent): TrajectoryEvent => {
+    if (event.id !== `live-question-${question.question_id}`) {
+      return event;
+    }
+    const start = startTimeMs(event);
+    return {
+      ...event,
+      duration_ms: event.duration_ms ?? (start === null ? 0 : Math.max(0, now - start)),
+      result: `answered: ${label}`,
+    };
+  };
+  const withQuestion = state.trajectory.map(updatedQuestionEvent);
+  const answerEvent = trajectoryEvent(
+    `live-answer-${question.question_id}`,
+    "ASSISTANT",
+    "model",
+    `answered: ${label}`,
+    question.title,
+    iso(now),
+  );
+  return {
+    ...state,
+    question: null,
+    reattachedPendingId: null,
+    answered,
+    trajectory: upsertTrajectory(withQuestion, answerEvent),
+  };
+}
+
+function applyQuestion(state: LiveState, question: Question, now: number): LiveState {
+  if (state.answered.some((item) => item.question.question_id === question.question_id)) {
+    return state;
+  }
+  if (state.reattachedPendingId !== null && state.reattachedPendingId !== question.question_id) {
+    // Stale ring replay of an older question: the active-turn snapshot named
+    // the only question that is still pending.
+    return state;
+  }
+  const clearedReplay: LiveState =
+    state.reattachedPendingId === question.question_id ? { ...state, reattachedPendingId: null } : state;
+  const questionEvent = trajectoryEvent(
+    `live-question-${question.question_id}`,
+    "ASSISTANT",
+    "model",
+    `question: ${question.title.length > 0 ? question.title : humanKind(question.kind)}`,
+    question.detail.length > 0 ? question.detail : null,
+    iso(now),
+  );
+  return {
+    ...clearedReplay,
+    question,
+    trajectory: upsertTrajectory(clearedReplay.trajectory, questionEvent),
+  };
+}
+
+function upsertActivity(items: readonly LiveActivity[], next: LiveActivity): readonly LiveActivity[] {
+  const index = items.findIndex((item) => item.id === next.id);
+  if (index < 0) {
+    if (items.length >= ACTIVITY_LIMIT) {
+      return [...items.slice(items.length - ACTIVITY_LIMIT + 1), next];
+    }
+    return [...items, next];
+  }
+  return items.map((item, position) => (position === index ? next : item));
+}
+
+function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
+  const id = str(data["id"]).trim();
+  if (id.length === 0) {
+    return null;
+  }
+  const tool = str(data["tool"]).trim() || "tool";
+  const summary = str(data["summary"]).trim() || tool;
+  return {
+    id,
+    tool,
+    summary,
+    status: "running",
+    meta: null,
+    durationNs: null,
+    reason: null,
+    inPlan: data["in_plan"] === true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The reducer.
+// ---------------------------------------------------------------------------
+
+/**
+ * reduceLive applies one SSE frame. It never throws and never mutates: an
+ * unknown type is logged once and ignored, malformed data is dropped, and the
+ * active turn is only ended by turn_ended (the stream close alone is handled
+ * by App with the server's active-turn answer).
+ */
+export function reduceLive(state: LiveState, frame: unknown, options: ReduceOptions = {}): LiveState {
+  const now = options.now;
+  if (!isRecord(frame)) {
+    return state;
+  }
+  const type = str(frame["type"]).trim();
+  if (type.length === 0) {
+    return state;
+  }
+  if (!KNOWN_FRAME_SET.has(type)) {
+    if (!loggedUnknownTypes.has(type)) {
+      loggedUnknownTypes.add(type);
+      if (options.onUnknownType !== undefined) {
+        options.onUnknownType(type);
+      } else {
+        logUnknownFrameType(type);
+      }
+    }
+    return state;
+  }
+  const at = typeof now === "number" && Number.isFinite(now) ? now : Date.now();
+  const data: Record<string, unknown> | null = isRecord(frame["data"]) ? frame["data"] : null;
+  const next = applyFrame(state, type as StreamEventType, data, at);
+  if (next === state) {
+    return state;
+  }
+  return { ...next, reconnecting: false, nowMs: at };
+}
+
+function applyFrame(state: LiveState, type: StreamEventType, data: Record<string, unknown> | null, now: number): LiveState {
+  switch (type) {
+    case "turn_started": {
+      const session = data !== null ? str(data["session"]).trim() : "";
+      const intent = data !== null ? str(data["intent"]) : "";
+      const model = data !== null ? str(data["model"]) : "";
+      const turn: LiveTurn =
+        state.turn === null
+          ? { id: "pending", sessionId: session, pending: true }
+          : { ...state.turn, sessionId: session.length > 0 ? session : state.turn.sessionId };
+      const startEvent = trajectoryEvent(
+        "live-turn-start",
+        "ASSISTANT",
+        "model",
+        "turn started",
+        [intent, model].filter((part) => part.length > 0).join(" · ") || null,
+        iso(now),
+      );
+      return {
+        ...state,
+        turn,
+        activity: [],
+        outcome: null,
+        stopping: false,
+        busyLabel: null,
+        trajectory: upsertTrajectory(state.trajectory, startEvent),
+      };
+    }
+    case "busy": {
+      const on = data !== null && data["on"] === true;
+      const label = data !== null ? str(data["label"]).trim() : "";
+      return { ...state, busyLabel: on ? label.length > 0 ? label : "working" : null };
+    }
+    case "text_delta": {
+      const chunk = data !== null ? str(data["text"]) : "";
+      if (chunk.length === 0) {
+        return state;
+      }
+      const text = state.streamText + chunk;
+      const existing = state.trajectory.find((event) => event.id === "live-answer");
+      const start = existing !== undefined ? startTimeMs(existing) : null;
+      const answerEvent =
+        existing !== undefined
+          ? { ...existing, detail: text, duration_ms: start === null ? null : Math.max(0, now - start) }
+          : trajectoryEvent("live-answer", "ASSISTANT", "model", "streaming answer", text, iso(now));
+      return { ...state, streamText: text, trajectory: upsertTrajectory(state.trajectory, answerEvent) };
+    }
+    case "answer_ended": {
+      if (data === null) {
+        return state;
+      }
+      const text = str(data["text"]);
+      const kind = str(data["kind"]);
+      const existing = state.trajectory.find((event) => event.id === "live-answer");
+      const start = existing !== undefined ? startTimeMs(existing) : null;
+      const answerEvent: TrajectoryEvent =
+        existing !== undefined
+          ? {
+              ...existing,
+              detail: text.length > 0 ? text : existing.detail,
+              duration_ms: start === null ? existing.duration_ms ?? 0 : Math.max(0, now - start),
+              result: kind === "final" ? "final answer" : kind.length > 0 ? kind : "answer ended",
+            }
+          : {
+              ...trajectoryEvent(
+                "live-answer",
+                "ASSISTANT",
+                "model",
+                "answer",
+                text.length > 0 ? text : null,
+                iso(now),
+              ),
+              duration_ms: 0,
+              result: kind === "final" ? "final answer" : kind.length > 0 ? kind : "answer ended",
+            };
+      return {
+        ...state,
+        streamText: text.length > 0 ? text : state.streamText,
+        trajectory: upsertTrajectory(state.trajectory, answerEvent),
+      };
+    }
+    case "tool_started": {
+      if (data === null) {
+        return state;
+      }
+      const activity = activityFromTool(data);
+      if (activity === null) {
+        return state;
+      }
+      const toolEvent = trajectoryEvent(
+        `live-tool-${activity.id}`,
+        "TOOL",
+        "tools",
+        activity.summary,
+        activity.summary,
+        iso(now),
+      );
+      return {
+        ...state,
+        activity: upsertActivity(state.activity, activity),
+        trajectory: upsertTrajectory(state.trajectory, toolEvent),
+      };
+    }
+    case "tool_finished": {
+      if (data === null) {
+        return state;
+      }
+      const id = str(data["id"]).trim();
+      if (id.length === 0) {
+        return state;
+      }
+      const durationNs = num(data["duration_ns"]);
+      const summary = str(data["summary"]).trim();
+      const meta = str(data["meta"]).trim();
+      const ok = data["ok"] === true;
+      const existing = state.activity.find((item) => item.id === id);
+      const activity: LiveActivity = {
+        id,
+        tool: existing?.tool ?? "tool",
+        summary: summary.length > 0 ? summary : existing?.summary ?? "tool",
+        status: ok ? "ok" : "error",
+        meta: meta.length > 0 ? meta : null,
+        durationNs,
+        reason: null,
+        inPlan: existing?.inPlan ?? false,
+      };
+      const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
+      const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
+      const durationMs =
+        durationNs !== null ? Math.max(0, durationNs / 1_000_000) : start !== null ? Math.max(0, now - start) : 0;
+      const baseEvent =
+        existingEvent ??
+        trajectoryEvent(`live-tool-${id}`, "TOOL", "tools", activity.summary, activity.summary, iso(now));
+      const toolEvent: TrajectoryEvent = {
+        ...baseEvent,
+        start: start !== null ? baseEvent.start : iso(Math.max(0, now - durationMs)),
+        summary: activity.summary,
+        detail: meta.length > 0 ? meta : existingEvent?.detail ?? activity.summary,
+        duration_ms: durationMs,
+        result: ok ? "ok" : "error",
+      };
+      return {
+        ...state,
+        activity: upsertActivity(state.activity, activity),
+        trajectory: upsertTrajectory(state.trajectory, toolEvent),
+      };
+    }
+    case "tool_rejected": {
+      if (data === null) {
+        return state;
+      }
+      const id = str(data["id"]).trim();
+      if (id.length === 0) {
+        return state;
+      }
+      const tool = str(data["tool"]).trim() || "tool";
+      const reason = str(data["reason"]).trim();
+      const args = str(data["args"]).trim();
+      const activity: LiveActivity = {
+        id,
+        tool,
+        summary: args.length > 0 ? args : tool,
+        status: "rejected",
+        meta: null,
+        durationNs: null,
+        reason: reason.length > 0 ? reason : null,
+        inPlan: false,
+      };
+      const toolEvent: TrajectoryEvent = {
+        ...trajectoryEvent(
+          `live-tool-${id}`,
+          "TOOL",
+          "tools",
+          `rejected: ${tool}`,
+          reason.length > 0 ? reason : null,
+          iso(now),
+        ),
+        duration_ms: 0,
+        result: reason.length > 0 ? `rejected: ${reason}` : "rejected",
+      };
+      return {
+        ...state,
+        activity: upsertActivity(state.activity, activity),
+        trajectory: upsertTrajectory(state.trajectory, toolEvent),
+      };
+    }
+    case "plan_shown": {
+      if (data === null) {
+        return state;
+      }
+      const plan = readPlan(data["plan"]);
+      if (plan === null) {
+        return state;
+      }
+      const planEvent = trajectoryEvent(
+        "live-plan",
+        "ASSISTANT",
+        "model",
+        `plan: ${plan.summary.length > 0 ? plan.summary : "proposed"}`,
+        plan.preview ?? plan.summary,
+        iso(now),
+      );
+      return { ...state, plan, trajectory: upsertTrajectory(state.trajectory, planEvent) };
+    }
+    case "confirm_required": {
+      if (data === null) {
+        return state;
+      }
+      const question = readQuestion(data["question"]);
+      return question === null ? state : applyQuestion(state, question, now);
+    }
+    case "question": {
+      const question = readQuestion(data);
+      return question === null ? state : applyQuestion(state, question, now);
+    }
+    case "diff_stat": {
+      if (data === null) {
+        return state;
+      }
+      const files = strArray(data["files"]);
+      if (files.length === 0) {
+        return state;
+      }
+      const item: LiveActivity = {
+        id: `live-diff-${state.activity.length}`,
+        tool: "diff",
+        summary: `${files.length} changed file${files.length === 1 ? "" : "s"}`,
+        status: "ok",
+        meta: null,
+        durationNs: null,
+        reason: null,
+        inPlan: false,
+      };
+      return { ...state, activity: upsertActivity(state.activity, item) };
+    }
+    case "file_changed": {
+      if (data === null) {
+        return state;
+      }
+      const path = str(data["path"]).trim();
+      if (path.length === 0) {
+        return state;
+      }
+      const kind = str(data["kind"]).trim();
+      const additions = num(data["additions"]);
+      const deletions = num(data["deletions"]);
+      const item: LiveActivity = {
+        id: `live-file-${state.activity.length}`,
+        tool: "file",
+        summary: `${path} (${kind.length > 0 ? kind : "changed"})`,
+        status: "ok",
+        meta: `+${additions ?? 0} −${deletions ?? 0}`,
+        durationNs: null,
+        reason: null,
+        inPlan: false,
+      };
+      return { ...state, activity: upsertActivity(state.activity, item) };
+    }
+    case "stats_ready": {
+      if (data === null) {
+        return state;
+      }
+      const stats = readStats(data["stats"]);
+      return stats === null ? state : { ...state, stats };
+    }
+    case "notice": {
+      const notice = readNotice(data);
+      return notice === null ? state : withNotice(state, notice);
+    }
+    case "turn_ended": {
+      const end = readTurnEnd(data);
+      const outcome: TurnOutcome = {
+        status: end.status,
+        exitCode: end.exitCode,
+        ...(end.reason.length > 0 ? { reason: end.reason } : {}),
+      };
+      const activity = state.activity.map((item) =>
+        item.status === "running"
+          ? { ...item, status: "error" as const, reason: item.reason ?? "the turn ended" }
+          : item,
+      );
+      const finishedTrajectory = finishRunning(state.trajectory, now, "interrupted");
+      const startEvent = finishedTrajectory.find((event) => event.id === "live-turn-start");
+      const start = startEvent !== undefined ? startTimeMs(startEvent) : null;
+      const endEvent: TrajectoryEvent = {
+        ...trajectoryEvent(
+          "live-turn-end",
+          "ASSISTANT",
+          "model",
+          `turn ${end.status}`,
+          end.reason.length > 0 ? end.reason : null,
+          iso(now),
+        ),
+        duration_ms: start === null ? 0 : Math.max(0, now - start),
+        result: end.reason.length > 0 ? `${end.status}: ${end.reason}` : end.status,
+      };
+      return withNotice(
+        {
+          ...state,
+          turn: null,
+          stopping: false,
+          reconnecting: false,
+          busyLabel: null,
+          question: null,
+          reattachedPendingId: null,
+          outcome,
+          activity,
+          trajectory: upsertTrajectory(finishedTrajectory, endEvent),
+        },
+        turnEndedNotice(end),
+      );
+    }
+    case "context_reset": {
+      const reason = data !== null ? str(data["reason"]).trim() : "";
+      return withNotice(state, {
+        level: "warn",
+        text: reason.length > 0 ? reason : "the event stream restarted; resynchronising the session",
+      });
+    }
+    case "stream_closed": {
+      // The stream ending is not the turn ending: App asks the active-turn
+      // endpoint and only that answer may settle the turn.
+      return { ...state, busyLabel: null };
+    }
+    default:
+      return state;
+  }
+}
+
+/**
+ * replayFrames is the convenience entry point for recorded fixtures: apply the
+ * frames in order from an empty (or given) live state.
+ */
+export function replayFrames(
+  frames: readonly unknown[],
+  options: ReduceOptions & { readonly initial?: LiveState } = {},
+): LiveState {
+  const now = options.now;
+  let state = options.initial ?? createLiveState(now);
+  for (const frame of frames) {
+    state = reduceLive(state, frame, options);
+  }
+  return state;
+}
