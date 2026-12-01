@@ -128,29 +128,33 @@
       "id": "9",
       "event": "question",
       "data": {
-        "choices": [
-          {
-            "decision": "approve",
-            "label": "approve"
-          },
-          {
-            "decision": "reject",
-            "label": "reject"
-          },
-          {
-            "decision": "approve_all",
-            "label": "approve_all"
-          },
-          {
-            "decision": "quit",
-            "label": "quit"
-          }
-        ],
-        "default": "reject",
-        "detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
-        "kind": "plan_approval",
-        "question_id": "q1",
-        "title": "plan: write the guide"
+        "data": {
+          "choices": [
+            {
+              "decision": "approve",
+              "label": "approve"
+            },
+            {
+              "decision": "reject",
+              "label": "reject"
+            },
+            {
+              "decision": "approve_all",
+              "label": "approve_all"
+            },
+            {
+              "decision": "quit",
+              "label": "quit"
+            }
+          ],
+          "default": "reject",
+          "detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+          "kind": "plan_approval",
+          "question_id": "q1",
+          "title": "plan: write the guide"
+        },
+        "type": "question",
+        "version": 1
       }
     },
     {
