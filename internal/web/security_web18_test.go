@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -1631,3 +1632,372 @@ func TestSecuritySSEStreamBounds(t *testing.T) {
 // retain, so the evicted-id replay path is exercised without pinning the exact
 // internal ring size.
 const ringProbeFrames = 4300
+
+// ---------------------------------------------------------------------------
+// WEB-18 R1: startup session ownership/reaping security (Q2 item 10/R1).
+// The cleanup may only close a session whose recorded owner is proven dead on
+// this host; crafted owner strings, crafted PIDs and foreign hosts must never
+// close a live session, cleanup failures must log one generic line with no
+// secret, and a reaped session must still be readable as aborted (no data loss).
+// ---------------------------------------------------------------------------
+
+// securityDeadPID is a pid that cannot be alive on any host used by these tests.
+const securityDeadPID = 1 << 30
+
+// TestSecurityDeadOwnerRuleCannotCloseLiveOrForeignSessions pins the single
+// abandonment rule directly: no crafted owner value can make a live local owner
+// or a foreign-host row look dead.
+func TestSecurityDeadOwnerRuleCannotCloseLiveOrForeignSessions(t *testing.T) {
+	me := store.CurrentOwner()
+	if me.Host == "" || me.PID <= 0 {
+		t.Skip("no process owner identity on this host")
+	}
+	now := time.Now()
+	threshold := session.UnknownOwnerStaleAfter
+	fresh := now.Add(-time.Minute)
+	stale := now.Add(-48 * time.Hour)
+	live := store.Owner{Host: me.Host, PID: me.PID, Start: me.Start}
+	cases := []struct {
+		label        string
+		row          store.Owner
+		lastActivity time.Time
+		want         bool
+	}{
+		{"live owner", live, fresh, false},
+		{"live owner with old activity", live, stale, false},
+		{"live pid with another start marker is a reused pid", store.Owner{Host: me.Host, PID: me.PID, Start: live.Start + "-reused"}, fresh, true},
+		{"live pid without a marker", store.Owner{Host: me.Host, PID: me.PID}, fresh, false},
+		{"foreign host", store.Owner{Host: "another-host.example", PID: 1}, stale, false},
+		{"loopback address is not this host", store.Owner{Host: "127.0.0.1", PID: 1}, stale, false},
+		{"host with surrounding whitespace is not this host", store.Owner{Host: " " + me.Host + " ", PID: me.PID, Start: me.Start}, fresh, false},
+		{"host with a different case is not this host", store.Owner{Host: strings.ToUpper(me.Host), PID: me.PID, Start: me.Start}, fresh, false},
+		{"SQL-shaped host is a foreign host", store.Owner{Host: securityLeak, PID: 1}, stale, false},
+		{"unknown owner, fresh activity", store.Owner{}, fresh, false},
+		{"unknown owner, exactly at the threshold", store.Owner{}, now.Add(-threshold), false},
+		{"unknown owner, older than the threshold", store.Owner{}, now.Add(-threshold - time.Second), true},
+		{"dead same-host pid", store.Owner{Host: me.Host, PID: securityDeadPID}, fresh, true},
+		{"dead same-host pid with a stale marker", store.Owner{Host: me.Host, PID: securityDeadPID, Start: "boot:1"}, fresh, true},
+		{"invalid negative pid cannot claim a live row", store.Owner{Host: me.Host, PID: -1}, fresh, true},
+		{"zero pid cannot claim a live row", store.Owner{Host: me.Host, PID: 0}, fresh, true},
+	}
+	for _, tc := range cases {
+		if got := store.IsAbandoned(me, tc.row, tc.lastActivity, now, threshold); got != tc.want {
+			t.Fatalf("%s: abandoned=%v, want %v (row %+v)", tc.label, got, tc.want, tc.row)
+		}
+	}
+
+	// A cleanup running under another identity (another host / another process
+	// that is not the recorded owner) must never judge our host's rows.
+	other := store.Owner{Host: "another-host.example", PID: me.PID, Start: me.Start}
+	if store.IsAbandoned(other, live, fresh, now, threshold) {
+		t.Fatal("a foreign cleanup identity marked a live local session abandoned")
+	}
+	if threshold <= 0 {
+		t.Fatal("the unknown-owner threshold is not positive")
+	}
+}
+
+// cleanupStub is a session service whose cleanup call a test controls.
+type cleanupStub struct {
+	session.Service
+	calls  int
+	closed int64
+	err    error
+}
+
+func (s *cleanupStub) CloseDeadOwnedSessions(context.Context, store.Owner, time.Duration) (int64, error) {
+	s.calls++
+	return s.closed, s.err
+}
+
+// TestSecurityCleanupFailuresLogOneGenericLine pins the startup cleanup's error
+// handling: one line, no store error, no secret; and no cleanup call at all when
+// the process has no owner identity (tests/embedders).
+func TestSecurityCleanupFailuresLogOneGenericLine(t *testing.T) {
+	me := store.CurrentOwner()
+
+	// Store failure: swallowed, one generic line, no leak.
+	var log strings.Builder
+	failing := &cleanupStub{err: fmt.Errorf("%s", securityLeak)}
+	srv, err := web.New(web.Options{Sessions: failing, CWD: "/tmp/project", Profile: "p", Owner: me, LogWriter: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed := srv.ReapDeadSessions(context.Background()); closed != 0 {
+		t.Fatalf("cleanup error reported %d closed sessions, want 0", closed)
+	}
+	if failing.calls != 1 {
+		t.Fatalf("cleanup ran %d times, want once", failing.calls)
+	}
+	wantLine := "konsolai: session cleanup skipped: store error\n"
+	if got := log.String(); got != wantLine {
+		t.Fatalf("cleanup error log %q, want exactly %q", got, wantLine)
+	}
+	assertNoLeak(t, []byte(log.String()), "cleanup error log")
+
+	// Success: one line with the count.
+	log.Reset()
+	succeeding := &cleanupStub{closed: 2}
+	srv, err = web.New(web.Options{Sessions: succeeding, CWD: "/tmp/project", Profile: "p", Owner: me, LogWriter: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed := srv.ReapDeadSessions(context.Background()); closed != 2 {
+		t.Fatalf("cleanup closed %d, want 2", closed)
+	}
+	wantLine = "konsolai: closed 2 session(s) left active by a dead process\n"
+	if got := log.String(); got != wantLine {
+		t.Fatalf("cleanup success log %q, want exactly %q", got, wantLine)
+	}
+
+	// No owner identity: no cleanup call and no log.
+	log.Reset()
+	noOwner := &cleanupStub{closed: 3}
+	srv, err = web.New(web.Options{Sessions: noOwner, CWD: "/tmp/project", Profile: "p", LogWriter: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed := srv.ReapDeadSessions(context.Background()); closed != 0 || noOwner.calls != 0 {
+		t.Fatalf("cleanup without an owner ran: closed=%d calls=%d", closed, noOwner.calls)
+	}
+	if log.Len() != 0 {
+		t.Fatalf("cleanup without an owner logged %q", log.String())
+	}
+
+	// No session service: a no-op, not a panic.
+	empty, err := web.New(web.Options{CWD: "/tmp/project", Profile: "p", Owner: me})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed := empty.ReapDeadSessions(context.Background()); closed != 0 {
+		t.Fatalf("cleanup without a session service closed %d", closed)
+	}
+}
+
+// TestSecurityReapedSessionPageShowsAbortedWithoutDataLoss proves the page side:
+// after the startup cleanup closes a dead owner's session, the session detail is
+// still served (as aborted) with its stored messages, so a reaped turn loses no
+// history.
+func TestSecurityReapedSessionPageShowsAbortedWithoutDataLoss(t *testing.T) {
+	me := store.CurrentOwner()
+	if me.Host == "" || me.PID <= 0 {
+		t.Skip("no process owner identity on this host")
+	}
+	svc := session.NewMemory(session.MemoryOptions{})
+	var log strings.Builder
+	srv, err := web.New(web.Options{
+		Sessions: svc, CWD: "/tmp/project", Profile: "p", Version: "test", History: "not-saved",
+		Owner: me, LogWriter: &log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+	t.Cleanup(srv.Shutdown)
+	browser := approvalExchange(t, srv, httpSrv.URL)
+
+	ctx := context.Background()
+	id, err := svc.CreateSession(ctx, store.NewSession{
+		Profile: "p", CWD: "/tmp/project", Mode: "answer", Model: "test", Title: "reaped turn",
+	})
+	if err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	seq, err := svc.NextSeq(ctx, id)
+	if err != nil {
+		t.Fatalf("next seq: %v", err)
+	}
+	if err := svc.AppendMessage(ctx, id, seq, store.Message{Role: "user", Content: "keep this history"}); err != nil {
+		t.Fatalf("seed message: %v", err)
+	}
+	if err := svc.SetSessionOwner(ctx, id, store.Owner{Host: me.Host, PID: securityDeadPID}); err != nil {
+		t.Fatalf("set dead owner: %v", err)
+	}
+	if closed := srv.ReapDeadSessions(ctx); closed < 1 {
+		t.Fatalf("startup cleanup closed %d sessions, want at least the dead one", closed)
+	}
+	row, err := svc.SessionByID(ctx, id)
+	if err != nil || row.Status != "aborted" {
+		t.Fatalf("reaped session status %q err=%v, want aborted", row.Status, err)
+	}
+
+	resp, err := browser.Get(httpSrv.URL + "/api/sessions/" + url.PathEscape(id))
+	if err != nil {
+		t.Fatalf("get reaped session: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read reaped session: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get reaped session: status %d body %s", resp.StatusCode, raw)
+	}
+	assertNoLeak(t, raw, "reaped session detail")
+	var detail struct {
+		Status   string `json:"status"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatalf("decode reaped session: %v (%s)", err, raw)
+	}
+	if detail.Status != "aborted" {
+		t.Fatalf("reaped session page status %q, want aborted", detail.Status)
+	}
+	found := false
+	for _, message := range detail.Messages {
+		if message.Role == "user" && message.Content == "keep this history" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("reaped session lost its stored message: %s", raw)
+	}
+	if !strings.Contains(log.String(), "closed 1 session(s) left active by a dead process") {
+		t.Fatalf("cleanup log %q does not name the closed session(s)", log.String())
+	}
+}
+
+// TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions replays the
+// adversarial owner matrix against the real Postgres store: only the provably
+// dead local owner is closed, crafted foreign/crafted-live-looking rows are
+// kept, and the reaped session still serves its messages.
+func TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions(t *testing.T) {
+	databaseURL := os.Getenv("KONSOLAI_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("KONSOLAI_TEST_DATABASE_URL not set; run scripts/test-db.sh up")
+	}
+	me := store.CurrentOwner()
+	if me.Host == "" || me.PID <= 0 {
+		t.Skip("no process owner identity on this host")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(st.Close)
+	svc := session.NewPostgres(st)
+
+	profile := e2eUniqueName("q2-owner")
+	dir := t.TempDir()
+	seed := func(t *testing.T, title string, owner store.Owner) string {
+		t.Helper()
+		id, err := svc.CreateSession(ctx, store.NewSession{
+			Profile: profile, CWD: dir, Mode: "answer", Model: "test", Title: title,
+		})
+		if err != nil {
+			t.Fatalf("seed %q: %v", title, err)
+		}
+		seq, err := svc.NextSeq(ctx, id)
+		if err != nil {
+			t.Fatalf("seed %q seq: %v", title, err)
+		}
+		if err := svc.AppendMessage(ctx, id, seq, store.Message{Role: "user", Content: "keep " + title}); err != nil {
+			t.Fatalf("seed %q message: %v", title, err)
+		}
+		if err := svc.SetSessionOwner(ctx, id, owner); err != nil {
+			t.Fatalf("seed %q owner: %v", title, err)
+		}
+		return id
+	}
+	dead := seed(t, "dead owner", store.Owner{Host: me.Host, PID: securityDeadPID})
+	live := seed(t, "live owner", me)
+	foreign := seed(t, "foreign owner", store.Owner{Host: "another-host.example", PID: 1})
+	spoofLive := seed(t, "spoofed live pid", store.Owner{Host: me.Host, PID: me.PID})
+	sqlHost := seed(t, "sql-shaped host", store.Owner{Host: securityLeak, PID: 1})
+
+	// The cleanup scans a bounded number of rows per call; loop until the dead
+	// row is reached so this test cannot depend on unrelated test rows.
+	reaped := false
+	for attempt := 0; attempt < 40; attempt++ {
+		if _, err := svc.CloseDeadOwnedSessions(ctx, me, session.UnknownOwnerStaleAfter); err != nil {
+			t.Fatalf("cleanup attempt %d: %v", attempt, err)
+		}
+		row, err := svc.SessionByID(ctx, dead)
+		if err != nil {
+			t.Fatalf("read dead row: %v", err)
+		}
+		if row.Status == "aborted" {
+			reaped = true
+			break
+		}
+	}
+	if !reaped {
+		t.Fatal("the provably dead owner's session was never reaped")
+	}
+	want := map[string]string{live: "active", foreign: "active", spoofLive: "active", sqlHost: "active"}
+	for id, status := range want {
+		row, err := svc.SessionByID(ctx, id)
+		if err != nil {
+			t.Fatalf("read session %s: %v", id, err)
+		}
+		if row.Status != status {
+			t.Fatalf("session %s status %q, want %q", id, row.Status, status)
+		}
+	}
+	msgs, err := svc.LoadMessages(ctx, dead)
+	if err != nil {
+		t.Fatalf("load reaped messages: %v", err)
+	}
+	found := false
+	for _, message := range msgs {
+		if message.Content == "keep dead owner" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the reaped session lost its stored message")
+	}
+
+	// The page over the Postgres service reads the reaped row as aborted and
+	// never exposes the ownership columns (the crafted SQL-shaped host included).
+	srv, err := web.New(web.Options{
+		Sessions: svc, CWD: dir, Profile: profile, Version: "test", History: "saved", Approval: "ask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+	t.Cleanup(srv.Shutdown)
+	browser := approvalExchange(t, srv, httpSrv.URL)
+	resp, err := browser.Get(httpSrv.URL + "/api/sessions/" + url.PathEscape(dead))
+	if err != nil {
+		t.Fatalf("get reaped pg session: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read reaped pg session: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get reaped pg session: status %d body %s", resp.StatusCode, raw)
+	}
+	assertNoLeak(t, raw, "reaped pg session detail")
+	var detail struct {
+		Status   string `json:"status"`
+		Messages []struct {
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatalf("decode reaped pg session: %v", err)
+	}
+	if detail.Status != "aborted" {
+		t.Fatalf("reaped pg session status %q, want aborted", detail.Status)
+	}
+	hasMessage := false
+	for _, message := range detail.Messages {
+		if message.Content == "keep dead owner" {
+			hasMessage = true
+		}
+	}
+	if !hasMessage {
+		t.Fatalf("reaped pg session lost its message: %s", raw)
+	}
+}
