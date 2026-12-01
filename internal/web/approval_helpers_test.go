@@ -50,13 +50,14 @@ type approvalServer struct {
 	browser    *http.Client
 	projectDir string
 	srv        *web.Server
+	provider   *testsupport.ScriptedProvider
 }
 
 // startApprovalServer wires the real server to the shared runner and a
 // scripted provider with the "ask" approval mode.
 func startApprovalServer(t *testing.T, replies ...llm.Message) *approvalServer {
 	t.Helper()
-	return startApprovalServerMode(t, "ask", replies...)
+	return startApprovalSite(t, "ask", approvalActDecision, nil, replies...)
 }
 
 // startApprovalServerMode is startApprovalServer with an explicit page approval
@@ -64,16 +65,35 @@ func startApprovalServer(t *testing.T, replies ...llm.Message) *approvalServer {
 // auto-answer.
 func startApprovalServerMode(t *testing.T, approval string, replies ...llm.Message) *approvalServer {
 	t.Helper()
+	return startApprovalSite(t, approval, approvalActDecision, nil, replies...)
+}
+
+// startApprovalServerDecision is startApprovalServer with an explicit scripted
+// router decision, for a turn of another intent.
+func startApprovalServerDecision(t *testing.T, decision string, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startApprovalSite(t, "ask", decision, nil, replies...)
+}
+
+// startApprovalSite is the shared server builder. A nil build keeps the plain
+// app.WebStarter; a test with its own runtime or question wiring supplies one.
+func startApprovalSite(t *testing.T, approval, decision string, build func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn, replies ...llm.Message) *approvalServer {
+	t.Helper()
 	projectDir := t.TempDir()
 	t.Chdir(projectDir)
 
-	client, _, endpoint := testsupport.NewProvider(t, approvalActDecision, replies...)
+	client, provider, endpoint := testsupport.NewProvider(t, decision, replies...)
 	profile := approvalProfile(endpoint)
-	runtime := corestate.New(corestate.Options{})
-	startTurn := app.WebStarter(app.WebStarterOptions{
-		Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
-		Runtime: runtime, Version: "test", CWD: projectDir,
-	})
+	var startTurn web.StartTurn
+	if build != nil {
+		startTurn = build(profile, client, provider, projectDir)
+	} else {
+		runtime := corestate.New(corestate.Options{})
+		startTurn = app.WebStarter(app.WebStarterOptions{
+			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
+			Runtime: runtime, Version: "test", CWD: projectDir,
+		})
+	}
 	srv, err := web.New(web.Options{
 		Sessions: session.NewMemory(session.MemoryOptions{}),
 		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
@@ -87,7 +107,7 @@ func startApprovalServerMode(t *testing.T, approval string, replies ...llm.Messa
 	t.Cleanup(srv.Shutdown) // cancel a stuck turn before the listener closes
 
 	browser := approvalExchange(t, srv, h.URL)
-	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv}
+	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv, provider: provider}
 }
 
 // approvalProfile is the built-in profile pointed at the scripted provider:
@@ -142,6 +162,13 @@ func approvalExchange(t *testing.T, srv *web.Server, rawURL string) *http.Client
 // postTurn POSTs one turn and returns its id.
 func (a *approvalServer) postTurn(text, intent string) string {
 	a.t.Helper()
+	turnID, _ := a.postTurnIDs(text, intent)
+	return turnID
+}
+
+// postTurnIDs POSTs one turn and returns its turn and session ids.
+func (a *approvalServer) postTurnIDs(text, intent string) (string, string) {
+	a.t.Helper()
 	body, err := json.Marshal(map[string]string{"text": text, "intent": intent})
 	if err != nil {
 		a.t.Fatal(err)
@@ -161,25 +188,22 @@ func (a *approvalServer) postTurn(text, intent string) string {
 		a.t.Fatalf("POST /api/turns: status %d body %s", resp.StatusCode, raw)
 	}
 	var out struct {
-		TurnID string `json:"turn_id"`
+		TurnID    string `json:"turn_id"`
+		SessionID string `json:"session_id"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		a.t.Fatalf("POST /api/turns: decode %s: %v", raw, err)
 	}
-	if out.TurnID == "" {
-		a.t.Fatalf("POST /api/turns: no turn_id in %s", raw)
+	if out.TurnID == "" || out.SessionID == "" {
+		a.t.Fatalf("POST /api/turns: ids missing in %s", raw)
 	}
-	return out.TurnID
+	return out.TurnID, out.SessionID
 }
 
-// answerQuestion POSTs one answer to the active turn.
-func (a *approvalServer) answerQuestion(turnID, questionID, decision string) {
+// postAnswer POSTs one raw answer body and returns the status and response.
+func (a *approvalServer) postAnswer(turnID, body string) (int, []byte) {
 	a.t.Helper()
-	body, err := json.Marshal(map[string]string{"question_id": questionID, "decision": decision})
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns/"+turnID+"/answer", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns/"+turnID+"/answer", bytes.NewReader([]byte(body)))
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -190,8 +214,37 @@ func (a *approvalServer) answerQuestion(turnID, questionID, decision string) {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, raw
+}
+
+// answerQuestion POSTs one answer to the active turn and expects 204.
+func (a *approvalServer) answerQuestion(turnID, questionID, decision string) {
+	a.t.Helper()
+	body, err := json.Marshal(map[string]string{"question_id": questionID, "decision": decision})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	status, raw := a.postAnswer(turnID, string(body))
+	if status != http.StatusNoContent {
+		a.t.Fatalf("POST answer: status %d body %s", status, raw)
+	}
+}
+
+// cancelTurn POSTs a cancel and expects 204.
+func (a *approvalServer) cancelTurn(turnID string) {
+	a.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns/"+turnID+"/cancel", nil)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		a.t.Fatalf("POST answer: status %d body %s", resp.StatusCode, raw)
+		raw, _ := io.ReadAll(resp.Body)
+		a.t.Fatalf("POST cancel: status %d body %s", resp.StatusCode, raw)
 	}
 }
 
@@ -302,23 +355,32 @@ type approvalStream struct {
 // openEvents opens GET /events for the active turn.
 func (a *approvalServer) openEvents() *approvalStream {
 	a.t.Helper()
-	return a.openEventsURL(a.base + "/events")
+	return a.openEventsURL(a.base+"/events", "")
 }
 
 // openEventsForSession opens GET /events?session=<id>.
 func (a *approvalServer) openEventsForSession(sessionID string) *approvalStream {
 	a.t.Helper()
-	return a.openEventsURL(a.base + "/events?session=" + url.QueryEscape(sessionID))
+	return a.openEventsURL(a.base+"/events?session="+url.QueryEscape(sessionID), "")
+}
+
+// openEventsFrom reconnects the turn stream after one SSE id.
+func (a *approvalServer) openEventsFrom(lastEventID string) *approvalStream {
+	a.t.Helper()
+	return a.openEventsURL(a.base+"/events", lastEventID)
 }
 
 // openEventsURL opens one bounded event-stream request.
-func (a *approvalServer) openEventsURL(target string) *approvalStream {
+func (a *approvalServer) openEventsURL(target, lastEventID string) *approvalStream {
 	a.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), approvalDeadline)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		cancel()
 		a.t.Fatal(err)
+	}
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
 	}
 	resp, err := a.browser.Do(req)
 	if err != nil {
