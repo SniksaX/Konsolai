@@ -43,7 +43,7 @@ export function CollapsibleText({
         </button>
       ) : null}
       {serverTruncated ? (
-        <p className="muted collapsible__truncated">The server capped this {label}; the marker above is the end of the stored text.</p>
+        <p className="muted collapsible__truncated">The server capped this output; the marker above is the end of the stored text.</p>
       ) : null}
     </div>
   );
