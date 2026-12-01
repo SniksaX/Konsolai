@@ -231,6 +231,27 @@ func (a *approvalServer) postTurnIDs(text, intent string) (string, string) {
 	return out.TurnID, out.SessionID
 }
 
+// postTurnRaw POSTs one turn body and returns the status and response.
+func (a *approvalServer) postTurnRaw(text, intent string) (int, []byte) {
+	a.t.Helper()
+	body, err := json.Marshal(map[string]string{"text": text, "intent": intent})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, a.base+"/api/turns", bytes.NewReader(body))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, raw
+}
+
 // postAnswer POSTs one raw answer body and returns the status and response.
 func (a *approvalServer) postAnswer(turnID, body string) (int, []byte) {
 	a.t.Helper()
