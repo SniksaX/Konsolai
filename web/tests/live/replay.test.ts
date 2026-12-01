@@ -386,6 +386,7 @@ test("the recorded API fixture set covers the WEB-18 page contract", () => {
     "history-clear-project",
     "history-clear-all",
     "session-paging",
+    "session-changes",
   ]) {
     assert.ok(names.has(required), `the ${required} API fixture is missing`);
   }
@@ -517,6 +518,22 @@ test("the paging fixture keeps the bounded pages and the validated 400s", () => 
     assert.equal(error["code"], "bad_request");
     assert.ok(error["message"] === "invalid limit" || error["message"] === "invalid cursor");
   }
+});
+
+test("the changes fixture caps the oversized diff and marks it", () => {
+  const fixture = apiFixture("session-changes");
+  assert.equal(fixture.steps.length, 1);
+  const body = record(fixture.steps[0]?.body);
+  const changes = rows(body["file_changes"]).map((change) => record(change));
+  assert.ok(changes.length >= 2, "the changes fixture has too few rows");
+  const capped = changes.filter((change) => change["diff_truncated"] === true);
+  assert.equal(capped.length, 1, "exactly one diff is oversized");
+  const item = capped[0];
+  assert.ok(item !== undefined);
+  assert.ok((item["diff_bytes"] as number) > (item["diff"] as string).length);
+  assert.match(item["diff"] as string, /diff truncated/);
+  const small = changes.find((change) => change["diff_truncated"] === false);
+  assert.ok(small !== undefined, "the small diff must stay untruncated");
 });
 
 test("the clear fixtures keep the scope phrases and the deleted counts", () => {
