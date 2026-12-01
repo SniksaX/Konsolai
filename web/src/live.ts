@@ -440,7 +440,9 @@ export function readTurnEnd(value: unknown): TurnEnd {
   const data: Record<string, unknown> | null = isRecord(value) ? value : null;
   const rawStatus = data !== null ? str(data["status"]).trim() : "";
   const status: TurnEnd["status"] =
-    rawStatus === "finished" || rawStatus === "aborted" || rawStatus === "failed" ? rawStatus : "failed";
+    rawStatus === "finished" || rawStatus === "aborted" || rawStatus === "failed" || rawStatus === "refused"
+      ? rawStatus
+      : "failed";
   const exitCode = data !== null ? num(data["exit_code"]) : null;
   const reason =
     data !== null && str(data["reason"]).length > 0
