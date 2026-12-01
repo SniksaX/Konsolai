@@ -187,6 +187,12 @@ func (s *Server) allowedOrigin(origin string) bool {
 	return s.allowedHost(&http.Request{Host: u})
 }
 
+// isSafeMethod reports the methods that run no state change and therefore need
+// no CSRF Origin header.
+func isSafeMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
 func (s *Server) security(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -222,7 +228,16 @@ func (s *Server) security(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid session")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		// CSRF: a cookie alone does not prove a state-changing request came from
+		// the page. A real browser sends the same-origin Origin header on every
+		// POST/PUT/PATCH/DELETE, so a request without it is refused before the
+		// handler. The token exchange and every GET (including SSE) stay
+		// cookie-gated only.
+		if !isSafeMethod(r.Method) && r.Header.Get("Origin") == "" {
+			writeError(w, http.StatusForbidden, "forbidden", "origin header is required")
+			return
+		}
+		if !isSafeMethod(r.Method) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		}
 		next.ServeHTTP(w, r)
