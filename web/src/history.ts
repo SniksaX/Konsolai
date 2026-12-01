@@ -1,0 +1,211 @@
+// History management (WEB-18 H): the page's clear-dialog metadata readers and
+// the pure sidebar/project-list updates for delete and rename. The server is
+// authoritative; these helpers let the sidebar update immediately and keep a
+// deleted/renamed session from flashing back until the next refresh.
+
+import type {
+  ClearCounts,
+  ClearMetadata,
+  ClearScope,
+  ClearScopeInfo,
+  ProjectGroup,
+  SessionSummary,
+} from "./types.ts";
+import { readArray, readBool, readNumber, readRecord, readTrimmed, readText } from "./read.ts";
+
+function normalizeScope(value: unknown): ClearScope | null {
+  const scope = readTrimmed(value).toLowerCase();
+  if (scope === "project") {
+    return "project";
+  }
+  if (scope === "all") {
+    return "all";
+  }
+  return null;
+}
+
+/** readClearScopeInfo reads one {scope, confirm} pair from the metadata. */
+export function readClearScopeInfo(value: unknown): ClearScopeInfo | null {
+  const record = readRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const scope = normalizeScope(record["scope"]);
+  const confirm = readText(record["confirm"]);
+  if (scope === null || confirm.length === 0) {
+    return null;
+  }
+  return { scope, confirm };
+}
+
+/**
+ * readClearMetadata reads GET /api/sessions/clear. A missing scope or an
+ * unknown shape keeps only the valid scopes; null means the route is absent.
+ */
+export function readClearMetadata(value: unknown): ClearMetadata | null {
+  const record = readRecord(value);
+  if (record === null) {
+    return null;
+  }
+  const scopes: ClearScopeInfo[] = [];
+  for (const raw of readArray(record["scopes"])) {
+    const info = readClearScopeInfo(raw);
+    if (info !== null && !scopes.some((existing) => existing.scope === info.scope)) {
+      scopes.push(info);
+    }
+  }
+  if (scopes.length === 0) {
+    return null;
+  }
+  return {
+    scopes,
+    includeFactsDefault: readBool(record["include_facts_default"]) === true,
+    factsNote: readText(record["facts"]),
+  };
+}
+
+function countOf(record: Record<string, unknown> | null, names: readonly string[]): number | null {
+  if (record === null) {
+    return null;
+  }
+  for (const name of names) {
+    const parsed = readNumber(record[name]);
+    if (parsed !== null) {
+      return Math.max(0, Math.trunc(parsed));
+    }
+  }
+  return null;
+}
+
+/** readClearCounts reads POST /api/sessions/clear's deleted counts. */
+export function readClearCounts(value: unknown): ClearCounts {
+  const record = readRecord(value);
+  const nested = record !== null ? record["deleted"] : null;
+  const counts = readRecord(nested) ?? readRecord(record) ?? null;
+  return {
+    sessions: countOf(counts, ["sessions"]),
+    messages: countOf(counts, ["messages"]),
+    actions: countOf(counts, ["actions"]),
+    fileChanges: countOf(counts, ["file_changes"]),
+    turnStats: countOf(counts, ["turn_stats"]),
+    userFacts: countOf(counts, ["user_facts"]),
+    projectFacts: countOf(counts, ["project_facts"]),
+  };
+}
+
+function sessionsOf(project: ProjectGroup): readonly SessionSummary[] {
+  return Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : [];
+}
+
+function sessionName(session: SessionSummary): string {
+  return readTrimmed(session.title).length > 0 ? session.title : "Untitled session";
+}
+
+/** findProjectOfSession returns the project id containing the session. */
+export function findProjectOfSession(projects: readonly ProjectGroup[], sessionId: string): string | null {
+  for (const project of projects) {
+    for (const session of sessionsOf(project)) {
+      if (session !== null && typeof session === "object" && session.id === sessionId) {
+        return project.id;
+      }
+    }
+  }
+  return null;
+}
+
+export function findSession(projects: readonly ProjectGroup[], sessionId: string): SessionSummary | null {
+  for (const project of projects) {
+    for (const session of sessionsOf(project)) {
+      if (session !== null && typeof session === "object" && session.id === sessionId) {
+        return session;
+      }
+    }
+  }
+  return null;
+}
+
+export function countSessions(projects: readonly ProjectGroup[]): number {
+  return projects.reduce((count, project) => count + sessionsOf(project).length, 0);
+}
+
+/** removeSessionFromProjects removes one row; empty projects disappear too. */
+export function removeSessionFromProjects(
+  projects: readonly ProjectGroup[],
+  sessionId: string,
+): readonly ProjectGroup[] {
+  const next: ProjectGroup[] = [];
+  for (const project of projects) {
+    const sessions = sessionsOf(project).filter((session) => session.id !== sessionId);
+    if (sessions.length === 0) {
+      continue;
+    }
+    next.push({ ...project, sessions });
+  }
+  return next;
+}
+
+/** renameSessionInProjects replaces one title without a network round trip. */
+export function renameSessionInProjects(
+  projects: readonly ProjectGroup[],
+  sessionId: string,
+  title: string,
+): readonly ProjectGroup[] {
+  const trimmed = readTrimmed(title);
+  if (trimmed.length === 0) {
+    return projects;
+  }
+  return projects.map((project) => ({
+    ...project,
+    sessions: sessionsOf(project).map((session) => (session.id === sessionId ? { ...session, title: trimmed } : session)),
+  }));
+}
+
+/** firstSessionId is the sessions-list selection fallback. */
+export function firstSessionId(projects: readonly ProjectGroup[]): string | null {
+  for (const project of projects) {
+    for (const session of sessionsOf(project)) {
+      if (session !== null && typeof session === "object" && typeof session.id === "string" && session.id.length > 0) {
+        return session.id;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * sessionIdAfterDelete picks the row to select after deleting `deletedId`:
+ * the current selection when it survived, else the next row after the deleted
+ * one, else the previous row, else null.
+ */
+export function sessionIdAfterDelete(
+  projects: readonly ProjectGroup[],
+  deletedId: string,
+  selectedId: string | null,
+): string | null {
+  const ids: string[] = [];
+  for (const project of projects) {
+    for (const session of sessionsOf(project)) {
+      if (session !== null && typeof session === "object" && typeof session.id === "string") {
+        ids.push(session.id);
+      }
+    }
+  }
+  if (selectedId !== null && selectedId !== deletedId && ids.includes(selectedId)) {
+    return selectedId;
+  }
+  const index = ids.indexOf(deletedId);
+  if (index < 0) {
+    return firstSessionId(projects);
+  }
+  const next = ids[index + 1];
+  if (next !== undefined) {
+    return next;
+  }
+  const previous = ids[index - 1];
+  return previous !== undefined ? previous : null;
+}
+
+/** sessionTitleOf is a readable label for a confirmation dialog. */
+export function sessionTitleOf(session: SessionSummary | null): string {
+  return session === null ? "" : sessionName(session);
+}
