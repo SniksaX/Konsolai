@@ -450,7 +450,12 @@ function QuestionCard({
             <button
               key={`${safeText(choice.decision)}-${safeText(choice.label)}`}
               type="button"
-              className={cx("button", choice.decision === "reject" || choice.decision === "quit" ? "button--ghost" : "button--primary")}
+              className={cx(
+                "button",
+                choice.decision === "reject" || choice.decision === "quit" || choice.decision === "no"
+                  ? "button--ghost"
+                  : "button--primary",
+              )}
               disabled={answering}
               aria-busy={answering}
               onClick={() => {
