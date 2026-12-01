@@ -33,6 +33,9 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	if err != nil {
 		return "", err
 	}
+	// One startup cleanup for every entry point: close the sessions a dead
+	// process left active before the first request can read them.
+	srv.ReapDeadSessions(ctx)
 	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", tcp.Port, srv.Token())
 	if out != nil {
 		out(url)
