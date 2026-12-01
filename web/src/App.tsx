@@ -210,7 +210,6 @@ export function App(): React.ReactElement {
   const serverTurnRef = React.useRef<ActiveTurn | null>(serverTurn);
   const activeApiMissingRef = React.useRef(false);
   const streamStateRef = React.useRef<StreamState>(streamState);
-  const bootRef = React.useRef<BootState>(boot);
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
   const dialogOpenRef = React.useRef(false);
   const commandIdRef = React.useRef(0);
@@ -218,7 +217,6 @@ export function App(): React.ReactElement {
   liveRef.current = live;
   serverTurnRef.current = serverTurn;
   streamStateRef.current = streamState;
-  bootRef.current = boot;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen;
 
