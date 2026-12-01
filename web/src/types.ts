@@ -458,6 +458,8 @@ export type CommandClass = "data" | "interactive" | "terminal_only" | "unknown";
 export interface CommandInfo {
   readonly name: string;
   readonly description: string;
+  /** The command's argument usage, e.g. " <n>" or " [--project]". */
+  readonly usage?: string;
   readonly class: CommandClass;
   readonly runnable: boolean;
 }
@@ -470,8 +472,32 @@ export interface CommandRunRequest {
 /** WEB-18 history API scopes; the page always sends the confirmed phrase. */
 export type ClearScope = "all" | "project";
 
+export interface ClearScopeInfo {
+  readonly scope: ClearScope;
+  /** The exact, case-sensitive phrase the user must type for this scope. */
+  readonly confirm: string;
+}
+
+/** GET /api/sessions/clear metadata; the page builds the dialog from it. */
+export interface ClearMetadata {
+  readonly scopes: readonly ClearScopeInfo[];
+  readonly includeFactsDefault: boolean;
+  readonly factsNote: string;
+}
+
 export interface ClearSessionsRequest {
   readonly scope: ClearScope;
   readonly include_facts: boolean;
   readonly confirm: string;
+}
+
+/** POST /api/sessions/clear response counts. */
+export interface ClearCounts {
+  readonly sessions: number | null;
+  readonly messages: number | null;
+  readonly actions: number | null;
+  readonly fileChanges: number | null;
+  readonly turnStats: number | null;
+  readonly userFacts: number | null;
+  readonly projectFacts: number | null;
 }
