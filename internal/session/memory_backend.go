@@ -347,6 +347,23 @@ func (m *Memory) RecentSessions(_ context.Context, profile string, projectID *in
 	return out, nil
 }
 
+func (m *Memory) UpdateSessionRoute(_ context.Context, id, mode, model string, projectID *int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	s, ok := m.sessions[id]
+	if !ok {
+		return errNoSession
+	}
+	s.Mode, s.Model = mode, model
+	if projectID != nil {
+		s.ProjectID = projectID
+	}
+	return nil
+}
+
 func (m *Memory) EndSession(_ context.Context, id, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
