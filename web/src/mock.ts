@@ -6,6 +6,7 @@
 import { ApiError } from "./api";
 import type { StreamHandlers, StreamTarget, WebClient } from "./api";
 import type {
+  ActiveTurn,
   AnswerRequest,
   Bootstrap,
   Message,
@@ -349,6 +350,19 @@ export function createMockClient(): WebClient {
     }
   }
 
+  function cancelTurnInternal(turnId: string): void {
+    if (activeTurn === null) {
+      return;
+    }
+    activeTurn.cancelled = true;
+    cancelledTurns.add(turnId);
+    emit("busy", { id: turnId, label: "working", on: false });
+    emit("notice", { level: "warn", text: "turn cancelled" });
+    emit("turn_ended", { status: "aborted", exit_code: 130, reason: "cancelled from the page" });
+    emit("stream_closed", { reason: "cancelled" });
+    activeTurn = null;
+  }
+
   return {
     bootstrap: async (): Promise<Bootstrap> => bootstrap,
     status: async (): Promise<StatusResponse> => ({
@@ -391,17 +405,34 @@ export function createMockClient(): WebClient {
       void runTurn(turn.turn_id, turn.session_id, request.text, model);
       return turn;
     },
+    activeTurn: async (): Promise<ActiveTurn | null> => {
+      if (activeTurn === null) {
+        return null;
+      }
+      const pending =
+        pendingQuestion !== null && pendingQuestion.turnId === activeTurn.id ? wireQuestion() : null;
+      return {
+        turn_id: activeTurn.id,
+        session_id: activeTurn.sessionId,
+        status: "active",
+        started_at: new Date().toISOString(),
+        intent: "act",
+        model: bootstrap.models[0]?.name ?? "main",
+        pending_question: pending,
+        last_event_id: `mock_${sequence}`,
+      };
+    },
+    cancelActiveTurn: async (): Promise<void> => {
+      if (activeTurn === null) {
+        throw new ApiError("not_found", "there is no active turn", 404);
+      }
+      cancelTurnInternal(activeTurn.id);
+    },
     cancelTurn: async (turnId: string): Promise<void> => {
       if (activeTurn === null || activeTurn.id !== turnId) {
         throw new ApiError("not_found", "no active turn with that id", 404);
       }
-      activeTurn.cancelled = true;
-      cancelledTurns.add(turnId);
-      emit("busy", { id: turnId, label: "working", on: false });
-      emit("notice", { level: "warn", text: "turn cancelled" });
-      emit("turn_ended", { status: "aborted", exit_code: 130 });
-      emit("stream_closed", { reason: "cancelled" });
-      activeTurn = null;
+      cancelTurnInternal(turnId);
     },
     answer: async (turnId: string, request: AnswerRequest): Promise<void> => {
       if (pendingQuestion === null || pendingQuestion.turnId !== turnId) {
