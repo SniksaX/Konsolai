@@ -32,21 +32,25 @@
       "id": "3",
       "event": "question",
       "data": {
-        "choices": [
-          {
-            "decision": "yes",
-            "label": "yes"
-          },
-          {
-            "decision": "no",
-            "label": "no"
-          }
-        ],
-        "default": "no",
-        "detail": "The request leaves this machine for this host.",
-        "kind": "remote_confirm",
-        "question_id": "q1",
-        "title": "Allow remote model host 0.0.0.0:port?"
+        "data": {
+          "choices": [
+            {
+              "decision": "yes",
+              "label": "yes"
+            },
+            {
+              "decision": "no",
+              "label": "no"
+            }
+          ],
+          "default": "no",
+          "detail": "The request leaves this machine for this host.",
+          "kind": "remote_confirm",
+          "question_id": "q1",
+          "title": "Allow remote model host 0.0.0.0:port?"
+        },
+        "type": "question",
+        "version": 1
       }
     },
     {
