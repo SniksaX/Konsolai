@@ -1,0 +1,227 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
+	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/web"
+)
+
+// webStarterAnswerDecision is the scripted router reply for a plain answer
+// turn; the web starter test never reaches a model call (the context is
+// cancelled first), the decision only keeps the fixture honest.
+const webStarterAnswerDecision = `{"intent":"answer","language":"en","reason":"test","reasoning":false,"effort":"low","task":"other","continues_session":0,"needs_memory":false}`
+
+// webStarterFixture is the option set the web entry point passes: the same
+// profile/client/memory/runtime/MCP pieces the terminal runner gets.
+type webStarterFixture struct {
+	o      WebStarterOptions
+	client *llm.Client
+	fast   *llm.Client
+	prof   config.Profile
+}
+
+// newWebStarterFixture builds the runner inputs without touching the user's
+// config, database or MCP servers: the config service reads a throwaway file
+// and the MCP runtime is a bare value the starter only has to attach.
+func newWebStarterFixture(t *testing.T) webStarterFixture {
+	t.Helper()
+	client, _, endpoint := testsupport.NewProvider(t, webStarterAnswerDecision, testsupport.ContentMessage("hello"))
+	fast, _, fastEndpoint := testsupport.NewProvider(t, webStarterAnswerDecision, testsupport.ContentMessage("fast hello"))
+	prof := config.Builtin()
+	prof.Name = "web-parity"
+	prof.SetMain(endpoint, "test", false)
+	prof.SetFast("fast", fastEndpoint, "fast-test", false)
+	prof.Database.URL = ""
+	prof.RAG.Enabled = false
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("defaults: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := configsvc.New(configsvc.Options{Path: path})
+	if _, err := svc.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	return webStarterFixture{
+		o: WebStarterOptions{
+			Profile:    prof,
+			Config:     svc,
+			Client:     client,
+			FastClient: fast,
+			Mem:        memory.NewGuard(nil, nil),
+			Runtime:    corestate.New(corestate.Options{}),
+			Version:    "v-parity",
+			CWD:        dir,
+			MCPRuntime: &turn.MCPRuntime{},
+		},
+		client: client,
+		fast:   fast,
+		prof:   prof,
+	}
+}
+
+// TestWebStarterRunnerMatchesTheOptions pins the parity contract: the one
+// shared runner must carry every core field the terminal builds, including the
+// MCP runtime the page needs (otherwise a private MCP server never reaches the
+// page as a question).
+func TestWebStarterRunnerMatchesTheOptions(t *testing.T) {
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	f := newWebStarterFixture(t)
+
+	runner := newWebRunner(f.o)
+
+	if runner.Profile.Name != f.prof.Name {
+		t.Fatalf("runner profile %q, want %q", runner.Profile.Name, f.prof.Name)
+	}
+	if runner.Config != f.o.Config {
+		t.Fatal("runner config service is not the one the entry passes")
+	}
+	if runner.Client != f.client || runner.FastClient != f.fast {
+		t.Fatal("runner clients are not the ones the entry passes")
+	}
+	if runner.Mem != f.o.Mem {
+		t.Fatal("runner memory guard is not the one the entry passes")
+	}
+	if runner.Runtime != f.o.Runtime {
+		t.Fatal("runner corestate runtime is not the one the entry passes")
+	}
+	if runner.Version != "v-parity" {
+		t.Fatalf("runner version %q", runner.Version)
+	}
+	if runner.MCPRuntime != f.o.MCPRuntime {
+		t.Fatal("runner MCP runtime is not attached")
+	}
+	if runner.MCPPrivateConfirm == nil {
+		t.Fatal("runner MCP private-server hook is nil; a private server would be silently refused")
+	}
+	if got := config.Runtime(); got != f.o.Runtime {
+		t.Fatal("the config remote gate did not get the web runtime")
+	}
+}
+
+// TestWebStarterInstallsPerTurnSinkAndQuestions covers the per-turn wiring the
+// page depends on: the shared runner gets the turn's sink and a confirmer that
+// asks the page interactor, and the MCP private-server hook is rebound to that
+// same interactor.
+func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	f := newWebStarterFixture(t)
+	var setAsk []interaction.Interactor
+	f.o.SetAsk = func(ask interaction.Interactor) { setAsk = append(setAsk, ask) }
+
+	runner, start := newWebStarter(f.o)
+	if runner.Sink != nil || runner.OpenConfirm != nil {
+		t.Fatal("per-turn hooks were installed before a turn started")
+	}
+
+	// The starter's static MCP hook must refuse (no page interactor yet) rather
+	// than allow a private server by default.
+	if ok, err := runner.MCPPrivateConfirm("private-srv"); ok || err != nil {
+		t.Fatalf("MCP private hook before a turn: %v %v", ok, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the turn fails fast; only the per-turn installation is under test
+	sink := &testsupport.RecordingSink{}
+	ask := testsupport.NewScriptedInteractor(
+		interaction.Answer{Choice: interaction.ChoiceApprove},
+		interaction.Answer{Choice: interaction.ChoiceYes},
+	)
+	start(ctx, web.TurnRequest{Text: "hello"}, sink, ask)
+
+	if runner.Sink != sink {
+		t.Fatal("the turn sink was not installed on the shared runner")
+	}
+	if runner.OpenConfirm == nil {
+		t.Fatal("the turn confirmer was not installed on the shared runner")
+	}
+	if len(setAsk) != 2 || setAsk[0] != ask || setAsk[1] != nil {
+		t.Fatalf("SetAsk calls %v, want the turn interactor then nil", setAsk)
+	}
+	var started, ended bool
+	for _, ev := range sink.Snapshot() {
+		switch ev.(type) {
+		case event.TurnStarted:
+			started = true
+		case event.TurnEnded:
+			ended = true
+		}
+	}
+	if !started || !ended {
+		t.Fatal("the turn sink did not receive the turn lifecycle events")
+	}
+
+	// The plan question goes through the page interactor.
+	conf, closeConf, err := runner.OpenConfirm(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeConf()
+	decision, _, err := conf.Confirm("plan: test", "preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision != interaction.Approve {
+		t.Fatalf("page confirmer decision %v, want approve", decision)
+	}
+
+	// The MCP private-server question reaches the same interactor as the
+	// neutral mcp_private question and maps yes to allow.
+	ok, err := runner.MCPPrivateConfirm("private-srv")
+	if err != nil || !ok {
+		t.Fatalf("MCP private hook after the turn started: %v %v", ok, err)
+	}
+	asked := ask.Questions()
+	if len(asked) != 2 {
+		t.Fatalf("page questions %v", asked)
+	}
+	if asked[0].Kind != interaction.PlanApproval {
+		t.Fatalf("first question kind %v", asked[0].Kind)
+	}
+	if asked[1].Kind != interaction.MCPPrivate || asked[1].Subject() != "private-srv" {
+		t.Fatalf("MCP private question %+v", asked[1])
+	}
+}
+
+// TestMCPPrivatePromptAsksThePage pins the adapter: a nil interactor refuses
+// without asking and a page answer maps yes/no to allow/refuse.
+func TestMCPPrivatePromptAsksThePage(t *testing.T) {
+	ok, err := MCPPrivatePrompt(nil)("private-srv")
+	if ok || err != nil {
+		t.Fatalf("nil interactor: %v %v", ok, err)
+	}
+	for _, tc := range []struct {
+		choice interaction.Choice
+		want   bool
+	}{
+		{interaction.ChoiceYes, true},
+		{interaction.ChoiceNo, false},
+	} {
+		ask := testsupport.NewScriptedInteractor(interaction.Answer{Choice: tc.choice})
+		ok, err := MCPPrivatePrompt(ask)("private-srv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok != tc.want {
+			t.Fatalf("choice %v mapped to %v", tc.choice, ok)
+		}
+		asked := ask.Questions()
+		if len(asked) != 1 || asked[0].Kind != interaction.MCPPrivate || asked[0].Subject() != "private-srv" {
+			t.Fatalf("question %+v", asked)
+		}
+	}
+}
