@@ -37,7 +37,13 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	if r.Sink != nil {
-		r.Sink.Emit(event.TurnStarted{})
+		started := event.TurnStarted{}
+		if req.Model != "" {
+			started.Model = req.Model
+			started.Role = "main"
+			started.Remote = r.Profile.ModelRemote(req.Model)
+		}
+		r.Sink.Emit(started)
 	}
 	res := r.runTurn(ctx, req)
 	if r.Sink != nil {
