@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { Bootstrap, ModelInfo, SessionDetail } from "../types";
-import { cx, formatTimestamp, modelStatusLabel, statusLabel } from "../format";
-import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute } from "../icons";
+import { cx, formatTimestamp, modelDisplayName, modelStatusLabel, statusLabel } from "../format";
+import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute, IconStop } from "../icons";
 
 export type ViewTab = "chat" | "trajectory";
 
@@ -13,10 +13,17 @@ export interface TopBarProps {
   readonly session: SessionDetail | null;
   readonly tab: ViewTab;
   readonly turnActive: boolean;
+  readonly stopping?: boolean;
   readonly streamState?: StreamState;
   readonly onTab: (tab: ViewTab) => void;
   readonly onToggleSidebar: () => void;
   readonly onNewSession: () => void;
+  /** C3: Stop is visible here whenever the server has an active turn. */
+  readonly onStop?: () => void;
+}
+
+function safeText(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 export function TopBar({
@@ -25,12 +32,18 @@ export function TopBar({
   session,
   tab,
   turnActive,
+  stopping = false,
   streamState = "connecting",
   onTab,
   onToggleSidebar,
   onNewSession,
+  onStop,
 }: TopBarProps): React.ReactElement {
-  const displayModels = models ?? bootstrap.models;
+  const displayModels = (Array.isArray(models) ? models : Array.isArray(bootstrap?.models) ? bootstrap.models : []).filter(
+    (model): model is ModelInfo => model !== null && typeof model === "object",
+  );
+  const title = session !== null && safeText(session.title).trim().length > 0 ? safeText(session.title) : "Konsolai";
+  const trajectoryEnabled = (bootstrap as unknown as { capabilities?: { trajectory?: boolean } })?.capabilities?.trajectory === true;
   const remoteModels = displayModels.filter((model) => model.remote);
   const tabs: readonly { readonly id: ViewTab; readonly label: string; readonly icon: React.ReactElement }[] = [
     { id: "chat", label: "Chat", icon: <IconChat /> },
@@ -44,7 +57,7 @@ export function TopBar({
         </button>
         <div className="topbar__title">
           <div className="topbar__heading">
-            <h1>{session?.title ?? "Konsolai"}</h1>
+            <h1>{title}</h1>
             {session !== null ? (
               <span className={cx("badge", `badge--${session.status}`)}>
                 {turnActive ? (
@@ -68,19 +81,28 @@ export function TopBar({
 
       <div className="topbar__trailing">
         <div className="model-chips" aria-label="Active models">
-          {displayModels.slice(0, 2).map((model) => (
-            <span key={model.name} className="model-chip" title={`${model.name}: ${model.model} · ${modelStatusLabel(model.status)}`}>
-              <span className={cx("status-dot", `status-dot--${model.status}`)} aria-hidden="true" />
-              <span className="model-chip__name">{model.model}</span>
-              <span className="model-chip__role">{model.name}</span>
-              <span className="muted">{modelStatusLabel(model.status)}</span>
-              {model.remote ? (
-                <span className="tag tag--remote">
-                  <IconCloud size={12} /> remote
-                </span>
-              ) : null}
-            </span>
-          ))}
+          {displayModels.slice(0, 2).map((model, index) => {
+            const label = modelDisplayName(model);
+            const role = safeText(model.name);
+            const status = safeText(model.status).length > 0 ? model.status : "unknown";
+            return (
+              <span
+                key={`${label}-${role}-${index}`}
+                className="model-chip"
+                title={`${label}${role.length > 0 && role !== label ? ` (${role})` : ""} · ${modelStatusLabel(status)}`}
+              >
+                <span className={cx("status-dot", `status-dot--${status}`)} aria-hidden="true" />
+                <span className="model-chip__name">{label}</span>
+                {role.length > 0 && role !== label ? <span className="model-chip__role">{role}</span> : null}
+                <span className="muted">{modelStatusLabel(status)}</span>
+                {model.remote === true ? (
+                  <span className="tag tag--remote">
+                    <IconCloud size={12} /> remote
+                  </span>
+                ) : null}
+              </span>
+            );
+          })}
           {remoteModels.length > 0 ? <span className="sr-only">{remoteModels.length} remote models configured</span> : null}
         </div>
 
@@ -115,7 +137,7 @@ export function TopBar({
               aria-selected={tab === item.id}
               aria-controls={`panel-${item.id}`}
               tabIndex={tab === item.id ? 0 : -1}
-              disabled={item.id === "trajectory" && !bootstrap.capabilities.trajectory}
+              disabled={item.id === "trajectory" && !trajectoryEnabled}
               onClick={() => {
                 onTab(item.id);
               }}
@@ -131,6 +153,18 @@ export function TopBar({
             </button>
           ))}
         </div>
+
+        {turnActive && onStop !== undefined ? (
+          <button
+            type="button"
+            className="button button--danger button--small topbar__stop"
+            onClick={onStop}
+            disabled={stopping}
+            aria-busy={stopping}
+          >
+            <IconStop /> {stopping ? "Stopping…" : "Stop"}
+          </button>
+        ) : null}
 
         <button type="button" className="icon-button" onClick={onNewSession} aria-label="New session" title="New session (⌘N)">
           <IconPlus />
