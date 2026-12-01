@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,49 +11,20 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
-	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
-	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
 // runWebCommand serves the local web UI. It is the "web" subcommand and is
 // handled before the normal request parser because "web" is not a request.
-// webConfirmer adapts the neutral question seam to agent.Confirmer. The
-// interaction.Policy has already applied the never-auto and approve-all rules.
-type webConfirmer struct {
-	ctx context.Context
-	ask interaction.Interactor
-}
-
-func (w webConfirmer) Confirm(title, preview string) (interaction.Decision, string, error) {
-	return w.askQuestion(interaction.PlanApprovalQuestion(title, preview))
-}
-
-func (w webConfirmer) ConfirmForced(title, preview string) (interaction.Decision, string, error) {
-	return w.askQuestion(interaction.OutsidePlanQuestion(title, preview))
-}
-
-func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision, string, error) {
-	if w.ask == nil {
-		return interaction.Reject, "", nil
-	}
-	ans, err := w.ask.Ask(w.ctx, q)
-	if err != nil {
-		return interaction.Cancelled, "", err
-	}
-	return ans.Decision(), "", nil
-}
-
 func runWebCommand(args []string) int {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	port := fs.Int("port", 0, "listen port (0 picks a free one)")
@@ -127,23 +97,10 @@ func runWebCommand(args []string) int {
 	}
 	rt := corestate.New(corestate.Options{RemotePrompt: remoteAsk, RemoteInteractive: func() bool { return true }})
 	client.SetRuntime(rt)
-	runner := app.NewRunner(app.RunnerOptions{
+	startTurn := app.WebStarter(app.WebStarterOptions{
 		Profile: profile, Config: configSvc, Client: client, Mem: mem,
-		Runtime: rt, Out: io.Discard, Err: io.Discard, Version: version,
+		Runtime: rt, Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
-	startTurn := func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
-		// One turn is active per process, so the shared runner is safe to reuse:
-		// the per-turn sink and question seam are attached immediately before
-		// the run. The question answers go through the shared interaction.Policy.
-		runner.Sink = sink
-		setActiveAsk(ask)
-		defer setActiveAsk(nil)
-		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
-			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
-		}
-		cwd, _ := os.Getwd()
-		return runner.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: cwd, Plain: true})
-	}
 	models := []web.Model{{
 		Name:   "main",
 		Model:  profile.MainModelID(),
