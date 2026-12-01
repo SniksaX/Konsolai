@@ -21,6 +21,14 @@ type webTransport struct {
 	turn *liveTurn
 }
 
+// NewInteractor builds the neutral interactor one live web turn uses: the
+// shared interaction.Policy over a transport. The server wraps its SSE
+// transport with it, so the never-auto-answer rules are the shared ones; the
+// interaction conformance sweep uses it to prove the web frontend asks too.
+func NewInteractor(autoApprove func() bool, transport interaction.Transport) interaction.Interactor {
+	return interaction.NewPolicy(autoApprove, transport)
+}
+
 func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	id := fmt.Sprintf("q%d-%d", time.Now().UnixNano(), len(q.Choices))
 	ch := make(chan interaction.Answer, 1)
