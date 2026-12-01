@@ -85,9 +85,23 @@ func startApprovalSite(t *testing.T, approval, decision string, build func(confi
 	return startApprovalSiteModels(t, approval, decision, nil, build, replies...)
 }
 
+// startApprovalServerTuned is startApprovalServer with a chance to tune the
+// server Options (an injected SSE keepalive or a log buffer).
+func startApprovalServerTuned(t *testing.T, tune func(*web.Options), replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startApprovalSiteTuned(t, "ask", approvalActDecision, nil, tune, nil, replies...)
+}
+
 // startApprovalSiteModels is startApprovalSite with extra configured model rows
 // exposed by /api/bootstrap and accepted by POST /api/turns.
 func startApprovalSiteModels(t *testing.T, approval, decision string, extraModels []web.Model, build func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startApprovalSiteTuned(t, approval, decision, extraModels, nil, build, replies...)
+}
+
+// startApprovalSiteTuned is startApprovalSiteModels with a last chance to tune
+// the web.Options before the server is built.
+func startApprovalSiteTuned(t *testing.T, approval, decision string, extraModels []web.Model, tune func(*web.Options), build func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn, replies ...llm.Message) *approvalServer {
 	t.Helper()
 	projectDir := t.TempDir()
 	t.Chdir(projectDir)
@@ -107,11 +121,15 @@ func startApprovalSiteModels(t *testing.T, approval, decision string, extraModel
 	models := []web.Model{{Name: "main", Model: "test"}}
 	models = append(models, extraModels...)
 	svc := session.NewMemory(session.MemoryOptions{})
-	srv, err := web.New(web.Options{
+	opts := web.Options{
 		Sessions: svc,
 		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
 		Approval: approval, Models: models, StartTurn: startTurn,
-	})
+	}
+	if tune != nil {
+		tune(&opts)
+	}
+	srv, err := web.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,11 +394,12 @@ func frameTypes(frames []approvalFrame) []string {
 // approvalStream reads one live SSE response. Reads are bounded by
 // approvalDeadline through the request context.
 type approvalStream struct {
-	t      *testing.T
-	body   io.ReadCloser
-	r      *bufio.Reader
-	cancel context.CancelFunc
-	closed bool
+	t        *testing.T
+	body     io.ReadCloser
+	r        *bufio.Reader
+	cancel   context.CancelFunc
+	closed   bool
+	comments int
 }
 
 // openEvents opens GET /events for the active turn.
@@ -462,6 +481,7 @@ func (s *approvalStream) next() (approvalFrame, bool) {
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
+			s.comments++
 			continue
 		}
 		field, value, _ := strings.Cut(line, ":")
@@ -478,6 +498,22 @@ func (s *approvalStream) next() (approvalFrame, bool) {
 			f.Data = append(f.Data, value...)
 		}
 	}
+}
+
+// waitForKeepalives reads until n keepalive comments arrived and returns the
+// frames read meanwhile. A stream that closes first fails the test: a silent
+// turn must keep its connection open.
+func (s *approvalStream) waitForKeepalives(n int) []approvalFrame {
+	s.t.Helper()
+	var frames []approvalFrame
+	for s.comments < n {
+		f, ok := s.next()
+		if !ok {
+			s.t.Fatalf("stream closed after %d keepalives, want %d; frames %v", s.comments, n, frameTypes(frames))
+		}
+		frames = append(frames, f)
+	}
+	return frames
 }
 
 // collectUntilQuestion reads frames up to and including the first question.
