@@ -51,6 +51,50 @@ export function createDeduper(): Deduper {
   };
 }
 
+/**
+ * What a probe of GET /api/turns/active said when an active-turn stream ended:
+ * "active" keeps reconnecting, "idle" means the server has no turn left, and
+ * "unknown" means the probe itself failed (the server may be restarting).
+ */
+export type ActiveProbe = "active" | "idle" | "unknown";
+
+/** The give-up budget for consecutive probe failures. A turn that is really
+ * active is probed again on every reconnect, so this only bounds a dead
+ * server; it never bounds a running turn. */
+export const ACTIVE_UNKNOWN_RETRY_LIMIT = 10;
+
+/**
+ * decideActiveReconnect applies the reconnect policy when the caller can ask
+ * the server whether the turn is still running:
+ * - a terminal end never reconnects;
+ * - an idle server never reconnects (the turn is over);
+ * - an active server always reconnects, no matter how many tries; and
+ * - an unknown probe reconnects up to ACTIVE_UNKNOWN_RETRY_LIMIT times so a
+ *   dead server does not spin forever.
+ */
+export function decideActiveReconnect(end: StreamEnd, probe: ActiveProbe, previousCount: number): ReconnectDecision {
+  if (end === "terminal") {
+    return { reconnect: false, count: 0 };
+  }
+  if (probe === "idle") {
+    return { reconnect: false, count: 0 };
+  }
+  if (probe === "active") {
+    return { reconnect: true, count: previousCount };
+  }
+  const count = previousCount + 1;
+  return { reconnect: count <= ACTIVE_UNKNOWN_RETRY_LIMIT, count };
+}
+
+/** reconnectDelayMs is the capped exponential backoff used between stream
+ * reconnects: 1 s, 2 s, 4 s, 8 s, 15 s, 15 s, … */
+export function reconnectDelayMs(attempt: number): number {
+  const base = 1000;
+  const cap = 15000;
+  const exponent = Math.max(0, Math.min(attempt - 1, 4));
+  return Math.min(cap, base * 2 ** exponent);
+}
+
 const NOISE_LABELS: ReadonlySet<string> = new Set(["answer", "lookup", "act", "build"]);
 
 // Leading decoration a notice may carry: spaces and the marks a frontend uses
