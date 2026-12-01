@@ -67,6 +67,14 @@ func (p *ScriptedProvider) arm(c scriptedReplyControl) {
 	p.mu.Unlock()
 }
 
+// ClearControls drops every armed control, so a test can move from a failing
+// turn to a succeeding retry without arming an exact attempt count.
+func (p *ScriptedProvider) ClearControls() {
+	p.mu.Lock()
+	p.controls = nil
+	p.mu.Unlock()
+}
+
 // takeControl pops the control armed for the next content reply.
 func (p *ScriptedProvider) takeControl() scriptedReplyControl {
 	if len(p.controls) == 0 {
