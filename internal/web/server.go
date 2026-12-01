@@ -66,15 +66,23 @@ type Options struct {
 	Token     string    // tests; empty generates one
 	Dist      fs.FS     // tests; nil uses the embedded build
 	StartTurn StartTurn // nil keeps the turn endpoints at 501
+
+	// StatusProbe is the per-model probe behind GET /api/status. The entry
+	// wires it to the same endpoint probe the terminal welcome uses; a nil
+	// seam keeps every model checking.
+	StatusProbe StatusProbe
+	// statusRefresh overrides the 30 s cache window in tests.
+	statusRefresh time.Duration
 }
 
 // Server is the local web adapter.
 type Server struct {
-	opts     Options
-	token    string
-	dist     fs.FS
-	mu       sync.Mutex
-	handlers http.Handler
+	opts      Options
+	token     string
+	dist      fs.FS
+	statusSrc *statusSource
+	mu        sync.Mutex
+	handlers  http.Handler
 
 	turnMu sync.Mutex
 	active *liveTurn
@@ -105,6 +113,7 @@ func New(opts Options) (*Server, error) {
 		opts.Version = "0.7.0"
 	}
 	s := &Server{opts: opts, token: tok, dist: dist}
+	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
 }
@@ -201,6 +210,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/", s.index)
 	mux.HandleFunc("/assets/", s.asset)
 	mux.HandleFunc("/api/bootstrap", s.bootstrap)
+	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/sessions", s.sessions)
 	mux.HandleFunc("/api/sessions/", s.sessionOne)
 	mux.HandleFunc("/events", s.events)
@@ -277,6 +287,12 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		"models": models, "approval": s.opts.Approval,
 		"capabilities": map[string]bool{"web": true, "trajectory": true, "commands": true, "files": true},
 	})
+}
+
+// status serves the cached per-model rows. It never waits for a probe: a stale
+// model keeps its last known row and is re-probed in the background.
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	s.statusSrc.serveHTTP(w, r, s.opts.Models)
 }
 
 type sessionRow struct {
