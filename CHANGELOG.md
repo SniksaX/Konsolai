@@ -12,6 +12,7 @@
 - A code-running write could be auto-approved by `all_safe`: the web confirmer now implements the separate sensitive-write question, so the write always asks the page and no approve-all answer covers it.
 - A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
 - Remote turns were refused without a question: the web starter installs its corestate runtime into the configuration remote gate, so the remote-model confirmation reaches the page.
+- The composer's per-turn model and approval were ignored: a chosen configured model now serves that turn on its own endpoint (named by `turn_started`, reported as the serving model, with its remote confirmation asked), and the per-turn approval mode overrides the page default without widening the never-auto questions.
 
 ### Known issues
 - One turn is active per process; viewing sessions and trajectories stays concurrent, but a second turn returns 409 until the first finishes or is stopped.
