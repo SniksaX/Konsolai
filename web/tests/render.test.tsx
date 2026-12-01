@@ -7,15 +7,30 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ChatView } from "../src/components/ChatView";
+import { ChatView, Composer } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
+import { ChangesView } from "../src/components/ChangesView";
+import { MarkdownBlock } from "../src/components/CodeBlock";
+import { CollapsibleText } from "../src/components/CollapsibleText";
+import { CommandResultView, ResultItemCard } from "../src/components/CommandResultView";
+import { Dialog } from "../src/components/Dialog";
+import { ClearHistoryDialog, DeleteSessionDialog } from "../src/components/HistoryDialogs";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { ApiClient } from "../src/api";
+import { readCommandResult } from "../src/commands";
+import type { CommandInfo, CommandRun, ResultItem } from "../src/commands";
 import { KNOWN_FRAME_TYPES, createLiveState, reduceLive } from "../src/live";
-import type { Bootstrap, Question, QuestionKind, SessionDetail, TrajectoryEvent } from "../src/types";
+import type {
+  Bootstrap,
+  ClearMetadata,
+  Question,
+  QuestionKind,
+  SessionDetail,
+  TrajectoryEvent,
+} from "../src/types";
 
 const NOW = 1_700_000_000_000;
 const NOW_ISO = new Date(NOW).toISOString();
@@ -245,7 +260,7 @@ test("ChatView renders the turn_ended reason next to the exit badge", () => {
     outcome: { status: "failed", exitCode: 1, reason: "model endpoint answered 500" } as never,
     turnActive: false,
   });
-  assert.match(html, /exit 1/);
+  assert.match(html, /exit .*1/);
   assert.match(html, /model endpoint answered 500/);
 });
 
@@ -728,4 +743,519 @@ test("ApiClient reports idle on a 204 without reconnecting", async () => {
   } finally {
     environment.restore();
   }
+});
+
+// ---------------------------------------------------------------------------
+// WEB-18: markdown code blocks, command palette/results, changes, dialogs.
+// ---------------------------------------------------------------------------
+
+const COMMANDS: readonly CommandInfo[] = [
+  { name: "history", description: "List recent sessions", usage: "<n>", class: "data", runnable: true },
+  { name: "show", description: "Show one session", usage: " <n>", class: "data", runnable: true },
+  { name: "set", description: "Change one setting", usage: "", class: "interactive", runnable: false },
+  { name: "theme", description: "Pick a palette", usage: "", class: "terminal_only", runnable: false },
+];
+
+const CLEAR_METADATA: ClearMetadata = {
+  scopes: [
+    { scope: "project", confirm: "clear project history" },
+    { scope: "all", confirm: "clear all history" },
+  ],
+  includeFactsDefault: false,
+  factsNote: "kept unless include_facts is true",
+};
+
+function commandRun(overrides: Partial<CommandRun> = {}): CommandRun {
+  return {
+    id: "run-1",
+    name: "history",
+    args: ["5"],
+    state: "ok",
+    error: null,
+    result: readCommandResult({
+      command: "history",
+      exit_code: 0,
+      result: { version: 1, items: [] },
+    }),
+    ...overrides,
+  };
+}
+
+test("MarkdownBlock gives every code block a Copy button and language", () => {
+  const html =
+    '<p>before</p><pre><code class="language-go">func main() {}</code></pre><p>between</p><pre><code>x := 1</code></pre>';
+  const rendered = renderToString(React.createElement(MarkdownBlock, { html }));
+  assert.match(rendered, /Copy go code/);
+  assert.match(rendered, /Copy code/);
+  assert.match(rendered, /code-block__lang">go</);
+  assert.match(rendered, /before/);
+  assert.match(rendered, /between/);
+  assert.equal(rendered.match(/code-copy/g)?.length, 2);
+  // Malformed input renders nothing and never throws.
+  assert.equal(renderToString(React.createElement(MarkdownBlock, { html: 42 as never })), '<div class="markdown"></div>');
+});
+
+test("ChatView renders stored answer code blocks with copy buttons", () => {
+  const html = renderChat({
+    messages: [
+      {
+        seq: 1,
+        role: "assistant",
+        content: "code",
+        html: '<p>Fix:</p><pre><code class="language-go">go test ./...</code></pre>',
+        live: false,
+      },
+    ] as never,
+  });
+  assert.match(html, /Fix:/);
+  assert.match(html, /Copy go code/);
+});
+
+test("ChatView collapses long tool output but keeps server-capped text whole", () => {
+  const longOutput = Array.from({ length: 40 }, (_, index) => `output line ${index}`).join("\n");
+  const collapsed = renderChat({
+    messages: [{ seq: 1, role: "tool", content: longOutput, html: null, live: false }] as never,
+  });
+  assert.match(collapsed, /Show more tool output/);
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.match(collapsed, /output line 0/);
+  assert.equal(collapsed.includes("output line 39"), false);
+
+  const capped = renderChat({
+    messages: [
+      {
+        seq: 1,
+        role: "tool",
+        content: "capped\n\n[content truncated: showing the first 8192 of 20000 bytes]",
+        html: null,
+        serverTruncated: true,
+        live: false,
+      },
+    ] as never,
+  });
+  assert.equal(capped.includes("Show more"), false);
+  assert.match(capped, /server capped this output/);
+  assert.match(capped, /\[content truncated: showing the first 8192 of 20000 bytes\]/);
+});
+
+test("ChatView links file-changing activity to the changes view", () => {
+  const withActivity = renderChat({
+    activity: [
+      { id: "f1", tool: "file", summary: "internal/upload/worker.go", status: "ok", meta: "+3 −1", durationNs: null, reason: null, inPlan: false },
+    ],
+    onOpenChanges: () => undefined,
+  });
+  assert.match(withActivity, /View changes/);
+  const withoutHandler = renderChat({
+    activity: [
+      { id: "f1", tool: "file", summary: "internal/upload/worker.go", status: "ok", meta: null, durationNs: null, reason: null, inPlan: false },
+    ],
+  });
+  assert.equal(withoutHandler.includes("View changes"), false);
+});
+
+test("ChatView renders command results and the load-older control", () => {
+  const result = readCommandResult({
+    command: "history",
+    exit_code: 0,
+    result: {
+      version: 1,
+      items: [
+        { version: 1, type: "text", data: { text: "sessions" } },
+        {
+          version: 1,
+          type: "table",
+          data: {
+            columns: [{ header: "id", align: "left" }, { header: "title", align: "left" }],
+            rows: [[{ text: "s1" }, { text: "Fix the retry" }]],
+          },
+        },
+      ],
+    },
+  });
+  const run = commandRun({ result });
+  const html = renderChat({
+    commandRuns: [run],
+    hasOlder: true,
+    onLoadOlder: () => undefined,
+  });
+  assert.match(html, /command-results/);
+  assert.match(html, /\/history 5/);
+  assert.match(html, />done</);
+  assert.match(html, /sessions/);
+  assert.match(html, /Fix the retry/);
+  assert.match(html, /Load older messages/);
+
+  const loadingOlder = renderChat({ hasOlder: true, loadingOlder: true, onLoadOlder: () => undefined });
+  assert.match(loadingOlder, /Loading older messages…/);
+});
+
+test("Composer renders the server palette with terminal-only entries disabled", () => {
+  const html = renderToString(
+    React.createElement(Composer, {
+      bootstrap: BOOTSTRAP,
+      disabled: false,
+      active: false,
+      stopping: false,
+      approvalMode: "ask",
+      commands: COMMANDS,
+      onApprovalChange: () => undefined,
+      onSend: () => undefined,
+      onStop: () => undefined,
+      onRunCommand: () => undefined,
+      onTerminalCommand: () => undefined,
+      onUnknownCommand: () => undefined,
+      initialText: "/",
+    }),
+  );
+  assert.match(html, /role="listbox"/);
+  assert.match(html, /\/history/);
+  assert.match(html, /\/set/);
+  assert.match(html, /terminal only/);
+  assert.match(html, /disabled=""/);
+  assert.match(html, /slash-palette__usage/);
+});
+
+test("Composer falls back to the display-only static palette without the commands API", () => {
+  const html = renderToString(
+    React.createElement(Composer, {
+      bootstrap: BOOTSTRAP,
+      disabled: false,
+      active: false,
+      stopping: false,
+      approvalMode: "ask",
+      commands: [],
+      onApprovalChange: () => undefined,
+      onSend: () => undefined,
+      onStop: () => undefined,
+      initialText: "/help",
+    }),
+  );
+  assert.match(html, /\/help/);
+  assert.equal(html.includes("terminal only"), false);
+});
+
+test("CommandResultView renders every result type as readable content", () => {
+  const result = readCommandResult({
+    result: {
+      version: 1,
+      exit_code: 1,
+      items: [
+        { version: 1, type: "text", data: { text: "hello text" } },
+        { version: 1, type: "runs", data: { runs: [{ text: "a", style: "accent" }, { text: "b", style: "muted" }] } },
+        { version: 1, type: "heading", data: { text: "A heading" } },
+        {
+          version: 1,
+          type: "table",
+          data: {
+            columns: [{ header: "name", align: "right" }, { header: "count" }],
+            rows: [[{ text: "a", style: "muted" }, { text: "1" }]],
+          },
+        },
+        { version: 1, type: "key_values", data: { rows: [{ key: "version", value: "dev" }] } },
+        { version: 1, type: "list", data: { items: ["one", "two"], ordered: true } },
+        {
+          version: 1,
+          type: "diff",
+          data: { files: [{ path: "a.go", diff: "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new" }] },
+        },
+        {
+          version: 1,
+          type: "status",
+          data: {
+            checks: [
+              { level: "ok", label: "config", detail: "/tmp/config.yaml" },
+              { level: "fail", label: "database", fix: "database.url" },
+            ],
+          },
+        },
+        { version: 1, type: "notice", data: { level: "warn", text: "be careful" } },
+        { version: 1, type: "progress", data: { label: "indexing", current: 2, total: 5 } },
+        { version: 1, type: "error", data: { text: "the error line" } },
+        { version: 1, type: "future", data: { any: true } },
+      ],
+      side_effects: [{ kind: "cursor_color", detail: "on" }],
+    },
+  });
+  const html = renderToString(React.createElement(CommandResultView, { run: commandRun({ result }) }));
+  assert.match(html, /hello text/);
+  assert.match(html, /result-run--accent/);
+  assert.match(html, /A heading/);
+  assert.match(html, /scope="col"/);
+  assert.match(html, /result-kv/);
+  assert.match(html, /result-list/);
+  assert.match(html, /diff-line--add/);
+  assert.match(html, /config/);
+  assert.match(html, /fix: <code>database.url<\/code>/);
+  assert.match(html, /be careful/);
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /the error line/);
+  assert.match(html, /Unsupported result item/);
+  assert.match(html, /future/);
+  assert.match(html, /cursor_color/);
+  assert.match(html, /exit .*1/);
+});
+
+test("CommandResultView handles running, failed and malformed runs", () => {
+  const running = renderToString(React.createElement(CommandResultView, { run: commandRun({ result: null, state: "running" }) }));
+  assert.match(running, /running…/);
+  const failed = renderToString(
+    React.createElement(CommandResultView, { run: commandRun({ result: null, state: "failed", error: "403: forbidden" }) }),
+  );
+  assert.match(failed, /403: forbidden/);
+  const malformed: readonly ResultItem[] = [
+    null,
+    {},
+    { type: "text" },
+    { type: "table" },
+    { type: "diff" },
+    { type: "status" },
+    { type: "progress" },
+  ] as never;
+  for (const item of malformed) {
+    assert.doesNotThrow(() => {
+      renderToString(React.createElement(ResultItemCard, { item }));
+    });
+  }
+  const malformedRun = commandRun({ result: readCommandResult(null) });
+  assert.doesNotThrow(() => {
+    renderToString(React.createElement(CommandResultView, { run: malformedRun }));
+  });
+});
+
+const CHANGED_SESSION = {
+  ...SESSION,
+  file_changes: [
+    {
+      path: "internal/upload/worker.go",
+      existed: true,
+      before_hash: "a",
+      after_hash: "b",
+      diff: "--- a/internal/upload/worker.go\n+++ b/internal/upload/worker.go\n@@ -1 +1 @@\n-old retry timer\n+new retry timer",
+    },
+    {
+      path: "docs/guide.md",
+      existed: false,
+      before_hash: null,
+      after_hash: "c",
+      diff: "+new guide line",
+      diff_truncated: true,
+      diff_bytes: 90000,
+    },
+  ],
+} as unknown as SessionDetail;
+
+test("ChangesView renders files collapsed by default and marks caps", () => {
+  const html = renderToString(
+    React.createElement(ChangesView, {
+      session: CHANGED_SESSION,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    }),
+  );
+  assert.match(html, /Changes/);
+  assert.match(html, /internal\/upload\/worker\.go/);
+  assert.match(html, /docs\/guide\.md/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /truncated/);
+  assert.match(html, /\+2 −1|\+1/);
+  // Collapsed: the diff body is not rendered yet.
+  assert.equal(html.includes("old retry timer"), false);
+});
+
+test("ChangesView handles empty, missing and malformed sessions", () => {
+  const empty = renderToString(
+    React.createElement(ChangesView, { session: SESSION, onRefresh: () => undefined, onBackToChat: () => undefined }),
+  );
+  assert.match(empty, /No file changes recorded/);
+  const none = renderToString(
+    React.createElement(ChangesView, { session: null, onRefresh: () => undefined, onBackToChat: () => undefined }),
+  );
+  assert.match(none, /Pick a session/);
+  const malformed = renderToString(
+    React.createElement(ChangesView, {
+      session: { title: 7, file_changes: [null, { path: "" }, { path: "x.go", diff: 42 }] } as never,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    }),
+  );
+  assert.match(malformed, /x\.go/);
+  const errored = renderToString(
+    React.createElement(ChangesView, {
+      session: SESSION,
+      error: "load failed",
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    }),
+  );
+  assert.match(errored, /load failed/);
+});
+
+test("Dialog renders accessible modal markup", () => {
+  const html = renderToString(
+    React.createElement(
+      Dialog,
+      {
+        title: "Delete session",
+        description: "This cannot be undone.",
+        onClose: () => undefined,
+        footer: React.createElement("button", { type: "button" }, "Confirm"),
+      },
+      React.createElement("p", null, "body"),
+    ),
+  );
+  assert.match(html, /role="dialog"/);
+  assert.match(html, /aria-modal="true"/);
+  assert.match(html, /aria-labelledby="dialog-title"/);
+  assert.match(html, /aria-describedby="dialog-description"/);
+  assert.match(html, /id="dialog-title">Delete session/);
+  assert.match(html, /This cannot be undone\./);
+  assert.match(html, /aria-label="Close dialog"/);
+  assert.match(html, /body/);
+  assert.match(html, /Confirm/);
+});
+
+test("history dialogs render their confirmation content", () => {
+  const deleteHtml = renderToString(
+    React.createElement(DeleteSessionDialog, {
+      sessionTitle: "Fix the retry",
+      busy: false,
+      onConfirm: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(deleteHtml, /Delete session/);
+  assert.match(deleteHtml, /Fix the retry/);
+  assert.match(deleteHtml, /Remembered facts are kept/);
+  assert.match(deleteHtml, />Delete session</);
+  assert.match(deleteHtml, />Cancel</);
+
+  const wrongPhrase = renderToString(
+    React.createElement(ClearHistoryDialog, {
+      metadata: CLEAR_METADATA,
+      loading: false,
+      error: null,
+      scope: "all",
+      typed: "clear",
+      includeFacts: true,
+      busy: false,
+      onScopeChange: () => undefined,
+      onTypedChange: () => undefined,
+      onIncludeFactsChange: () => undefined,
+      onConfirm: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(wrongPhrase, /clear all history/);
+  assert.match(wrongPhrase, /The phrase does not match yet\./);
+  assert.match(wrongPhrase, /disabled=""/);
+  assert.match(wrongPhrase, /checked=""/);
+  assert.match(wrongPhrase, /kept unless include_facts is true/);
+
+  const matched = renderToString(
+    React.createElement(ClearHistoryDialog, {
+      metadata: CLEAR_METADATA,
+      loading: false,
+      error: null,
+      scope: "all",
+      typed: "  clear all history  ",
+      includeFacts: false,
+      busy: false,
+      onScopeChange: () => undefined,
+      onTypedChange: () => undefined,
+      onIncludeFactsChange: () => undefined,
+      onConfirm: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(matched, /The phrase matches\./);
+  assert.equal(matched.includes('disabled=""'), false);
+
+  const unavailable = renderToString(
+    React.createElement(ClearHistoryDialog, {
+      metadata: null,
+      loading: false,
+      error: "GET /api/sessions/clear (501): commands are not wired",
+      scope: "project",
+      typed: "",
+      includeFacts: false,
+      busy: false,
+      onScopeChange: () => undefined,
+      onTypedChange: () => undefined,
+      onIncludeFactsChange: () => undefined,
+      onConfirm: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(unavailable, /501/);
+});
+
+test("Sidebar shows session actions, inline rename and clear history", () => {
+  const props = {
+    bootstrap: BOOTSTRAP,
+    projects: [
+      {
+        id: "p1",
+        name: "demo",
+        sessions: [{ id: "a", title: "First", status: "finished", age_ms: 0, updated_at: null }],
+      },
+    ],
+    selectedId: "a",
+    search: "",
+    onSearch: () => undefined,
+    onSelect: () => undefined,
+    onNewSession: () => undefined,
+    onClose: () => undefined,
+    onRenameSession: () => undefined,
+    onDeleteSession: () => undefined,
+    onClearHistory: () => undefined,
+  };
+  const html = renderToString(React.createElement(Sidebar, props as never));
+  assert.match(html, /aria-label="Rename First"/);
+  assert.match(html, /aria-label="Delete First"/);
+  assert.match(html, /Clear history…/);
+
+  const rename = renderToString(
+    React.createElement(Sidebar, {
+      ...props,
+      renameId: "a",
+      renameValue: "New name",
+      onRenameValueChange: () => undefined,
+      onRenameCommit: () => undefined,
+      onRenameCancel: () => undefined,
+    } as never),
+  );
+  assert.match(rename, /Rename session/);
+  assert.match(rename, /value="New name"/);
+  assert.match(rename, /aria-label="Save session name"/);
+  assert.match(rename, /aria-label="Cancel rename"/);
+});
+
+test("TopBar renders the Changes tab and disables it when unavailable", () => {
+  const enabled = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    }),
+  );
+  assert.match(enabled, /Changes/);
+  assert.equal(enabled.includes('id="tab-changes" type="button" role="tab" class="tab" aria-selected="false" aria-controls="panel-changes" tabindex="-1" disabled=""'), false);
+  const disabled = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: { ...BOOTSTRAP, capabilities: { ...BOOTSTRAP.capabilities, files: false } } as unknown as Bootstrap,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    }),
+  );
+  assert.match(disabled, /id="tab-changes"/);
+  assert.match(disabled, /disabled=""/);
 });
