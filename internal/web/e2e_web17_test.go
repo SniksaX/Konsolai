@@ -46,7 +46,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -74,9 +73,6 @@ const (
 	// liveDeadline bounds one ordinary scenario. Every stream read inside it has
 	// the same deadline, so a hung turn fails the test instead of the package.
 	liveDeadline = 30 * time.Second
-	// liveSilenceDeadline bounds the long-silence scenario: the stream keepalive
-	// interval is 20s, and the test must observe one before releasing the model.
-	liveSilenceDeadline = 60 * time.Second
 )
 
 // liveFixturesDir is web/tests/fixtures/live from the internal/web package dir.
@@ -302,12 +298,16 @@ func liveRecord(t *testing.T, scenario liveScenario, capture liveCapture) liveFi
 	if segments == 0 {
 		segments = 1
 	}
+	keepalives := 0
+	if capture.keepalives > 0 {
+		keepalives = 1
+	}
 	return liveFixture{
 		Version:          liveFixtureVersion,
 		Scenario:         scenario.name,
 		Description:      scenario.description,
 		Segments:         segments,
-		Keepalives:       capture.keepalives,
+		Keepalives:       keepalives,
 		ReconnectAfterID: capture.reconnectAfterID,
 		Frames:           frames,
 		Expect: liveExpect{
@@ -381,6 +381,9 @@ func liveQuestionKind(t *testing.T, frame liveFrame) string {
 	data, ok := frame.Data.(map[string]any)
 	if !ok {
 		t.Fatalf("question frame payload %v is not an object", frame.Data)
+	}
+	if inner, ok := data["data"].(map[string]any); ok {
+		data = inner
 	}
 	kind, _ := data["kind"].(string)
 	if kind == "" {
@@ -702,17 +705,32 @@ type liveDecodedQuestion struct {
 	Kind       string `json:"kind"`
 }
 
-// liveDecodeQuestion decodes one question frame payload.
+// liveDecodeQuestion decodes one question frame payload. The pending question is
+// published inside the same versioned envelope every event frame carries, so the
+// inner data object is the question payload.
 func liveDecodeQuestion(t *testing.T, frame capturedFrame) liveDecodedQuestion {
 	t.Helper()
 	var question liveDecodedQuestion
-	if err := json.Unmarshal(frame.data, &question); err != nil {
+	if err := json.Unmarshal(liveQuestionPayload(t, frame), &question); err != nil {
 		t.Fatalf("decode question frame: %v (data %s)", err, frame.data)
 	}
 	if question.QuestionID == "" || question.Kind == "" {
 		t.Fatalf("question frame without question_id/kind: %s", frame.data)
 	}
 	return question
+}
+
+// liveQuestionPayload returns the inner question object of one question frame.
+func liveQuestionPayload(t *testing.T, frame capturedFrame) json.RawMessage {
+	t.Helper()
+	var envelope struct {
+		Version int             `json:"version"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(frame.data, &envelope); err == nil && envelope.Version != 0 && len(envelope.Data) > 0 {
+		return envelope.Data
+	}
+	return frame.data
 }
 
 // liveFrameEvents lists the event types of one frame slice for failure text.
@@ -722,98 +740,6 @@ func liveFrameEvents(frames []capturedFrame) []string {
 		events[i] = frame.event
 	}
 	return events
-}
-
-// liveGatedBuild builds a WebStarter whose model client reaches the scripted
-// provider through a local proxy: router calls pass straight through, the
-// answer model call is held until gate is closed (or the turn context ends).
-func liveGatedBuild(t *testing.T, decision string, replies []llm.Message, gate <-chan struct{}) func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn {
-	t.Helper()
-	_, _, upstream := testsupport.NewProvider(t, decision, replies...)
-	endpoint := liveProxyEndpoint(t, upstream, gate, false)
-	return liveProxyStarter(t, endpoint)
-}
-
-// liveFailingBuild builds a WebStarter whose answer model call fails with an
-// HTTP 500 from the local proxy; the router still gets the scripted decision.
-func liveFailingBuild(t *testing.T, decision string) func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn {
-	t.Helper()
-	_, _, upstream := testsupport.NewProvider(t, decision)
-	endpoint := liveProxyEndpoint(t, upstream, nil, true)
-	return liveProxyStarter(t, endpoint)
-}
-
-// liveProxyStarter returns the server builder over one proxy endpoint. The
-// client retries once at most with a negligible wait, so the failure scenario
-// does not spend the default backoff.
-func liveProxyStarter(t *testing.T, endpoint string) func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn {
-	t.Helper()
-	return func(profile config.Profile, _ *llm.Client, _ *testsupport.ScriptedProvider, projectDir string) web.StartTurn {
-		profile.SetMain(endpoint, "test", false)
-		profile.LLM.Retries = 0
-		client := llm.New(endpoint, "test")
-		client.SetRetry(0, time.Millisecond)
-		return app.WebStarter(app.WebStarterOptions{
-			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
-			Runtime: corestate.New(corestate.Options{}), Version: "test", CWD: projectDir,
-		})
-	}
-}
-
-// liveProxyEndpoint returns one local endpoint in front of the scripted
-// provider. Router prompts are forwarded untouched; other model calls wait for
-// gate when it is non-nil (a nil gate never releases) and otherwise either reach
-// the provider or fail with a 500 when fail is set.
-func liveProxyEndpoint(t *testing.T, upstream string, gate <-chan struct{}, fail bool) string {
-	t.Helper()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			return
-		}
-		chat := strings.HasSuffix(r.URL.Path, "/chat/completions")
-		router := chat && bytes.Contains(body, []byte("Classify the user's request"))
-		if chat && !router && gate != nil {
-			select {
-			case <-gate:
-			case <-r.Context().Done():
-				return
-			case <-t.Context().Done():
-				return
-			}
-		}
-		if chat && !router && fail {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = io.WriteString(w, `{"error":{"message":"scripted provider failure"}}`)
-			return
-		}
-		target := strings.TrimRight(upstream, "/") + strings.TrimPrefix(r.URL.Path, "/v1")
-		req, err := http.NewRequestWithContext(r.Context(), r.Method, target, bytes.NewReader(body))
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		for _, header := range []string{"Content-Type", "Authorization", "Accept"} {
-			if value := r.Header.Get(header); value != "" {
-				req.Header.Set(header, value)
-			}
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-		for key, values := range resp.Header {
-			for _, value := range values {
-				w.Header().Add(key, value)
-			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	t.Cleanup(proxy.Close)
-	return proxy.URL + "/v1"
 }
 
 // liveScenarioAnswer drives one plain answer turn to completion.
@@ -933,20 +859,26 @@ func liveScenarioRemoteNo(t *testing.T) liveCapture {
 	return liveCapture{frames: frames, keepalives: keepalives}
 }
 
-// liveScenarioCancelSilent cancels while the answer model call is held open and
-// silent; no frames may appear between the model call start and the cancel.
+// liveScenarioCancelSilent cancels the active turn while the answer model call
+// is held open and silent; no frames may appear between the model call start and
+// the cancel.
 func liveScenarioCancelSilent(t *testing.T) liveCapture {
 	t.Helper()
-	gate := make(chan struct{})
-	build := liveGatedBuild(t, approvalAnswerDecision, []llm.Message{testsupport.ContentMessage("never delivered")}, gate)
-	server := startApprovalSite(t, "ask", approvalAnswerDecision, build)
+	never := make(chan struct{}) // the model reply stays silent until cancelled
+	server := startApprovalSite(t, "ask", approvalAnswerDecision, nil,
+		testsupport.ContentMessage("the slow answer"),
+		testsupport.ContentMessage("the quick answer"),
+	)
+	server.provider.HoldNextReply(never)
 	turnID := server.postTurn("hold the model", "")
 	stream := server.liveOpenStream(t, "/events", "", liveDeadline)
 	defer stream.close()
 	frames := liveReadUntilBusy(t, stream, "answer")
-	// The answer lane just went busy: the model call is held open by the proxy
-	// and the next frames only appear after the cancel unwinds it.
-	server.cancelTurn(turnID)
+	// The answer lane just went busy: the next frame only appears after the page's
+	// Stop action cancels whatever turn is active.
+	if status := postEmpty(t, server, "/api/turns/active/cancel"); status != http.StatusNoContent {
+		t.Fatalf("cancel the active turn: status %d, want 204", status)
+	}
 	tail, keepalives := liveReadUntilClosed(t, server, stream, turnID, nil)
 	frames = append(frames, tail...)
 	return liveCapture{frames: frames, keepalives: keepalives}
@@ -972,11 +904,24 @@ func liveScenarioCancelPending(t *testing.T) liveCapture {
 	return liveCapture{frames: frames, keepalives: keepalives}
 }
 
-// liveScenarioFailedProvider fails every answer model call through the proxy.
+// liveScenarioFailedProvider fails every answer model call with an HTTP error.
 func liveScenarioFailedProvider(t *testing.T) liveCapture {
 	t.Helper()
-	build := liveFailingBuild(t, approvalAnswerDecision)
-	server := startApprovalSite(t, "ask", approvalAnswerDecision, build)
+	server := startApprovalSiteTuned(t, "ask", approvalAnswerDecision, nil, nil,
+		func(profile config.Profile, client *llm.Client, _ *testsupport.ScriptedProvider, projectDir string) web.StartTurn {
+			// Every reply fails with an HTTP error; shrink the client's retry
+			// backoff so the scenario stays fast and deterministic.
+			client.SetRetry(0, time.Millisecond)
+			return app.WebStarter(app.WebStarterOptions{
+				Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
+				Runtime: corestate.New(corestate.Options{}), Version: "test", CWD: projectDir,
+			})
+		},
+		testsupport.ContentMessage("unused"),
+	)
+	for i := 0; i < 8; i++ {
+		server.provider.FailNextReply(http.StatusInternalServerError)
+	}
 	turnID := server.postTurn("fail the model", "")
 	stream := server.liveOpenStream(t, "/events", "", liveDeadline)
 	defer stream.close()
@@ -988,17 +933,21 @@ func liveScenarioFailedProvider(t *testing.T) liveCapture {
 // interval: the page must see the keepalive and then the normal frames.
 func liveScenarioLongSilence(t *testing.T) liveCapture {
 	t.Helper()
-	gate := make(chan struct{})
-	build := liveGatedBuild(t, approvalAnswerDecision, []llm.Message{testsupport.ContentMessage("after the silence")}, gate)
-	server := startApprovalSite(t, "ask", approvalAnswerDecision, build)
+	release := make(chan struct{})
+	server := startApprovalSiteTuned(t, "ask", approvalAnswerDecision, nil,
+		func(o *web.Options) { o.KeepAlive = 25 * time.Millisecond },
+		nil,
+		testsupport.ContentMessage("after the silence"),
+	)
+	server.provider.HoldNextReply(release)
 	turnID := server.postTurn("be quiet, then answer", "")
-	stream := server.liveOpenStream(t, "/events", "", liveSilenceDeadline)
+	stream := server.liveOpenStream(t, "/events", "", liveDeadline)
 	defer stream.close()
-	// Read until the answer lane is busy: the model call has started and nothing
-	// more will be published until it returns or the keepalive timer fires.
+	// Read until the answer lane is busy: the model call started and nothing more
+	// will be published until it returns or the keepalive timer fires.
 	frames := liveReadUntilBusy(t, stream, "answer")
 	keepalives := liveAwaitKeepalive(t, stream, &frames)
-	close(gate)
+	close(release)
 	tail, tailKeepalives := liveReadUntilClosed(t, server, stream, turnID, nil)
 	return liveCapture{frames: append(frames, tail...), keepalives: keepalives + tailKeepalives}
 }
@@ -1114,4 +1063,81 @@ func liveCheckFixtureTree(t *testing.T, fixturesDir string) {
 			t.Fatalf("%s is not recorded by any live scenario; delete it or add the scenario back", filepath.Join(fixturesDir, entry.Name()))
 		}
 	}
+}
+
+// TestLiveTurnStreamReplaysPendingQuestion covers GET /events?turn=<id> for a
+// page that only knows the turn id: a reattaching client replays the ring from
+// the start, receives the pending question exactly once and can still answer the
+// live turn, which then closes normally.
+func TestLiveTurnStreamReplaysPendingQuestion(t *testing.T) {
+	server := startApprovalServerDecision(t, buildDecision,
+		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		testsupport.FinishCall(),
+	)
+	turnID := server.postTurn("build the docs", "")
+	target := "/events?turn=" + url.QueryEscape(turnID)
+
+	// The first tab follows the turn until the plan appears, then drops before
+	// answering (a reload).
+	first := server.liveOpenStream(t, target, "", liveDeadline)
+	head := liveReadUntil(t, first, "plan_shown")
+	first.close()
+
+	// A page that only knows the turn id gets the whole ring again, including the
+	// pending question exactly once.
+	second := server.liveOpenStream(t, target, "", liveDeadline)
+	defer second.close()
+	untilQuestion := liveReadUntil(t, second, "question")
+	questions := 0
+	var question liveDecodedQuestion
+	for _, frame := range untilQuestion {
+		if frame.event != "question" {
+			continue
+		}
+		questions++
+		question = liveDecodeQuestion(t, frame)
+	}
+	if questions != 1 {
+		t.Fatalf("turn replay delivered %d questions, want exactly 1: %v", questions, liveFrameEvents(untilQuestion))
+	}
+	for i, frame := range head {
+		if i >= len(untilQuestion) || untilQuestion[i].id != frame.id || untilQuestion[i].event != frame.event {
+			t.Fatalf("turn replay frame %d does not repeat the first connection's %q: %v", i, frame.event, liveFrameEvents(untilQuestion))
+		}
+	}
+	server.answerQuestion(turnID, question.QuestionID, "approve")
+	tail, _ := liveReadUntilClosed(t, server, second, turnID, nil)
+	all := append(append([]capturedFrame(nil), untilQuestion...), tail...)
+	if got := countLiveEvents(all, "question"); got != 1 {
+		t.Fatalf("the reattached stream delivered %d questions, want exactly 1: %v", got, liveFrameEvents(all))
+	}
+	if got := countLiveEvents(all, "turn_ended"); got != 1 {
+		t.Fatalf("the reattached stream delivered %d turn_ended frames, want exactly 1: %v", got, liveFrameEvents(all))
+	}
+	if len(all) < 2 || all[len(all)-2].event != "turn_ended" || all[len(all)-1].event != "stream_closed" {
+		t.Fatalf("reattached stream tail %v", liveFrameEvents(all))
+	}
+	var ended struct {
+		Data struct {
+			Status   string `json:"status"`
+			ExitCode int    `json:"exit_code"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(all[len(all)-2].data, &ended); err != nil {
+		t.Fatalf("decode turn_ended: %v (%s)", err, all[len(all)-2].data)
+	}
+	if ended.Data.Status != "finished" || ended.Data.ExitCode != 0 {
+		t.Fatalf("reattached turn ended %+v, want finished/0", ended.Data)
+	}
+}
+
+// countLiveEvents counts the frames of one event type.
+func countLiveEvents(frames []capturedFrame, event string) int {
+	count := 0
+	for _, frame := range frames {
+		if frame.event == event {
+			count++
+		}
+	}
+	return count
 }
