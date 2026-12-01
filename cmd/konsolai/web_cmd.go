@@ -101,27 +101,51 @@ func runWebCommand(args []string) int {
 		Profile: profile, Config: configSvc, Client: client, Mem: mem,
 		Runtime: rt, Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
+	// GET /api/status probes the endpoint behind each exposed model name. The
+	// endpoint and key stay in this package; the page only gets the label.
+	statusProbe := func(ctx context.Context, name, model string) llm.ProbeResult {
+		role := profile.Roles.Main
+		endpoint := profile.MainEndpoint()
+		if strings.EqualFold(strings.TrimSpace(name), "fast") {
+			role = profile.Roles.Fast
+			endpoint = profile.FastEndpoint()
+		}
+		c := llm.New(endpoint, model)
+		applyModelOptions(c, profile, role)
+		c.SetProbeTimeout(profile.ProbeTimeout())
+		c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
+		return c.Probe(ctx)
+	}
 	models := []web.Model{{
 		Name:   "main",
 		Model:  profile.MainModelID(),
 		Remote: config.URLIsRemote(profile.MainEndpoint()),
 		Status: "checking",
 	}}
+	if ep := strings.TrimSpace(profile.FastEndpoint()); ep != "" {
+		models = append(models, web.Model{
+			Name:   "fast",
+			Model:  profile.FastModelID(),
+			Remote: config.URLIsRemote(ep),
+			Status: "checking",
+		})
+	}
 	approval := strings.TrimSpace(profile.Agent.Approve)
 	if approval == "" {
 		approval = "ask"
 	}
 	_, err = web.Serve(ctx, web.RunOptions{
 		Options: web.Options{
-			Sessions:  svc,
-			CWD:       filepath.Clean(cwd),
-			Profile:   profile.Name,
-			Version:   version,
-			History:   history,
-			Approval:  approval,
-			Models:    models,
-			Port:      *port,
-			StartTurn: startTurn,
+			Sessions:    svc,
+			CWD:         filepath.Clean(cwd),
+			Profile:     profile.Name,
+			Version:     version,
+			History:     history,
+			Approval:    approval,
+			Models:      models,
+			StatusProbe: statusProbe,
+			Port:        *port,
+			StartTurn:   startTurn,
 		},
 		NoOpen: *noOpen,
 	}, func(url string) { fmt.Println(url) })
