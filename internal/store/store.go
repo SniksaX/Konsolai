@@ -489,6 +489,132 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	return out, rows.Err()
 }
 
+// LoadMessagesPage loads one bounded page of a session's messages, oldest→newest
+// inside the page. A positive beforeSeq returns only messages older than that
+// seq (the cursor boundary); hasMore reports whether older messages remain. The
+// query reads at most limit+1 rows, so the page is bounded on the database side
+// too.
+func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, beforeSeq int) ([]Message, bool, error) {
+	if limit < 1 {
+		return nil, false, fmt.Errorf("store: load messages page: limit must be positive")
+	}
+	if beforeSeq < 0 {
+		beforeSeq = 0
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, '')
+		FROM messages
+		WHERE session_id = $1::uuid AND ($3 = 0 OR seq < $3)
+		ORDER BY seq DESC
+		LIMIT $2 + 1`, sessionID, limit, beforeSeq)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: load messages page: %w", err)
+	}
+	defer rows.Close()
+	var desc []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD); err != nil {
+			return nil, false, fmt.Errorf("store: scan message: %w", err)
+		}
+		desc = append(desc, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("store: load messages page: %w", err)
+	}
+	more := len(desc) > limit
+	if more {
+		desc = desc[:limit]
+	}
+	out := make([]Message, len(desc))
+	for i, m := range desc {
+		out[len(desc)-1-i] = m
+	}
+	return out, more, nil
+}
+
+// ListActionsPage loads the newest bounded page of a session's actions,
+// oldest→newest inside the page.
+func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]ActionRow, bool, error) {
+	if limit < 1 {
+		return nil, false, fmt.Errorf("store: list actions page: limit must be positive")
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT seq, tool, args, kind, output
+		FROM actions WHERE session_id = $1::uuid
+		ORDER BY seq DESC
+		LIMIT $2 + 1`, sessionID, limit)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: list actions page: %w", err)
+	}
+	defer rows.Close()
+	var desc []ActionRow
+	for rows.Next() {
+		var a ActionRow
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output); err != nil {
+			return nil, false, fmt.Errorf("store: scan action: %w", err)
+		}
+		desc = append(desc, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("store: list actions page: %w", err)
+	}
+	more := len(desc) > limit
+	if more {
+		desc = desc[:limit]
+	}
+	out := make([]ActionRow, len(desc))
+	for i, a := range desc {
+		out[len(desc)-1-i] = a
+	}
+	return out, more, nil
+}
+
+// ListFileChangesPage loads the newest bounded page of a session's file
+// changes, oldest→newest inside the page.
+func (s *Store) ListFileChangesPage(ctx context.Context, sessionID string, limit int) ([]FileChangeRow, bool, error) {
+	if limit < 1 {
+		return nil, false, fmt.Errorf("store: list file changes page: limit must be positive")
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, session_id::text, seq, path, existed_before, COALESCE(before_content, ''::bytea),
+		       COALESCE(before_hash, ''), after_hash, diff, COALESCE(undo_blocked, '')
+		FROM file_changes
+		WHERE session_id = $1::uuid AND reverted_at IS NULL
+		ORDER BY seq DESC
+		LIMIT $2 + 1`, sessionID, limit)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: list file changes page: %w", err)
+	}
+	defer rows.Close()
+	var desc []FileChangeRow
+	for rows.Next() {
+		var c FileChangeRow
+		if err := rows.Scan(&c.ID, &c.SessionID, &c.Seq, &c.Path, &c.ExistedBefore, &c.BeforeContent, &c.BeforeHash, &c.AfterHash, &c.Diff, &c.UndoBlocked); err != nil {
+			return nil, false, fmt.Errorf("store: scan file change: %w", err)
+		}
+		desc = append(desc, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("store: list file changes page: %w", err)
+	}
+	more := len(desc) > limit
+	if more {
+		desc = desc[:limit]
+	}
+	out := make([]FileChangeRow, len(desc))
+	for i, c := range desc {
+		out[len(desc)-1-i] = c
+	}
+	return out, more, nil
+}
+
 func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
