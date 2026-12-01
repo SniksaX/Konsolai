@@ -12,6 +12,7 @@ import {
   finishCommandRun,
   lookupCommand,
   normalizeCommandClass,
+  paletteEntries,
   parseSlashInput,
   readClearSummary,
   readCommandInfo,
@@ -92,6 +93,31 @@ test("filterCommands and lookupCommand work on the slash palette", () => {
   assert.deepEqual(filterCommands([], "/"), []);
   assert.equal(lookupCommand(commands, "/STATUS")?.name, "status");
   assert.equal(lookupCommand(commands, "nope"), null);
+});
+
+test("paletteEntries lists server commands and disables non-data classes", () => {
+  const commands = [
+    { name: "history", description: "Recent sessions", usage: "<n>", class: "data" as const, runnable: true },
+    { name: "set", description: "Change a setting", usage: "", class: "interactive" as const, runnable: false },
+    { name: "theme", description: "Pick a palette", usage: "", class: "terminal_only" as const, runnable: false },
+  ];
+  const all = paletteEntries(commands, "/", false);
+  assert.deepEqual(
+    all.map((entry) => [entry.name, entry.terminalOnly]),
+    [
+      ["/history", false],
+      ["/set", true],
+      ["/theme", true],
+    ],
+  );
+  assert.equal(all[0]?.usage, "<n>");
+  assert.equal(paletteEntries(commands, "/hi", false).length, 1);
+  assert.deepEqual(paletteEntries(commands, "/hi", true), []);
+  // No commands API: the static list stays display-only.
+  const fallback = paletteEntries([], "/help", false);
+  assert.equal(fallback.length, 1);
+  assert.equal(fallback[0]?.command, null);
+  assert.equal(fallback[0]?.terminalOnly, false);
 });
 
 test("parseSlashInput and splitArguments keep quoted arguments", () => {
