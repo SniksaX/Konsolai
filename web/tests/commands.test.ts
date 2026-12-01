@@ -35,8 +35,8 @@ test("normalizeCommandClass maps every class spelling", () => {
 });
 
 test("readCommandInfo accepts the data-only list and the richer list", () => {
-  const dataOnly = readCommandInfo({ name: "status", description: "Show status", class: "data" });
-  assert.deepEqual(dataOnly, { name: "status", description: "Show status", class: "data", runnable: true });
+  const dataOnly = readCommandInfo({ name: "status", summary: "Show status", args_usage: " <n>", class: "data", runnable: true });
+  assert.deepEqual(dataOnly, { name: "status", description: "Show status", usage: "<n>", class: "data", runnable: true });
 
   const terminal = readCommandInfo({ name: "theme", class: "terminal_only", description: "Pick a palette" });
   assert.equal(terminal?.runnable, false);
@@ -75,9 +75,9 @@ test("readCommandList accepts {commands}, a bare array, and garbage", () => {
 
 test("filterCommands and lookupCommand work on the slash palette", () => {
   const commands = [
-    { name: "status", description: "status", class: "data" as const, runnable: true },
-    { name: "show", description: "show", class: "data" as const, runnable: true },
-    { name: "stats", description: "stats", class: "data" as const, runnable: true },
+    { name: "status", description: "status", usage: "", class: "data" as const, runnable: true },
+    { name: "show", description: "show", usage: "", class: "data" as const, runnable: true },
+    { name: "stats", description: "stats", usage: "", class: "data" as const, runnable: true },
   ];
   assert.deepEqual(
     filterCommands(commands, "/sta").map((command) => command.name),
@@ -219,9 +219,17 @@ test("readCommandResult accepts the wrapper, a bare result and a bare item array
     items: [ENVELOPE("text", { text: "hello" }), ENVELOPE("notice", { text: "hi" })],
     exit_code: 2,
   };
-  const wrapped = readCommandResult({ result });
+  const wrapped = readCommandResult({ command: "history", result });
   assert.equal(wrapped.items.length, 2);
   assert.equal(wrapped.exitCode, 2);
+
+  // H's run response puts exit_code at the top level; it wins over result's.
+  const runResponse = readCommandResult({
+    command: "history",
+    exit_code: 7,
+    result: { version: 1, items: [] },
+  });
+  assert.equal(runResponse.exitCode, 7);
 
   const bare = readCommandResult(result);
   assert.equal(bare.items.length, 2);
@@ -255,6 +263,10 @@ test("readClearSummary reads documented and aliased count fields", () => {
   assert.deepEqual(readClearSummary({ counts: { sessions: 3, facts: 4 } }), { sessions: 3, facts: 4 });
   assert.deepEqual(readClearSummary({ deleted_sessions: 2, deleted_facts: 1 }), { sessions: 2, facts: 1 });
   assert.deepEqual(readClearSummary({ deleted: { sessions: 5 } }), { sessions: 5, facts: null });
+  assert.deepEqual(readClearSummary({ deleted: { sessions: 5, user_facts: 2, project_facts: 3 } }), {
+    sessions: 5,
+    facts: 5,
+  });
   assert.deepEqual(readClearSummary(null), { sessions: null, facts: null });
   assert.deepEqual(readClearSummary("no"), { sessions: null, facts: null });
 });
