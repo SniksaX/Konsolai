@@ -64,6 +64,7 @@ func e2eExchange(t *testing.T, a *approvalServer) *http.Client {
 	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
+	withLoopbackOrigin(browser, a.base)
 	for _, target := range []string{"/", "/api/bootstrap", "/assets/app.js", "/events"} {
 		resp, err := browser.Get(a.base + target)
 		if err != nil {
