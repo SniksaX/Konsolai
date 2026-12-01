@@ -27,6 +27,7 @@ import {
   sanitizeReason,
   setReconnecting,
   setStopping,
+  shouldRestartStream,
   toolCallLines,
   turnEndedNotice,
   turnOutcomeLabel,
@@ -509,6 +510,14 @@ test("toolCallLines: stored tool calls become compact lines", () => {
   assert.equal(lines[0]?.summary, "internal/upload/worker.go");
   assert.equal(lines[1]?.summary, "go test ./...");
   assert.deepEqual(toolCallLines(undefined), []);
+});
+
+test("shouldRestartStream reopens only a stream that stopped for good", () => {
+  assert.equal(shouldRestartStream("idle"), true);
+  assert.equal(shouldRestartStream("offline"), true);
+  for (const phase of ["connecting", "live", "reconnecting", "something-else"]) {
+    assert.equal(shouldRestartStream(phase), false, phase);
+  }
 });
 
 test("mergeTrajectoryEvents appends live events and skips duplicate ids", () => {
