@@ -26,10 +26,9 @@ import (
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
-// The history adapter tests drive the real handlers through the real security
-// middleware. Until the phase-2 glue registers historyRoutes in Server.routes, a
-// local mux mounts the routes and is wrapped by the same s.security chain; the
-// existing real handler serves the legacy GET routes and the token exchange.
+// The history adapter tests drive the real handlers through Server.Handler, so
+// they exercise the phase-2 route registration inside the production security
+// middleware (cookie, Host/Origin, CSP) exactly as the page does.
 
 const histTestToken = "hist-test-token"
 
@@ -56,10 +55,6 @@ func histStartSite(t *testing.T, svc session.Service, start StartTurn, cwd, prof
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	srv.historyRoutes(mux)
-	history := httptest.NewServer(srv.security(mux))
-	t.Cleanup(history.Close)
 	real := httptest.NewServer(srv.Handler())
 	t.Cleanup(real.Close)
 	t.Cleanup(srv.Shutdown)
@@ -88,7 +83,9 @@ func histStartSite(t *testing.T, svc session.Service, start StartTurn, cwd, prof
 		t.Fatal(err)
 	}
 	jar.SetCookies(u, cookies)
-	return &histSite{t: t, srv: srv, sessions: svc, real: real, history: history, browser: browser, cwd: cwd}
+	// Only one handler exists now; keep the alias so every request helper stays
+	// pointed at the shipped route table.
+	return &histSite{t: t, srv: srv, sessions: svc, real: real, history: real, browser: browser, cwd: cwd}
 }
 
 // do sends one authenticated request to one mounted server.
