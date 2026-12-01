@@ -1125,6 +1125,10 @@ export function App(): React.ReactElement {
     [client],
   );
 
+  const dismissCommandRun = React.useCallback((id: string): void => {
+    setCommandRuns((previous) => previous.filter((run) => run.id !== id));
+  }, []);
+
   const handleTerminalCommand = React.useCallback((command: CommandInfo): void => {
     setBanner({
       message: `/${command.name} is a terminal-only command; run it in the konsolai terminal.`,
@@ -1603,6 +1607,7 @@ export function App(): React.ReactElement {
                   commands={commands}
                   commandRuns={commandRuns}
                   onRunCommand={runCommand}
+                  onDismissCommandRun={dismissCommandRun}
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
                   onOpenChanges={() => {
