@@ -87,6 +87,29 @@ export function modelStatusLabel(status: ModelStatus): string {
   return status;
 }
 
+/**
+ * modelDisplayName is the most specific label a model row has: the configured
+ * model id, else its configured name, else a readable placeholder. It never
+ * renders an empty label, so a model with no id cannot show as a bare status.
+ */
+export function modelDisplayName(model: { readonly model?: string; readonly name?: string } | null | undefined): string {
+  const id = typeof model?.model === "string" ? model.model.trim() : "";
+  if (id.length > 0) {
+    return id;
+  }
+  const name = typeof model?.name === "string" ? model.name.trim() : "";
+  if (name.length > 0) {
+    return name;
+  }
+  return "model";
+}
+
+/** sessionCountLabel keeps "1 session" singular and "0/2 sessions" plural. */
+export function sessionCountLabel(count: number): string {
+  const safe = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  return `${safe} session${safe === 1 ? "" : "s"}`;
+}
+
 export function statusLabel(status: SessionStatus): string {
   if (status === "active") {
     return "active";
