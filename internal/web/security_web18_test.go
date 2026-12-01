@@ -145,10 +145,28 @@ func (f *securityFixture) exchange() string {
 // do sends one recorder-level request through the full handler chain.
 func (f *securityFixture) do(method, target string, body io.Reader, mutate func(*http.Request)) *http.Response {
 	f.t.Helper()
+	return f.doOrigin(method, target, body, mutate, true)
+}
+
+// doWithoutOrigin sends one request exactly as built by the mutator, with no
+// default Origin header, so a test can assert the strict CSRF refusal.
+func (f *securityFixture) doWithoutOrigin(method, target string, body io.Reader, mutate func(*http.Request)) *http.Response {
+	f.t.Helper()
+	return f.doOrigin(method, target, body, mutate, false)
+}
+
+// doOrigin builds one request. A state-changing request without an explicit
+// Origin gets the loopback Origin a same-origin browser sends, unless
+// addOrigin is false; GET/HEAD never get one.
+func (f *securityFixture) doOrigin(method, target string, body io.Reader, mutate func(*http.Request), addOrigin bool) *http.Response {
+	f.t.Helper()
 	req := httptest.NewRequest(method, target, body)
 	req.Host = securityServerHost
 	if mutate != nil {
 		mutate(req)
+	}
+	if addOrigin && method != http.MethodGet && method != http.MethodHead && req.Header.Get("Origin") == "" {
+		req.Header.Set("Origin", "http://"+securityServerHost)
 	}
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)
@@ -221,6 +239,10 @@ func rawSecurityDo(t *testing.T, base string, spec rawSecurityRequest) *http.Res
 	}
 	if spec.origin != "" {
 		req.Header.Set("Origin", spec.origin)
+	} else if spec.method != http.MethodGet && spec.method != http.MethodHead {
+		// A state-changing request from the real page always carries the
+		// loopback Origin; the CSRF rule requires it.
+		req.Header.Set("Origin", "http://"+securityServerHost)
 	}
 	if spec.cookie != "" {
 		req.AddCookie(&http.Cookie{Name: securityCookieName, Value: spec.cookie})
@@ -401,22 +423,40 @@ func TestSecurityEveryRouteRequiresCookieAndOrigin(t *testing.T) {
 			t.Fatalf("%s cookie+https origin: status %d, want 403", label, resp.StatusCode)
 		}
 
-		// 6. Issued cookie and no Origin or the loopback Origin: the middleware
-		// lets the request reach the handler (a route that is not registered yet
-		// answers 404, a wrong method 405; never 401/403).
-		for _, origin := range []string{"", allowedOrigin} {
-			resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
-				fixture.withCookie(req)
-				if origin != "" {
-					req.Header.Set("Origin", origin)
-				}
-			})
-			assertSecurityHeaders(t, resp, label+" cookie origin="+origin)
-			resp.Body.Close()
+		// 6. Issued cookie and the loopback Origin: the middleware lets the
+		// request reach the handler (a route that is not registered yet answers
+		// 404, a wrong method 405; never 401/403).
+		resp = fixture.do(route.method, route.target, body(), func(req *http.Request) {
+			fixture.withCookie(req)
+		})
+		assertSecurityHeaders(t, resp, label+" cookie")
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			t.Fatalf("%s with cookie: status %d, want handler answer", label, resp.StatusCode)
+		}
+
+		// 7. Strict CSRF rule: a state-changing request with a valid cookie but
+		// NO Origin header is refused by the middleware; GET/HEAD need no Origin
+		// and still reach the handler.
+		resp = fixture.doWithoutOrigin(route.method, route.target, body(), func(req *http.Request) {
+			fixture.withCookie(req)
+		})
+		assertSecurityHeaders(t, resp, label+" no origin")
+		switch route.method {
+		case http.MethodGet, http.MethodHead:
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-				t.Fatalf("%s with cookie, origin=%q: status %d, want handler answer", label, origin, resp.StatusCode)
+				t.Fatalf("%s GET without Origin: status %d, want handler answer", label, resp.StatusCode)
+			}
+		default:
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s %s with cookie and no Origin: status %d, want 403", label, route.method, resp.StatusCode)
+			}
+			got := decodeSecurityError(t, resp, label+" no origin")
+			if got.Error.Code != "forbidden" || got.Error.Message != "origin header is required" {
+				t.Fatalf("%s no origin: error %+v, want forbidden/origin header is required", label, got.Error)
 			}
 		}
+		resp.Body.Close()
 	}
 }
 
