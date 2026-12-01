@@ -32,11 +32,14 @@ const (
 )
 
 // TurnRequest is the validated input for one web turn. An empty SessionID
-// starts a new session; a set one continues that session.
+// starts a new session; a set one continues that session. Model is a configured
+// model name from the bootstrap list; Approval overrides the page approval mode
+// for this turn ("ask" or "all_safe").
 type TurnRequest struct {
 	Text      string
 	Intent    string
 	Model     string
+	Approval  string `json:"approval"`
 	SessionID string `json:"session_id"`
 }
 
