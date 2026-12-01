@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,17 +95,27 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	}
 	auto := func() bool { return approval == "all_safe" }
 	ask := NewInteractor(auto, &webTransport{turn: lt})
-	res := s.opts.StartTurn(tctx, req, sink, ask)
+	res, recovered := s.callStartTurn(tctx, req, sink, ask)
+	cancelled := lt.wasCancelled()
 	end := sink.takeEnded()
-	if end == nil {
+	switch {
+	case recovered != nil:
+		// A panic in the turn goroutine must not kill the process or leave the
+		// page without a terminal frame: log the stack and end the turn failed.
+		s.logTurnPanic(lt, recovered)
+		end = &turnEnd{status: event.StatusFailed, exitCode: 1, reason: "internal error"}
+	case end == nil:
 		// The starter returned without publishing a turn_ended (a pre-turn
 		// configuration failure, for instance); synthesize the terminal frame so
 		// the page always gets a status and exit code.
 		end = &turnEnd{status: statusFor(res.ExitCode), exitCode: res.ExitCode}
 	}
-	if lt.wasCancelled() && (end.exitCode == 3 || end.exitCode == 130) {
+	if cancelled && (end.exitCode == 3 || end.exitCode == 130) {
 		end.exitCode = 130
 		end.status = event.StatusAborted
+	}
+	if end.reason == "" {
+		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
 	lt.publishEnded(end)
 	// Free the active slot before the final frame is published: once a client
@@ -112,6 +125,26 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	lt.finish(end.exitCode)
 }
 
+// callStartTurn runs the core with panic recovery: a turn goroutine must never
+// take the process down or leave the active slot held.
+func (s *Server) callStartTurn(tctx context.Context, req TurnRequest, sink event.Sink, ask interaction.Interactor) (res turn.Result, recovered any) {
+	defer func() {
+		if p := recover(); p != nil {
+			recovered = p
+		}
+	}()
+	return s.opts.StartTurn(tctx, req, sink, ask), nil
+}
+
+// logTurnPanic writes the panic and its stack to the server's (injectable) log.
+func (s *Server) logTurnPanic(lt *liveTurn, value any) {
+	logw := s.opts.LogWriter
+	if logw == nil {
+		logw = os.Stderr
+	}
+	fmt.Fprintf(logw, "konsolai web: turn %s panicked: %v\n%s\n", lt.id, value, debug.Stack())
+}
+
 // freeActive clears the active slot if it still names this turn.
 func (s *Server) freeActive(lt *liveTurn) {
 	s.turnMu.Lock()
@@ -119,6 +152,99 @@ func (s *Server) freeActive(lt *liveTurn) {
 		s.active = nil
 	}
 	s.turnMu.Unlock()
+}
+
+// reasonURL matches a URL-like token so a raw fallback reason cannot leak an
+// endpoint, a connection string or a credential.
+var reasonURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+
+// turnReason is the short, sanitized reason carried by a failed or aborted
+// turn_ended. A finished turn carries none.
+func turnReason(exitCode int, cancelled bool, captured string) string {
+	switch exitCode {
+	case 0:
+		return ""
+	case 130:
+		if cancelled {
+			return "canceled by user"
+		}
+		return "canceled"
+	case 3:
+		if cancelled {
+			return "canceled by user"
+		}
+		return "aborted"
+	case 6:
+		return "refused"
+	}
+	return classifyTurnError(captured)
+}
+
+// classifyTurnError maps the core's last error line to one short stable phrase.
+// Anything unrecognized is sanitized and truncated: a reason never carries a
+// URL, SQL, a connection string or a credential.
+func classifyTurnError(captured string) string {
+	lines := strings.Split(strings.TrimSpace(captured), "\n")
+	line := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		if trimmed := strings.TrimSpace(lines[i]); trimmed != "" {
+			line = trimmed
+			break
+		}
+	}
+	lower := strings.ToLower(line)
+	switch {
+	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
+		strings.Contains(lower, "remote use refused"), strings.Contains(lower, "allow_remote is false"):
+		return "the remote model was declined"
+	case strings.Contains(lower, "stopped responding"), strings.Contains(lower, "idle timeout"):
+		return "the model server stopped responding"
+	case strings.Contains(lower, "cannot reach the model server"), strings.Contains(lower, "connection refused"),
+		strings.Contains(lower, "connection reset"), strings.Contains(lower, "no such host"):
+		return "the model server is unreachable"
+	case strings.Contains(lower, "timed out"), strings.Contains(lower, "timeout"), strings.Contains(lower, "deadline exceeded"):
+		return "the model call timed out"
+	case strings.Contains(lower, "no answer"):
+		return "the model returned no answer"
+	case strings.Contains(lower, "propose_plan"):
+		return "the model proposed no plan"
+	case strings.Contains(lower, "stopped after") && strings.Contains(lower, "steps"):
+		return "the step limit was reached"
+	case strings.Contains(lower, "stopped:"):
+		return "the task was not completed"
+	case strings.Contains(lower, "aborted"):
+		return "aborted"
+	case strings.Contains(lower, "model server returned an error"):
+		return "the model server returned an error"
+	case strings.Contains(lower, "session"), strings.Contains(lower, "sql"), strings.Contains(lower, "postgres"):
+		return "the session store failed"
+	}
+	return sanitizeReason(line)
+}
+
+// sanitizeReason strips the core prefix and any URL, flattens the line and caps
+// its length. It is the last line of defence for the turn_ended reason.
+func sanitizeReason(line string) string {
+	s := strings.TrimSpace(line)
+	s = strings.TrimPrefix(s, "konsolai: ")
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = reasonURL.ReplaceAllString(s, "<url>")
+	s = strings.Map(func(r rune) rune {
+		if r < 32 {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if runes := []rune(s); len(runes) > 120 {
+		s = strings.TrimSpace(string(runes[:120])) + "..."
+	}
+	if s == "" {
+		return "turn failed"
+	}
+	return s
 }
 
 // turnEnd is the terminal state of one turn before it is framed: the closed
@@ -299,6 +425,30 @@ type webSink struct {
 	turn   *liveTurn
 	mu     sync.Mutex
 	ended  *turnEnd
+	errBuf []byte
+}
+
+// maxCapturedError bounds the turn's captured error text.
+const maxCapturedError = 8 << 10
+
+// Write captures the core's error lines for this turn (the runner's Err writer
+// is bound to the sink), so turn_ended can carry a reason instead of only an
+// exit code. It never fails and never blocks the turn.
+func (w *webSink) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.errBuf = append(w.errBuf, p...)
+	if len(w.errBuf) > maxCapturedError {
+		w.errBuf = append([]byte(nil), w.errBuf[len(w.errBuf)-maxCapturedError:]...)
+	}
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+// errorText returns the captured error text of this turn.
+func (w *webSink) errorText() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.errBuf)
 }
 
 func (w *webSink) WantsPlanEvents() bool { return true }
