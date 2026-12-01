@@ -209,3 +209,54 @@ export function sessionIdAfterDelete(
 export function sessionTitleOf(session: SessionSummary | null): string {
   return session === null ? "" : sessionName(session);
 }
+
+export interface TitleCheck {
+  readonly ok: boolean;
+  /** The trimmed title the page would send. */
+  readonly value: string;
+  /** A readable reason when ok is false. */
+  readonly error: string | null;
+}
+
+/**
+ * validateTitle mirrors the server's PATCH title rules: control runes are
+ * stripped, the title is trimmed, and a rune length of 1..120 is accepted.
+ * The server is still authoritative; this only prevents an obvious 400.
+ */
+export function validateTitle(value: unknown): TitleCheck {
+  const raw = readText(value);
+  let cleaned = "";
+  for (const character of raw) {
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code < 0xa0) || code === 0x7f) {
+      continue;
+    }
+    cleaned += character;
+  }
+  cleaned = cleaned.trim();
+  const length = [...cleaned].length;
+  if (length === 0) {
+    return { ok: false, value: cleaned, error: "A title is required (1-120 characters)." };
+  }
+  if (length > 120) {
+    return { ok: false, value: cleaned, error: "The title is too long (max 120 characters)." };
+  }
+  return { ok: true, value: cleaned, error: null };
+}
+
+/** clearSummaryText is the readable banner after a successful clear. */
+export function clearSummaryText(
+  scope: ClearScope,
+  counts: ClearCounts,
+): string {
+  const which = scope === "project" ? "this project" : "all sessions";
+  const parts: string[] = [];
+  if (counts.sessions !== null) {
+    parts.push(`${counts.sessions} session${counts.sessions === 1 ? "" : "s"}`);
+  }
+  const facts = (counts.userFacts ?? 0) + (counts.projectFacts ?? 0);
+  if (counts.userFacts !== null || counts.projectFacts !== null) {
+    parts.push(`${facts} remembered fact${facts === 1 ? "" : "s"}`);
+  }
+  return parts.length > 0 ? `Cleared ${parts.join(" and ")} from ${which}.` : `Cleared history from ${which}.`;
+}
