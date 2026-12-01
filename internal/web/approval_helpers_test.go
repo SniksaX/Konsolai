@@ -51,6 +51,9 @@ type approvalServer struct {
 	projectDir string
 	srv        *web.Server
 	provider   *testsupport.ScriptedProvider
+	// sessions is the session service the server was built with, so a test can
+	// create and inspect stored sessions directly.
+	sessions session.Service
 }
 
 // startApprovalServer wires the real server to the shared runner and a
@@ -103,8 +106,9 @@ func startApprovalSiteModels(t *testing.T, approval, decision string, extraModel
 	}
 	models := []web.Model{{Name: "main", Model: "test"}}
 	models = append(models, extraModels...)
+	svc := session.NewMemory(session.MemoryOptions{})
 	srv, err := web.New(web.Options{
-		Sessions: session.NewMemory(session.MemoryOptions{}),
+		Sessions: svc,
 		CWD:      projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
 		Approval: approval, Models: models, StartTurn: startTurn,
 	})
@@ -116,7 +120,7 @@ func startApprovalSiteModels(t *testing.T, approval, decision string, extraModel
 	t.Cleanup(srv.Shutdown) // cancel a stuck turn before the listener closes
 
 	browser := approvalExchange(t, srv, h.URL)
-	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv, provider: provider}
+	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv, provider: provider, sessions: svc}
 }
 
 // approvalProfile is the built-in profile pointed at the scripted provider:
@@ -509,4 +513,111 @@ func (s *approvalStream) collectUntilClosed() []approvalFrame {
 			return frames
 		}
 	}
+}
+
+// getRaw GETs one path with the browser cookie and returns the status and body.
+func (a *approvalServer) getRaw(target string) (int, []byte) {
+	a.t.Helper()
+	resp, err := a.browser.Get(a.base + target)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, raw
+}
+
+// activeTurnResponse is the documented GET /api/turns/active body.
+type activeTurnResponse struct {
+	TurnID          string          `json:"turn_id"`
+	SessionID       string          `json:"session_id"`
+	Status          string          `json:"status"`
+	StartedAt       string          `json:"started_at"`
+	Intent          string          `json:"intent"`
+	Model           string          `json:"model"`
+	PendingQuestion json.RawMessage `json:"pending_question"`
+	LastEventID     uint64          `json:"last_event_id"`
+}
+
+// getActiveTurn GETs /api/turns/active and returns the status and decoded body.
+func (a *approvalServer) getActiveTurn() (int, activeTurnResponse) {
+	a.t.Helper()
+	status, raw := a.getRaw("/api/turns/active")
+	var out activeTurnResponse
+	if status == http.StatusOK {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			a.t.Fatalf("decode active turn: %v (body %s)", err, raw)
+		}
+	}
+	return status, out
+}
+
+// bootstrapBody GETs /api/bootstrap and returns the decoded body.
+func (a *approvalServer) bootstrapBody() map[string]any {
+	a.t.Helper()
+	status, raw := a.getRaw("/api/bootstrap")
+	if status != http.StatusOK {
+		a.t.Fatalf("GET /api/bootstrap: status %d body %s", status, raw)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		a.t.Fatalf("decode bootstrap: %v (body %s)", err, raw)
+	}
+	return out
+}
+
+// sessionDetail GETs one stored session and returns the decoded body.
+func (a *approvalServer) sessionDetail(id string) map[string]any {
+	a.t.Helper()
+	status, raw := a.getRaw("/api/sessions/" + url.PathEscape(id))
+	if status != http.StatusOK {
+		a.t.Fatalf("GET session %s: status %d body %s", id, status, raw)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		a.t.Fatalf("decode session: %v (body %s)", err, raw)
+	}
+	return out
+}
+
+// activeTurnOf digs the "active_turn" field out of a bootstrap or session body.
+func activeTurnOf(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	v, ok := body["active_turn"]
+	if !ok {
+		t.Fatalf("body has no active_turn field: %v", body)
+	}
+	if v == nil {
+		return nil
+	}
+	turn, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("active_turn is %T, want object or null", v)
+	}
+	return turn
+}
+
+// openEventsForTurn opens GET /events?turn=<id>.
+func (a *approvalServer) openEventsForTurn(turnID string) *approvalStream {
+	a.t.Helper()
+	return a.openEventsURL(a.base+"/events?turn="+url.QueryEscape(turnID), "")
+}
+
+// getBounded GETs a path with a per-request deadline and returns the status
+// after closing the body, so an unexpected streaming 200 cannot hang the test.
+func (a *approvalServer) getBounded(target string) int {
+	a.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+target, nil)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	resp, err := a.browser.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 0))
+	return resp.StatusCode
 }
