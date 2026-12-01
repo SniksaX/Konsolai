@@ -127,9 +127,36 @@ func runWebCommand(args []string) int {
 			defer mcpRT.Close()
 		}
 	}
+	// A page-selected model gets its own client; the endpoint and key stay in
+	// this entry, the runner only names the model. Clients are cached for the
+	// process and the runner attaches the corestate runtime per turn.
+	var modelMu sync.Mutex
+	modelClients := map[string]*llm.Client{}
+	modelClient := func(name string) (*llm.Client, error) {
+		modelMu.Lock()
+		defer modelMu.Unlock()
+		if c, ok := modelClients[name]; ok {
+			return c, nil
+		}
+		m, ok := profile.Models[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown model %q", name)
+		}
+		c := llm.New(m.Endpoint, m.Model)
+		applyModelOptions(c, profile, name)
+		c.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
+		c.SetThinkKwargs(m.ThinkingKwargs)
+		if m.Context > 0 {
+			c.PinContext(m.Context)
+		}
+		c.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
+		modelClients[name] = c
+		return c, nil
+	}
 	startTurn := app.WebStarter(app.WebStarterOptions{
 		Profile: profile, Config: configSvc, Client: client, FastClient: fastClient, Mem: mem,
-		Runtime: rt, MCPRuntime: mcpRT, Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
+		Runtime: rt, MCPRuntime: mcpRT, ModelClient: modelClient,
+		Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
 	// GET /api/status probes the endpoint behind each exposed model name. The
 	// endpoint and key stay in this package; the page only gets the label.
