@@ -519,31 +519,31 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
-	msgs, _ := s.opts.Sessions.LoadMessages(r.Context(), id)
-	acts, _ := s.opts.Sessions.ListActions(r.Context(), id)
-	changes, _ := s.opts.Sessions.ListFileChanges(r.Context(), id)
-	msgOut := make([]messageJSON, 0, len(msgs))
-	for _, m := range msgs {
-		var calls json.RawMessage
-		if len(m.ToolCalls) > 0 {
-			calls = append(json.RawMessage(nil), m.ToolCalls...)
-		} else {
-			calls = json.RawMessage("[]")
-		}
-		msgOut = append(msgOut, messageJSON{Seq: m.Seq, Role: m.Role, Content: m.Content,
-			HTML: renderMarkdown(m.Content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD})
+	// The detail response is bounded: one newest message page (with a cursor for
+	// the older pages), the newest actions and the newest file changes. Without
+	// query parameters the first page keeps the historical message content and
+	// order, so an existing client simply ignores the extra fields.
+	limit, beforeSeq, err := messagePageParams(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
 	}
-	actOut := make([]actionJSON, 0, len(acts))
-	for _, a := range acts {
-		actOut = append(actOut, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind, Output: a.Output})
+	msgs, hasMore, err := s.opts.Sessions.LoadMessagesPage(r.Context(), id, limit, beforeSeq)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "could not load session messages")
+		return
 	}
-	changeOut := make([]fileChangeJSON, 0, len(changes))
-	for _, c := range changes {
-		changeOut = append(changeOut, fileChangeJSON{Path: c.Path, Existed: c.ExistedBefore, BeforeHash: c.BeforeHash, AfterHash: c.AfterHash, Diff: c.Diff})
+	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
+	changes, _, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
+	var nextCursor *string
+	if hasMore && len(msgs) > 0 {
+		cursor := encodeMessageCursor(msgs[0].Seq)
+		nextCursor = &cursor
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
 		"created_at": sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
-		"messages": msgOut, "actions": actOut, "file_changes": changeOut,
+		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
+		"actions": pageActionRows(acts), "file_changes": pageFileChangeRows(changes),
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)})
