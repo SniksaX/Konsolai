@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 const ringMax = 4096
@@ -26,6 +28,7 @@ type frame struct {
 
 type liveTurn struct {
 	id      string
+	session string
 	cancel  context.CancelFunc
 	mu      sync.Mutex
 	frames  []frame
@@ -36,23 +39,28 @@ type liveTurn struct {
 	cancelC chan struct{}
 }
 
-func (s *Server) newTurn(ctx context.Context, req TurnRequest) (*liveTurn, context.Context) {
-	id := randomID()
+// newTurn builds the turn state. The caller registers it as the active turn
+// under turnMu before starting runTurn, so a turn that finishes at once can
+// never leave a stale active pointer behind.
+func (s *Server) newTurn(ctx context.Context, sessionID string) (*liveTurn, context.Context) {
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	lt := &liveTurn{id: id, cancel: cancel, subs: map[chan frame]struct{}{}, cancelC: make(chan struct{})}
-	go func() {
-		sink := &webSink{server: s, turn: lt}
-		auto := func() bool { return s.opts.Approval == "all_safe" }
-		ask := interaction.NewPolicy(auto, &webTransport{turn: lt})
-		res := s.opts.StartTurn(tctx, req, sink, ask)
-		lt.finish(res.ExitCode)
-		s.turnMu.Lock()
-		if s.active == lt {
-			s.active = nil
-		}
-		s.turnMu.Unlock()
-	}()
+	lt := &liveTurn{id: randomID(), session: sessionID, cancel: cancel, subs: map[chan frame]struct{}{}, cancelC: make(chan struct{})}
 	return lt, tctx
+}
+
+// runTurn runs one turn on the shared core and closes its stream.
+func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
+	req.SessionID = lt.session
+	sink := &webSink{server: s, turn: lt}
+	auto := func() bool { return s.opts.Approval == "all_safe" }
+	ask := interaction.NewPolicy(auto, &webTransport{turn: lt})
+	res := s.opts.StartTurn(tctx, req, sink, ask)
+	lt.finish(res.ExitCode)
+	s.turnMu.Lock()
+	if s.active == lt {
+		s.active = nil
+	}
+	s.turnMu.Unlock()
 }
 
 func (lt *liveTurn) finish(code int) {
@@ -108,6 +116,12 @@ type webSink struct {
 func (w *webSink) WantsPlanEvents() bool { return true }
 
 func (w *webSink) Emit(e event.Event) {
+	if started, ok := e.(event.TurnStarted); ok && w.turn.session != "" {
+		// The turn belongs to the session the server resolved before the run,
+		// so the opening frame names it for the page.
+		started.Session = w.turn.session
+		e = started
+	}
 	data, err := event.Marshal(e)
 	if err != nil {
 		return
@@ -124,14 +138,28 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
+	session := r.URL.Query().Get("session")
 	s.turnMu.Lock()
-	lt := s.active
-	if lt == nil {
-		lt = s.last
-	}
+	active := s.active
+	last := s.last
 	s.turnMu.Unlock()
+	var lt *liveTurn
+	if session != "" {
+		// A session stream exists only while that session's turn is the active
+		// one; a finished turn is never replayed on a session stream.
+		if active == nil || active.session != session {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		lt = active
+	} else {
+		lt = active
+		if lt == nil {
+			lt = last
+		}
+	}
 	if lt == nil {
-		if r.URL.Query().Get("session") != "" || r.URL.Query().Get("turn") != "" {
+		if r.URL.Query().Get("turn") != "" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -250,11 +278,47 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "busy", "a turn is already running in this process")
 		return
 	}
-	lt, _ := s.newTurn(r.Context(), req)
+	sessionID, status, code, message := s.turnSessionID(r.Context(), req)
+	if status != 0 {
+		s.turnMu.Unlock()
+		writeError(w, status, code, message)
+		return
+	}
+	lt, tctx := s.newTurn(r.Context(), sessionID)
 	s.active = lt
 	s.last = lt
 	s.turnMu.Unlock()
-	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": ""})
+	go s.runTurn(tctx, req, lt)
+	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})
+}
+
+// turnSessionID resolves the session for one turn. A given id must exist; an
+// absent one creates a new session, so a turn never resumes an older session
+// by cwd or idle time. A nil session service leaves the id empty.
+func (s *Server) turnSessionID(ctx context.Context, req TurnRequest) (string, int, string, string) {
+	if s.opts.Sessions == nil {
+		if req.SessionID != "" {
+			return "", http.StatusNotFound, "not_found", "session not found"
+		}
+		return "", 0, "", ""
+	}
+	if req.SessionID != "" {
+		if _, err := s.opts.Sessions.SessionByID(ctx, req.SessionID); err != nil {
+			return "", http.StatusNotFound, "not_found", "session not found"
+		}
+		return req.SessionID, 0, "", ""
+	}
+	title := req.Text
+	if utf8.RuneCountInString(title) > 80 {
+		title = string([]rune(title)[:80])
+	}
+	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
+		Profile: s.opts.Profile, CWD: s.opts.CWD, Mode: req.Intent, Title: title,
+	})
+	if err != nil {
+		return "", http.StatusInternalServerError, "internal", "could not create session"
+	}
+	return id, 0, "", ""
 }
 
 func (s *Server) modelAllowed(name string) bool {
