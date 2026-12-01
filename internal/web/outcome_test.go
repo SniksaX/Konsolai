@@ -16,6 +16,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -23,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
@@ -347,5 +350,46 @@ func TestClosedClientTurnKeepsRunning(t *testing.T) {
 	ended := assertOneEnded(t, tail)
 	if ended.Status != "finished" || ended.ExitCode != 0 {
 		t.Fatalf("turn after the consumer left ended %+v, want finished/0", ended)
+	}
+}
+
+// TestTurnWithoutCoreEventsEndsOnce covers a starter that returns an exit code
+// without publishing a single event (a pre-turn configuration failure): the
+// server still publishes exactly one turn_ended plus stream_closed and frees
+// the slot.
+func TestTurnWithoutCoreEventsEndsOnce(t *testing.T) {
+	server := startApprovalSiteTuned(t, "ask", approvalAnswerDecision, nil, nil,
+		func(_ config.Profile, _ *llm.Client, _ *testsupport.ScriptedProvider, _ string) web.StartTurn {
+			return func(context.Context, web.TurnRequest, event.Sink, interaction.Interactor) turn.Result {
+				return turn.Result{ExitCode: 1}
+			}
+		})
+	turnID, _ := server.postTurnIDs("hello", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	frames := stream.collectUntilClosed()
+	ended := assertOneEnded(t, frames)
+	if ended.Status != "failed" || ended.ExitCode != 1 {
+		t.Fatalf("event-less turn ended %+v, want failed/1", ended)
+	}
+	assertSanitizedReason(t, ended.Reason)
+	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
+		t.Fatalf("active turn after an event-less failure: status %d, want 204", status)
+	}
+}
+
+// TestNoStarterKeepsTurnEndpointsClosed covers the unwired adapter: the turn
+// endpoint is 501 and there is never an active turn, so a page sees a clear
+// not-wired answer instead of a stuck process.
+func TestNoStarterKeepsTurnEndpointsClosed(t *testing.T) {
+	server := startApprovalSiteTuned(t, "ask", approvalAnswerDecision, nil, nil,
+		func(config.Profile, *llm.Client, *testsupport.ScriptedProvider, string) web.StartTurn {
+			return nil
+		})
+	if status, body := server.postTurnRaw("hello", ""); status != http.StatusNotImplemented {
+		t.Fatalf("POST turn without a starter: status %d body %s, want 501", status, body)
+	}
+	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
+		t.Fatalf("active turn without a starter: status %d, want 204", status)
 	}
 }
