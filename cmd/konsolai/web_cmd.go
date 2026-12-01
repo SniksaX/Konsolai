@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
@@ -79,8 +81,22 @@ func runWebCommand(args []string) int {
 	mem.SetIsolatedTimeout(profile.IsolatedTimeout())
 	client := llm.New(profile.MainEndpoint(), profile.MainModelID())
 	applyModelOptions(client, profile, profile.Roles.Main)
+	client.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
+	client.SetThinkKwargs(profile.MainThinking())
 	if profile.Main().Context > 0 {
 		client.PinContext(profile.Main().Context)
+	}
+	client.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
+	var fastClient *llm.Client
+	if profile.FastOn() {
+		fastClient = llm.NewFast(profile.FastEndpoint(), profile.FastModelID())
+		applyModelOptions(fastClient, profile, profile.Roles.Fast)
+		fastClient.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
+		fastClient.SetThinkKwargs(profile.FastThinking())
+		if fm, ok := profile.FastModel(); ok && fm.Context > 0 {
+			fastClient.PinContext(fm.Context)
+		}
+		fastClient.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
 	}
 	var askMu sync.Mutex
 	var activeAsk interaction.Interactor
@@ -97,9 +113,23 @@ func runWebCommand(args []string) int {
 	}
 	rt := corestate.New(corestate.Options{RemotePrompt: remoteAsk, RemoteInteractive: func() bool { return true }})
 	client.SetRuntime(rt)
+	if fastClient != nil {
+		fastClient.SetRuntime(rt)
+	}
+	// The private MCP-server confirmation reaches the page through the same
+	// interactor as the plan questions; turn.Runner rebinds the hook per turn.
+	var mcpRT *turn.MCPRuntime
+	if len(profile.MCP.Servers) > 0 {
+		if m, mcpErr := turn.NewMCPRuntime(profile, filepath.Clean(cwd), version); mcpErr != nil {
+			fmt.Fprintln(os.Stderr, "konsolai web: mcp:", mcpErr)
+		} else {
+			mcpRT = m
+			defer mcpRT.Close()
+		}
+	}
 	startTurn := app.WebStarter(app.WebStarterOptions{
-		Profile: profile, Config: configSvc, Client: client, Mem: mem,
-		Runtime: rt, Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
+		Profile: profile, Config: configSvc, Client: client, FastClient: fastClient, Mem: mem,
+		Runtime: rt, MCPRuntime: mcpRT, Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
 	})
 	// GET /api/status probes the endpoint behind each exposed model name. The
 	// endpoint and key stay in this package; the page only gets the label.
