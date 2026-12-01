@@ -36,6 +36,7 @@ type Service interface {
 	CreateSession(ctx context.Context, ns store.NewSession) (string, error)
 	RecentSessions(ctx context.Context, profile string, projectID *int64, cwd string, idle time.Duration, limit int) ([]store.RecentSession, error)
 	EndSession(ctx context.Context, id, status string) error
+	UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error
 	SessionByID(ctx context.Context, id string) (store.Session, error)
 	LoadMessages(ctx context.Context, sessionID string) ([]store.Message, error)
 	SetCompact(ctx context.Context, id string, upto int, summary string) error
