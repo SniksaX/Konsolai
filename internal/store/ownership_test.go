@@ -121,10 +121,13 @@ func TestCloseDeadOwnedSessions(t *testing.T) {
 			t.Fatalf("closed session %s has no ended_at", id)
 		}
 	}
-	// A second cleanup finds nothing left to close: it is not repeated work.
-	again, err := s.CloseDeadOwnedSessions(ctx, me, 24*time.Hour)
+	// A second cleanup running as ANOTHER live process on the same host also
+	// leaves the live owner's session alone: liveness is judged from the row's
+	// owner, never from the cleanup process's own pid.
+	anotherProcess := Owner{Host: me.Host, PID: os.Getpid() + 1, Start: "another-live-process"}
+	again, err := s.CloseDeadOwnedSessions(ctx, anotherProcess, 24*time.Hour)
 	if err != nil || again != 0 {
-		t.Fatalf("second cleanup closed %d err=%v", again, err)
+		t.Fatalf("cleanup from a second live process closed %d err=%v", again, err)
 	}
 }
 
