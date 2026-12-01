@@ -50,6 +50,7 @@ Fields that were not stored are `null`.
 
 `POST /api/turns` body `{"text": "…", "intent": "answer|lookup|act|build", "model": "optional", "approval": "ask|all_safe", "session_id": "optional"}`
 → `201 {"turn_id": "…", "session_id": "…"}`. An absent `session_id` creates a new session; the process never resumes an older session by cwd or idle time. A given `session_id` continues that stored session. An unknown `session_id` returns `404 {"error":{"code":"not_found","message":"session not found"}}` and starts no turn. A second active turn returns `409 {"error":{"code":"busy","message":"one turn is active in this process"}}`. Viewing sessions stays concurrent.
+The session row exists before the turn starts: the server creates it with a schema-valid placeholder mode and the configured main model, then the turn writes the routed intent, the serving model and the project onto that row.
 The optional `model` is a configured model name from `GET /api/bootstrap`; without it the turn uses the configured main role. The chosen model serves the whole turn on its own endpoint and key, its remote gate applies (a remote choice asks the `remote_confirm` question once per process), `turn_started` names it in `data.model`, and the `stats_ready` serving model is that model. An unknown name returns `400 {"error":{"code":"bad_request","message":"unknown model"}}`.
 The optional `approval` overrides the page approval mode for this turn: `ask` always asks the ordinary questions, `all_safe` auto-answers them. Any other value returns `400 {"error":{"code":"bad_request","message":"unknown approval mode"}}`. A per-turn approval never widens the never-auto questions: a code-running write and a run of a file written earlier in the turn are always asked, and the sensitive-write question does not offer approve-all.
 `POST /api/turns/{id}/cancel` → `204` (the same cancellation as Ctrl+C).
@@ -80,7 +81,7 @@ The stream keeps a per-turn ring buffer; `Last-Event-ID` resumes after that id (
 `{"error":{"code":"unauthorized|forbidden|busy|not_found|bad_request|internal","message":"…"}}` with the matching 4xx/5xx status. Error messages never contain a URL, key, token or file contents.
 
 ## Assets
-`GET /` and `/assets/*` serve the embedded `internal/web/dist` build. Unknown paths return `404`. `index.html` is served for `/`, never for API paths.
+`GET /` and `/assets/*` serve the embedded `internal/web/dist` build. Unknown paths return `404`. `index.html` is served for `/`, never for API paths. `GET /favicon.ico` answers `204 No Content` (the build ships no icon) through the same cookie, Host/Origin and CSP checks as every other route.
 
 ## Additions for the live UI
 
