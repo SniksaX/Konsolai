@@ -379,6 +379,10 @@ kbd.kbd {
   background: var(--warn);
 }
 
+.status-dot--unknown {
+  background: var(--faint);
+}
+
 .status-dot--failed,
 .status-dot--offline {
   background: var(--bad);
