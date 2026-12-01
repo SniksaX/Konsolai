@@ -63,6 +63,21 @@ type Service interface {
 	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
 	ModelRate(ctx context.Context, model string, lastN int) (*float64, error)
 	PruneIfDue(ctx context.Context, retentionDays int) error
+
+	// DeleteSession removes one session of the profile and, by the schema
+	// cascade, its messages, actions, file changes and turn stats. Facts are
+	// never deleted; a project fact's source_session becomes NULL. An unknown,
+	// malformed or foreign id returns ErrSessionNotFound.
+	DeleteSession(ctx context.Context, profile, id string) (HistoryCounts, error)
+	// ClearSessions removes one history scope: every session of the profile when
+	// all is true, otherwise the sessions of cwd's project (or of cwd itself
+	// when cwd is not inside a project). Facts are kept unless includeFacts is
+	// true; the exact fact rules are documented on the backends.
+	ClearSessions(ctx context.Context, profile, cwd string, all, includeFacts bool) (HistoryCounts, error)
+	// RenameSession changes only the title of one session of the profile and
+	// returns the stored (redacted) title. A missing or foreign id returns
+	// ErrSessionNotFound.
+	RenameSession(ctx context.Context, profile, id, title string) (string, error)
 }
 
 // UnknownOwnerStaleAfter is how old a session's activity must be before a
