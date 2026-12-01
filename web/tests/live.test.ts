@@ -244,22 +244,38 @@ test("reduceLive: a reattached replay ignores an older question and keeps the pe
     turn_id: "turn-1",
     session_id: "s1",
     pending_question: { ...QUESTION, question_id: "pending" },
+    last_event_id: 10,
   });
   assert.notEqual(active, null);
   const attached = attachActiveTurn(active as never, NOW);
   assert.equal(attached.question?.question_id, "pending");
 
-  const stale = reduceLive(attached, frame("confirm_required", { question: { ...QUESTION, question_id: "old" } }, "2"), {
+  // Ring replay of an already answered question (id at or below the snapshot).
+  const stale = reduceLive(attached, frame("confirm_required", { question: { ...QUESTION, question_id: "old" } }, "4"), {
     now: NOW + 1,
   });
   assert.equal(stale.question?.question_id, "pending");
 
-  const pending = reduceLive(stale, frame("question", { ...QUESTION, question_id: "pending" }, "3"), { now: NOW + 2 });
+  // The snapshot's pending question is replayed exactly once.
+  const pending = reduceLive(stale, frame("question", { ...QUESTION, question_id: "pending" }, "10"), { now: NOW + 2 });
   assert.equal(pending.question?.question_id, "pending");
 
   // Once the snapshot's question has arrived, a later live question is shown.
-  const next = reduceLive(pending, frame("question", { ...QUESTION, question_id: "next" }, "4"), { now: NOW + 3 });
+  const next = reduceLive(pending, frame("question", { ...QUESTION, question_id: "next" }, "11"), { now: NOW + 3 });
   assert.equal(next.question?.question_id, "next");
+});
+
+test("reduceLive: a replay with no pending question ignores its old question frames", () => {
+  const active = readActiveTurn({ turn_id: "turn-1", session_id: "s1", pending_question: null, last_event_id: 7 });
+  assert.notEqual(active, null);
+  const attached = attachActiveTurn(active as never, NOW);
+  assert.equal(attached.question, null);
+  const stale = reduceLive(attached, frame("confirm_required", { question: { ...QUESTION, question_id: "old" } }, "3"), {
+    now: NOW + 1,
+  });
+  assert.equal(stale.question, null);
+  const live = reduceLive(stale, frame("question", { ...QUESTION, question_id: "fresh" }, "8"), { now: NOW + 2 });
+  assert.equal(live.question?.question_id, "fresh");
 });
 
 test("reduceLive: empty choices are valid and an unknown kind is kept", () => {
@@ -331,6 +347,10 @@ test("readActiveTurn: parses the contract snapshot and rejects malformed ones", 
   assert.equal(active?.session_id, "session-1");
   assert.equal(active?.pending_question?.question_id, "q1");
   assert.equal(active?.last_event_id, "42");
+
+  // The Go server marshals last_event_id as a JSON number.
+  const numeric = readActiveTurn({ turn_id: "turn-3", session_id: "s3", last_event_id: 42 });
+  assert.equal(numeric?.last_event_id, "42");
 
   const idleQuestion = readActiveTurn({
     turn_id: "turn-2",
@@ -439,6 +459,23 @@ test("readQuestion: unknown kind, empty choices and malformed choices", () => {
   assert.equal(question?.detail, "");
   assert.equal(question?.choices.length, 1);
   assert.equal(readQuestion({}), null);
+
+  // Remote and MCP confirmations offer yes/no, which the server maps onto
+  // approve/reject: dropping them would leave the page unanswerable.
+  const yesNo = readQuestion({
+    question_id: "q10",
+    kind: "remote_confirm",
+    title: "Send to the remote host?",
+    detail: "0.0.0.0",
+    choices: [
+      { label: "yes", decision: "yes" },
+      { label: "no", decision: "no" },
+    ],
+  });
+  assert.deepEqual(yesNo?.choices, [
+    { label: "yes", decision: "yes" },
+    { label: "no", decision: "no" },
+  ]);
 });
 
 test("replayFrames: a recorded sequence is deterministic", () => {
