@@ -41,6 +41,14 @@ func (p *Postgres) AppendMessage(ctx context.Context, sessionID string, seq int,
 	return s.AppendMessage(ctx, sessionID, seq, m)
 }
 
+func (p *Postgres) UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.UpdateSessionRoute(ctx, id, mode, model, projectID)
+}
+
 func (p *Postgres) TouchSession(ctx context.Context, id string) error {
 	s, err := p.store()
 	if err != nil {
