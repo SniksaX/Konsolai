@@ -3,6 +3,9 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -36,6 +39,13 @@ type Service interface {
 	CreateSession(ctx context.Context, ns store.NewSession) (string, error)
 	RecentSessions(ctx context.Context, profile string, projectID *int64, cwd string, idle time.Duration, limit int) ([]store.RecentSession, error)
 	EndSession(ctx context.Context, id, status string) error
+	// SetSessionOwner records the process currently working on a session row and
+	// refreshes its activity time; the startup cleanup uses it to tell a dead
+	// owner from a live one.
+	SetSessionOwner(ctx context.Context, id string, o store.Owner) error
+	// CloseDeadOwnedSessions closes as aborted the active sessions whose owner
+	// process is dead, bounded per call; see store.CloseDeadOwnedSessions.
+	CloseDeadOwnedSessions(ctx context.Context, me store.Owner, unknownOlderThan time.Duration) (int64, error)
 	UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error
 	SessionByID(ctx context.Context, id string) (store.Session, error)
 	LoadMessages(ctx context.Context, sessionID string) ([]store.Message, error)
@@ -53,4 +63,42 @@ type Service interface {
 	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
 	ModelRate(ctx context.Context, model string, lastN int) (*float64, error)
 	PruneIfDue(ctx context.Context, retentionDays int) error
+}
+
+// UnknownOwnerStaleAfter is how old a session's activity must be before a
+// startup cleanup closes it as abandoned when the row records no owner at all.
+// Rows without an owner are created before the owner columns existed or by a
+// process that could not identify itself; a live turn refreshes activity at
+// least every 30 s, so 24 h is far beyond any live turn, idle window or
+// heartbeat and a near-live row is never closed.
+const UnknownOwnerStaleAfter = 24 * time.Hour
+
+// cleanupTimeout bounds one startup cleanup: the entry point must never wait on
+// a slow database before it can start.
+const cleanupTimeout = 5 * time.Second
+
+// CleanupDeadSessions is the one startup cleanup shared by the REPL, the
+// one-shot turn and `konsolai web`. It closes only rows whose owner is proven
+// dead (or whose owner is unknown and whose activity is conservatively old),
+// logs one line when it closed something, and is best-effort: a store failure
+// returns 0 and never stops the entry point. It never logs a DSN or a raw store
+// error.
+func CleanupDeadSessions(ctx context.Context, svc Service, owner store.Owner, logw io.Writer) int64 {
+	if svc == nil {
+		return 0
+	}
+	if logw == nil {
+		logw = os.Stderr
+	}
+	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	defer cancel()
+	closed, err := svc.CloseDeadOwnedSessions(ctx, owner, UnknownOwnerStaleAfter)
+	if err != nil {
+		fmt.Fprintln(logw, "konsolai: session cleanup skipped: store error")
+		return 0
+	}
+	if closed > 0 {
+		fmt.Fprintf(logw, "konsolai: closed %d session(s) left active by a dead process\n", closed)
+	}
+	return closed
 }
