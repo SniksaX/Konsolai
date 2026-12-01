@@ -145,7 +145,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 
 	cands := FindCandidates(ctx, mem, r.Profile, projectID, cwd)
 	routerCands := ToIntentCandidates(cands)
-	if req.New || req.ResumeSession != "" {
+	if req.New || req.ResumeSession != "" || req.SessionID != "" {
 		routerCands = nil
 	}
 	root := repo.Root(cwd)
@@ -201,9 +201,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 
 	var picked ResumeCandidate
-	if req.ResumeSession != "" {
+	switch {
+	case req.SessionID != "":
+		picked = loadSessionByID(ctx, mem, req.SessionID, cands)
+		picked.ID = req.SessionID
+	case req.ResumeSession != "":
 		picked = loadSessionByID(ctx, mem, req.ResumeSession, cands)
-	} else {
+	default:
 		picked = ApplyResume(req.New, dec, cands)
 	}
 	if picked.ID != "" && len(picked.Messages) == 0 {
@@ -228,7 +232,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if len(history) > 0 {
 		history = agent.LeanResume(history, client.TokensPerChar())
-		if req.ResumeSession == "" {
+		if req.ResumeSession == "" && req.SessionID == "" {
 			r.printContinue(picked.Title)
 		}
 	}
