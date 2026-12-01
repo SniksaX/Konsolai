@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -440,4 +441,87 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 		r.Sink.Emit(event.AnswerEnded{Text: answer, Kind: event.AnswerFinal})
 	}
 	return Result{SessionID: sessionID, Intent: string(intent.Answer), ExitCode: 0, Answer: answer}
+}
+
+// DefaultSessionHeartbeat is how often a running turn refreshes its session
+// row's activity. A live turn must never look abandoned to another process's
+// startup cleanup; the default stays well below any cleanup threshold.
+const DefaultSessionHeartbeat = 30 * time.Second
+
+var (
+	// processOwner is set once by each entry point before it runs a turn. It is
+	// process-wide because owner identity is a property of the process, not of
+	// one turn.
+	processOwner atomic.Pointer[store.Owner]
+	// heartbeatIntervalNs overrides DefaultSessionHeartbeat in tests.
+	heartbeatIntervalNs atomic.Int64
+)
+
+// SetProcessOwner records this process's owner identity for the session rows it
+// opens. Entries call it once at startup; tests may call it (and reset it with
+// the zero Owner).
+func SetProcessOwner(o store.Owner) {
+	processOwner.Store(&o)
+}
+
+// SetSessionHeartbeat overrides the activity refresh interval; zero restores
+// the default. Test-only seam: production never changes it.
+func SetSessionHeartbeat(d time.Duration) {
+	heartbeatIntervalNs.Store(int64(d))
+}
+
+func currentProcessOwner() (store.Owner, bool) {
+	o := processOwner.Load()
+	if o == nil || o.Host == "" || o.PID <= 0 {
+		return store.Owner{}, false
+	}
+	return *o, true
+}
+
+func sessionHeartbeatInterval() time.Duration {
+	if ns := heartbeatIntervalNs.Load(); ns > 0 {
+		return time.Duration(ns)
+	}
+	return DefaultSessionHeartbeat
+}
+
+// RecordSessionOwner stamps the owning process onto one session row and
+// refreshes its activity. It is best-effort: a failed write never stops or
+// fails the turn, because ownership only guides another process's cleanup.
+func RecordSessionOwner(ctx context.Context, mem *memory.Guard, sessionID string) {
+	owner, ok := currentProcessOwner()
+	if !ok || sessionID == "" {
+		return
+	}
+	svc := mem.Service()
+	if svc == nil {
+		return
+	}
+	_ = svc.SetSessionOwner(ctx, sessionID, owner)
+}
+
+// startSessionHeartbeat refreshes the session row while the turn runs, so a
+// live turn is never mistaken for an abandoned one. The returned function stops
+// the refresher; it is safe to call once (runTurn defers it).
+func startSessionHeartbeat(ctx context.Context, mem *memory.Guard, sessionID string) func() {
+	svc := mem.Service()
+	if svc == nil || sessionID == "" {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(sessionHeartbeatInterval())
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = svc.TouchSession(ctx, sessionID)
+			}
+		}
+	}()
+	return func() { close(done) }
 }
