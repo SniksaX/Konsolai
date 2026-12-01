@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -41,6 +44,9 @@ type TurnRequest struct {
 	Model     string
 	Approval  string `json:"approval"`
 	SessionID string `json:"session_id"`
+	// UpdateRouting marks a turn whose session row the server pre-created with
+	// a placeholder; the core writes the routed intent and serving model back.
+	UpdateRouting bool `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
@@ -76,6 +82,10 @@ type Options struct {
 	StatusProbe StatusProbe
 	// statusRefresh overrides the 30 s cache window in tests.
 	statusRefresh time.Duration
+
+	// LogWriter receives the server's error log (session creation failures).
+	// Nil writes to os.Stderr; tests pass a buffer.
+	LogWriter io.Writer
 }
 
 // Server is the local web adapter.
@@ -228,6 +238,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.index)
 	mux.HandleFunc("/assets/", s.asset)
+	mux.HandleFunc("/favicon.ico", s.favicon)
 	mux.HandleFunc("/api/bootstrap", s.bootstrap)
 	mux.HandleFunc("/api/status", s.status)
 	mux.HandleFunc("/api/sessions", s.sessions)
@@ -246,6 +257,46 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+// favicon answers the browser's automatic icon request. There is no icon in the
+// embedded build, so the route answers 204; it goes through the same security
+// middleware (token cookie, Host/Origin, CSP) as every other route.
+func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeSessionCreateError logs the full session-creation failure on the server
+// log and returns the contract 500 with a short stable cause. The body never
+// carries SQL, a query, a connection string or a credential.
+func (s *Server) writeSessionCreateError(w http.ResponseWriter, err error) {
+	logw := s.opts.LogWriter
+	if logw == nil {
+		logw = os.Stderr
+	}
+	fmt.Fprintf(logw, "konsolai web: create session: %v\n", err)
+	writeError(w, http.StatusInternalServerError, "internal", "could not create session: "+sessionErrorCause(err))
+}
+
+// sessionErrorCause classifies a session-store error into one short stable
+// phrase; the full error is logged separately.
+func sessionErrorCause(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "23514"), strings.Contains(msg, "check constraint"):
+		return "invalid session row"
+	case strings.Contains(msg, "23503"), strings.Contains(msg, "foreign key"):
+		return "unknown project"
+	case strings.Contains(msg, "deadline"), strings.Contains(msg, "timeout"):
+		return "database timeout"
+	case strings.Contains(msg, "connection refused"), strings.Contains(msg, "no such host"), strings.Contains(msg, "connect"):
+		return "database unavailable"
+	}
+	return "database error"
 }
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
