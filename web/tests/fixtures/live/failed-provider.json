@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "scenario": "failed-provider",
+  "description": "a turn whose model endpoint fails: the turn ends failed instead of looking finished",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "thinking",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 1,
+          "status": "failed"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 1,
+        "status": "failed"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "failed",
+      "exit_code": 1
+    },
+    "cards": []
+  }
+}
