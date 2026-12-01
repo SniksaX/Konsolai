@@ -31,6 +31,12 @@ type RunnerOptions struct {
 	Version    string
 	SlashHelp  string
 
+	// MCPRuntime is the process MCP runtime (turn.NewMCPRuntime). The terminal
+	// and the web entry point build it once and pass it here so the runner and
+	// the MCP tool bridge share the process corestate.
+	MCPRuntime *turn.MCPRuntime
+	// MCPPrivateConfirm asks once per process before a remote main model sees a
+	// private MCP server. Nil refuses by default; --yes skips the prompt.
 	MCPPrivateConfirm func(server string) (bool, error)
 	OpenConfirm       func(bool) (agent.Confirmer, func(), error)
 	ToolBusy          func(label string) func()
@@ -38,7 +44,7 @@ type RunnerOptions struct {
 }
 
 // NewRunner returns a runner wired with the shared fields. Frontend-specific
-// fields (sink, runtime, MCP private hook) are set by the caller when known.
+// fields (sink, per-turn confirmer) are set by the caller when they are known.
 func NewRunner(o RunnerOptions) *turn.Runner {
 	r := &turn.Runner{
 		Profile:    o.Profile,
@@ -50,6 +56,9 @@ func NewRunner(o RunnerOptions) *turn.Runner {
 		Err:        o.Err,
 		Version:    o.Version,
 		SlashHelp:  o.SlashHelp,
+	}
+	if o.MCPRuntime != nil {
+		r.MCPRuntime = o.MCPRuntime
 	}
 	if o.MCPPrivateConfirm != nil {
 		r.MCPPrivateConfirm = o.MCPPrivateConfirm
