@@ -26,6 +26,7 @@ import {
   setOptimisticUser,
   setReconnecting,
   setStopping,
+  shouldRestartStream,
   tickLive,
 } from "./live";
 import type { LiveState, LiveTurn } from "./live";
@@ -141,6 +142,7 @@ export function App(): React.ReactElement {
   const [live, setLive] = React.useState<LiveState>(() => createLiveState());
   const [serverTurn, setServerTurn] = React.useState<ActiveTurn | null>(null);
   const [streamState, setStreamState] = React.useState<StreamState>("idle");
+  const [streamEpoch, setStreamEpoch] = React.useState(0);
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
@@ -160,9 +162,11 @@ export function App(): React.ReactElement {
   const liveRef = React.useRef<LiveState>(live);
   const serverTurnRef = React.useRef<ActiveTurn | null>(serverTurn);
   const activeApiMissingRef = React.useRef(false);
+  const streamStateRef = React.useRef<StreamState>(streamState);
   selectedIdRef.current = selectedId;
   liveRef.current = live;
   serverTurnRef.current = serverTurn;
+  streamStateRef.current = streamState;
 
   const resetLive = React.useCallback((): void => {
     setLive(createLiveState());
@@ -529,11 +533,15 @@ export function App(): React.ReactElement {
     }
     const followed = liveRef.current.turn;
     if (followed !== null && followed.id === active.turn_id) {
-      // Already following this turn: do not rebuild the live view.
+      // Already following this turn: do not rebuild the live view, but reopen
+      // the stream if a previous connection stopped for good.
       serverTurnRef.current = active;
       setServerTurn(active);
       if (followed.pending) {
         setLive((previous) => markTurnId(previous, active.turn_id, active.session_id));
+      }
+      if (shouldRestartStream(streamStateRef.current)) {
+        setStreamEpoch((epoch) => epoch + 1);
       }
       return;
     }
@@ -643,7 +651,9 @@ export function App(): React.ReactElement {
           }
           const probe = client.activeTurn;
           if (probe === undefined) {
-            refreshRef.current();
+            // Older server without the active-turn API: no way to ask, so fall
+            // back to the old settle-and-refresh behaviour.
+            handleServerIdle();
             return;
           }
           let active: ActiveTurn | null = null;
@@ -714,6 +724,7 @@ export function App(): React.ReactElement {
     onTurnStreamClosed,
     onStreamError,
     probeActive,
+    streamEpoch,
   ]);
 
   // C4: running durations tick once per second while a turn is followed; no
