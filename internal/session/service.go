@@ -49,6 +49,14 @@ type Service interface {
 	UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error
 	SessionByID(ctx context.Context, id string) (store.Session, error)
 	LoadMessages(ctx context.Context, sessionID string) ([]store.Message, error)
+	// LoadMessagesPage loads one bounded page of messages, oldest→newest inside
+	// the page; a positive beforeSeq selects messages older than that seq and
+	// the bool reports whether older messages remain.
+	LoadMessagesPage(ctx context.Context, sessionID string, limit, beforeSeq int) ([]store.Message, bool, error)
+	// ListActionsPage loads the newest bounded page of actions.
+	ListActionsPage(ctx context.Context, sessionID string, limit int) ([]store.ActionRow, bool, error)
+	// ListFileChangesPage loads the newest bounded page of file changes.
+	ListFileChangesPage(ctx context.Context, sessionID string, limit int) ([]store.FileChangeRow, bool, error)
 	SetCompact(ctx context.Context, id string, upto int, summary string) error
 	ListFacts(ctx context.Context, profile string, projectID *int64) (user, project []store.Fact, err error)
 	NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]store.ListedSession, error)
