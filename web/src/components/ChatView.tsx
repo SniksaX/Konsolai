@@ -14,7 +14,7 @@ import type {
   TurnOutcome,
   TurnStats,
 } from "../types";
-import { lookupCommand, paletteEntries, parseSlashInput } from "../commands";
+import { lookupCommand, paletteEntries, parseSlashInput, readCommandInfo } from "../commands";
 import type { PaletteEntry } from "../commands";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
@@ -784,7 +784,13 @@ export function Composer({
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const serverCommands = Array.isArray(commands) ? commands.filter((command) => command !== null && typeof command === "object") : [];
+  const serverCommands: readonly CommandInfo[] = [];
+  for (const raw of Array.isArray(commands) ? commands : []) {
+    const command = readCommandInfo(raw);
+    if (command !== null) {
+      (serverCommands as CommandInfo[]).push(command);
+    }
+  }
   const suggestions = paletteEntries(serverCommands, text, paletteHidden);
   const canSend = !disabled && text.trim().length > 0;
   const selected = suggestions.length > 0 ? suggestions[Math.min(paletteIndex, suggestions.length - 1)] : undefined;
