@@ -50,6 +50,8 @@ func newTestServer(t *testing.T, start StartTurn) (*Server, *http.Client, string
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+	u, _ := url.Parse(ts)
+	client.Transport = originTransport{base: http.DefaultTransport, origin: u.Scheme + "://" + u.Host}
 	return srv, client, ts
 }
 
