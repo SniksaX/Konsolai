@@ -19,7 +19,7 @@ import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { TrajectoryView } from "../src/components/TrajectoryView";
-import { ApiClient } from "../src/api";
+import { ApiClient, ApiError } from "../src/api";
 import { readCommandResult } from "../src/commands";
 import type { CommandInfo, CommandRun, ResultItem } from "../src/commands";
 import { KNOWN_FRAME_TYPES, createLiveState, reduceLive } from "../src/live";
@@ -1258,4 +1258,74 @@ test("TopBar renders the Changes tab and disables it when unavailable", () => {
   );
   assert.match(disabled, /id="tab-changes"/);
   assert.match(disabled, /disabled=""/);
+});
+
+test("ApiClient sends the WEB-18 requests to the documented endpoints", async () => {
+  const calls: { readonly url: string; readonly method: string; readonly body: string | null }[] = [];
+  const realFetch = globalThis.fetch;
+  const replies: unknown[] = [{ ok: true, status: 200, json: async () => ({}) }];
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      body: init?.body === undefined || init.body === null ? null : String(init.body),
+    });
+    return replies[0] as Response;
+  }) as unknown as typeof fetch;
+  try {
+    const client = new ApiClient();
+    await client.commands();
+    await client.runCommand({ name: "history", args: ["5"] });
+    await client.session("s1", { before: "cursor-1", limit: 5 });
+    await client.renameSession("s1", "New title");
+    await client.deleteSession("s1");
+    await client.clearHistoryMetadata();
+    await client.clearSessions({ scope: "all", include_facts: true, confirm: "clear all history" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(
+    calls.map((call) => `${call.method} ${call.url}`),
+    [
+      "GET /api/commands",
+      "POST /api/commands/run",
+      "GET /api/sessions/s1?before=cursor-1&limit=5",
+      "PATCH /api/sessions/s1",
+      "DELETE /api/sessions/s1",
+      "GET /api/sessions/clear",
+      "POST /api/sessions/clear",
+    ],
+  );
+  assert.deepEqual(JSON.parse(calls[1]?.body ?? "{}"), { name: "history", args: ["5"] });
+  assert.deepEqual(JSON.parse(calls[3]?.body ?? "{}"), { title: "New title" });
+  assert.deepEqual(JSON.parse(calls[6]?.body ?? "{}"), {
+    scope: "all",
+    include_facts: true,
+    confirm: "clear all history",
+  });
+});
+
+test("ApiClient surfaces the history error bodies as readable ApiError", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => ({
+    ok: false,
+    status: 409,
+    statusText: "Conflict",
+    json: async () => ({ error: { code: "busy", message: "a turn is running in this session; stop it before deleting" } }),
+  })) as unknown as typeof fetch;
+  try {
+    const client = new ApiClient();
+    await assert.rejects(
+      () => client.deleteSession("s1"),
+      (error: unknown) => {
+        assert.equal(error instanceof ApiError, true);
+        assert.equal((error as ApiError).status, 409);
+        assert.equal((error as ApiError).code, "busy");
+        assert.match((error as Error).message, /stop it before deleting/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
