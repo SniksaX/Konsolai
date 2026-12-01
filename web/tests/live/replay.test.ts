@@ -321,3 +321,226 @@ test("the reattach fixture resumes from the active-turn snapshot and replays its
     "a stale replayed question was accepted",
   );
 });
+
+// ---------------------------------------------------------------------------
+// WEB-18 Q1: recorded page request/response scenarios (web/tests/fixtures/live/
+// api/*.json). The T1 fixtures above are SSE frame sequences replayed through
+// the live reducer; these are the page's non-stream exchanges (commands, session
+// rename/delete, history clear, later bounded pages) recorded through the real
+// server. Here the recorded bodies are replayed through the same defensive
+// readers the page uses, so a server contract change that the page cannot read
+// fails this test even before the SSR render tests run.
+// ---------------------------------------------------------------------------
+
+const API_FIXTURES = join(HERE, "..", "fixtures", "live", "api");
+
+interface APIStep {
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly body?: unknown;
+}
+
+interface APIFixture {
+  readonly version: number;
+  readonly scenario: string;
+  readonly description: string;
+  readonly steps: readonly APIStep[];
+  readonly expect: { readonly cards: readonly string[] };
+}
+
+function loadAPIFixtures(): APIFixture[] {
+  return readdirSync(API_FIXTURES)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => JSON.parse(readFileSync(join(API_FIXTURES, name), "utf8")) as APIFixture);
+}
+
+function apiFixture(scenario: string): APIFixture {
+  const fixture = loadAPIFixtures().find((item) => item.scenario === scenario);
+  assert.ok(fixture !== undefined, `API fixture ${scenario} is missing`);
+  return fixture;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+  return value as Record<string, unknown>;
+}
+
+function rows(value: unknown): readonly unknown[] {
+  assert.ok(Array.isArray(value));
+  return value as readonly unknown[];
+}
+
+test("the recorded API fixture set covers the WEB-18 page contract", () => {
+  const fixtures = loadAPIFixtures();
+  assert.ok(fixtures.length >= 8, `expected the page API matrix, found ${fixtures.length} fixtures`);
+  const names = new Set(fixtures.map((fixture) => fixture.scenario));
+  for (const required of [
+    "commands-list",
+    "command-history",
+    "command-refusals",
+    "session-rename",
+    "session-delete",
+    "history-clear-metadata",
+    "history-clear-project",
+    "history-clear-all",
+    "session-paging",
+  ]) {
+    assert.ok(names.has(required), `the ${required} API fixture is missing`);
+  }
+  for (const fixture of fixtures) {
+    assert.equal(fixture.version, 2, `${fixture.scenario}: fixture version`);
+    assert.ok(fixture.steps.length > 0, `${fixture.scenario}: no steps`);
+    assert.ok(fixture.expect.cards.length > 0, `${fixture.scenario}: no expected cards`);
+    for (const step of fixture.steps) {
+      assert.ok(typeof step.method === "string" && step.method.length > 0);
+      assert.ok(step.path.startsWith("/api/"), `${fixture.scenario}: step path ${step.path}`);
+      assert.ok(step.status >= 200 && step.status < 600, `${fixture.scenario}: step status ${step.status}`);
+    }
+  }
+});
+
+test("the command list fixture is the documented class split and only data runs", () => {
+  const listing = apiFixture("commands-list");
+  assert.equal(listing.steps.length, 1);
+  const body = record(listing.steps[0]?.body);
+  const commands = rows(body["commands"]).map((item) => record(item));
+  assert.ok(commands.length > 30, `command list has ${commands.length} rows`);
+  const counts: Record<string, number> = {};
+  const byName = new Map<string, Record<string, unknown>>();
+  for (const command of commands) {
+    const name = typeof command["name"] === "string" ? command["name"] : "";
+    const className = typeof command["class"] === "string" ? command["class"] : "";
+    assert.ok(name.length > 0 && typeof command["summary"] === "string");
+    counts[className] = (counts[className] ?? 0) + 1;
+    byName.set(name, command);
+    if (command["runnable"] === true) {
+      assert.equal(className, "data", `runnable command ${name} has class ${className}`);
+    }
+  }
+  assert.equal(counts["data"], 18);
+  assert.equal(counts["interactive"], 9);
+  assert.equal(counts["terminal_only"], 10);
+  assert.equal(byName.get("set")?.["runnable"], false);
+  assert.equal(byName.get("exit")?.["runnable"], false);
+  assert.equal(byName.get("history")?.["runnable"], true);
+});
+
+test("the data command fixture replays as a table result the page can render", () => {
+  const run = apiFixture("command-history");
+  assert.equal(run.steps.length, 1);
+  assert.equal(run.steps[0]?.status, 200);
+  const body = record(run.steps[0]?.body);
+  assert.equal(body["command"], "history");
+  assert.equal(body["exit_code"], 0);
+  const result = record(body["result"]);
+  assert.equal(result["version"], 1);
+  const items = rows(result["items"]).map((item) => record(item));
+  assert.ok(items.length > 0);
+  for (const item of items) {
+    assert.equal(item["version"], 1);
+    assert.equal(item["type"], "table");
+    const data = record(item["data"]);
+    const tableRows = rows(data["rows"]);
+    assert.ok(tableRows.length > 0, "the history result table has no rows");
+    for (const row of tableRows) {
+      assert.ok(rows(row).length > 0);
+      for (const cell of rows(row)) {
+        const value = record(cell);
+        assert.ok(typeof value["text"] === "string");
+      }
+    }
+  }
+});
+
+test("the refused command fixture keeps the exact refusal contract", () => {
+  const refusals = apiFixture("command-refusals");
+  assert.equal(refusals.steps.length, 2);
+  const forbidden = refusals.steps[0];
+  assert.equal(forbidden?.status, 403);
+  const forbiddenBody = record(record(forbidden?.body)["error"]);
+  assert.equal(forbiddenBody["code"], "forbidden");
+  assert.equal(forbiddenBody["message"], "command is not runnable from the web page");
+  const unknown = refusals.steps[1];
+  assert.equal(unknown?.status, 400);
+  const unknownBody = record(record(unknown?.body)["error"]);
+  assert.equal(unknownBody["code"], "bad_request");
+  assert.equal(unknownBody["message"], "unknown command");
+});
+
+test("the rename fixture carries the normalized title through every read", () => {
+  const rename = apiFixture("session-rename");
+  assert.equal(rename.steps.length, 3);
+  const patch = record(rename.steps[0]?.body);
+  assert.equal(patch["title"], "Renamed title");
+  const sessionID = patch["id"];
+  assert.ok(typeof sessionID === "string" && sessionID.length > 0);
+  const list = rows(record(rename.steps[1]?.body)["projects"]).map((project) => record(project));
+  const listed = list.flatMap((project) => rows(project["sessions"]).map((row) => record(row)));
+  assert.ok(listed.some((row) => row["title"] === "Renamed title"));
+  const detail = record(rename.steps[2]?.body);
+  assert.equal(detail["id"], sessionID);
+  assert.equal(detail["title"], "Renamed title");
+});
+
+test("the delete fixture removes the session and turns its detail into a plain 404", () => {
+  const remove = apiFixture("session-delete");
+  assert.equal(remove.steps.length, 3);
+  assert.equal(remove.steps[0]?.status, 204);
+  assert.equal(remove.steps[1]?.status, 404);
+  const notFound = record(record(remove.steps[1]?.body)["error"]);
+  assert.equal(notFound["code"], "not_found");
+  assert.equal(notFound["message"], "session not found");
+  const projects = rows(record(remove.steps[2]?.body)["projects"]);
+  assert.equal(projects.length, 0, "the session list still has a project after the delete");
+});
+
+test("the paging fixture keeps the bounded pages and the validated 400s", () => {
+  const fixture = apiFixture("session-paging");
+  assert.equal(fixture.steps.length, 4);
+  const first = record(fixture.steps[0]?.body);
+  const firstMessages = rows(first["messages"]).map((message) => record(message));
+  assert.equal(firstMessages.length, 2);
+  assert.equal(first["has_more"], true);
+  assert.ok(typeof first["next_cursor"] === "string" && (first["next_cursor"] as string).length > 0);
+  const second = record(fixture.steps[1]?.body);
+  const older = rows(second["messages"]).map((message) => record(message));
+  assert.ok(older.length > 0, "the older page is empty");
+  const firstOldest = Math.min(...firstMessages.map((message) => message["seq"] as number));
+  for (const message of older) {
+    assert.ok((message["seq"] as number) < firstOldest, "the older page overlaps the first page");
+  }
+  for (const step of [fixture.steps[2], fixture.steps[3]]) {
+    assert.equal(step?.status, 400);
+    const error = record(record(step?.body)["error"]);
+    assert.equal(error["code"], "bad_request");
+    assert.ok(error["message"] === "invalid limit" || error["message"] === "invalid cursor");
+  }
+});
+
+test("the clear fixtures keep the scope phrases and the deleted counts", () => {
+  const metadata = record(apiFixture("history-clear-metadata").steps[0]?.body);
+  const scopes = rows(metadata["scopes"]).map((scope) => record(scope));
+  assert.deepEqual(
+    scopes.map((scope) => [scope["scope"], scope["confirm"]]),
+    [
+      ["project", "clear project history"],
+      ["all", "clear all history"],
+    ],
+  );
+  assert.equal(metadata["include_facts_default"], false);
+  for (const name of ["history-clear-project", "history-clear-all"]) {
+    const fixture = apiFixture(name);
+    const body = record(fixture.steps[0]?.body);
+    const deleted = record(body["deleted"]);
+    assert.ok(typeof deleted["sessions"] === "number" && (deleted["sessions"] as number) > 0, `${name}: no session count`);
+    assert.equal(body["include_facts"], false);
+    assert.equal(deleted["user_facts"], 0);
+    assert.equal(deleted["project_facts"], 0);
+  }
+  // clear all keeps another profile's session readable (the recorded detail).
+  const clearAll = apiFixture("history-clear-all");
+  assert.equal(clearAll.steps[1]?.status, 200);
+  assert.equal(record(clearAll.steps[1]?.body)["title"], "Another profile session");
+});
