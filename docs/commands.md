@@ -77,6 +77,9 @@ A session is recorded as `finished` on 0, `aborted` on 3 and 130, and `failed` o
 Memory is off when `database.url` is empty. The first store error disables it for the process and prints one line.
 
 - `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n.
+- `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
+- `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
+- Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
 - `/undo` restores files changed in recent sessions.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
