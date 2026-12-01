@@ -10,7 +10,7 @@ Opening the token URL exchanges it for an `HttpOnly`, `SameSite=Strict` cookie a
 - The top bar shows the current session title and status, the model chips (model id, role, remote marker and a status dot), the event-stream state and the Chat | Trajectory tabs.
 - Chat shows the user and assistant messages, the streamed answer text, the collapsible Activity group with one line per tool call (in-plan and rejected markers included), plan cards with the plan's steps, files, commands and MCP tools, and question cards.
 - Trajectory shows the events of the selected session on an SVG timeline with input, model and tools lanes, an event list, and an inspector with summary, detail and result tabs.
-- The composer has the message box, the `/` command palette, a model select, an approval-mode select and Send/Stop; Enter sends and Shift+Enter inserts a newline. The footer shows the turn stats (steps, tokens, model and tool time), the last turn's exit code and whether history is saved.
+- The composer has the message box, the `/` command palette, a model select (configured model names from the bootstrap list), an approval-mode select (`ask` or `all_safe`, applied to the next turn) and Send/Stop; Enter sends and Shift+Enter inserts a newline. The footer shows the turn stats (steps, tokens, the model that served the turn and tool time), the last turn's exit code and whether history is saved.
 
 The Go server does the work: the agent loop, plan gate, safety rules, memory and MCP are the same code the terminal runs. The browser renders events and returns answers. The build is embedded in the Go binary, so building or installing the CLI needs no Node.
 
@@ -35,7 +35,7 @@ The plan, outside-plan, code-running write, run-after-write, remote-model and MC
 
 The remote-model confirmation is routed to the page: the first remote call in a process shows the host and what leaves the machine, and the answer holds for the rest of the process. `privacy.allow_remote: false` refuses before any question. The private MCP server confirmation is routed to the page the same way.
 
-The turn runs on the configured main model, and the approval mode the server applies is the configured `agent.approve`.
+The composer's model select sends one configured model name from the bootstrap list, and a turn without a chosen model uses the configured main role. The chosen model serves the whole turn on its own endpoint and key; if it is remote, the remote-model confirmation asks the page once per process. The approval select sends `ask` or `all_safe` for the next turn, overriding the configured `agent.approve` default. Neither choice widens the never-auto questions above: a code-running write and a run of a file written earlier in the turn always show their card, and `all_safe` never covers them.
 
 ## Security model
 
