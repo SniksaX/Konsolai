@@ -593,7 +593,10 @@ function StatsFooter({
     outcome !== null && typeof outcome === "object" && typeof outcome.exitCode === "number" && Number.isFinite(outcome.exitCode)
       ? {
           status:
-            outcome.status === "finished" || outcome.status === "aborted" || outcome.status === "failed"
+            outcome.status === "finished" ||
+            outcome.status === "aborted" ||
+            outcome.status === "failed" ||
+            outcome.status === "refused"
               ? outcome.status
               : "failed",
           exitCode: outcome.exitCode,
