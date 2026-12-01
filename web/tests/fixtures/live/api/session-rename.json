@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "scenario": "session-rename",
+  "description": "PATCH renames one session; the list and the detail show the new title",
+  "steps": [
+    {
+      "method": "PATCH",
+      "path": "/api/sessions/session-1",
+      "status": 200,
+      "body": {
+        "id": "session-1",
+        "title": "Renamed title"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions",
+      "status": 200,
+      "body": {
+        "projects": [
+          {
+            "id": "all",
+            "name": "all",
+            "sessions": [
+              {
+                "age_ms": 0,
+                "id": "session-1",
+                "status": "active",
+                "title": "Renamed title",
+                "updated_at": "TIMESTAMP"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/session-1",
+      "status": 200,
+      "body": {
+        "actions": [],
+        "active_turn": null,
+        "created_at": "TIMESTAMP",
+        "file_changes": [],
+        "has_more": false,
+        "id": "session-1",
+        "messages": [],
+        "next_cursor": null,
+        "status": "active",
+        "title": "Renamed title",
+        "updated_at": "TIMESTAMP"
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "session-renamed",
+      "session-list",
+      "session-detail"
+    ]
+  }
+}
