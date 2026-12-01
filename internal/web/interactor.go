@@ -7,8 +7,23 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
+
+// questionFrame builds the wire payload of a question frame: the same
+// version-stamped envelope every event frame carries, so the browser's SSE
+// parser (which rejects a frame without "version") accepts a pending question.
+// The inner object is the question payload itself.
+func questionFrame(payload []byte) []byte {
+	env, err := json.Marshal(map[string]any{
+		"version": event.Version, "type": "question", "data": json.RawMessage(payload),
+	})
+	if err != nil {
+		return payload
+	}
+	return env
+}
 
 type pendingQuestion struct {
 	id string
@@ -44,11 +59,11 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 	for _, c := range q.Choices {
 		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
 	}
-	data, _ := json.Marshal(map[string]any{
+	payload, _ := json.Marshal(map[string]any{
 		"question_id": id, "kind": q.Kind.String(), "title": q.Title, "detail": q.Detail,
 		"choices": choices, "default": string(q.Default),
 	})
-	t.turn.publish("question", data)
+	t.turn.publish("question", questionFrame(payload))
 
 	select {
 	case ans := <-ch:
