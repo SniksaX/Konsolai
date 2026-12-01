@@ -45,7 +45,14 @@ func WebStarter(o WebStarterOptions) web.StartTurn {
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
 		}
-		return runner.RunTurn(ctx, turn.Request{Text: req.Text, Intent: req.Intent, Cwd: o.CWD, Plain: true})
+		// The web server always starts a new session or pins the one the page
+		// selected; it never lets the core resume an older session by cwd or
+		// idle time.
+		req2 := turn.Request{Text: req.Text, Intent: req.Intent, Cwd: o.CWD, Plain: true, New: true}
+		if req.SessionID != "" {
+			req2.SessionID = req.SessionID
+		}
+		return runner.RunTurn(ctx, req2)
 	}
 }
 
