@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "scenario": "history-clear-metadata",
+  "description": "the clear dialog metadata lists both scopes and their exact confirmation phrases",
+  "steps": [
+    {
+      "method": "GET",
+      "path": "/api/sessions/clear",
+      "status": 200,
+      "body": {
+        "facts": "kept unless include_facts is true",
+        "include_facts_default": false,
+        "scopes": [
+          {
+            "confirm": "clear project history",
+            "scope": "project"
+          },
+          {
+            "confirm": "clear all history",
+            "scope": "all"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "clear-dialog"
+    ]
+  }
+}
