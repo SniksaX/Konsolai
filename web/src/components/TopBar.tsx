@@ -1,9 +1,9 @@
 import * as React from "react";
 import type { Bootstrap, ModelInfo, SessionDetail } from "../types";
 import { cx, formatTimestamp, modelDisplayName, modelStatusLabel, statusLabel } from "../format";
-import { IconChat, IconCloud, IconMenu, IconPlus, IconRoute, IconStop } from "../icons";
+import { IconChat, IconCloud, IconDiff, IconMenu, IconPlus, IconRoute, IconStop } from "../icons";
 
-export type ViewTab = "chat" | "trajectory";
+export type ViewTab = "chat" | "trajectory" | "changes";
 
 export type StreamState = "connecting" | "live" | "idle" | "reconnecting" | "offline";
 
@@ -43,12 +43,31 @@ export function TopBar({
     (model): model is ModelInfo => model !== null && typeof model === "object",
   );
   const title = session !== null && safeText(session.title).trim().length > 0 ? safeText(session.title) : "Konsolai";
-  const trajectoryEnabled = (bootstrap as unknown as { capabilities?: { trajectory?: boolean } })?.capabilities?.trajectory === true;
+  const capabilities = (bootstrap as unknown as { capabilities?: { trajectory?: boolean; files?: boolean } })?.capabilities;
+  const trajectoryEnabled = capabilities?.trajectory === true;
+  const changesEnabled = capabilities?.files === true && session !== null;
   const remoteModels = displayModels.filter((model) => model.remote);
-  const tabs: readonly { readonly id: ViewTab; readonly label: string; readonly icon: React.ReactElement }[] = [
-    { id: "chat", label: "Chat", icon: <IconChat /> },
-    { id: "trajectory", label: "Trajectory", icon: <IconRoute /> },
+  const tabs: readonly {
+    readonly id: ViewTab;
+    readonly label: string;
+    readonly icon: React.ReactElement;
+    readonly disabled: boolean;
+  }[] = [
+    { id: "chat", label: "Chat", icon: <IconChat />, disabled: false },
+    { id: "trajectory", label: "Trajectory", icon: <IconRoute />, disabled: !trajectoryEnabled },
+    { id: "changes", label: "Changes", icon: <IconDiff />, disabled: !changesEnabled },
   ];
+  const enabledTabs = tabs.filter((item) => !item.disabled);
+  const cycleTab = (direction: 1 | -1): void => {
+    if (enabledTabs.length === 0) {
+      return;
+    }
+    const index = enabledTabs.findIndex((item) => item.id === tab);
+    const next = enabledTabs[(index < 0 ? 0 : index + direction + enabledTabs.length) % enabledTabs.length];
+    if (next !== undefined) {
+      onTab(next.id);
+    }
+  };
   return (
     <header className="topbar">
       <div className="topbar__leading">
@@ -137,14 +156,17 @@ export function TopBar({
               aria-selected={tab === item.id}
               aria-controls={`panel-${item.id}`}
               tabIndex={tab === item.id ? 0 : -1}
-              disabled={item.id === "trajectory" && !trajectoryEnabled}
+              disabled={item.disabled}
               onClick={() => {
                 onTab(item.id);
               }}
               onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
-                if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                if (event.key === "ArrowRight") {
                   event.preventDefault();
-                  onTab(tab === "chat" ? "trajectory" : "chat");
+                  cycleTab(1);
+                } else if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  cycleTab(-1);
                 }
               }}
             >
