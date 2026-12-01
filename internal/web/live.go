@@ -78,7 +78,7 @@ func statusFor(code int) string {
 	switch code {
 	case 0:
 		return "finished"
-	case 3:
+	case 3, 130:
 		return "aborted"
 	case 6:
 		return "refused"
