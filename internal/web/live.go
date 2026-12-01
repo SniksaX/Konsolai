@@ -596,6 +596,10 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		s.activeTurnHTTP(w, r)
 		return
 	}
+	if path == "active/cancel" {
+		s.cancelActiveHTTP(w, r)
+		return
+	}
 	id, action, ok := strings.Cut(path, "/")
 	_ = id
 	if ok && action == "cancel" && r.Method == http.MethodPost {
@@ -616,6 +620,23 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeError(w, http.StatusNotFound, "not_found", "turn not found")
+}
+
+// cancelActiveHTTP serves POST /api/turns/active/cancel: stop whatever turn is
+// running without naming its id. It is idempotent and answers 204 when the
+// process is already idle, so a page's Stop button never has to race a turn id.
+func (s *Server) cancelActiveHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	s.turnMu.Lock()
+	lt := s.active
+	if lt != nil {
+		lt.markCancelled()
+	}
+	s.turnMu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // activeTurnHTTP serves GET /api/turns/active: 204 when no turn runs, else the
