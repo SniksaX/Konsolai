@@ -172,6 +172,34 @@ func (p *Postgres) LoadMessages(ctx context.Context, sessionID string) ([]store.
 	return s.LoadMessages(ctx, sessionID)
 }
 
+// LoadMessagesPage loads one bounded page of stored messages, oldest→newest
+// inside the page; beforeSeq is the exclusive upper bound for older pages.
+func (p *Postgres) LoadMessagesPage(ctx context.Context, sessionID string, limit, beforeSeq int) ([]store.Message, bool, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, false, err
+	}
+	return s.LoadMessagesPage(ctx, sessionID, limit, beforeSeq)
+}
+
+// ListActionsPage loads the newest bounded page of stored actions.
+func (p *Postgres) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]store.ActionRow, bool, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, false, err
+	}
+	return s.ListActionsPage(ctx, sessionID, limit)
+}
+
+// ListFileChangesPage loads the newest bounded page of stored file changes.
+func (p *Postgres) ListFileChangesPage(ctx context.Context, sessionID string, limit int) ([]store.FileChangeRow, bool, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, false, err
+	}
+	return s.ListFileChangesPage(ctx, sessionID, limit)
+}
+
 func (p *Postgres) SetCompact(ctx context.Context, id string, upto int, summary string) error {
 	s, err := p.store()
 	if err != nil {
