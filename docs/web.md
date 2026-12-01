@@ -1,11 +1,55 @@
 # Web UI
 
-`konsolai web` serves a local web UI over the same core. The server binds `127.0.0.1` only (the port comes from `--port`, or a free random port), prints one URL with a random access token and opens the browser unless `--no-open` is given. The token exchange sets an HttpOnly SameSite=Strict cookie and redirects to the clean URL. The API contract is [docs/web-api.md](web-api.md).
+`konsolai web [--port N] [--no-open]` serves a local web UI over the same core the terminal uses. The server binds `127.0.0.1` only: `--port` picks the port, otherwise the OS assigns a free one. It prints one URL carrying a random 256-bit token; unless `--no-open` is given, it also tries to open that URL in the browser.
 
-The page is a dark, three-zone frontend: a sidebar with the sessions grouped by project and a search box; a top bar with the current session title, the model chip (a remote model is marked) and the Chat | Trajectory tabs; and the chat area with the user and assistant messages, the collapsible tool/plan activity group, streamed answer text, question cards, the composer (message, `/` commands, `@` files, model and approval mode, send/stop) and a footer with turn stats. Trajectory shows the input/model/tools lanes on an SVG timeline, an event list and a detail panel.
+Opening the token URL exchanges it for an `HttpOnly`, `SameSite=Strict` cookie and redirects to the clean `/` URL. The API contract is [docs/web-api.md](web-api.md).
 
-The Go server does all of the work: the agent loop, the plan gate, the safety rules, memory and MCP are the same code the terminal uses. The browser renders events and returns answers. The static build is embedded in the Go binary, so `go build` and `go install` need no Node.
+## What the page shows
 
-Security: the token is required for every API, SSE and asset request, compared in constant time; the Host and Origin must be the loopback origin; no CORS headers are sent; the CSP allows only same-origin scripts/styles plus same-origin or data images; markdown is rendered on the server with raw HTML and unsafe links disabled; request bodies are capped and asset paths are confined to the embedded build. Secrets, environment values, the raw config and MCP command lines are never returned by the API.
+- The sidebar groups sessions by project, with the title, status and age of each session, a search box that filters on the title and first message, a New session button, and the working directory, version, session count, history state and model list in its footer.
+- The top bar shows the current session title and status, the model chips (model id, role, remote marker and a status dot), the event-stream state and the Chat | Trajectory tabs.
+- Chat shows the user and assistant messages, the streamed answer text, the collapsible Activity group with one line per tool call (in-plan and rejected markers included), plan cards with the plan's steps, files, commands and MCP tools, and question cards.
+- Trajectory shows the events of the selected session on an SVG timeline with input, model and tools lanes, an event list, and an inspector with summary, detail and result tabs.
+- The composer has the message box, the `/` command palette, a model select, an approval-mode select and Send/Stop; Enter sends and Shift+Enter inserts a newline. The footer shows the turn stats (steps, tokens, model and tool time), the last turn's exit code and whether history is saved.
 
-Live turns: POST /api/turns starts one turn through the shared core runner, GET /events streams its versioned events over SSE (per-turn ring buffer, Last-Event-ID resume, stream_closed with the exit code and status), and POST /api/turns/{id}/cancel cancels it like Ctrl+C. One turn is active per process; a second start returns 409 and viewing sessions stays concurrent. Approval questions are published on the stream as `question` frames with their exact core choices; POST /api/turns/{id}/answer unblocks the turn, with 404/409/400 validation for unknown, wrong, answered or invalid answers. The separate code-running and run-after-write questions are never auto-answered and never offer approve-all. With no database URL, sessions use the in-memory backend and the UI shows that history is not saved; with Postgres, the existing SessionService is used.
+The Go server does the work: the agent loop, plan gate, safety rules, memory and MCP are the same code the terminal runs. The browser renders events and returns answers. The build is embedded in the Go binary, so building or installing the CLI needs no Node.
+
+## Turns
+
+A turn starts with `POST /api/turns` and runs on the shared core runner. The page reads it from `GET /events` as SSE frames and renders the activity, plan and answer as they arrive; the stream ends with `turn_ended` and a final `stream_closed` frame carrying the exit code and its status (`finished`, `aborted`, `refused` or `failed`). Reconnecting with `Last-Event-ID` resumes after the last frame the page saw.
+
+Only one turn is active per process: a second start returns `409` with the busy error, while listing sessions and loading a trajectory keep working. Stop calls `POST /api/turns/{id}/cancel`; it cancels the turn like Ctrl+C, releases a pending question, ends the stream as aborted and frees the slot for the next turn.
+
+`session_id` in the turn request selects the stored session: absent starts a new session, a stored id continues that session, and an unknown id returns `404` without starting anything. The web path never resumes an older session by cwd or idle time.
+
+## Questions and approvals
+
+Questions arrive on the stream as `question` frames that carry the kind, title, detail, choices and default. A card renders exactly the choices the core offers, and `POST /api/turns/{id}/answer` sends the chosen decision. A malformed body or a choice the question did not offer is refused and leaves the question pending; an answer for a turn that is not active is refused too. The answered card collapses to a one-line summary.
+
+The plan, outside-plan, code-running write, run-after-write, remote-model and MCP private-server questions are the same core questions the terminal asks. Two kinds are never auto-answered:
+
+- the code-running write question (build and task files, hooks, CI configs, root `scripts/`, sensitive `package.json` fields and `safety.extra_sensitive_paths`), and
+- the run of a file written or edited earlier in the same turn.
+
+`all_safe` approval mode and an earlier approve-all answer never cover these two: the page always shows the card. The code-running write card offers approve, reject and quit and prints a numbered preview.
+
+The remote-model confirmation is routed to the page: the first remote call in a process shows the host and what leaves the machine, and the answer holds for the rest of the process. `privacy.allow_remote: false` refuses before any question. The private MCP server confirmation is routed to the page the same way.
+
+The turn runs on the configured main model, and the approval mode the server applies is the configured `agent.approve`.
+
+## Security model
+
+- The server binds `127.0.0.1` only and rejects a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. An `Origin`, when present, must be `http://` on one of those two hosts. No CORS headers are sent, and a mismatch gets `403`.
+- The first visit compares the random token in constant time, sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`. API, SSE and asset requests without the cookie get `401`.
+- Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, same-origin scripts and styles, same-origin or data images) plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. The page loads no remote scripts, styles, fonts or images.
+- Markdown is rendered on the server with raw HTML omitted and unsafe link schemes stripped, so the browser never parses model-controlled HTML.
+- Request bodies are capped at 1 MiB, asset paths stay under the embedded build, and a path containing `..` is refused.
+- The API returns no secrets: no environment values, no secrets file content, no raw configuration and no MCP command lines.
+
+## Sessions and history
+
+With a reachable `database.url`, the web server reads and writes sessions through the Postgres-backed session service, so the sidebar, Chat and Trajectory show stored history and a restart keeps it. Without a database URL the server uses the in-memory backend: sessions live for the process only and the page reports history not saved. Memory and RAG are off in that mode.
+
+## Stopping
+
+Ctrl+C shuts the server down cleanly: the active turn is cancelled, its pending questions are released, the listener closes and the command exits 0. A second Ctrl+C exits immediately with 130. `--no-open` only skips the browser launch; the printed URL still works.
