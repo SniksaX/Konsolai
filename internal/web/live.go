@@ -53,7 +53,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	req.SessionID = lt.session
 	sink := &webSink{server: s, turn: lt}
 	auto := func() bool { return s.opts.Approval == "all_safe" }
-	ask := interaction.NewPolicy(auto, &webTransport{turn: lt})
+	ask := NewInteractor(auto, &webTransport{turn: lt})
 	res := s.opts.StartTurn(tctx, req, sink, ask)
 	lt.finish(res.ExitCode)
 	s.turnMu.Lock()
