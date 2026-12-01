@@ -83,9 +83,14 @@ type Options struct {
 	// statusRefresh overrides the 30 s cache window in tests.
 	statusRefresh time.Duration
 
-	// LogWriter receives the server's error log (session creation failures).
-	// Nil writes to os.Stderr; tests pass a buffer.
+	// LogWriter receives the server's error log (session creation failures and
+	// recovered turn panics). Nil writes to os.Stderr; tests pass a buffer.
 	LogWriter io.Writer
+
+	// KeepAlive is the SSE keepalive comment interval. Zero uses the 20 s
+	// production default; tests inject a short interval to prove a silent turn
+	// keeps its stream open.
+	KeepAlive time.Duration
 }
 
 // Server is the local web adapter.
