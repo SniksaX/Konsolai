@@ -116,8 +116,13 @@ type Request struct {
 	Plain         bool
 	New           bool
 	ResumeSession string
-	KeepOpen      bool
-	Cwd           string
+	// SessionID pins the turn to a session the frontend already created or
+	// validated (the local web UI). Unlike ResumeSession it needs no recent
+	// candidate: a new empty session keeps its id, and no other session is
+	// resumed by cwd or idle time.
+	SessionID string
+	KeepOpen  bool
+	Cwd       string
 }
 
 type Result struct {
