@@ -250,7 +250,10 @@ func TestWebPostgresIntentRows(t *testing.T) {
 	}{
 		{intent: "answer", reply: approvalAnswerDecision, answers: []llm.Message{testsupport.ContentMessage("an answer")}},
 		{intent: "lookup", reply: postgresDecision("lookup", "low"), answers: []llm.Message{testsupport.FinishCall()}},
-		{intent: "act", reply: postgresDecision("act", "low"), answers: []llm.Message{testsupport.FinishCall()}},
+		{intent: "act", reply: postgresDecision("act", "low"), answers: []llm.Message{
+			testsupport.Assistant(testsupport.ToolCall("r1", "read_file", `{"path":"a.txt"}`)),
+			testsupport.FinishCall(),
+		}},
 		{intent: "build", reply: buildDecision, answers: []llm.Message{
 			approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
 			testsupport.FinishCall(),
@@ -259,6 +262,11 @@ func TestWebPostgresIntentRows(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.intent, func(t *testing.T) {
 			server := startPostgresWeb(t, tc.reply, tc.answers...)
+			if tc.intent == "act" {
+				if err := os.WriteFile(filepath.Join(server.projectDir, "a.txt"), []byte("text\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			turnID, sessionID := e2eBrowserTurn(t, server.approvalServer, "do the "+tc.intent+" turn", "")
 			stream := server.openEvents()
 			defer stream.close()
@@ -273,6 +281,31 @@ func TestWebPostgresIntentRows(t *testing.T) {
 				t.Fatalf("%s turn exit %d, want 0", tc.intent, code)
 			}
 			assertSessionRow(t, server, sessionID, tc.intent, "test", "finished")
+			// The message roles and action decisions the web path stores must be
+			// the values the schema CHECK constraints accept.
+			msgs, err := server.service.LoadMessages(context.Background(), sessionID)
+			if err != nil {
+				t.Fatalf("%s messages: %v", tc.intent, err)
+			}
+			if len(msgs) == 0 {
+				t.Fatalf("%s stored no messages", tc.intent)
+			}
+			for _, msg := range msgs {
+				switch msg.Role {
+				case "user", "assistant", "tool":
+				default:
+					t.Fatalf("%s stored message role %q outside the CHECK", tc.intent, msg.Role)
+				}
+			}
+			// An action row only exists if its decision passed the actions CHECK;
+			// the act turn runs one read_file tool, so it must have stored one.
+			acts, err := server.service.ListActions(context.Background(), sessionID)
+			if err != nil {
+				t.Fatalf("%s actions: %v", tc.intent, err)
+			}
+			if tc.intent == "act" && len(acts) == 0 {
+				t.Fatal("act turn stored no actions")
+			}
 		})
 	}
 }
