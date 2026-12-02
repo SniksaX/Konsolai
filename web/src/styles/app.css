@@ -3381,3 +3381,378 @@ kbd.kbd {
   background: rgba(126, 231, 176, 0.12);
   border: 1px solid rgba(126, 231, 176, 0.3);
 }
+
+/* ---- WEB-22 R5: workspace picker ------------------------------------------ */
+
+.ws-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.ws-breadcrumb__crumb {
+  padding: 3px 6px;
+  color: var(--accent-blue);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ws-breadcrumb__crumb:hover {
+  background: var(--panel-2);
+}
+
+.ws-breadcrumb__crumb--current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ws-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.ws-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ws-miller {
+  display: flex;
+  gap: 1px;
+  min-height: 220px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.ws-column {
+  flex: 0 0 220px;
+  padding: 6px;
+  overflow: auto;
+  border-right: 1px solid var(--border-soft);
+}
+
+.ws-column:last-child {
+  border-right: 0;
+}
+
+.ws-column__empty {
+  padding: 6px;
+  font-size: 12px;
+}
+
+.ws-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-entry:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.ws-entry--current,
+.ws-entry--selected {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.ws-entry__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-new {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ws-new .field {
+  flex: 1;
+}
+
+/* ---- WEB-22 R9: settings page --------------------------------------------- */
+
+.settings {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.settings__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 220px;
+  flex: none;
+  padding: 18px 12px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.settings__close {
+  align-self: flex-end;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.settings__nav-item {
+  padding: 8px 10px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings__nav-item:hover {
+  background: var(--panel-2);
+}
+
+.settings__nav-item--active {
+  color: var(--text);
+  background: var(--panel-2);
+  font-weight: 600;
+}
+
+.settings__body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 22px 28px 60px;
+}
+
+.settings__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.settings__header h2 {
+  margin: 0;
+}
+
+.settings-block {
+  max-width: 860px;
+  margin-bottom: 22px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings-block h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.settings-block h4 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.settings-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-key {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.settings-key:first-child {
+  border-top: 0;
+}
+
+.settings-key__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.settings-key__name {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.settings-key__desc {
+  margin: 0;
+  font-size: 12px;
+}
+
+.settings-key__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-key__default {
+  font-size: 11.5px;
+}
+
+.settings-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.model-list-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-row {
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.model-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.model-row__endpoint {
+  margin: 4px 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.model-row__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-add-model {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  max-width: 420px;
+}
+
+.settings-secret {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.settings-secret-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 420px;
+  margin-top: 12px;
+}
+
+.settings-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-about {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 14px;
+}
+
+.settings-about > div {
+  display: contents;
+}
+
+.settings-about dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings-about dd {
+  margin: 0;
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+/* ---- WEB-22 R4: chronological live chat ----------------------------------- */
+
+.chat-live-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity__list--ordered {
+  margin: 0;
+}
+
+.tag--remote {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
