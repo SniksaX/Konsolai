@@ -154,6 +154,12 @@ type Server struct {
 	turnMu sync.Mutex
 	active *liveTurn
 	last   *liveTurn
+	// turns is the active turn per session id: one turn per session, at most
+	// maxTurns at once. recent keeps the last finished turns, bounded, so a
+	// reattaching page can still replay the turn it had open.
+	turns    map[string]*liveTurn
+	recent   []*liveTurn
+	maxTurns int
 
 	// cookieMu guards cookies, the values this process issued at the token
 	// exchange. A request is authenticated only with one of them, so a local
@@ -185,7 +191,14 @@ func New(opts Options) (*Server, error) {
 	if opts.Version == "" {
 		opts.Version = "0.7.0"
 	}
-	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{}}
+	if opts.MaxTurns < 0 {
+		return nil, errors.New("web: invalid max turns")
+	}
+	if opts.MaxTurns == 0 {
+		opts.MaxTurns = DefaultMaxTurns
+	}
+	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
+		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
