@@ -3,7 +3,7 @@
   "scenario": "reattach-after-drop",
   "description": "the stream drops before the plan question and reconnects with Last-Event-ID: the question is replayed once",
   "segments": 2,
-  "reconnect_after_id": "7",
+  "reconnect_after_id": "8",
   "frames": [
     {
       "id": "1",
@@ -56,6 +56,19 @@
     },
     {
       "id": "5",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
       "event": "busy",
       "data": {
         "data": {
@@ -68,7 +81,7 @@
       }
     },
     {
-      "id": "6",
+      "id": "7",
       "event": "busy",
       "data": {
         "data": {
@@ -80,7 +93,7 @@
       }
     },
     {
-      "id": "7",
+      "id": "8",
       "event": "plan_shown",
       "data": {
         "data": {
@@ -103,7 +116,7 @@
       }
     },
     {
-      "id": "8",
+      "id": "9",
       "event": "confirm_required",
       "data": {
         "data": {
@@ -125,7 +138,7 @@
       }
     },
     {
-      "id": "9",
+      "id": "10",
       "event": "question",
       "data": {
         "data": {
@@ -158,7 +171,7 @@
       }
     },
     {
-      "id": "10",
+      "id": "11",
       "event": "tool_started",
       "data": {
         "data": {
@@ -172,7 +185,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "tool_finished",
       "data": {
         "data": {
@@ -182,19 +195,6 @@
           "ok": true
         },
         "type": "tool_finished",
-        "version": 1
-      }
-    },
-    {
-      "id": "12",
-      "event": "busy",
-      "data": {
-        "data": {
-          "id": "agent-step",
-          "label": "working",
-          "on": true
-        },
-        "type": "busy",
         "version": 1
       }
     },
@@ -213,6 +213,32 @@
     },
     {
       "id": "14",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "15",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "16",
       "event": "busy",
       "data": {
         "data": {
@@ -224,7 +250,7 @@
       }
     },
     {
-      "id": "15",
+      "id": "17",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -236,7 +262,7 @@
       }
     },
     {
-      "id": "16",
+      "id": "18",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -248,7 +274,7 @@
       }
     },
     {
-      "id": "17",
+      "id": "19",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,
