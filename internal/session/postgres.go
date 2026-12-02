@@ -49,6 +49,22 @@ func (p *Postgres) UpdateSessionRoute(ctx context.Context, id, mode, model strin
 	return s.UpdateSessionRoute(ctx, id, mode, model, projectID)
 }
 
+func (p *Postgres) UnknownOwnerActiveSessions(ctx context.Context, profile string, before time.Time) ([]store.UnknownOwnerSession, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.UnknownOwnerActiveSessions(ctx, profile, before)
+}
+
+func (p *Postgres) CloseSessionsAborted(ctx context.Context, ids []string) (int64, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.CloseSessionsAborted(ctx, ids)
+}
+
 func (p *Postgres) TouchSession(ctx context.Context, id string) error {
 	s, err := p.store()
 	if err != nil {
