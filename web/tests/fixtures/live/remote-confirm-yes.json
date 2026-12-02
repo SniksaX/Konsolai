@@ -129,6 +129,26 @@
     },
     {
       "id": "10",
+      "event": "model_call",
+      "data": {
+        "data": {
+          "completion_tokens": null,
+          "duration_ms": 0,
+          "first_token_ms": 0,
+          "generation_ms": 0,
+          "model": "test",
+          "prompt_tokens": null,
+          "reasoning": "",
+          "reasoning_tokens": null,
+          "started_at": "started-at",
+          "tool_calls": []
+        },
+        "type": "model_call",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
       "event": "busy",
       "data": {
         "data": {
@@ -140,7 +160,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -152,7 +172,7 @@
       }
     },
     {
-      "id": "12",
+      "id": "13",
       "event": "model_status",
       "data": {
         "data": {
@@ -165,7 +185,7 @@
       }
     },
     {
-      "id": "13",
+      "id": "14",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -177,7 +197,7 @@
       }
     },
     {
-      "id": "14",
+      "id": "15",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,
