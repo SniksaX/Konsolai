@@ -41,7 +41,7 @@ var _ agent.Confirmer = (*ui.Interactor)(nil)
 var version = "dev"
 
 const (
-	usageText = `usage: konsolai [--yes] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
+	usageText = `usage: konsolai [--yes] [--allow-remote] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
        konsolai /<command> [args]`
 
 	noMemory = "memory is not configured (see ~/.config/konsolai/config.yaml)"
@@ -60,23 +60,24 @@ const (
 )
 
 type invocation struct {
-	Intent    string
-	Request   string
-	Yes       bool
-	Profile   string
-	New       bool
-	Trace     bool
-	Plain     bool
-	Cmd       command
-	FactScope string
-	FactID    int64
-	Fact      string
-	Endpoint  string
-	Config    string
-	Version   bool
-	Slash     string
-	SlashArgs [8]string
-	SlashN    int
+	Intent      string
+	Request     string
+	Yes         bool
+	AllowRemote bool
+	Profile     string
+	New         bool
+	Trace       bool
+	Plain       bool
+	Cmd         command
+	FactScope   string
+	FactID      int64
+	Fact        string
+	Endpoint    string
+	Config      string
+	Version     bool
+	Slash       string
+	SlashArgs   [8]string
+	SlashN      int
 }
 
 var errRequest = errors.New(`request must be a single argument in double quotes, e.g. konsolai code "add a /health endpoint"`)
@@ -88,6 +89,7 @@ func parseArgs(args []string) (invocation, error) {
 	fs := flag.NewFlagSet("konsolai", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	yes := fs.Bool("yes", false, "auto-approve non-denylisted actions")
+	allowRemote := fs.Bool("allow-remote", false, "explicitly allow remote models in a non-interactive run")
 	profile := fs.String("profile", "", "config profile")
 	configPath := fs.String("config", "", "config file")
 	intent := fs.String("intent", "", "skip the router")
@@ -102,7 +104,7 @@ func parseArgs(args []string) (invocation, error) {
 		return invocation{}, errRequest
 	}
 	rest := fs.Args()
-	inv := invocation{Yes: *yes, Profile: *profile, Intent: *intent, Trace: *trace, Plain: *plain, Version: *showVer, Config: *configPath}
+	inv := invocation{Yes: *yes, AllowRemote: *allowRemote, Profile: *profile, Intent: *intent, Trace: *trace, Plain: *plain, Version: *showVer, Config: *configPath}
 	if len(rest) == 0 {
 		return inv, nil
 	}
@@ -305,15 +307,16 @@ func run() int {
 		fastClient.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 	}
 	runner := app.NewRunner(app.RunnerOptions{
-		Profile:    prof,
-		Config:     configSvc,
-		Client:     client,
-		FastClient: fastClient,
-		Mem:        mem,
-		Out:        os.Stdout,
-		Err:        os.Stderr,
-		Version:    version,
-		SlashHelp:  commands.Default().SlashLines(),
+		Profile:     prof,
+		Config:      configSvc,
+		Client:      client,
+		FastClient:  fastClient,
+		Mem:         mem,
+		Out:         os.Stdout,
+		Err:         os.Stderr,
+		Version:     version,
+		AllowRemote: inv.AllowRemote,
+		SlashHelp:   commands.Default().SlashLines(),
 		// One confirmation per process before a private MCP server's results
 		// reach a remote main model; --yes skips it, a non-interactive run
 		// refuses it and the runtime remembers either answer.
