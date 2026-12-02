@@ -1273,6 +1273,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
 				}
+				// The finish call's reply and the final answer are stored here: the
+				// reply keeps the tool_calls group loadable with the real summary,
+				// and the summary becomes the final assistant message content so a
+				// page can render it whole as markdown (never the synthetic
+				// "not executed: turn ended" row).
+				storeFinishSummary(ctx, rec, &msgs, text)
 				if state.printedBlock {
 					fmt.Fprintln(cfg.Out)
 				}
