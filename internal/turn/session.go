@@ -218,6 +218,9 @@ type sessionTap struct {
 	inner  agent.Recorder
 	msgs   []llm.Message
 	answer string
+	// trace consumes the pending model-call trace of each stored assistant
+	// message (F9 deeper trajectory). Nil records nothing.
+	trace *trajectoryTrace
 }
 
 func (t *sessionTap) Message(ctx context.Context, m llm.Message) error {
@@ -231,7 +234,12 @@ func (t *sessionTap) Message(ctx context.Context, m llm.Message) error {
 		}
 	}
 	if t.inner != nil {
-		return t.inner.Message(ctx, m)
+		if err := t.inner.Message(ctx, m); err != nil {
+			return err
+		}
+	}
+	if t.trace != nil && m.Role == llm.RoleAssistant {
+		t.trace.onAssistantMessage(ctx)
 	}
 	return nil
 }
