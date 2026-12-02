@@ -27,12 +27,12 @@ import { CollapsibleText } from "./CollapsibleText";
 import { CommandResults } from "./CommandResultView";
 import {
   IconAssistant,
-  IconCheck,
   IconChevron,
   IconClock,
   IconCopy,
   IconFile,
   IconInfo,
+  IconRegenerate,
   IconRoute,
   IconSend,
   IconStop,
@@ -589,7 +589,7 @@ function AnswerPanel({
             <IconCopy /> Copy
           </button>
           <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
-            <IconCheck /> Regenerate
+            <IconRegenerate className="regenerate-icon" /> Regenerate
           </button>
           <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
             <IconRoute /> View trajectory
@@ -1180,7 +1180,7 @@ export function ChatView({
               <IconCopy /> Copy answer
             </button>
             <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
-              <IconCheck /> Regenerate
+              <IconRegenerate className="regenerate-icon" /> Regenerate
             </button>
             <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
               <IconRoute /> View trajectory
