@@ -75,6 +75,12 @@ func getActiveTurns(t *testing.T, server *approvalServer) []activeTurnEntry {
 }
 
 // findActive returns the entry for one turn id, or nil.
+// jsonNull reports a JSON null payload (a decoded json.RawMessage keeps the
+// four bytes "null").
+func jsonNull(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
 func findActive(turns []activeTurnEntry, turnID string) *activeTurnEntry {
 	for i := range turns {
 		if turns[i].TurnID == turnID {
@@ -335,7 +341,7 @@ func TestActiveTurnsListShapes(t *testing.T) {
 		if _, err := time.Parse(time.RFC3339, entry.StartedAt); err != nil {
 			t.Fatalf("turn %s started_at %q: %v", tc.id, entry.StartedAt, err)
 		}
-		if entry.PendingQuestion != nil {
+		if !jsonNull(entry.PendingQuestion) {
 			t.Fatalf("turn %s pending_question = %s, want null", tc.id, entry.PendingQuestion)
 		}
 		if entry.LastEventID < 1 {
