@@ -303,6 +303,9 @@ func (s *Server) routes() http.Handler {
 	// method specific, so they never shadow the legacy GET /api/sessions/{id}.
 	s.historyRoutes(mux)
 	commandRoutes(mux, s.opts.Commands, func() bool { return s.activeTurnView() != nil })
+	for _, register := range extraRoutes {
+		register(mux)
+	}
 	return mux
 }
 
