@@ -545,6 +545,27 @@ export function failCommandRun(run: CommandRun, error: string): CommandRun {
  * exact field names are still pending, so the documented count names and a
  * couple of plausible aliases are accepted; unknown shapes give null counts.
  */
+/** F12: the progress bar width uses a fixed class bucket (no inline style). */
+export type ProgressBucket = "0" | "25" | "50" | "75" | "100";
+
+export function progressBucket(percent: number | null, current: number): ProgressBucket {
+  const raw =
+    percent !== null && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : current > 0 ? 100 : 0;
+  if (raw >= 100) {
+    return "100";
+  }
+  if (raw >= 75) {
+    return "75";
+  }
+  if (raw >= 50) {
+    return "50";
+  }
+  if (raw >= 25) {
+    return "25";
+  }
+  return "0";
+}
+
 export function readClearSummary(value: unknown): { readonly sessions: number | null; readonly facts: number | null } {
   const record = readRecord(value);
   if (record === null) {
