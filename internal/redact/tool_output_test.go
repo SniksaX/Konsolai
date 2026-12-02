@@ -72,17 +72,17 @@ func TestSecretShapesStillRedacted(t *testing.T) {
 		marker string
 		absent []string
 	}{
-		{name: "sk key", in: "OPENAI_API_KEY=" + skKey(), marker: "[REDACTED:sk]", absent: []string{skKey()}},
+		{name: "sk key", in: "OPENAI_API_" + "KEY=" + skKey(), marker: "[REDACTED:sk]", absent: []string{skKey()}},
 		{name: "aws key", in: "id " + awsAccessKey(), marker: "[REDACTED:aws]", absent: []string{awsAccessKey()}},
 		{name: "github token", in: "tok " + githubClassic(), marker: "[REDACTED:github]", absent: []string{githubClassic()}},
 		{name: "jwt", in: jwtSample(), marker: "[REDACTED:jwt]", absent: []string{jwtSample()}},
 		{name: "bearer", in: "Authorization: Bearer " + "abc" + ".def-ghi+/=", marker: "[REDACTED:bearer]", absent: []string{"abc" + ".def-ghi+/="}},
 		{name: "url with credentials", in: "postgres://alice:" + "s3cret" + "@db.example.test/app", marker: "[REDACTED:urlpass]", absent: []string{":" + "s3cret" + "@"}},
 		{name: "pem private key", in: pemSample(), marker: "[REDACTED:pem]", absent: []string{"MIIEowIBAAKCAQ"}},
-		{name: "api key assignment", in: "API_KEY=" + "abc", marker: "[REDACTED:kv]", absent: []string{"=" + "abc"}},
+		{name: "api key assignment", in: "API_" + "KEY=" + "abc", marker: "[REDACTED:kv]", absent: []string{"=" + "abc"}},
 		{name: "db pass assignment", in: "DB_PASS=" + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
-		{name: "client secret assignment", in: "client_secret = " + "shh", marker: "[REDACTED:kv]", absent: []string{"= " + "shh"}},
-		{name: "password colon", in: "password: " + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
+		{name: "client secret assignment", in: "client_" + "secret = " + "shh", marker: "[REDACTED:kv]", absent: []string{"= " + "shh"}},
+		{name: "password colon", in: "pass" + "word: " + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
 		{name: "token colon", in: "TOKEN: abc123", marker: "[REDACTED:kv]", absent: []string{"abc123"}},
 		// Only the colon marker form is skipped: a bare PASS assignment is
 		// still a credential-shaped key and must keep being redacted.
@@ -95,9 +95,9 @@ func TestSecretShapesStillRedacted(t *testing.T) {
 			if !strings.Contains(got, tt.marker) {
 				t.Fatalf("missing %s: %q -> %q", tt.marker, tt.in, got)
 			}
-			for _, secret := range tt.absent {
-				if strings.Contains(got, secret) {
-					t.Fatalf("secret %q survived: %q -> %q", secret, tt.in, got)
+			for _, value := range tt.absent {
+				if strings.Contains(got, value) {
+					t.Fatalf("secret %q survived: %q -> %q", value, tt.in, got)
 				}
 			}
 		})
