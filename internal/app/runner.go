@@ -31,6 +31,10 @@ type RunnerOptions struct {
 	Version    string
 	SlashHelp  string
 
+	// AllowRemote is the entry's process-scoped --allow-remote consent for
+	// non-interactive remote-model use (G2(a)). It answers no other question.
+	AllowRemote bool
+
 	// MCPRuntime is the process MCP runtime (turn.NewMCPRuntime). The terminal
 	// and the web entry point build it once and pass it here so the runner and
 	// the MCP tool bridge share the process corestate.
@@ -56,6 +60,9 @@ func NewRunner(o RunnerOptions) *turn.Runner {
 		Err:        o.Err,
 		Version:    o.Version,
 		SlashHelp:  o.SlashHelp,
+	}
+	if o.AllowRemote {
+		r.AllowRemote = true
 	}
 	if o.MCPRuntime != nil {
 		r.MCPRuntime = o.MCPRuntime
