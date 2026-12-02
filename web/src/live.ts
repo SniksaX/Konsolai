@@ -25,7 +25,7 @@ export interface LiveActivity {
   readonly id: string;
   readonly tool: string;
   readonly summary: string;
-  readonly status: "running" | "ok" | "error" | "rejected";
+  readonly status: "running" | "ok" | "error" | "rejected" | "waiting";
   readonly meta: string | null;
   readonly durationNs: number | null;
   readonly reason: string | null;
@@ -781,8 +781,45 @@ export function setReconnecting(state: LiveState, value: boolean): LiveState {
   });
 }
 
-export function clearQuestion(state: LiveState): LiveState {
+export function clearQuestion(state: LiveState, questionID?: string): LiveState {
+  if (questionID !== undefined) {
+    // Only the answered/expired question is cleared; a newer pending question
+    // that reached the page during the POST stays on screen.
+    if (state.question === null || state.question.question_id !== questionID) {
+      return state;
+    }
+    return { ...state, question: null };
+  }
   return { ...state, question: null };
+}
+
+/**
+ * healPendingQuestion renders the active-turn snapshot's pending question when
+ * the page shows none (the self-healing path); it is a no-op when the turn does
+ * not match, the question is already shown or answered.
+ */
+export function healPendingQuestion(state: LiveState, active: unknown): LiveState {
+  const snapshot = readActiveTurn(active);
+  if (snapshot === null || snapshot.pending_question === null) {
+    return state;
+  }
+  const pending = snapshot.pending_question;
+  if (state.answered.some((item) => item.question.question_id === pending.question_id)) {
+    return state;
+  }
+  if (state.question !== null && state.question.question_id === pending.question_id) {
+    return state;
+  }
+  const turn: LiveTurn =
+    state.turn ?? { id: snapshot.turn_id, sessionId: snapshot.session_id, pending: false };
+  return {
+    ...state,
+    turn,
+    question: pending,
+    reattachedPendingId: pending.question_id,
+    reattachLastEventId: parseEventId(snapshot.last_event_id),
+    notices: state.notices,
+  };
 }
 
 /** tickLive advances the running-duration clock without touching anything else. */
@@ -819,14 +856,43 @@ export function recordAnswer(state: LiveState, question: Question, label: string
     question.title,
     iso(now),
   );
+  // Clear only the question this answer answered: the core may already have
+  // emitted the next question, and that newer card must survive.
+  const nextQuestion =
+    state.question !== null && state.question.question_id === question.question_id
+      ? null
+      : state.question;
+  const waitingId = state.activity.filter((item) => item.status === "waiting").map((item) => item.id);
+  const activity = state.activity.map((item) =>
+    waitingId.includes(item.id) ? { ...item, status: "running" as const } : item,
+  );
   return {
     ...state,
-    question: null,
+    question: nextQuestion,
+    activity,
     reattachedPendingId: null,
     reattachLastEventId: null,
     answered,
     trajectory: upsertTrajectory(withQuestion, answerEvent),
   };
+}
+
+function markWaiting(state: LiveState): LiveState {
+  let target = -1;
+  for (let index = state.activity.length - 1; index >= 0; index--) {
+    const item = state.activity[index];
+    if (item !== undefined && (item.status === "running" || item.status === "waiting")) {
+      target = index;
+      break;
+    }
+  }
+  if (target < 0) {
+    return state;
+  }
+  const activity = state.activity.map((item, index) =>
+    index === target ? { ...item, status: "waiting" as const } : item,
+  );
+  return { ...state, activity };
 }
 
 function applyQuestion(state: LiveState, question: Question, now: number, frameId: number): LiveState {
@@ -861,11 +927,11 @@ function applyQuestion(state: LiveState, question: Question, now: number, frameI
     question.detail.length > 0 ? question.detail : null,
     iso(now),
   );
-  return {
+  return markWaiting({
     ...clearedReplay,
     question,
     trajectory: upsertTrajectory(clearedReplay.trajectory, questionEvent),
-  };
+  });
 }
 
 function upsertActivity(items: readonly LiveActivity[], next: LiveActivity): readonly LiveActivity[] {
