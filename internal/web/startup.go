@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/session"
 )
 
@@ -24,5 +25,10 @@ func (s *Server) ReapDeadSessions(ctx context.Context) int64 {
 	if logw == nil {
 		logw = os.Stderr
 	}
-	return session.CleanupDeadSessions(ctx, s.opts.Sessions, s.opts.Owner, logw)
+	local := session.LocalContext{
+		Profile:           s.opts.Profile,
+		ProjectRoot:       repo.Root(s.opts.CWD),
+		OtherKonsolaiLive: s.opts.OtherKonsolaiLive,
+	}
+	return session.CleanupDeadSessionsWithLocal(ctx, s.opts.Sessions, s.opts.Owner, local, logw)
 }
