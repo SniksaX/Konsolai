@@ -6,6 +6,7 @@ import type { DisplayMessage } from "./components/ChatView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
+import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -34,7 +35,7 @@ import {
   sessionTitleOf,
   validateTitle,
 } from "./history";
-import { canLoadOlder, prependOlderPage } from "./session";
+import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import {
   DRAFT_SESSION_KEY,
   moveState,
@@ -52,6 +53,7 @@ import {
 } from "./turns";
 import type { SessionLiveMap } from "./turns";
 import { decisionLabel, cx } from "./format";
+import { planApprovedFromLive } from "./plan";
 import { isNoiseNotice } from "./stream";
 import {
   attachActiveTurn,
@@ -64,6 +66,7 @@ import {
   liveTurnCounts,
   readActiveTurn,
   readActiveTurns,
+  readRegenerateInfo,
   toolNameByCallID,
   recordAnswer,
   reduceLive,
@@ -81,6 +84,7 @@ import type {
   ClearScope,
   CommandInfo,
   Decision,
+  Message,
   ModelInfo,
   ProjectGroup,
   SessionDetail,
@@ -237,6 +241,10 @@ export function App(): React.ReactElement {
   const [clearBusy, setClearBusy] = React.useState(false);
   // R2 paging: an older message page is loading or was requested.
   const [olderLoading, setOlderLoading] = React.useState(false);
+  // R2 regenerate: the files-changed choice and the in-flight request.
+  const [regenFilesChanged, setRegenFilesChanged] = React.useState<number | null>(null);
+  const [regenBusy, setRegenBusy] = React.useState(false);
+  const regenSnapshotRef = React.useRef<{ readonly sessionId: string; readonly messages: readonly Message[] } | null>(null);
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
@@ -1007,6 +1015,45 @@ export function App(): React.ReactElement {
       });
   }, [client, session, olderLoading]);
 
+  // R3: the composer selector edits the SELECTED session's approval_mode
+  // (PATCH /api/sessions/{id}); other sessions keep their own mode.
+  const sessionApproval: ApprovalPolicy = session?.approval_mode ?? approvalMode;
+  const changeApproval = React.useCallback(
+    (mode: ApprovalPolicy): void => {
+      const sessionId = selectedIdRef.current;
+      if (sessionId === null) {
+        setBanner({ message: "Pick a session before changing the approval mode.", actions: [] });
+        return;
+      }
+      setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, approval_mode: mode } : previous));
+      setBoot((previous) => {
+        if (previous.phase !== "ready") {
+          return previous;
+        }
+        return {
+          phase: "ready",
+          bootstrap: previous.bootstrap,
+          projects: previous.projects.map((project) => ({
+            ...project,
+            sessions: project.sessions.map((summary) =>
+              summary.id === sessionId ? { ...summary, approval_mode: mode } : summary,
+            ),
+          })),
+        };
+      });
+      const patch = client?.patchSession;
+      if (client === null || patch === undefined) {
+        setBanner({ message: "This server does not expose approval mode changes.", actions: [] });
+        return;
+      }
+      void patch.call(client, sessionId, { approval_mode: mode }).catch((error: unknown) => {
+        refreshRef.current(sessionId);
+        setBanner({ message: `Could not change the approval mode: ${describeError(error)}`, actions: [] });
+      });
+    },
+    [client],
+  );
+
   // Send one turn in the selected session. Other sessions may keep running:
   // one turn per session is the server rule, not a page-wide lock.
   const sendTurn = React.useCallback(
@@ -1163,6 +1210,11 @@ export function App(): React.ReactElement {
           setLiveBySession((previous) =>
             withState(previous, key, (state) => recordAnswer(state, target, label), () => createLiveState()),
           );
+          // R3: answering approve_all optimistically switches this session's
+          // selector to Don't ask (never-auto questions never offer it).
+          if (decision === "approve_all" && target.choices.some((choice) => choice.decision === "approve_all")) {
+            changeApproval("all_safe");
+          }
         })
         .catch((error: unknown) => {
           setAnswering(false);
@@ -1176,7 +1228,7 @@ export function App(): React.ReactElement {
           setBanner({ message: describeError(error), actions: [] });
         });
     },
-    [client, answering],
+    [client, answering, changeApproval],
   );
 
   const focusSession = React.useCallback((sessionId: string): void => {
@@ -1610,13 +1662,113 @@ export function App(): React.ReactElement {
     events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
   };
 
-  const regenerate = (): void => {
-    const messages = session !== null && Array.isArray(session.messages) ? session.messages : [];
-    const lastUser = [...messages].reverse().find((message) => message.role === "user");
-    if (lastUser !== undefined) {
-      sendTurn(lastUser.content, configuredModels[0]?.name ?? "");
+  const restoreRegenSnapshot = React.useCallback((): void => {
+    const snapshot = regenSnapshotRef.current;
+    if (snapshot !== null) {
+      setSession((previous) =>
+        previous !== null && previous.id === snapshot.sessionId ? { ...previous, messages: snapshot.messages } : previous,
+      );
+      regenSnapshotRef.current = null;
     }
-  };
+  }, []);
+
+  // R2: POST /api/sessions/{id}/regenerate. The page removes the old answer
+  // immediately, the GET decides whether the files-changed choice is needed,
+  // and the new turn streams in the same session with the old user bubble.
+  const startRegenerate = React.useCallback(
+    (sessionId: string, undoFiles: boolean): void => {
+      const regenApi = client?.regenerate;
+      if (client === null || regenApi === undefined) {
+        setRegenFilesChanged(null);
+        setBanner({ message: "This server does not expose regenerate.", actions: [] });
+        return;
+      }
+      setRegenFilesChanged(null);
+      setRegenBusy(true);
+      void regenApi
+        .call(client, sessionId, { undo_files: undoFiles })
+        .then((created) => {
+          setRegenBusy(false);
+          regenSnapshotRef.current = null;
+          const key = sessionKey(created.session_id.length > 0 ? created.session_id : sessionId);
+          setLiveBySession((previous) =>
+            withState(
+              previous,
+              key,
+              (state) => markTurnId(state, created.turn_id, created.session_id.length > 0 ? created.session_id : sessionId),
+              () => createLiveState(),
+            ),
+          );
+          pendingSessionRef.current = created.session_id.length > 0 ? created.session_id : sessionId;
+          refreshSessionsRef.current();
+        })
+        .catch((error: unknown) => {
+          setRegenBusy(false);
+          restoreRegenSnapshot();
+          setBanner({ message: `Could not regenerate: ${describeError(error)}`, actions: [] });
+        });
+    },
+    [client, restoreRegenSnapshot],
+  );
+
+  const regenerate = React.useCallback((): void => {
+    if (client === null) {
+      return;
+    }
+    const sessionId = selectedIdRef.current;
+    if (sessionId === null) {
+      setBanner({ message: "Pick a session before regenerating.", actions: [] });
+      return;
+    }
+    const current = liveBySessionRef.current[sessionKey(sessionId)];
+    if ((current?.turn ?? null) !== null || turnForSession(activeTurnsRef.current, sessionId) !== null) {
+      setBanner({ message: "A turn is running in this session; stop it before regenerating.", actions: [] });
+      return;
+    }
+    const infoApi = client.regenerateInfo;
+    if (infoApi === undefined || client.regenerate === undefined) {
+      setBanner({ message: "This server does not expose regenerate.", actions: [] });
+      return;
+    }
+    setRegenBusy(true);
+    void infoApi
+      .call(client, sessionId)
+      .then((raw) => {
+        const info = readRegenerateInfo(raw);
+        if (info === null) {
+          setRegenBusy(false);
+          setBanner({ message: "The regenerate check could not be read.", actions: [] });
+          return;
+        }
+        if (info.running) {
+          setRegenBusy(false);
+          setBanner({ message: "A turn is running in this session; stop it first.", actions: [] });
+          return;
+        }
+        if (!info.can_regenerate) {
+          setRegenBusy(false);
+          setBanner({ message: "The last answer cannot be regenerated.", actions: [] });
+          return;
+        }
+        const messages = session !== null && Array.isArray(session.messages) ? session.messages : [];
+        regenSnapshotRef.current = { sessionId, messages };
+        setSession((previous) =>
+          previous !== null && previous.id === sessionId
+            ? { ...previous, messages: truncateAfterLastUserPrompt(previous.messages) }
+            : previous,
+        );
+        setRegenBusy(false);
+        if (info.files_changed > 0) {
+          setRegenFilesChanged(info.files_changed);
+          return;
+        }
+        startRegenerate(sessionId, false);
+      })
+      .catch((error: unknown) => {
+        setRegenBusy(false);
+        setBanner({ message: `Could not check regenerate: ${describeError(error)}`, actions: [] });
+      });
+  }, [client, session, startRegenerate]);
 
   return (
     <div className={cx("shell", sidebarOpen && "shell--sidebar-open")}>
@@ -1748,14 +1900,15 @@ export function App(): React.ReactElement {
                   stopping={live.stopping}
                   outcome={live.outcome}
                   answeredQuestion={answeredQuestion}
-                  approvalMode={approvalMode}
-                  onApprovalChange={setApprovalMode}
+                  approvalMode={sessionApproval}
+                  onApprovalChange={changeApproval}
                   onSend={(text, model) => {
                     sendTurn(text, model);
                   }}
                   onStop={stopTurn}
                   onAnswer={answerQuestion}
                   onRegenerate={regenerate}
+                  regenerating={regenBusy}
                   onOpenTrajectory={() => {
                     setTab("trajectory");
                   }}
@@ -1765,6 +1918,7 @@ export function App(): React.ReactElement {
                   onDismissCommandRun={dismissCommandRun}
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
+                  planApproved={planApprovedFromLive(live) === true}
                   onOpenChanges={() => {
                     setTab("changes");
                   }}
@@ -1792,6 +1946,8 @@ export function App(): React.ReactElement {
             ) : (
               <ChangesView
                 session={session}
+                liveChanges={live.liveFileChanges}
+                streaming={turnActive}
                 loading={sessionLoading}
                 error={sessionError}
                 onRefresh={refreshSession}
@@ -1814,6 +1970,28 @@ export function App(): React.ReactElement {
           setPanelOpen(false);
         }}
       />
+      {regenFilesChanged !== null ? (
+        <RegenerateDialog
+          filesChanged={regenFilesChanged}
+          busy={regenBusy}
+          onUndoAndRegenerate={() => {
+            const snapshot = regenSnapshotRef.current;
+            if (snapshot !== null) {
+              startRegenerate(snapshot.sessionId, true);
+            }
+          }}
+          onKeepFilesAndRegenerate={() => {
+            const snapshot = regenSnapshotRef.current;
+            if (snapshot !== null) {
+              startRegenerate(snapshot.sessionId, false);
+            }
+          }}
+          onCancel={() => {
+            setRegenFilesChanged(null);
+            restoreRegenSnapshot();
+          }}
+        />
+      ) : null}
       {deleteTarget !== null ? (
         <DeleteSessionDialog
           sessionTitle={sessionTitleOf(deleteTarget)}
