@@ -41,6 +41,7 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 	extras := []extraRoute{
 		{http.MethodGet, "/api/workspaces"},
 		{http.MethodGet, "/api/fs/list"},
+		{http.MethodGet, "/api/fs/workspace"},
 		{http.MethodPost, "/api/fs/mkdir"},
 	}
 	for _, extra := range extras {
