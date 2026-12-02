@@ -467,11 +467,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionRow struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	AgeMS     int64  `json:"age_ms"`
-	UpdatedAt string `json:"updated_at"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Status       string `json:"status"`
+	AgeMS        int64  `json:"age_ms"`
+	UpdatedAt    string `json:"updated_at"`
+	ApprovalMode string `json:"approval_mode"`
 }
 
 type projectRow struct {
@@ -540,7 +541,8 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			order = append(order, key)
 		}
 		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
-			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339)})
+			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
+			ApprovalMode: row.ApprovalMode})
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -642,7 +644,8 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		nextCursor = &cursor
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
-		"created_at": sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
+		"approval_mode": sess.ApprovalMode,
+		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
 		"actions": pageActionRows(acts), "file_changes": pageFileChangeRows(changes),
 		// A session detail names the running turn when this session owns it, so
