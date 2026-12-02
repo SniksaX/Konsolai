@@ -604,17 +604,35 @@ func (w *webSink) recordEnded(e event.TurnEnded) {
 }
 
 func (w *webSink) Emit(e event.Event) {
-	switch ended := e.(type) {
+	switch typed := e.(type) {
 	case event.TurnStarted:
 		if w.turn.session != "" {
 			// The turn belongs to the session the server resolved before the run,
 			// so the opening frame names it for the page.
-			ended.Session = w.turn.session
-			e = ended
+			typed.Session = w.turn.session
+			e = typed
 		}
 	case event.TurnEnded:
-		w.recordEnded(ended)
+		w.recordEnded(typed)
 		return
+	case event.ModelStatus:
+		// The live-visibility producer feeds the discovery snapshot: the page's
+		// running indicator reads the same phase/token state from
+		// GET /api/turns/active.
+		w.turn.updateProgress(func(p *activeProgress) { p.setPhase(typed.Phase, typed.Tokens) })
+	case event.ToolStarted:
+		w.turn.updateProgress(func(p *activeProgress) {
+			p.startTool(runningToolJSON{ID: typed.ID, Tool: typed.Tool, Summary: typed.Summary,
+				StartedAt: time.Now().UTC().Format(time.RFC3339)})
+		})
+	case event.ToolOutput:
+		w.turn.updateProgress(func(p *activeProgress) {
+			p.updateTool(typed.ID, func(t *runningToolJSON) {
+				t.Output, t.Truncated = appendLiveOutput(t.Output, typed.Delta, typed.Truncated)
+			})
+		})
+	case event.ToolFinished:
+		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(typed.ID) })
 	}
 	data, err := event.Marshal(e)
 	if err != nil {
