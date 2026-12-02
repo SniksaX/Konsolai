@@ -77,8 +77,9 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			group.sessions = append(group.sessions, sessionRow{
 				ID: row.ID, Title: row.Title, Status: row.Status,
-				AgeMS:     time.Since(row.LastActivity).Milliseconds(),
-				UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
+				AgeMS:        time.Since(row.LastActivity).Milliseconds(),
+				UpdatedAt:    row.LastActivity.UTC().Format(time.RFC3339),
+				ApprovalMode: row.ApprovalMode,
 			})
 			group.times = append(group.times, row.LastActivity)
 		}
