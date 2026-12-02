@@ -57,7 +57,7 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 
 	choices := make([]map[string]string, 0, len(q.Choices))
 	for _, c := range q.Choices {
-		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
+		choices = append(choices, map[string]string{"label": c.Label(), "decision": string(c)})
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"question_id": id, "kind": q.Kind.String(), "title": q.Title, "detail": q.Detail,
