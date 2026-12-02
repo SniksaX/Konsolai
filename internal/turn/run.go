@@ -159,6 +159,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		inRepo = true
 	}
+	typed := req.Text
+	if req.FullHistory {
+		r.resetContinuity()
+	}
 	routedAt := time.Now()
 	understand := func() {}
 	if r.Sink != nil {
@@ -166,12 +170,18 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		understand = func() { r.Sink.Emit(event.Busy{ID: "understanding", On: false}) }
 	}
 	routeClient := r.routerClient(ctx)
-	dec, continued := r.continueDecision(req.Text)
+	dec, continued := intent.Decision{}, false
+	if !req.FullHistory {
+		dec, continued = r.continueDecision(req.Text)
+	}
 	if !(continued && dec.Reason == "continue-cut") {
 		r.answerCut = false
 	}
 	spoken := req.Text
-	prevCtx := strings.TrimSpace(r.lastUser + "\n" + r.lastAssistant)
+	prevCtx := ""
+	if !req.FullHistory {
+		prevCtx = strings.TrimSpace(r.lastUser + "\n" + r.lastAssistant)
+	}
 	if !continued {
 		dec = DecideIntentFloor(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
@@ -217,7 +227,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		picked = ApplyResume(req.New, dec, cands)
 	}
 	if picked.ID != "" && len(picked.Messages) == 0 {
-		picked.Messages = LoadCompacted(ctx, mem, picked.ID, r.Profile.Name, cwd)
+		if req.FullHistory {
+			// Only this session's stored messages; never the local last-session
+			// file, which belongs to an older conversation.
+			picked.Messages = LoadStoredHistory(ctx, mem, picked.ID)
+		} else {
+			picked.Messages = LoadCompacted(ctx, mem, picked.ID, r.Profile.Name, cwd)
+		}
 	}
 	sessionID, history := picked.ID, picked.Messages
 	r.setStatSession(sessionID)
@@ -274,7 +290,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if len(tap.msgs) > 20 {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
-	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, tap, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode)
+	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, tap, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
 	if tap.answer != "" {
 		answer = tap.answer
 	}
@@ -420,7 +436,7 @@ func loadSessionByID(ctx context.Context, mem *memory.Guard, id string, cands []
 	return ResumeCandidate{ID: id, Messages: msgs}
 }
 
-func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx.Snapshot, facts string, history []llm.Message, rec agent.Recorder, mem *memory.Guard, sessionID string, projectID *int64, req Request, cwd string, confirmer agent.Confirmer, dec *intent.Decision, routerTime time.Duration, thinkMode ThinkMode) (int, string, int, bool) {
+func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx.Snapshot, facts string, history []llm.Message, rec agent.Recorder, mem *memory.Guard, sessionID string, projectID *int64, req Request, cwd string, confirmer agent.Confirmer, dec *intent.Decision, routerTime time.Duration, thinkMode ThinkMode, storedText string) (int, string, int, bool) {
 	if dec == nil {
 		return 1, "", 0, true
 	}
@@ -445,7 +461,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		snap.Model = r.modelFacts(answerRole)
 		think := answerThink(dec, r.Profile.AnswerThinking(), thinkMode)
-		code, answer, ptok, used, esc := r.runAnswer(ctx, client, answerClient, snap, history, rec, req.Text, prompt, think, req, *dec, routerTime)
+		code, answer, ptok, used, esc := r.runAnswer(ctx, client, answerClient, snap, history, rec, req.Text, storedText, prompt, think, req, *dec, routerTime)
 		if esc != "" && !r.escalated {
 			r.escalated = true
 			r.lastPromise = true
@@ -553,6 +569,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			OnShell:           r.RememberShell,
 			Guard:             sg,
 			NamedRoots:        extras,
+			StoredTask:        storedText,
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
@@ -730,16 +747,20 @@ func (r *Runner) fastAnswer(ctx context.Context, dec intent.Decision, snap sysct
 	return fc
 }
 
-func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap sysctx.Snapshot, history []llm.Message, rec agent.Recorder, query, extra string, think bool, req Request, dec intent.Decision, routerTime time.Duration) (int, string, int, bool, intent.Intent) {
+func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap sysctx.Snapshot, history []llm.Message, rec agent.Recorder, query, storedText, extra string, think bool, req Request, dec intent.Decision, routerTime time.Duration) (int, string, int, bool, intent.Intent) {
 	if rec == nil {
 		rec = agent.NopRecorder{}
 	}
 	system := llm.Message{Role: llm.RoleSystem, Content: answerSystem(extra, snap)}
 	user := llm.Message{Role: llm.RoleUser, Content: query}
+	storedUser := user
+	if strings.TrimSpace(storedText) != "" {
+		storedUser.Content = storedText
+	}
 	msgs := []llm.Message{system}
 	msgs = append(msgs, SanitizeAnswerHistory(history)...)
 	msgs = append(msgs, user)
-	_ = rec.Message(ctx, user)
+	_ = rec.Message(ctx, storedUser)
 
 	usedMain := client == main
 	t0 := time.Now()
