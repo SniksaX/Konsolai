@@ -79,8 +79,10 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// renameSession changes only one session's title. The normalized title is
-// echoed; the listed sessions and the detail route read the same row.
+// renameSession updates one session's title and/or page approval mode. Either
+// field may be present (not both required); the response echoes the stored
+// title and mode, and the listed sessions and the detail route read the same
+// row. The historical title-only request keeps its behaviour and messages.
 func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 	hm, ok := s.historyManager()
 	if !ok {
@@ -93,36 +95,59 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Title *string `json:"title"`
+		Title        *string `json:"title"`
+		ApprovalMode *string `json:"approval_mode"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err := dec.Decode(&body); err != nil || body.Title == nil {
+	if err := dec.Decode(&body); err != nil || (body.Title == nil && body.ApprovalMode == nil) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid title request")
 		return
 	}
-	title, err := session.CleanSessionTitle(*body.Title)
-	switch {
-	case errors.Is(err, session.ErrEmptyTitle):
-		writeError(w, http.StatusBadRequest, "bad_request", "title is required (1-120 characters)")
-		return
-	case errors.Is(err, session.ErrTitleTooLong):
-		writeError(w, http.StatusBadRequest, "bad_request", "title is too long (max 120 characters)")
-		return
-	case err != nil:
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid title request")
+	if body.ApprovalMode != nil && !session.ValidApprovalMode(*body.ApprovalMode) {
+		writeError(w, http.StatusBadRequest, "bad_request", `approval_mode must be "ask" or "all_safe"`)
 		return
 	}
-	stored, err := hm.RenameSession(r.Context(), s.opts.Profile, id, title)
-	if err != nil {
-		if errors.Is(err, session.ErrSessionNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "session not found")
+	if body.Title != nil {
+		title, err := session.CleanSessionTitle(*body.Title)
+		switch {
+		case errors.Is(err, session.ErrEmptyTitle):
+			writeError(w, http.StatusBadRequest, "bad_request", "title is required (1-120 characters)")
+			return
+		case errors.Is(err, session.ErrTitleTooLong):
+			writeError(w, http.StatusBadRequest, "bad_request", "title is too long (max 120 characters)")
+			return
+		case err != nil:
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid title request")
 			return
 		}
-		s.logHistoryError("rename session", err)
-		writeError(w, http.StatusInternalServerError, "internal", "could not rename session")
+		if _, err := hm.RenameSession(r.Context(), s.opts.Profile, id, title); err != nil {
+			s.writeSessionPatchError(w, "rename session", err)
+			return
+		}
+	}
+	if body.ApprovalMode != nil {
+		if err := hm.SetSessionApprovalMode(r.Context(), id, *body.ApprovalMode); err != nil {
+			s.writeSessionPatchError(w, "set session approval mode", err)
+			return
+		}
+	}
+	stored, err := hm.SessionByID(r.Context(), id)
+	if err != nil {
+		s.writeSessionPatchError(w, "read session after patch", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id, "title": stored})
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "title": stored.Title, "approval_mode": stored.ApprovalMode})
+}
+
+// writeSessionPatchError maps one PATCH session failure: a missing row is 404,
+// everything else is a logged 500 with a stable generic message.
+func (s *Server) writeSessionPatchError(w http.ResponseWriter, op string, err error) {
+	if errors.Is(err, session.ErrSessionNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "session not found")
+		return
+	}
+	s.logHistoryError(op, err)
+	writeError(w, http.StatusInternalServerError, "internal", "could not update session")
 }
 
 // clearScopeRow is one scope row of the clear metadata response.
