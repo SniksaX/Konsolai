@@ -200,8 +200,8 @@ export interface Question {
 
 export interface AnswerRequest {
   readonly question_id: string;
-  readonly decision?: Decision;
-  readonly choice?: number;
+  /** The stable decision id of one offered choice; the label is presentation only. */
+  readonly decision: Decision;
 }
 
 // Event payloads, mirroring internal/event's JSON. Durations are nanoseconds.
