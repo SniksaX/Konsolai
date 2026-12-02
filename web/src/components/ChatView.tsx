@@ -642,7 +642,8 @@ function StatsFooter({
   // While a turn runs the footer shows the live counters (the stored session is
   // refreshed only after it ends); a reattached replay feeds the same counters.
   const live = turnActive ? liveCounts : null;
-  const messageCount = live !== null ? live.messages : session !== null ? safeArray(session.messages).length : 0;
+  const storedMessages = session !== null ? safeArray(session.messages).filter((message) => message.role !== "system") : [];
+  const messageCount = live !== null ? live.messages : storedMessages.length;
   const actionCount = live !== null ? live.actions : session !== null ? safeArray(session.actions).length : 0;
   const hasCounts = live !== null || session !== null;
   return (
@@ -684,6 +685,18 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
   const html = safeText(message?.html);
   const live = message?.live === true;
   const toolLines = toolCallLines(message?.toolCalls);
+  if (role === "system") {
+    // An internal reminder is never the user's words: it renders as a small
+    // muted note and never as a user bubble.
+    const note = content.includes("propose_plan")
+      ? "the agent was reminded to propose a plan"
+      : "an internal reminder was sent to the agent";
+    return (
+      <article className="message message--note" aria-label="Internal note">
+        <span className="muted">{note}</span>
+      </article>
+    );
+  }
   if (role === "user") {
     return (
       <article className="message message--user">
