@@ -48,6 +48,14 @@ export interface Bootstrap {
   readonly capabilities: Capabilities;
   /** Present when a turn is running, so a reload can reattach to it. */
   readonly active_turn?: ActiveTurn | null;
+  /** v0.8: every running turn in this process (possibly several sessions). */
+  readonly active_turns?: readonly ActiveTurn[];
+  /** v0.8 R11: terminal palettes exported by the server (amber first). */
+  readonly themes?: readonly ThemeInfo[];
+  /** v0.8 R11: appearance mode from the current config. */
+  readonly appearance?: AppearanceInfo;
+  /** v0.8 R3: the process default approval mode. */
+  readonly approval_mode?: ApprovalPolicy;
 }
 
 export interface SessionSummary {
@@ -56,12 +64,18 @@ export interface SessionSummary {
   readonly status: SessionStatus;
   readonly age_ms: number | null;
   readonly updated_at: string | null;
+  /** v0.8 R3: the session's approval mode; absent on older adapters. */
+  readonly approval_mode?: ApprovalPolicy;
+  /** v0.8 R5: the session workspace (cwd). */
+  readonly cwd?: string;
 }
 
 export interface ProjectGroup {
   readonly id: string;
   readonly name: string;
   readonly sessions: readonly SessionSummary[];
+  /** v0.8 R5: the workspace directory of the group, when the server sends it. */
+  readonly workspace?: string;
 }
 
 export interface SessionsResponse {
@@ -135,6 +149,10 @@ export interface SessionDetail {
   readonly next_cursor?: string | null;
   /** Present while a turn is running in this session. */
   readonly active_turn?: ActiveTurn | null;
+  /** v0.8 R3: the session's approval mode, used by the composer selector. */
+  readonly approval_mode?: ApprovalPolicy;
+  /** v0.8 R5: the session workspace (cwd). */
+  readonly cwd?: string;
 }
 
 export interface TrajectoryEvent {
@@ -161,6 +179,8 @@ export interface TurnRequest {
   readonly session_id?: string;
   /** Per-turn approval mode: ask, or all_safe to auto-approve safe questions. */
   readonly approval?: ApprovalPolicy;
+  /** v0.8 R5/R8: absolute workspace directory for a NEW session. */
+  readonly workspace?: string;
 }
 
 export interface TurnCreated {
@@ -283,6 +303,14 @@ export interface FileChangedData {
   readonly kind?: string;
   readonly additions?: number;
   readonly deletions?: number;
+  /** v0.8 R6: live file_changed carries the stored-change fields. */
+  readonly is_new?: boolean;
+  readonly is_deleted?: boolean;
+  readonly lines_added?: number;
+  readonly lines_removed?: number;
+  readonly diff?: string;
+  readonly truncated?: boolean;
+  readonly original_bytes?: number;
 }
 
 export interface ServingModel {
@@ -358,6 +386,35 @@ export interface ActiveTurn {
   /** Newest ring id at snapshot time; the server sends a JSON number and the
    * client normalizes it to a decimal string. */
   readonly last_event_id: string;
+  /** v0.8 R8/R13: the session cwd and the running details. All optional so an
+   * older adapter (or a recorded pre-0.8 fixture) still parses. */
+  readonly workspace?: string;
+  readonly running?: boolean;
+  readonly model_state?: ActiveModelState | null;
+  readonly running_tools?: readonly RunningTool[];
+}
+
+/** v0.8 R13: the model call phase of one running turn. */
+export type ModelPhase = "waiting_first_token" | "thinking" | "streaming";
+
+export interface ActiveModelState {
+  readonly phase: ModelPhase | string;
+  /** Streamed delta count once the model produces tokens. */
+  readonly tokens: number | null;
+  readonly elapsed_ms: number | null;
+}
+
+/** v0.8 R13: one running tool of one active turn. */
+export interface RunningTool {
+  readonly id: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly started_at: string;
+  readonly elapsed_ms: number | null;
+  readonly waiting_for_answer: boolean;
+  /** Live stdout/stderr so far, capped by the server. */
+  readonly output: string;
+  readonly truncated: boolean;
 }
 
 export interface QuestionData {
@@ -391,7 +448,9 @@ export type WireEventType =
   | "file_changed"
   | "stats_ready"
   | "notice"
-  | "turn_ended";
+  | "turn_ended"
+  | "model_status"
+  | "tool_output";
 
 export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
 
@@ -410,9 +469,25 @@ export interface StreamEventMap {
   readonly stats_ready: StatsReadyData;
   readonly notice: NoticeData;
   readonly turn_ended: TurnEndedData;
+  readonly model_status: ModelStatusData;
+  readonly tool_output: ToolOutputData;
   readonly question: QuestionData;
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** v0.8 R13: coalesced model-call progress for one running turn. */
+export interface ModelStatusData {
+  readonly phase: ModelPhase | string;
+  readonly tokens?: number;
+  readonly elapsed_ms?: number;
+}
+
+/** v0.8 R13: one live stdout/stderr delta of a running shell tool. */
+export interface ToolOutputData {
+  readonly id: string;
+  readonly delta: string;
+  readonly truncated?: boolean;
 }
 
 export interface StreamFrameOf<T extends StreamEventType> {
@@ -500,4 +575,166 @@ export interface ClearCounts {
   readonly turnStats: number | null;
   readonly userFacts: number | null;
   readonly projectFacts: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// v0.8 server routes the page consumes (R2/R3/R5/R9/R11). Every reader for
+// these lives in a pure module and tolerates older/partial adapters.
+// ---------------------------------------------------------------------------
+
+/** v0.8 R8: GET /api/turns/active is a list now; idle is {"turns":[]}. */
+export interface ActiveTurnsResponse {
+  readonly turns: readonly ActiveTurn[];
+}
+
+/** v0.8 R2: GET /api/sessions/{id}/regenerate. */
+export interface RegenerateInfo {
+  readonly can_regenerate: boolean;
+  readonly running: boolean;
+  readonly last_user_message: string;
+  readonly files_changed: number;
+}
+
+export interface RegenerateRequest {
+  readonly undo_files: boolean;
+}
+
+/** v0.8 R3: PATCH /api/sessions/{id} accepts either or both fields. */
+export interface SessionPatch {
+  readonly title?: string;
+  readonly approval_mode?: ApprovalPolicy;
+}
+
+/** v0.8 R5: GET /api/workspaces. */
+export interface WorkspaceInfo {
+  readonly path: string;
+  readonly name: string;
+  readonly last_activity: string;
+  readonly current: boolean;
+  readonly sessions: readonly SessionSummary[];
+}
+
+export interface WorkspacesResponse {
+  readonly current: string;
+  readonly workspaces: readonly WorkspaceInfo[];
+}
+
+/** v0.8 R5: GET /api/fs/list and POST /api/fs/mkdir. */
+export interface FsEntry {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface FsListResponse {
+  readonly path: string;
+  readonly entries: readonly FsEntry[];
+  readonly truncated?: boolean;
+}
+
+export interface FsListQuery {
+  readonly path?: string;
+  readonly hidden?: boolean;
+}
+
+export interface FsMkdirRequest {
+  readonly path: string;
+  readonly name: string;
+}
+
+export interface FsMkdirResponse {
+  readonly path: string;
+}
+
+/** v0.8 R11: one exported terminal palette. Colors are CSS-ready strings. */
+export interface ThemeInfo {
+  readonly name: string;
+  readonly label: string;
+  readonly colors: Readonly<Record<string, string>>;
+}
+
+export interface AppearanceInfo {
+  readonly current: "auto" | "dark" | "light" | string;
+  readonly options: readonly string[];
+}
+
+/** v0.8 R9: GET /api/config (one key row; secrets never carry a value). */
+export interface ConfigKey {
+  readonly key: string;
+  readonly value?: unknown;
+  readonly default?: unknown;
+  readonly type: string;
+  readonly description: string;
+  readonly source: string;
+  readonly editable: boolean;
+  readonly restart_needed: boolean;
+  readonly limits?: { readonly min?: number; readonly max?: number };
+  readonly options?: readonly string[];
+  readonly set?: boolean;
+  readonly note?: string;
+}
+
+export interface ConfigSection {
+  readonly name: string;
+  readonly keys: readonly ConfigKey[];
+}
+
+export interface ConfigResponse {
+  readonly sections: readonly ConfigSection[];
+}
+
+export interface ConfigUpdateRequest {
+  readonly key: string;
+  readonly value: unknown;
+}
+
+export interface ConfigUpdateResponse {
+  readonly key: string;
+  readonly value: unknown;
+  readonly source: string;
+  readonly restart_needed: boolean;
+}
+
+export interface SecretStatus {
+  readonly name: string;
+  readonly set: boolean;
+}
+
+export interface SecretsResponse {
+  readonly secrets: readonly SecretStatus[];
+}
+
+export interface ProfileInfo {
+  readonly current: string;
+  readonly profiles: readonly string[];
+}
+
+export interface ConfigModel {
+  readonly name: string;
+  readonly model: string;
+  readonly endpoint: string;
+  readonly remote: boolean;
+  readonly key_set: boolean;
+  readonly roles: readonly string[];
+  readonly price_in?: number;
+  readonly price_out?: number;
+  readonly thinking_kwargs?: boolean;
+  readonly context?: number;
+}
+
+export interface ConfigModelsResponse {
+  readonly models: readonly ConfigModel[];
+  readonly roles: { readonly main: string; readonly fast: string | null };
+}
+
+export interface ModelProbeResponse {
+  readonly status: string;
+  readonly latency_ms: number | null;
+}
+
+export interface AboutResponse {
+  readonly version: string;
+  readonly config_path: string;
+  readonly state_path: string;
+  readonly secrets_path: string;
+  readonly database_url_set: boolean;
 }
