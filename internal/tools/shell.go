@@ -413,7 +413,10 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	}
 	sink := quiet("running", shellQuietFor)
 	defer sink.Stop()
-	mw := io.MultiWriter(sink.Tee(lim), &cap)
+	// The historical capture and live display writers come first and in this
+	// order, so the captured Result.Output is byte-identical to before; a live
+	// output callback (web page) sits after them and only observes.
+	mw := io.MultiWriter(liveOutputWriters(ctx, []io.Writer{sink.Tee(lim), &cap})...)
 	cmd.Stdout = mw
 	cmd.Stderr = mw
 
