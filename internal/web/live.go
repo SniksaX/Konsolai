@@ -844,6 +844,15 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 	}
 	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision)})
 	s.turnMu.Unlock()
+	if status == 204 && s.opts.AnswerBarrier != nil {
+		if barrier := s.opts.AnswerBarrier(turnID); barrier != nil {
+			select {
+			case <-barrier:
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
 	if status != 204 {
 		writeError(w, status, "bad_request", msg)
 		return
