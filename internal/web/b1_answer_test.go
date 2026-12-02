@@ -197,10 +197,11 @@ func TestQuestionKindAnswerContract(t *testing.T) {
 			expected = append(expected, expectation{kind, choice, interaction.Answer{Choice: choice}.Decision()})
 		}
 	}
-	for _, kind := range []string{"sensitive_write", "run_written_file"} {
-		for _, choice := range []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceQuit} {
-			expected = append(expected, expectation{kind, choice, interaction.Answer{Choice: choice}.Decision()})
-		}
+	for _, choice := range []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceQuit} {
+		expected = append(expected, expectation{"sensitive_write", choice, interaction.Answer{Choice: choice}.Decision()})
+	}
+	for _, choice := range plan {
+		expected = append(expected, expectation{"run_written_file", choice, interaction.Answer{Choice: choice}.Decision()})
 	}
 	for _, kind := range []string{"remote_confirm", "mcp_private"} {
 		for _, choice := range []interaction.Choice{interaction.ChoiceYes, interaction.ChoiceNo} {
