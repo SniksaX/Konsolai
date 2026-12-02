@@ -428,6 +428,12 @@ func liveNormalize(raw []capturedFrame) ([]liveFrame, error) {
 			// stay exactly as recorded.
 			data = liveZeroModelStatus(data)
 		}
+		if frame.event == "model_call" {
+			// The model_call frame carries call timings; only the start instant
+			// and the durations depend on scheduling, so they are pinned. The
+			// model, token counts, reasoning and tool calls stay as recorded.
+			data = livePinModelCall(data)
+		}
 		frames = append(frames, liveFrame{ID: frame.id, Event: frame.event, Data: data})
 	}
 	return frames, nil
@@ -462,6 +468,27 @@ func liveZeroModelStatus(value any) any {
 	}
 	payload["elapsed_ms"] = float64(0)
 	payload["tokens"] = float64(0)
+	return envelope
+}
+
+// livePinModelCall pins the scheduling-dependent timing of one recorded model
+// call: duration_ms, first_token_ms and generation_ms become zero and
+// started_at becomes a fixed marker. A missing first-token or generation value
+// is pinned to zero too, exactly like the live model-status counters; the
+// model, token counts, reasoning and tool calls stay as recorded.
+func livePinModelCall(value any) any {
+	envelope, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	payload, ok := envelope["data"].(map[string]any)
+	if !ok {
+		return value
+	}
+	payload["duration_ms"] = float64(0)
+	payload["first_token_ms"] = float64(0)
+	payload["generation_ms"] = float64(0)
+	payload["started_at"] = "started-at"
 	return envelope
 }
 
