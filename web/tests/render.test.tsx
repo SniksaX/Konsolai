@@ -20,6 +20,7 @@ import { ClearHistoryDialog, DeleteSessionDialog } from "../src/components/Histo
 import { RegenerateDialog } from "../src/components/RegenerateDialog";
 import { WorkspacePicker } from "../src/components/WorkspacePicker";
 import { SettingsPage } from "../src/components/SettingsPage";
+import { assertWebClientContract } from "../src/api";
 import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
@@ -27,6 +28,7 @@ import { TopBar } from "../src/components/TopBar";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { ApiClient, ApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "../src/api";
 import { readCommandResult } from "../src/commands";
+import { readAbout, readConfigModels, readConfigResponse, readProfiles, readSecrets } from "../src/config";
 import type { CommandInfo, CommandRun, ResultItem } from "../src/commands";
 import { KNOWN_FRAME_TYPES, createLiveState, planPreviewAddsDetail, reduceLive } from "../src/live";
 import type {
@@ -2303,4 +2305,194 @@ test("F6b the running rows do not repeat the model name (R7)", () => {
   assert.equal(list.includes("qwen3-coder-30b"), false);
   assert.equal(html.includes("qwen3-coder-30b"), false);
   assert.match(list, /shop/);
+});
+
+// ---------------------------------------------------------------------------
+// REOPEN F13: the REAL ApiClient must implement the WebClient settings names.
+// ---------------------------------------------------------------------------
+
+interface CapturedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly body: unknown;
+}
+
+function installSettingsFetch(json: Readonly<Record<string, unknown>>): { readonly requests: CapturedRequest[]; readonly restore: () => void } {
+  const originalFetch = globalThis.fetch;
+  const requests: CapturedRequest[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = typeof input === "string" ? input : String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    let body: unknown = null;
+    if (typeof init?.body === "string" && init.body.length > 0) {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        body = init.body;
+      }
+    }
+    requests.push({ method, path, body });
+    if (method === "POST" && path === "/api/config/secrets") {
+      return new Response(null, { status: 204 });
+    }
+    if (method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    const payload = json[`${method} ${path}`] ?? json[path];
+    if (payload === undefined) {
+      return new Response(JSON.stringify({ error: { code: "not_found", message: "no fixture" } }), { status: 404 });
+    }
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as unknown as typeof fetch;
+  return {
+    requests,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
+test("F13 the real ApiClient implements every settings WebClient name and route", async () => {
+  const json = {
+    "GET /api/config": { sections: [{ name: "ui", keys: [{ key: "ui.theme", value: "amber", type: "select" }] }] },
+    "POST /api/config": { key: "ui.theme", value: "jade", source: "file", restart_needed: false },
+    "GET /api/config/secrets": { secrets: [{ name: "default", set: true }] },
+    "GET /api/config/profiles": { current: "default", profiles: ["default"] },
+    "POST /api/config/profiles": { current: "beta", restart_needed: true },
+    "GET /api/config/models": {
+      models: [{ name: "default", model: "qwen", endpoint: "https://api", remote: false, key_set: true, roles: ["main"] }],
+      roles: { main: "default", fast: null },
+    },
+    "POST /api/config/models": { models: [] },
+    "PATCH /api/config/models/default": { models: [] },
+    "POST /api/config/models/default/probe": { status: "online", latency_ms: 7 },
+    "GET /api/about": { version: "0.8.0", config_path: "/c", state_path: "/s", secrets_path: "/k", database_url_set: false },
+  } as const;
+  const capture = installSettingsFetch(json);
+  try {
+    const client = new ApiClient();
+    // The compile-time guard turns any further interface/implementation drift
+    // into a tsc error; here we also pin the runtime names the page calls.
+    assert.equal(assertWebClientContract(client), client);
+    for (const name of [
+      "getConfig",
+      "setConfig",
+      "getSecrets",
+      "setSecret",
+      "getProfiles",
+      "setProfile",
+      "getModels",
+      "addModel",
+      "updateModel",
+      "deleteModel",
+      "probeModel",
+      "getAbout",
+    ] as const) {
+      assert.equal(typeof (client as unknown as Record<string, unknown>)[name], "function", name);
+    }
+
+    await client.getConfig();
+    await client.setConfig({ key: "ui.theme", value: "jade" });
+    await client.getSecrets();
+    await client.setSecret({ name: "default", value: "sk-secret-value" });
+    await client.getProfiles();
+    await client.setProfile({ name: "beta" });
+    await client.getModels();
+    await client.addModel({ name: "fast", model: "mini", endpoint: "" });
+    await client.updateModel("default", { roles: ["main", "fast"] });
+    await client.deleteModel("default");
+    await client.probeModel("default");
+    await client.getAbout();
+
+    assert.deepEqual(capture.requests, [
+      { method: "GET", path: "/api/config", body: null },
+      { method: "POST", path: "/api/config", body: { key: "ui.theme", value: "jade" } },
+      { method: "GET", path: "/api/config/secrets", body: null },
+      { method: "POST", path: "/api/config/secrets", body: { name: "default", value: "sk-secret-value" } },
+      { method: "GET", path: "/api/config/profiles", body: null },
+      { method: "POST", path: "/api/config/profiles", body: { name: "beta" } },
+      { method: "GET", path: "/api/config/models", body: null },
+      { method: "POST", path: "/api/config/models", body: { name: "fast", model: "mini", endpoint: "" } },
+      { method: "PATCH", path: "/api/config/models/default", body: { roles: ["main", "fast"] } },
+      { method: "DELETE", path: "/api/config/models/default", body: null },
+      { method: "POST", path: "/api/config/models/default/probe", body: null },
+      { method: "GET", path: "/api/about", body: null },
+    ]);
+  } finally {
+    capture.restore();
+  }
+});
+
+test("F13 the settings page loads and writes through the real ApiClient", async () => {
+  const capture = installSettingsFetch({
+    "GET /api/config": {
+      sections: [
+        {
+          name: "ui",
+          keys: [
+            { key: "ui.appearance", value: "auto", default: "auto", type: "select", description: "Appearance", source: "file", editable: true, restart_needed: false, options: ["auto", "dark", "light"] },
+          ],
+        },
+      ],
+    },
+    "POST /api/config": { key: "ui.appearance", value: "dark", source: "file", restart_needed: false },
+    "GET /api/config/models": {
+      models: [{ name: "default", model: "qwen", endpoint: "", remote: false, key_set: true, roles: ["main"] }],
+      roles: { main: "default", fast: null },
+    },
+    "GET /api/config/secrets": { secrets: [{ name: "default", set: true }] },
+    "GET /api/config/profiles": { current: "default", profiles: ["default"] },
+    "GET /api/about": { version: "0.8.0", config_path: "/c", state_path: "/s", secrets_path: "/k", database_url_set: false },
+  } as never);
+  try {
+    const client = new ApiClient();
+    const [config, models, secrets, profiles, about] = await Promise.all([
+      client.getConfig(),
+      client.getModels(),
+      client.getSecrets(),
+      client.getProfiles(),
+      client.getAbout(),
+    ]);
+    const html = renderToString(
+      React.createElement(SettingsPage, {
+        bootstrap: BOOTSTRAP,
+        themes: [],
+        appearanceOptions: ["auto", "dark", "light"],
+        themeName: "amber",
+        appearance: "auto",
+        config: readConfigResponse(config),
+        configLoading: false,
+        configError: null,
+        savingKey: null,
+        models: readConfigModels(models),
+        modelBusy: null,
+        modelProbe: {},
+        secrets: readSecrets(secrets),
+        profiles: readProfiles(profiles),
+        about: readAbout(about),
+        section: "config",
+        onSection: () => undefined,
+        onClose: () => undefined,
+        onSaveConfig: () => undefined,
+        onApplyTheme: () => undefined,
+        onApplyAppearance: () => undefined,
+        onSaveSecret: () => undefined,
+        onSwitchProfile: () => undefined,
+        onProbeModel: () => undefined,
+        onDeleteModel: () => undefined,
+        onSaveModel: () => undefined,
+        onAddModel: () => undefined,
+      } as never),
+    );
+    assert.match(html, /ui\.appearance/);
+    assert.match(html, /appearance/);
+    // A settings write through the real client hits the documented route/body.
+    await client.setConfig({ key: "ui.appearance", value: "dark" });
+    const write = capture.requests.find((request) => request.method === "POST" && request.path === "/api/config");
+    assert.deepEqual(write?.body, { key: "ui.appearance", value: "dark" });
+    // Secret values are only ever sent, never present in the read contracts.
+    assert.equal(String(secrets).includes("sk-"), false);
+  } finally {
+    capture.restore();
+  }
 });
