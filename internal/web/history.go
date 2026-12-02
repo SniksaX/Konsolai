@@ -130,6 +130,12 @@ func (s *Server) renameSession(w http.ResponseWriter, r *http.Request) {
 			s.writeSessionPatchError(w, "set session approval mode", err)
 			return
 		}
+		// G1: the session selector switches that session's RUNNING turn too (the
+		// next question follows the new mode); another session's turn is
+		// untouched because the manager lookup is keyed by this session id.
+		if live := s.runningTurnForSession(id); live != nil {
+			s.setTurnApprovalMode(live, *body.ApprovalMode == session.ApprovalModeAllSafe)
+		}
 	}
 	stored, err := hm.SessionByID(r.Context(), id)
 	if err != nil {
