@@ -46,6 +46,10 @@ func costLLM(t *testing.T) *llm.Client {
 func TestRunTurnPrintsTheRemoteCost(t *testing.T) {
 	config.ResetRemoteState()
 	t.Cleanup(config.ResetRemoteState)
+	// C1: the remote confirmation is explicit, so answer it for the priced rows.
+	config.SetRemoteInteractive(func() bool { return true })
+	config.SetRemotePrompt(func(string) (bool, error) { return true, nil })
+	t.Cleanup(func() { config.SetRemoteInteractive(nil); config.SetRemotePrompt(nil) })
 	cases := []struct {
 		name    string
 		model   config.Model
