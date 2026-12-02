@@ -27,6 +27,16 @@ import {
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import { nextDetailsPanelOpen, shellClass } from "./layout";
+import {
+  attentionVisual,
+  createDingPlayer,
+  faviconHref,
+  readDingEnabled,
+  shouldDing,
+  titleWithPrefix,
+  writeDingEnabled,
+} from "./attention";
+import type { AudioContextLike, DingPlayer } from "./attention";
 import { nextSelectedSession } from "./selection";
 import {
   clearSummaryText,
@@ -46,7 +56,7 @@ import {
   validateTitle,
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
-import { readAppearance, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
+import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import { readWorkspaces, workspacesToProjects } from "./workspace";
 import {
   configKeyValue,
@@ -80,6 +90,7 @@ import {
 import type { SessionLiveMap } from "./turns";
 import { decisionLabel } from "./format";
 import { planApprovedFromLive } from "./plan";
+import { buildTurnSummary } from "./turnSummary";
 import { isNoiseNotice } from "./stream";
 import {
   attachActiveTurn,
@@ -185,22 +196,16 @@ function draftSession(): SessionDetail {
   };
 }
 
-function displayMessagesFor(session: SessionDetail | null, optimisticUser: string | null): readonly DisplayMessage[] {
+export function displayMessagesFor(session: SessionDetail | null, optimisticUser: string | null): readonly DisplayMessage[] {
   const messages: DisplayMessage[] = [];
   const stored = session !== null && Array.isArray(session.messages) ? session.messages : [];
   const toolNames = toolNameByCallID(stored);
   for (const message of stored) {
     if (message.role === "tool" && message.tool_call_id !== null && toolNames.get(message.tool_call_id) === "finish") {
-      // A finish call's reply is the turn's summary line, never a failed or
-      // synthetic "not executed" tool row.
-      messages.push({
-        seq: typeof message.seq === "number" ? message.seq : messages.length + 1,
-        role: "summary",
-        content: typeof message.content === "string" && message.content.trim().length > 0 ? message.content : "turn ended",
-        html: null,
-        toolCalls: null,
-        live: false,
-      });
+      // WEB-24 F12 / Track F: the finish tool reply is now the pairing copy of
+      // the real answer (or the interrupted-turn note); the final assistant
+      // message carries the summary in full, so rendering the tool reply would
+      // show the answer twice. It is never a chat row.
       continue;
     }
     messages.push({
@@ -251,6 +256,12 @@ export function App(): React.ReactElement {
   // WEB-24 F10: the top-bar menu (Settings entry) and WEB-24 F1: the one
   // right-hand Details panel shared by the top bar and the sidebar Running.
   const [menuOpen, setMenuOpen] = React.useState(false);
+  // WEB-24 F11: the ding preference lives only in page settings storage.
+  const [dingEnabled, setDingEnabled] = React.useState<boolean>(() =>
+    typeof window !== "undefined" ? readDingEnabled(window.localStorage) : true,
+  );
+  const dingPlayerRef = React.useRef<DingPlayer | null>(null);
+  const lastDingedQuestionRef = React.useRef<string | null>(null);
   const [session, setSession] = React.useState<SessionDetail | null>(null);
   const [sessionLoading, setSessionLoading] = React.useState(false);
   const [sessionError, setSessionError] = React.useState<string | null>(null);
@@ -340,6 +351,26 @@ export function App(): React.ReactElement {
   // F11: locally terminal turn ids survive a poll snapshot captured before the
   // terminal frame, so a finished turn is never re-attached.
   const terminalTurnIdsRef = React.useRef<Set<string>>(new Set());
+  if (dingPlayerRef.current === null) {
+    dingPlayerRef.current = createDingPlayer((): AudioContextLike | null => {
+      if (typeof window === "undefined") {
+        return null;
+      }
+      const audioWindow = window as unknown as {
+        AudioContext?: new () => AudioContext;
+        webkitAudioContext?: new () => AudioContext;
+      };
+      const Ctor = audioWindow.AudioContext ?? audioWindow.webkitAudioContext;
+      if (Ctor === undefined) {
+        return null;
+      }
+      try {
+        return new Ctor() as unknown as AudioContextLike;
+      } catch {
+        return null;
+      }
+    });
+  }
   selectedIdRef.current = selectedId;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen;
@@ -365,13 +396,28 @@ export function App(): React.ReactElement {
   const selectedStopping = selectedTurnId !== null && stoppingIds.has(selectedTurnId);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
 
+  // ---- WEB-24 F11: one attention state drives logo, tab, title and ding ----
+  const attention = attentionVisual({
+    questionWaiting: waitingForAnswer,
+    failed:
+      live.outcome !== null &&
+      (live.outcome.status === "failed" || live.outcome.status === "refused" || live.outcome.status === "aborted"),
+    connectionLost: selectedStreamState === "offline",
+    working: turnActive || totalRunning > 0,
+  });
+  const questionId = live.question?.question_id ?? selectedServerTurn?.pending_question?.question_id ?? null;
+
   // ---- R5/R9/R11: workspaces, settings and themes -------------------------
   // R11: the palette comes from the server (bootstrap.themes); the client only
   // maps page roles to CSS variables, so there is no baked-in palette table.
   const themes = React.useMemo(() => readThemes(boot.phase === "ready" ? boot.bootstrap.themes : undefined), [boot]);
+  const themeContract = readThemePreference(boot.phase === "ready" ? boot.bootstrap.theme : undefined);
   const appearanceContract = readAppearance(boot.phase === "ready" ? boot.bootstrap.appearance : undefined);
   const effectiveAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
-  const theme = React.useMemo(() => resolveTheme(themes, themeName), [themes, themeName]);
+  // WEB-24 F13: configured theme > bootstrap.theme.current > amber (never the
+  // old stylesheet default).
+  const resolvedThemeName = effectiveThemeName(themeName, themeContract?.current);
+  const theme = React.useMemo(() => resolveTheme(themes, resolvedThemeName), [themes, resolvedThemeName]);
   React.useEffect(() => {
     const root = typeof document !== "undefined" ? document.documentElement : null;
     if (root === null) {
@@ -400,6 +446,51 @@ export function App(): React.ReactElement {
     }
     return undefined;
   }, [theme, effectiveAppearance]);
+
+  React.useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const sessionTitle = session !== null && session.title.trim().length > 0 ? session.title : "Konsolai";
+    document.title = titleWithPrefix(attention.titlePrefix, sessionTitle);
+    let link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+    if (link === null) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.href = faviconHref(attention);
+  }, [attention, session]);
+
+  React.useEffect(() => {
+    if (!shouldDing(questionId, lastDingedQuestionRef.current, dingEnabled)) {
+      return;
+    }
+    lastDingedQuestionRef.current = questionId;
+    dingPlayerRef.current?.play("question");
+  }, [questionId, dingEnabled]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const unlock = (): void => {
+      void dingPlayerRef.current?.unlock();
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
+  const toggleDing = React.useCallback((enabled: boolean): void => {
+    setDingEnabled(enabled);
+    if (typeof window !== "undefined") {
+      writeDingEnabled(window.localStorage, enabled);
+    }
+  }, []);
 
   // R5: workspaces group sessions by their cwd; "current" starts new sessions.
   const currentWorkspace = workspaceData?.current ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
@@ -2291,6 +2382,13 @@ export function App(): React.ReactElement {
   const trajectoryForView: TrajectoryResponse = {
     events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
   };
+  // WEB-24 F12: the stored turn summary card data (no invented values).
+  const turnSummary = buildTurnSummary({
+    fileChanges: session !== null && Array.isArray(session.file_changes) ? session.file_changes : [],
+    actions: session !== null && Array.isArray(session.actions) ? session.actions : [],
+    events: storedEvents,
+    stats: live.stats,
+  });
 
 
   return (
@@ -2329,6 +2427,7 @@ export function App(): React.ReactElement {
         onToggleRunningPanel={() => {
           requestDetailsPanel("toggle");
         }}
+        attentionTone={attention.tone}
       />
       <button
         type="button"
@@ -2453,6 +2552,7 @@ export function App(): React.ReactElement {
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
                   live={live}
+                  turnSummary={turnSummary}
                   planApproved={planApprovedFromLive(live) === true}
                   onOpenChanges={() => {
                     setTab("changes");
@@ -2499,8 +2599,10 @@ export function App(): React.ReactElement {
           bootstrap={bootstrap}
           themes={themes}
           appearanceOptions={appearanceContract?.options ?? ["auto", "dark", "light"]}
-          themeName={theme?.name ?? "amber"}
+          themeName={theme?.name ?? resolvedThemeName ?? DEFAULT_THEME_NAME}
           appearance={effectiveAppearance}
+          dingEnabled={dingEnabled}
+          onToggleDing={toggleDing}
           config={configData}
           configLoading={configLoading}
           configError={configError}
