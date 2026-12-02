@@ -237,7 +237,7 @@ func TestFSRoutesRequireCookieAndOrigin(t *testing.T) {
 	site := r5Start(t, Options{})
 
 	// Every authenticated answer carries the standard security headers.
-	for _, path := range []string{"/api/fs/list", "/api/workspaces"} {
+	for _, path := range []string{"/api/fs/list", "/api/fs/workspace?path=/", "/api/workspaces"} {
 		resp, _ := site.r5Do(http.MethodGet, path, nil, false)
 		csp := resp.Header.Get("Content-Security-Policy")
 		if !strings.Contains(csp, "default-src 'none'") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
@@ -247,6 +247,7 @@ func TestFSRoutesRequireCookieAndOrigin(t *testing.T) {
 	// No cookie: 401 on both routes before any handler.
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/fs/list"},
+		{http.MethodGet, "/api/fs/workspace?path=/"},
 		{http.MethodPost, "/api/fs/mkdir"},
 	} {
 		resp, raw := r5DoAnonymous(t, site.base, tc.method, tc.path, []byte(`{"path":"`+dir+`","name":"x"}`))
@@ -327,7 +328,7 @@ func TestFSListDefaultsToHomeAndListsOnlyVisibleDirectories(t *testing.T) {
 	}
 }
 
-func TestFSListConfinesPaths(t *testing.T) {
+func TestFSListBrowsesOutsideHomeAndTmp(t *testing.T) {
 	home := r5Home(t)
 	inside := r5MustMkdir(t, filepath.Join(home, "inside"))
 	file := filepath.Join(home, "plain.txt")
@@ -336,33 +337,121 @@ func TestFSListConfinesPaths(t *testing.T) {
 	}
 	site := r5Start(t, Options{})
 
-	for _, tc := range []struct {
-		name   string
-		query  string
-		status int
-	}{
-		{name: "outside home", query: "path=" + url.QueryEscape("/etc"), status: http.StatusForbidden},
-		{name: "outside both", query: "path=" + url.QueryEscape("/usr/local"), status: http.StatusForbidden},
-		{name: "relative", query: "path=" + url.QueryEscape("inside"), status: http.StatusBadRequest},
-		{name: "missing", query: "path=" + url.QueryEscape(filepath.Join(home, "absent")), status: http.StatusBadRequest},
-		{name: "file not dir", query: "path=" + url.QueryEscape(file), status: http.StatusBadRequest},
-		{name: "dotdot escape", query: "path=" + url.QueryEscape(filepath.Join(home, "..", "..", "..", "..", "..", "etc")), status: http.StatusForbidden},
-	} {
-		resp, raw := site.r5List(tc.query)
-		code := "bad_request"
-		if tc.status == http.StatusForbidden {
-			code = "forbidden"
+	// Open browsing: any absolute, existing directory the process can read is
+	// listed, no matter where it lives (the old $HOME//tmp confinement is gone).
+	for _, dir := range []string{"/etc", "/usr/local", "/"} {
+		if _, err := os.Stat(dir); err != nil {
+			continue
 		}
-		r5WantError(t, resp.StatusCode, raw, tc.status, code)
+		body := site.r5ListOK("path=" + url.QueryEscape(dir))
+		if body.Path != dir {
+			t.Fatalf("%s listing path %q", dir, body.Path)
+		}
+		if len(body.Entries) == 0 {
+			t.Fatalf("%s listing is empty", dir)
+		}
 	}
-	// A directory inside /tmp is inside the confinement even outside HOME.
-	tmp := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "relative", path: "inside"},
+		{name: "missing", path: filepath.Join(home, "absent")},
+		{name: "file not dir", path: file},
+	} {
+		resp, raw := site.r5List("path=" + url.QueryEscape(tc.path))
+		r5WantError(t, resp.StatusCode, raw, http.StatusBadRequest, "bad_request")
+	}
+	// A parent of HOME is a normal directory now: browsing resolves it instead
+	// of refusing the escape.
+	parent := filepath.Dir(home)
+	if body := site.r5ListOK("path=" + url.QueryEscape(parent)); body.Path != parent {
+		t.Fatalf("parent listing path %q, want %q", body.Path, parent)
+	}
+	// A directory inside /tmp and a directory inside HOME both list.
 	if body := site.r5ListOK("path=" + url.QueryEscape(inside)); body.Path != inside {
 		t.Fatalf("inside listing path %q", body.Path)
 	}
+	tmp := t.TempDir()
 	if body := site.r5ListOK("path=" + url.QueryEscape(tmp)); body.Path != tmp {
 		t.Fatalf("tmp listing path %q", body.Path)
 	}
+}
+
+func TestFSListResolvesSymlinksAndRefusesSensitiveTargets(t *testing.T) {
+	home := r5Home(t)
+	real := r5MustMkdir(t, filepath.Join(home, "real"))
+	r5MustMkdir(t, filepath.Join(real, "child"))
+	sensitive := r5MustMkdir(t, filepath.Join(home, ".ssh"))
+	if err := os.Symlink("/etc", filepath.Join(home, "link-etc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/tmp", filepath.Join(home, "link-tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(home, "link-real")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sensitive, filepath.Join(home, "link-sensitive")); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(home, "plain.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, filepath.Join(home, "link-file")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "gone"), filepath.Join(home, "link-broken")); err != nil {
+		t.Fatal(err)
+	}
+	site := r5Start(t, Options{})
+
+	// A symlink resolves to any readable directory it names.
+	if body := site.r5ListOK("path=" + url.QueryEscape(filepath.Join(home, "link-etc"))); body.Path != "/etc" {
+		t.Fatalf("link-etc resolved to %q, want /etc", body.Path)
+	}
+	if body := site.r5ListOK("path=" + url.QueryEscape(filepath.Join(home, "link-tmp"))); body.Path != "/tmp" {
+		t.Fatalf("link-tmp resolved to %q, want /tmp", body.Path)
+	}
+	body := site.r5ListOK("path=" + url.QueryEscape(filepath.Join(home, "link-real")))
+	if body.Path != real || len(body.Entries) != 1 || body.Entries[0].Name != "child" {
+		t.Fatalf("link-real listing %+v", body)
+	}
+	// The refusal applies to the resolved target, so a link cannot reach a
+	// sensitive tree.
+	resp, raw := site.r5List("path=" + url.QueryEscape(filepath.Join(home, "link-sensitive")))
+	r5WantError(t, resp.StatusCode, raw, http.StatusForbidden, "forbidden")
+	// A listing shows directory entries only: the symlinked directories appear
+	// (resolved later when entered), the file link and the broken link do not.
+	homeListing := site.r5ListOK("hidden=1")
+	names := make([]string, 0, len(homeListing.Entries))
+	for _, entry := range homeListing.Entries {
+		names = append(names, entry.Name)
+	}
+	for _, want := range []string{"link-real", "link-tmp", "link-etc", "link-sensitive"} {
+		found := false
+		for _, name := range names {
+			if name == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("listing %v misses %q", names, want)
+		}
+	}
+	for _, banned := range []string{"link-file", "link-broken", "plain.txt"} {
+		for _, name := range names {
+			if name == banned {
+				t.Fatalf("listing %v contains non-directory %q", names, banned)
+			}
+		}
+	}
+	// A file or a broken link is not a directory.
+	resp, raw = site.r5List("path=" + url.QueryEscape(filepath.Join(home, "link-file")))
+	r5WantError(t, resp.StatusCode, raw, http.StatusBadRequest, "bad_request")
+	resp, raw = site.r5List("path=" + url.QueryEscape(filepath.Join(home, "link-broken")))
+	r5WantError(t, resp.StatusCode, raw, http.StatusBadRequest, "bad_request")
 }
 
 func TestFSListRefusesSensitiveDirectories(t *testing.T) {
