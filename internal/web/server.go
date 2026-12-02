@@ -113,6 +113,12 @@ type Options struct {
 	// process is alive on this host". Nil probes the real process list; tests
 	// inject a deterministic answer.
 	OtherKonsolaiLive func() bool
+
+	// AnswerBarrier is a test seam that holds the answer POST's 204 until the
+	// returned channel closes. It lets a test force the next question's SSE
+	// frame to reach the page before the answer response, the order that used to
+	// erase the new question. Nil keeps the production response immediate.
+	AnswerBarrier func(turnID string) <-chan struct{}
 }
 
 // Server is the local web adapter.
