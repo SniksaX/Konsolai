@@ -37,13 +37,19 @@ type webTransport struct {
 }
 
 // NewInteractor builds the neutral interactor one live web turn uses: the page
-// approval-mode policy over a transport. The page's all_safe mode auto-answers
-// the ordinary plan and per-action questions, but the consent questions (the
-// remote confirmation and the private MCP server) and the never-auto
-// code-running writes still reach the page; the terminal /yes policy is
-// unchanged.
-func NewInteractor(autoApprove func() bool, transport interaction.Transport) interaction.Interactor {
-	return interaction.NewApprovalModePolicy(autoApprove, transport)
+// approval-mode policy over a transport. initialAllSafe is the mode the turn
+// starts under; the returned policy stays mutable (SetMode), so the server can
+// follow the session mode changing while the turn runs (G1). The page's
+// all_safe mode auto-answers the ordinary plan and per-action questions, but the
+// consent questions (the remote confirmation and the private MCP server) and the
+// never-auto code-running writes still reach the page; the terminal /yes policy
+// is unchanged.
+//
+// The generic parameter keeps the historical predicate call sites compiling
+// (they pass func() bool, a fixed mode predicate, and never call SetMode); the
+// live web entry always passes the bool.
+func NewInteractor[T bool | func() bool](initial T, transport interaction.Transport) *interaction.Policy {
+	return interaction.NewApprovalModePolicy(initial, transport)
 }
 
 func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
