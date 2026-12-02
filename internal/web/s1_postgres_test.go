@@ -224,9 +224,7 @@ func TestWebPostgresS2FailureHasReasonThenRetry(t *testing.T) {
 			t.Fatalf("a failed turn published a stats_ready frame (the 0-steps display): %v", frameTypes(failed))
 		}
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a failure: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 
 	// The retry is a browser-shaped continuation of the same session and must
 	// be accepted, not 409.
