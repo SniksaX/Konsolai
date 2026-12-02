@@ -644,34 +644,102 @@ func (a *approvalServer) getRaw(target string) (int, []byte) {
 	return resp.StatusCode, raw
 }
 
-// activeTurnResponse is the documented GET /api/turns/active body.
+// activeTurnResponse is one entry of the documented GET /api/turns/active body.
 type activeTurnResponse struct {
 	TurnID          string          `json:"turn_id"`
 	SessionID       string          `json:"session_id"`
+	Workspace       string          `json:"workspace"`
 	Status          string          `json:"status"`
 	StartedAt       string          `json:"started_at"`
 	Intent          string          `json:"intent"`
 	Model           string          `json:"model"`
 	PendingQuestion json.RawMessage `json:"pending_question"`
 	LastEventID     uint64          `json:"last_event_id"`
+	ModelState      struct {
+		Phase     string `json:"phase"`
+		ElapsedMS int64  `json:"elapsed_ms"`
+		Tokens    int    `json:"tokens"`
+	} `json:"model_state"`
+	RunningTools []struct {
+		ID               string `json:"id"`
+		Tool             string `json:"tool"`
+		Summary          string `json:"summary"`
+		StartedAt        string `json:"started_at"`
+		ElapsedMS        int64  `json:"elapsed_ms"`
+		WaitingForAnswer bool   `json:"waiting_for_answer"`
+		Output           string `json:"output"`
+		Truncated        bool   `json:"truncated"`
+	} `json:"running_tools"`
 }
 
-// getActiveTurn GETs /api/turns/active and returns the status and decoded body.
-func (a *approvalServer) getActiveTurn() (int, activeTurnResponse) {
+// activeTurnList is the GET /api/turns/active body.
+type activeTurnList struct {
+	Turns []activeTurnResponse `json:"turns"`
+}
+
+// getActiveTurns GETs /api/turns/active and returns the turn list. An idle
+// process answers 200 with an empty list.
+func (a *approvalServer) getActiveTurns() []activeTurnResponse {
 	a.t.Helper()
 	status, raw := a.getRaw("/api/turns/active")
-	var out activeTurnResponse
-	if status == http.StatusOK {
-		if err := json.Unmarshal(raw, &out); err != nil {
-			a.t.Fatalf("decode active turn: %v (body %s)", err, raw)
-		}
-		// A JSON null decodes into a non-nil RawMessage holding "null"; the
-		// field means "no pending question" only when it is absent or null.
-		if string(out.PendingQuestion) == "null" {
-			out.PendingQuestion = nil
+	if status != http.StatusOK {
+		a.t.Fatalf("GET /api/turns/active: status %d body %s, want 200", status, raw)
+	}
+	var out activeTurnList
+	if err := json.Unmarshal(raw, &out); err != nil {
+		a.t.Fatalf("decode active turns: %v (body %s)", err, raw)
+	}
+	if out.Turns == nil {
+		a.t.Fatalf("active turns body %s has no turns array", raw)
+	}
+	for i := range out.Turns {
+		if string(out.Turns[i].PendingQuestion) == "null" {
+			out.Turns[i].PendingQuestion = nil
 		}
 	}
-	return status, out
+	return out.Turns
+}
+
+// activeTurnFor returns one active turn by id, or nil.
+func (a *approvalServer) activeTurnFor(turnID string) *activeTurnResponse {
+	a.t.Helper()
+	turns := a.getActiveTurns()
+	for i := range turns {
+		if turns[i].TurnID == turnID {
+			return &turns[i]
+		}
+	}
+	return nil
+}
+
+// requireNoActiveTurns fails when the process still reports an active turn.
+func (a *approvalServer) requireNoActiveTurns() {
+	a.t.Helper()
+	if turns := a.getActiveTurns(); len(turns) != 0 {
+		a.t.Fatalf("active turns %+v, want none", turns)
+	}
+}
+
+// bootstrapActiveTurns digs the "active_turns" list out of a bootstrap body.
+func bootstrapActiveTurns(t *testing.T, body map[string]any) []map[string]any {
+	t.Helper()
+	v, ok := body["active_turns"]
+	if !ok {
+		t.Fatalf("bootstrap has no active_turns field: %v", body)
+	}
+	raw, ok := v.([]any)
+	if !ok {
+		t.Fatalf("active_turns is %T, want array", v)
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		turn, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("active_turns entry is %T, want object", item)
+		}
+		out = append(out, turn)
+	}
+	return out
 }
 
 // bootstrapBody GETs /api/bootstrap and returns the decoded body.
