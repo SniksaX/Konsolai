@@ -37,7 +37,13 @@ type WebStarterOptions struct {
 	ModelClient func(name string) (*llm.Client, error)
 	Version     string
 	CWD         string
-	SetAsk      func(interaction.Interactor)
+	// SetAsk records the page interactor of one running turn (turnID empty when
+	// the turn ends), so concurrent turns never overwrite each other's
+	// question hook. Two hook signatures are accepted by recordAsk: the
+	// per-turn func(turnID string, ask interaction.Interactor) the web entry
+	// uses, and the legacy func(interaction.Interactor) for a sequential
+	// embedder. Nil disables the registration.
+	SetAsk any
 	// Tools overrides the per-turn tool registry. Tests inject a deterministic
 	// registry (a fake tool, a panicking tool); production leaves it nil and the
 	// runner builds the real registry.
@@ -73,14 +79,19 @@ func newWebRunner(o WebStarterOptions) *turn.Runner {
 	return runner
 }
 
-// newWebStarter builds the runner and the function web.Options.StartTurn wants:
-// one shared runner, a per-turn sink and the neutral web interactor on each run.
+// newWebStarter builds the factory runner (the process wiring every turn
+// copies) and the function web.Options.StartTurn wants. Each turn runs on its
+// OWN runner: a fresh runner carries the per-turn sink, interactor, confirmer,
+// model choice and continuity state, so two concurrent turns never share
+// mutable runner state. The llm clients, corestate runtime, session service and
+// MCP runtime stay shared, exactly the process pieces that are safe to share.
 func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
-	runner := newWebRunner(o)
+	base := newWebRunner(o)
 	start := func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
+		runner := newWebRunner(o)
 		if o.SetAsk != nil {
-			o.SetAsk(ask)
-			defer o.SetAsk(nil)
+			recordAsk(o.SetAsk, req.TurnID, ask)
+			defer recordAsk(o.SetAsk, req.TurnID, nil)
 		}
 		runner.Sink = sink
 		// The web sink captures the core's error lines; the server turns them
@@ -101,7 +112,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// A page-selected model runs as the main role for this turn: the client
 		// comes from the entry (endpoint/key/quirks stay there) and the profile
 		// copy names it so attribution, pricing and the remote gate use it.
-		// One active turn per process makes the shared-runner swap safe.
+		// The runner is private to this turn, so the swap needs no restore.
 		if req.Model != "" {
 			if o.ModelClient == nil {
 				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
@@ -115,17 +126,20 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			profile := runner.Profile
 			profile.Roles.Main = req.Model
 			profile.Roles.Fast = ""
-			prevProfile, prevClient, prevFast, prevConfig := runner.Profile, runner.Client, runner.FastClient, runner.Config
 			runner.Profile, runner.Client, runner.FastClient, runner.Config = profile, modelClient, nil, nil
-			defer func() {
-				runner.Profile, runner.Client, runner.FastClient, runner.Config = prevProfile, prevClient, prevFast, prevConfig
-			}()
+		}
+		// The workspace is the session cwd for a new session and the stored
+		// session cwd for a continued one; the server resolved it and the guard
+		// root follows that directory exactly like the terminal started there.
+		cwd := o.CWD
+		if req.CWD != "" {
+			cwd = req.CWD
 		}
 		// The web server always starts a new session or pins the one the page
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
 		req2 := turn.Request{
-			Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: o.CWD,
+			Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: cwd,
 			Plain: true, New: true, UpdateRouting: req.UpdateRouting,
 			// The page supplies the whole conversation: no pasted previous
 			// exchange, no previous-turn routing context and no local-file
@@ -140,7 +154,19 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		}
 		return runner.RunTurn(ctx, req2)
 	}
-	return runner, start
+	return base, start
+}
+
+// recordAsk calls the turn's page-interactor hook, accepting either supported
+// SetAsk signature. It keeps a sequential embedder's legacy hook working while
+// the web entry uses the per-turn form.
+func recordAsk(hook any, turnID string, ask interaction.Interactor) {
+	switch fn := hook.(type) {
+	case func(string, interaction.Interactor):
+		fn(turnID, ask)
+	case func(interaction.Interactor):
+		fn(ask)
+	}
 }
 
 // WebStarter returns the function web.Options.StartTurn wants: one shared
