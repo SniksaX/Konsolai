@@ -1,15 +1,18 @@
 import * as React from "react";
-import type { Bootstrap, ModelInfo, ProjectGroup, SessionSummary } from "../types";
-import { cx, formatAge, formatVersion, modelDisplayName, modelStatusLabel, sessionCountLabel, statusLabel } from "../format";
+import type { Bootstrap, ProjectGroup, SessionSummary } from "../types";
+import type { RunningTurnView } from "../turns";
+import { cx, formatAge, statusLabel } from "../format";
+import { RunningList } from "./RunningIndicator";
 import {
   IconCheck,
+  IconChevron,
   IconClose,
   IconEdit,
-  IconFile,
   IconFolder,
   IconLogo,
   IconPlus,
   IconSearch,
+  IconStop,
   IconTrash,
 } from "../icons";
 
@@ -19,7 +22,6 @@ function sessionsOf(project: ProjectGroup): readonly SessionSummary[] {
 
 export interface SidebarProps {
   readonly bootstrap: Bootstrap;
-  readonly models?: readonly ModelInfo[];
   readonly projects: readonly ProjectGroup[];
   readonly selectedId: string | null;
   readonly search: string;
@@ -27,26 +29,36 @@ export interface SidebarProps {
   readonly onSelect: (id: string) => void;
   readonly onNewSession: () => void;
   readonly onClose: () => void;
-  /** History management (WEB-18): optional so an older page build still renders. */
+  /** History management (WEB-18). */
   readonly onRenameSession?: (session: SessionSummary) => void;
   readonly onDeleteSession?: (session: SessionSummary) => void;
   readonly onClearHistory?: () => void;
-  /** The row being renamed inline, plus its draft value. */
   readonly renameId?: string | null;
   readonly renameValue?: string;
   readonly onRenameValueChange?: (value: string) => void;
   readonly onRenameCommit?: (sessionId: string) => void;
   readonly onRenameCancel?: () => void;
   readonly actionsBusy?: boolean;
+  /** R8/R13: running turns and their per-session markers/stops. */
+  readonly runningSessions?: ReadonlySet<string>;
+  readonly runningViews?: readonly RunningTurnView[];
+  readonly onFocusSession?: (sessionId: string) => void;
+  readonly onStopTurn?: (turnId: string) => void;
+  /** R5/R9 entry points (shown only when wired). */
+  readonly onOpenFolder?: () => void;
+  readonly onOpenSettings?: () => void;
 }
 
 function sessionTitle(session: SessionSummary): string {
   return typeof session.title === "string" && session.title.trim().length > 0 ? session.title.trim() : "Untitled session";
 }
 
+/**
+ * Sidebar lists the workspaces' sessions. R8 adds a per-session running marker
+ * with its own Stop; R7 keeps the footer to the Running section plus the
+ * workspace/settings entries (no model pills, no duplicated history/version).
+ */
 export function Sidebar({
-  bootstrap,
-  models,
   projects,
   selectedId,
   search,
@@ -63,13 +75,17 @@ export function Sidebar({
   onRenameCommit,
   onRenameCancel,
   actionsBusy = false,
+  runningSessions = new Set<string>(),
+  runningViews = [],
+  onFocusSession,
+  onStopTurn,
+  onOpenFolder,
+  onOpenSettings,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
-  const displayModels = (Array.isArray(models) ? models : Array.isArray(bootstrap?.models) ? bootstrap.models : []).filter(
-    (model): model is ModelInfo => model !== null && typeof model === "object",
-  );
-  const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
+  const [runningOpen, setRunningOpen] = React.useState(true);
+  const runningBySession = new Map(runningViews.map((view) => [view.sessionId, view]));
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
@@ -123,6 +139,8 @@ export function Sidebar({
                 <ul className="session-list">
                   {sessionsOf(project).map((session) => {
                     const title = sessionTitle(session);
+                    const runningView = runningBySession.get(session.id);
+                    const isRunning = runningView !== undefined || runningSessions.has(session.id);
                     if (renameId === session.id) {
                       return (
                         <li key={session.id}>
@@ -155,14 +173,7 @@ export function Sidebar({
                             <button type="submit" className="icon-button" aria-label="Save session name" disabled={actionsBusy}>
                               <IconCheck />
                             </button>
-                            <button
-                              type="button"
-                              className="icon-button"
-                              aria-label="Cancel rename"
-                              onClick={() => {
-                                onRenameCancel?.();
-                              }}
-                            >
+                            <button type="button" className="icon-button" aria-label="Cancel rename" onClick={() => onRenameCancel?.()}>
                               <IconClose />
                             </button>
                           </form>
@@ -171,7 +182,7 @@ export function Sidebar({
                     }
                     return (
                       <li key={session.id}>
-                        <div className="session-row">
+                        <div className={cx("session-row", isRunning && "session-row--running")}>
                           <button
                             type="button"
                             className={cx("session-item", session.id === selectedId && "session-item--active")}
@@ -181,44 +192,62 @@ export function Sidebar({
                             }}
                             aria-current={session.id === selectedId ? "page" : undefined}
                           >
-                            <span className={cx("status-dot", `status-dot--${session.status}`)} aria-hidden="true" />
+                            <span
+                              className={cx("status-dot", isRunning ? "status-dot--running" : `status-dot--${session.status}`)}
+                              aria-hidden="true"
+                            />
                             <span className="session-item__body">
                               <span className="session-item__title">{title}</span>
                               <span className="session-item__meta">
-                                {statusLabel(session.status)} · {formatAge(session.age_ms)}
+                                {isRunning ? "running" : statusLabel(session.status)} · {formatAge(session.age_ms)}
                               </span>
                             </span>
                           </button>
-                          {(onRenameSession !== undefined || onDeleteSession !== undefined) ? (
-                            <span className="session-row__actions">
-                              {onRenameSession !== undefined ? (
-                                <button
-                                  type="button"
-                                  className="icon-button session-row__action"
-                                  aria-label={`Rename ${title}`}
-                                  title="Rename session"
-                                  onClick={() => {
-                                    onRenameSession(session);
-                                  }}
-                                >
-                                  <IconEdit />
-                                </button>
-                              ) : null}
-                              {onDeleteSession !== undefined ? (
-                                <button
-                                  type="button"
-                                  className="icon-button session-row__action session-row__action--danger"
-                                  aria-label={`Delete ${title}`}
-                                  title="Delete session"
-                                  onClick={() => {
-                                    onDeleteSession(session);
-                                  }}
-                                >
-                                  <IconTrash />
-                                </button>
-                              ) : null}
-                            </span>
-                          ) : null}
+                          <span className="session-row__actions">
+                            {runningView !== undefined && onStopTurn !== undefined ? (
+                              <button
+                                type="button"
+                                className="icon-button session-row__action session-row__action--danger session-row__stop"
+                                aria-label={`Stop the turn in ${title}`}
+                                title="Stop this session's turn"
+                                onClick={() => {
+                                  onStopTurn(runningView.turnId);
+                                }}
+                              >
+                                <IconStop />
+                              </button>
+                            ) : null}
+                            {(onRenameSession !== undefined || onDeleteSession !== undefined) ? (
+                              <>
+                                {onRenameSession !== undefined ? (
+                                  <button
+                                    type="button"
+                                    className="icon-button session-row__action"
+                                    aria-label={`Rename ${title}`}
+                                    title="Rename session"
+                                    onClick={() => {
+                                      onRenameSession(session);
+                                    }}
+                                  >
+                                    <IconEdit />
+                                  </button>
+                                ) : null}
+                                {onDeleteSession !== undefined ? (
+                                  <button
+                                    type="button"
+                                    className="icon-button session-row__action session-row__action--danger"
+                                    aria-label={`Delete ${title}`}
+                                    title="Delete session"
+                                    onClick={() => {
+                                      onDeleteSession(session);
+                                    }}
+                                  >
+                                    <IconTrash />
+                                  </button>
+                                ) : null}
+                              </>
+                            ) : null}
+                          </span>
                         </div>
                       </li>
                     );
@@ -230,43 +259,46 @@ export function Sidebar({
         )}
       </nav>
 
-      <footer className="sidebar__footer">
-        <div className="footer-line" title={bootstrap.cwd}>
-          <IconFile />
-          <code>{bootstrap.cwd}</code>
-        </div>
-        <div className="footer-line footer-line--split">
-          <span className={cx("badge", bootstrap.history === "saved" ? "badge--ok" : "badge--warn")}>
-            {bootstrap.history === "saved" ? "history saved" : "history not saved"}
-          </span>
-          <span className="muted">
-            {formatVersion(bootstrap.app)} · {sessionCountLabel(totalSessions)}
-          </span>
-        </div>
-        {onClearHistory !== undefined ? (
-          <div className="footer-line footer-line--split">
+      <footer className="sidebar__footer sidebar__footer--clean">
+        {runningViews.length > 0 ? (
+          <section className="sidebar__running" aria-label="Running turns">
+            <button
+              type="button"
+              className="sidebar__running-title"
+              aria-expanded={runningOpen}
+              onClick={() => {
+                setRunningOpen((value) => !value);
+              }}
+            >
+              <IconChevron className={cx("chevron", runningOpen && "chevron--open")} />
+              Running <span className="badge badge--active">{runningViews.length}</span>
+            </button>
+            {runningOpen ? (
+              <RunningList
+                views={runningViews}
+                compact
+                onFocus={onFocusSession ?? (() => undefined)}
+                onStop={onStopTurn ?? (() => undefined)}
+              />
+            ) : null}
+          </section>
+        ) : null}
+        <div className="sidebar__footer-actions">
+          {onOpenFolder !== undefined ? (
+            <button type="button" className="button button--ghost button--small" onClick={onOpenFolder}>
+              <IconFolder /> Open folder…
+            </button>
+          ) : null}
+          {onClearHistory !== undefined ? (
             <button type="button" className="button button--ghost button--small sidebar__clear" onClick={onClearHistory}>
               <IconTrash /> Clear history…
             </button>
-          </div>
-        ) : null}
-        <div className="model-list" aria-label="Models">
-          {displayModels.map((model, index) => {
-            const label = modelDisplayName(model);
-            const status = typeof model.status === "string" && model.status.length > 0 ? model.status : "unknown";
-            return (
-              <span
-                key={`${label}-${index}`}
-                className="model-pill"
-                title={`${label}${typeof model.name === "string" && model.name.length > 0 ? ` (${model.name})` : ""} · ${modelStatusLabel(status)}`}
-              >
-                <span className={cx("status-dot", `status-dot--${status}`)} aria-hidden="true" />
-                <span>{label}</span>
-                <span className="muted">{modelStatusLabel(status)}</span>
-                {model.remote === true ? <span className="tag tag--remote">remote</span> : null}
-              </span>
-            );
-          })}
+          ) : null}
+          {onOpenSettings !== undefined ? (
+            <button type="button" className="icon-button" aria-label="Settings" title="Settings" onClick={onOpenSettings}>
+              <IconSearch />
+            </button>
+          ) : null}
         </div>
       </footer>
     </aside>
