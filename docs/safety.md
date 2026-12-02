@@ -4,7 +4,9 @@ The plan gate is on for every build turn, and for an act turn only when effort i
 
 After approval, a file write must be one of the plan's files. A shell line must pass `safety.MatchPlan`: a read-only command, a command declared on the plan, a file operation on a planned file, or a git command in the same family as the plan. A match runs with no second prompt.
 
-Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve without a prompt. An outside-plan action under `--yes` still prints a warning.
+Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve ordinary actions without a prompt. An outside-plan action under `--yes` still prints a warning.
+
+`--yes` and approve-all never answer a consent that sends data off the machine. The remote-model confirmation and the private MCP server question are never auto-answered: an interactive run asks the explicit y/N question, a non-interactive run refuses, and the answer is remembered for the process. A non-interactive run that intentionally uses a remote model needs the explicit `--allow-remote` command-line flag (not a config key); `privacy.allow_remote: false` still refuses before anything is sent. The page's "Don't ask" approval mode excludes the same questions.
 
 When the plan gate is off, each mutating action is confirmed the same way.
 
