@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { CommandRun, ResultItem, ResultTable } from "../commands";
-import { commandRunLabel } from "../commands";
+import { progressBucket, commandRunLabel } from "../commands";
 import { cx } from "../format";
 import { DiffBlock } from "./DiffBlock";
 import { IconClose, IconCommand } from "../icons";
@@ -163,7 +163,7 @@ export function ResultItemCard({ item }: { readonly item: ResultItem }): React.R
             {total !== null ? `/${total}` : ""}
           </span>
           <span className="result-progress__track">
-            <span className="result-progress__bar" style={{ width: `${percent ?? (current > 0 ? 100 : 0)}%` }} />
+            <span className={cx("result-progress__bar", `result-progress__bar--${progressBucket(percent, current)}`)} />
           </span>
         </div>
       );
