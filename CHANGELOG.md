@@ -1,4 +1,4 @@
-## v0.8.0
+## v0.7.0
 
 ### Added
 - Several turns can run at once (R8): `konsolai web --max-turns N` caps the active turns of the process (default 4), one per session; the page keeps every running turn in its Running section and top-bar indicator with its own Stop, New session stays enabled while other turns run, a second turn in the same session says so, and above the cap the page reports to stop a turn first (429 with `Retry-After: 1`).
@@ -10,17 +10,8 @@
 - Live Changes (R6): the Changes tab updates while a turn runs, adding each written file as it happens with its `new`/`truncated`/`no diff` badges and the highlighted diff.
 - A settings page (R9): every configuration key with its effective value, default, type, source, limits and restart flag, model entries and roles with add/edit/delete/probe, write-only API keys, profile selection and an About section (version and paths); a write that needs a restart reports it instead of blocking.
 - Themes and appearance (R11): the six terminal palettes (Amber, Glacier, Nebula, Jade, Rose, Mono) plus Auto/Dark/Light appearance, exported from the terminal palette definitions and applied instantly.
-
-### Changed
-- The page shows each fact once (R7): the model only in the composer selector, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
-- Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
-- Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
-
-## v0.7.0
-
-### Added
 - A local web UI: `konsolai web [--port N] [--no-open]` serves the page from the Go binary over loopback with a token URL. The sidebar groups sessions by project with search; Chat shows live turn activity, plan cards, question cards and streamed answers; Trajectory shows the input, model and tool timeline, the event list and an inspector; the composer has the message box, `/` command palette, model and approval-mode selects and Send/Stop; the footer shows the turn stats and whether history is saved. The build is embedded in the binary, so no Node is needed to run it.
-- Live turns over the API: `POST /api/turns` starts a turn on the shared core runner, with an optional `session_id` (absent starts a new session, a stored id continues it, an unknown id is 404); one turn is active per process and a second start returns 409. `GET /events` streams the versioned turn events over SSE with `Last-Event-ID` resume and a final `stream_closed` frame, and questions are answered and turns cancelled through the turn endpoints.
+- Live turns over the API: `POST /api/turns` starts a turn on the shared core runner, with an optional `session_id` (absent starts a new session, a stored id continues it, an unknown id is 404); one turn is active per session and the process caps the concurrent turns (`--max-turns`, default 4). `GET /events` streams the versioned turn events over SSE with `Last-Event-ID` resume and a final `stream_closed` frame, and questions are answered and turns cancelled through the turn endpoints.
 - History management from the page and the terminal: a session is renamed inline from its row (1–120 characters) and deleted after a `Delete session` confirmation that says the messages, actions, file changes and turn statistics go and remembered facts are kept (a session that owns the running turn cannot be deleted); the project's or all stored history is cleared from a `Clear history` dialog after typing `clear project history`/`clear all history` exactly, with an `Also delete remembered facts` checkbox that is off by default, and a clear is refused while a turn is active. `/history delete <n>` and `/history clear --project|--all [--facts]` ask the same confirmations in the terminal. The model has no tool that deletes, renames or clears history.
 - Commands from the page: the composer's `/` palette lists every command in registry order with its argument usage and summary; a Data-class command (for example `/status`, `/history`, `/facts` and `/diff`) runs only while no turn is active and its result appears as a card above the composer with a running/done/failed badge and a Dismiss action, and any question it asks is auto-refused (`/history`'s delete/clear forms are terminal-intent and do nothing from the page). Interactive and Terminal-only commands carry a `terminal only` marker, are disabled in the palette and say to run them in the terminal; an unknown name says so, and the route never runs a shell command, a tool or a model request.
 - A Changes tab: for the selected session it shows the changed-file count and the total added and removed lines, lists each file collapsed with its summary and its `new`, `truncated` and `no diff` badges, and opens into the highlighted unified diff with a Copy button; the Activity group links to it after a turn that changed files.
@@ -50,7 +41,7 @@
 - A turn that stopped before publishing its end frames could leave the page waiting forever: every accepted turn now ends with exactly one `turn_ended` and `stream_closed`, and a panic inside a turn is recovered as a failed turn with a reason instead of taking the process down.
 
 ### Known issues
-- One turn is active per process; viewing sessions and trajectories stays concurrent, but a second turn returns 409 until the first finishes or is stopped.
+- Turns are one per session and capped per process by `--max-turns` (default 4); a second turn in the same session returns 409 until it finishes or is stopped.
 - Session history and memory require Postgres; without a database URL the web server uses the in-memory backend and the page reports that history is not saved.
 - A session detail carries the newest 200 actions and newest 100 file changes without paging older ones; renaming exists only in the page (the terminal does not rename).
 
@@ -62,6 +53,9 @@
 - A one-shot turn whose code-running write or run-after-write was refused exits with the new code 6 (refused); a turn without such a refusal keeps its previous code.
 
 ### Changed
+- The page shows each fact once (R7): the model only in the composer selector, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
+- Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
+- Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
 - The one-shot confirmation policy now follows `--yes` and the configured approval policy for both one-shot and REPL paths.
 - The internal interfaces for events, interactions, command results, sessions and configuration now form the frontend boundary; the existing surfaces are unchanged.
 
