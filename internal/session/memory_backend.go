@@ -89,6 +89,9 @@ type Memory struct {
 	closedSessions map[string]bool
 	llmCalls       map[string][]store.LLMCall
 	actions        int
+	// projectPrefs holds the F4 sidebar layout rows per profile, mirroring the
+	// project_prefs migration: profile -> path -> row.
+	projectPrefs map[string]map[string]store.ProjectPref
 }
 
 var _ Service = (*Memory)(nil)
@@ -105,6 +108,7 @@ func NewMemory(opts MemoryOptions) *Memory {
 		files:          map[string][]store.FileChangeRow{},
 		closedSessions: map[string]bool{},
 		llmCalls:       map[string][]store.LLMCall{},
+		projectPrefs:   map[string]map[string]store.ProjectPref{},
 	}
 }
 
