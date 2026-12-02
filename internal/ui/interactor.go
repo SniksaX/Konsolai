@@ -128,7 +128,7 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 			return interaction.Answer{}, err
 		}
 		return planAnswer(d), nil
-	case interaction.PlanApproval, interaction.OutsidePlan, interaction.RunConfirm,
+	case interaction.PlanApproval, interaction.ConfirmAction, interaction.OutsidePlan, interaction.RunConfirm,
 		interaction.SetConfirm, interaction.IndexConfirm, interaction.UndoConfirm:
 		p := i.prompter()
 		var d Decision
