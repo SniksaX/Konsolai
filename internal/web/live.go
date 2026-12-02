@@ -880,6 +880,9 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
 		Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
 		Model: s.mainModelID(), Title: title,
+		// A new session starts with the process default; the page can change it
+		// per session and later turns read the row.
+		ApprovalMode: s.opts.Approval,
 	})
 	if err != nil {
 		s.writeSessionCreateError(w, err)
