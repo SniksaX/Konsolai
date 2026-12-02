@@ -171,6 +171,11 @@ func liveScenarios() []liveScenario {
 			run:         liveScenarioRunWrittenFile,
 		},
 		{
+			name:        "tool-output",
+			description: "a run_shell printing command: the live stdout tool_output deltas reach the page while the tool runs",
+			run:         liveScenarioToolOutput,
+		},
+		{
 			name:        "remote-confirm-yes",
 			description: "a remote-model turn: the remote_confirm card is answered yes and the model call proceeds",
 			run:         liveScenarioRemoteYes,
@@ -857,6 +862,20 @@ func liveScenarioRunWrittenFile(t *testing.T) liveCapture {
 		"plan_approval":    {"approve_all"},
 		"run_written_file": {"approve"},
 	})
+	return liveCapture{frames: frames, keepalives: keepalives}
+}
+
+// liveScenarioToolOutput records a printing shell command's live output frames.
+// The turn is liveShellTurn: an approved command-only plan runs a real
+// `printf hello-live`, so the tool_output deltas of the real stdout reach the
+// page while the tool runs, between the tool lines.
+func liveScenarioToolOutput(t *testing.T) liveCapture {
+	t.Helper()
+	server := startApprovalServer(t, liveShellTurn()...)
+	turnID := server.postTurn("show live output", "")
+	stream := server.liveOpenStream(t, "/events", "", liveDeadline)
+	defer stream.close()
+	frames, keepalives := liveReadUntilClosed(t, server, stream, turnID, map[string][]string{"plan_approval": {"approve"}})
 	return liveCapture{frames: frames, keepalives: keepalives}
 }
 
