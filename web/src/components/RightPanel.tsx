@@ -27,7 +27,7 @@ export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose }
   }
   const progress = planProgress(plan, live);
   return (
-    <aside className="right-panel" aria-label="Details">
+    <aside className="right-panel" id="details-panel" aria-label="Details">
       <header className="right-panel__header">
         <h2>Details</h2>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close details">
