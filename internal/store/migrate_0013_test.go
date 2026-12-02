@@ -18,8 +18,12 @@ func TestMigration0013AddsSessionApprovalMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", ProjectID: &pid, CWD: "/work/app", Mode: "answer", Model: "m", Title: "keep me"})
-	if err != nil {
+	// Insert the pre-migration row with the schema-12 SQL: CreateSession now
+	// writes the approval_mode column the migration is about to add.
+	var id string
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status)
+		VALUES ('p', $1, '/work/app', 'answer', 'm', 'keep me', 'active') RETURNING id::text`, pid).Scan(&id); err != nil {
 		t.Fatalf("create session on schema 12: %v", err)
 	}
 	seq, err := s.NextSeq(ctx, id)
