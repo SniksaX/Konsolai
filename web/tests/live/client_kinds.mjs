@@ -148,7 +148,15 @@ async function main() {
   };
   const tab = new ApiClient();
 
-  async function arm(kind) {
+  // activeTurnList reads the documented v0.8 multi-turn list:
+// GET /api/turns/active always answers 200 {"turns":[...]} (idle: []).
+async function activeTurnList(client) {
+  const body = await client.activeTurns();
+  const turns = body !== null && typeof body === "object" && Array.isArray(body.turns) ? body.turns : [];
+  return turns.filter((turn) => turn !== null && typeof turn === "object");
+}
+
+async function arm(kind) {
     const response = await fetch(`${controlBase}?kind=${encodeURIComponent(kind)}`, { method: "POST" });
     check(response.status === 204, `arming ${kind} returned ${response.status}`);
   }
@@ -164,7 +172,7 @@ async function main() {
       if (question !== undefined) {
         return { turn, question: question.data };
       }
-      check((await tab.activeTurn()) === null, "a turn stayed active without a question");
+      check((await activeTurnList(tab)).length === 0, "a turn stayed active without a question");
     }
     throw new Error(`no question for ${kind}`);
   }
@@ -188,8 +196,8 @@ async function main() {
       (frame) => frame.type === "turn_ended",
     );
     const end = endFrame(frames);
-    const active = await tab.activeTurn();
-    check(active === null, `${kind}: the turn is still active after settle`);
+    const activeTurns = await activeTurnList(tab);
+    check(activeTurns.length === 0, `${kind}: the turn is still active after settle`);
     return { end, answered };
   }
 
