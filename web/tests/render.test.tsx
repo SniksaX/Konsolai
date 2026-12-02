@@ -3003,3 +3003,49 @@ test("WEB-24 F2/F3 the picker breadcrumb matches the columns and fits the dialog
   // the documented actions.
   assert.match(html, /ws-breadcrumb__crumb/);
 });
+
+test("WEB-24 F4 the sidebar renders project labels, nesting, hidden toggle and drag handles", () => {
+  const home = ["", "home", "demo"].join("/");
+  const alpha = `${home}/alpha`;
+  const beta = `${home}/beta`;
+  const html = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects: [
+        {
+          id: alpha,
+          name: "alpha",
+          workspace: alpha,
+          label: "Alpha shop",
+          sessions: [{ id: "s1", title: "Fix", status: "finished", age_ms: 10, updated_at: null }],
+        },
+        {
+          id: beta,
+          name: "beta",
+          workspace: beta,
+          depth: 1,
+          sessions: [{ id: "s2", title: "Nested", status: "finished", age_ms: 10, updated_at: null }],
+        },
+      ],
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+      showHiddenProjects: true,
+      onToggleShowHidden: () => undefined,
+      onRenameProject: () => undefined,
+      onHideProject: () => undefined,
+      onMoveProject: () => undefined,
+    } as never),
+  );
+  assert.match(html, /Alpha shop/);
+  assert.match(html, /project--nested/);
+  assert.match(html, /aria-level="2"/);
+  assert.match(html, /draggable="true"/);
+  assert.match(html, /Show hidden projects/);
+  assert.match(html, /aria-label="Rename project Alpha shop"/);
+  assert.match(html, /aria-label="Hide project Alpha shop"/);
+  assert.match(html, /title="Drag to reorder; Alt\+drop to nest one level"/);
+});
