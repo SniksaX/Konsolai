@@ -2496,3 +2496,22 @@ test("F13 the settings page loads and writes through the real ApiClient", async 
     capture.restore();
   }
 });
+
+// --- WEB-23: the error card names the view that crashed ---------------------
+test("ErrorCard keeps the message and names the crashed view", () => {
+  const html = renderToString(
+    React.createElement(ErrorCard, {
+      message: "Minified React error #310",
+      label: "The conversation view",
+      component: "ChatView",
+    }),
+  );
+  assert.match(html, /The conversation view could not be shown/);
+  assert.match(html, /Minified React error #310/);
+  assert.match(html, /Crashed in(?: <!-- -->| )?ChatView/);
+});
+
+test("ErrorCard omits the crashed-view line when the component is unknown", () => {
+  const html = renderToString(React.createElement(ErrorCard, { message: "boom" }));
+  assert.doesNotMatch(html, /Crashed in/);
+});
