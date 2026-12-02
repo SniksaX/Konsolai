@@ -89,7 +89,7 @@ func TestSchemaProbeCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if latest != 12 {
+	if latest != 13 {
 		t.Fatalf("latest %d", latest)
 	}
 	got, err := s.SchemaVersion(ctx)
