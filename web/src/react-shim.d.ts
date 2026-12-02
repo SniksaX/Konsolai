@@ -3,6 +3,10 @@
 // local: the subset this UI uses, with no `any`.
 declare module "react" {
   export type Key = string | number;
+  /** The component stack React passes to an error boundary's componentDidCatch. */
+  export interface ErrorInfo {
+    readonly componentStack: string;
+  }
   export interface ReactElement {
     readonly type: unknown;
     readonly props: unknown;
@@ -32,6 +36,7 @@ declare module "react" {
     readonly props: P;
     state: S;
     setState(next: S | ((prev: S) => S)): void;
+    componentDidCatch?(error: unknown, info: ErrorInfo): void;
     render(): ReactNode;
   }
   export function useState<S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void];
