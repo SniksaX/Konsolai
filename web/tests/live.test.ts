@@ -21,8 +21,13 @@ import {
   readQuestion,
   readQuestionLoose,
   readStats,
+  readActiveTurns,
+  readModelState,
+  readRegenerateInfo,
+  readRunningTool,
   readTurnEnd,
   recordAnswer,
+  TOOL_OUTPUT_LIMIT,
   reduceLive,
   replayFrames,
   resetUnknownFrameLog,
@@ -84,6 +89,8 @@ test("reduceLive: every known frame type is accepted", () => {
     stats_ready: { stats: { steps: 3, rejects: 0, outside_plan: 0, max_step_ns: 1, serving: {}, pricing: {} } },
     notice: { level: "info", text: "a notice" },
     turn_ended: { status: "finished", exit_code: 0 },
+    model_status: { phase: "streaming", tokens: 3, elapsed_ms: 200 },
+    tool_output: { id: "call1", delta: "out", truncated: false },
     question: QUESTION,
     context_reset: { reason: "stream restarted" },
     stream_closed: { reason: "turn_ended" },
@@ -703,4 +710,155 @@ test("a pending question marks the running tool as waiting for the answer", () =
   state = reduceLive(state, frame("question", readQuestionLoose(questionA("q-wait"))), { now: NOW });
   const waiting = state.activity.find((item) => item.id === "w1");
   assert.equal(waiting?.status, "waiting");
+});
+
+// ---------------------------------------------------------------------------
+// v0.8 contract: running turns list, model/tool live frames, regenerate info.
+// ---------------------------------------------------------------------------
+
+const MODEL_STATE = { phase: "streaming", tokens: 42, elapsed_ms: 2500 };
+const RUNNING_TOOL = {
+  id: "call-1",
+  tool: "run_shell",
+  summary: "run_shell go test ./...",
+  started_at: "2026-12-02T10:00:00Z",
+  elapsed_ms: 1200,
+  waiting_for_answer: false,
+  output: "ok  \tpkg\t0.2s\n",
+  truncated: false,
+};
+
+function activeTurnJSON(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    turn_id: "turn-1",
+    session_id: "session-1",
+    workspace: "/home/u/shop",
+    status: "running",
+    started_at: "2026-12-02T09:59:50Z",
+    intent: "build",
+    model: "main",
+    pending_question: null,
+    last_event_id: 17,
+    running: true,
+    model_state: MODEL_STATE,
+    running_tools: [RUNNING_TOOL, { id: "", tool: "bad" }, null],
+    ...overrides,
+  };
+}
+
+test("readActiveTurns accepts the v0.8 list, the idle list and the old shapes", () => {
+  const list = readActiveTurns({ turns: [activeTurnJSON(), activeTurnJSON({ turn_id: "turn-2", session_id: "session-2" })] });
+  assert.equal(list.length, 2);
+  assert.equal(list[0]?.workspace, "/home/u/shop");
+  assert.deepEqual(list[0]?.model_state, { phase: "streaming", tokens: 42, elapsed_ms: 2500 });
+  assert.equal(list[0]?.running_tools?.length, 1);
+  assert.equal(list[0]?.running_tools?.[0]?.waiting_for_answer, false);
+  assert.equal(list[0]?.running, true);
+
+  assert.deepEqual(readActiveTurns({ turns: [] }), []);
+  // Older adapter: a single object.
+  assert.equal(readActiveTurns(activeTurnJSON()).length, 1);
+  assert.equal(readActiveTurns({ turn: activeTurnJSON() }).length, 1);
+  // 204/null and malformed bodies are idle.
+  for (const value of [null, undefined, 42, "no", {}, { turns: "no" }]) {
+    assert.deepEqual(readActiveTurns(value), []);
+  }
+});
+
+test("readRunningTool and readModelState normalize malformed snapshots", () => {
+  assert.deepEqual(readRunningTool(RUNNING_TOOL), RUNNING_TOOL);
+  assert.equal(readRunningTool({ id: "" }), null);
+  assert.equal(readRunningTool("x"), null);
+  assert.deepEqual(readModelState({ phase: "thinking" }), { phase: "thinking", tokens: null, elapsedMs: null });
+  assert.equal(readModelState({ tokens: 3 }), null);
+  assert.equal(readModelState(null), null);
+});
+
+test("readRegenerateInfo normalizes the GET contract", () => {
+  assert.deepEqual(
+    readRegenerateInfo({ can_regenerate: true, running: false, last_user_message: "fix it", files_changed: 2 }),
+    { can_regenerate: true, running: false, last_user_message: "fix it", files_changed: 2 },
+  );
+  assert.deepEqual(readRegenerateInfo({ can_regenerate: true }), {
+    can_regenerate: true,
+    running: false,
+    last_user_message: "",
+    files_changed: 0,
+  });
+  assert.equal(readRegenerateInfo(null), null);
+  assert.equal(readRegenerateInfo("no"), null);
+});
+
+test("reduceLive: model_status records the coalesced model phase", () => {
+  let state = replay([frame("turn_started", { session: "s1" })], NOW);
+  state = reduceLive(state, frame("model_status", { phase: "waiting_first_token", tokens: 0, elapsed_ms: 15 }), { now: NOW + 15 });
+  assert.deepEqual(state.modelState, { phase: "waiting_first_token", tokens: 0, elapsedMs: 15 });
+  state = reduceLive(state, frame("model_status", { phase: "streaming", tokens: 12, elapsed_ms: 900 }), { now: NOW + 900 });
+  assert.deepEqual(state.modelState, { phase: "streaming", tokens: 12, elapsedMs: 900 });
+  state = reduceLive(state, frame("model_status", { tokens: 99 }), { now: NOW + 1000 });
+  assert.deepEqual(state.modelState, { phase: "streaming", tokens: 12, elapsedMs: 900 });
+  const ended = reduceLive(state, frame("turn_ended", { status: "finished", exit_code: 0 }), { now: NOW + 2000 });
+  assert.equal(ended.modelState, null);
+  assert.equal(ended.toolOutputs["call-1"], undefined);
+});
+
+test("reduceLive: tool_output appends per tool, caps and marks truncation", () => {
+  let state = replay([frame("turn_started", { session: "s1" })], NOW);
+  state = reduceLive(state, frame("tool_output", { id: "c1", delta: "hello " }), { now: NOW + 1 });
+  state = reduceLive(state, frame("tool_output", { id: "c1", delta: "world" }), { now: NOW + 2 });
+  assert.equal(state.toolOutputs["c1"]?.text, "hello world");
+  assert.equal(state.toolOutputs["c1"]?.truncated, false);
+  state = reduceLive(state, frame("tool_output", { id: "c2", delta: "other" }), { now: NOW + 3 });
+  assert.equal(state.toolOutputs["c2"]?.text, "other");
+
+  const big = "x".repeat(TOOL_OUTPUT_LIMIT + 100);
+  state = reduceLive(state, frame("tool_output", { id: "c1", delta: big }), { now: NOW + 4 });
+  assert.equal(state.toolOutputs["c1"]?.text.length, TOOL_OUTPUT_LIMIT);
+  assert.equal(state.toolOutputs["c1"]?.truncated, true);
+  // Once capped, further deltas are dropped.
+  state = reduceLive(state, frame("tool_output", { id: "c1", delta: "more" }), { now: NOW + 5 });
+  assert.equal(state.toolOutputs["c1"]?.text.length, TOOL_OUTPUT_LIMIT);
+  // The server's own truncation flag is honored without a delta.
+  const flagged = reduceLive(state, frame("tool_output", { id: "c3", delta: "", truncated: true }), { now: NOW + 6 });
+  assert.equal(flagged.toolOutputs["c3"]?.truncated, true);
+  // Malformed deltas never change the state.
+  const same = reduceLive(flagged, frame("tool_output", { id: "", delta: "x" }), { now: NOW + 7 });
+  assert.equal(same, flagged);
+});
+
+test("reduceLive: file_changed feeds the live Changes view and activity", () => {
+  let state = replay([frame("turn_started", { session: "s1" })], NOW);
+  const change = {
+    path: "internal/upload/worker.go",
+    is_new: false,
+    is_deleted: false,
+    lines_added: 3,
+    lines_removed: 1,
+    diff: "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new",
+    truncated: false,
+    original_bytes: 80,
+  };
+  state = reduceLive(state, frame("file_changed", change), { now: NOW + 1 });
+  assert.equal(state.liveFileChanges.length, 1);
+  assert.deepEqual(state.liveFileChanges[0], {
+    path: "internal/upload/worker.go",
+    isNew: false,
+    isDeleted: false,
+    linesAdded: 3,
+    linesRemoved: 1,
+    diff: change.diff,
+    truncated: false,
+    originalBytes: 80,
+  });
+  assert.match(state.activity[0]?.meta ?? "", /\+3 −1/);
+  // A second frame for the same path replaces the row instead of duplicating.
+  state = reduceLive(state, frame("file_changed", { ...change, lines_added: 5 }), { now: NOW + 2 });
+  assert.equal(state.liveFileChanges.length, 1);
+  assert.equal(state.liveFileChanges[0]?.linesAdded, 5);
+  // A new file is marked as such.
+  state = reduceLive(state, frame("file_changed", { path: "docs/new.md", is_new: true, lines_added: 1 }), { now: NOW + 3 });
+  assert.equal(state.liveFileChanges.length, 2);
+  assert.equal(state.liveFileChanges[1]?.isNew, true);
+  // Malformed frame leaves the state unchanged.
+  assert.equal(reduceLive(state, frame("file_changed", null), { now: NOW + 4 }), state);
 });
