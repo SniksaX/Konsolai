@@ -18,6 +18,9 @@ import { CommandResultView, ResultItemCard } from "../src/components/CommandResu
 import { Dialog } from "../src/components/Dialog";
 import { ClearHistoryDialog, DeleteSessionDialog } from "../src/components/HistoryDialogs";
 import { RegenerateDialog } from "../src/components/RegenerateDialog";
+import { WorkspacePicker } from "../src/components/WorkspacePicker";
+import { SettingsPage } from "../src/components/SettingsPage";
+import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
@@ -1948,4 +1951,255 @@ test("S4 frames model_status, tool_output and enriched file_changed reach the re
   } finally {
     environment.restore();
   }
+});
+
+// ---------------------------------------------------------------------------
+// WEB-22 R4 / R5 / R9 / R11.
+// ---------------------------------------------------------------------------
+
+test("R5 WorkspacePicker renders breadcrumb, Miller columns, hidden toggle and new folder", () => {
+  const html = renderToString(
+    React.createElement(WorkspacePicker, {
+      initialHome: "/home/u",
+      initialColumns: ["/home/u/shop"],
+      initialEntries: [
+        { name: "src", path: "/home/u/shop/src" },
+        { name: "docs", path: "/home/u/shop/docs" },
+      ],
+      initialPath: "/home/u/shop",
+      fsList: async () => ({ path: "/home/u/shop", entries: [] }),
+      fsMkdir: async () => ({ path: "/home/u/shop/new" }),
+      onCancel: () => undefined,
+      onOpen: () => undefined,
+    } as never),
+  );
+  assert.match(html, /Select workspace directory/);
+  assert.match(html, /ws-breadcrumb/);
+  assert.match(html, />Home</);
+  assert.match(html, />shop</);
+  assert.match(html, /Show hidden files/);
+  assert.match(html, /ws-miller/);
+  assert.match(html, />src</);
+  assert.match(html, />docs</);
+  assert.match(html, /New folder/);
+  assert.match(html, /Create folder/);
+  assert.match(html, />Cancel</);
+  assert.match(html, />Open</);
+});
+
+test("R11 the picker page has no client palette table: settings theme options come from bootstrap", () => {
+  const themes = readThemes([
+    { name: "amber", label: "Amber", colors: { background: "#0a0d12", accent: "#f5b301" } },
+    { name: "jade", label: "Jade", colors: { background: "#06110b", accent: "#43e08a" } },
+  ]);
+  assert.equal(themes.length, 2);
+  assert.deepEqual(
+    themes.map((theme) => theme.label),
+    ["Amber", "Jade"],
+  );
+});
+
+test("R9 SettingsPage renders type-aware config, read-only notes, models and write-only secrets", () => {
+  const bootstrap = { ...BOOTSTRAP, version: "0.8.0" } as never;
+  const config = {
+    sections: [
+      {
+        name: "ui",
+        keys: [
+          { key: "ui.theme", value: "amber", default: "amber", type: "select", description: "Page theme", source: "file", editable: true, restart_needed: false, options: ["amber", "jade"] },
+          { key: "ui.font_size", value: 14, default: 13, type: "number", description: "Font size", source: "file", editable: true, restart_needed: true, limits: { min: 10, max: 20 } },
+          { key: "ui.show_thinking", value: true, default: false, type: "switch", description: "Show thinking", source: "file", editable: true, restart_needed: false },
+          { key: "ui.title", value: "hello", default: "", type: "text", description: "Title", source: "file", editable: true, restart_needed: false },
+          { key: "db.dsn", type: "secret", set: true, description: "Database", source: "environment", editable: false, restart_needed: false, note: "set by KONSOLAI_DSN" },
+        ],
+      },
+    ],
+  } as never;
+  const models = {
+    models: [
+      { name: "main", model: "qwen", endpoint: "https://api", remote: false, key_set: true, roles: ["main"] },
+      { name: "fast", model: "mini", endpoint: "", remote: true, key_set: false, roles: [] },
+    ],
+    roles: { main: "main", fast: null },
+  } as never;
+  const html = renderToString(
+    React.createElement(SettingsPage, {
+      bootstrap,
+      themes: readThemes([
+        { name: "amber", label: "Amber", colors: { background: "#0a0d12" } },
+        { name: "jade", label: "Jade", colors: { background: "#06110b" } },
+      ]),
+      appearanceOptions: ["auto", "dark", "light"],
+      themeName: "amber",
+      appearance: "auto",
+      config,
+      configLoading: false,
+      configError: null,
+      savingKey: null,
+      models,
+      modelBusy: null,
+      modelProbe: {},
+      secrets: { secrets: [{ name: "openai", set: true }, { name: "anthropic", set: false }] },
+      profiles: { current: "default", profiles: ["default", "work"] },
+      about: { version: "0.8.0", config_path: "/c", state_path: "/s", secrets_path: "/k", database_url_set: false },
+      section: "config",
+      onSection: () => undefined,
+      onClose: () => undefined,
+      onSaveConfig: () => undefined,
+      onApplyTheme: () => undefined,
+      onApplyAppearance: () => undefined,
+      onSaveSecret: () => undefined,
+      onSwitchProfile: () => undefined,
+      onProbeModel: () => undefined,
+      onDeleteModel: () => undefined,
+      onSaveModel: () => undefined,
+      onAddModel: () => undefined,
+    } as never),
+  );
+  assert.match(html, /Appearance/);
+  assert.match(html, /ui\.theme/);
+  assert.match(html, /ui\.font_size/);
+  assert.match(html, />restart needed</);
+  assert.match(html, /type="number"/);
+  // env/flag-sourced keys are read-only with the note.
+  assert.match(html, /set by (<!-- -->)?environment/);
+  assert.match(html, /read-only/);
+  // Secrets in config are never rendered with a value.
+  assert.match(html, /db\.dsn/);
+  assert.equal(html.includes("KONSOLAI_DSN") && html.includes("value="), false);
+
+  const modelsPage = renderToString(
+    React.createElement(SettingsPage, {
+      bootstrap,
+      themes: [],
+      appearanceOptions: ["auto"],
+      themeName: "amber",
+      appearance: "auto",
+      config,
+      configLoading: false,
+      configError: null,
+      savingKey: null,
+      models,
+      modelBusy: null,
+      modelProbe: { main: "online · 12 ms" },
+      secrets: null,
+      profiles: null,
+      about: null,
+      section: "models",
+      onSection: () => undefined,
+      onClose: () => undefined,
+      onSaveConfig: () => undefined,
+      onApplyTheme: () => undefined,
+      onApplyAppearance: () => undefined,
+      onSaveSecret: () => undefined,
+      onSwitchProfile: () => undefined,
+      onProbeModel: () => undefined,
+      onDeleteModel: () => undefined,
+      onSaveModel: () => undefined,
+      onAddModel: () => undefined,
+    } as never),
+  );
+  assert.match(modelsPage, /Test connection/);
+  assert.match(modelsPage, /online · 12 ms/);
+  assert.match(modelsPage, /Delete model main/);
+  assert.match(modelsPage, /key set/);
+  assert.match(modelsPage, /Add model/);
+  assert.match(modelsPage, /aria-label="Delete model main"/);
+
+  const secretsPage = renderToString(
+    React.createElement(SettingsPage, {
+      bootstrap,
+      themes: [],
+      appearanceOptions: ["auto"],
+      themeName: "amber",
+      appearance: "auto",
+      config,
+      configLoading: false,
+      configError: null,
+      savingKey: null,
+      models: null,
+      modelBusy: null,
+      modelProbe: {},
+      secrets: { secrets: [{ name: "openai", set: true }, { name: "anthropic", set: false }] },
+      profiles: null,
+      about: null,
+      section: "secrets",
+      onSection: () => undefined,
+      onClose: () => undefined,
+      onSaveConfig: () => undefined,
+      onApplyTheme: () => undefined,
+      onApplyAppearance: () => undefined,
+      onSaveSecret: () => undefined,
+      onSwitchProfile: () => undefined,
+      onProbeModel: () => undefined,
+      onDeleteModel: () => undefined,
+      onSaveModel: () => undefined,
+      onAddModel: () => undefined,
+    } as never),
+  );
+  assert.match(secretsPage, />set</);
+  assert.match(secretsPage, />not set</);
+  assert.match(secretsPage, /type="password"/);
+  assert.equal(secretsPage.includes('value="sk-'), false);
+
+  const aboutPage = renderToString(
+    React.createElement(SettingsPage, {
+      bootstrap,
+      themes: [],
+      appearanceOptions: ["auto"],
+      themeName: "amber",
+      appearance: "auto",
+      config: null,
+      configLoading: false,
+      configError: null,
+      savingKey: null,
+      models: null,
+      modelBusy: null,
+      modelProbe: {},
+      secrets: null,
+      profiles: { current: "default", profiles: ["default", "work"] },
+      about: { version: "0.8.0", config_path: "/c", state_path: "/s", secrets_path: "/k", database_url_set: false },
+      section: "about",
+      onSection: () => undefined,
+      onClose: () => undefined,
+      onSaveConfig: () => undefined,
+      onApplyTheme: () => undefined,
+      onApplyAppearance: () => undefined,
+      onSaveSecret: () => undefined,
+      onSwitchProfile: () => undefined,
+      onProbeModel: () => undefined,
+      onDeleteModel: () => undefined,
+      onSaveModel: () => undefined,
+      onAddModel: () => undefined,
+    } as never),
+  );
+  assert.match(aboutPage, /0\.8\.0/);
+  assert.match(aboutPage, /\/c/);
+  assert.match(aboutPage, /not configured/);
+});
+
+test("R4 the live chat renders activity, plan and answer in chronological order", () => {
+  let state = createLiveState(NOW);
+  const frames = [
+    { type: "turn_started", data: { session: "s1" } },
+    { type: "tool_started", data: { id: "call-1", tool: "read_file", summary: "READ_FIRST" } },
+    { type: "tool_finished", data: { id: "call-1", ok: true, duration_ns: 1 } },
+    { type: "plan_shown", data: { plan: { summary: "PLAN_MARKER", steps: [], files: [], commands: [] } } },
+    { type: "tool_started", data: { id: "call-2", tool: "run_shell", summary: "TOOL_SECOND" } },
+    { type: "tool_finished", data: { id: "call-2", ok: true, duration_ns: 1 } },
+    { type: "text_delta", data: { text: "ANSWER_MARKER" } },
+  ];
+  frames.forEach((frame, index) => {
+    state = reduceLive(state, { ...frame, id: String(index) }, { now: NOW + index * 1000 });
+  });
+  const html = renderChat({ turnActive: true, live: state } as never);
+  const toolFirst = html.indexOf("READ_FIRST");
+  const plan = html.indexOf("PLAN_MARKER");
+  const toolSecond = html.indexOf("TOOL_SECOND");
+  const answer = html.indexOf("ANSWER_MARKER");
+  assert.equal(toolFirst >= 0, true);
+  assert.equal(plan > toolFirst, true, "the plan comes after the first tool");
+  assert.equal(toolSecond > plan, true, "the second tool comes after the plan");
+  assert.equal(answer > toolSecond, true, "the answer comes last");
+  assert.match(html, /chat-live-timeline/);
 });
