@@ -161,6 +161,8 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "stats_ready",
   "notice",
   "turn_ended",
+  "model_status",
+  "tool_output",
   "question",
   "context_reset",
   "stream_closed",
