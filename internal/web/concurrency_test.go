@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -590,5 +592,89 @@ func TestTurnsShareRuntimeWithoutSharingRunnerState(t *testing.T) {
 	}
 	if alphaInBeta || betaInAlpha {
 		t.Fatalf("session history leaked between concurrent turns: alphaInBeta=%v betaInAlpha=%v", alphaInBeta, betaInAlpha)
+	}
+}
+
+// TestTurnStreamsStayIsolatedWithConcurrentTurns proves a ?turn= stream carries
+// only its own turn while two turns run: the other turn's frames never appear
+// and ending one turn does not end the other stream.
+func TestTurnStreamsStayIsolatedWithConcurrentTurns(t *testing.T) {
+	tagger := newSessionTagStart()
+	server := startApprovalSiteTuned(t, "ask", approvalActDecision, nil, nil,
+		func(_ config.Profile, _ *llm.Client, _ *testsupport.ScriptedProvider, _ string) web.StartTurn {
+			return tagger.start()
+		})
+	_, _, turnA, sessionA := postTurnBody(t, server, map[string]any{"text": "a"})
+	_, _, turnB, sessionB := postTurnBody(t, server, map[string]any{"text": "b"})
+	streamA := server.openEventsForTurn(turnA)
+	defer streamA.close()
+	streamB := server.openEventsForTurn(turnB)
+	defer streamB.close()
+
+	frameA, ok := streamA.next()
+	if !ok || !strings.Contains(string(frameA.Data), "session-"+sessionA) {
+		t.Fatalf("turn A stream first frame %q %s", frameA.Type, frameA.Data)
+	}
+	frameB, ok := streamB.next()
+	if !ok || !strings.Contains(string(frameB.Data), "session-"+sessionB) {
+		t.Fatalf("turn B stream first frame %q %s", frameB.Type, frameB.Data)
+	}
+	tagger.releaseSession(sessionA)
+	assertTurnEnd(t, streamA.collectUntilClosed(), 0, "finished")
+	if active := server.activeTurnFor(turnB); active == nil {
+		t.Fatal("turn B ended when turn A ended")
+	}
+	tagger.releaseSession(sessionB)
+	assertTurnEnd(t, streamB.collectUntilClosed(), 0, "finished")
+}
+
+// TestAnswerTargetsTheOwningTurn proves a question can only be answered through
+// the turn that owns it: with two concurrent plan questions, answering B's
+// question id through turn A is refused, and each turn settles with its own
+// answer.
+func TestAnswerTargetsTheOwningTurn(t *testing.T) {
+	// The two concurrent turns consume the shared scripted queue in arrival
+	// order, so both plan replies come first and the write/finish replies after:
+	// whichever turn asks first gets a plan, never another turn's write.
+	server := startApprovalServerDecision(t, buildDecision,
+		approvalPlan("write the notes", []string{"notes.md"}, nil),
+		approvalPlan("write the notes", []string{"notes.md"}, nil),
+		approvalToolCall("w1", "write_file", map[string]any{"path": "notes.md", "content": "hello"}),
+		approvalToolCall("w2", "write_file", map[string]any{"path": "notes.md", "content": "hello"}),
+		testsupport.FinishCall(),
+		testsupport.FinishCall(),
+	)
+	workspaceA, workspaceB := t.TempDir(), t.TempDir()
+	_, _, turnA, sessionA := postTurnBody(t, server, map[string]any{"text": "write", "workspace": workspaceA})
+	_, _, turnB, sessionB := postTurnBody(t, server, map[string]any{"text": "write", "workspace": workspaceB})
+	streamA := server.openEventsForTurn(turnA)
+	defer streamA.close()
+	streamB := server.openEventsForTurn(turnB)
+	defer streamB.close()
+	_, frameA := streamA.collectUntilQuestion()
+	questionA := frameA.question(t)
+	_, frameB := streamB.collectUntilQuestion()
+	questionB := frameB.question(t)
+	if questionA.QuestionID == questionB.QuestionID {
+		t.Fatalf("both turns share the question id %q", questionA.QuestionID)
+	}
+
+	// Answering B's question through turn A is refused and leaves the question
+	// pending on B.
+	status, raw := server.postAnswer(turnA, `{"question_id":"`+questionB.QuestionID+`","decision":"approve"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("cross-turn answer: status %d body %s, want 400", status, raw)
+	}
+	server.answerQuestion(turnA, questionA.QuestionID, "approve")
+	server.answerQuestion(turnB, questionB.QuestionID, "approve")
+	assertTurnEnd(t, streamA.collectUntilClosed(), 0, "finished")
+	assertTurnEnd(t, streamB.collectUntilClosed(), 0, "finished")
+	for _, workspace := range []string{workspaceA, workspaceB} {
+		if content, err := os.ReadFile(filepath.Join(workspace, "notes.md")); err != nil || string(content) != "hello" {
+			t.Fatalf("workspace %s write: %q %v", workspace, content, err)
+		}
+	}
+	if sessionA == sessionB {
+		t.Fatalf("both turns used session %q", sessionA)
 	}
 }
