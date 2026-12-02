@@ -121,7 +121,7 @@ const CASES = [
   ["index_confirm", ["Yes", "No", "Yes for all", "Quit"]],
   ["undo_confirm", ["Yes", "No", "Yes for all", "Quit"]],
   ["sensitive_write", ["Yes", "No", "Quit"]],
-  ["run_written_file", ["Yes", "No", "Quit"]],
+  ["run_written_file", ["Yes", "No", "Yes for all", "Quit"]],
   ["remote_confirm", ["Yes", "No"]],
   ["mcp_private", ["Yes", "No"]],
 ];
@@ -218,6 +218,19 @@ async function main() {
   // 2. Answers never offered, an unknown decision and a wrong question id are
   // refused with 400 and do not unblock the turn; a valid answer then finishes.
   const refusals = [
+    ["plan_approval", async (turnId, question) => {
+      const response = await fetch(`${base}/api/turns/${turnId}/answer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_id: question.question_id, decision: "approve", choice: 0 }),
+      });
+      if (response.status !== 400) {
+        throw new Error(`legacy choice answer status ${response.status}, want 400`);
+      }
+      const refusal = new Error("legacy choice answer was refused");
+      refusal.status = 400;
+      throw refusal;
+    }, "legacy"],
     ["sensitive_write", async (turnId, question) => {
       await tab.answer(turnId, { question_id: question.question_id, decision: "yes" });
     }, "yes"],
@@ -252,6 +265,8 @@ async function main() {
     check(refused.status === 400, `${kind}: refusal status ${refused.status}, want 400`);
     if (label === "wrong") {
       mark(`refused ${kind} question=wrong status=400`);
+    } else if (label === "legacy") {
+      mark(`refused ${kind} legacy-choice status=400`);
     } else {
       mark(`refused ${kind} decision=${label} status=400`);
     }
