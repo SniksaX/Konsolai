@@ -139,15 +139,16 @@ const (
 )
 
 // mcpOfferForEnv builds the caller-level offer context for one server. The
-// private rule mirrors the turn: a remote main model needs a confirmation
-// (remembered by the runtime) or --yes before a private server is offered; the
-// inline cap mirrors the runtime default when the profile leaves it at zero.
+// private rule mirrors the turn: a remote main model needs an explicit
+// confirmation (remembered by the runtime) before a private server is offered;
+// --yes/approve-all is not consent (G2(b)). The inline cap mirrors the runtime
+// default when the profile leaves it at zero.
 func mcpOfferForEnv(env *Env, name string, server config.MCPServer, list []MCPTool) mcpOfferContext {
 	if env == nil {
 		return mcpOfferContext{}
 	}
 	offer := mcpOfferContext{}
-	if env.Profile.Main().Remote() && server.Private && !env.Yes {
+	if env.Profile.Main().Remote() && server.Private {
 		confirmed := env.Runner != nil && env.Runner.MCPRuntime != nil && env.Runner.MCPRuntime.PrivateConfirmed(name)
 		if !confirmed {
 			offer.serverHidden = true
