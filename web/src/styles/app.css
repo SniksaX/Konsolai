@@ -3336,3 +3336,48 @@ kbd.kbd {
     box-shadow: -24px 0 60px rgba(0, 0, 0, 0.5);
   }
 }
+
+/* ---- WEB-22 R4: in-chat approved plan line --------------------------------- */
+
+.card--plan-approved {
+  padding: 0;
+  overflow: hidden;
+}
+
+.plan-approved__summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-approved__summary:hover {
+  background: var(--panel-2);
+}
+
+.plan-approved__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-approved__toggle {
+  flex: none;
+  color: var(--accent);
+}
+
+.tag--ok {
+  color: var(--ok);
+  background: rgba(126, 231, 176, 0.12);
+  border: 1px solid rgba(126, 231, 176, 0.3);
+}
