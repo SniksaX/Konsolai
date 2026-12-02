@@ -71,6 +71,11 @@ type Runner struct {
 	// MCPPrivateConfirm asks once per process before a remote main model sees a
 	// private MCP server. Nil refuses by default; --yes skips the prompt.
 	MCPPrivateConfirm func(server string) (bool, error)
+	// AllowRemote is the entry's process-scoped --allow-remote consent: a
+	// non-interactive run may send prompts to a remote main model without the
+	// confirmation prompt. privacy.allow_remote, the role rules, the token cap
+	// and an earlier explicit answer still win, and a TTY still asks.
+	AllowRemote bool
 	// Runtime is the core state this runner shares with its clients and the
 	// MCP runtime. The entry creates one per process and passes it down; nil
 	// keeps the historical package-level behaviour for tests that do not wire it.
@@ -203,7 +208,7 @@ func (r *Runner) client() *llm.Client {
 		r.Client = c
 	}
 	r.Client.SetRuntime(r.Runtime)
-	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.Runtime)
+	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.AllowRemote, r.Runtime)
 	r.attachStats(r.Client)
 	return r.Client
 }
@@ -231,7 +236,7 @@ func (r *Runner) fastClient() *llm.Client {
 	r.setRateLimitNotice(c)
 	r.FastClient = c
 	c.SetRuntime(r.Runtime)
-	applyRemotePolicy(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes, r.Runtime)
+	applyRemotePolicyConsent(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes, r.AllowRemote, r.Runtime)
 	r.attachStats(c)
 	return c
 }
@@ -424,8 +429,16 @@ func (r *Runner) ShellOutput(n int) (string, bool) {
 	return r.shellOut[len(r.shellOut)-1-n], true
 }
 
-// applyRemotePolicy gates a remote client and feeds its usage into the cap.
+// applyRemotePolicy gates a remote client and feeds its usage into the cap. It is
+// the consent-less historical seam; the turn entry uses
+// applyRemotePolicyConsent so its --allow-remote option reaches the gate.
 func applyRemotePolicy(c *llm.Client, prof config.Profile, role, name string, yes bool, rt *corestate.Runtime) {
+	applyRemotePolicyConsent(c, prof, role, name, yes, false, rt)
+}
+
+// applyRemotePolicyConsent is applyRemotePolicy plus the entry's process-scoped
+// --allow-remote consent (G2(a)).
+func applyRemotePolicyConsent(c *llm.Client, prof config.Profile, role, name string, yes, allowRemote bool, rt *corestate.Runtime) {
 	if c == nil {
 		return
 	}
@@ -454,7 +467,7 @@ func applyRemotePolicy(c *llm.Client, prof config.Profile, role, name string, ye
 		c.SetPolicy(func() error { return remoteModelIDError(name) })
 		return
 	}
-	c.SetPolicy(prof.RemoteCallPolicy(role, name, yes))
+	c.SetPolicy(prof.RemoteCallPolicyConsent(role, name, yes, allowRemote))
 	c.SetUsageHook(func(u llm.Usage) {
 		n := u.PromptTokens + u.CompletionTokens
 		if rt != nil {
