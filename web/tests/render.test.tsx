@@ -22,7 +22,7 @@ import { TrajectoryView } from "../src/components/TrajectoryView";
 import { ApiClient, ApiError } from "../src/api";
 import { readCommandResult } from "../src/commands";
 import type { CommandInfo, CommandRun, ResultItem } from "../src/commands";
-import { KNOWN_FRAME_TYPES, createLiveState, reduceLive } from "../src/live";
+import { KNOWN_FRAME_TYPES, createLiveState, planPreviewAddsDetail, reduceLive } from "../src/live";
 import type {
   Bootstrap,
   ClearMetadata,
@@ -1331,4 +1331,85 @@ test("ApiClient surfaces the history error bodies as readable ApiError", async (
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// --- WEB-19 B3: the running turn shows live message/action counts -----------
+test("ChatView shows the live message and action counts while a turn runs", () => {
+  const html = renderChat({ turnActive: true, liveCounts: { messages: 3, actions: 2 } });
+  assert.match(html, /3 messages · 2 actions/);
+});
+
+test("ChatView prefers the stored detail once the turn is no longer live", () => {
+  const html = renderChat({ liveCounts: null });
+  assert.match(html, /\d+ messages · \d+ actions|no turn yet/);
+});
+
+// --- WEB-19 B4: the plan card never renders the plan twice -------------------
+test("ChatView hides the plan preview when the grid already shows everything", () => {
+  const plan = {
+    summary: "create the shop module",
+    preview: "1. add main.go\nfiles: main.go\ncommands: go build ./...",
+    steps: ["add main.go"],
+    files: ["main.go"],
+    commands: ["go build ./..."],
+    mcp_tools: [],
+    absolute_paths: [],
+  };
+  const question = {
+    question_id: "q-plan",
+    kind: "plan_approval",
+    title: "plan: create the shop module",
+    detail: plan.preview,
+    choices: [
+      { label: "Yes", decision: "approve" },
+      { label: "No", decision: "reject" },
+    ],
+  } as unknown as Question;
+  const html = renderChat({ plan, question });
+  assert.doesNotMatch(html, /question-preview/);
+});
+
+test("ChatView keeps a plan preview that carries free text beyond the grid", () => {
+  const plan = {
+    summary: "create the shop module",
+    preview: "1. add main.go",
+    steps: ["add main.go"],
+    files: ["main.go"],
+    commands: ["go build ./..."],
+    mcp_tools: [],
+    absolute_paths: [],
+  };
+  const question = {
+    question_id: "q-plan",
+    kind: "plan_approval",
+    title: "plan: create the shop module",
+    detail: "1. add main.go\nthe test is optional",
+    choices: [{ label: "Yes", decision: "approve" }],
+  } as unknown as Question;
+  const html = renderChat({ plan, question });
+  assert.match(html, /question-preview/);
+});
+
+// --- WEB-19 B3: the header of the running turn shows its session title ------
+test("TopBar shows the running turn's session title and running status", () => {
+  const running = {
+    ...SESSION,
+    id: "session-running",
+    title: "create a Go module named shop",
+    status: "active",
+  } as unknown as SessionDetail;
+  const html = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: running,
+      tab: "chat",
+      turnActive: true,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onStop: () => undefined,
+    }),
+  );
+  assert.match(html, /create a Go module named shop/);
+  assert.match(html, /running/);
 });
