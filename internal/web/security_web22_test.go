@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -402,4 +405,95 @@ type w22RecordingTransport struct {
 func (w *w22RecordingTransport) Ask(_ context.Context, q interaction.Question) (interaction.Answer, error) {
 	w.asked = append(w.asked, q)
 	return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+}
+
+// TestW22ConfigReadRoutesNeverMutate pins the settings read half: the five GET
+// routes answer without touching the configuration file, without creating the
+// secrets file and without adding any file beside the configuration.
+func TestW22ConfigReadRoutesNeverMutate(t *testing.T) {
+	ss := newSettingsServer(t, "# keep\ndefault_profile: alpha\nprofiles:\n  alpha:\n    ui:\n      theme: jade\n")
+	before, err := os.ReadFile(ss.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entriesBefore, err := os.ReadDir(filepath.Dir(ss.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(ss.home, ".config", "konsolai", "secrets")
+
+	for _, target := range []string{
+		"/api/config", "/api/config/secrets", "/api/config/models",
+		"/api/config/profiles", "/api/about",
+	} {
+		resp, raw := ss.do(t, http.MethodGet, target, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", target, resp.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "password") || strings.Contains(string(raw), "postgres://") {
+			t.Fatalf("GET %s leaks connection material: %s", target, raw)
+		}
+	}
+
+	after, err := os.ReadFile(ss.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a config read route changed the file:\nbefore %q\nafter  %q", before, after)
+	}
+	entriesAfter, err := os.ReadDir(filepath.Dir(ss.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entriesBefore) != len(entriesAfter) {
+		t.Fatalf("a config read route created a file: %d entries -> %d", len(entriesBefore), len(entriesAfter))
+	}
+	if _, err := os.Stat(secretsPath); !os.IsNotExist(err) {
+		t.Fatalf("a config read route created the secrets file (err=%v)", err)
+	}
+}
+
+// TestW22ConfigProbeUsesTheInjectedSeam proves the model probe route never
+// dials on its own in tests: it calls the injected probe seam once, reports its
+// answer, and an unknown model is a plain 404.
+func TestW22ConfigProbeUsesTheInjectedSeam(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	var calls int
+	var gotName string
+	ConfigureConfig(ConfigWiring{Service: ss.svc, Probe: func(_ context.Context, name string, _ config.Model) llm.ProbeResult {
+		calls++
+		gotName = name
+		return llm.ProbeResult{Kind: llm.ProbeOK, Latency: 7 * time.Millisecond}
+	}})
+	t.Cleanup(ResetConfigWiring)
+
+	resp, raw := ss.do(t, http.MethodPost, "/api/config/models/default/probe", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("probe: %d %s", resp.StatusCode, raw)
+	}
+	var body struct {
+		Status    string `json:"status"`
+		LatencyMS *int64 `json:"latency_ms"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode probe: %v (%s)", err, raw)
+	}
+	if body.Status != "online" || body.LatencyMS == nil || *body.LatencyMS != 7 {
+		t.Fatalf("probe answer %+v (%s)", body, raw)
+	}
+	if calls != 1 || gotName != "default" {
+		t.Fatalf("injected probe calls=%d name=%q", calls, gotName)
+	}
+	if strings.Contains(string(raw), "http") {
+		t.Fatalf("probe answer leaks an endpoint: %s", raw)
+	}
+
+	resp, raw = ss.do(t, http.MethodPost, "/api/config/models/not-a-model/probe", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown probe: %d %s", resp.StatusCode, raw)
+	}
+	if code, _ := r5ErrorCode(t, raw); code != "not_found" {
+		t.Fatalf("unknown probe code %q (%s)", code, raw)
+	}
 }
