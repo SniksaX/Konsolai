@@ -417,6 +417,7 @@ func (m *Memory) CreateSession(_ context.Context, ns store.NewSession) (string, 
 	m.sessions[id] = &memSession{Session: store.Session{
 		ID: id, Profile: ns.Profile, ProjectID: ns.ProjectID, CWD: ns.CWD, Mode: ns.Mode,
 		Model: ns.Model, Title: redact.String(ns.Title), Status: "active", StartedAt: now, LastActivity: now,
+		ApprovalMode: ApprovalModeAsk,
 	}}
 	m.order = append(m.order, id)
 	return id, nil
@@ -498,6 +499,26 @@ func (m *Memory) SessionByID(_ context.Context, id string) (store.Session, error
 		return store.Session{}, errNoSession
 	}
 	return s.Session, nil
+}
+
+// SetSessionApprovalMode writes one in-memory session's page approval mode; an
+// unknown mode is refused and a missing id returns ErrSessionNotFound, exactly
+// like the Postgres backend.
+func (m *Memory) SetSessionApprovalMode(_ context.Context, id, mode string) error {
+	if !ValidApprovalMode(mode) {
+		return ErrInvalidApprovalMode
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	s, ok := m.sessions[id]
+	if !ok {
+		return ErrSessionNotFound
+	}
+	s.ApprovalMode = mode
+	return nil
 }
 
 func (m *Memory) LoadMessages(_ context.Context, sessionID string) ([]store.Message, error) {
