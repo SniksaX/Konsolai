@@ -3,6 +3,7 @@ package web
 import (
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // activeModelStateJSON is the live model progress of one active turn, as the
@@ -142,4 +143,53 @@ func activeStateSnapshot(progress *activeProgress, startedAt time.Time, now time
 		}
 	}
 	return state, tools
+}
+
+// clone returns a deep copy of the progress snapshot, so a writer can mutate a
+// private copy and publish it atomically: readers never see a partially
+// updated map.
+func (p *activeProgress) clone() *activeProgress {
+	if p == nil {
+		return &activeProgress{}
+	}
+	next := &activeProgress{phase: p.phase, tokens: p.tokens}
+	if len(p.tools) > 0 {
+		next.tools = make(map[string]runningToolJSON, len(p.tools))
+		for id, tool := range p.tools {
+			next.tools[id] = tool
+		}
+		next.order = append([]string(nil), p.order...)
+	}
+	return next
+}
+
+// updateProgress publishes one immutable progress snapshot: the writer mutates
+// a private copy and swaps it in with compare-and-swap, so a concurrent
+// discovery read always sees a consistent snapshot.
+func (lt *liveTurn) updateProgress(mutate func(*activeProgress)) {
+	for {
+		current := lt.progress.Load()
+		next := current.clone()
+		mutate(next)
+		if lt.progress.CompareAndSwap(current, next) {
+			return
+		}
+	}
+}
+
+// appendLiveOutput appends one live tool-output delta to the capped snapshot
+// output and reports whether the visible text was truncated. The full stream
+// stays on the tool's own SSE frames; this is only the discovery view.
+func appendLiveOutput(current, delta string, truncated bool) (string, bool) {
+	out := current + delta
+	visible := false
+	if len(out) > runningOutputCap {
+		cut := runningOutputCap
+		for cut > 0 && !utf8.ValidString(out[:cut]) {
+			cut--
+		}
+		out = out[:cut] + "\n[output truncated]"
+		visible = true
+	}
+	return out, truncated || visible
 }
