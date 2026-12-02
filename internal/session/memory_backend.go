@@ -87,6 +87,7 @@ type Memory struct {
 	web            map[string]memWeb
 	files          map[string][]store.FileChangeRow
 	closedSessions map[string]bool
+	llmCalls       map[string][]store.LLMCall
 	actions        int
 }
 
@@ -103,6 +104,7 @@ func NewMemory(opts MemoryOptions) *Memory {
 		web:            map[string]memWeb{},
 		files:          map[string][]store.FileChangeRow{},
 		closedSessions: map[string]bool{},
+		llmCalls:       map[string][]store.LLMCall{},
 	}
 }
 
