@@ -102,6 +102,12 @@ type Options struct {
 	// dispatches, wrapped so only Data-class commands can run there. Nil keeps
 	// GET /api/commands and POST /api/commands/run at 501.
 	Commands *CommandsOptions
+
+	// ProjectID resolves the project row for a working directory with the same
+	// upsert the terminal path uses, so the session row the server creates
+	// before routing is already attached to its project. Nil leaves the project
+	// unset (in-memory tests and embedders).
+	ProjectID func(ctx context.Context, cwd string) *int64
 }
 
 // Server is the local web adapter.
