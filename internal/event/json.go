@@ -70,6 +70,8 @@ func Unmarshal(data []byte) (Event, error) {
 		"stats_ready":  func(b []byte) (Event, error) { return decodeInto[StatsReady](b, "stats_ready") },
 		"notice":       func(b []byte) (Event, error) { return decodeInto[Notice](b, "notice") },
 		"turn_ended":   func(b []byte) (Event, error) { return decodeInto[TurnEnded](b, "turn_ended") },
+		"model_status": func(b []byte) (Event, error) { return decodeInto[ModelStatus](b, "model_status") },
+		"tool_output":  func(b []byte) (Event, error) { return decodeInto[ToolOutput](b, "tool_output") },
 	}
 	decode, ok := decoders[env.Type]
 	if !ok {
