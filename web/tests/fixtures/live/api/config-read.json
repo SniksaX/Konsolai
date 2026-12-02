@@ -1,0 +1,128 @@
+{
+  "version": 2,
+  "scenario": "config-read",
+  "description": "the settings page reads salient config key rows and the write-only secret listing; a secret key never carries a value",
+  "steps": [
+    {
+      "method": "GET",
+      "path": "/api/config",
+      "status": 200,
+      "body": {
+        "sections": [
+          {
+            "keys": [
+              {
+                "default": "default",
+                "description": "name of the main chat model",
+                "editable": true,
+                "key": "roles.main",
+                "restart_needed": false,
+                "source": "default",
+                "type": "text",
+                "value": "default"
+              },
+              {
+                "default": "",
+                "description": "name of the fast model, or empty",
+                "editable": true,
+                "key": "roles.fast",
+                "restart_needed": false,
+                "source": "default",
+                "type": "text",
+                "value": ""
+              }
+            ],
+            "name": "models"
+          },
+          {
+            "keys": [
+              {
+                "default": "amber",
+                "description": "amber | glacier | nebula | jade | rose | mono",
+                "editable": true,
+                "key": "ui.theme",
+                "options": [
+                  "amber",
+                  "glacier",
+                  "nebula",
+                  "jade",
+                  "rose",
+                  "mono"
+                ],
+                "restart_needed": false,
+                "source": "profile",
+                "type": "select",
+                "value": "jade"
+              },
+              {
+                "default": "auto",
+                "description": "auto | dark | light",
+                "editable": true,
+                "key": "ui.appearance",
+                "options": [
+                  "auto",
+                  "dark",
+                  "light"
+                ],
+                "restart_needed": false,
+                "source": "default",
+                "type": "select",
+                "value": "auto"
+              }
+            ],
+            "name": "ui"
+          },
+          {
+            "keys": [
+              {
+                "description": "Postgres URL; empty disables memory",
+                "editable": false,
+                "key": "database.url",
+                "note": "secret value; write it in the config file or through the secret store",
+                "restart_needed": true,
+                "set": false,
+                "source": "default",
+                "type": "secret"
+              }
+            ],
+            "name": "database"
+          },
+          {
+            "keys": [
+              {
+                "description": "API key for model default",
+                "editable": false,
+                "key": "secrets.default",
+                "note": "write it through POST /api/config/secrets",
+                "restart_needed": false,
+                "set": false,
+                "source": "default",
+                "type": "secret"
+              }
+            ],
+            "name": "secrets"
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/config/secrets",
+      "status": 200,
+      "body": {
+        "secrets": [
+          {
+            "name": "default",
+            "set": false
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "cards": [
+      "config",
+      "config-secrets"
+    ]
+  }
+}
