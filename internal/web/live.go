@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,12 +33,17 @@ type frame struct {
 }
 
 type liveTurn struct {
-	id        string
-	session   string
-	cancel    context.CancelFunc
-	startedAt time.Time
-	intent    string
-	model     string
+	id         string
+	session    string
+	workspace  string
+	cancel     context.CancelFunc
+	startedAt  time.Time
+	finishedAt time.Time
+	intent     string
+	model      string
+	// progress is the live model/tool progress the discovery routes publish.
+	// The live-visibility layer fills it; nil keeps the documented zero value.
+	progress activeProgressPointer
 
 	mu        sync.Mutex
 	frames    []frame
@@ -53,28 +60,32 @@ type liveTurn struct {
 // GET /api/turns/active and embedded as active_turn in the bootstrap and in the
 // owning session's detail, so a reattaching page can rebuild its live state.
 type activeTurnJSON struct {
-	TurnID          string          `json:"turn_id"`
-	SessionID       string          `json:"session_id"`
-	Status          string          `json:"status"`
-	StartedAt       string          `json:"started_at"`
-	Intent          string          `json:"intent"`
-	Model           string          `json:"model"`
-	PendingQuestion json.RawMessage `json:"pending_question"`
-	LastEventID     uint64          `json:"last_event_id"`
+	TurnID          string               `json:"turn_id"`
+	SessionID       string               `json:"session_id"`
+	Workspace       string               `json:"workspace"`
+	Status          string               `json:"status"`
+	StartedAt       string               `json:"started_at"`
+	Intent          string               `json:"intent"`
+	Model           string               `json:"model"`
+	PendingQuestion json.RawMessage      `json:"pending_question"`
+	LastEventID     uint64               `json:"last_event_id"`
+	ModelState      activeModelStateJSON `json:"model_state"`
+	RunningTools    []runningToolJSON    `json:"running_tools"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
 // under turnMu before starting runTurn, so a turn that finishes at once can
 // never leave a stale active pointer behind.
-func (s *Server) newTurn(ctx context.Context, sessionID string, req TurnRequest) (*liveTurn, context.Context) {
+func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req TurnRequest) (*liveTurn, context.Context) {
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	model := req.Model
 	if model == "" {
 		model = s.mainModelID()
 	}
 	lt := &liveTurn{
-		id: randomID(), session: sessionID, cancel: cancel, startedAt: time.Now().UTC(),
-		intent: req.Intent, model: model,
+		id: randomID(), session: sessionID, workspace: workspace, cancel: cancel,
+		startedAt: time.Now().UTC(),
+		intent:    req.Intent, model: model,
 		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
 	}
 	return lt, tctx
@@ -85,6 +96,8 @@ func (s *Server) newTurn(ctx context.Context, sessionID string, req TurnRequest)
 // active slot, so a page can never be left without a terminal frame.
 func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	req.SessionID = lt.session
+	req.CWD = lt.workspace
+	req.TurnID = lt.id
 	sink := &webSink{server: s, turn: lt}
 	// The page may pick "ask" or "all_safe" for one turn; an absent value keeps
 	// the process approval mode. The never-auto rules are inside the policy, so
@@ -118,10 +131,10 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
 	lt.publishEnded(end)
-	// Free the active slot before the final frame is published: once a client
-	// has seen stream_closed, a session stream request must already answer 204
-	// instead of replaying the finished turn.
-	s.freeActive(lt)
+	// Free the session's active slot before the final frame is published: once a
+	// client has seen stream_closed, a session stream request must already
+	// answer 204 instead of replaying the finished turn.
+	s.freeTurn(lt)
 	lt.finish(end.exitCode)
 }
 
@@ -145,13 +158,106 @@ func (s *Server) logTurnPanic(lt *liveTurn, value any) {
 	fmt.Fprintf(logw, "konsolai web: turn %s panicked: %v\n%s\n", lt.id, value, debug.Stack())
 }
 
-// freeActive clears the active slot if it still names this turn.
-func (s *Server) freeActive(lt *liveTurn) {
-	s.turnMu.Lock()
-	if s.active == lt {
-		s.active = nil
+// maxRetainedTurns bounds the finished turns whose rings stay replayable, so a
+// reattaching page can still replay the turn it had open while memory stays
+// bounded. Older finished turns answer 204 on ?turn=.
+const maxRetainedTurns = 16
+
+// registerTurnLocked makes one turn the active turn of its session. The caller
+// holds turnMu.
+func (s *Server) registerTurnLocked(lt *liveTurn) {
+	if s.turns == nil {
+		s.turns = map[string]*liveTurn{}
 	}
-	s.turnMu.Unlock()
+	s.turns[lt.session] = lt
+}
+
+// freeTurn removes the turn from its session's active slot and keeps it in the
+// bounded recent ring for replay.
+func (s *Server) freeTurn(lt *liveTurn) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if current := s.turns[lt.session]; current == lt {
+		delete(s.turns, lt.session)
+	}
+	lt.finishedAt = time.Now().UTC()
+	s.recent = append(s.recent, lt)
+	if len(s.recent) > maxRetainedTurns {
+		s.recent = append([]*liveTurn(nil), s.recent[len(s.recent)-maxRetainedTurns:]...)
+	}
+}
+
+// activeTurnsLocked returns the process's active turns in a stable order
+// (oldest start first, turn id as the tie breaker). The caller holds turnMu.
+func (s *Server) activeTurnsLocked() []*liveTurn {
+	out := make([]*liveTurn, 0, len(s.turns))
+	for _, lt := range s.turns {
+		out = append(out, lt)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].startedAt.Equal(out[j].startedAt) {
+			return out[i].id < out[j].id
+		}
+		return out[i].startedAt.Before(out[j].startedAt)
+	})
+	return out
+}
+
+// activeTurnByID returns the active turn with this id, or nil.
+func (s *Server) activeTurnByID(id string) *liveTurn {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	for _, lt := range s.turns {
+		if lt.id == id {
+			return lt
+		}
+	}
+	return nil
+}
+
+// turnForStream returns the turn a ?turn= stream names: the active one or a
+// retained finished one. It never returns a different turn.
+func (s *Server) turnForStream(id string) *liveTurn {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	for _, lt := range s.turns {
+		if lt.id == id {
+			return lt
+		}
+	}
+	for i := len(s.recent) - 1; i >= 0; i-- {
+		if s.recent[i].id == id {
+			return s.recent[i]
+		}
+	}
+	return nil
+}
+
+// idleTurn returns the one active turn when exactly one runs, otherwise the
+// newest finished turn. A request for the process stream with several
+// concurrent turns is ambiguous and answers no content.
+func (s *Server) idleTurn() *liveTurn {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	if len(s.turns) == 1 {
+		for _, lt := range s.turns {
+			return lt
+		}
+	}
+	if len(s.turns) > 1 {
+		return nil
+	}
+	if len(s.recent) > 0 {
+		return s.recent[len(s.recent)-1]
+	}
+	return nil
+}
+
+// activeTurnCount reports how many turns run in this process.
+func (s *Server) activeTurnCount() int {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return len(s.turns)
 }
 
 // reasonURL matches a URL-like token so a raw fallback reason cannot leak an
@@ -374,13 +480,19 @@ func questionPayload(p *pendingQuestion) []byte {
 // view snapshots the discovery fields of the running turn.
 func (lt *liveTurn) view() activeTurnJSON {
 	lt.mu.Lock()
-	defer lt.mu.Unlock()
+	pending := lt.pendingQuestionJSONLocked()
+	lastEventID := lt.nextID
+	lt.mu.Unlock()
+	now := time.Now()
+	state, tools := activeStateSnapshot(lt.progress.Load(), lt.startedAt, now)
 	return activeTurnJSON{
-		TurnID: lt.id, SessionID: lt.session, Status: "running",
+		TurnID: lt.id, SessionID: lt.session, Workspace: lt.workspace, Status: "running",
 		StartedAt: lt.startedAt.UTC().Format(time.RFC3339),
 		Intent:    lt.intent, Model: lt.model,
-		PendingQuestion: lt.pendingQuestionJSONLocked(),
-		LastEventID:     lt.nextID,
+		PendingQuestion: pending,
+		LastEventID:     lastEventID,
+		ModelState:      state,
+		RunningTools:    tools,
 	}
 }
 
@@ -399,14 +511,31 @@ func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
 	return questionPayload(chosen)
 }
 
-// activeTurnView is the running turn, or nil when the process is idle.
+// activeTurnViews snapshots every active turn for GET /api/turns/active and
+// the bootstrap's active_turns list. It is never nil: an idle process answers
+// an empty list.
+func (s *Server) activeTurnViews() []activeTurnJSON {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	turns := s.activeTurnsLocked()
+	out := make([]activeTurnJSON, 0, len(turns))
+	for _, lt := range turns {
+		out = append(out, lt.view())
+	}
+	return out
+}
+
+// activeTurnView is the oldest running turn, or nil when the process is idle.
+// It keeps the single-turn helpers (history management guards, command API)
+// working on the concurrent surface.
 func (s *Server) activeTurnView() *activeTurnJSON {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
-	if s.active == nil {
+	turns := s.activeTurnsLocked()
+	if len(turns) == 0 {
 		return nil
 	}
-	view := s.active.view()
+	view := turns[0].view()
 	return &view
 }
 
@@ -414,10 +543,11 @@ func (s *Server) activeTurnView() *activeTurnJSON {
 func (s *Server) activeTurnForSession(sessionID string) *activeTurnJSON {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
-	if s.active == nil || s.active.session != sessionID {
+	lt := s.turns[sessionID]
+	if lt == nil {
 		return nil
 	}
-	view := s.active.view()
+	view := lt.view()
 	return &view
 }
 
@@ -504,34 +634,24 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	session := r.URL.Query().Get("session")
 	turnID := r.URL.Query().Get("turn")
-	s.turnMu.Lock()
-	active := s.active
-	last := s.last
-	s.turnMu.Unlock()
 	var lt *liveTurn
 	switch {
 	case turnID != "":
-		// A turn stream names exactly one turn: the live one, or the last
+		// A turn stream names exactly one turn: the live one, or a retained
 		// finished one so a reattaching page can replay its ring. It never
 		// silently streams a different turn.
-		if active != nil && active.id == turnID {
-			lt = active
-		} else if last != nil && last.id == turnID {
-			lt = last
-		}
+		lt = s.turnForStream(turnID)
 	case session != "":
 		// A session stream exists only while that session's turn is the active
-		// one; a finished turn is never replayed on a session stream.
-		if active == nil || active.session != session {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		lt = active
+		// one; a finished turn is never replayed on a session stream, and one
+		// session's stream never shows another session's turn.
+		s.turnMu.Lock()
+		lt = s.turns[session]
+		s.turnMu.Unlock()
 	default:
-		lt = active
-		if lt == nil {
-			lt = last
-		}
+		// The process stream is only unambiguous while one turn runs; with
+		// several concurrent turns a page must name its session or turn.
+		lt = s.idleTurn()
 	}
 	if lt == nil {
 		if turnID != "" || session != "" {
@@ -656,16 +776,34 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown approval mode")
 		return
 	}
+	if req.Workspace != "" && !filepath.IsAbs(req.Workspace) {
+		writeError(w, http.StatusBadRequest, "bad_request", "workspace must be an absolute path")
+		return
+	}
+	if req.Workspace != "" {
+		req.Workspace = filepath.Clean(req.Workspace)
+	}
+
 	s.turnMu.Lock()
-	if s.active != nil {
+	// One turn per session: a second turn in the same session must wait for the
+	// first to stop, so a session's conversation is never written twice at once.
+	if req.SessionID != "" && s.turns[req.SessionID] != nil {
 		s.turnMu.Unlock()
-		writeError(w, http.StatusConflict, "busy", "a turn is already running in this process")
+		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
+		return
+	}
+	// The process cap bounds how many turns one server runs at once.
+	if len(s.turns) >= s.maxTurns {
+		s.turnMu.Unlock()
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, "busy",
+			fmt.Sprintf("too many turns are running in this process (max %d); stop one first", s.maxTurns))
 		return
 	}
 	if req.SessionID == "" {
 		req.UpdateRouting = true
 	}
-	sessionID, status, code, message := s.turnSessionID(w, r, req)
+	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, req)
 	if status != 0 {
 		s.turnMu.Unlock()
 		if message != "" {
@@ -673,30 +811,39 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	lt, tctx := s.newTurn(r.Context(), sessionID, req)
-	s.active = lt
-	s.last = lt
+	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
+	s.registerTurnLocked(lt)
 	s.turnMu.Unlock()
 	go s.runTurn(tctx, req, lt)
 	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": sessionID})
 }
 
-// turnSessionID resolves the session for one turn. A given id must exist; an
-// absent one creates a new session, so a turn never resumes an older session
-// by cwd or idle time. A nil session service leaves the id empty.
-func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnRequest) (string, int, string, string) {
+// turnSessionID resolves the session and working directory for one turn. A
+// given id must exist; its stored cwd wins over a supplied workspace, and a
+// mismatch is a 400. An absent id creates a new session in the workspace (or
+// the server cwd), so a turn never resumes an older session by cwd or idle
+// time. A nil session service leaves the id empty.
+func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnRequest) (sessionID, cwd string, status int, code, message string) {
 	ctx := r.Context()
+	cwd = s.opts.CWD
+	if req.Workspace != "" {
+		cwd = req.Workspace
+	}
 	if s.opts.Sessions == nil {
 		if req.SessionID != "" {
-			return "", http.StatusNotFound, "not_found", "session not found"
+			return "", "", http.StatusNotFound, "not_found", "session not found"
 		}
-		return "", 0, "", ""
+		return "", cwd, 0, "", ""
 	}
 	if req.SessionID != "" {
-		if _, err := s.opts.Sessions.SessionByID(ctx, req.SessionID); err != nil {
-			return "", http.StatusNotFound, "not_found", "session not found"
+		sess, err := s.opts.Sessions.SessionByID(ctx, req.SessionID)
+		if err != nil {
+			return "", "", http.StatusNotFound, "not_found", "session not found"
 		}
-		return req.SessionID, 0, "", ""
+		if req.Workspace != "" && filepath.Clean(req.Workspace) != filepath.Clean(sess.CWD) {
+			return "", "", http.StatusBadRequest, "bad_request", "workspace does not match the session"
+		}
+		return req.SessionID, sess.CWD, 0, "", ""
 	}
 	title := req.Text
 	if utf8.RuneCountInString(title) > 80 {
@@ -707,19 +854,19 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 	// the routed values back (turn.Request.UpdateRouting).
 	var projectID *int64
 	if s.opts.ProjectID != nil {
-		projectID = s.opts.ProjectID(ctx, s.opts.CWD)
+		projectID = s.opts.ProjectID(ctx, cwd)
 	}
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
-		Profile: s.opts.Profile, ProjectID: projectID, CWD: s.opts.CWD, Mode: turn.SessionMode(req.Intent),
+		Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
 		Model: s.mainModelID(), Title: title,
 	})
 	if err != nil {
 		s.writeSessionCreateError(w, err)
 		// The response is already written; the sentinel status stops the caller
 		// from writing a second one and from starting a turn with no row.
-		return "", http.StatusInternalServerError, "", ""
+		return "", "", http.StatusInternalServerError, "", ""
 	}
-	return id, 0, "", ""
+	return id, cwd, 0, "", ""
 }
 
 // mainModelID is the configured main model id the bootstrap models list carries
@@ -756,17 +903,13 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, action, ok := strings.Cut(path, "/")
-	_ = id
 	if ok && action == "cancel" && r.Method == http.MethodPost {
-		s.turnMu.Lock()
-		lt := s.active
-		if lt == nil || lt.id != id {
-			s.turnMu.Unlock()
+		lt := s.activeTurnByID(id)
+		if lt == nil {
 			writeError(w, http.StatusNotFound, "not_found", "turn not found")
 			return
 		}
 		lt.markCancelled()
-		s.turnMu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -777,35 +920,32 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotFound, "not_found", "turn not found")
 }
 
-// cancelActiveHTTP serves POST /api/turns/active/cancel: stop whatever turn is
-// running without naming its id. It is idempotent and answers 204 when the
-// process is already idle, so a page's Stop button never has to race a turn id.
+// cancelActiveHTTP serves POST /api/turns/active/cancel: stop every turn this
+// process is running, without naming ids. It is idempotent and answers 204 when
+// the process is already idle, so a page's Stop-all never races a turn id.
 func (s *Server) cancelActiveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
 	s.turnMu.Lock()
-	lt := s.active
-	if lt != nil {
+	turns := s.activeTurnsLocked()
+	s.turnMu.Unlock()
+	for _, lt := range turns {
 		lt.markCancelled()
 	}
-	s.turnMu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// activeTurnHTTP serves GET /api/turns/active: 204 when no turn runs, else the
-// discovery view a page uses to attach to (or stop) a turn it did not start.
+// activeTurnHTTP serves GET /api/turns/active: always 200 with a turns list, so
+// a page can attach to (or stop) the turns it did not start. An idle process
+// answers an empty list.
 func (s *Server) activeTurnHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
-	if view := s.activeTurnView(); view != nil {
-		writeJSON(w, http.StatusOK, view)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]any{"turns": s.activeTurnViews()})
 }
 
 func randomID() string {
@@ -835,15 +975,12 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid answer")
 		return
 	}
-	s.turnMu.Lock()
-	lt := s.active
-	if lt == nil || lt.id != turnID {
-		s.turnMu.Unlock()
+	lt := s.activeTurnByID(turnID)
+	if lt == nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "turn is not active")
 		return
 	}
 	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision)})
-	s.turnMu.Unlock()
 	if status == 204 && s.opts.AnswerBarrier != nil {
 		if barrier := s.opts.AnswerBarrier(turnID); barrier != nil {
 			select {
