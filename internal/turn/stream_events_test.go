@@ -23,7 +23,7 @@ func TestAnswerStreamEmitsDeltaAndEnd(t *testing.T) {
 	sink := &event.Recorder{}
 	r.Sink = sink
 	code, answer, _, _, _ := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"show me", "", agent.AnswerPrompt, false, Request{Plain: true},
+		"show me", agent.AnswerPrompt, false, Request{Plain: true},
 		intent.Decision{Intent: intent.Answer}, 0)
 	if code != 0 {
 		t.Fatalf("exit %d", code)

@@ -461,7 +461,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		snap.Model = r.modelFacts(answerRole)
 		think := answerThink(dec, r.Profile.AnswerThinking(), thinkMode)
-		code, answer, ptok, used, esc := r.runAnswer(ctx, client, answerClient, snap, history, rec, req.Text, storedText, prompt, think, req, *dec, routerTime)
+		code, answer, ptok, used, esc := r.runAnswerWithStored(ctx, client, answerClient, snap, history, rec, req.Text, storedText, prompt, think, req, *dec, routerTime)
 		if esc != "" && !r.escalated {
 			r.escalated = true
 			r.lastPromise = true
@@ -747,7 +747,14 @@ func (r *Runner) fastAnswer(ctx context.Context, dec intent.Decision, snap sysct
 	return fc
 }
 
-func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap sysctx.Snapshot, history []llm.Message, rec agent.Recorder, query, storedText, extra string, think bool, req Request, dec intent.Decision, routerTime time.Duration) (int, string, int, bool, intent.Intent) {
+// runAnswer is the historical entry point: the stored user message is the query.
+func (r *Runner) runAnswer(ctx context.Context, main, client *llm.Client, snap sysctx.Snapshot, history []llm.Message, rec agent.Recorder, query, extra string, think bool, req Request, dec intent.Decision, routerTime time.Duration) (int, string, int, bool, intent.Intent) {
+	return r.runAnswerWithStored(ctx, main, client, snap, history, rec, query, query, extra, think, req, dec, routerTime)
+}
+
+// runAnswerWithStored is runAnswer with an explicit stored user text, so a
+// frontend-added model context stays out of the transcript.
+func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Client, snap sysctx.Snapshot, history []llm.Message, rec agent.Recorder, query, storedText, extra string, think bool, req Request, dec intent.Decision, routerTime time.Duration) (int, string, int, bool, intent.Intent) {
 	if rec == nil {
 		rec = agent.NopRecorder{}
 	}

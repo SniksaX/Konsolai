@@ -84,7 +84,7 @@ func answerMaxTokens(t *testing.T, effort intent.Effort) int {
 	r.Out = io.Discard
 	r.Err = io.Discard
 	code, _, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"how to use types", "", agent.AnswerPrompt, false,
+		"how to use types", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer, Effort: effort}, 0)
 	if code != 0 || esc != "" {
 		t.Fatalf("code %d esc %q", code, esc)
