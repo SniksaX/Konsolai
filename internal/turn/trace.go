@@ -42,16 +42,18 @@ type trajectoryTrace struct {
 	step    int
 }
 
-// beginTrajectory arms the recorder for this turn. It returns nil when the
-// session service is unavailable (no database and no explicit in-memory
-// service): the turn then records neither rows nor rows' live frames, exactly
-// like the turn stats.
+// beginTrajectory arms the recorder for this turn. A live page sink keeps the
+// recorder armed even when no session service is available (history not saved):
+// the model_call frames still reach the page, while no rows are stored. With
+// neither a sink nor a service it returns nil and the turn records nothing,
+// exactly like the turn stats.
 func (r *Runner) beginTrajectory(sessionID string) *trajectoryTrace {
-	if r == nil || sessionID == "" {
+	if r == nil {
 		return nil
 	}
+	live := r.Sink != nil && event.WantsLiveEvents(r.Sink)
 	mem := r.mem()
-	if mem.Service() == nil {
+	if !live && mem.Service() == nil {
 		return nil
 	}
 	return &trajectoryTrace{
