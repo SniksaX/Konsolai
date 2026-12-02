@@ -614,6 +614,24 @@ function finishRunning(events: readonly TrajectoryEvent[], now: number, result: 
  * its calls in tool_calls and an empty content: it renders as compact tool
  * lines, never as an empty assistant bubble.
  */
+/**
+ * toolNameByCallID maps every assistant tool-call id to its tool name, so the
+ * page can render a finish call's reply as the turn summary instead of a tool
+ * line or a synthetic failed reply.
+ */
+export function toolNameByCallID(messages: readonly { readonly role: string; readonly tool_calls?: unknown }[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!isRecord(message) || message.role !== "assistant") {
+      continue;
+    }
+    for (const line of toolCallLines(message.tool_calls)) {
+      names.set(line.id, line.name);
+    }
+  }
+  return names;
+}
+
 export function toolCallLines(value: unknown): readonly { readonly id: string; readonly name: string; readonly summary: string }[] {
   if (!Array.isArray(value)) {
     return [];
@@ -651,7 +669,7 @@ function summarizeToolArguments(value: unknown): string {
   if (!isRecord(parsed)) {
     return truncate(value.replace(/\s+/g, " ").trim(), 90);
   }
-  for (const key of ["path", "file", "file_path", "command", "cmd", "query", "pattern", "url", "name"]) {
+  for (const key of ["path", "file", "file_path", "command", "cmd", "query", "pattern", "url", "name", "summary"]) {
     const entry = parsed[key];
     if (typeof entry === "string" && entry.trim().length > 0) {
       return truncate(entry.trim(), 90);
