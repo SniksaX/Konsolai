@@ -1,6 +1,14 @@
 import * as React from "react";
 import type { FsEntry } from "../types";
-import { breadcrumbFor, mkdirErrorText, readFsListing, validateFolderName } from "../workspace";
+import {
+  breadcrumbFor,
+  columnsAfterSelect,
+  fsWorkspaceRefusalText,
+  mkdirErrorText,
+  readFsListing,
+  readFsWorkspace,
+  validateFolderName,
+} from "../workspace";
 import { cx } from "../format";
 import { Dialog } from "./Dialog";
 import { IconChevron, IconFolder, IconRefresh } from "../icons";
@@ -14,6 +22,8 @@ export interface WorkspacePickerProps {
   readonly initialColumns?: readonly string[];
   readonly fsList: (query?: { readonly path?: string; readonly hidden?: boolean }) => Promise<unknown>;
   readonly fsMkdir: (request: { readonly path: string; readonly name: string }) => Promise<unknown>;
+  /** WEB-24 F3: server-side safe-to-open check; absent on older servers. */
+  readonly fsWorkspace?: (path: string) => Promise<unknown>;
   readonly onCancel: () => void;
   readonly onOpen: (path: string) => void;
 }
@@ -23,7 +33,7 @@ function fsErrorText(error: unknown): string {
     const status = Number((error as { status: unknown }).status);
     const message = String((error as { message?: unknown }).message ?? "");
     if (status === 403) {
-      return "That folder is blocked by the server's read denylist.";
+      return message.length > 0 ? message : "That folder is blocked by the server's read denylist.";
     }
     if (status === 400) {
       return message.length > 0 ? message : "That folder cannot be listed.";
@@ -47,6 +57,7 @@ export function WorkspacePicker({
   initialColumns,
   fsList,
   fsMkdir,
+  fsWorkspace,
   onCancel,
   onOpen,
 }: WorkspacePickerProps): React.ReactElement {
@@ -68,6 +79,7 @@ export function WorkspacePicker({
   const [newName, setNewName] = React.useState("");
   const [creating, setCreating] = React.useState(false);
   const [mkdirError, setMkdirError] = React.useState<string | null>(null);
+  const [opening, setOpening] = React.useState(false);
   const current = columns[columns.length - 1] ?? home;
 
   const load = React.useCallback(
@@ -103,14 +115,11 @@ export function WorkspacePicker({
   }, [load, initialPath, loadedFirst]);
 
   const selectColumn = async (path: string): Promise<void> => {
-    const index = columns.indexOf(path);
-    if (index >= 0) {
-      setColumns(columns.slice(0, index + 1));
-      return;
-    }
-    setColumns([...columns, path]);
-    if (entries[path] === undefined) {
-      await load(path, hidden);
+    const next = columnsAfterSelect(columns, path);
+    setColumns(next);
+    const target = next[next.length - 1] ?? path;
+    if (entries[target] === undefined) {
+      await load(target, hidden);
     }
   };
 
@@ -154,6 +163,29 @@ export function WorkspacePicker({
     }
   };
 
+  const openCurrent = async (): Promise<void> => {
+    setError(null);
+    if (fsWorkspace === undefined) {
+      onOpen(current);
+      return;
+    }
+    setOpening(true);
+    try {
+      const raw = await fsWorkspace(current);
+      const checked = readFsWorkspace(raw);
+      if (checked !== null && checked.allowed === false) {
+        setError("This folder cannot be opened as a workspace.");
+        return;
+      }
+      onOpen(checked !== null && checked.path.length > 0 ? checked.path : current);
+    } catch (openError) {
+      // WEB-24 F3: keep the dialog open and show the server's plain reason.
+      setError(fsWorkspaceRefusalText(openError));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const crumbs = breadcrumbFor(current.length > 0 ? current : home, home);
   return (
     <Dialog
@@ -168,12 +200,13 @@ export function WorkspacePicker({
           <button
             type="button"
             className="button button--primary"
+            aria-busy={opening}
             onClick={() => {
-              onOpen(current);
+              void openCurrent();
             }}
-            disabled={current.length === 0}
+            disabled={current.length === 0 || opening}
           >
-            Open
+            {opening ? "Checking…" : "Open"}
           </button>
         </>
       }
