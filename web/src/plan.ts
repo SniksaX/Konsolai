@@ -60,3 +60,19 @@ export function planProgress(plan: PlanData | null, live: LiveState | undefined)
   const current = all.find((item) => !item.done) ?? null;
   return { files, commands, current, total: all.length, done };
 }
+
+/** planApprovedFromLive reports the last answered plan_approval decision (R4). */
+export function planApprovedFromLive(live: LiveState | undefined): boolean | null {
+  if (live === undefined) {
+    return null;
+  }
+  let result: boolean | null = null;
+  for (const answered of live.answered) {
+    if (answered.question.kind !== "plan_approval") {
+      continue;
+    }
+    const label = answered.label.trim().toLowerCase();
+    result = !(label.includes("reject") || label.includes("quit") || label.includes("no"));
+  }
+  return result;
+}
