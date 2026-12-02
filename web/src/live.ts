@@ -76,6 +76,10 @@ export interface LiveState {
   readonly reattachLastEventId: number | null;
   /** Wall clock of the last applied frame, used for running durations. */
   readonly nowMs: number;
+  /** Live counters while the turn runs: messages (prompt + answer endings). */
+  readonly liveMessages: number;
+  /** Live counters while the turn runs: tool actions that started. */
+  readonly liveActions: number;
 }
 
 export interface ReduceOptions {
@@ -153,6 +157,8 @@ export function createLiveState(now = Date.now()): LiveState {
     reattachedPendingId: null,
     reattachLastEventId: null,
     nowMs: now,
+    liveMessages: 0,
+    liveActions: 0,
   };
 }
 
@@ -289,6 +295,59 @@ export function readQuestionLoose(value: unknown): Question {
       choices: [],
     }
   );
+}
+
+/**
+ * planPreviewAddsDetail reports whether the question detail carries anything
+ * the plan grid (summary, steps, files, commands, MCP tools) does not already
+ * show, so the plan card never renders the same content twice. Free text beyond
+ * the grid still gets the preview block.
+ */
+export function planPreviewAddsDetail(detail: string, plan: PlanData | null): boolean {
+  const text = detail.trim();
+  if (text.length === 0) {
+    return false;
+  }
+  if (plan === null) {
+    return true;
+  }
+  const known = new Set<string>();
+  const add = (value: string): void => {
+    const clean = value.trim().toLowerCase();
+    if (clean.length > 0) {
+      known.add(clean);
+    }
+  };
+  add(plan.summary);
+  for (const step of plan.steps ?? []) add(step);
+  for (const file of plan.files ?? []) add(file);
+  for (const command of plan.commands ?? []) add(command);
+  for (const tool of plan.mcp_tools ?? []) add(tool);
+  for (const line of text.split("\n")) {
+    let body = line.trim();
+    if (body.length === 0) {
+      continue;
+    }
+    body = body.replace(/^\d+[.)]\s*/, "");
+    const lower = body.toLowerCase();
+    const labelled = lower.match(/^(steps?|files?|commands?|mcp tools?)\s*:\s*(.*)$/);
+    if (labelled !== null) {
+      const rest = (labelled[2] ?? "").trim();
+      if (rest.length === 0) {
+        continue;
+      }
+      const items = rest.split(/\s*,\s*/).filter((item) => item.length > 0);
+      if (items.every((item) => known.has(item.toLowerCase()))) {
+        continue;
+      }
+      return true;
+    }
+    if (known.has(lower)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 export function readPlan(value: unknown): PlanData | null {
@@ -622,7 +681,16 @@ function withNotice(state: LiveState, notice: NoticeData): LiveState {
 /** beginTurn clears the previous live view and starts a locally sent turn. */
 export function beginTurn(sessionId: string, now = Date.now()): LiveState {
   const fresh = createLiveState(now);
-  return { ...fresh, turn: { id: "pending", sessionId, pending: true } };
+  // The user's prompt is one message as soon as the turn starts.
+  return { ...fresh, turn: { id: "pending", sessionId, pending: true }, liveMessages: 1 };
+}
+
+/** liveTurnCounts is the running turn's live message/action counts, or null. */
+export function liveTurnCounts(state: LiveState): { readonly messages: number; readonly actions: number } | null {
+  if (state.turn === null) {
+    return null;
+  }
+  return { messages: Math.max(1, state.liveMessages), actions: Math.max(0, state.liveActions) };
 }
 
 export function setOptimisticUser(state: LiveState, text: string | null): LiveState {
@@ -651,6 +719,7 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
   return {
     ...fresh,
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
+    liveMessages: 1,
     question: active.pending_question,
     reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
     reattachLastEventId: parseEventId(active.last_event_id),
@@ -941,6 +1010,7 @@ function applyFrame(
         ...state,
         streamText: text.length > 0 ? text : state.streamText,
         trajectory: upsertTrajectory(state.trajectory, answerEvent),
+        liveMessages: text.length > 0 ? state.liveMessages + 1 : state.liveMessages,
       };
     }
     case "tool_started": {
@@ -963,6 +1033,7 @@ function applyFrame(
         ...state,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
+        liveActions: state.liveActions + 1,
       };
     }
     case "tool_finished": {
@@ -1007,6 +1078,7 @@ function applyFrame(
         ...state,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
+        liveActions: state.liveActions + 1,
       };
     }
     case "tool_rejected": {
@@ -1046,6 +1118,7 @@ function applyFrame(
         ...state,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
+        liveActions: state.liveActions + 1,
       };
     }
     case "plan_shown": {
