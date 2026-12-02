@@ -145,6 +145,9 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			// exchange, no previous-turn routing context and no local-file
 			// fallback, so a new session starts empty.
 			FullHistory: true,
+			// The regenerate route replays the stored user row; the core must not
+			// append a second one.
+			ReuseUserMessage: req.ReuseUserMessage,
 		}
 		if req.SessionID != "" {
 			req2.SessionID = req.SessionID
