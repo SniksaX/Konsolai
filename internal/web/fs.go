@@ -15,19 +15,38 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"golang.org/x/sys/unix"
 )
 
-// The R5 file browser: GET /api/fs/list lists directories (names only) and
-// POST /api/fs/mkdir creates one plain directory. Both routes are human-only:
-// no model tool exposes them, they sit behind the cookie/Host/Origin/CSP
-// middleware, and every target path is symlink-resolved and confined to $HOME
-// or /tmp. The sensitive read denylist is refused for the directory itself and
-// everything below it, including the Konsolai secrets directory and every
-// profile safety.extra_read_deny prefix (the same list the file tools read).
+// The file browser: GET /api/fs/list browses any directory the server process
+// can read (the root included) names-only, GET /api/fs/workspace says whether a
+// folder may be opened as a workspace, and POST /api/fs/mkdir creates one plain
+// directory. All routes are human-only: no model tool exposes them and they sit
+// behind the cookie/Host/Origin/CSP middleware. Every target path is
+// symlink-resolved. The sensitive read denylist is refused for the directory
+// itself and everything below it, including the Konsolai secrets directory and
+// every profile safety.extra_read_deny prefix (the same list the file tools
+// read). Writes (mkdir, turn workspaces) are the conservative half: a workspace
+// must additionally stay out of the system roots and be writable.
 const (
 	fsMaxEntries = 1000
 	fsMaxNameLen = 64
+
+	// fsWorkspaceSystemMessage and fsWorkspaceSensitiveMessage are the plain,
+	// path-free reasons GET /api/fs/workspace and a turn workspace carry. They
+	// name the cause in words, never a path list or internals.
+	fsWorkspaceSystemMessage    = "That folder is a system location; the agent could not safely write there. Pick a folder under your home or a project directory."
+	fsWorkspaceSensitiveMessage = "That folder is protected: it holds credentials or private data, so the agent cannot use it as a workspace."
 )
+
+// fsSystemWorkspaceRoots can never be opened as a workspace, neither the roots
+// themselves nor anything below them. The filesystem root is handled exactly:
+// every path is below it, so refusing its descendants would refuse every
+// folder; the root itself is refused.
+var fsSystemWorkspaceRoots = []string{
+	"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/boot",
+	"/dev", "/proc", "/sys", "/run", "/var", "/root", "/opt", "/srv",
+}
 
 // fsRefusedHomeDirs are directories below $HOME that are never listed, walked
 // into or created in: keys, cloud credentials, browser profiles, the SSH/GPG
@@ -81,8 +100,10 @@ func init() {
 // JSON error instead of the mux's text 405.
 func (s *Server) registerFSRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/fs/list", s.fsListHTTP)
+	mux.HandleFunc("GET /api/fs/workspace", s.fsWorkspaceHTTP)
 	mux.HandleFunc("POST /api/fs/mkdir", s.fsMkdirHTTP)
 	mux.HandleFunc("/api/fs/list", fsMethodNotAllowed)
+	mux.HandleFunc("/api/fs/workspace", fsMethodNotAllowed)
 	mux.HandleFunc("/api/fs/mkdir", fsMethodNotAllowed)
 }
 
@@ -109,7 +130,7 @@ func (s *Server) fsListHTTP(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = scope.roots[0]
 	}
-	resolved, pathErr := scope.resolvePathInScope(target)
+	resolved, pathErr := scope.resolveListingPath(target)
 	if pathErr != nil {
 		pathErr.write(w)
 		return
@@ -156,6 +177,23 @@ func fsParseHidden(raw string) (bool, bool) {
 	default:
 		return false, false
 	}
+}
+
+// fsWorkspaceHTTP answers GET /api/fs/workspace?path=<abs>: whether the folder
+// may be OPENED as a workspace. It is read-only; the refusal names the reason in
+// plain words and never a path.
+func (s *Server) fsWorkspaceHTTP(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("path"))
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid path")
+		return
+	}
+	resolved, pathErr := s.resolveWorkspacePath(raw)
+	if pathErr != nil {
+		pathErr.write(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": resolved, "allowed": true})
 }
 
 // fsMkdirRequest is one POST /api/fs/mkdir body.
@@ -359,17 +397,86 @@ func (sc *fsScope) resolvePathInScope(raw string) (string, *fsPathError) {
 	return resolved, nil
 }
 
-// resolveWorkspacePath validates a POST /api/turns "workspace": the session cwd
-// for a NEW session uses exactly the file-browser confinement and refusals
-// (absolute, existing directory, symlinks resolved, inside $HOME or /tmp, never
-// a sensitive directory). It is the seam Track S1 consumes; the returned error
-// carries the contract status/code the turn route answers.
+// resolveListingPath validates one GET /api/fs/list target: absolute, existing,
+// symlink-resolved, not a sensitive prefix, and a directory. Unlike the write
+// confinement it needs no root, so any directory the process can read is
+// browsable (the filesystem root included).
+func (sc *fsScope) resolveListingPath(raw string) (string, *fsPathError) {
+	path := strings.TrimSpace(raw)
+	if path == "" || !filepath.IsAbs(path) {
+		return "", &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid path"}
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return "", &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid path"}
+	}
+	resolved = filepath.Clean(resolved)
+	if sc.refused(resolved) {
+		return "", &fsPathError{status: http.StatusForbidden, code: "forbidden", text: "path is not allowed"}
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		return "", &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid path"}
+	}
+	if !st.IsDir() {
+		return "", &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "path is not a directory"}
+	}
+	return resolved, nil
+}
+
+// resolveWorkspacePath validates a folder the page wants to OPEN as a workspace
+// (GET /api/fs/workspace) and the POST /api/turns "workspace" body. A workspace
+// must be an existing, symlink-resolved, writable directory that is not a
+// sensitive tree and not a system root or below one. The refusal carries the
+// plain reason (404-style internals never leak); an unusable path is a 400
+// "invalid path".
 func (s *Server) resolveWorkspacePath(raw string) (string, *fsPathError) {
+	invalid := &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid path"}
 	scope, err := s.fsScope()
 	if err != nil {
-		return "", &fsPathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid workspace"}
+		return "", invalid
 	}
-	return scope.resolvePathInScope(raw)
+	path := strings.TrimSpace(raw)
+	if path == "" || !filepath.IsAbs(path) {
+		return "", invalid
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return "", invalid
+	}
+	resolved = filepath.Clean(resolved)
+	if scope.refused(resolved) {
+		return "", &fsPathError{status: http.StatusForbidden, code: "forbidden", text: fsWorkspaceSensitiveMessage}
+	}
+	if fsWorkspaceSystemPath(resolved) {
+		return "", &fsPathError{status: http.StatusForbidden, code: "forbidden", text: fsWorkspaceSystemMessage}
+	}
+	st, err := os.Stat(resolved)
+	if err != nil || !st.IsDir() {
+		return "", invalid
+	}
+	// An unreadable or read-only folder cannot be a workspace: the agent could
+	// not write there. Access is checked as the server process's identity.
+	if err := unix.Access(resolved, unix.W_OK); err != nil {
+		return "", invalid
+	}
+	return resolved, nil
+}
+
+// fsWorkspaceSystemPath reports whether p is a system root or below one. The
+// filesystem root is refused exactly: every path is below it, so refusing its
+// descendants would refuse every folder.
+func fsWorkspaceSystemPath(p string) bool {
+	p = filepath.Clean(p)
+	if p == string(filepath.Separator) {
+		return true
+	}
+	for _, root := range fsSystemWorkspaceRoots {
+		if fsContains(root, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // inside reports whether p is one of the allowed roots or below it.
