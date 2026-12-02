@@ -45,6 +45,7 @@ import {
   markTurnId,
   liveTurnCounts,
   readActiveTurn,
+  toolNameByCallID,
   recordAnswer,
   reduceLive,
   setOptimisticUser,
@@ -131,7 +132,21 @@ function draftSession(): SessionDetail {
 function displayMessagesFor(session: SessionDetail | null, optimisticUser: string | null): readonly DisplayMessage[] {
   const messages: DisplayMessage[] = [];
   const stored = session !== null && Array.isArray(session.messages) ? session.messages : [];
+  const toolNames = toolNameByCallID(stored);
   for (const message of stored) {
+    if (message.role === "tool" && message.tool_call_id !== null && toolNames.get(message.tool_call_id) === "finish") {
+      // A finish call's reply is the turn's summary line, never a failed or
+      // synthetic "not executed" tool row.
+      messages.push({
+        seq: typeof message.seq === "number" ? message.seq : messages.length + 1,
+        role: "summary",
+        content: typeof message.content === "string" && message.content.trim().length > 0 ? message.content : "turn ended",
+        html: null,
+        toolCalls: null,
+        live: false,
+      });
+      continue;
+    }
     messages.push({
       seq: typeof message.seq === "number" ? message.seq : messages.length + 1,
       role: message.role,
