@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 
 import {
   basename,
+  columnsAfterSelect,
+  fsWorkspaceRefusalText,
+  readFsWorkspace,
   breadcrumbFor,
   mkdirErrorText,
   readFsListing,
@@ -106,4 +109,38 @@ test("mkdirErrorText maps 403/409/400 to readable text", () => {
   assert.match(mkdirErrorText(409, "exists"), /already exists/);
   assert.match(mkdirErrorText(400, "invalid name"), /invalid name/);
   assert.equal(mkdirErrorText(500, ""), "The folder could not be created.");
+});
+
+test("F2/F3 the picker columns follow breadcrumb/ancestor/root navigation", () => {
+  const home = ["", "home", "u"].join("/");
+  const shop = `${home}/shop`;
+  const docs = `${shop}/docs`;
+  // A child appends;
+  assert.deepEqual(columnsAfterSelect([home], shop), [home, shop]);
+  assert.deepEqual(columnsAfterSelect([home, shop], docs), [home, shop, docs]);
+  // Clicking an ancestor replaces the trail (does not append after the current).
+  assert.deepEqual(columnsAfterSelect([home, shop, docs], home), [home]);
+  assert.deepEqual(columnsAfterSelect([home, shop, docs], shop), [home, shop]);
+  // Clicking "/" starts a root trail;
+  assert.deepEqual(columnsAfterSelect([home, shop], "/"), ["/"]);
+  assert.deepEqual(columnsAfterSelect([], "/"), ["/"]);
+  // A sibling under a visible column extends that column's trail.
+  assert.deepEqual(columnsAfterSelect([home, shop], `${home}/other`), [home, `${home}/other`]);
+  // A completely unrelated path replaces the trail.
+  assert.deepEqual(columnsAfterSelect([home, shop], "/tmp/demo"), ["/tmp/demo"]);
+  // Trailing slashes are ignored.
+  assert.deepEqual(columnsAfterSelect([home], `${shop}/`), [home, shop]);
+});
+
+test("F3 the workspace-open check reads the server answer and its refusal", () => {
+  assert.deepEqual(readFsWorkspace({ path: "/tmp/x", allowed: true }), { path: "/tmp/x", allowed: true });
+  assert.deepEqual(readFsWorkspace({ path: "/tmp/x", allowed: false }), { path: "/tmp/x", allowed: false });
+  assert.equal(readFsWorkspace({ allowed: true }), null);
+  assert.equal(readFsWorkspace(null), null);
+  const refusal = new Error("That folder is a system location; the agent could not safely write there.");
+  Object.assign(refusal, { status: 403 });
+  assert.match(fsWorkspaceRefusalText(refusal), /system location/);
+  assert.match(fsWorkspaceRefusalText({ status: 403, message: "path is not allowed" }), /path is not allowed/);
+  assert.match(fsWorkspaceRefusalText({ status: 400, message: "" }), /cannot be opened/);
+  assert.match(fsWorkspaceRefusalText(new Error("boom")), /boom/);
 });
