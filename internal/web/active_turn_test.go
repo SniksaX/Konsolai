@@ -55,18 +55,18 @@ func startControlledServer(t *testing.T) (*approvalServer, *controlledStart) {
 	return server, ctrl
 }
 
-// TestActiveTurnIdleAndRunning covers the discovery route: idle is 204 with a
-// null bootstrap field, and a running turn reports its ids, status, start time,
-// intent, model, pending question and last event id in both /api/turns/active
-// and the bootstrap.
+// TestActiveTurnIdleAndRunning covers the discovery route: idle is 200 with an
+// empty list and an empty bootstrap field, and a running turn reports its ids,
+// status, start time, intent, model, pending question and last event id in both
+// /api/turns/active and the bootstrap.
 func TestActiveTurnIdleAndRunning(t *testing.T) {
 	server, ctrl := startControlledServer(t)
 
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("idle active turn: status %d, want 204", status)
+	if turns := server.getActiveTurns(); len(turns) != 0 {
+		t.Fatalf("idle active turns = %+v, want empty", turns)
 	}
-	if active := activeTurnOf(t, server.bootstrapBody()); active != nil {
-		t.Fatalf("idle bootstrap active_turn = %v, want null", active)
+	if active := bootstrapActiveTurns(t, server.bootstrapBody()); len(active) != 0 {
+		t.Fatalf("idle bootstrap active_turns = %v, want empty", active)
 	}
 
 	turnID, sessionID := server.postTurnIDs("hello", "build")
@@ -78,12 +78,16 @@ func TestActiveTurnIdleAndRunning(t *testing.T) {
 	stream := server.openEvents()
 	defer stream.close()
 
-	status, active := server.getActiveTurn()
-	if status != http.StatusOK {
-		t.Fatalf("running active turn: status %d, want 200", status)
+	turns := server.getActiveTurns()
+	if len(turns) != 1 {
+		t.Fatalf("%d active turns, want 1: %+v", len(turns), turns)
 	}
+	active := turns[0]
 	if active.TurnID != turnID || active.SessionID != sessionID {
 		t.Fatalf("active turn ids %q/%q, want %q/%q", active.TurnID, active.SessionID, turnID, sessionID)
+	}
+	if active.Workspace != server.projectDir {
+		t.Fatalf("active turn workspace %q, want %q", active.Workspace, server.projectDir)
 	}
 	if active.Status != "running" {
 		t.Fatalf("active turn status %q, want running", active.Status)
@@ -103,13 +107,16 @@ func TestActiveTurnIdleAndRunning(t *testing.T) {
 	if active.LastEventID < 2 {
 		t.Fatalf("active turn last_event_id %d, want >= 2", active.LastEventID)
 	}
-
-	bootstrap := activeTurnOf(t, server.bootstrapBody())
-	if bootstrap == nil {
-		t.Fatal("bootstrap active_turn is null during a running turn")
+	if active.ModelState.Phase != "waiting_first_token" || active.ModelState.Tokens != 0 {
+		t.Fatalf("active turn model_state %+v", active.ModelState)
 	}
-	if bootstrap["turn_id"] != turnID || bootstrap["session_id"] != sessionID {
-		t.Fatalf("bootstrap active_turn %v, want turn %q session %q", bootstrap, turnID, sessionID)
+	if active.RunningTools == nil || len(active.RunningTools) != 0 {
+		t.Fatalf("active turn running_tools %+v, want []", active.RunningTools)
+	}
+
+	bootstrap := bootstrapActiveTurns(t, server.bootstrapBody())
+	if len(bootstrap) != 1 || bootstrap[0]["turn_id"] != turnID || bootstrap[0]["session_id"] != sessionID {
+		t.Fatalf("bootstrap active_turns %v, want turn %q session %q", bootstrap, turnID, sessionID)
 	}
 
 	detail := server.sessionDetail(sessionID)
@@ -130,11 +137,9 @@ func TestActiveTurnIdleAndRunning(t *testing.T) {
 	close(ctrl.release)
 	tail := stream.collectUntilClosed()
 	assertTurnEnd(t, tail, 0, "finished")
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after the end: status %d, want 204", status)
-	}
-	if active := activeTurnOf(t, server.bootstrapBody()); active != nil {
-		t.Fatalf("bootstrap active_turn after the end = %v, want null", active)
+	server.requireNoActiveTurns()
+	if active := bootstrapActiveTurns(t, server.bootstrapBody()); len(active) != 0 {
+		t.Fatalf("bootstrap active_turns after the end = %v, want empty", active)
 	}
 }
 
@@ -149,12 +154,12 @@ func TestActiveTurnPendingQuestion(t *testing.T) {
 	_, frame := stream.collectUntilQuestion()
 	question := frame.question(t)
 
-	status, active := server.getActiveTurn()
-	if status != http.StatusOK {
-		t.Fatalf("active turn: status %d, want 200", status)
+	active := server.activeTurnFor(turnID)
+	if active == nil {
+		t.Fatalf("turn %s is not in the active list", turnID)
 	}
-	if active.TurnID != turnID || active.SessionID != sessionID {
-		t.Fatalf("active turn ids %q/%q, want %q/%q", active.TurnID, active.SessionID, turnID, sessionID)
+	if active.SessionID != sessionID {
+		t.Fatalf("active turn session %q, want %q", active.SessionID, sessionID)
 	}
 	if len(active.PendingQuestion) == 0 || string(active.PendingQuestion) == "null" {
 		t.Fatalf("active turn pending_question = %s, want the pending question", active.PendingQuestion)
@@ -188,9 +193,7 @@ func TestActiveTurnPendingQuestion(t *testing.T) {
 	assertTurnEnd(t, tail, 0, "finished")
 	reattachedTail := reattached.collectUntilClosed()
 	assertTurnEnd(t, reattachedTail, 0, "finished")
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after the end: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 	if active := activeTurnOf(t, server.sessionDetail(sessionID)); active != nil {
 		t.Fatalf("session active_turn after the end = %v, want null", active)
 	}
