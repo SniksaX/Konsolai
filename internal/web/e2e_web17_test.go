@@ -416,6 +416,13 @@ func liveNormalize(raw []capturedFrame) ([]liveFrame, error) {
 			return nil, fmt.Errorf("decode %q frame: %w", frame.event, err)
 		}
 		data = liveNormalizeValue(data, &question)
+		if frame.event == "model_status" {
+			// The live model status carries an elapsed time and the streamed
+			// token count; both depend on scheduling, so they are pinned to zero
+			// like the other durations and token counters. The phases and keys
+			// stay exactly as recorded.
+			data = liveZeroModelStatus(data)
+		}
 		frames = append(frames, liveFrame{ID: frame.id, Event: frame.event, Data: data})
 	}
 	return frames, nil
@@ -434,6 +441,23 @@ func liveNormalizeText(text string) string {
 	text = liveRemoteHost.ReplaceAllString(text, "0.0.0.0:port")
 	text = liveTokenCount.ReplaceAllString(text, "${1}0${2}")
 	return text
+}
+
+// liveZeroModelStatus pins the live model status counters that depend on
+// scheduling (elapsed_ms and the streamed token count) so the recorded bytes
+// are stable across runs; the phase and every other field stay as recorded.
+func liveZeroModelStatus(value any) any {
+	envelope, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	payload, ok := envelope["data"].(map[string]any)
+	if !ok {
+		return value
+	}
+	payload["elapsed_ms"] = float64(0)
+	payload["tokens"] = float64(0)
+	return envelope
 }
 
 // liveNormalizeValue walks one decoded JSON value and normalises the volatile
