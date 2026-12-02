@@ -60,7 +60,8 @@ export interface AnsweredQuestionView {
 
 export interface DisplayMessage {
   readonly seq: number;
-  readonly role: Message["role"];
+  /** "summary" is display-only: a finish reply rendered as the turn summary. */
+  readonly role: Message["role"] | "summary";
   readonly content: string;
   readonly html: string | null;
   /** Stored tool calls: a tool-only assistant message renders as tool lines. */
@@ -685,6 +686,14 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
   const html = safeText(message?.html);
   const live = message?.live === true;
   const toolLines = toolCallLines(message?.toolCalls);
+  if (role === "summary") {
+    return (
+      <article className="message message--summary" aria-label="Turn summary">
+        <span className="tag tag--plan">summary</span>
+        <span className="muted">{content.length > 0 ? content : "turn ended"}</span>
+      </article>
+    );
+  }
   if (role === "system") {
     // An internal reminder is never the user's words: it renders as a small
     // muted note and never as a user bubble.
@@ -739,7 +748,7 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
                 <span className="tool-line__mark tool-line__mark--ok" aria-hidden="true">
                   ✓
                 </span>
-                <span className="tool-line__tool">{line.name}</span>
+                <span className="tool-line__tool">{line.name === "finish" ? "summary" : line.name}</span>
                 {line.summary.length > 0 ? <span className="tool-line__summary">{line.summary}</span> : null}
               </li>
             ))}
