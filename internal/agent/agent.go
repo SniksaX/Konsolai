@@ -50,6 +50,13 @@ type Confirmer interface {
 	ConfirmForced(summary, preview string) (interaction.Decision, string, error)
 }
 
+// planConfirmer is the optional plan-approval question. A frontend that does
+// not implement it falls back to the generic Confirm, which keeps the terminal
+// prompt bytes unchanged.
+type planConfirmer interface {
+	ConfirmPlan(summary, preview string) (interaction.Decision, string, error)
+}
+
 // sensitiveConfirmer is the optional never-auto-approvable question. The core
 // never sends the code-running write through plain Confirm: a frontend that
 // does not implement ConfirmSensitive gets ConfirmForced, which ignores an
@@ -987,6 +994,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					}
 					if forceAsk {
 						d, reason, err = cfg.Confirmer.ConfirmForced(summary, preview)
+					} else if kind == tools.Plan {
+						if pc, ok := cfg.Confirmer.(planConfirmer); ok {
+							d, reason, err = pc.ConfirmPlan(summary, preview)
+						} else {
+							d, reason, err = cfg.Confirmer.Confirm(summary, preview)
+						}
 					} else {
 						if outside && cfg.AutoApprove {
 							sinkWarnCall(cfg, summary)
