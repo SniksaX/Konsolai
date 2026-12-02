@@ -194,7 +194,7 @@ func batch2Answer(t *testing.T, content string) batchRecording {
 		ShowSummary: r.Profile.ShowStatsLine(), Trace: r.Profile.UI.Trace,
 	})
 	code, _, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"show me", agent.AnswerPrompt, false, Request{Plain: true},
+		"show me", "", agent.AnswerPrompt, false, Request{Plain: true},
 		intent.Decision{Intent: intent.Answer}, 0)
 	rec := batchRecording{Out: out.String(), Err: errb.String(), Code: code, Provider: provider.requests()}
 	if esc != "" {
