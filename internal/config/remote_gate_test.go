@@ -16,7 +16,8 @@ func TestRemoteGatePolicyChecks(t *testing.T) {
 	ResetRemoteState()
 	t.Cleanup(ResetRemoteState)
 	SetRemotePrompt(func(string) (bool, error) { return false, nil })
-	t.Cleanup(func() { SetRemotePrompt(nil) })
+	SetRemoteInteractive(func() bool { return false })
+	t.Cleanup(func() { SetRemotePrompt(nil); SetRemoteInteractive(nil) })
 
 	c := remoteProfile()
 	c.Privacy.AllowRemote = false
@@ -32,22 +33,32 @@ func TestRemoteGatePolicyChecks(t *testing.T) {
 		t.Fatalf("remote_roles error: %v", err)
 	}
 
+	// C1 privacy: --yes alone never approves the remote confirmation. Without a
+	// TTY the gate refuses instead of silently allowing the remote call.
 	c = remoteProfile()
-	if err := c.remoteCallError("main", "api", true); err != nil {
-		t.Fatalf("--yes should allow: %v", err)
+	err = c.remoteCallError("main", "api", true)
+	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
+		t.Fatalf("--yes without a TTY should refuse: %v", err)
 	}
 
+	// A TTY asks even with --yes; the explicit answer decides.
 	ResetRemoteState()
+	SetRemoteInteractive(func() bool { return true })
+	t.Cleanup(func() { SetRemoteInteractive(nil) })
+	prompts := 0
 	SetRemotePrompt(func(host string) (bool, error) {
+		prompts++
 		if !strings.Contains(host, "203.0.113.9") {
 			t.Fatalf("prompt host %q", host)
 		}
 		return true, nil
 	})
 	c = remoteProfile()
-	SetRemotePrompt(func(string) (bool, error) { return true, nil })
 	if err := c.remoteCallError("main", "api", true); err != nil {
-		t.Fatalf("assumeYes: %v", err)
+		t.Fatalf("explicit yes: %v", err)
+	}
+	if prompts != 1 {
+		t.Fatalf("--yes asked %d times, want the explicit question", prompts)
 	}
 }
 
@@ -66,6 +77,8 @@ func TestRemoteGateTokenCap(t *testing.T) {
 func TestRemoteGateDeclinedIsRemembered(t *testing.T) {
 	ResetRemoteState()
 	t.Cleanup(ResetRemoteState)
+	SetRemoteInteractive(func() bool { return false })
+	t.Cleanup(func() { SetRemoteInteractive(nil) })
 	c := remoteProfile()
 	c.Privacy.AllowRemote = true
 	// Non-interactive test process: without --yes the call must be refused.
