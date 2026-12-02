@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -387,7 +386,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", a.cmd)
 	cmd.Dir = a.cwd
 	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	prepareProcessGroup(cmd)
 	cmd.Env = append(scrubEnv(os.Environ()),
 		"CI=1",
 		"npm_config_yes=true",
@@ -396,14 +395,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		"PAGER=cat",
 		"GIT_PAGER=cat",
 	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = a.waitDelay
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
 
 	var cap Capture
 	lim := NewLineLimiterN(a.out, a.displayLines)
@@ -421,6 +413,10 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	cmd.Stderr = mw
 
 	runErr := cmd.Run()
+	// F14: the call owns its process group. A child started with "&" must not
+	// outlive the call, so the leftover group is terminated and reaped here,
+	// before the result (and its captured output) is produced.
+	terminateProcessGroup(cmd)
 	lim.Flush()
 	hidden := lim.Hidden()
 	if ctx.Err() != nil {
