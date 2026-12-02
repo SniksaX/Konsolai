@@ -111,6 +111,22 @@ func b20StoredUserMessages(t *testing.T, a *approvalServer, sessionID string) []
 	return out
 }
 
+// b20Message is one stored message through the page API.
+type b20Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// b20StoredMessages returns all stored messages of one session.
+func b20StoredMessages(t *testing.T, a *approvalServer, sessionID string) []b20Message {
+	t.Helper()
+	var detail struct {
+		Messages []b20Message `json:"messages"`
+	}
+	e2eGetJSON(t, a, "/api/sessions/"+sessionID, &detail)
+	return detail.Messages
+}
+
 // b20ScanFiles returns every regular file under the temp XDG roots with its
 // path and content, so a test can prove no carry-over content survives there.
 func b20ScanFiles(t *testing.T, roots ...string) []string {
@@ -146,7 +162,12 @@ func TestNewSessionHasNoCarriedContext(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", xdgState)
 			t.Setenv("XDG_CACHE_HOME", xdgCache)
 			t.Setenv("XDG_CONFIG_HOME", xdgConfig)
-			server := b20Server(t, backend, b20TurnReply(), testsupport.ContentMessage("Hello my friend."), testsupport.ContentMessage("We can continue."))
+			server := b20Server(t, backend,
+				b20TurnReply(), // turn 1 finishes
+				testsupport.ContentMessage("Hello my friend."), // turn 2 prose: the agent nudges, then
+				b20TurnReply(), //   the nudge is followed by a finish
+				b20TurnReply(), // turn 3 continuation
+			)
 			const oldMarker = "created the module and ran go build or go test"
 
 			// Turn 1: one finished session that ends with an offer-like summary.
@@ -194,11 +215,61 @@ func TestNewSessionHasNoCarriedContext(t *testing.T) {
 			if len(stored) != 1 || stored[0] != "hey !" {
 				t.Fatalf("new session stored user message %q, want exactly the typed %q", stored, "hey !")
 			}
+			// B3: the reminder to the model is a system note, never a user
+			// message, in the transcript or in the model request.
+			notes := 0
+			for _, message := range b20StoredMessages(t, server, session2) {
+				if message.Role == "system" && strings.Contains(message.Content, "propose_plan") {
+					notes++
+				}
+				if message.Role == "user" && strings.Contains(message.Content, "propose_plan") {
+					t.Fatalf("the internal reminder was stored as a user message: %q", message.Content)
+				}
+			}
+			if notes == 0 {
+				t.Fatalf("no system reminder was stored for the nudged turn: %+v", b20StoredMessages(t, server, session2))
+			}
+			sawSystemNudge := false
+			for _, messages := range server.provider.ChatRequests()[before:] {
+				for _, message := range messages {
+					if !strings.Contains(message.Content, "propose_plan") {
+						continue
+					}
+					if message.Role == llm.RoleUser {
+						t.Fatalf("the internal reminder reached the model as a user message: %q", message.Content)
+					}
+					sawSystemNudge = true
+				}
+			}
+			if !sawSystemNudge {
+				t.Fatal("the model request did not carry the reminder as a system note")
+			}
+			// Titles stay the typed text, never the internal note.
+			var listed struct {
+				Projects []struct {
+					Sessions []struct {
+						ID    string `json:"id"`
+						Title string `json:"title"`
+					} `json:"sessions"`
+				} `json:"projects"`
+			}
+			e2eGetJSON(t, server, "/api/sessions", &listed)
+			title := ""
+			for _, project := range listed.Projects {
+				for _, row := range project.Sessions {
+					if row.ID == session2 {
+						title = row.Title
+					}
+				}
+			}
+			if title != "hey !" {
+				t.Fatalf("session title %q, want the typed text", title)
+			}
 
 			// Continuing the new session must send that session's own history and
 			// nothing from the older one.
 			before3 := len(server.provider.ChatRequests())
-			_, session3 := server.postTurnIDs("what should we do next?", session2)
+			_, session3 := e2ePostTurn(t, server, "what should we do next?", "", session2)
 			stream3 := server.openEvents()
 			assertTurnEnd(t, stream3.collectUntilClosed(), 0, "finished")
 			if session3 != session2 {
