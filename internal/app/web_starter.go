@@ -42,6 +42,10 @@ type WebStarterOptions struct {
 	// registry (a fake tool, a panicking tool); production leaves it nil and the
 	// runner builds the real registry.
 	Tools *tools.Registry
+	// TurnRunner observes the runner a turn is about to use (test seam: it
+	// proves every turn gets private runner state and never a shared mutable
+	// runner). Nil keeps production unaffected.
+	TurnRunner func(*turn.Runner)
 }
 
 // newWebRunner builds the one shared runner. The remote gate's call sites live
@@ -130,6 +134,9 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		}
 		if req.SessionID != "" {
 			req2.SessionID = req.SessionID
+		}
+		if o.TurnRunner != nil {
+			o.TurnRunner(runner)
 		}
 		return runner.RunTurn(ctx, req2)
 	}
