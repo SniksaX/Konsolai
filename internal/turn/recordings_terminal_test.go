@@ -36,7 +36,7 @@ func batch2FixedTheme(on bool) func() {
 func batch2AnswerInto(t *testing.T, client *llm.Client, r *Runner, plain bool) batchRecording {
 	t.Helper()
 	code, _, _, _, _ := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"show me", agent.AnswerPrompt, false, Request{Plain: plain},
+		"show me", "", agent.AnswerPrompt, false, Request{Plain: plain},
 		intent.Decision{Intent: intent.Answer}, 0)
 	return batchRecording{Code: code}
 }
