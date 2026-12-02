@@ -50,6 +50,12 @@ export interface SidebarProps {
   readonly onToggleRunningPanel?: () => void;
   /** WEB-24 F11: the logo reflects the page attention state. */
   readonly attentionTone?: "question" | "error" | "working" | "idle";
+  /** WEB-24 F4: project display preferences (display-only label/hidden/order/nest). */
+  readonly showHiddenProjects?: boolean;
+  readonly onToggleShowHidden?: () => void;
+  readonly onRenameProject?: (path: string, label: string) => void;
+  readonly onHideProject?: (path: string, hidden: boolean) => void;
+  readonly onMoveProject?: (fromPath: string, toPath: string, nest: boolean) => void;
 }
 
 function sessionTitle(session: SessionSummary): string {
@@ -86,10 +92,18 @@ export function Sidebar({
   runningPanelOpen = false,
   onToggleRunningPanel,
   attentionTone = "idle",
+  showHiddenProjects = false,
+  onToggleShowHidden,
+  onRenameProject,
+  onHideProject,
+  onMoveProject,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
   const runningBySession = new Map(runningViews.map((view) => [view.sessionId, view]));
+  const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(null);
+  const [projectRenameValue, setProjectRenameValue] = React.useState("");
+  const hiddenProjectCount = projectList.filter((project) => project.hidden === true).length;
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
@@ -135,13 +149,106 @@ export function Sidebar({
         {filtered.length === 0 ? (
           <p className="sidebar__empty">No sessions match “{search}”.</p>
         ) : (
-          filtered.map((project) => (
-            <section key={project.id} className="project">
-              <h2 className="project__title">
-                <IconFolder className="project__icon" />
-                <span>{project.name}</span>
-                <span className="project__count">{sessionsOf(project).length}</span>
-              </h2>
+          filtered.map((project) => {
+            const projectPath = project.workspace ?? project.id;
+            const projectDisplay = project.label !== undefined && project.label.trim().length > 0 ? project.label : project.name;
+            return (
+            <section
+              key={projectPath}
+              className={cx("project", project.depth === 1 && "project--nested", project.hidden === true && "project--hidden")}
+              aria-level={project.depth === 1 ? 2 : 1}
+            >
+              {projectRenamePath === projectPath ? (
+                <form
+                  className="project__rename"
+                  onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+                    event.preventDefault();
+                    if (projectRenameValue.trim().length > 0) {
+                      onRenameProject?.(projectPath, projectRenameValue);
+                    }
+                    setProjectRenamePath(null);
+                  }}
+                >
+                  <label className="sr-only" htmlFor={`project-rename-${projectPath}`}>
+                    Rename project
+                  </label>
+                  <input
+                    id={`project-rename-${projectPath}`}
+                    type="text"
+                    maxLength={80}
+                    value={projectRenameValue}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setProjectRenameValue(event.target.value)}
+                    onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setProjectRenamePath(null);
+                      }
+                    }}
+                  />
+                  <button type="submit" className="icon-button" aria-label="Save project name">
+                    <IconCheck />
+                  </button>
+                  <button type="button" className="icon-button" aria-label="Cancel project rename" onClick={() => setProjectRenamePath(null)}>
+                    <IconClose />
+                  </button>
+                </form>
+              ) : (
+                <h2
+                  className="project__title"
+                  draggable={onMoveProject !== undefined}
+                  onDragStart={(event: DragEvent) => {
+                    const transfer = event.dataTransfer;
+                    if (transfer === null) {
+                      return;
+                    }
+                    transfer.setData("text/plain", projectPath);
+                    transfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(event: DragEvent) => {
+                    if (onMoveProject !== undefined) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onDrop={(event: DragEvent) => {
+                    event.preventDefault();
+                    const transfer = event.dataTransfer;
+                    const source = transfer === null ? "" : transfer.getData("text/plain");
+                    if (source.length > 0 && source !== projectPath) {
+                      onMoveProject?.(source, projectPath, event.altKey);
+                    }
+                  }}
+                  title={onMoveProject !== undefined ? "Drag to reorder; Alt+drop to nest one level" : undefined}
+                >
+                  <IconFolder className="project__icon" />
+                  <span>{projectDisplay}</span>
+                  <span className="project__count">{sessionsOf(project).length}</span>
+                  {onRenameProject !== undefined ? (
+                    <button
+                      type="button"
+                      className="icon-button project__action"
+                      aria-label={`Rename project ${projectDisplay}`}
+                      onClick={() => {
+                        setProjectRenamePath(projectPath);
+                        setProjectRenameValue(projectDisplay);
+                      }}
+                    >
+                      <IconEdit />
+                    </button>
+                  ) : null}
+                  {onHideProject !== undefined ? (
+                    <button
+                      type="button"
+                      className="icon-button project__action"
+                      aria-label={project.hidden === true ? `Unhide project ${projectDisplay}` : `Hide project ${projectDisplay}`}
+                      onClick={() => {
+                        onHideProject(projectPath, project.hidden !== true);
+                      }}
+                    >
+                      {project.hidden === true ? "Show" : "Hide"}
+                    </button>
+                  ) : null}
+                </h2>
+              )}
               {sessionsOf(project).length === 0 ? (
                 <p className="project__empty">No sessions in this project yet.</p>
               ) : (
@@ -264,7 +371,8 @@ export function Sidebar({
                 </ul>
               )}
             </section>
-          ))
+            );
+          })
         )}
       </nav>
 
@@ -284,6 +392,12 @@ export function Sidebar({
               <span className="muted sidebar__running-hint">Details</span>
             </button>
           </section>
+        ) : null}
+        {onToggleShowHidden !== undefined ? (
+          <label className="settings-check sidebar__show-hidden">
+            <input type="checkbox" checked={showHiddenProjects} onChange={onToggleShowHidden} />
+            <span>Show hidden projects{hiddenProjectCount > 0 ? ` (${hiddenProjectCount})` : ""}</span>
+          </label>
         ) : null}
         <div className="sidebar__footer-actions">
           {onOpenFolder !== undefined ? (
