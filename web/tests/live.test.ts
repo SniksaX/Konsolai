@@ -10,6 +10,7 @@ import {
   attachActiveTurn,
   beginTurn,
   clearActiveTurn,
+  clearQuestion,
   createLiveState,
   logUnknownFrameType,
   markTurnId,
@@ -18,6 +19,7 @@ import {
   readActiveTurn,
   readPlan,
   readQuestion,
+  readQuestionLoose,
   readStats,
   readTurnEnd,
   recordAnswer,
@@ -30,6 +32,7 @@ import {
   shouldRestartStream,
   toolCallLines,
   toolNameByCallID,
+  healPendingQuestion,
   turnEndedNotice,
   visibleTrajectory,
   turnOutcomeLabel,
@@ -634,4 +637,70 @@ test("toolCallLines shows the finish summary text", () => {
   assert.equal(lines.length, 1);
   assert.equal(lines[0]?.name, "finish");
   assert.equal(lines[0]?.summary, "wrote main.go");
+});
+
+// --- WEB-21: the answer/next-question race and self-healing -----------------
+function questionA(id: string): unknown {
+  return {
+    question_id: id,
+    kind: "confirm_action",
+    title: "write_file package.json",
+    detail: "new file",
+    choices: [
+      { label: "Yes", decision: "approve" },
+      { label: "No", decision: "reject" },
+      { label: "Yes for all", decision: "approve_all" },
+      { label: "Quit", decision: "quit" },
+    ],
+  };
+}
+
+test("an answer success clears only its own question, never a newer one", () => {
+  let state = beginTurn("s1", NOW);
+  const a = readQuestion(questionA("qa"));
+  const b = readQuestion(questionA("qb"));
+  assert.notEqual(a, null);
+  assert.notEqual(b, null);
+  state = reduceLive(state, frame("question", a), { now: NOW });
+  state = reduceLive(state, frame("question", b), { now: NOW });
+  state = recordAnswer(state, a as never, "Yes", NOW);
+  assert.equal(state.question?.question_id, "qb", "the answered old question erased the newer pending one");
+});
+
+test("clearing an expired question keeps a newer pending one", () => {
+  let state = beginTurn("s1", NOW);
+  const a = readQuestion(questionA("qa"));
+  const b = readQuestion(questionA("qb"));
+  state = reduceLive(state, frame("question", a), { now: NOW });
+  state = reduceLive(state, frame("question", b), { now: NOW });
+  state = clearQuestion(state, "qa");
+  assert.equal(state.question?.question_id, "qb");
+});
+
+test("healPendingQuestion renders the server's pending question exactly once", () => {
+  const pending = readQuestionLoose(questionA("heal-1"));
+  const active = {
+    turn_id: "t1",
+    session_id: "s1",
+    status: "running",
+    started_at: new Date(NOW).toISOString(),
+    intent: "build",
+    model: "qwen",
+    pending_question: pending,
+    last_event_id: 12,
+  };
+  let state = attachActiveTurn({ ...active, pending_question: null }, NOW);
+  state = healPendingQuestion(state, active);
+  assert.equal(state.question?.question_id, "heal-1");
+  const again = healPendingQuestion(state, active);
+  assert.equal(again.question?.question_id, "heal-1");
+  assert.equal(again.answered.length, 0);
+});
+
+test("a pending question marks the running tool as waiting for the answer", () => {
+  let state = beginTurn("s1", NOW);
+  state = reduceLive(state, frame("tool_started", { id: "w1", tool: "write_file", summary: "write package.json" }), { now: NOW });
+  state = reduceLive(state, frame("question", readQuestionLoose(questionA("q-wait"))), { now: NOW });
+  const waiting = state.activity.find((item) => item.id === "w1");
+  assert.equal(waiting?.status, "waiting");
 });
