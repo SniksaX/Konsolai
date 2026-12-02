@@ -117,11 +117,14 @@ async function exchangeToken() {
 }
 
 // answerBody is exactly what the page's answer handler sends for one choice:
-// the chosen decision plus its index in the offered choice list.
+// the pending question id and the stable decision id. Labels are presentation
+// only and the client never sends an index or a label.
 function answerBody(question, decision) {
-  const index = question.choices.findIndex((choice) => choice.decision === decision);
-  check(index >= 0, `decision ${decision} is not an offered choice`);
-  return { question_id: question.question_id, decision, choice: index };
+  check(
+    question.choices.some((choice) => choice.decision === decision),
+    `decision ${decision} is not an offered choice`,
+  );
+  return { question_id: question.question_id, decision };
 }
 
 async function main() {
