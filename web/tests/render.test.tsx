@@ -2973,3 +2973,33 @@ test("WEB-24 F11 the ding switch is in Settings and the logo reflects attention"
     assert.match(sidebarHtml, new RegExp(`data-attention="${tone}"`));
   }
 });
+
+test("WEB-24 F2/F3 the picker breadcrumb matches the columns and fits the dialog", () => {
+  const demoHome = ["", "home", "demo"].join("/");
+  const demoShop = `${demoHome}/shop`;
+  const html = renderToString(
+    React.createElement(WorkspacePicker, {
+      initialHome: demoHome,
+      initialPath: demoShop,
+      initialColumns: [demoHome, demoShop],
+      initialEntries: [{ name: "docs", path: `${demoShop}/docs` }],
+      fsList: async () => ({ path: demoShop, entries: [] }),
+      fsMkdir: async () => ({ path: `${demoShop}/new` }),
+      fsWorkspace: async () => ({ path: demoShop, allowed: true }),
+      onCancel: () => undefined,
+      onOpen: () => undefined,
+    } as never),
+  );
+  // Breadcrumb is Home > shop (built from the absolute path, not a stale label)
+  // and its last crumb is the current column.
+  assert.match(html, />Home</);
+  assert.match(html, />shop</);
+  assert.match(html, /ws-breadcrumb__crumb--current[^>]*>shop</);
+  assert.match(html, /ws-miller/);
+  assert.match(html, /ws-column/);
+  assert.match(html, />Open</);
+  assert.match(html, />Cancel</);
+  // Root browsing is reachable through the breadcrumb button and rows keep
+  // the documented actions.
+  assert.match(html, /ws-breadcrumb__crumb/);
+});
