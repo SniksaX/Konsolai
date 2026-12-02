@@ -21,6 +21,7 @@ import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
 import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
+import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
 import { plainText } from "../markdown";
@@ -1086,7 +1087,7 @@ export function Composer({
         </label>
         <label
           className="field"
-          title="Ask keeps every confirmation; Don't ask auto-approves safe questions only. Don't ask never covers code-running writes, written-file runs or remote confirmations."
+          title={approvalTooltipFor(approvalMode)}
           aria-label="Session approval mode"
         >
           <span>Approval</span>
@@ -1260,6 +1261,11 @@ export function ChatView({
                 );
               }
               if (item.kind === "plan") {
+                // WEB-24 F8: an all_safe session auto-answers the plan, so no
+                // plan card/approved line is painted for it.
+                if (!shouldRenderPlanCard(approvalMode)) {
+                  return null;
+                }
                 return planApproved ? (
                   <PlanApprovedCard key={`plan-${index}`} plan={item.plan} />
                 ) : (
@@ -1267,6 +1273,12 @@ export function ChatView({
                 );
               }
               if (item.kind === "question") {
+                // WEB-24 F8: under Don't ask the core auto-answers everything
+                // except the four never-auto kinds; a stale frame must not show
+                // a card the user must not see.
+                if (!shouldRenderQuestion(item.question.kind, approvalMode)) {
+                  return null;
+                }
                 return (
                   <QuestionCard
                     key={`question-${item.question.question_id}-${index}`}
@@ -1278,6 +1290,9 @@ export function ChatView({
                 );
               }
               if (item.kind === "answered") {
+                if (!shouldRenderAnsweredQuestion(item.question.kind, approvalMode)) {
+                  return null;
+                }
                 // A plan approval collapses into the plan line above (R4).
                 return item.question.kind === "plan_approval" ? null : (
                   <AnsweredQuestionCard key={`answered-${index}`} item={{ question: item.question, label: item.label }} />
@@ -1301,12 +1316,12 @@ export function ChatView({
           </div>
         ) : (
           <>
-            {plan !== null && !questionUsesPlan(question, plan) ? (
+            {plan !== null && shouldRenderPlanCard(approvalMode) && !questionUsesPlan(question, plan) ? (
               planApproved ? <PlanApprovedCard plan={plan} /> : <PlanCard plan={plan} />
             ) : null}
-            {question !== null ? (
+            {question !== null && shouldRenderQuestion(question.kind, approvalMode) ? (
               <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
-            ) : answeredQuestion !== null ? (
+            ) : answeredQuestion !== null && shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode) ? (
               <AnsweredQuestionCard item={answeredQuestion} />
             ) : null}
             {safeText(streamText).length > 0 ? (
