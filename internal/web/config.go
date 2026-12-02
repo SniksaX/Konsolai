@@ -246,7 +246,9 @@ func configKeyJSON(k config.Key, cfg config.Config, source string) map[string]an
 	}
 	if k.Secret {
 		row["editable"] = false
-		row["note"] = "secret value; write it in the config file or through the secret store"
+		if source != "environment" && source != "flag" {
+			row["note"] = "secret value; write it in the config file or through the secret store"
+		}
 		return row
 	}
 	row["value"] = keyValue(k, cfg)
@@ -617,8 +619,15 @@ func maskPageEndpoint(raw string) string {
 	if _, ok := u.User.Password(); !ok {
 		return raw
 	}
-	u.User = url.UserPassword(u.User.Username(), "***")
-	return u.String()
+	// Build the mask by hand: url.String would percent-encode the asterisks.
+	out := u.Scheme + "://" + u.User.Username() + ":***@" + u.Host
+	if path := u.EscapedPath(); path != "" {
+		out += path
+	}
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
 }
 
 // getConfigModels serves the model list and role assignments.
