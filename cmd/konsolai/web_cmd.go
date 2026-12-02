@@ -227,6 +227,18 @@ func runWebCommand(args []string) int {
 	if approval == "" {
 		approval = "ask"
 	}
+	// The settings page reads and writes the same process config service the
+	// terminal uses; its model probe is the same welcome-style probe.
+	web.ConfigureConfig(web.ConfigWiring{
+		Service: configSvc,
+		Probe: func(ctx context.Context, name string, m config.Model) llm.ProbeResult {
+			c := llm.New(m.Endpoint, m.Model)
+			applyModelOptions(c, profile, name)
+			c.SetProbeTimeout(profile.ProbeTimeout())
+			c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
+			return c.Probe(ctx)
+		},
+	})
 	_, err = web.Serve(ctx, web.RunOptions{
 		Options: web.Options{
 			Sessions:    svc,
