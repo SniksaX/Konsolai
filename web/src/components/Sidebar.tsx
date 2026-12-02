@@ -9,6 +9,7 @@ import {
   IconClose,
   IconEdit,
   IconFolder,
+  IconGear,
   IconLogo,
   IconPlus,
   IconSearch,
@@ -295,8 +296,8 @@ export function Sidebar({
             </button>
           ) : null}
           {onOpenSettings !== undefined ? (
-            <button type="button" className="icon-button" aria-label="Settings" title="Settings" onClick={onOpenSettings}>
-              <IconSearch />
+            <button type="button" className="icon-button sidebar__settings" aria-label="Settings" title="Settings" onClick={onOpenSettings}>
+              <IconGear />
             </button>
           ) : null}
         </div>
