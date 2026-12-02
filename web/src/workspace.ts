@@ -186,3 +186,72 @@ export function mkdirErrorText(status: number, message: string): string {
   }
   return message.length > 0 ? message : "The folder could not be created.";
 }
+
+// ---- WEB-24 F2/F3: picker navigation and workspace open safety ------------
+
+/**
+ * columnsAfterSelect keeps the Miller columns aligned with the picked path:
+ * an ancestor (or "/") replaces the trail, a child is appended, and a sibling
+ * anywhere replaces the trail with that path. This fixes clicking a breadcrumb
+ * from a deep starting folder (Home must replace, not append).
+ */
+export function columnsAfterSelect(columns: readonly string[], path: string): readonly string[] {
+  const target = path.replace(/\/+$/, "") || "/";
+  if (target.length === 0 || target === "/") {
+    return ["/"];
+  }
+  let best = -1;
+  for (let index = 0; index < columns.length; index += 1) {
+    const column = (columns[index] ?? "").replace(/\/+$/, "") || "/";
+    if (column === target) {
+      best = index;
+      break;
+    }
+    if (column.startsWith(`${target}/`) || target.startsWith(`${column}/`)) {
+      best = index;
+    }
+  }
+  if (best >= 0) {
+    const column = (columns[best] ?? "").replace(/\/+$/, "") || "/";
+    if (column === target) {
+      return columns.slice(0, best + 1);
+    }
+    if (column.startsWith(`${target}/`)) {
+      // An ancestor (e.g. Home while in home/u/shop): replace the trail.
+      return [target];
+    }
+    // A child of an existing column.
+    return [...columns.slice(0, best + 1), target];
+  }
+  return [target];
+}
+
+/** readFsWorkspace normalizes GET /api/fs/workspace. */
+export function readFsWorkspace(value: unknown): { readonly path: string; readonly allowed: boolean } | null {
+  const record = isRecord(value) ? value : null;
+  if (record === null) {
+    return null;
+  }
+  const path = readTrimmed(record["path"]);
+  if (path.length === 0) {
+    return null;
+  }
+  return { path, allowed: readBool(record["allowed"]) === true };
+}
+
+/** fsWorkspaceRefusalText surfaces the server's plain refusal message. */
+export function fsWorkspaceRefusalText(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const status = Number((error as { status?: unknown }).status ?? 0);
+    const message = String((error as { message?: unknown }).message ?? "").trim();
+    if (status === 403) {
+      return message.length > 0 ? message : "This folder cannot be opened as a workspace.";
+    }
+    if (status === 400) {
+      return message.length > 0 ? message : "This folder cannot be opened as a workspace.";
+    }
+  }
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : "This folder cannot be opened as a workspace.";
+}
