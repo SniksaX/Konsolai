@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -100,6 +102,29 @@ const UnknownOwnerStaleAfter = 24 * time.Hour
 // a slow database before it can start.
 const cleanupTimeout = 5 * time.Second
 
+// UnknownOwnerLocalStaleAfter is the shorter threshold for a pre-owner row that
+// this host can prove belongs to its own project: the same profile and the same
+// working-directory root, with no other live Konsolai process on the host. Such
+// a row can only be an abandoned session from before migration 0011 (a live
+// turn heartbeats every 30 s), so a one-hour threshold is still conservative.
+const UnknownOwnerLocalStaleAfter = time.Hour
+
+// LocalContext identifies the pre-owner sessions this host may close early. An
+// empty Profile or ProjectRoot keeps the conservative 24 h rule. The
+// OtherKonsolaiLive seam exists for tests; nil probes the real /proc list.
+type LocalContext struct {
+	Profile           string
+	ProjectRoot       string
+	OtherKonsolaiLive func() bool
+}
+
+// localHistoryStore is the optional read/close pair both real backends
+// implement for the local short-threshold cleanup.
+type localHistoryStore interface {
+	UnknownOwnerActiveSessions(ctx context.Context, profile string, before time.Time) ([]store.UnknownOwnerSession, error)
+	CloseSessionsAborted(ctx context.Context, ids []string) (int64, error)
+}
+
 // CleanupDeadSessions is the one startup cleanup shared by the REPL, the
 // one-shot turn and `konsolai web`. It closes only rows whose owner is proven
 // dead (or whose owner is unknown and whose activity is conservatively old),
@@ -107,6 +132,16 @@ const cleanupTimeout = 5 * time.Second
 // returns 0 and never stops the entry point. It never logs a DSN or a raw store
 // error.
 func CleanupDeadSessions(ctx context.Context, svc Service, owner store.Owner, logw io.Writer) int64 {
+	return CleanupDeadSessionsWithLocal(ctx, svc, owner, LocalContext{}, logw)
+}
+
+// CleanupDeadSessionsWithLocal is CleanupDeadSessions plus the local
+// short-threshold rule for rows created before migration 0011 on this host: when
+// no other Konsolai process is alive here, an unknown-owner row of this
+// profile whose working directory is under this project root is closed after
+// UnknownOwnerLocalStaleAfter instead of UnknownOwnerStaleAfter. Everything
+// else keeps the 24 h rule, and a live owner is never closed.
+func CleanupDeadSessionsWithLocal(ctx context.Context, svc Service, owner store.Owner, local LocalContext, logw io.Writer) int64 {
 	if svc == nil {
 		return 0
 	}
@@ -119,6 +154,32 @@ func CleanupDeadSessions(ctx context.Context, svc Service, owner store.Owner, lo
 	if err != nil {
 		fmt.Fprintln(logw, "konsolai: session cleanup skipped: store error")
 		return 0
+	}
+	if lsvc, ok := svc.(localHistoryStore); ok && local.Profile != "" && local.ProjectRoot != "" {
+		otherLive := true
+		if local.OtherKonsolaiLive != nil {
+			otherLive = local.OtherKonsolaiLive()
+		} else {
+			otherLive = store.OtherKonsolaiProcessAlive()
+		}
+		if !otherLive {
+			rows, rerr := lsvc.UnknownOwnerActiveSessions(ctx, local.Profile, time.Now().Add(-UnknownOwnerLocalStaleAfter))
+			if rerr == nil {
+				ids := make([]string, 0, len(rows))
+				root := filepath.Clean(local.ProjectRoot)
+				for _, row := range rows {
+					cwd := filepath.Clean(row.CWD)
+					if cwd == root || strings.HasPrefix(cwd, root+string(os.PathSeparator)) {
+						ids = append(ids, row.ID)
+					}
+				}
+				if len(ids) > 0 {
+					if n, cerr := lsvc.CloseSessionsAborted(ctx, ids); cerr == nil {
+						closed += n
+					}
+				}
+			}
+		}
 	}
 	if closed > 0 {
 		fmt.Fprintf(logw, "konsolai: closed %d session(s) left active by a dead process\n", closed)
