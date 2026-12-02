@@ -356,7 +356,7 @@ func TestW22NoHumanActionIsAModelTool(t *testing.T) {
 func TestW22NeverAutoQuestionsStillAsk(t *testing.T) {
 	ctx := context.Background()
 	transport := &w22RecordingTransport{}
-	ask := NewInteractor(func() bool { return true }, transport)
+	ask := NewInteractor(true, transport)
 
 	// The never-auto kinds interaction.Policy defines today. Remote and private
 	// MCP confirmations are asked through the same policy and are auto-answered
