@@ -121,7 +121,11 @@ type Client struct {
 	remoteProbeTimeout time.Duration
 	thinkingMode       string
 	reasoningEffort    string
-	lastReasoningNote  string
+	// hookMu guards the optional per-turn hooks (pre-request policy, usage
+	// observer) and the last reasoning fallback note. The web frontend shares
+	// one client across concurrent turns, and each turn installs its own hooks.
+	hookMu            sync.RWMutex
+	lastReasoningNote string
 	// stateMu guards state and own. A client attached to a core runtime shares
 	// that runtime's llm policy; a client without one keeps its own, so two
 	// clients never share a downgrade without an explicit runtime.
@@ -269,7 +273,29 @@ func (c *Client) LastReasoningFallback() string {
 	if c == nil {
 		return ""
 	}
+	c.hookMu.RLock()
+	defer c.hookMu.RUnlock()
 	return c.lastReasoningNote
+}
+
+// preRequestPolicy returns the installed policy hook, safe for concurrent use.
+func (c *Client) preRequestPolicy() func() error {
+	if c == nil {
+		return nil
+	}
+	c.hookMu.RLock()
+	defer c.hookMu.RUnlock()
+	return c.policy
+}
+
+// usageObserver returns the installed usage hook, safe for concurrent use.
+func (c *Client) usageObserver() func(Usage) {
+	if c == nil {
+		return nil
+	}
+	c.hookMu.RLock()
+	defer c.hookMu.RUnlock()
+	return c.onUsage
 }
 
 // SetAPIKey installs a call-time bearer-key resolver. It is read before each
@@ -313,7 +339,9 @@ func (c *Client) SetPolicy(fn func() error) {
 	if c == nil {
 		return
 	}
+	c.hookMu.Lock()
 	c.policy = fn
+	c.hookMu.Unlock()
 }
 
 // SetUsageHook observes token usage after each attempt.
@@ -321,7 +349,9 @@ func (c *Client) SetUsageHook(fn func(Usage)) {
 	if c == nil {
 		return
 	}
+	c.hookMu.Lock()
 	c.onUsage = fn
+	c.hookMu.Unlock()
 }
 
 var errPlainHTTPKey = errors.New("llm: refusing to send an API key over plain HTTP to a non-local host; use https")
@@ -529,8 +559,8 @@ func (c *Client) SetIdleTimeout(d time.Duration) {
 // An ambiguous or mismatched list fails with the served ids instead of making
 // up an id the server does not serve.
 func (c *Client) ResolveModel(ctx context.Context) (string, error) {
-	if c.policy != nil {
-		if err := c.policy(); err != nil {
+	if policy := c.preRequestPolicy(); policy != nil {
+		if err := policy(); err != nil {
 			return "", err
 		}
 	}
@@ -1007,13 +1037,15 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				if c.llmPolicy().SetReasoningFallback(toolChoiceKey(c.baseURL, c.ModelID()), v) {
 					// Function tools with reasoning_effort are rejected: retry once
 					// with the value the provider named and keep it for the runtime.
+					c.hookMu.Lock()
 					c.lastReasoningNote = v
+					c.hookMu.Unlock()
 					continue
 				}
 			}
 		}
-		if c.onUsage != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
-			c.onUsage(usage)
+		if hook := c.usageObserver(); hook != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+			hook(usage)
 		}
 		if err == nil || !shouldRetry(err, gotBytes) {
 			c.observePrompt(msgs, usage)
@@ -1145,8 +1177,8 @@ func encodeToolChoice(s string) json.RawMessage {
 }
 
 func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []ToolSpec, opts ChatOptions, onDelta func(string) error) (Message, Usage, error, bool) {
-	if c.policy != nil {
-		if err := c.policy(); err != nil {
+	if policy := c.preRequestPolicy(); policy != nil {
+		if err := policy(); err != nil {
 			return Message{}, Usage{}, err, false
 		}
 	}
