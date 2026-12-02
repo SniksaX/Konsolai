@@ -127,3 +127,22 @@ export function messageServerTruncated(value: unknown): boolean {
   const record = readRecord(value);
   return record !== null && readBool(record["content_truncated"]) === true;
 }
+
+/**
+ * truncateAfterLastUserPrompt removes the answer that Regenerate is about to
+ * replace: everything after the last user prompt goes from the page view. The
+ * old user bubble stays (R2: the regenerate turn shows no new user message).
+ * The server copy is untouched until the regenerate POST succeeds.
+ */
+export function truncateAfterLastUserPrompt(messages: readonly Message[]): readonly Message[] {
+  let lastUser = -1;
+  for (let index = 0; index < messages.length; index += 1) {
+    if (messages[index]?.role === "user") {
+      lastUser = index;
+    }
+  }
+  if (lastUser < 0) {
+    return [...messages];
+  }
+  return messages.slice(0, lastUser + 1);
+}
