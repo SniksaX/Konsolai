@@ -29,6 +29,7 @@ import {
   setStopping,
   shouldRestartStream,
   toolCallLines,
+  toolNameByCallID,
   turnEndedNotice,
   visibleTrajectory,
   turnOutcomeLabel,
@@ -609,4 +610,28 @@ test("planPreviewAddsDetail keeps free text the grid does not show", () => {
   assert.notEqual(plan, null);
   assert.equal(planPreviewAddsDetail("1. add main.go\nthe test is optional", plan), true);
   assert.equal(planPreviewAddsDetail("write a second helper file", plan), true);
+});
+
+// --- WEB-20 B6: finish is the turn summary, not a skipped tool -------------
+test("toolNameByCallID maps assistant tool calls so a finish reply becomes the summary", () => {
+  const names = toolNameByCallID([
+    { role: "user", tool_calls: null },
+    {
+      role: "assistant",
+      tool_calls: [
+        { id: "w1", function: { name: "write_file", arguments: '{"path":"main.go"}' } },
+        { id: "f1", function: { name: "finish", arguments: '{"summary":"wrote main.go"}' } },
+      ],
+    },
+    { role: "tool", tool_calls: null },
+  ]);
+  assert.equal(names.get("w1"), "write_file");
+  assert.equal(names.get("f1"), "finish");
+});
+
+test("toolCallLines shows the finish summary text", () => {
+  const lines = toolCallLines([{ id: "f1", function: { name: "finish", arguments: '{"summary":"wrote main.go"}' } }]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]?.name, "finish");
+  assert.equal(lines[0]?.summary, "wrote main.go");
 });
