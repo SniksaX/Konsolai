@@ -14,8 +14,13 @@ func TestMigration0011AddsSessionOwner(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 10)
 	ctx := context.Background()
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Model: "m", Title: "keep me"})
-	if err != nil {
+	// Insert the pre-migration row with the schema-10 SQL: a v0.7 binary had no
+	// approval_mode column, so the migration test must not use the current
+	// CreateSession (which now writes that column).
+	var id string
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO sessions (profile, cwd, mode, model, title, status)
+		VALUES ('p', '/work/app', 'answer', 'm', 'keep me', 'active') RETURNING id::text`).Scan(&id); err != nil {
 		t.Fatalf("create session on schema 10: %v", err)
 	}
 	if err := s.EndSession(ctx, id, "finished"); err != nil {
