@@ -17,6 +17,7 @@ import {
   readClearSummary,
   readCommandInfo,
   readCommandList,
+  progressBucket,
   readCommandResult,
   readResultItem,
   splitArguments,
@@ -295,4 +296,21 @@ test("readClearSummary reads documented and aliased count fields", () => {
   });
   assert.deepEqual(readClearSummary(null), { sessions: null, facts: null });
   assert.deepEqual(readClearSummary("no"), { sessions: null, facts: null });
+});
+
+test("F12 progressBucket picks a fixed width bucket without inline styles", () => {
+  assert.equal(progressBucket(null, 0), "0");
+  assert.equal(progressBucket(null, 1), "100");
+  assert.equal(progressBucket(undefined as never, 0), "0");
+  assert.equal(progressBucket(0, 0), "0");
+  assert.equal(progressBucket(1, 1), "0");
+  assert.equal(progressBucket(24, 1), "0");
+  assert.equal(progressBucket(25, 1), "25");
+  assert.equal(progressBucket(49, 1), "25");
+  assert.equal(progressBucket(50, 1), "50");
+  assert.equal(progressBucket(74, 1), "50");
+  assert.equal(progressBucket(75, 1), "75");
+  assert.equal(progressBucket(99, 1), "75");
+  assert.equal(progressBucket(100, 1), "100");
+  assert.equal(progressBucket(250, 1), "100");
 });
