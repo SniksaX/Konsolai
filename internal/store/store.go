@@ -60,6 +60,18 @@ func ValidApprovalMode(mode string) bool {
 	return mode == ApprovalModeAsk || mode == ApprovalModeAllSafe
 }
 
+// approvalModeOrDefault keeps the column default for an empty mode and refuses
+// an unknown one at the INSERT boundary.
+func approvalModeOrDefault(mode string) string {
+	if mode == "" {
+		return ApprovalModeAsk
+	}
+	if !ValidApprovalMode(mode) {
+		return ApprovalModeAsk
+	}
+	return mode
+}
+
 type Session struct {
 	ID             string
 	Profile        string
@@ -93,6 +105,11 @@ type NewSession struct {
 	Mode      string
 	Model     string
 	Title     string
+	// ApprovalMode is the new session's page approval mode ("ask" or
+	// "all_safe"). Empty keeps the column default "ask"; a web server passes
+	// its process default so a new session inherits it until the page changes
+	// it.
+	ApprovalMode string
 }
 
 type Message struct {
@@ -368,10 +385,10 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 	defer cancel()
 	var id string
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active')
+		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)
 		RETURNING id::text`,
-		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title)).Scan(&id)
+		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode)).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store: create session: %w", err)
 	}
