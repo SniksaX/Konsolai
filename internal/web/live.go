@@ -44,6 +44,12 @@ type liveTurn struct {
 	// progress is the live model/tool progress the discovery routes publish.
 	// The live-visibility layer fills it; nil keeps the documented zero value.
 	progress activeProgressPointer
+	// policy is the page approval-mode policy of the running turn (G1): the
+	// web layer switches it when the session's mode changes while the turn runs.
+	// modeBeforeStart holds a switch that arrived before runTurn installed the
+	// policy, so the turn still starts in the requested mode.
+	policy          *interaction.Policy
+	modeBeforeStart *bool
 
 	mu        sync.Mutex
 	frames    []frame
@@ -104,9 +110,18 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	// never-auto rules are inside the policy, so a per-turn mode cannot widen
 	// them.
 	approval := s.approvalModeForSession(tctx, lt.session, req.Approval)
-	auto := func() bool { return approval == "all_safe" }
-	ask := NewInteractor(auto, &webTransport{turn: lt})
-	res, recovered := s.callStartTurn(tctx, req, sink, ask)
+	// The mode is mutable for the whole turn: publish the policy on the live turn
+	// before the starter can ask its first question, and honour a switch that
+	// arrived between the turn registration and this point.
+	lt.mu.Lock()
+	initialAllSafe := approval == "all_safe"
+	if lt.modeBeforeStart != nil {
+		initialAllSafe = *lt.modeBeforeStart
+	}
+	policy := NewInteractor(initialAllSafe, &webTransport{turn: lt})
+	lt.policy = policy
+	lt.mu.Unlock()
+	res, recovered := s.callStartTurn(tctx, req, sink, policy)
 	cancelled := lt.wasCancelled()
 	end := sink.takeEnded()
 	switch {
@@ -538,6 +553,33 @@ func (s *Server) activeTurnView() *activeTurnJSON {
 }
 
 // activeTurnForSession is the running turn when it belongs to the session.
+// runningTurnForSession returns this process's running turn for one session, or
+// nil when that session is idle. The turn manager owns the map, so the page
+// selectors can reach exactly the turn they change.
+func (s *Server) runningTurnForSession(sessionID string) *liveTurn {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
+	return s.turns[sessionID]
+}
+
+// setTurnApprovalMode switches one running turn's page approval mode (G1). The
+// switch is recorded even before the turn's policy exists, and applied
+// immediately once it does; the policy's mutex makes the change safe against
+// the turn goroutine's concurrent question decisions. It never answers the
+// question that is already pending: the new mode governs the next one.
+func (s *Server) setTurnApprovalMode(lt *liveTurn, allSafe bool) {
+	if lt == nil {
+		return
+	}
+	lt.mu.Lock()
+	lt.modeBeforeStart = &allSafe
+	policy := lt.policy
+	lt.mu.Unlock()
+	if policy != nil {
+		policy.SetMode(allSafe)
+	}
+}
+
 func (s *Server) activeTurnForSession(sessionID string) *activeTurnJSON {
 	s.turnMu.Lock()
 	defer s.turnMu.Unlock()
