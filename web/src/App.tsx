@@ -25,9 +25,16 @@ import {
   readCommandResult,
 } from "./commands";
 import type { CommandRun } from "./commands";
+import type { OptimisticSession } from "./history";
+import { nextDetailsPanelOpen, shellClass } from "./layout";
+import { nextSelectedSession } from "./selection";
 import {
   clearSummaryText,
   findSession,
+  mergeOptimisticSession,
+  OPTIMISTIC_SESSION_ID,
+  optimisticSessionTitle,
+  replaceOptimisticSessionId,
   firstSessionId,
   readClearCounts,
   readClearMetadata,
@@ -71,7 +78,7 @@ import {
   workspaceHasRunningTurn,
 } from "./turns";
 import type { SessionLiveMap } from "./turns";
-import { decisionLabel, cx } from "./format";
+import { decisionLabel } from "./format";
 import { planApprovedFromLive } from "./plan";
 import { isNoiseNotice } from "./stream";
 import {
@@ -238,6 +245,12 @@ export function App(): React.ReactElement {
   const [boot, setBoot] = React.useState<BootState>({ phase: "loading" });
   const [search, setSearch] = React.useState("");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  // WEB-24 F6: the sidebar/top-bar row of a brand-new session before the server
+  // has created it; replaced by the real id once POST /api/turns returns.
+  const [optimisticSession, setOptimisticSession] = React.useState<OptimisticSession | null>(null);
+  // WEB-24 F10: the top-bar menu (Settings entry) and WEB-24 F1: the one
+  // right-hand Details panel shared by the top bar and the sidebar Running.
+  const [menuOpen, setMenuOpen] = React.useState(false);
   const [session, setSession] = React.useState<SessionDetail | null>(null);
   const [sessionLoading, setSessionLoading] = React.useState(false);
   const [sessionError, setSessionError] = React.useState<string | null>(null);
@@ -882,9 +895,12 @@ export function App(): React.ReactElement {
           () => createLiveState(),
         );
       });
-      if (select && selectedIdRef.current === null && active.session_id.length > 0) {
-        setSelectedId(active.session_id);
-        setTab("chat");
+      if (select && active.session_id.length > 0) {
+        const chosen = nextSelectedSession(selectedIdRef.current, active.session_id, "boot");
+        if (chosen !== active.session_id) {
+          setSelectedId(chosen);
+          setTab("chat");
+        }
       }
       void nextClient
         .session(active.session_id)
@@ -985,12 +1001,8 @@ export function App(): React.ReactElement {
         // state update when nothing changed at all.
         setActiveTurns((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
       }
-      if (selectedIdRef.current === null && next.length > 0) {
-        const first = next[0];
-        if (first !== undefined && first.session_id.length > 0) {
-          setSelectedId(first.session_id);
-        }
-      }
+      // WEB-24 F5: another session's running frames only update the markers
+      // and the Running panel; they never change the selected session.
     };
     const onVisibility = (): void => {
       if (document.visibilityState === "visible") {
@@ -1093,6 +1105,8 @@ export function App(): React.ReactElement {
       .then((sessions) => {
         const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
         setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
+        // WEB-24 F6: the real row replaces the optimistic row (no duplicate).
+        setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
       })
       .catch(() => undefined);
   }, [client]);
@@ -1110,6 +1124,7 @@ export function App(): React.ReactElement {
           const sessions = await client.sessions();
           const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
           setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
+          setOptimisticSession((previous) => (previous !== null && findSession(projects, previous.id) !== null ? null : previous));
           refreshWorkspacesRef.current();
           if (turnSessionKey.length === 0) {
             setLiveFor(turnSessionKey, (previous) => ({ ...previous, optimisticUser: null, busyLabel: null, stopping: false }));
@@ -1506,6 +1521,17 @@ export function App(): React.ReactElement {
         }
       }
       pendingSessionRef.current = null;
+      // WEB-24 F6: a brand-new session shows its row and title immediately,
+      // before POST /api/turns returns the real session id.
+      const newTitle = optimisticSessionTitle(text);
+      if (continueSession === null) {
+        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace });
+        setSession((previous) => ({
+          ...(previous ?? draftSession()),
+          title: newTitle,
+          status: "active",
+        }));
+      }
       setLiveBySession((previous) =>
         withState(
           previous,
@@ -1525,6 +1551,11 @@ export function App(): React.ReactElement {
           const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
           if (created.session_id.length > 0) {
             pendingSessionRef.current = created.session_id;
+            // Replace the synthetic row id with the created session id; the
+            // next sessions refresh removes the optimistic state entirely.
+            setOptimisticSession((previous) =>
+              replaceOptimisticSessionId(previous, created.session_id, optimisticSessionTitle(text)),
+            );
           }
           setLiveBySession((previous) => {
             let next: SessionLiveMap = previous;
@@ -1559,6 +1590,7 @@ export function App(): React.ReactElement {
           }
         })
         .catch((error: unknown) => {
+          setOptimisticSession(null);
           setLiveBySession((previous) =>
             withState(previous, currentKey, (state) => abandonTurn(state), () => createLiveState()),
           );
@@ -1723,8 +1755,23 @@ export function App(): React.ReactElement {
   const openSettings = React.useCallback((): void => {
     setSettingsOpen(true);
     setSidebarOpen(false);
+    setMenuOpen(false);
     loadSettings();
   }, [loadSettings]);
+
+  // WEB-24 F1: both running controls drive the one right-hand Details panel.
+  const requestDetailsPanel = React.useCallback((request: "toggle" | "open" | "close"): void => {
+    setPanelOpen((current) => nextDetailsPanelOpen(current, request));
+  }, []);
+
+  // WEB-24 F6/F10: optimistic title fallback and the top-bar menu state.
+  const pendingTitle = session !== null && session.title.trim().length > 0 ? session.title : (optimisticSession?.title ?? "");
+  const toggleMenu = React.useCallback((): void => {
+    setMenuOpen((open) => !open);
+  }, []);
+  const closeMenu = React.useCallback((): void => {
+    setMenuOpen(false);
+  }, []);
 
   const refreshTrajectory = React.useCallback((): void => {
     if (client === null || selectedId === null) {
@@ -2060,6 +2107,10 @@ export function App(): React.ReactElement {
         return;
       }
       if (event.key === "Escape") {
+        if (menuOpen) {
+          setMenuOpen(false);
+          return;
+        }
         if (turnActive) {
           stopTurn();
         } else if (sidebarOpen) {
@@ -2222,7 +2273,7 @@ export function App(): React.ReactElement {
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
-  const visibleProjects = safeProjects
+  const visibleProjects = mergeOptimisticSession(safeProjects, optimisticSession)
     .map((project) => ({
       ...project,
       sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
@@ -2243,7 +2294,7 @@ export function App(): React.ReactElement {
 
 
   return (
-    <div className={cx("shell", sidebarOpen && "shell--sidebar-open")}>
+    <div className={shellClass(sidebarOpen)}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -2269,12 +2320,15 @@ export function App(): React.ReactElement {
         actionsBusy={renameBusy || deleteBusy || clearBusy}
         runningSessions={runningSessions}
         runningViews={runningViews}
-        onFocusSession={focusSession}
         onStopTurn={stopTurnById}
         onOpenFolder={() => {
           setPickerOpen(true);
         }}
         onOpenSettings={openSettings}
+        runningPanelOpen={panelOpen}
+        onToggleRunningPanel={() => {
+          requestDetailsPanel("toggle");
+        }}
       />
       <button
         type="button"
@@ -2295,16 +2349,19 @@ export function App(): React.ReactElement {
           connection={selectedStreamState === "reconnecting" ? "reconnecting" : selectedStreamState === "offline" ? "offline" : null}
           runningViews={runningViews}
           panelOpen={panelOpen}
+          titleOverride={pendingTitle}
+          menuOpen={menuOpen}
+          onToggleMenu={toggleMenu}
+          onCloseMenu={closeMenu}
+          onOpenSettings={openSettings}
           onTab={setTab}
           onToggleSidebar={() => {
             setSidebarOpen((open) => !open);
           }}
           onNewSession={newSession}
           onStop={stopTurn}
-          onFocusTurn={focusSession}
-          onStopTurn={stopTurnById}
           onTogglePanel={() => {
-            setPanelOpen((open) => !open);
+            requestDetailsPanel("toggle");
           }}
         />
         {banner !== null ? (
