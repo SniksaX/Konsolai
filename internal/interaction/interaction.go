@@ -267,10 +267,15 @@ func (q Question) Subject() string {
 }
 
 // NeverAutoAnswered reports whether a frontend must refuse to answer this
-// question from approve-all or auto-approve state. The code-running write
-// question is the only one: it always requires the user.
+// question from approve-all or auto-approve state, so the answer is always an
+// explicit user decision: the code-running writes (sensitive_write,
+// run_written_file) and the remote-model confirmation. The remote confirmation
+// is the C1 privacy rule: approve-all memory and the all_safe approval mode
+// never approve sending prompts and file contents off the machine; only an
+// explicit yes (or the configured privacy setting) does. The private-server
+// consent keeps its historical legacy /yes coverage.
 func (q Question) NeverAutoAnswered() bool {
-	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile
+	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile || q.Kind == RemoteConfirm
 }
 
 // ChoiceAllowed reports whether a choice is offered by the question.
