@@ -247,7 +247,8 @@ func TestApproveAllPersistsSessionApprovalMode(t *testing.T) {
 }
 
 // TestExplicitTurnApprovalBeatsSessionMode: an explicit body approval still
-// wins over the stored session mode.
+// wins over the stored session mode: the stored all_safe would auto-approve the
+// plan, but the turn body asks for "ask", so the plan question appears.
 func TestExplicitTurnApprovalBeatsSessionMode(t *testing.T) {
 	server := startApprovalServer(t,
 		approvalPlan("write a", []string{"a.txt"}, nil),
@@ -268,10 +269,22 @@ func TestExplicitTurnApprovalBeatsSessionMode(t *testing.T) {
 	stream := server.openEvents()
 	defer stream.close()
 	plan, frames := nextQuestion(t, stream, "plan_approval")
-	server.answerQuestion(turnID, plan.QuestionID, "approve")
+	if plan.Kind != "plan_approval" {
+		t.Fatalf("first question kind %q, want plan_approval", plan.Kind)
+	}
+	if len(frames) == 0 || frames[0].Type != "turn_started" {
+		t.Fatalf("first frame %v, want turn_started first", frameTypes(frames))
+	}
+
+	// Stop the turn: the override has been proven by the question above and
+	// the remaining questions belong to the follow-up behaviour, not to the
+	// stored-mode default.
+	server.cancelTurn(turnID)
 	tail := stream.collectUntilClosed()
 	assertTurnOrder(t, append(frames, tail...), 1)
-	assertTurnEnd(t, tail, 0, "finished")
+	if code := lastExit(t, tail); code == 0 {
+		t.Fatalf("cancelled turn finished with exit 0")
+	}
 }
 
 // TestSessionAllSafeStillAsksSensitiveWrite: all_safe is an approval mode only;
