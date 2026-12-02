@@ -42,7 +42,8 @@ func TestConfirmMCPPrivateAnswers(t *testing.T) {
 }
 
 // TestConfirmMCPPrivateNonInteractiveRefuses proves a non-interactive run never
-// prompts and never allows a private server, so only --yes can allow one.
+// prompts and never allows a private server, so only an explicit TTY answer can
+// allow one (--yes/approve-all is never consent; G2(b)).
 func TestConfirmMCPPrivateNonInteractiveRefuses(t *testing.T) {
 	var out strings.Builder
 	ok, err := confirmMCPPrivate("web", false, strings.NewReader("y\n"), &out)
