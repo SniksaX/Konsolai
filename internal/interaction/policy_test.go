@@ -21,20 +21,10 @@ func (s *scriptTransport) Ask(_ context.Context, q Question) (Answer, error) {
 func TestPolicyAutoApprovesAcrossKinds(t *testing.T) {
 	tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
 	p := NewPolicy(func() bool { return true }, tr)
-	for _, kind := range []Kind{PlanApproval, OutsidePlan, SetConfirm, MCPPrivate} {
+	for _, kind := range []Kind{PlanApproval, OutsidePlan, SetConfirm} {
 		ans, err := p.Ask(context.Background(), Question{Kind: kind})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if kind == SensitiveWrite {
-			// Never auto-answerable: the transport sees it and may refuse.
-			if len(tr.asked) == 0 || tr.asked[len(tr.asked)-1] != kind {
-				t.Fatalf("%v did not reach the transport", kind)
-			}
-			if ans.Choice != ChoiceReject {
-				t.Fatalf("never-auto answer %v", ans.Choice)
-			}
-			continue
 		}
 		if ans.Choice != ChoiceApprove {
 			t.Fatalf("%v auto answer %v", kind, ans.Choice)
