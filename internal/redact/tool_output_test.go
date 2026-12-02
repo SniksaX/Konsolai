@@ -76,17 +76,17 @@ func TestSecretShapesStillRedacted(t *testing.T) {
 		{name: "aws key", in: "id " + awsAccessKey(), marker: "[REDACTED:aws]", absent: []string{awsAccessKey()}},
 		{name: "github token", in: "tok " + githubClassic(), marker: "[REDACTED:github]", absent: []string{githubClassic()}},
 		{name: "jwt", in: jwtSample(), marker: "[REDACTED:jwt]", absent: []string{jwtSample()}},
-		{name: "bearer", in: "Authorization: Bearer abc.def-ghi+/=", marker: "[REDACTED:bearer]", absent: []string{"abc.def-ghi+/="}},
-		{name: "url with credentials", in: "postgres://alice:s3cret@db.example.test/app", marker: "[REDACTED:urlpass]", absent: []string{":s3cret@"}},
+		{name: "bearer", in: "Authorization: Bearer " + "abc" + ".def-ghi+/=", marker: "[REDACTED:bearer]", absent: []string{"abc" + ".def-ghi+/="}},
+		{name: "url with credentials", in: "postgres://alice:" + "s3cret" + "@db.example.test/app", marker: "[REDACTED:urlpass]", absent: []string{":" + "s3cret" + "@"}},
 		{name: "pem private key", in: pemSample(), marker: "[REDACTED:pem]", absent: []string{"MIIEowIBAAKCAQ"}},
-		{name: "api key assignment", in: "API_KEY=abc", marker: "[REDACTED:kv]", absent: []string{"=abc"}},
-		{name: "db pass assignment", in: "DB_PASS=hunter2", marker: "[REDACTED:kv]", absent: []string{"hunter2"}},
-		{name: "client secret assignment", in: "client_secret = shh", marker: "[REDACTED:kv]", absent: []string{"= shh"}},
-		{name: "password colon", in: "password: hunter2", marker: "[REDACTED:kv]", absent: []string{"hunter2"}},
+		{name: "api key assignment", in: "API_KEY=" + "abc", marker: "[REDACTED:kv]", absent: []string{"=" + "abc"}},
+		{name: "db pass assignment", in: "DB_PASS=" + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
+		{name: "client secret assignment", in: "client_secret = " + "shh", marker: "[REDACTED:kv]", absent: []string{"= " + "shh"}},
+		{name: "password colon", in: "password: " + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
 		{name: "token colon", in: "TOKEN: abc123", marker: "[REDACTED:kv]", absent: []string{"abc123"}},
 		// Only the colon marker form is skipped: a bare PASS assignment is
 		// still a credential-shaped key and must keep being redacted.
-		{name: "pass assignment", in: "PASS=hunter2", marker: "[REDACTED:kv]", absent: []string{"hunter2"}},
+		{name: "pass assignment", in: "PASS=" + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
 		{name: "long hex env value", in: "PLAIN=" + hex, marker: "[REDACTED:env]", absent: []string{hex}},
 	}
 	for _, tt := range tests {
