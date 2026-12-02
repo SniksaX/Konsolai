@@ -36,6 +36,9 @@ export interface SettingsPageProps {
   readonly onClose: () => void;
   readonly onSaveConfig: (key: string, value: unknown) => void;
   readonly onApplyTheme: (name: string) => void;
+  /** WEB-24 F11: question ding on/off (page storage, no config key). */
+  readonly dingEnabled?: boolean;
+  readonly onToggleDing?: (enabled: boolean) => void;
   readonly onApplyAppearance: (mode: string) => void;
   readonly onSaveSecret: (name: string, value: string) => void;
   readonly onSwitchProfile: (name: string) => void;
@@ -374,6 +377,20 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                   ))}
                 </select>
               </label>
+            </section>
+            <section className="settings-block" aria-label="Notifications">
+              <h3>Notifications</h3>
+              <label className="settings-check">
+                <input
+                  type="checkbox"
+                  checked={props.dingEnabled !== false}
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                    props.onToggleDing?.(event.target.checked);
+                  }}
+                />
+                <span>Play a short sound when a question needs you</span>
+              </label>
+              <p className="muted">This preference is stored in this browser only; there is no config key.</p>
             </section>
             {props.configLoading ? <p className="muted">Loading configuration…</p> : null}
             {props.configError !== null ? (
