@@ -128,6 +128,8 @@ def main() -> int:
             "internal/store/migrations/0011_session_owner.sql",
             "internal/store/migrations/0012_messages_system_role.sql",
             "internal/store/migrations/0013_session_approval_mode.sql",
+            "internal/store/migrations/0014_trajectory_detail.sql",
+            "internal/store/migrations/0015_project_prefs.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
