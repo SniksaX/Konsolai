@@ -44,6 +44,46 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * F3: the settings/approval/regenerate routes are server-version dependent:
+ * a 404/405/501 means the endpoint is not advertised, not a user-facing error.
+ */
+export function isUnsupportedEndpoint(error: unknown): boolean {
+  return (
+    error instanceof ApiError && (error.status === 404 || error.status === 405 || error.status === 501)
+  );
+}
+
+/**
+ * F2: a 400/404/405/409/501 from PATCH /api/sessions/{id} with approval_mode
+ * can simply mean an older server that only supports titles; the page keeps
+ * the optimistic selector and stays silent.
+ */
+export function isApprovalWriteUnsupported(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 400 || error.status === 404 || error.status === 405 || error.status === 409 || error.status === 501)
+  );
+}
+
+/**
+ * F9: the server reports a question that is no longer pending either as 404 or
+ * as a 400 whose message names the expired question/turn.
+ */
+export function isExpiredQuestionError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) {
+    return false;
+  }
+  if (error.status === 404) {
+    return true;
+  }
+  if (error.status !== 400 && error.status !== 409) {
+    return false;
+  }
+  const message = error.message.toLowerCase();
+  return message.includes("question is not pending") || message.includes("turn is not active");
+}
+
 export interface StreamTarget {
   readonly session?: string;
   readonly turn?: string;
@@ -332,7 +372,27 @@ export class ApiClient implements WebClient {
   }
 
   async activeTurns(): Promise<unknown> {
-    return this.request<unknown>("/api/turns/active");
+    // F5: an idle server answers 204 with an empty body; the page treats that
+    // as the documented idle list instead of throwing on empty JSON.
+    const path = "/api/turns/active";
+    const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!response.ok) {
+      throw await errorFrom(response, "GET", path);
+    }
+    let text = "";
+    try {
+      text = await response.text();
+    } catch {
+      return { turns: [] };
+    }
+    if (text.trim().length === 0) {
+      return { turns: [] };
+    }
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return { turns: [] };
+    }
   }
 
   async regenerateInfo(sessionId: string): Promise<unknown> {
