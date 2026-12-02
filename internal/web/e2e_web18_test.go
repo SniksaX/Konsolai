@@ -29,10 +29,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -185,6 +188,31 @@ type liveAPIRecorder struct {
 func startLiveAPIRecorder(t *testing.T) *liveAPIRecorder {
 	t.Helper()
 	sessions := session.NewMemory(session.MemoryOptions{})
+	// Settings wiring (R9/R11): a throwaway config file, a throwaway HOME for the
+	// secrets file, and an injected probe so no fixture ever dials a network.
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configPath, []byte("# keep\ndefault_profile: alpha\nprofiles:\n  alpha:\n    ui:\n      theme: jade\n  beta:\n    ui:\n      theme: mono\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	home := filepath.Join(configDir, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatalf("home dir: %v", err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(configDir, "state"))
+	t.Setenv("KONSOLAI_PROFILE", "")
+	cfgSvc := configsvc.New(configsvc.Options{Path: configPath})
+	if _, err := cfgSvc.Load(); err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	web.ConfigureConfig(web.ConfigWiring{
+		Service: cfgSvc,
+		Probe: func(context.Context, string, config.Model) llm.ProbeResult {
+			return llm.ProbeResult{Kind: llm.ProbeOK, Latency: 7 * time.Millisecond}
+		},
+	})
+	t.Cleanup(web.ResetConfigWiring)
 	env := &commands.Env{
 		Profile: config.Profile{Name: liveAPIProfile}, Cwd: liveAPICWD, Version: "test",
 		Mem: memory.NewGuardService(sessions, nil), Out: io.Discard, Err: io.Discard,
@@ -359,6 +387,16 @@ func liveAPIScenarios() []liveAPIScenario {
 			description: "the bounded detail caps one oversized file-change diff and marks it without changing the store",
 			run:         liveScenarioSessionChanges,
 		},
+		{
+			name:        "config-read",
+			description: "the settings page reads salient config key rows and the write-only secret listing; a secret key never carries a value",
+			run:         liveScenarioConfigRead,
+		},
+		{
+			name:        "config-write",
+			description: "the settings page writes one config key and one write-only secret, then reads them back without a secret value",
+			run:         liveScenarioConfigWrite,
+		},
 	}
 }
 
@@ -500,6 +538,139 @@ func liveScenarioSessionChanges(t *testing.T, rec *liveAPIRecorder) []liveAPISte
 	return []liveAPIStep{rec.step(http.MethodGet, "/api/sessions/"+url.PathEscape(id), nil)}
 }
 
+// liveConfigSalientSections keeps the recorded config fixture readable: the
+// fixture is a representative subset of the 129-key table (the shapes the
+// settings page renders), not the whole catalog. A nil key set keeps every key
+// row of the section (the secrets section).
+var liveConfigSalientSections = map[string]map[string]bool{
+	"ui":       {"ui.theme": true, "ui.appearance": true},
+	"models":   {"roles.main": true, "roles.fast": true},
+	"database": {"database.url": true},
+	"secrets":  nil,
+}
+
+// liveConfigSalientBody reduces one GET /api/config body to the salient
+// sections and key rows, keeping each row's full shape.
+func liveConfigSalientBody(value any) any {
+	body := recordValue(value)
+	sectionsRaw, _ := body["sections"].([]any)
+	out := make([]any, 0, len(sectionsRaw))
+	for _, raw := range sectionsRaw {
+		section := recordValue(raw)
+		name, _ := section["name"].(string)
+		wanted, ok := liveConfigSalientSections[name]
+		if !ok {
+			continue
+		}
+		keysRaw, _ := section["keys"].([]any)
+		keys := make([]any, 0, len(keysRaw))
+		for _, keyRaw := range keysRaw {
+			row := recordValue(keyRaw)
+			key, _ := row["key"].(string)
+			if wanted == nil || wanted[key] {
+				keys = append(keys, row)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{"name": name, "keys": keys})
+	}
+	return map[string]any{"sections": out}
+}
+
+// assertNoSecretValues scans every config row of a full GET /api/config body:
+// a secret-typed row reports set but never a value, and a profile session
+// cannot put a credential in any other row.
+func assertNoSecretValues(t *testing.T, body any) {
+	t.Helper()
+	sections, _ := recordValue(body)["sections"].([]any)
+	rows := 0
+	for _, raw := range sections {
+		keysRaw, _ := recordValue(raw)["keys"].([]any)
+		for _, keyRaw := range keysRaw {
+			row := recordValue(keyRaw)
+			rows++
+			if row["type"] != "secret" {
+				continue
+			}
+			if _, ok := row["value"]; ok {
+				t.Fatalf("secret config row %v carries a value", row["key"])
+			}
+			if _, ok := row["set"]; !ok {
+				t.Fatalf("secret config row %v has no set flag", row["key"])
+			}
+		}
+	}
+	if rows < 50 {
+		t.Fatalf("the config fixture has only %d key rows", rows)
+	}
+	if text := mustJSON(t, body); strings.Contains(text, "postgres://") || strings.Contains(text, "password") {
+		t.Fatalf("the config payload leaks connection material: %s", text)
+	}
+}
+
+// mustJSON encodes one value for a substring assertion.
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	return string(raw)
+}
+
+// liveScenarioConfigRead records the settings read surface: the salient config
+// key rows (with secret rows value-less) and the secret listing.
+func liveScenarioConfigRead(t *testing.T, rec *liveAPIRecorder) []liveAPIStep {
+	t.Helper()
+	step, full := rec.stepRaw(http.MethodGet, "/api/config", nil)
+	assertNoSecretValues(t, full)
+	step.Body = liveConfigSalientBody(full)
+	return []liveAPIStep{step, rec.step(http.MethodGet, "/api/config/secrets", nil)}
+}
+
+// liveScenarioConfigWrite records one config write, one write-only secret write
+// and the reads that prove the secret value never comes back.
+func liveScenarioConfigWrite(t *testing.T, rec *liveAPIRecorder) []liveAPIStep {
+	t.Helper()
+	write := rec.step(http.MethodPost, "/api/config", map[string]any{"key": "ui.appearance", "value": "dark"})
+	readStep, full := rec.stepRaw(http.MethodGet, "/api/config", nil)
+	assertNoSecretValues(t, full)
+	appearance := configKeyValue(t, full, "ui.appearance")
+	if appearance != "dark" {
+		t.Fatalf("ui.appearance after the write is %v", appearance)
+	}
+	readStep.Body = liveConfigSalientBody(full)
+	secret := strings.Join([]string{"sk", "live", "fixture", "only", "value"}, "-")
+	secretWrite := rec.step(http.MethodPost, "/api/config/secrets", map[string]any{"name": "default", "value": secret})
+	if secretWrite.Status != http.StatusNoContent || secretWrite.Body != nil {
+		t.Fatalf("secret write recorded %+v", secretWrite)
+	}
+	secrets := rec.step(http.MethodGet, "/api/config/secrets", nil)
+	if text := mustJSON(t, secrets.Body); strings.Contains(text, secret) {
+		t.Fatalf("the secret listing leaked the write-only value: %s", text)
+	}
+	return []liveAPIStep{write, readStep, secretWrite, secrets}
+}
+
+// configKeyValue reads one key's effective value from a full config body.
+func configKeyValue(t *testing.T, body any, path string) any {
+	t.Helper()
+	sections, _ := recordValue(body)["sections"].([]any)
+	for _, raw := range sections {
+		keysRaw, _ := recordValue(raw)["keys"].([]any)
+		for _, keyRaw := range keysRaw {
+			row := recordValue(keyRaw)
+			if row["key"] == path {
+				return row["value"]
+			}
+		}
+	}
+	t.Fatalf("config key %s is missing", path)
+	return nil
+}
+
 // recordFromBody narrows one recorded body to an object, or nil.
 func recordFromBody(body any) map[string]any {
 	if object, ok := body.(map[string]any); ok {
@@ -601,6 +772,14 @@ func liveAPICards(steps []liveAPIStep) []string {
 			cards = append(cards, "session-renamed")
 		case step.Method == http.MethodPost && step.Path == "/api/sessions/clear" && step.Status == http.StatusOK:
 			cards = append(cards, "history-cleared")
+		case step.Method == http.MethodGet && step.Path == "/api/config" && step.Status == http.StatusOK:
+			cards = append(cards, "config")
+		case step.Method == http.MethodPost && step.Path == "/api/config" && step.Status == http.StatusOK:
+			cards = append(cards, "config-write")
+		case step.Method == http.MethodGet && step.Path == "/api/config/secrets" && step.Status == http.StatusOK:
+			cards = append(cards, "config-secrets")
+		case step.Method == http.MethodPost && step.Path == "/api/config/secrets" && step.Status == http.StatusNoContent:
+			cards = append(cards, "config-secret-written")
 		}
 	}
 	return cards
