@@ -66,6 +66,24 @@ const (
 	ChoiceNo         Choice = "no"
 )
 
+// Label returns the human label a frontend shows for one offered choice. The
+// wire name stays the stable decision value; these labels mirror the terminal's
+// prompt options ([y]es [n]o [a]ll [q]uit) and are never decision ids.
+func (c Choice) Label() string {
+	switch c {
+	case ChoiceApprove, ChoiceYes:
+		return "Yes"
+	case ChoiceReject, ChoiceNo:
+		return "No"
+	case ChoiceApproveAll:
+		return "Yes for all"
+	case ChoiceQuit:
+		return "Quit"
+	default:
+		return string(c)
+	}
+}
+
 // Question is one typed question. Detail holds the preview, host, server or
 // command text the prompt needs; Choices and Default let a frontend render its
 // own controls, while the terminal adapter keeps the historical prompt text.
