@@ -51,7 +51,7 @@ func startRemoteApprovalServer(t *testing.T, allowRemote bool, replies ...llm.Me
 		return app.WebStarter(app.WebStarterOptions{
 			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 			Runtime: runtime, Version: "test", CWD: projectDir,
-			SetAsk: func(ask interaction.Interactor) {
+			SetAsk: func(_ string, ask interaction.Interactor) {
 				askMu.Lock()
 				activeAsk = ask
 				askMu.Unlock()
