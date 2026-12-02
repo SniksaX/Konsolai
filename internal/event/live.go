@@ -41,6 +41,26 @@ type ToolOutput struct {
 func (ModelStatus) eventType() string { return "model_status" }
 func (ToolOutput) eventType() string  { return "tool_output" }
 
+// LiveEventSink is the optional capability of a frontend that renders the live
+// visibility stream (model status, live tool output, live file changes). The
+// terminal sink and the headless event recorder do not opt in: their bytes and
+// event sequences stay exactly as recorded. A sink that opts in receives the
+// new kinds between the historical ones.
+type LiveEventSink interface {
+	WantsLiveEvents() bool
+}
+
+// WantsLiveEvents reports whether s opted into the live-visibility stream.
+func WantsLiveEvents(s Sink) bool {
+	if s == nil {
+		return false
+	}
+	if c, ok := s.(LiveEventSink); ok {
+		return c.WantsLiveEvents()
+	}
+	return false
+}
+
 // IsLiveVisibility reports whether e is one of the live-visibility events of
 // the v0.8 stream (file changes, model status, live tool output). The terminal
 // sink ignores exactly these kinds where the historical sink printed nothing.
