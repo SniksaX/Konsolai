@@ -26,6 +26,9 @@
 - Keyboard and accessibility: a skip link, arrow-key tabs, a keyboard slash palette, and labelled dialogs that trap Tab, close on Escape and return focus to the control that opened them.
 - Session detail paging: the page loads the newest 200 messages first (up to 500 per page) and fetches older pages with a Load older messages button; a stored tool output is capped at 8 KiB, a file diff at 64 KiB, and both are marked as truncated with their full size.
 
+### Changed
+- "Don't ask" now auto-answers every question kind (plan approvals, per-action confirmations, outside-plan actions and command questions) except code-running writes, runs of a written file, remote-model confirmations and private-MCP-server consents, which always ask.
+
 ### Security
 - The web path keeps the terminal's guarantees: loopback only with the random token exchange, an HttpOnly SameSite=Strict cookie, Host and Origin checks, no CORS headers and a strict CSP; markdown is rendered on the server with raw HTML and unsafe links disabled; request bodies and asset paths are bounded; no secrets, configuration or MCP command lines cross the API. Every state-changing request must carry the loopback page Origin as well as the cookie: a missing Origin is refused before the handler runs and a foreign Origin is always refused, so a cross-site form post cannot rename, delete or clear history through the cookie; GET requests need only the HttpOnly SameSite=Strict cookie.
 - approve-all and `all_safe` never cover a code-running write or a run of a file written earlier in the turn; the remote-model confirmation reaches the page, and questions go through the shared interaction policy so the web frontend cannot bypass a rule the terminal has.
@@ -71,7 +74,6 @@
 - A one-shot turn whose code-running write or run-after-write was refused exits with the new code 6 (refused); a turn without such a refusal keeps its previous code.
 
 ### Changed
-- "Don't ask" now auto-answers every question kind (plan approvals, per-action confirmations, outside-plan actions and command questions) except code-running writes, runs of a written file, remote-model confirmations and private-MCP-server consents, which always ask.
 - The page shows each fact once (R7): the model only in the composer selector, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
 - Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
 - Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
