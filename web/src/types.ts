@@ -649,7 +649,10 @@ export interface FsMkdirResponse {
 export interface ThemeInfo {
   readonly name: string;
   readonly label: string;
+  /** Dark appearance color map, CSS color strings keyed by page role. */
   readonly colors: Readonly<Record<string, string>>;
+  /** Light appearance color map (R11); absent on older adapters. */
+  readonly light?: Readonly<Record<string, string>>;
 }
 
 export interface AppearanceInfo {
@@ -658,6 +661,12 @@ export interface AppearanceInfo {
 }
 
 /** v0.8 R9: GET /api/config (one key row; secrets never carry a value). */
+/** R11: a config value as the wire can express it. */
+export type ConfigValue = string | number | boolean | readonly string[];
+
+/** R9 model roles. */
+export type ConfigRole = "main" | "fast";
+
 export interface ConfigKey {
   readonly key: string;
   readonly value?: unknown;
