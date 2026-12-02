@@ -93,6 +93,22 @@ type Service interface {
 	// never reorders the session list. An unknown mode returns
 	// ErrInvalidApprovalMode; a missing id returns ErrSessionNotFound.
 	SetSessionApprovalMode(ctx context.Context, id, mode string) error
+
+	// RegeneratePoint reads the last stored user message of one session of the
+	// profile and the still-applied file changes recorded after it (the files
+	// the replaced answer changed). An unknown or foreign id returns
+	// ErrSessionNotFound; a session with no user message returns
+	// ErrNoLastUserMessage.
+	RegeneratePoint(ctx context.Context, profile, id string) (RegeneratePoint, error)
+	// RegenerateFileChanges lists the still-applied file changes after the last
+	// user message, newest first: the rows the /undo machinery reverts when the
+	// page asked to undo them before the regenerate.
+	RegenerateFileChanges(ctx context.Context, profile, id string) ([]store.FileChangeRow, error)
+	// DeleteRegenerateTail removes every stored message, action, file change and
+	// turn_stats row after the last user message, keeping that user row and
+	// everything before it. It is one transaction; the compact summary rules are
+	// documented on store.DeleteRegenerateTail. Returns the removed row counts.
+	DeleteRegenerateTail(ctx context.Context, profile, id string) (RegenerateCounts, error)
 }
 
 // UnknownOwnerStaleAfter is how old a session's activity must be before a
