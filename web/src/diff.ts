@@ -151,3 +151,63 @@ export function diffLinePrefix(kind: DiffLineKind): string {
   }
   return " ";
 }
+
+/** One live file change as the Changes view receives it from the reducer. */
+export interface LiveFileChangeInput {
+  readonly path: string;
+  readonly isNew: boolean;
+  readonly isDeleted: boolean;
+  readonly linesAdded: number;
+  readonly linesRemoved: number;
+  readonly diff: string;
+  readonly truncated: boolean;
+  readonly originalBytes: number | null;
+}
+
+/**
+ * mergeLiveFileChanges overlays the running turn's live file_changed rows on
+ * the stored session changes (R6): a live row replaces the stored one for the
+ * same path, new rows appear at once, and the stored order is kept.
+ */
+export function mergeLiveFileChanges(
+  stored: readonly FileChangeView[],
+  live: readonly LiveFileChangeInput[],
+): readonly FileChangeView[] {
+  if (live.length === 0) {
+    return [...stored];
+  }
+  const liveByPath = new Map(live.map((change) => [change.path, change]));
+  const merged: FileChangeView[] = [];
+  for (const change of stored) {
+    const liveChange = liveByPath.get(change.path);
+    if (liveChange === undefined) {
+      merged.push(change);
+      continue;
+    }
+    liveByPath.delete(change.path);
+    merged.push(liveChangeView(liveChange));
+  }
+  for (const change of liveByPath.values()) {
+    merged.push(liveChangeView(change));
+  }
+  return merged;
+}
+
+function liveChangeView(change: LiveFileChangeInput): FileChangeView {
+  const parsed = parseUnifiedDiff(change.diff);
+  return {
+    path: change.path,
+    existed: !change.isNew,
+    diff: change.diff.length > 0 ? change.diff : null,
+    truncated: change.truncated === true,
+    bytes: change.originalBytes,
+    // The server reports the real line counts; a capped/short diff can parse
+    // lower, so the declared counts win for the summary.
+    parsed: {
+      lines: parsed.lines,
+      hasHunks: parsed.hasHunks,
+      added: Math.max(parsed.added, Math.max(0, Math.trunc(change.linesAdded))),
+      removed: Math.max(parsed.removed, Math.max(0, Math.trunc(change.linesRemoved))),
+    },
+  };
+}
