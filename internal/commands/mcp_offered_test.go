@@ -110,13 +110,14 @@ func TestMCPToolsOfferedPrivateAndCap(t *testing.T) {
 		t.Fatalf("private server offer %q", read)
 	}
 
-	// With --yes the private server is offered (the session auto-approves it).
+	// G2(b): --yes/approve-all is not consent for a private server, so the
+	// offer stays hidden without an explicit confirmation.
 	env.Yes = true
 	out.Reset()
 	if code := runMCP(context.Background(), env, []string{"tools", "docs"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, out.String())
 	}
-	if read := lineWith(out.String(), "read_file"); !strings.Contains(read, "yes") {
+	if read := lineWith(out.String(), "read_file"); !strings.Contains(read, "no: private (remote main)") {
 		t.Fatalf("private server under --yes offer %q", read)
 	}
 
