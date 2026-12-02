@@ -132,19 +132,19 @@
           "choices": [
             {
               "decision": "approve",
-              "label": "approve"
+              "label": "Yes"
             },
             {
               "decision": "reject",
-              "label": "reject"
+              "label": "No"
             },
             {
               "decision": "approve_all",
-              "label": "approve_all"
+              "label": "Yes for all"
             },
             {
               "decision": "quit",
-              "label": "quit"
+              "label": "Quit"
             }
           ],
           "default": "reject",
