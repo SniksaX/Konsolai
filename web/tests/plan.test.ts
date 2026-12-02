@@ -3,9 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createLiveState } from "../src/live.ts";
+import { createLiveState, recordAnswer, readQuestion } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
-import { planProgress } from "../src/plan.ts";
+import { planApprovedFromLive, planProgress } from "../src/plan.ts";
 import type { PlanData } from "../src/types.ts";
 
 const PLAN: PlanData = {
@@ -92,4 +92,33 @@ test("planProgress matches a command in the activity meta and tolerates missing 
   assert.equal(progress.current, null);
   // A plan with no files/commands still works.
   assert.deepEqual(planProgress({ summary: "only summary" }, live).total, 0);
+});
+
+test("R4 planApprovedFromLive reads the last plan_approval answer", () => {
+  assert.equal(planApprovedFromLive(undefined), null);
+  const base = createLiveState(1);
+  const question = readQuestion({
+    question_id: "q1",
+    kind: "plan_approval",
+    title: "Apply the plan?",
+    detail: "",
+    choices: [
+      { label: "Approve", decision: "approve" },
+      { label: "Reject", decision: "reject" },
+    ],
+  });
+  assert.notEqual(question, null);
+  const approved = recordAnswer(base, question as never, "Approve", 2);
+  assert.equal(planApprovedFromLive(approved), true);
+  const rejected = recordAnswer(base, question as never, "Reject", 2);
+  assert.equal(planApprovedFromLive(rejected), false);
+  // A non-plan answer does not decide the plan state.
+  const other = readQuestion({
+    question_id: "q2",
+    kind: "sensitive_write",
+    title: "Write?",
+    detail: "",
+    choices: [{ label: "Approve", decision: "approve" }],
+  });
+  assert.equal(planApprovedFromLive(recordAnswer(base, other as never, "Approve", 2)), null);
 });
