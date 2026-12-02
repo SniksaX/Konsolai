@@ -2646,6 +2646,11 @@ export function App(): React.ReactElement {
             }
             return mkdir.call(client, request);
           }}
+          {...(client?.fsWorkspace !== undefined
+            ? {
+                fsWorkspace: (path: string) => client.fsWorkspace?.(path) ?? Promise.resolve(null),
+              }
+            : {})}
           onCancel={() => {
             setPickerOpen(false);
           }}
