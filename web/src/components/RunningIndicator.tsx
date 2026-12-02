@@ -56,7 +56,6 @@ export function RunningTurnRow({ view, onFocus, onStop, compact = false }: Runni
         </span>
         <span className="running-row__meta">
           <span className="running-row__workspace">{name}</span>
-          <span className="running-row__model">{view.model.length > 0 ? view.model : "main"}</span>
           <span className="running-row__elapsed">{formatElapsed(view.elapsedMs)}</span>
         </span>
         {tools.length > 0 && !compact ? (
