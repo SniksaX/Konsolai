@@ -2,10 +2,8 @@ import * as React from "react";
 import type { Bootstrap, ProjectGroup, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx, formatAge, statusLabel } from "../format";
-import { RunningList } from "./RunningIndicator";
 import {
   IconCheck,
-  IconChevron,
   IconClose,
   IconEdit,
   IconFolder,
@@ -43,11 +41,13 @@ export interface SidebarProps {
   /** R8/R13: running turns and their per-session markers/stops. */
   readonly runningSessions?: ReadonlySet<string>;
   readonly runningViews?: readonly RunningTurnView[];
-  readonly onFocusSession?: (sessionId: string) => void;
   readonly onStopTurn?: (turnId: string) => void;
   /** R5/R9 entry points (shown only when wired). */
   readonly onOpenFolder?: () => void;
   readonly onOpenSettings?: () => void;
+  /** WEB-24 F1: the sidebar Running action toggles the same right Details panel. */
+  readonly runningPanelOpen?: boolean;
+  readonly onToggleRunningPanel?: () => void;
 }
 
 function sessionTitle(session: SessionSummary): string {
@@ -78,14 +78,14 @@ export function Sidebar({
   actionsBusy = false,
   runningSessions = new Set<string>(),
   runningViews = [],
-  onFocusSession,
   onStopTurn,
   onOpenFolder,
   onOpenSettings,
+  runningPanelOpen = false,
+  onToggleRunningPanel,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
-  const [runningOpen, setRunningOpen] = React.useState(true);
   const runningBySession = new Map(runningViews.map((view) => [view.sessionId, view]));
   return (
     <aside className="sidebar" aria-label="Sessions">
@@ -266,22 +266,15 @@ export function Sidebar({
             <button
               type="button"
               className="sidebar__running-title"
-              aria-expanded={runningOpen}
-              onClick={() => {
-                setRunningOpen((value) => !value);
-              }}
+              aria-expanded={runningPanelOpen}
+              aria-controls="details-panel"
+              title="Show the running turns in the Details panel"
+              onClick={onToggleRunningPanel ?? (() => undefined)}
             >
-              <IconChevron className={cx("chevron", runningOpen && "chevron--open")} />
+              <span className="pulse-dot" aria-hidden="true" />
               Running <span className="badge badge--active">{runningViews.length}</span>
+              <span className="muted sidebar__running-hint">Details</span>
             </button>
-            {runningOpen ? (
-              <RunningList
-                views={runningViews}
-                compact
-                onFocus={onFocusSession ?? (() => undefined)}
-                onStop={onStopTurn ?? (() => undefined)}
-              />
-            ) : null}
           </section>
         ) : null}
         <div className="sidebar__footer-actions">
@@ -296,8 +289,8 @@ export function Sidebar({
             </button>
           ) : null}
           {onOpenSettings !== undefined ? (
-            <button type="button" className="icon-button sidebar__settings" aria-label="Settings" title="Settings" onClick={onOpenSettings}>
-              <IconGear />
+            <button type="button" className="button button--ghost button--small sidebar__settings" onClick={onOpenSettings}>
+              <IconGear /> Settings
             </button>
           ) : null}
         </div>
