@@ -544,7 +544,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// re-read the live profile so this request filters with the policy
 			// the user has now, not the one captured at process start.
 			r.MCPRuntime.UseProfile(r.Profile)
-			if extra, mcpErr := r.MCPRuntime.ToolsFor(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), req.Yes, r.MCPPrivateConfirm); mcpErr == nil {
+			// G2(b): a private MCP server's results need the same explicit
+			// consent as a remote model, so --yes/approve-all never passes the
+			// gate: only the explicit confirmation hook can say yes.
+			if extra, mcpErr := r.MCPRuntime.ToolsFor(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
 				}
