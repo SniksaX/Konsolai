@@ -99,11 +99,12 @@ func TestMixedRolesRemoteMainCallWorks(t *testing.T) {
 	config.ResetRemoteState()
 	t.Cleanup(config.ResetRemoteState)
 	prompts := 0
+	config.SetRemoteInteractive(func() bool { return true })
 	config.SetRemotePrompt(func(string) (bool, error) {
 		prompts++
 		return true, nil
 	})
-	t.Cleanup(func() { config.SetRemotePrompt(nil) })
+	t.Cleanup(func() { config.SetRemoteInteractive(nil); config.SetRemotePrompt(nil) })
 
 	mainSrv := newMixedRoleServer(t, "ok from main")
 	fastSrv := newMixedRoleServer(t, "local fast")
@@ -131,8 +132,8 @@ func TestMixedRolesRemoteMainCallWorks(t *testing.T) {
 	if fastSrv.chatCalls.Load() != 0 {
 		t.Fatalf("the low-effort answer wrongly used fast: %d chat calls", fastSrv.chatCalls.Load())
 	}
-	if prompts != 0 {
-		t.Fatalf("--yes asked for a confirmation %d times", prompts)
+	if prompts != 1 {
+		t.Fatalf("the remote confirmation asked %d times, want the explicit question", prompts)
 	}
 	if c.ModelRemote("fast") {
 		t.Fatal("the fast role is not local")
@@ -181,6 +182,9 @@ func TestMixedRolesRemoteMainBlockedBeforeAnyRequest(t *testing.T) {
 func TestMixedRolesRemoteRoleListBlocksMain(t *testing.T) {
 	config.ResetRemoteState()
 	t.Cleanup(config.ResetRemoteState)
+	config.SetRemoteInteractive(func() bool { return true })
+	config.SetRemotePrompt(func(string) (bool, error) { return true, nil })
+	t.Cleanup(func() { config.SetRemoteInteractive(nil); config.SetRemotePrompt(nil) })
 
 	mainSrv := newMixedRoleServer(t, "never")
 	fastSrv := newMixedRoleServer(t, "never")
