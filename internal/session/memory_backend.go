@@ -234,6 +234,50 @@ func (m *Memory) CloseDeadOwnedSessions(_ context.Context, me store.Owner, unkno
 	return closed, nil
 }
 
+func (m *Memory) UnknownOwnerActiveSessions(_ context.Context, profile string, before time.Time) ([]store.UnknownOwnerSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	out := make([]store.UnknownOwnerSession, 0, 8)
+	for id, s := range m.sessions {
+		if s.Status != "active" || s.OwnerHost != "" || s.Profile != profile {
+			continue
+		}
+		if !s.LastActivity.Before(before) {
+			continue
+		}
+		out = append(out, store.UnknownOwnerSession{ID: id, CWD: s.CWD, LastActivity: s.LastActivity})
+	}
+	if len(out) > store.DeadSessionScanLimit {
+		out = out[:store.DeadSessionScanLimit]
+	}
+	return out, nil
+}
+
+func (m *Memory) CloseSessionsAborted(_ context.Context, ids []string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	var closed int64
+	for _, id := range ids {
+		s, ok := m.sessions[id]
+		if !ok || s.Status != "active" || s.OwnerHost != "" {
+			continue
+		}
+		s.Status = "aborted"
+		ended := now
+		s.EndedAt = &ended
+		s.LastActivity = now
+		closed++
+	}
+	return closed, nil
+}
+
 func (m *Memory) RecordAction(context.Context, store.ActionIn) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
