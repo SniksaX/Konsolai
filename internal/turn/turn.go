@@ -136,8 +136,13 @@ type Request struct {
 	// falls back to the local last-session file. A new session therefore starts
 	// empty, and a continued one sees only its own stored messages.
 	FullHistory bool
-	KeepOpen    bool
-	Cwd         string
+	// ReuseUserMessage marks a regenerated turn: the stored conversation already
+	// ends with the user message being re-run, so the turn must not append a
+	// second user row. The model prompt still carries that message once; only
+	// the recorder write is suppressed.
+	ReuseUserMessage bool
+	KeepOpen         bool
+	Cwd              string
 }
 
 type Result struct {
