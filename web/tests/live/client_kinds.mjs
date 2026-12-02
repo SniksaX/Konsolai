@@ -115,6 +115,7 @@ async function exchangeToken() {
 
 const CASES = [
   ["plan_approval", ["Yes", "No", "Yes for all", "Quit"]],
+  ["confirm_action", ["Yes", "No", "Yes for all", "Quit"]],
   ["outside_plan", ["Yes", "No", "Yes for all", "Quit"]],
   ["run_confirm", ["Yes", "No", "Yes for all", "Quit"]],
   ["set_confirm", ["Yes", "No", "Yes for all", "Quit"]],
