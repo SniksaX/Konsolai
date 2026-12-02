@@ -12,6 +12,9 @@ import {
   removeActiveTurn,
   runningCount,
   runningSessionIds,
+  approvalForTurn,
+  isTerminalTurn,
+  rememberTerminalTurn,
   runningTurnViews,
   sameTurnIds,
   sessionActivityLabel,
@@ -198,4 +201,33 @@ test("formatElapsed is compact and defensive", () => {
   assert.equal(formatElapsed(65_000), "1m 5s");
   assert.equal(formatElapsed(null), "0ms");
   assert.equal(formatElapsed(Number.NaN), "0ms");
+});
+
+test("F1 approvalForTurn carries the session mode and only falls back for drafts", () => {
+  // A session's own approval_mode always wins over the process default.
+  assert.equal(approvalForTurn("ask", "all_safe"), "ask");
+  assert.equal(approvalForTurn("all_safe", "ask"), "all_safe");
+  // A brand-new draft (no session detail yet) uses the process default.
+  assert.equal(approvalForTurn(undefined, "all_safe"), "all_safe");
+  assert.equal(approvalForTurn(undefined, "ask"), "ask");
+  assert.equal(approvalForTurn(undefined, undefined), "ask");
+  assert.equal(approvalForTurn(null, "nonsense" as never), "ask");
+});
+
+test("F11 rememberTerminalTurn keeps finished ids bounded and queryable", () => {
+  const finished = new Set<string>();
+  assert.equal(isTerminalTurn(finished, "turn-1"), false);
+  rememberTerminalTurn(finished, "turn-1");
+  assert.equal(isTerminalTurn(finished, "turn-1"), true);
+  // Re-remembering moves the id to the newest position and does not duplicate.
+  rememberTerminalTurn(finished, "turn-1");
+  assert.deepEqual([...finished], ["turn-1"]);
+  rememberTerminalTurn(finished, "", 200);
+  assert.equal(finished.size, 1);
+  for (let index = 0; index < 205; index += 1) {
+    rememberTerminalTurn(finished, `t-${index}`, 5);
+  }
+  assert.equal(finished.size, 5);
+  assert.equal(isTerminalTurn(finished, "turn-1"), false);
+  assert.equal(isTerminalTurn(finished, "t-204"), true);
 });
