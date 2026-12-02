@@ -82,11 +82,11 @@ func TestMigration0010UpgradesSchema9(t *testing.T) {
 		t.Fatal(err)
 	}
 	ver, err = s.SchemaVersion(context.Background())
-	if err != nil || ver != 12 {
+	if err != nil || ver != 13 {
 		t.Fatalf("schema after upgrade %d err=%v", ver, err)
 	}
 	latest, err := LatestVersion()
-	if err != nil || latest != 12 {
+	if err != nil || latest != 13 {
 		t.Fatalf("latest %d err=%v", latest, err)
 	}
 	var def string
@@ -128,7 +128,7 @@ func TestMigrationVersionsAreContiguous(t *testing.T) {
 			t.Fatalf("migration numbering %v", versions)
 		}
 	}
-	if len(versions) != 12 {
+	if len(versions) != 13 {
 		t.Fatalf("migration count %d", len(versions))
 	}
 }
