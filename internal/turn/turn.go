@@ -130,8 +130,14 @@ type Request struct {
 	// and the project onto a session row the frontend pre-created before the
 	// routing decision (the local web UI).
 	UpdateRouting bool
-	KeepOpen      bool
-	Cwd           string
+	// FullHistory marks a frontend that supplies the complete conversation for
+	// each turn (the local web UI): the turn never pastes a previous exchange
+	// into the request, never routes from the previous turn's context and never
+	// falls back to the local last-session file. A new session therefore starts
+	// empty, and a continued one sees only its own stored messages.
+	FullHistory bool
+	KeepOpen    bool
+	Cwd         string
 }
 
 type Result struct {
