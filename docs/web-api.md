@@ -33,7 +33,7 @@
 }
 ```
 `history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend.
-Since v0.8 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
+Since v0.7.0 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
 
 ## Sessions
 
@@ -169,7 +169,7 @@ Fields that were not stored are `null`. It reads only the SessionService; no new
 
 `GET /events?session=<id>` returns `204 No Content` unless the ACTIVE turn belongs to that session, so a finished session never produces a spurious "not available" error or a replayed stream. Any other event-stream request keeps the SSE contract.
 
-## Session concurrency, workspaces, regenerate, approval mode, config and live visibility (v0.8 contract)
+## Session concurrency, workspaces, regenerate, approval mode, config and live visibility (v0.7.0 contract)
 
 This section is the contract the 0.8 web work implements. The shapes below are additive to the routes above; the page is the only consumer.
 
@@ -208,9 +208,9 @@ New versioned event kinds (terminal sink ignores them; frozen recordings unchang
 ### R7 (client only, no server change)
 The page shows each fact once: model only in the composer selector (name + status dot + cloud icon when remote); top bar only session title, status ("running"/"waiting for you" or nothing when idle), tabs, running indicator and Stop; connection state only when reconnecting/offline; "history not saved" only as a warning when not saved; version moves to the settings About section; sidebar footer keeps only "New session", "Open folder…", settings gear and the collapsible "Running" section.
 
-### Additive clarifications after implementation (v0.8)
+### Additive clarifications after implementation (v0.7.0)
 
-These lines pin the exact behaviour shipped in the v0.8 web work; they add detail to, and never loosen, the sections above.
+These lines pin the exact behaviour shipped in the v0.7.0 web work; they add detail to, and never loosen, the sections above.
 
 As-built workspaces and file browser (R5):
 - `GET /api/workspaces`: `current` is the server's working directory (cleaned); `workspaces` holds the recent distinct session cwds of the configured profile plus `current`, newest activity first (the current workspace wins an exact timestamp tie, then the path is deterministic); each row's `sessions` are that cwd's numbered sessions newest first, and the whole list carries at most 100 sessions. A store failure answers `500 {"error":{"code":"internal","message":"could not list sessions"}}`. Only `GET` is routed; other methods answer `405 {"error":{"code":"bad_request","message":"method not allowed"}}`.
@@ -229,7 +229,7 @@ As-built live visibility (R6, R13):
 - `tool_output` exists for the running `run_shell` tool only; `id` is its tool-call id, `delta` is the stdout/stderr bytes since the previous frame in arrival order, and after 256 KiB exactly one frame with `"truncated": true` is sent and every later delta of that call is dropped. It arrives between that call's `tool_started` and `tool_finished`.
 - `file_changed` carries the cwd-relative display path and is emitted after the matching `tool_finished`. `lines_added`/`lines_removed` are counted from the unified diff (`---`/`+++` headers excluded); an oversized diff is cut on a UTF-8 boundary at 64 KiB and gets the same `[diff truncated: showing the first N of M bytes]` marker the stored file-change view uses, with `original_bytes` reporting the full size. `is_deleted` is always `false` today because no write action produces a deletion as a file change; the field ships for parity so a page does not have to change when one does.
 
-### Final as-built clarifications for v0.8.0 (merged tracks)
+### Final as-built clarifications for v0.7.0 (merged tracks)
 
 Concurrency (R8) as shipped:
 - `GET /api/bootstrap` carries `active_turns` (the same list as `GET /api/turns/active`); the old singular `active_turn` key is gone. A session's own detail keeps `active_turn`.
@@ -250,3 +250,37 @@ Session approval mode (R3) as shipped:
 - The web interactor uses `interaction.NewApprovalModePolicy`, which never auto-answers `sensitive_write`, `run_written_file`, `remote_confirm` or `mcp_private` even under `all_safe`; ordinary plan/confirm/outside-plan questions still auto-approve. The terminal/headless legacy policy is unchanged, so its frozen bytes and `/yes` behaviour stay as before.
 - Live visibility final: the streaming answer also emits the `model_status` frames through `agent.TrackModelStatus` (gated by the sink's `WantsLiveEvents` opt-in, so terminal/headless event lists are unchanged). `file_changed.path` is the tool's display path: normally cwd-relative, but an out-of-project write passes the absolute path through (the stored file-change view uses the same display path); `is_deleted` remains false until a deletion exists as a file change.
 - `konsolai web` gained the `--max-turns N` FLAG (default 4, invalid → exit 2); no config key was added. The settings page's routes are behind the same token/cookie/Host/Origin middleware; a model probe takes the injected welcome-style probe seam, and no key material is ever returned.
+
+## Sidebar layout, workspace open safety, deeper trajectory and favicon (WEB-24 additions)
+
+Sidebar project layout (F4):
+- Migration `0015_project_prefs.sql` creates `project_prefs (profile text NOT NULL, path text NOT NULL, label text NOT NULL DEFAULT '', hidden boolean NOT NULL DEFAULT false, position integer NOT NULL DEFAULT 0, parent text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (profile, path))` (additive; in-memory store mirrors it).
+- `GET /api/project-prefs` → `200 {"profile":"default","projects":[{"path":"/abs","label":"shop","hidden":false,"position":0,"parent":""}]}` (only the configured profile; unknown/unwired 501 as the other history routes).
+- `PUT /api/project-prefs` body `{"path":"/abs","label"?:string,"hidden"?:bool,"parent"?:string|null}` upserts one row and returns the row. `path` must be an absolute directory path stored as given (display key only; the folder is never renamed); `label` is trimmed, 0–80 runes, empty means "use the folder name"; `hidden` defaults to the stored value; `parent` is an absolute path of another top-level project or null/"" for none — one level only (a parent that itself has a parent, itself, or a path that would create a cycle is `400 {"error":{"code":"bad_request","message":"invalid project parent"}}`). Unknown bodies are `400 "invalid project request"`.
+- `PUT /api/project-prefs/order` body `{"paths":["/abs/a","/abs/b"]}` assigns positions 0..n-1 in that order (paths without a stored pref are created) and returns the full list; a malformed body is `400 "invalid project order"`.
+- Mutations are human actions only: cookie + matching loopback Origin, no model-facing tool, no rename of any folder on disk, per-profile isolation.
+- The page merges these prefs with the session-derived project groups: label/hidden/order are the prefs, sessions stay grouped by their cwd. "Show hidden projects" is a page toggle; dragging reorders; dropping onto another project sets `parent` (nest one level).
+
+Folder browsing and workspace opening (F2, F3):
+- `GET /api/fs/list?path=<abs>&hidden=0|1` now lists ANY directory the server process can read, not only `$HOME`/`/tmp`. Without `path` it lists `$HOME`; the path must be absolute and symlink-resolved; directories only, names only, sorted, hidden only with `hidden=1`, at most 1000 entries with `truncated` only when true. Sensitive directories are still refused for the directory itself (and everything below) with `403 {"error":{"code":"forbidden","message":"path is not allowed"}}`: `$HOME/.ssh`, `$HOME/.gnupg`, `$HOME/.aws`, `$HOME/.azure`, `$HOME/.kube`, `$HOME/.docker`, `$HOME/.password-store`, `$HOME/.local/share/keyrings`, the Konsolai secrets directory, `$HOME/.mozilla`, `$HOME/.config/google-chrome`, `$HOME/.config/chromium`, `$HOME/.config/BraveSoftware`, and every `safety.extra_read_deny` prefix. A parent listing may show such a name; selecting it is refused. The same 400 invalid/missing/not-a-directory responses stay.
+- `GET /api/fs/workspace?path=<abs>` checks whether a folder may be OPENED as a workspace and returns `200 {"path":"<resolved>","allowed":true}` when it is safe, or `403 {"error":{"code":"forbidden","message":"<plain reason>"}}` when it is not. A workspace must be an existing, symlink-resolved, writable directory that is NOT one of these roots or anything below them: `/`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/boot`, `/dev`, `/proc`, `/sys`, `/run`, `/var`, `/root`, `/opt`, `/srv`, and every sensitive directory listed above. The message names the reason in plain words (for example `That folder is a system location; the agent could not safely write there. Pick a folder under your home or a project directory.`), never a path list or internals.
+- `POST /api/turns` with `workspace` uses the same workspace rule (`403` with the plain reason) and keeps the existing session-cwd mismatch `400 "workspace does not match the session"`. Browsing and validation are GET-only; opening is a human action with cookie + Origin; no model-facing tool.
+
+Approval mode (F8):
+- No route change. The web-only `interaction.NewApprovalModePolicy` used by the page auto-answers EVERY question kind when the session mode is `all_safe` EXCEPT `sensitive_write`, `run_written_file`, `remote_confirm` and `mcp_private`, which always reach the user (the never-auto rule stays in interaction.Policy only). This includes `outside_plan`, `confirm_action`, plan approvals and command questions. The selector/tooltip text states exactly this.
+
+Deeper trajectory (F9):
+- Migration `0014_trajectory_detail.sql` (additive) creates `llm_calls (id bigserial PRIMARY KEY, session_id uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq integer NOT NULL, turn integer NOT NULL DEFAULT 0, step integer NOT NULL DEFAULT 0, model text NOT NULL DEFAULT '', started_at timestamptz NOT NULL, duration_ms bigint NOT NULL DEFAULT 0, first_token_ms bigint, generation_ms bigint, prompt_tokens integer, completion_tokens integer, reasoning_tokens integer, reasoning_text text NOT NULL DEFAULT '', tool_calls jsonb, created_at timestamptz NOT NULL DEFAULT now())` with `llm_calls (session_id, seq)` unique; in-memory store mirrors it.
+- `GET /api/sessions/{id}/trajectory` keeps its shape and extends every event object with: `turn` (1-based turn number), `step` (1-based model/tool step within the turn), `schema` (`""` for non-tool, the tool name otherwise), `result_preview` (one line, already-capped), `timing` (`null` or `{"started_at":"RFC3339","duration_ms":N,"first_token_ms":N|null,"generation_ms":N|null,"throughput_tps":N|null}`), `tokens` (`null` or `{"prompt":N|null,"completion":N|null,"reasoning":N|null}`), `reasoning` (the provider-returned reasoning text the core already keeps, `null` otherwise), `tool_calls` (`null` or the event's tool-call blocks with `id`,`name`,`arguments`). Fields not recorded are `null`; nothing is invented.
+- New versioned SSE event kind `model_call`: `{"version":1,"type":"model_call","data":{"model":"…","started_at":"RFC3339","duration_ms":N,"first_token_ms":N|null,"generation_ms":N|null,"prompt_tokens":N|null,"completion_tokens":N|null,"reasoning_tokens":N|null,"reasoning":"…or empty","tool_calls":[{"id","name","arguments"}]}}` — emitted after each model call; the terminal/headless sinks ignore it (bytes unchanged). Per-tool timing/args/results are already in `tool_started`/`tool_finished` and the stored actions; the page's tool detail tabs read them from the trajectory response.
+- Terminal bytes and frozen recordings stay unchanged (the new kind is opt-in/ignored, and storage additions are additive).
+
+Attention signals and favicon (F11):
+- `GET /favicon.ico` now serves a real icon (`200`, `image/svg+xml`, same-origin) instead of `204`; the CSP `img-src` allows exactly `'self'` and `data:`. No new API for the ding/badge: the page derives the favicon badge, the tab title prefix and the sidebar marker from its current turn/question state, and stores the ding on/off switch in the page's own settings storage (no config key, no server route).
+
+Turn end summary (F12):
+- No new route; the page renders the agent's stored finish summary in full (markdown, never truncated with an ellipsis) as the final message and builds a "Turn summary" card from the stored turn data (file changes with counts and Changes links, actions with exit codes, visible test results, turn stats for duration/tokens). The synthetic stored finish tool reply with content `not executed: turn ended` is not rendered as a row anymore; real finish replies and the finish summary are. Answered question cards and the collapsed approved plan keep their place in the event order.
+
+Privacy (C1): no route change; the remote-model confirmation must never be auto-answered by approve-all memory or `all_safe` — it is only approved by an explicit answer or the configured privacy setting.
+Shell process groups (F14): no route change; one behaviour fix (documented in `docs/safety.md`): a `run_shell` call's process group is terminated when the call ends, the turn ends or is cancelled, so background children do not survive.
+Version wording (C2): the unreleased web work ships as v0.7.0; public docs/CHANGELOG/AGENTS and page strings say v0.7.0 (or no version).
