@@ -6,11 +6,19 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"sync"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/web"
 )
 
 // The R3 contract: one session carries its own approval mode. GET /api/sessions
@@ -353,4 +361,61 @@ func TestRemoteConfirmDoesNotChangeSessionMode(t *testing.T) {
 	if mode := server.sessionApprovalMode(sessionID); mode != "ask" {
 		t.Fatalf("remote_confirm changed the session mode to %q", mode)
 	}
+}
+
+// startRemoteAllSafeServer is the remote-model server of approval_remote_test
+// started with the page all_safe mode, so R3 can prove the consent question is
+// still asked.
+func startRemoteAllSafeServer(t *testing.T, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startApprovalSite(t, "all_safe", approvalAnswerDecision, func(profile config.Profile, client *llm.Client, _ *testsupport.ScriptedProvider, projectDir string) web.StartTurn {
+		u, err := url.Parse(profile.MainEndpoint())
+		if err != nil {
+			t.Fatal(err)
+		}
+		remote := "http://0.0.0.0:" + u.Port() + "/v1"
+		if !config.URLIsRemote(remote) {
+			t.Fatalf("test endpoint %q is not classified remote", remote)
+		}
+		profile.SetMain(remote, "test", false)
+		profile.Privacy.AllowRemote = true
+		var askMu sync.Mutex
+		var activeAsk interaction.Interactor
+		runtime := corestate.New(corestate.Options{
+			RemotePrompt: func(host string) (bool, error) {
+				askMu.Lock()
+				ask := activeAsk
+				askMu.Unlock()
+				return web.RemotePrompt(ask)(host)
+			},
+			RemoteInteractive: func() bool { return true },
+		})
+		return app.WebStarter(app.WebStarterOptions{
+			Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
+			Runtime: runtime, Version: "test", CWD: projectDir,
+			SetAsk: func(ask interaction.Interactor) {
+				askMu.Lock()
+				activeAsk = ask
+				askMu.Unlock()
+			},
+		})
+	}, replies...)
+}
+
+// TestAllSafeStillAsksRemoteConfirm is the T-reported never-auto leak: the page
+// all_safe mode used to auto-approve the remote-model consent through the legacy
+// policy. The consent question must reach the page even in all_safe mode.
+func TestAllSafeStillAsksRemoteConfirm(t *testing.T) {
+	server := startRemoteAllSafeServer(t, testsupport.ContentMessage("remote answer"))
+	turnID := server.postTurn("hello", "")
+	stream := server.openEvents()
+	defer stream.close()
+	question, frames := nextQuestion(t, stream, "remote_confirm")
+	if !question.choiceDecision("yes") || !question.choiceDecision("no") {
+		t.Fatalf("remote_confirm choices %+v, want yes and no", question.Choices)
+	}
+	server.answerQuestion(turnID, question.QuestionID, "yes")
+	tail := stream.collectUntilClosed()
+	assertTurnOrder(t, append(frames, tail...), 1)
+	assertTurnEnd(t, tail, 0, "finished")
 }
