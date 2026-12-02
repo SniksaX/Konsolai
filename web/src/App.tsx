@@ -2073,58 +2073,6 @@ export function App(): React.ReactElement {
     };
   }, [sidebarOpen, stopTurn, newSession, showShortcuts, turnActive]);
 
-  if (boot.phase === "loading") {
-    return <LoadingApp />;
-  }
-  if (boot.phase === "error") {
-    return (
-      <BootError
-        message={boot.message}
-        onRetry={() => {
-          setRetryKey((key) => key + 1);
-        }}
-      />
-    );
-  }
-
-  const bootstrap = boot.bootstrap;
-  // Without a working /api/status, a bootstrap model still "checking" is shown
-  // as unknown (muted) instead of checking forever.
-  const configuredModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
-    ? bootstrap.models.filter((model): model is ModelInfo => model !== null && typeof model === "object")
-    : [];
-  const displayModels: readonly ModelInfo[] = statusFailed
-    ? configuredModels.map((model) => (model.status === "checking" ? { ...model, status: "unknown" } : model))
-    : statusModels !== null
-      ? statusModels
-          .filter(
-            (model): model is StatusModel =>
-              model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
-          )
-          .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
-      : configuredModels;
-  const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
-  const normalizedSearch = search.trim().toLowerCase();
-  const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
-  const visibleProjects = safeProjects
-    .map((project) => ({
-      ...project,
-      sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
-        (item) =>
-          item !== null &&
-          typeof item === "object" &&
-          (normalizedSearch.length === 0 || (typeof item.title === "string" && item.title.toLowerCase().includes(normalizedSearch))),
-      ),
-    }))
-    .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
-
-  const displayMessages = displayMessagesFor(session, live.optimisticUser);
-  const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
-  const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
-  const trajectoryForView: TrajectoryResponse = {
-    events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
-  };
-
   const restoreRegenSnapshot = React.useCallback((): void => {
     const snapshot = regenSnapshotRef.current;
     if (snapshot !== null) {
@@ -2240,6 +2188,59 @@ export function App(): React.ReactElement {
         setBanner({ message: `Could not check regenerate: ${describeError(error)}`, actions: [] });
       });
   }, [client, session, startRegenerate]);
+
+  if (boot.phase === "loading") {
+    return <LoadingApp />;
+  }
+  if (boot.phase === "error") {
+    return (
+      <BootError
+        message={boot.message}
+        onRetry={() => {
+          setRetryKey((key) => key + 1);
+        }}
+      />
+    );
+  }
+
+  const bootstrap = boot.bootstrap;
+  // Without a working /api/status, a bootstrap model still "checking" is shown
+  // as unknown (muted) instead of checking forever.
+  const configuredModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
+    ? bootstrap.models.filter((model): model is ModelInfo => model !== null && typeof model === "object")
+    : [];
+  const displayModels: readonly ModelInfo[] = statusFailed
+    ? configuredModels.map((model) => (model.status === "checking" ? { ...model, status: "unknown" } : model))
+    : statusModels !== null
+      ? statusModels
+          .filter(
+            (model): model is StatusModel =>
+              model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
+          )
+          .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+      : configuredModels;
+  const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
+  const normalizedSearch = search.trim().toLowerCase();
+  const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
+  const visibleProjects = safeProjects
+    .map((project) => ({
+      ...project,
+      sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
+        (item) =>
+          item !== null &&
+          typeof item === "object" &&
+          (normalizedSearch.length === 0 || (typeof item.title === "string" && item.title.toLowerCase().includes(normalizedSearch))),
+      ),
+    }))
+    .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
+
+  const displayMessages = displayMessagesFor(session, live.optimisticUser);
+  const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
+  const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
+  const trajectoryForView: TrajectoryResponse = {
+    events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
+  };
+
 
   return (
     <div className={cx("shell", sidebarOpen && "shell--sidebar-open")}>
