@@ -108,6 +108,11 @@ type Options struct {
 	// before routing is already attached to its project. Nil leaves the project
 	// unset (in-memory tests and embedders).
 	ProjectID func(ctx context.Context, cwd string) *int64
+
+	// OtherKonsolaiLive is the startup cleanup's seam for "another Konsolai
+	// process is alive on this host". Nil probes the real process list; tests
+	// inject a deterministic answer.
+	OtherKonsolaiLive func() bool
 }
 
 // Server is the local web adapter.
