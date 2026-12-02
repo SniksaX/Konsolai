@@ -92,6 +92,7 @@ test("reduceLive: every known frame type is accepted", () => {
     notice: { level: "info", text: "a notice" },
     turn_ended: { status: "finished", exit_code: 0 },
     model_status: { phase: "streaming", tokens: 3, elapsed_ms: 200 },
+  model_call: { model: "main", duration_ms: 1 },
     tool_output: { id: "call1", delta: "out", truncated: false },
     question: QUESTION,
     context_reset: { reason: "stream restarted" },
@@ -928,4 +929,41 @@ test("F6c a delivered frame clears the stale reconnecting notice", () => {
   assert.equal(recovered.reconnecting, false);
   assert.equal(recovered.notices.some((notice) => notice.text.includes("event stream dropped")), false);
   assert.equal(recovered.streamText, "back");
+});
+
+test("WEB-25 G3 model_call frames become live model-lane trajectory events", () => {
+  let state = createLiveState(NOW);
+  state = reduceLive(state, frame("turn_started", { session: "s1" }, "1"), { now: NOW });
+  state = reduceLive(
+    state,
+    frame(
+      "model_call",
+      {
+        model: "main",
+        started_at: new Date(NOW).toISOString(),
+        duration_ms: 1200,
+        first_token_ms: 300,
+        generation_ms: 900,
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        reasoning_tokens: 5,
+        reasoning: "thinking",
+        tool_calls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+      },
+      "2",
+    ),
+    { now: NOW + 1200 },
+  );
+  const event = state.trajectory.find((item) => item.id.startsWith("live-model-call-"));
+  assert.notEqual(event, undefined);
+  assert.equal(event?.lane, "model");
+  assert.equal(event?.duration_ms, 1200);
+  assert.deepEqual(event?.tokens, { prompt: 10, completion: 20, reasoning: 5 });
+  assert.equal(event?.timing?.first_token_ms, 300);
+  assert.equal(event?.timing?.throughput_tps, null, "throughput is not invented");
+  assert.equal(event?.reasoning, "thinking");
+  assert.equal(event?.tool_calls?.[0]?.name, "read_file");
+  // A later live event keeps both events (unique ids).
+  state = reduceLive(state, frame("model_call", { model: "fast", duration_ms: 500 }, "3"), { now: NOW + 2000 });
+  assert.equal(state.trajectory.filter((item) => item.id.startsWith("live-model-call-")).length, 2);
 });
