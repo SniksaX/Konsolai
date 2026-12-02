@@ -173,6 +173,18 @@ func (s *Store) DeleteRegenerateTail(ctx context.Context, profile, id string) (R
 	}
 	counts.TurnStats = tag.RowsAffected()
 
+	// The deeper trajectory (F9) rows of the re-run turn go with the messages
+	// they describe; the turn number is the count of stored user messages, the
+	// same rule the recorder uses.
+	var lastTurn int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM messages WHERE session_id = $1::uuid AND role = 'user'`, sessionID).Scan(&lastTurn); err != nil {
+		return RegenerateCounts{}, fmt.Errorf("store: regenerate tail: last turn: %w", err)
+	}
+	if _, err := deleteLLMCallsFromTurn(ctx, tx, sessionID, lastTurn); err != nil {
+		return RegenerateCounts{}, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return RegenerateCounts{}, fmt.Errorf("store: regenerate tail: commit: %w", err)
 	}
