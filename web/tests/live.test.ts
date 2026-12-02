@@ -862,3 +862,32 @@ test("reduceLive: file_changed feeds the live Changes view and activity", () => 
   // Malformed frame leaves the state unchanged.
   assert.equal(reduceLive(state, frame("file_changed", null), { now: NOW + 4 }), state);
 });
+
+test("R8: interleaved frames from two sessions reduce into their own state only", () => {
+  // The App keeps one LiveState per session and a per-turn stream handler that
+  // targets only its own session's state; this pins that no frame can bleed.
+  let s1 = createLiveState(NOW);
+  let s2 = createLiveState(NOW);
+  s1 = reduceLive(s1, frame("turn_started", { session: "s1" }, "1"), { now: NOW });
+  s2 = reduceLive(s2, frame("turn_started", { session: "s2" }, "1"), { now: NOW });
+  s1 = reduceLive(s1, frame("text_delta", { text: "one" }, "2"), { now: NOW + 1 });
+  s2 = reduceLive(s2, frame("text_delta", { text: "two" }, "2"), { now: NOW + 1 });
+  s1 = reduceLive(s1, frame("question", QUESTION, "3"), { now: NOW + 2 });
+  s2 = reduceLive(s2, frame("file_changed", { path: "s2.go", diff: "+s2" }, "3"), { now: NOW + 2 });
+  assert.equal(s1.streamText, "one");
+  assert.equal(s2.streamText, "two");
+  assert.equal(s1.question?.question_id, "q1");
+  assert.equal(s2.question, null, "s2 never saw s1's question");
+  assert.equal(s2.liveFileChanges.length, 1);
+  assert.equal(s1.liveFileChanges.length, 0, "s1 never saw s2's file change");
+  const answered = recordAnswer(s1, s1.question ?? readQuestion(QUESTION)!, "Approve", NOW + 3);
+  assert.equal(answered.question, null);
+  assert.equal(s1.answered.length, 0, "the old state is immutable");
+  assert.equal(answered.answered.length, 1);
+  assert.equal(s2.answered.length, 0);
+  // A turn that ends in s2 leaves s1 running.
+  s2 = reduceLive(s2, frame("turn_ended", { status: "finished", exit_code: 0 }, "4"), { now: NOW + 4 });
+  assert.equal(s2.turn, null);
+  assert.notEqual(s1.turn, null);
+  assert.equal(s1.outcome, null);
+});
