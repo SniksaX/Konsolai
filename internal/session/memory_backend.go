@@ -399,6 +399,15 @@ func (m *Memory) UpsertProject(_ context.Context, root string, kinds, commands [
 	return p.id, nil
 }
 
+// createdApprovalMode mirrors the stored column default: an empty mode means
+// ask, and the in-memory backend never stores a mode the schema would refuse.
+func createdApprovalMode(mode string) string {
+	if !ValidApprovalMode(mode) {
+		return ApprovalModeAsk
+	}
+	return mode
+}
+
 func (m *Memory) CreateSession(_ context.Context, ns store.NewSession) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -417,7 +426,7 @@ func (m *Memory) CreateSession(_ context.Context, ns store.NewSession) (string, 
 	m.sessions[id] = &memSession{Session: store.Session{
 		ID: id, Profile: ns.Profile, ProjectID: ns.ProjectID, CWD: ns.CWD, Mode: ns.Mode,
 		Model: ns.Model, Title: redact.String(ns.Title), Status: "active", StartedAt: now, LastActivity: now,
-		ApprovalMode: ApprovalModeAsk,
+		ApprovalMode: createdApprovalMode(ns.ApprovalMode),
 	}}
 	m.order = append(m.order, id)
 	return id, nil
