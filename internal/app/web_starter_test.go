@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -116,23 +117,40 @@ func TestWebStarterRunnerMatchesTheOptions(t *testing.T) {
 }
 
 // TestWebStarterInstallsPerTurnSinkAndQuestions covers the per-turn wiring the
-// page depends on: the shared runner gets the turn's sink and a confirmer that
-// asks the page interactor, and the MCP private-server hook is rebound to that
-// same interactor.
+// page depends on: every turn runs on its own runner, that runner gets the
+// turn's sink and a confirmer that asks the turn's page interactor, and the MCP
+// private-server hook is rebound to the same interactor. The factory runner the
+// entry keeps carries no per-turn state.
 func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	t.Cleanup(func() { config.SetRuntime(nil) })
 	f := newWebStarterFixture(t)
-	var setAsk []interaction.Interactor
-	f.o.SetAsk = func(ask interaction.Interactor) { setAsk = append(setAsk, ask) }
-
-	runner, start := newWebStarter(f.o)
-	if runner.Sink != nil || runner.OpenConfirm != nil {
-		t.Fatal("per-turn hooks were installed before a turn started")
+	var setAskMu sync.Mutex
+	type askCall struct {
+		turnID string
+		ask    interaction.Interactor
+	}
+	var setAsk []askCall
+	f.o.SetAsk = func(turnID string, ask interaction.Interactor) {
+		setAskMu.Lock()
+		setAsk = append(setAsk, askCall{turnID: turnID, ask: ask})
+		setAskMu.Unlock()
+	}
+	var runnersMu sync.Mutex
+	var runners []*turn.Runner
+	f.o.TurnRunner = func(runner *turn.Runner) {
+		runnersMu.Lock()
+		runners = append(runners, runner)
+		runnersMu.Unlock()
 	}
 
-	// The starter's static MCP hook must refuse (no page interactor yet) rather
+	factory, start := newWebStarter(f.o)
+	if factory.Sink != nil || factory.OpenConfirm != nil {
+		t.Fatal("per-turn hooks were installed on the factory runner")
+	}
+
+	// The factory's static MCP hook must refuse (no page interactor yet) rather
 	// than allow a private server by default.
-	if ok, err := runner.MCPPrivateConfirm("private-srv"); ok || err != nil {
+	if ok, err := factory.MCPPrivateConfirm("private-srv"); ok || err != nil {
 		t.Fatalf("MCP private hook before a turn: %v %v", ok, err)
 	}
 
@@ -146,14 +164,27 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	)
 	start(ctx, web.TurnRequest{Text: "hello"}, sink, ask)
 
+	runnersMu.Lock()
+	got := append([]*turn.Runner(nil), runners...)
+	runnersMu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("%d per-turn runners, want 1", len(got))
+	}
+	runner := got[0]
+	if runner == factory {
+		t.Fatal("the turn reused the factory runner instead of a private one")
+	}
 	if runner.Sink != sink {
-		t.Fatal("the turn sink was not installed on the shared runner")
+		t.Fatal("the turn sink was not installed on the per-turn runner")
 	}
 	if runner.OpenConfirm == nil {
-		t.Fatal("the turn confirmer was not installed on the shared runner")
+		t.Fatal("the turn confirmer was not installed on the per-turn runner")
 	}
-	if len(setAsk) != 2 || setAsk[0] != ask || setAsk[1] != nil {
-		t.Fatalf("SetAsk calls %v, want the turn interactor then nil", setAsk)
+	setAskMu.Lock()
+	calls := append([]askCall(nil), setAsk...)
+	setAskMu.Unlock()
+	if len(calls) != 2 || calls[0].ask != ask || calls[1].ask != nil || calls[0].turnID != calls[1].turnID {
+		t.Fatalf("SetAsk calls %v, want the turn interactor then nil for the same turn", calls)
 	}
 	var started, ended bool
 	for _, ev := range sink.Snapshot() {
@@ -168,7 +199,7 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 		t.Fatal("the turn sink did not receive the turn lifecycle events")
 	}
 
-	// The plan question goes through the page interactor.
+	// The plan question goes through the page interactor of this turn.
 	conf, closeConf, err := runner.OpenConfirm(false)
 	if err != nil {
 		t.Fatal(err)
