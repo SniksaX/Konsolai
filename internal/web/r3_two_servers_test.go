@@ -105,11 +105,11 @@ func TestTwoWebServersOwnTheirTurns(t *testing.T) {
 	if sessionA == sessionB {
 		t.Fatalf("both servers used session %q, want distinct session rows", sessionA)
 	}
-	if status, active := serverA.getActiveTurn(); status != http.StatusOK || active.TurnID != turnA || active.SessionID != sessionA {
-		t.Fatalf("server A active turn %d %+v, want %q/%q", status, active, turnA, sessionA)
+	if active := serverA.activeTurnFor(turnA); active == nil || active.SessionID != sessionA {
+		t.Fatalf("server A active turn %+v, want %q/%q", active, turnA, sessionA)
 	}
-	if status, active := serverB.getActiveTurn(); status != http.StatusOK || active.TurnID != turnB || active.SessionID != sessionB {
-		t.Fatalf("server B active turn %d %+v, want %q/%q", status, active, turnB, sessionB)
+	if active := serverB.activeTurnFor(turnB); active == nil || active.SessionID != sessionB {
+		t.Fatalf("server B active turn %+v, want %q/%q", active, turnB, sessionB)
 	}
 
 	// A server cannot stream or cancel the other server's turn by id.
@@ -119,8 +119,8 @@ func TestTwoWebServersOwnTheirTurns(t *testing.T) {
 	if status := postEmpty(t, serverA, "/api/turns/"+turnB+"/cancel"); status != http.StatusNotFound {
 		t.Fatalf("server A cancelled server B's turn: status %d, want 404", status)
 	}
-	if status, active := serverB.getActiveTurn(); status != http.StatusOK || active.TurnID != turnB {
-		t.Fatalf("server B's turn after A cancelled it: %d %+v", status, active)
+	if active := serverB.activeTurnFor(turnB); active == nil {
+		t.Fatalf("server B's turn after A cancelled it is no longer active")
 	}
 	if status := postEmpty(t, serverB, "/api/turns/"+turnA+"/cancel"); status != http.StatusNotFound {
 		t.Fatalf("server B cancelled server A's turn: status %d, want 404", status)
@@ -131,8 +131,8 @@ func TestTwoWebServersOwnTheirTurns(t *testing.T) {
 		t.Fatalf("server A cancel: status %d", status)
 	}
 	assertSingleAbort(t, streamA.collectUntilClosed())
-	if status, active := serverB.getActiveTurn(); status != http.StatusOK || active.TurnID != turnB {
-		t.Fatalf("server B's turn after A stopped: %d %+v", status, active)
+	if active := serverB.activeTurnFor(turnB); active == nil {
+		t.Fatalf("server B's turn after A stopped is no longer active")
 	}
 	if got := serverA.getBounded("/events?turn=" + turnB); got != http.StatusNoContent {
 		t.Fatalf("server A streamed B's turn after its own ended: %d", got)
