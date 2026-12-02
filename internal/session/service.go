@@ -88,6 +88,11 @@ type Service interface {
 	// returns the stored (redacted) title. A missing or foreign id returns
 	// ErrSessionNotFound.
 	RenameSession(ctx context.Context, profile, id, title string) (string, error)
+	// SetSessionApprovalMode stores one session's page approval mode ("ask" or
+	// "all_safe", migration 0013). No other column changes and a mode change
+	// never reorders the session list. An unknown mode returns
+	// ErrInvalidApprovalMode; a missing id returns ErrSessionNotFound.
+	SetSessionApprovalMode(ctx context.Context, id, mode string) error
 }
 
 // UnknownOwnerStaleAfter is how old a session's activity must be before a
