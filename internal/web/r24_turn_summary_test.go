@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 )
@@ -52,19 +53,27 @@ func r24SessionDetailMessages(t *testing.T, server *approvalServer, sessionID st
 	return messages
 }
 
-// r24AssertCompletedSummary checks the stored session of a completed turn.
+// r24AssertCompletedSummary checks the stored session of a completed turn
+// against the merged F12 shape: the finish tool reply carries the real summary
+// (so the tool_calls group stays loadable) and the summary is also the final
+// assistant message with rendered markdown; the synthetic "not executed: turn
+// ended" row never appears.
 func r24AssertCompletedSummary(t *testing.T, server *approvalServer, sessionID string) {
 	t.Helper()
 	messages := r24SessionDetailMessages(t, server, sessionID)
-	missing := 0
-	summaryContent := 0
+	if len(messages) == 0 {
+		t.Fatal("the completed turn stored no messages")
+	}
+	var finishReply map[string]any
+	var summaryRows int
+	var summaryAssistant map[string]any
 	for _, message := range messages {
 		content, _ := message["content"].(string)
 		if strings.Contains(content, llm.MissingToolReply) {
-			missing++
+			t.Fatalf("the completed turn stored the synthetic finish reply: %q", content)
 		}
 		if strings.Contains(content, "Built the shop.") {
-			summaryContent++
+			summaryRows++
 			if !strings.Contains(content, "- wrote main.go") || !strings.Contains(content, "- tests pass") {
 				t.Fatalf("the stored finish summary is not full: %q", content)
 			}
@@ -72,30 +81,44 @@ func r24AssertCompletedSummary(t *testing.T, server *approvalServer, sessionID s
 				t.Fatalf("the stored finish summary is truncated: %q", content)
 			}
 		}
+		if message["role"] == "tool" && message["tool_call_id"] == "finish-1" {
+			finishReply = message
+		}
+		if message["role"] == "assistant" && strings.TrimSpace(content) == strings.TrimSpace(r24FinishSummary) {
+			summaryAssistant = message
+		}
 	}
-	if missing > 0 {
-		t.Skipf("F12 pending: the completed turn still stores %d synthetic %q replies (Track F has not merged the fix)", missing, llm.MissingToolReply)
+	if finishReply == nil {
+		t.Fatal("the stored history has no finish tool reply (the tool_calls group is dangling)")
 	}
-	if summaryContent != 1 {
-		t.Fatalf("the finish summary is stored %d times, want exactly once; messages %+v", summaryContent, messages)
+	if finishReply["content"] != r24FinishSummary {
+		t.Fatalf("finish tool reply %q, want the real summary", finishReply["content"])
+	}
+	if summaryAssistant == nil {
+		t.Fatal("no assistant message carries the finish summary as the answer text")
+	}
+	last := messages[len(messages)-1]
+	if last["role"] != "assistant" || last["content"] != r24FinishSummary {
+		t.Fatalf("last stored message %v, want the finish summary as the final assistant content", last["role"])
+	}
+	if summaryAssistant["content_truncated"] == true {
+		t.Fatal("the assistant finish summary is truncated in the page detail")
+	}
+	html, _ := summaryAssistant["html"].(string)
+	if !strings.Contains(html, "<li>wrote main.go</li>") {
+		t.Fatalf("the page detail has no rendered markdown for the finish summary: %q", html)
+	}
+	if summaryRows != 2 {
+		t.Fatalf("the finish summary is stored in %d rows, want the finish reply and the assistant answer; messages %+v", summaryRows, messages)
 	}
 
-	// Session-detail JSON: the summary once, the synthetic reply never.
+	// Session-detail JSON: no synthetic reply anywhere.
 	resp, raw := server.getRaw("/api/sessions/" + sessionID)
 	if resp != http.StatusOK {
 		t.Fatalf("session detail: status %d body %s", resp, raw)
 	}
-	body := string(raw)
-	if strings.Contains(body, llm.MissingToolReply) {
-		t.Fatalf("the session detail JSON leaks the synthetic turn-end reply: %s", body)
-	}
-	if count := strings.Count(body, "Built the shop."); count != 1 {
-		t.Fatalf("the finish summary appears %d times in the session detail JSON, want once: %s", count, body)
-	}
-	// A real finish reply is rendered markdown for the page: the list markup
-	// must be there (the page shows the summary, not a synthetic row).
-	if !strings.Contains(body, "wrote main.go") {
-		t.Fatalf("the session detail JSON does not render the finish summary: %s", body)
+	if strings.Contains(string(raw), llm.MissingToolReply) {
+		t.Fatalf("the session detail JSON leaks the synthetic turn-end reply: %s", raw)
 	}
 }
 
@@ -156,9 +179,20 @@ func TestR24InterruptedTurnStaysDistinguishable(t *testing.T) {
 	if status, _ := detail["status"].(string); status != "aborted" {
 		t.Fatalf("interrupted session detail status %v, want aborted", detail["status"])
 	}
-	// The synthetic reply is allowed here: the plan call never ran. It is the
-	// completed-turn test above that forbids it.
-	r24SessionDetailMessages(t, server, sessionID)
+	// The interrupted turn must never look completed: no finish summary reaches
+	// the stored transcript, and a dangling finish call (should one exist) uses
+	// the agent's distinct interrupted marker, never the completed summary.
+	for _, message := range r24SessionDetailMessages(t, server, sessionID) {
+		content, _ := message["content"].(string)
+		if strings.Contains(content, r24FinishSummary) {
+			t.Fatalf("an interrupted turn stored a finish summary: %q", content)
+		}
+		if message["role"] == "tool" && message["tool_call_id"] == "finish-1" {
+			if content != agent.FinishInterruptedReply {
+				t.Fatalf("interrupted finish reply %q, want the distinct %q", content, agent.FinishInterruptedReply)
+			}
+		}
+	}
 }
 
 // TestR24PostgresCompletedSummary is the Postgres variant of the F12 gate: the
