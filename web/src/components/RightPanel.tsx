@@ -1,0 +1,85 @@
+import * as React from "react";
+import type { PlanData } from "../types";
+import type { LiveState } from "../live";
+import type { RunningTurnView } from "../turns";
+import { planProgress } from "../plan";
+import { RunningList } from "./RunningIndicator";
+import { IconCheck, IconClose } from "../icons";
+
+export interface RightPanelProps {
+  readonly open: boolean;
+  readonly plan: PlanData | null;
+  readonly live: LiveState | undefined;
+  readonly views: readonly RunningTurnView[];
+  readonly onFocus: (sessionId: string) => void;
+  readonly onStop: (turnId: string) => void;
+  readonly onClose: () => void;
+}
+
+/**
+ * RightPanel is the collapsible side panel (R4): the approved plan with live
+ * progress and the Running section (R13). On narrow windows CSS turns it into
+ * a full overlay with the close button.
+ */
+export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose }: RightPanelProps): React.ReactElement | null {
+  if (!open) {
+    return null;
+  }
+  const progress = planProgress(plan, live);
+  return (
+    <aside className="right-panel" aria-label="Details">
+      <header className="right-panel__header">
+        <h2>Details</h2>
+        <button type="button" className="icon-button" onClick={onClose} aria-label="Close details">
+          <IconClose />
+        </button>
+      </header>
+      {plan !== null ? (
+        <section className="right-panel__section" aria-labelledby="right-panel-plan">
+          <h3 id="right-panel-plan">
+            Plan <span className="muted">{progress.done}/{progress.total}</span>
+          </h3>
+          {progress.files.length > 0 || progress.commands.length > 0 ? (
+            <ul className="plan-progress">
+              {(() => {
+                const currentLabel = progress.current?.label ?? null;
+                const items = [
+                  ...progress.files.map((item) => ({ ...item, kind: "file" })),
+                  ...progress.commands.map((item) => ({ ...item, kind: "command" })),
+                ];
+                return items.map((item) => (
+                  <li
+                    key={`${item.kind}-${item.label}`}
+                    className={
+                      item.done
+                        ? "plan-progress__item plan-progress__item--done"
+                        : item.label === currentLabel
+                          ? "plan-progress__item plan-progress__item--current"
+                          : "plan-progress__item"
+                    }
+                  >
+                    <span className="plan-progress__mark" aria-hidden="true">
+                      {item.done ? <IconCheck /> : "○"}
+                    </span>
+                    <span className="plan-progress__label">{item.label}</span>
+                    <span className="tag tag--plan">{item.kind}</span>
+                  </li>
+                ));
+              })()}
+            </ul>
+          ) : (
+            <p className="muted">No files or commands in this plan.</p>
+          )}
+        </section>
+      ) : null}
+      <section className="right-panel__section" aria-labelledby="right-panel-running">
+        <h3 id="right-panel-running">Running</h3>
+        {views.length === 0 ? (
+          <p className="muted">Nothing is running.</p>
+        ) : (
+          <RunningList views={views} onFocus={onFocus} onStop={onStop} />
+        )}
+      </section>
+    </aside>
+  );
+}
