@@ -21,7 +21,7 @@ func (s *scriptTransport) Ask(_ context.Context, q Question) (Answer, error) {
 func TestPolicyAutoApprovesAcrossKinds(t *testing.T) {
 	tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
 	p := NewPolicy(func() bool { return true }, tr)
-	for _, kind := range []Kind{PlanApproval, OutsidePlan, SetConfirm, RemoteConfirm, MCPPrivate} {
+	for _, kind := range []Kind{PlanApproval, OutsidePlan, SetConfirm, MCPPrivate} {
 		ans, err := p.Ask(context.Background(), Question{Kind: kind})
 		if err != nil {
 			t.Fatal(err)
@@ -103,7 +103,7 @@ func TestNonInteractiveUsesPolicyRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := ChoiceReject
-			if yes && kind != SensitiveWrite && kind != RunWrittenFile {
+			if yes && kind != SensitiveWrite && kind != RunWrittenFile && kind != RemoteConfirm {
 				want = ChoiceApprove
 			}
 			if ans.Choice != want {
