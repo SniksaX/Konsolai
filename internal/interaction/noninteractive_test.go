@@ -29,10 +29,11 @@ func TestNonInteractive(t *testing.T) {
 		if err != nil {
 			t.Fatalf("with --yes %v: %v", q.Kind, err)
 		}
-		// C1 privacy: --yes never approves the remote confirmation, so a
-		// headless frontend refuses it instead.
+		// G2 privacy: --yes never approves a consent that sends data off the
+		// machine (the remote confirmation or the private MCP server), so a
+		// headless frontend refuses those instead.
 		want := Approve
-		if q.Kind == RemoteConfirm {
+		if q.Kind == RemoteConfirm || q.Kind == MCPPrivate {
 			want = Reject
 		}
 		if ans.Decision() != want {
