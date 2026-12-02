@@ -349,6 +349,18 @@ func TestConfigPOSTValidation(t *testing.T) {
 	if cfg.Agent.Approve != "all_safe" {
 		t.Fatalf("approval %q", cfg.Agent.Approve)
 	}
+	// The model role choices are ordinary key-table writes.
+	resp, raw = ss.do(t, http.MethodPost, "/api/config", `{"key":"roles.fast","value":"default"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("role write: %d %s", resp.StatusCode, raw)
+	}
+	cfg, err = ss.svc.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Roles.Fast != "default" {
+		t.Fatalf("roles.fast %q, want default", cfg.Roles.Fast)
+	}
 }
 
 // TestConfigPOSTReadOnlyEnvironment refuses a write to an environment-held key
