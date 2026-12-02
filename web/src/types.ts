@@ -68,7 +68,7 @@ export interface SessionsResponse {
   readonly projects: readonly ProjectGroup[];
 }
 
-export type Role = "user" | "assistant" | "tool";
+export type Role = "user" | "assistant" | "tool" | "system";
 
 export interface ToolCallFunction {
   readonly name: string;
