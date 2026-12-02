@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ApiClient, ApiError } from "./api";
+import { ApiClient, ApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { StreamCloseReason, WebClient } from "./api";
 import { ChatView } from "./components/ChatView";
 import type { DisplayMessage } from "./components/ChatView";
@@ -53,8 +53,11 @@ import {
   updateConfigValue,
 } from "./config";
 import {
+  approvalForTurn,
   DRAFT_SESSION_KEY,
+  isTerminalTurn,
   moveState,
+  rememberTerminalTurn,
   removeActiveTurn,
   runningCount,
   runningSessionIds,
@@ -87,7 +90,9 @@ import {
   recordAnswer,
   reduceLive,
   setOptimisticUser,
+  abandonTurn,
   setReconnecting,
+  settleStoredTurn,
   tickLive,
   visibleTrajectory,
 } from "./live";
@@ -296,6 +301,8 @@ export function App(): React.ReactElement {
   const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
+  // F3: remember that this server has no regenerate routes (404/405/501).
+  const [regenerateUnavailable, setRegenerateUnavailable] = React.useState(false);
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
@@ -317,12 +324,19 @@ export function App(): React.ReactElement {
   const stoppingRef = React.useRef<ReadonlySet<string>>(stoppingIds);
   const probeTurnsRef = React.useRef<(nextClient: WebClient) => Promise<readonly ActiveTurn[]>>(async () => []);
   const attachTurnRef = React.useRef<(nextClient: WebClient, incoming: unknown, select: boolean) => void>(() => undefined);
+  // F11: locally terminal turn ids survive a poll snapshot captured before the
+  // terminal frame, so a finished turn is never re-attached.
+  const terminalTurnIdsRef = React.useRef<Set<string>>(new Set());
   selectedIdRef.current = selectedId;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen;
   liveBySessionRef.current = liveBySession;
   activeTurnsRef.current = activeTurns;
   stoppingRef.current = stoppingIds;
+
+  React.useEffect(() => {
+    setRegenerateUnavailable(false);
+  }, [selectedId]);
 
   // The live view shown in the conversation column is the selected session's
   // own state; background sessions keep their state untouched.
@@ -851,7 +865,7 @@ export function App(): React.ReactElement {
   const attachTurn = React.useCallback(
     (nextClient: WebClient, incoming: unknown, select: boolean): void => {
       const active = readActiveTurn(incoming);
-      if (active === null) {
+      if (active === null || isTerminalTurn(terminalTurnIdsRef.current, active.turn_id)) {
         return;
       }
       setActiveTurns((previous) => upsertActiveTurn(previous, active));
@@ -920,6 +934,9 @@ export function App(): React.ReactElement {
       }
       const nextIds = new Set(next.map((turn) => turn.turn_id));
       for (const turn of next) {
+        if (isTerminalTurn(terminalTurnIdsRef.current, turn.turn_id)) {
+          continue;
+        }
         const key = sessionKey(turn.session_id);
         const state = liveBySessionRef.current[key];
         if (state === undefined || state.turn === null || state.turn.id !== turn.turn_id) {
@@ -1104,13 +1121,10 @@ export function App(): React.ReactElement {
             setSession(detail);
             setSessionError(null);
             setSessionLoading(false);
-            setLiveFor(turnSessionKey, (previous) => ({
-              ...previous,
-              optimisticUser: null,
-              streamText: "",
-              busyLabel: null,
-              stopping: false,
-            }));
+            // F10: the stored detail now owns the conversation; drop the live
+            // activity/trajectory/outcome so tool lines and the finished notice
+            // are not shown twice. The plan/answered state stays for R4.
+            setLiveFor(turnSessionKey, (previous) => settleStoredTurn(previous));
             setAnswering(false);
             try {
               const trail = await client.trajectory(turnSessionKey);
@@ -1137,6 +1151,7 @@ export function App(): React.ReactElement {
   // settleTurn ends one local live turn when the server no longer reports it.
   const settleTurn = React.useCallback(
     (turnId: string, key: string): void => {
+      rememberTerminalTurn(terminalTurnIdsRef.current, turnId);
       const entry = streamsRef.current.get(turnId);
       if (entry !== undefined) {
         entry.close();
@@ -1186,6 +1201,7 @@ export function App(): React.ReactElement {
           refreshSessionsRef.current();
           break;
         case "turn_ended": {
+          rememberTerminalTurn(terminalTurnIdsRef.current, streamTurnId);
           if (entry !== undefined) {
             entry.terminalSeen = true;
           }
@@ -1203,6 +1219,7 @@ export function App(): React.ReactElement {
           break;
         }
         case "stream_closed":
+          rememberTerminalTurn(terminalTurnIdsRef.current, streamTurnId);
           if (entry !== undefined) {
             entry.terminalSeen = true;
           }
@@ -1259,6 +1276,21 @@ export function App(): React.ReactElement {
           },
           onOpen: () => {
             setStreamStates((previous) => ({ ...previous, [turnId]: "live" }));
+            setLiveBySession((previous) =>
+              withState(
+                previous,
+                key,
+                (state) =>
+                  state.reconnecting
+                    ? {
+                        ...state,
+                        reconnecting: false,
+                        notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
+                      }
+                    : state,
+                () => createLiveState(),
+              ),
+            );
           },
           onIdle: () => {
             setStreamStates((previous) => ({ ...previous, [turnId]: "idle" }));
@@ -1407,10 +1439,11 @@ export function App(): React.ReactElement {
   // (PATCH /api/sessions/{id}); other sessions keep their own mode.
   const sessionApproval: ApprovalPolicy = session?.approval_mode ?? approvalMode;
   const changeApproval = React.useCallback(
-    (mode: ApprovalPolicy): void => {
-      const sessionId = selectedIdRef.current;
+    (mode: ApprovalPolicy, targetSessionId?: string): void => {
+      // F8: when this is called from an answer that may arrive after the user
+      // switched sessions, the target id is captured at answer time.
+      const sessionId = targetSessionId !== undefined && targetSessionId.length > 0 ? targetSessionId : selectedIdRef.current;
       if (sessionId === null) {
-        setBanner({ message: "Pick a session before changing the approval mode.", actions: [] });
         return;
       }
       setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, approval_mode: mode } : previous));
@@ -1431,12 +1464,17 @@ export function App(): React.ReactElement {
       });
       const patch = client?.patchSession;
       if (client === null || patch === undefined) {
-        setBanner({ message: "This server does not expose approval mode changes.", actions: [] });
         return;
       }
+      // F2: S3 may not be merged yet. A rejected approval_mode write (400/404/
+      // 405/409/501) just means the server does not advertise it; the optimistic
+      // selector stays and no error banner is shown.
       void patch.call(client, sessionId, { approval_mode: mode }).catch((error: unknown) => {
-        refreshRef.current(sessionId);
-        setBanner({ message: `Could not change the approval mode: ${describeError(error)}`, actions: [] });
+        if (!isApprovalWriteUnsupported(error)) {
+          // Any other failure also keeps the local choice rather than flipping
+          // the selector back under the user.
+          return;
+        }
       });
     },
     [client],
@@ -1480,7 +1518,7 @@ export function App(): React.ReactElement {
         .createTurn({
           text,
           model,
-          approval: approvalMode,
+          approval: approvalForTurn(session?.approval_mode, approvalMode),
           ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
         })
         .then((created) => {
@@ -1522,7 +1560,7 @@ export function App(): React.ReactElement {
         })
         .catch((error: unknown) => {
           setLiveBySession((previous) =>
-            withState(previous, currentKey, (state) => clearActiveTurn(state), () => createLiveState()),
+            withState(previous, currentKey, (state) => abandonTurn(state), () => createLiveState()),
           );
           if (error instanceof ApiError) {
             setBanner({ message: error.message, actions: [] });
@@ -1578,6 +1616,7 @@ export function App(): React.ReactElement {
   const answerQuestion = React.useCallback(
     (decision: Decision): void => {
       const key = sessionKey(selectedIdRef.current);
+      const answeredSessionId = selectedIdRef.current;
       const current = liveBySessionRef.current[key];
       if (client === null || current === undefined || current.turn === null || current.question === null || answering) {
         return;
@@ -1601,12 +1640,12 @@ export function App(): React.ReactElement {
           // R3: answering approve_all optimistically switches this session's
           // selector to Don't ask (never-auto questions never offer it).
           if (decision === "approve_all" && target.choices.some((choice) => choice.decision === "approve_all")) {
-            changeApproval("all_safe");
+            changeApproval("all_safe", answeredSessionId ?? undefined);
           }
         })
         .catch((error: unknown) => {
           setAnswering(false);
-          if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
+          if (isExpiredQuestionError(error)) {
             setLiveBySession((previous) =>
               withState(previous, key, (state) => clearQuestion(state, target.question_id), () => createLiveState()),
             );
@@ -2129,6 +2168,10 @@ export function App(): React.ReactElement {
         .catch((error: unknown) => {
           setRegenBusy(false);
           restoreRegenSnapshot();
+          if (isUnsupportedEndpoint(error)) {
+            setRegenerateUnavailable(true);
+            return;
+          }
           setBanner({ message: `Could not regenerate: ${describeError(error)}`, actions: [] });
         });
     },
@@ -2151,7 +2194,7 @@ export function App(): React.ReactElement {
     }
     const infoApi = client.regenerateInfo;
     if (infoApi === undefined || client.regenerate === undefined) {
-      setBanner({ message: "This server does not expose regenerate.", actions: [] });
+      setRegenerateUnavailable(true);
       return;
     }
     setRegenBusy(true);
@@ -2190,6 +2233,10 @@ export function App(): React.ReactElement {
       })
       .catch((error: unknown) => {
         setRegenBusy(false);
+        if (isUnsupportedEndpoint(error)) {
+          setRegenerateUnavailable(true);
+          return;
+        }
         setBanner({ message: `Could not check regenerate: ${describeError(error)}`, actions: [] });
       });
   }, [client, session, startRegenerate]);
@@ -2325,7 +2372,8 @@ export function App(): React.ReactElement {
                   turnActive={turnActive}
                   history={bootstrap.history}
                   answering={answering}
-                  stopping={live.stopping}
+                  stopping={selectedStopping || live.stopping}
+                  regenerateUnavailable={regenerateUnavailable}
                   outcome={live.outcome}
                   answeredQuestion={answeredQuestion}
                   approvalMode={sessionApproval}
