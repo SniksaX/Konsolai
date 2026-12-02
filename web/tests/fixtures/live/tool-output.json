@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "scenario": "tool-output",
+  "description": "a run_shell printing command: the live stdout tool_output deltas reach the page while the tool runs",
+  "segments": 1,
+  "frames": [
+    {
+      "id": "1",
+      "event": "turn_started",
+      "data": {
+        "data": {
+          "session": "session-1"
+        },
+        "type": "turn_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "2",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "label": "understanding",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "3",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "understanding",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "4",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "5",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "planning",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
+      "event": "plan_shown",
+      "data": {
+        "data": {
+          "plan": {
+            "commands": [
+              "printf hello-live"
+            ],
+            "files": [
+              "live.txt"
+            ],
+            "preview": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+            "steps": [
+              "step one"
+            ],
+            "summary": "plan: show live output"
+          }
+        },
+        "type": "plan_shown",
+        "version": 1
+      }
+    },
+    {
+      "id": "9",
+      "event": "confirm_required",
+      "data": {
+        "data": {
+          "question": {
+            "Choices": [
+              "approve",
+              "reject",
+              "approve_all",
+              "quit"
+            ],
+            "Default": "",
+            "Detail": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+            "Kind": 0,
+            "Title": "plan: show live output"
+          }
+        },
+        "type": "confirm_required",
+        "version": 1
+      }
+    },
+    {
+      "id": "10",
+      "event": "question",
+      "data": {
+        "data": {
+          "choices": [
+            {
+              "decision": "approve",
+              "label": "Yes"
+            },
+            {
+              "decision": "reject",
+              "label": "No"
+            },
+            {
+              "decision": "approve_all",
+              "label": "Yes for all"
+            },
+            {
+              "decision": "quit",
+              "label": "Quit"
+            }
+          ],
+          "default": "reject",
+          "detail": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+          "kind": "plan_approval",
+          "question_id": "q1",
+          "title": "plan: show live output"
+        },
+        "type": "question",
+        "version": 1
+      }
+    },
+    {
+      "id": "11",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "plan-1",
+          "notes": true,
+          "summary": "plan: show live output",
+          "tool": "propose_plan"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "12",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "plan-1",
+          "meta": "plan",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "13",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "14",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "15",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "16",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "17",
+      "event": "tool_started",
+      "data": {
+        "data": {
+          "id": "shell-live",
+          "in_plan": true,
+          "notes": true,
+          "summary": "run: printf hello-live",
+          "tool": "run_shell"
+        },
+        "type": "tool_started",
+        "version": 1
+      }
+    },
+    {
+      "id": "18",
+      "event": "tool_output",
+      "data": {
+        "data": {
+          "delta": "hello-live",
+          "id": "shell-live",
+          "truncated": false
+        },
+        "type": "tool_output",
+        "version": 1
+      }
+    },
+    {
+      "id": "19",
+      "event": "tool_finished",
+      "data": {
+        "data": {
+          "duration_ns": 0,
+          "id": "shell-live",
+          "meta": "exit 0",
+          "ok": true
+        },
+        "type": "tool_finished",
+        "version": 1
+      }
+    },
+    {
+      "id": "20",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "21",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "22",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "label": "working",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "23",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "agent-step",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "24",
+      "event": "answer_ended",
+      "data": {
+        "data": {
+          "kind": "final",
+          "text": "done"
+        },
+        "type": "answer_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "25",
+      "event": "turn_ended",
+      "data": {
+        "data": {
+          "exit_code": 0,
+          "status": "finished"
+        },
+        "type": "turn_ended",
+        "version": 1
+      }
+    },
+    {
+      "id": "26",
+      "event": "stream_closed",
+      "data": {
+        "exit_code": 0,
+        "status": "finished"
+      }
+    }
+  ],
+  "expect": {
+    "final": {
+      "status": "finished",
+      "exit_code": 0
+    },
+    "cards": [
+      "plan",
+      "question:plan_approval",
+      "tool:propose_plan",
+      "tool:run_shell",
+      "answer:final"
+    ]
+  }
+}
