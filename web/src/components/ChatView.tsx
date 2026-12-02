@@ -93,6 +93,8 @@ export interface ChatViewProps {
   readonly activity: readonly LiveActivity[];
   readonly plan: PlanData | null;
   readonly question: Question | null;
+  /** R4: the plan was approved; the plan card collapses in place. */
+  readonly planApproved?: boolean;
   readonly streamText: string;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
@@ -111,6 +113,8 @@ export interface ChatViewProps {
   readonly onStop: () => void;
   readonly onAnswer: (decision: Decision) => void;
   readonly onRegenerate: () => void;
+  /** R2: a regenerate request/dialog is in flight. */
+  readonly regenerating?: boolean;
   readonly onOpenTrajectory: () => void;
   /** WEB-18: server-side slash commands and their results (optional). */
   readonly commands?: readonly CommandInfo[];
@@ -537,6 +541,36 @@ function QuestionCard({
   );
 }
 
+function PlanApprovedCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
+  const [open, setOpen] = React.useState(false);
+  const safe = readPlan(plan);
+  const files = safeArray(safe?.files).length;
+  const commands = safeArray(safe?.commands).length;
+  const steps = safeArray(safe?.steps).length;
+  const parts = [
+    `${files} file${files === 1 ? "" : "s"}`,
+    `${commands} command${commands === 1 ? "" : "s"}`,
+    ...(steps > 0 ? [`${steps} step${steps === 1 ? "" : "s"}`] : []),
+  ];
+  return (
+    <section className="card card--plan-approved" aria-label="Approved plan">
+      <button
+        type="button"
+        className="plan-approved__summary"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((value) => !value);
+        }}
+      >
+        <span className="tag tag--ok">plan approved</span>
+        <span className="plan-approved__text">Plan approved · {parts.join(" · ")}</span>
+        <span className="plan-approved__toggle">{open ? "Hide" : "Show"}</span>
+      </button>
+      {open ? <PlanCard plan={plan} /> : null}
+    </section>
+  );
+}
+
 function AnsweredQuestionCard({ item }: { readonly item: AnsweredQuestionView }): React.ReactElement {
   const safe = readQuestionLoose(item?.question);
   const tag = QUESTION_TAG[safe.kind] ?? (safeText(safe.kind).length > 0 ? humanKind(safe.kind) : "Question");
@@ -575,6 +609,8 @@ function AnswerPanel({
   streaming,
   onCopy,
   onRegenerate,
+  regenerating = false,
+  turnActive = false,
   onOpenTrajectory,
 }: {
   readonly text: string;
@@ -582,6 +618,10 @@ function AnswerPanel({
   readonly streaming: boolean;
   readonly onCopy: (value: string) => void;
   readonly onRegenerate: () => void;
+  /** R2: a regenerate request/dialog is in flight. */
+  readonly regenerating?: boolean;
+  /** R2: disabled while the session already has a running turn. */
+  readonly turnActive?: boolean;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
   const safeHtml = safeText(html);
@@ -609,8 +649,14 @@ function AnswerPanel({
           <button type="button" className="button button--ghost button--small" onClick={() => onCopy(copyValue)}>
             <IconCopy /> Copy
           </button>
-          <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
-            <IconRegenerate className="regenerate-icon" /> Regenerate
+          <button
+            type="button"
+            className="button button--ghost button--small"
+            onClick={onRegenerate}
+            disabled={regenerating || turnActive}
+            aria-busy={regenerating}
+          >
+            <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
           </button>
           <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
             <IconRoute /> View trajectory
@@ -1030,7 +1076,11 @@ export function Composer({
             })}
           </select>
         </label>
-        <label className="field" title="Sent with the turn: ask keeps every confirmation; all_safe auto-approves safe questions only.">
+        <label
+          className="field"
+          title="Ask keeps every confirmation; Don't ask auto-approves safe questions only. Don't ask never covers code-running writes, written-file runs or remote confirmations."
+          aria-label="Session approval mode"
+        >
           <span>Approval</span>
           <select
             value={approvalMode}
@@ -1039,8 +1089,8 @@ export function Composer({
             }}
             disabled={disabled}
           >
-            <option value="ask">ask</option>
-            <option value="all_safe">all_safe</option>
+            <option value="ask">Ask</option>
+            <option value="all_safe">Don&apos;t ask</option>
           </select>
         </label>
         <span className="composer__spacer" />
@@ -1070,6 +1120,7 @@ export function ChatView({
   activity,
   plan,
   question,
+  planApproved = false,
   streamText,
   busyLabel,
   stats,
@@ -1087,6 +1138,7 @@ export function ChatView({
   onStop,
   onAnswer,
   onRegenerate,
+  regenerating = false,
   onOpenTrajectory,
   commands,
   commandRuns,
@@ -1186,7 +1238,9 @@ export function ChatView({
           runs={safeArray(commandRuns)}
           {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})}
         />
-        {plan !== null && !questionUsesPlan(question, plan) ? <PlanCard plan={plan} /> : null}
+        {plan !== null && !questionUsesPlan(question, plan) ? (
+          planApproved ? <PlanApprovedCard plan={plan} /> : <PlanCard plan={plan} />
+        ) : null}
         {question !== null ? (
           <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
         ) : answeredQuestion !== null ? (
@@ -1194,6 +1248,8 @@ export function ChatView({
         ) : null}
         {safeText(streamText).length > 0 ? (
           <AnswerPanel
+            regenerating={regenerating}
+            turnActive={turnActive}
             text={safeText(streamText)}
             html={null}
             streaming={turnActive}
@@ -1214,8 +1270,14 @@ export function ChatView({
             >
               <IconCopy /> Copy answer
             </button>
-            <button type="button" className="button button--ghost button--small" onClick={onRegenerate}>
-              <IconRegenerate className="regenerate-icon" /> Regenerate
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={onRegenerate}
+              disabled={regenerating}
+              aria-busy={regenerating}
+            >
+              <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
             </button>
             <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
               <IconRoute /> View trajectory
