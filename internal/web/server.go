@@ -63,6 +63,18 @@ type TurnRequest struct {
 	// TurnID is the server's id for this turn, handed to the per-turn wiring so
 	// process-wide helpers can address it. json:"-".
 	TurnID string `json:"-"`
+	// ReuseUserMessage marks the regenerate route's turn: the session's stored
+	// conversation already ends with the user message being replayed, so the
+	// core must not append a second user row. Only the regenerate route sets it.
+	ReuseUserMessage bool `json:"reuse_user_message,omitempty"`
+	// BeforeStart, when set, runs under the turn manager's lock after the
+	// per-session and cap checks and after the turn's session resolves, and
+	// before the turn is registered. The regenerate route uses it so its
+	// destructive tail delete happens atomically with the start: a busy session
+	// or a full process cap answers before anything is deleted, and no other
+	// turn can slip in between. A non-zero status aborts the start without
+	// registering the turn. json:"-".
+	BeforeStart func(ctx context.Context) (status int, code, message string) `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
