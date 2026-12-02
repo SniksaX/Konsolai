@@ -43,6 +43,7 @@
 ```
 The web server attaches a new session row to its project when it is created, using the same project upsert the terminal path uses, so the running session never appears in a catch-all group. Projects group by project id and take the working directory basename as their name; when two projects share that basename each name gets its parent directory as a suffix (`shop · /tmp`, `shop · ~/demo`) and the home directory is shown as `~`, never literally. A session whose project cannot be determined goes into one group named `Other`; there is no catch-all `all` group.
 `GET /api/sessions/{id}?limit=<n>&before=<cursor>` → `200`
+A stored user message always holds exactly the text the user sent: model-only context the core adds (the terminal's clarification carry-over, internal reminders) is never stored as the user's words. Internal reminders are stored with `"role": "system"` (the `messages_role_check` accepts `system` since migration `0012_messages_system_role.sql`); the page renders them as a small muted note, not a user bubble, and leaves them out of its message counts and titles. A `finish` call's reply is the turn summary, rendered as a summary line rather than a tool row.
 ```json
 {"id": "…", "title": "…", "status": "…", "created_at": "…", "updated_at": "…",
  "messages": [{"seq": 1, "role": "user|assistant|tool", "content": "…", "html": "<p>…</p>", "tool_calls": [], "tool_call_id": "", "cwd": "…", "content_truncated": false, "content_bytes": 42}],
