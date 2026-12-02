@@ -1,0 +1,257 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/llm"
+)
+
+type modelsResponse struct {
+	Models []struct {
+		Name           string   `json:"name"`
+		Model          string   `json:"model"`
+		Endpoint       string   `json:"endpoint"`
+		Remote         bool     `json:"remote"`
+		KeySet         bool     `json:"key_set"`
+		Roles          []string `json:"roles"`
+		PriceIn        float64  `json:"price_in"`
+		PriceOut       float64  `json:"price_out"`
+		ThinkingKwargs bool     `json:"thinking_kwargs"`
+		Context        int      `json:"context"`
+	} `json:"models"`
+	Roles struct {
+		Main string  `json:"main"`
+		Fast *string `json:"fast"`
+	} `json:"roles"`
+	Providers []string `json:"providers"`
+}
+
+// getModels fetches and decodes the model list.
+func getModels(t *testing.T, ss *settingsServer) modelsResponse {
+	t.Helper()
+	resp, raw := ss.do(t, http.MethodGet, "/api/config/models", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET models: %d %s", resp.StatusCode, raw)
+	}
+	return decode[modelsResponse](t, raw)
+}
+
+// TestConfigModelsGETListsNamesRolesAndNoKey checks the list shape and that no
+// endpoint key crosses it.
+func TestConfigModelsGETListsNamesRolesAndNoKey(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	body := getModels(t, ss)
+	if len(body.Models) != 1 || body.Models[0].Name != "default" {
+		t.Fatalf("models %+v", body.Models)
+	}
+	if body.Roles.Main != "default" || body.Roles.Fast != nil {
+		t.Fatalf("roles %+v", body.Roles)
+	}
+	if len(body.Providers) == 0 {
+		t.Fatal("no provider list")
+	}
+	if strings.Contains(strings.Join(body.Providers, ","), "api_key") {
+		t.Fatal("providers list looks like key material")
+	}
+}
+
+// TestConfigModelsAddEditDelete walks the whole model edit path and checks the
+// roles and the file comments stay consistent.
+func TestConfigModelsAddEditDelete(t *testing.T) {
+	ss := newSettingsServer(t, "# keep me\ndefaults:\n  ui:\n    theme: amber   # inline\n")
+	// Add a fast model.
+	resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"work","endpoint":"http://127.0.0.1:9000/v1","model":"m","roles":["fast"]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("add model: %d %s", resp.StatusCode, raw)
+	}
+	var added struct {
+		Name   string   `json:"name"`
+		Roles  []string `json:"roles"`
+		Remote bool     `json:"remote"`
+	}
+	if err := json.Unmarshal(raw, &added); err != nil {
+		t.Fatal(err)
+	}
+	if added.Name != "work" || strings.Join(added.Roles, ",") != "fast" || added.Remote {
+		t.Fatalf("added %+v", added)
+	}
+	list := getModels(t, ss)
+	if list.Roles.Fast == nil || *list.Roles.Fast != "work" {
+		t.Fatalf("roles after add %+v", list.Roles)
+	}
+	file, err := os.ReadFile(ss.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(file), "# keep me") || !strings.Contains(string(file), "# inline") {
+		t.Fatalf("comments lost:\n%s", file)
+	}
+	// Edit fields without touching the endpoint or the role.
+	resp, raw = ss.do(t, http.MethodPatch, "/api/config/models/work", `{"context":8192,"price_in":0.5}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("edit model: %d %s", resp.StatusCode, raw)
+	}
+	cfg, err := ss.svc.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models["work"].Context != 8192 || cfg.Models["work"].PriceIn != 0.5 {
+		t.Fatalf("edited model %+v", cfg.Models["work"])
+	}
+	if cfg.Roles.Fast != "work" {
+		t.Fatalf("role cleared by edit: %+v", cfg.Roles)
+	}
+	// Delete the fast model: the role is unassigned in the same request.
+	resp, raw = ss.do(t, http.MethodDelete, "/api/config/models/work", "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete model: %d %s", resp.StatusCode, raw)
+	}
+	cfg, err = ss.svc.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Models["work"]; ok || cfg.Roles.Fast != "" {
+		t.Fatalf("delete left %+v", cfg.Roles)
+	}
+	if !strings.Contains(ss.log.String(), "config change: models.work") {
+		t.Errorf("model change not logged: %q", ss.log.String())
+	}
+}
+
+// TestConfigModelsAddProviderPreset applies a provider preset on add.
+func TestConfigModelsAddProviderPreset(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"cloud","provider":"openai"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("provider add: %d %s", resp.StatusCode, raw)
+	}
+	var row struct {
+		Endpoint string `json:"endpoint"`
+		Remote   bool   `json:"remote"`
+		KeySet   bool   `json:"key_set"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(row.Endpoint, "openai.com") || !row.Remote || row.KeySet {
+		t.Fatalf("provider row %+v", row)
+	}
+}
+
+// TestConfigModelsDeleteRules covers the last-model and main-role guards.
+func TestConfigModelsDeleteRules(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	if resp, raw := ss.do(t, http.MethodDelete, "/api/config/models/default", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("delete only model: %d %s", resp.StatusCode, raw)
+	}
+	// A second model can exist next to the built-in default while the default
+	// stays the main role.
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"work","endpoint":"http://127.0.0.1:9/v1"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("add model: %d %s", resp.StatusCode, raw)
+	}
+	if resp, raw := ss.do(t, http.MethodDelete, "/api/config/models/work", ""); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete plain model: %d %s", resp.StatusCode, raw)
+	}
+	// Assign main to a file model, which retires the built-in default, then the
+	// main model cannot be deleted.
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"main2","endpoint":"http://127.0.0.1:9/v1","roles":["main"]}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("add main: %d %s", resp.StatusCode, raw)
+	}
+	if resp, raw := ss.do(t, http.MethodDelete, "/api/config/models/main2", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("delete main model: %d %s", resp.StatusCode, raw)
+	}
+}
+
+// TestConfigModelsValidation refuses malformed add and edit bodies.
+func TestConfigModelsValidation(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	cases := []struct {
+		method string
+		target string
+		body   string
+		status int
+	}{
+		{"POST", "/api/config/models", `{"name":"bad.name","endpoint":"http://127.0.0.1:9/v1"}`, http.StatusBadRequest},
+		{"POST", "/api/config/models", `{"name":"noendpoint"}`, http.StatusBadRequest},
+		{"POST", "/api/config/models", `{"name":"default","endpoint":"http://127.0.0.1:9/v1"}`, http.StatusBadRequest},
+		{"PATCH", "/api/config/models/missing", `{}`, http.StatusNotFound},
+		{"POST", "/api/config/models", `{"name":"x","provider":"nope"}`, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		resp, raw := ss.do(t, tc.method, tc.target, tc.body)
+		if resp.StatusCode != tc.status {
+			t.Errorf("%s %s: status %d, want %d (%s)", tc.method, tc.target, resp.StatusCode, tc.status, raw)
+		}
+	}
+	// The main role cannot be unassigned by an edit.
+	resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/default", `{"roles":[]}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("unassign main: %d %s", resp.StatusCode, raw)
+	}
+}
+
+// TestConfigModelProbe checks the injected probe mapping and the nil-probe
+// checking state.
+func TestConfigModelProbe(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	resp, raw := ss.do(t, http.MethodPost, "/api/config/models/default/probe", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("probe: %d %s", resp.StatusCode, raw)
+	}
+	var online struct {
+		Status    string `json:"status"`
+		LatencyMS *int64 `json:"latency_ms"`
+	}
+	if err := json.Unmarshal(raw, &online); err != nil {
+		t.Fatal(err)
+	}
+	if online.Status != "online" || online.LatencyMS == nil || *online.LatencyMS != 7 {
+		t.Fatalf("probe result %s", raw)
+	}
+	if strings.Contains(string(raw), "localhost:8000") {
+		t.Fatalf("probe response leaks the endpoint: %s", raw)
+	}
+	// A failing probe maps to offline without exposing the error.
+	ConfigureConfig(ConfigWiring{Service: ss.svc, Probe: func(context.Context, string, config.Model) llm.ProbeResult {
+		return llm.ProbeResult{Kind: llm.ProbeUnreachable}
+	}})
+	resp, raw = ss.do(t, http.MethodPost, "/api/config/models/default/probe", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("failing probe: %d %s", resp.StatusCode, raw)
+	}
+	var offline struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &offline); err != nil {
+		t.Fatal(err)
+	}
+	if offline.Status != "offline" {
+		t.Fatalf("failing probe status %q", offline.Status)
+	}
+	// Without a probe the page sees checking and a null latency.
+	ConfigureConfig(ConfigWiring{Service: ss.svc})
+	resp, raw = ss.do(t, http.MethodPost, "/api/config/models/default/probe", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("checking probe: %d %s", resp.StatusCode, raw)
+	}
+	var checking struct {
+		Status    string `json:"status"`
+		LatencyMS *int64 `json:"latency_ms"`
+	}
+	if err := json.Unmarshal(raw, &checking); err != nil {
+		t.Fatal(err)
+	}
+	if checking.Status != "checking" || checking.LatencyMS != nil {
+		t.Fatalf("checking probe %s", raw)
+	}
+	// Unknown model is 404.
+	if resp, _ := ss.do(t, http.MethodPost, "/api/config/models/nope/probe", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown model probe status %d", resp.StatusCode)
+	}
+}
