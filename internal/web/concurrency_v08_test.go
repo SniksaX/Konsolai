@@ -76,10 +76,25 @@ func TestTurnWorkspaceWinsForANewSession(t *testing.T) {
 	if status != http.StatusBadRequest || !strings.Contains(string(raw), "workspace does not match the session") {
 		t.Fatalf("mismatched workspace: status %d body %s", status, raw)
 	}
-	// A relative workspace is refused before the session lookup.
-	status, raw, _, _ = postTurnStatus(t, server, map[string]any{"text": "x", "workspace": "relative/dir"})
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "workspace must be an absolute path") {
-		t.Fatalf("relative workspace: status %d body %s", status, raw)
+	// The workspace uses the file browser's confinement: a relative path and an
+	// absent path are 400, a path outside $HOME//tmp (or a sensitive directory)
+	// is 403, and the error text never leaks the path.
+	for _, tc := range []struct {
+		workspace string
+		want      int
+		text      string
+	}{
+		{"relative/dir", http.StatusBadRequest, "invalid path"},
+		{filepath.Join(workspace, "absent-child"), http.StatusBadRequest, "invalid path"},
+		{"/etc", http.StatusForbidden, "path is not allowed"},
+	} {
+		status, raw, _, _ = postTurnStatus(t, server, map[string]any{"text": "x", "workspace": tc.workspace})
+		if status != tc.want || !strings.Contains(string(raw), tc.text) {
+			t.Fatalf("workspace %q: status %d body %s, want %d %q", tc.workspace, status, raw, tc.want, tc.text)
+		}
+		if strings.Contains(string(raw), tc.workspace) && tc.workspace != "relative/dir" {
+			t.Fatalf("workspace %q error leaks the path: %s", tc.workspace, raw)
+		}
 	}
 }
 
