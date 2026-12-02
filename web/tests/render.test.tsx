@@ -25,7 +25,7 @@ import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { TrajectoryView } from "../src/components/TrajectoryView";
-import { ApiClient, ApiError } from "../src/api";
+import { ApiClient, ApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "../src/api";
 import { readCommandResult } from "../src/commands";
 import type { CommandInfo, CommandRun, ResultItem } from "../src/commands";
 import { KNOWN_FRAME_TYPES, createLiveState, planPreviewAddsDetail, reduceLive } from "../src/live";
@@ -2202,4 +2202,105 @@ test("R4 the live chat renders activity, plan and answer in chronological order"
   assert.equal(toolSecond > plan, true, "the second tool comes after the plan");
   assert.equal(answer > toolSecond, true, "the answer comes last");
   assert.match(html, /chat-live-timeline/);
+});
+
+// ---------------------------------------------------------------------------
+// Independent-review fixes F2/F3/F5/F6/F7/F9/F12.
+// ---------------------------------------------------------------------------
+
+test("F5 ApiClient.activeTurns treats 204 and empty bodies as the idle list", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let call = 0;
+    const responses = [
+      new Response(null, { status: 204 }),
+      new Response("", { status: 200 }),
+      new Response("not json", { status: 200 }),
+      new Response(JSON.stringify({ turns: [{ turn_id: "turn-1" }] }), { status: 200 }),
+    ];
+    globalThis.fetch = (async () => {
+      const response = responses[call];
+      call += 1;
+      return response;
+    }) as unknown as typeof fetch;
+    const client = new ApiClient();
+    assert.deepEqual(await client.activeTurns(), { turns: [] });
+    assert.deepEqual(await client.activeTurns(), { turns: [] });
+    assert.deepEqual(await client.activeTurns(), { turns: [] });
+    assert.deepEqual(await client.activeTurns(), { turns: [{ turn_id: "turn-1" }] });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("F2/F3/F9 status helpers classify unsupported endpoints and expired questions", () => {
+  const unsupported = new ApiError("bad_request", "Not Found", 404);
+  assert.equal(isUnsupportedEndpoint(unsupported), true);
+  assert.equal(isUnsupportedEndpoint(new ApiError("bad_request", "method", 405)), true);
+  assert.equal(isUnsupportedEndpoint(new ApiError("internal", "boom", 501)), true);
+  assert.equal(isUnsupportedEndpoint(new ApiError("internal", "boom", 500)), false);
+  assert.equal(isUnsupportedEndpoint(new Error("nope")), false);
+  assert.equal(isUnsupportedEndpoint(null), false);
+
+  assert.equal(isApprovalWriteUnsupported(new ApiError("bad_request", "invalid body", 400)), true);
+  assert.equal(isApprovalWriteUnsupported(new ApiError("not_found", "not found", 404)), true);
+  assert.equal(isApprovalWriteUnsupported(new ApiError("conflict", "busy", 409)), true);
+  assert.equal(isApprovalWriteUnsupported(new ApiError("internal", "boom", 500)), false);
+  assert.equal(isApprovalWriteUnsupported(new Error("nope")), false);
+
+  assert.equal(isExpiredQuestionError(new ApiError("not_found", "gone", 404)), true);
+  assert.equal(isExpiredQuestionError(new ApiError("bad_request", "question is not pending", 400)), true);
+  assert.equal(isExpiredQuestionError(new ApiError("conflict", "turn is not active", 409)), true);
+  assert.equal(isExpiredQuestionError(new ApiError("bad_request", "invalid decision", 400)), false);
+  assert.equal(isExpiredQuestionError(new Error("nope")), false);
+});
+
+test("F6a the chat footer only warns when history is not saved", () => {
+  const saved = renderChat({ history: "saved" });
+  assert.equal(saved.includes("history saved"), false);
+  const notSaved = renderChat({ history: "not-saved" });
+  assert.match(notSaved, /history not saved/);
+});
+
+test("F7 the composer Stop shows the stopping state", () => {
+  const html = renderChat({ turnActive: true, stopping: true });
+  assert.match(html, /Stopping…/);
+  assert.match(html, /aria-busy="true"/);
+  const idle = renderChat({ turnActive: true, stopping: false });
+  assert.equal(idle.includes("Stopping…"), false);
+  assert.match(idle, /Stop<\/button>/);
+});
+
+test("F3 regenerate is disabled and explained when the server has no such routes", () => {
+  const html = renderChat({ regenerateUnavailable: true });
+  const buttons = html.split("<button").filter((part) => part.includes("Regenerate"));
+  assert.ok(buttons.length >= 1);
+  for (const button of buttons) {
+    const head = button.slice(0, 900);
+    assert.match(head, /disabled=""/);
+    assert.match(head, /Regenerate is not available on this server/);
+  }
+});
+
+test("F12 the command progress bar uses CSS classes, never an inline style", () => {
+  const result = readCommandResult({
+    command: "history",
+    exit_code: 0,
+    result: { version: 1, items: [{ version: 1, type: "progress", data: { label: "indexing", current: 2, total: 5 } }] },
+  });
+  const html = renderToString(React.createElement(CommandResultView, { run: commandRun({ result }) }));
+  assert.equal(html.includes("style="), false, "CSP blocks the style attribute");
+  assert.match(html, /result-progress__bar--25/);
+  assert.match(html, /indexing/);
+});
+
+test("F6b the running rows do not repeat the model name (R7)", () => {
+  const views = [runningView({ model: "qwen3-coder-30b" })];
+  const html = renderToString(
+    React.createElement(RunningIndicator, { views, onFocus: () => undefined, onStop: () => undefined }),
+  );
+  const list = renderToString(React.createElement(RunningList, { views, onFocus: () => undefined, onStop: () => undefined }));
+  assert.equal(list.includes("qwen3-coder-30b"), false);
+  assert.equal(html.includes("qwen3-coder-30b"), false);
+  assert.match(list, /shop/);
 });
