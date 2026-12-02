@@ -778,6 +778,14 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid turn request")
 		return
 	}
+	s.startTurn(w, r, req)
+}
+
+// startTurn validates one already-decoded turn request and starts it through the
+// shared turn manager. The HTTP handler and the regenerate route (which supplies
+// a BeforeStart hook) use the same path, so the per-session 409, the process cap
+// 429 and the workspace/session validation can never diverge.
+func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnRequest) {
 	if len(req.Text) > maxBodyBytes {
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", "turn too large")
 		return
@@ -831,6 +839,19 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, status, code, message)
 		}
 		return
+	}
+	// The regenerate route's destructive pre-step runs here, under the same lock
+	// as the per-session and cap checks: a busy session or a full cap answered
+	// before anything was deleted, and no other turn can start in between.
+	if req.BeforeStart != nil {
+		beforeStatus, beforeCode, beforeMessage := req.BeforeStart(r.Context())
+		if beforeStatus != 0 {
+			s.turnMu.Unlock()
+			if beforeMessage != "" {
+				writeError(w, beforeStatus, beforeCode, beforeMessage)
+			}
+			return
+		}
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
 	s.registerTurnLocked(lt)
