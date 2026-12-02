@@ -136,11 +136,18 @@ func TestR24ModelCallFrameSkip(t *testing.T) {
 			t.Fatalf("stream ended before stream_closed; model frames %v", frameTypes(nil))
 		}
 		if frame.Type == "model_call" {
-			var data map[string]any
-			if err := json.Unmarshal(frame.Data, &data); err != nil {
+			var envelope struct {
+				Version int            `json:"version"`
+				Type    string         `json:"type"`
+				Data    map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(frame.Data, &envelope); err != nil {
 				t.Fatalf("decode model_call frame: %v (data %s)", err, frame.Data)
 			}
-			modelCalls = append(modelCalls, data)
+			if envelope.Version != 1 || envelope.Type != "model_call" || envelope.Data == nil {
+				t.Fatalf("model_call frame envelope %+v, want version 1 and its data block", envelope)
+			}
+			modelCalls = append(modelCalls, envelope.Data)
 		}
 		if frame.Type == "stream_closed" {
 			break
@@ -175,8 +182,18 @@ func r24AssertExtendedTrajectory(t *testing.T, events []r24TrajectoryEvent) {
 			t.Fatalf("turn numbers go backwards: %v", event)
 		}
 		lastTurn = int(turn)
-		if step, ok := event["step"].(float64); !ok || step < 1 {
-			t.Fatalf("event %v has no usable 1-based step", event)
+		step, ok := event["step"].(float64)
+		if !ok {
+			t.Fatalf("event %v has no usable step", event)
+		}
+		lane, _ := event["lane"].(string)
+		if lane == "input" {
+			// Input rows start a turn, not a model/tool step; 0 is the contract.
+			if step < 0 || step != float64(int(step)) {
+				t.Fatalf("input event %v has an invalid step %v", event, step)
+			}
+		} else if step < 1 {
+			t.Fatalf("model/tool event %v has no usable 1-based step", event)
 		}
 		schema, ok := event["schema"].(string)
 		if !ok {
