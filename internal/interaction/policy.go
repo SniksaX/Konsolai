@@ -22,12 +22,42 @@ type Policy struct {
 	autoApprove func() bool
 	transport   Transport
 	approved    map[Kind]bool
+	// approvalMode marks the page's "ask"/"all_safe" predicate: unlike the
+	// terminal/headless approve-all, a mode never auto-answers a consent
+	// question (see approvalModeNeverAuto).
+	approvalMode bool
 }
 
 // NewPolicy wraps transport with an optional per-question auto-approve
-// predicate. A nil predicate never auto-approves.
+// predicate. A nil predicate never auto-approves. This is the terminal and
+// headless /yes policy: approve-all covers every kind except the never-auto
+// code-running writes, including the remote and private-server consents.
 func NewPolicy(autoApprove func() bool, transport Transport) *Policy {
 	return &Policy{autoApprove: autoApprove, transport: transport, approved: map[Kind]bool{}}
+}
+
+// NewApprovalModePolicy is the page approval-mode policy behind
+// interaction.NewInteractor: the predicate means "all_safe", so it answers the
+// ordinary plan and per-action questions without the user but never a consent
+// question. RemoteConfirm and MCPPrivate always reach the transport (the
+// maintainer named the remote confirmation; a private-server consent sends
+// results off the machine too, so it follows the same rule), and
+// NeverAutoAnswered still covers the code-running writes.
+func NewApprovalModePolicy(autoApprove func() bool, transport Transport) *Policy {
+	p := NewPolicy(autoApprove, transport)
+	p.approvalMode = true
+	return p
+}
+
+// approvalModeNeverAuto reports whether the page approval mode must ask this
+// question itself: the consent kinds are never answered by "all_safe".
+func approvalModeNeverAuto(q Question) bool {
+	switch q.Kind {
+	case RemoteConfirm, MCPPrivate:
+		return true
+	default:
+		return false
+	}
 }
 
 // Ask applies the shared rules then delegates to the transport.
@@ -38,7 +68,7 @@ func (p *Policy) Ask(ctx context.Context, q Question) (Answer, error) {
 	if err := ctx.Err(); err != nil {
 		return Answer{}, err
 	}
-	if !q.NeverAutoAnswered() && p.auto() {
+	if !q.NeverAutoAnswered() && !(p.mode() && approvalModeNeverAuto(q)) && p.auto() {
 		return Answer{Choice: ChoiceApprove}, nil
 	}
 	if p.transport == nil {
@@ -55,6 +85,13 @@ func (p *Policy) Ask(ctx context.Context, q Question) (Answer, error) {
 		p.markApproved(q.Kind)
 	}
 	return ans, nil
+}
+
+// mode reports whether this policy is the page approval mode (not /yes).
+func (p *Policy) mode() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.approvalMode
 }
 
 func (p *Policy) auto() bool {
