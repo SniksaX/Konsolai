@@ -86,6 +86,38 @@ func LoadCompacted(ctx context.Context, mem *memory.Guard, sessionID, profile, c
 	return nil
 }
 
+// LoadStoredHistory loads one session's messages from the session service only:
+// it never falls back to the local last-session file, which belongs to whichever
+// conversation ran last. A frontend that supplies the full history uses it so a
+// new or continued session can never read another session's content.
+func LoadStoredHistory(ctx context.Context, mem *memory.Guard, sessionID string) []llm.Message {
+	if sessionID == "" || mem == nil || mem.Service() == nil {
+		return nil
+	}
+	svc := mem.Service()
+	sess, err := svc.SessionByID(ctx, sessionID)
+	msgs, merr := svc.LoadMessages(ctx, sessionID)
+	if merr != nil {
+		mem.Fail(merr)
+		return nil
+	}
+	llmMsgs := memory.ToLLM(msgs)
+	if err == nil && sess.CompactSummary != "" {
+		var rest []store.Message
+		upto := 0
+		if sess.CompactedUpto != nil {
+			upto = *sess.CompactedUpto
+		}
+		for _, m := range msgs {
+			if m.Seq > upto {
+				rest = append(rest, m)
+			}
+		}
+		return repairHistory(HistoryWithSummary(memory.ToLLM(rest), sess.CompactSummary, 0))
+	}
+	return repairHistory(llmMsgs)
+}
+
 // repairHistory makes a history loaded from the store or the local last session
 // valid for a model request. An older interrupted run may have left an
 // assistant tool_calls message without all its replies.
