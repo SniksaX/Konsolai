@@ -45,7 +45,7 @@ func TestApprovalModePolicyEveryKindMatrix(t *testing.T) {
 		}{{"ask", false}, {"all_safe", true}} {
 			t.Run(mode.name+"/"+kind.String(), func(t *testing.T) {
 				tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
-				p := NewApprovalModePolicy(func() bool { return mode.auto }, tr)
+				p := NewApprovalModePolicy(mode.auto, tr)
 				ans, err := p.Ask(context.Background(), Question{Kind: kind, Choices: []Choice{ChoiceApprove, ChoiceReject}})
 				if err != nil {
 					t.Fatal(err)
