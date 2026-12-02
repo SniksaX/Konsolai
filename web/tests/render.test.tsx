@@ -21,6 +21,7 @@ import { RegenerateDialog } from "../src/components/RegenerateDialog";
 import { WorkspacePicker } from "../src/components/WorkspacePicker";
 import { SettingsPage } from "../src/components/SettingsPage";
 import { assertWebClientContract } from "../src/api";
+import { mergeOptimisticSession } from "../src/history";
 import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
@@ -501,10 +502,18 @@ test("R13 RunningIndicator and RunningList show phases, live output and stops", 
     runningView({ turnId: "turn-2", sessionId: "session-2", waitingForAnswer: true, phase: "thinking" }),
   ];
   const indicator = renderToString(
-    React.createElement(RunningIndicator, { views, onFocus: () => undefined, onStop: () => undefined }),
+    React.createElement(RunningIndicator, { views, open: false, onToggle: () => undefined }),
   );
   assert.match(indicator, /2(<!-- -->)?\s*running/);
   assert.match(indicator, /aria-expanded="false"/);
+  assert.match(indicator, /aria-controls="details-panel"/);
+  const opened = renderToString(
+    React.createElement(RunningIndicator, { views, open: true, onToggle: () => undefined }),
+  );
+  assert.match(opened, /aria-expanded="true"/);
+  // WEB-24 F1: it is a panel toggle, never a second dropdown list.
+  assert.equal(indicator.includes("running-indicator__menu"), false);
+  assert.equal(indicator.includes('role="menu"'), false);
 
   const list = renderToString(React.createElement(RunningList, { views, onFocus: () => undefined, onStop: () => undefined }));
   assert.match(list, /run_shell/);
@@ -1851,7 +1860,7 @@ test("R3 the composer approval selector is per session and explains never-auto",
   const ask = renderChat({ approvalMode: "ask" });
   assert.match(ask, /<option value="ask" selected="">Ask<\/option>/);
   assert.match(ask, /<option value="all_safe">Don&#x27;t ask<\/option>/);
-  assert.match(ask, /never covers code-running writes, written-file runs or remote confirmations/);
+  assert.match(ask, /never covers code-running writes, written-file runs, remote confirmations or private MCP server consents\./);
   const allSafe = renderChat({ approvalMode: "all_safe" });
   assert.match(allSafe, /<option value="all_safe" selected="">Don&#x27;t ask<\/option>/);
   // The never-auto question kinds still render their cards (no auto answer).
@@ -2514,4 +2523,217 @@ test("ErrorCard keeps the message and names the crashed view", () => {
 test("ErrorCard omits the crashed-view line when the component is unknown", () => {
   const html = renderToString(React.createElement(ErrorCard, { message: "boom" }));
   assert.doesNotMatch(html, /Crashed in/);
+});
+
+// ---------------------------------------------------------------------------
+// WEB-24 F1/F6/F7/F8/F10 shell tests.
+// ---------------------------------------------------------------------------
+
+test("WEB-24 F8 Don't ask hides auto-answered cards and the plan, never-auto kinds stay", () => {
+  const outside = { ...QUESTION, kind: "outside_plan" as never, choices: [{ label: "Approve", decision: "approve" }, { label: "Reject", decision: "reject" }] } as never;
+  const ask = renderChat({ approvalMode: "ask", question: outside });
+  assert.match(ask, /card--question/);
+  const allSafe = renderChat({ approvalMode: "all_safe", question: outside });
+  assert.equal(allSafe.includes("card--question"), false);
+  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private"]) {
+    const card = renderChat({ approvalMode: "all_safe", question: { ...outside, kind } as never });
+    assert.match(card, /card--question/, kind);
+  }
+  // The plan card/approved line is not painted under all_safe (core auto-answers).
+  const plan = { summary: "Plan marker", steps: [], files: [], commands: [] } as never;
+  const askPlan = renderChat({ approvalMode: "ask", plan });
+  assert.match(askPlan, /plan-grid/);
+  const safePlan = renderChat({ approvalMode: "all_safe", plan });
+  assert.equal(safePlan.includes("plan-grid"), false);
+  assert.equal(safePlan.includes("card--plan-approved"), false);
+  // And the answered card for an auto-answered kind is suppressed too.
+  const answeredOutside = { question: outside, label: "Approve" } as never;
+  const safeAnswered = renderChat({ approvalMode: "all_safe", answeredQuestion: answeredOutside });
+  assert.equal(safeAnswered.includes("card--answered"), false);
+  assert.match(renderChat({ approvalMode: "ask", answeredQuestion: answeredOutside }), /card--answered/);
+});
+
+test("WEB-24 F1 both running controls drive one Details panel", () => {
+  const views = [runningView()];
+  const topped = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: true,
+      runningViews: views,
+      panelOpen: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onTogglePanel: () => undefined,
+    }),
+  );
+  assert.match(topped, /running-indicator__toggle/);
+  assert.match(topped, /aria-expanded="false"/);
+  assert.match(topped, /aria-controls="details-panel"/);
+  const toppedOpen = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: true,
+      runningViews: views,
+      panelOpen: true,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onTogglePanel: () => undefined,
+    }),
+  );
+  assert.match(toppedOpen, /aria-expanded="true"/);
+  const sidebarHtml = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects: [],
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+      runningViews: views,
+      runningPanelOpen: false,
+      onToggleRunningPanel: () => undefined,
+    } as never),
+  );
+  assert.match(sidebarHtml, /sidebar__running-title/);
+  assert.match(sidebarHtml, /aria-expanded="false"/);
+  assert.match(sidebarHtml, /aria-controls="details-panel"/);
+  assert.equal(sidebarHtml.includes("running-list"), false, "no second bottom-left running panel");
+  const panel = renderToString(
+    React.createElement(RightPanel, {
+      open: true,
+      plan: null,
+      live: createLiveState(NOW),
+      views,
+      onFocus: () => undefined,
+      onStop: () => undefined,
+      onClose: () => undefined,
+    }),
+  );
+  assert.equal((panel.match(/id="details-panel"/g) ?? []).length, 1);
+  assert.equal(
+    renderToString(React.createElement(RightPanel, { open: false, plan: null, live: createLiveState(NOW), views, onFocus: () => undefined, onStop: () => undefined, onClose: () => undefined })),
+    "",
+  );
+});
+
+test("WEB-24 F6 a new session row and title appear immediately", () => {
+  const optimistic = { id: "optimistic:new-session", title: "Fix the retry first", workspace: "/home/u/shop" };
+  const projects = mergeOptimisticSession([], optimistic);
+  const sidebarHtml = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects,
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+    } as never),
+  );
+  assert.match(sidebarHtml, /Fix the retry first/);
+  const top = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: null,
+      titleOverride: "Fix the retry first",
+      tab: "chat",
+      turnActive: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    }),
+  );
+  assert.match(top, /<h1>Fix the retry first<\/h1>/);
+});
+
+test("WEB-24 F7 the sidebar close and the menu button are always rendered", () => {
+  const sidebarHtml = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects: [],
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+    } as never),
+  );
+  assert.match(sidebarHtml, /aria-label="Close sessions"/);
+  const top = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    }),
+  );
+  assert.match(top, /aria-label="Open sessions"/);
+});
+
+test("WEB-24 F10 Settings is discoverable in the sidebar and the top-bar menu", () => {
+  const sidebarHtml = renderToString(
+    React.createElement(Sidebar, {
+      bootstrap: BOOTSTRAP,
+      projects: [],
+      selectedId: null,
+      search: "",
+      onSearch: () => undefined,
+      onSelect: () => undefined,
+      onNewSession: () => undefined,
+      onClose: () => undefined,
+      onOpenSettings: () => undefined,
+    } as never),
+  );
+  assert.match(sidebarHtml, /Settings<\/button>/);
+  const closed = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      menuOpen: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onToggleMenu: () => undefined,
+      onCloseMenu: () => undefined,
+      onOpenSettings: () => undefined,
+    }),
+  );
+  assert.match(closed, /aria-haspopup="menu"/);
+  assert.match(closed, /aria-expanded="false"/);
+  assert.equal(closed.includes('role="menu"'), false);
+  const open = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      menuOpen: true,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onToggleMenu: () => undefined,
+      onCloseMenu: () => undefined,
+      onOpenSettings: () => undefined,
+    }),
+  );
+  assert.match(open, /role="menu"/);
+  assert.match(open, /role="menuitem"/);
+  assert.match(open, /(<!-- -->)?Settings<\/button>/);
+  assert.match(open, /aria-expanded="true"/);
+  assert.match(open, /aria-haspopup="menu"/);
 });
