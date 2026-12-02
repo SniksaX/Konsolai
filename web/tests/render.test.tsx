@@ -3049,3 +3049,197 @@ test("WEB-24 F4 the sidebar renders project labels, nesting, hidden toggle and d
   assert.match(html, /aria-label="Hide project Alpha shop"/);
   assert.match(html, /title="Drag to reorder; Alt\+drop to nest one level"/);
 });
+
+// ---------------------------------------------------------------------------
+// WEB-25 G3: Trajectory page (lanes, filters, rows, detail tabs).
+// ---------------------------------------------------------------------------
+
+const G3_TIMING = {
+  started_at: NOW_ISO,
+  duration_ms: 2000,
+  first_token_ms: 400,
+  generation_ms: 1600,
+  throughput_tps: 25,
+};
+
+const G3_EVENTS: readonly TrajectoryEvent[] = [
+  {
+    id: "u1",
+    kind: "USER",
+    lane: "input",
+    summary: "Fix the retry",
+    detail: "why it fails",
+    start: NOW_ISO,
+    duration_ms: 0,
+    tokens: 5,
+    result: null,
+    turn: 1,
+    step: 0,
+  },
+  {
+    id: "m1",
+    kind: "ASSISTANT",
+    lane: "model",
+    summary: "model call",
+    detail: null,
+    start: NOW_ISO,
+    duration_ms: 2000,
+    tokens: { prompt: 100, completion: 40, reasoning: 10 },
+    result: null,
+    turn: 1,
+    step: 1,
+    timing: G3_TIMING,
+    reasoning: "thinking hard",
+    tool_calls: [{ id: "call-1", name: "read_file", arguments: '{"path":"a.go"}' }],
+    result_preview: "read a.go",
+  },
+  {
+    id: "t1",
+    kind: "TOOL",
+    lane: "tools",
+    summary: "read_file a.go",
+    detail: "payload arguments here",
+    start: NOW_ISO,
+    duration_ms: 50,
+    tokens: 3,
+    result: "file content",
+    result_preview: "preview file",
+    schema: "read_file",
+    turn: 1,
+    step: 2,
+  },
+  {
+    id: "t2",
+    kind: "TOOL",
+    lane: "tools",
+    summary: "missing data",
+    detail: null,
+    start: null,
+    duration_ms: null,
+    tokens: null,
+    result: null,
+    turn: null,
+    step: null,
+  },
+];
+
+test("G3 the trajectory page renders lanes, zoom, rows, Turn · Step and previews", () => {
+  const html = renderTrajectory({ trajectory: { events: G3_EVENTS } } as never);
+  assert.match(html, />Input</);
+  assert.match(html, />Model</);
+  assert.match(html, />Tools</);
+  assert.match(html, /1(<!-- -->)?×/);
+  assert.match(html, /2(<!-- -->)?×/);
+  assert.match(html, /4(<!-- -->)?×/);
+  assert.match(html, /Trajectory filters/);
+  assert.match(html, /Turn 1 · Step 1/);
+  assert.match(html, /read a\.go/);
+  assert.match(html, /preview file/);
+  assert.match(html, /MODEL/);
+  assert.match(html, /event-row--selected/);
+});
+
+test("G3 filters compose, search matches payloads and the empty state appears", () => {
+  const search = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialFilters: { ...{} as never, minDurationMs: 0, turn: null, calls: "all", subcallsOnly: false, search: "read_file" },
+  } as never);
+  assert.match(search, /read_file a\.go/);
+  assert.equal(search.includes('event-row__summary">Fix the retry</'), false);
+  const none = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialFilters: { minDurationMs: 0, turn: null, calls: "all", subcallsOnly: false, search: "nothing-matches" },
+  } as never);
+  assert.match(none, /No events match these filters/);
+  const slow = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialFilters: { minDurationMs: 1000, turn: null, calls: "model", subcallsOnly: false, search: "" },
+  } as never);
+  assert.match(slow, /model call/);
+  assert.equal(slow.includes('event-row__summary">Fix the retry</'), false);
+  const turn2 = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialFilters: { minDurationMs: 0, turn: 2, calls: "all", subcallsOnly: false, search: "" },
+  } as never);
+  assert.match(turn2, /No events match these filters/);
+  const subcalls = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialFilters: { minDurationMs: 0, turn: null, calls: "all", subcallsOnly: true, search: "" },
+  } as never);
+  assert.match(subcalls, /read_file a\.go/);
+  assert.equal(subcalls.includes('event-row__summary">Fix the retry</'), false);
+});
+
+test("G3 tool detail tabs show Payload, Result, Schema, Timing and not-recorded values", () => {
+  const base = { trajectory: { events: G3_EVENTS }, initialSelectedId: "t1" } as never;
+  const payload = renderTrajectory({ ...base, initialTab: "payload" } as never);
+  assert.match(payload, /Payload/);
+  assert.match(payload, /payload arguments here/);
+  const result = renderTrajectory({ ...base, initialTab: "result" } as never);
+  assert.match(result, /preview file/);
+  assert.match(result, /file content/);
+  const schema = renderTrajectory({ ...base, initialTab: "schema" } as never);
+  assert.match(schema, /read_file/);
+  const timing = renderTrajectory({ ...base, initialTab: "timing" } as never);
+  assert.match(timing, /Request timing/);
+  assert.match(timing, /Started/);
+  assert.match(timing, /Total duration/);
+  assert.match(timing, /not recorded/);
+});
+
+test("G3 model detail tabs show Preview, Raw thinking, tool calls, timing and tokens", () => {
+  const base = { trajectory: { events: G3_EVENTS }, initialSelectedId: "m1" } as never;
+  const preview = renderTrajectory({ ...base, initialTab: "preview" } as never);
+  assert.match(preview, /model call/);
+  assert.match(preview, /read_file/);
+  assert.match(preview, /a\.go/);
+  const raw = renderTrajectory({ ...base, initialTab: "raw" } as never);
+  assert.match(raw, /Reasoning \/ thinking/);
+  assert.match(raw, /thinking hard/);
+  assert.match(raw, /Tool-call blocks/);
+  assert.match(raw, /Request timing/);
+  assert.match(raw, /Time to first token/);
+  assert.match(raw, /25 tok\/s/);
+  assert.match(raw, /Prompt tokens/);
+  assert.match(raw, /100/);
+  assert.match(raw, /Tokens/);
+  const summary = renderTrajectory({ ...base, initialTab: "summary" } as never);
+  assert.match(summary, /model call/);
+});
+
+test("G3 partial/null data renders not recorded and live model_call rows appear", () => {
+  const missing = renderTrajectory({
+    trajectory: { events: G3_EVENTS },
+    initialSelectedId: "t2",
+    initialTab: "summary",
+  } as never);
+  assert.match(missing, /not recorded/);
+  assert.match(missing, /Turn not recorded · Step not recorded/);
+  let state = createLiveState(NOW);
+  state = reduceLive(state, { id: "1", type: "turn_started", data: { session: "s1" } }, { now: NOW });
+  state = reduceLive(
+    state,
+    {
+      id: "2",
+      type: "model_call",
+      data: {
+        model: "main",
+        started_at: NOW_ISO,
+        duration_ms: 1200,
+        first_token_ms: 300,
+        generation_ms: 900,
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        reasoning_tokens: 5,
+        reasoning: "live-thinking",
+        tool_calls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+      },
+    },
+    { now: NOW + 1200 },
+  );
+  const live = renderTrajectory({ trajectory: { events: state.trajectory }, live: true, now: NOW + 2000, initialSelectedId: "live-model-call-1", initialTab: "raw" } as never);
+  assert.match(live, /main call/);
+  assert.match(live, /live-thinking/);
+  assert.match(live, /MODEL/);
+  assert.match(live, /tag--live/);
+});
