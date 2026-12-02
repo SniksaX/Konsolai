@@ -289,7 +289,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	stopHeartbeat := startSessionHeartbeat(ctx, mem, sessionID)
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
-	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...)}
+	r.trace = r.beginTrajectory(sessionID)
+	defer r.endTrajectory()
+	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: r.trace}
 	if len(tap.msgs) > 20 {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
@@ -577,6 +579,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Guard:             sg,
 			NamedRoots:        extras,
 			StoredTask:        storedText,
+			CallTrace:         r.callTrace(),
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
@@ -783,7 +786,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	}}
 	tokCap := r.Profile.AnswerEffortCap(string(dec.EffectiveEffort()))
 	answerTools := answerEscalateTools(client, main)
-	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
+	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
 	cut := errors.Is(streamErr, llm.ErrTruncated)
 	if streamErr != nil && !cut && !usedMain && !gate.released {
 		if req.Trace {
@@ -793,14 +796,14 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		usedMain = true
 		gate.reset()
 		answerTools = answerEscalateTools(client, main)
-		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
+		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
 	// The terminal sink renders the answer panel from AnswerEnded. A nil sink
 	// draws nothing, so the core never owns the panel here.
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
-		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.Sink)
+		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
 	modelTime := time.Since(t0)
@@ -918,7 +921,7 @@ func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	if len(sinks) > 0 {
 		sink = sinks[0]
 	}
-	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, sink)
+	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, nil, sink)
 	return out, usage, err
 }
 
@@ -929,7 +932,7 @@ func answerEscalateTools(client, main *llm.Client) []llm.ToolSpec {
 	return []llm.ToolSpec{EscalateTool}
 }
 
-func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, _ bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
+func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, _ bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, trace func(llm.CallTrace), sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
 	if errw == nil {
 		errw = io.Discard
 	}
@@ -996,6 +999,7 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	}
 	msg, usage, err := client.StreamTools(ctx, msgs, tools, llm.ChatOptions{
 		Thinking: think, ThinkingBudget: budget, Temperature: temp, TopP: topP, MaxTokens: maxTok,
+		Trace: trace,
 		OnProgress: func(p llm.Progress) {
 			busySet(agent.ProgressLabel("thinking", p))
 			if progress != nil {
