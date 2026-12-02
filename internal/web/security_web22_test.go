@@ -497,3 +497,54 @@ func TestW22ConfigProbeUsesTheInjectedSeam(t *testing.T) {
 		t.Fatalf("unknown probe code %q (%s)", code, raw)
 	}
 }
+
+// TestW22ActiveTurnRoutesStayBehindTheCookieAndOrigin pins the multi-turn
+// routes' gate independently of the S1 payload shape: GET /api/turns/active
+// answers 200 (list) or the historical 204 once idle, while it and both cancel
+// routes stay behind the cookie, the present-Origin rule and the strict
+// non-GET Origin requirement. The S1 list/409/429 shapes get their own test
+// once that contract merges.
+func TestW22ActiveTurnRoutesStayBehindTheCookieAndOrigin(t *testing.T) {
+	r5Home(t)
+	site := r5Start(t, Options{})
+	loopback := w22LoopbackOrigin(site)
+
+	// The list route is a safe GET: the cookie is enough, an Origin when present
+	// must be loopback, and a foreign Host is always refused.
+	resp, raw := w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "", "")
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("GET /api/turns/active with the cookie: %d %s", resp.StatusCode, raw)
+	}
+	resp, raw = w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "http://evil.example", "")
+	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+	resp, raw = w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "", "evil.example:8080")
+	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+
+	// Process-wide Stop: no cookie is 401 (cookie checked first), a cookie
+	// without the loopback Origin is the strict CSRF 403, a foreign Origin is
+	// 403, and the real page request stops whatever runs (idle: 204).
+	resp, raw = r5DoAnonymous(t, site.base, http.MethodPost, "/api/turns/active/cancel", nil)
+	w22WantCode(t, resp, raw, http.StatusUnauthorized, "unauthorized")
+	resp, raw = w22Do(t, site, http.MethodPost, "/api/turns/active/cancel", nil, "", "")
+	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+	if !strings.Contains(string(raw), "origin header is required") {
+		t.Fatalf("active cancel without Origin body %s", raw)
+	}
+	resp, raw = w22Do(t, site, http.MethodPost, "/api/turns/active/cancel", nil, "http://evil.example", "")
+	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+	resp, raw = w22Do(t, site, http.MethodPost, "/api/turns/active/cancel", nil, loopback, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("active cancel with the page request: %d %s", resp.StatusCode, raw)
+	}
+
+	// Named cancel keeps the same gate; an unknown turn is the plain 404 the
+	// contract documents.
+	resp, raw = r5DoAnonymous(t, site.base, http.MethodPost, "/api/turns/no-such-turn/cancel", nil)
+	w22WantCode(t, resp, raw, http.StatusUnauthorized, "unauthorized")
+	resp, raw = w22Do(t, site, http.MethodPost, "/api/turns/no-such-turn/cancel", nil, "", "")
+	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+	resp, raw = w22Do(t, site, http.MethodPost, "/api/turns/no-such-turn/cancel", nil, loopback, "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown turn cancel: %d %s", resp.StatusCode, raw)
+	}
+}
