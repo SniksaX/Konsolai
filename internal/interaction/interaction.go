@@ -14,6 +14,9 @@ type Kind int
 
 const (
 	PlanApproval Kind = iota
+	// ConfirmAction is a per-action confirmation after the plan (an ordinary
+	// write or command the core asks about); it is not a plan approval.
+	ConfirmAction
 	OutsidePlan
 	RemoteConfirm
 	MCPPrivate
@@ -30,6 +33,8 @@ func (k Kind) String() string {
 	switch k {
 	case PlanApproval:
 		return "plan_approval"
+	case ConfirmAction:
+		return "confirm_action"
 	case OutsidePlan:
 		return "outside_plan"
 	case RemoteConfirm:
@@ -174,6 +179,12 @@ func neverAutoChoices() []Choice {
 
 func yesNoChoices() []Choice {
 	return []Choice{ChoiceYes, ChoiceNo}
+}
+
+// ConfirmActionQuestion asks to confirm one action (a write or a command) after
+// the plan. Detail is the action preview; it is not a plan approval.
+func ConfirmActionQuestion(title, preview string) Question {
+	return Question{Kind: ConfirmAction, Title: title, Detail: preview, Choices: confirmChoices(), Default: ChoiceReject}
 }
 
 // PlanApprovalQuestion asks to approve a plan; Detail is the rendered preview.
