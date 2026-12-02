@@ -222,8 +222,11 @@ func runWebCommand(args []string) int {
 			Models:      models,
 			StatusProbe: statusProbe,
 			Commands:    &web.CommandsOptions{Registry: commands.Default(), Env: commandEnv},
-			Port:        *port,
-			StartTurn:   startTurn,
+			ProjectID: func(ctx context.Context, dir string) *int64 {
+				return turn.UpsertProject(ctx, mem, dir)
+			},
+			Port:      *port,
+			StartTurn: startTurn,
 		},
 		NoOpen: *noOpen,
 	}, func(url string) { fmt.Println(url) })
