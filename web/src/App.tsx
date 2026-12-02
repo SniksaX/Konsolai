@@ -43,6 +43,7 @@ import {
   clearQuestion,
   createLiveState,
   markTurnId,
+  liveTurnCounts,
   readActiveTurn,
   recordAnswer,
   reduceLive,
@@ -847,6 +848,23 @@ export function App(): React.ReactElement {
           // the turn): never lose a pending id already learned from the stream.
           if (created.session_id.length > 0) {
             pendingSessionRef.current = created.session_id;
+            // The row exists from the POST already: select the running turn's
+            // session and show its title/status while the turn runs, instead of
+            // leaving the previous session (or a draft) on screen.
+            const known = selectedIdRef.current;
+            if (known !== created.session_id) {
+              skipSessionLoadRef.current = created.session_id;
+              setSelectedId(created.session_id);
+              setSession({
+                ...draftSession(),
+                id: created.session_id,
+                title: Array.from(text).slice(0, 80).join(""),
+                status: "active",
+              });
+            } else {
+              setSession((previous) => (previous !== null ? { ...previous, status: "active" } : previous));
+            }
+            refreshSessionsRef.current();
           }
           setLive((previous) =>
             markTurnId(previous, created.turn_id, created.session_id.length > 0 ? created.session_id : continueSession ?? ""),
@@ -1585,6 +1603,7 @@ export function App(): React.ReactElement {
                   streamText={live.streamText}
                   busyLabel={live.busyLabel}
                   stats={live.stats}
+                  liveCounts={liveTurnCounts(live)}
                   notices={visibleNotices}
                   turnActive={turnActive}
                   history={bootstrap.history}
