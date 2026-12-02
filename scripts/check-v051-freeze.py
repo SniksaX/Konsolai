@@ -32,7 +32,7 @@ ADDED_ONLY = {
 PAIR_ONLY = {
     "internal/store/report_test.go": (
         "\tif latest != 9 {",
-        "\tif latest != 12 {",
+        "\tif latest != 13 {",
     ),
 }
 CONST_INSERT = re.compile(
@@ -127,6 +127,7 @@ def main() -> int:
             "internal/store/migrations/0010_action_code_running_decisions.sql",
             "internal/store/migrations/0011_session_owner.sql",
             "internal/store/migrations/0012_messages_system_role.sql",
+            "internal/store/migrations/0013_session_approval_mode.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
