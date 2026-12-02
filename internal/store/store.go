@@ -43,6 +43,23 @@ type OpenOptions struct {
 	SearchPath     string
 }
 
+// The per-session approval modes (R3). They mirror the sessions.approval_mode
+// CHECK constraint added by migration 0013: "ask" asks every plan and per-action
+// confirmation, "all_safe" lets interaction.Policy auto-answer the kinds it may
+// auto-answer (the never-auto kinds still ask).
+const (
+	ApprovalModeAsk     = "ask"
+	ApprovalModeAllSafe = "all_safe"
+)
+
+// ErrInvalidApprovalMode is an approval mode the schema CHECK would refuse.
+var ErrInvalidApprovalMode = errors.New("store: invalid approval mode")
+
+// ValidApprovalMode reports whether mode is one the session table stores.
+func ValidApprovalMode(mode string) bool {
+	return mode == ApprovalModeAsk || mode == ApprovalModeAllSafe
+}
+
 type Session struct {
 	ID             string
 	Profile        string
@@ -57,6 +74,10 @@ type Session struct {
 	EndedAt        *time.Time
 	CompactedUpto  *int
 	CompactSummary string
+	// ApprovalMode is the session's stored page approval mode ("ask" or
+	// "all_safe", migration 0013). It is the default for a web turn of this
+	// session whose body carries no explicit approval.
+	ApprovalMode string
 	// Owner fields identify the last process that worked on the row; an empty
 	// host means the owner is unknown (a row created before migration 0011, or
 	// by a process that could not identify itself).
@@ -255,7 +276,7 @@ func (s *Store) FindResumableSession(ctx context.Context, profile string, projec
 	var sess Session
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at
+		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask')
 		FROM sessions
 		WHERE profile = $1
 		  AND status IN ('active', 'finished', 'failed')
@@ -268,7 +289,7 @@ func (s *Store) FindResumableSession(ctx context.Context, profile string, projec
 		ORDER BY last_activity_at DESC
 		LIMIT 1`, profile, mins, projectID, cwd).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt)
+		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, false, nil
 	}
@@ -355,6 +376,28 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 		return "", fmt.Errorf("store: create session: %w", err)
 	}
 	return id, nil
+}
+
+// SetSessionApprovalMode writes one session's page approval mode (R3). No other
+// column changes, so a mode change never reorders the session list. An unknown
+// mode is refused before the database; a missing id returns ErrSessionNotFound.
+func (s *Store) SetSessionApprovalMode(ctx context.Context, id, mode string) error {
+	if !ValidApprovalMode(mode) {
+		return ErrInvalidApprovalMode
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET approval_mode = $2 WHERE id = $1::uuid`, id, mode)
+	if isInvalidUUID(err) {
+		return ErrSessionNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("store: set session approval mode: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrSessionNotFound
+	}
+	return nil
 }
 
 // UpdateSessionRoute writes the routed intent, serving model and project onto an
@@ -445,11 +488,11 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
 		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
-		       owner_host, owner_pid, owner_start
+		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
 		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
-		&sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart)
+		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart)
 	if err != nil {
 		return Session{}, fmt.Errorf("store: session by id: %w", err)
 	}
@@ -743,7 +786,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at
+		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask')
 		FROM sessions WHERE profile = $1
 		ORDER BY last_activity_at DESC
 		LIMIT $2`, profile, limit)
@@ -755,7 +798,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	for rows.Next() {
 		var sess Session
 		if err := rows.Scan(&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt); err != nil {
+			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode); err != nil {
 			return nil, fmt.Errorf("store: scan session: %w", err)
 		}
 		out = append(out, sess)
@@ -963,7 +1006,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, s.profile, s.project_id, s.cwd, s.mode, s.model, s.title, s.status,
-		       s.started_at, s.last_activity_at, s.ended_at,
+		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'),
 		       COALESCE((
 		         SELECT m.content FROM messages m
 		         WHERE m.session_id = s.id AND m.role = 'user'
@@ -1000,7 +1043,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	for rows.Next() {
 		var row ListedSession
 		if err := rows.Scan(&row.ID, &row.Profile, &row.ProjectID, &row.CWD, &row.Mode, &row.Model, &row.Title, &row.Status,
-			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.FirstUser, &row.Intent); err != nil {
+			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.FirstUser, &row.Intent); err != nil {
 			return nil, fmt.Errorf("store: scan list session: %w", err)
 		}
 		out = append(out, row)
