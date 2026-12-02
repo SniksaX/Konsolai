@@ -81,6 +81,32 @@
     },
     {
       "id": "7",
+      "event": "model_call",
+      "data": {
+        "data": {
+          "completion_tokens": 2,
+          "duration_ms": 0,
+          "first_token_ms": 0,
+          "generation_ms": 0,
+          "model": "test",
+          "prompt_tokens": 4,
+          "reasoning": "",
+          "reasoning_tokens": null,
+          "started_at": "started-at",
+          "tool_calls": [
+            {
+              "arguments": "{\"commands\":[\"go build ./...\"],\"files\":[\"docs/guide.md\"],\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
+              "id": "plan-1",
+              "name": "propose_plan"
+            }
+          ]
+        },
+        "type": "model_call",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
       "event": "busy",
       "data": {
         "data": {
@@ -92,7 +118,7 @@
       }
     },
     {
-      "id": "8",
+      "id": "9",
       "event": "plan_shown",
       "data": {
         "data": {
@@ -115,7 +141,7 @@
       }
     },
     {
-      "id": "9",
+      "id": "10",
       "event": "confirm_required",
       "data": {
         "data": {
@@ -137,7 +163,7 @@
       }
     },
     {
-      "id": "10",
+      "id": "11",
       "event": "question",
       "data": {
         "data": {
@@ -170,7 +196,7 @@
       }
     },
     {
-      "id": "11",
+      "id": "12",
       "event": "tool_started",
       "data": {
         "data": {
@@ -184,7 +210,7 @@
       }
     },
     {
-      "id": "12",
+      "id": "13",
       "event": "tool_finished",
       "data": {
         "data": {
@@ -198,7 +224,7 @@
       }
     },
     {
-      "id": "13",
+      "id": "14",
       "event": "busy",
       "data": {
         "data": {
@@ -211,7 +237,7 @@
       }
     },
     {
-      "id": "14",
+      "id": "15",
       "event": "model_status",
       "data": {
         "data": {
@@ -224,7 +250,7 @@
       }
     },
     {
-      "id": "15",
+      "id": "16",
       "event": "busy",
       "data": {
         "data": {
@@ -237,7 +263,33 @@
       }
     },
     {
-      "id": "16",
+      "id": "17",
+      "event": "model_call",
+      "data": {
+        "data": {
+          "completion_tokens": 2,
+          "duration_ms": 0,
+          "first_token_ms": 0,
+          "generation_ms": 0,
+          "model": "test",
+          "prompt_tokens": 4,
+          "reasoning": "",
+          "reasoning_tokens": null,
+          "started_at": "started-at",
+          "tool_calls": [
+            {
+              "arguments": "{\"summary\":\"done\"}",
+              "id": "finish-1",
+              "name": "finish"
+            }
+          ]
+        },
+        "type": "model_call",
+        "version": 1
+      }
+    },
+    {
+      "id": "18",
       "event": "busy",
       "data": {
         "data": {
@@ -249,7 +301,7 @@
       }
     },
     {
-      "id": "17",
+      "id": "19",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -261,7 +313,7 @@
       }
     },
     {
-      "id": "18",
+      "id": "20",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -273,7 +325,7 @@
       }
     },
     {
-      "id": "19",
+      "id": "21",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,
