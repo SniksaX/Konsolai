@@ -33,11 +33,16 @@ func runWebCommand(args []string) int {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	port := fs.Int("port", 0, "listen port (0 picks a free one)")
 	noOpen := fs.Bool("no-open", false, "do not open a browser")
+	maxTurns := fs.Int("max-turns", web.DefaultMaxTurns, "maximum number of turns running at once in this process")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *port < 0 || *port > 65535 {
 		fmt.Fprintln(os.Stderr, "konsolai web: invalid port")
+		return 2
+	}
+	if *maxTurns < 1 {
+		fmt.Fprintln(os.Stderr, "konsolai web: --max-turns must be at least 1")
 		return 2
 	}
 	configSvc := configsvc.New(configsvc.Options{})
@@ -100,16 +105,28 @@ func runWebCommand(args []string) int {
 		}
 		fastClient.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
 	}
+	// Concurrent turns each have their own page interactor. The remote-use
+	// decision is one process decision (corestate.Runtime), so the question of
+	// whichever running turn is reachable answers it; the runtime remembers the
+	// answer for every later turn.
 	var askMu sync.Mutex
-	var activeAsk interaction.Interactor
-	setActiveAsk := func(ask interaction.Interactor) {
+	activeAsks := map[string]interaction.Interactor{}
+	setActiveAsk := func(turnID string, ask interaction.Interactor) {
 		askMu.Lock()
-		activeAsk = ask
-		askMu.Unlock()
+		defer askMu.Unlock()
+		if ask == nil {
+			delete(activeAsks, turnID)
+			return
+		}
+		activeAsks[turnID] = ask
 	}
 	remoteAsk := func(host string) (bool, error) {
 		askMu.Lock()
-		ask := activeAsk
+		var ask interaction.Interactor
+		for _, candidate := range activeAsks {
+			ask = candidate
+			break
+		}
 		askMu.Unlock()
 		return web.RemotePrompt(ask)(host)
 	}
@@ -226,6 +243,7 @@ func runWebCommand(args []string) int {
 				return turn.UpsertProject(ctx, mem, dir)
 			},
 			Port:      *port,
+			MaxTurns:  *maxTurns,
 			StartTurn: startTurn,
 		},
 		NoOpen: *noOpen,
