@@ -1,7 +1,9 @@
 package web_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -156,4 +158,76 @@ func detailMessages(t *testing.T, detail map[string]any) []map[string]any {
 		out = append(out, message)
 	}
 	return out
+}
+
+// postTurnInSession posts one turn that continues a stored session.
+func postTurnInSession(t *testing.T, server *approvalServer, text, intent, sessionID string) (string, string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"text": text, "intent": intent, "session_id": sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.browser.Post(server.base+"/api/turns", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("continue turn: status %d", resp.StatusCode)
+	}
+	var created struct {
+		TurnID    string `json:"turn_id"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	return created.TurnID, created.SessionID
+}
+
+// TestFinishedTurnHistoryStaysLoadableForTheNextTurn proves the stored pairing
+// is valid for future model history: a second turn in the same session sends the
+// core the first turn's assistant finish call, its real summary tool reply and
+// the final assistant answer, and never the synthetic "not executed" content.
+func TestFinishedTurnHistoryStaysLoadableForTheNextTurn(t *testing.T) {
+	summary := "# Done\n\n- the answer **here**\n"
+	body, _ := json.Marshal(finishCallMessage(summary))
+	server := startFinishStoringServer(t, approvalActDecision,
+		testsupport.Assistant(testsupport.ToolCall("finish-1", "finish", string(body))),
+		testsupport.ContentMessage("second answer"))
+	_, sessionID := server.postTurnIDs("first turn", "act")
+	firstStream := server.openEvents()
+	firstStream.collectUntilClosed()
+	firstStream.close()
+
+	postTurnInSession(t, server, "second turn", "act", sessionID)
+	stream := server.openEvents()
+	defer stream.close()
+	stream.collectUntilClosed()
+
+	chats := server.provider.ChatRequests()
+	if len(chats) < 2 {
+		t.Fatalf("%d model requests, want at least the second turn", len(chats))
+	}
+	last := chats[len(chats)-1]
+	var finishReply *llm.Message
+	var answer *llm.Message
+	for index := range last {
+		message := &last[index]
+		if message.Role == llm.RoleTool && message.ToolCallID == "finish-1" {
+			finishReply = message
+		}
+		if message.Role == llm.RoleAssistant && strings.TrimSpace(message.Content) == strings.TrimSpace(summary) {
+			answer = message
+		}
+		if strings.Contains(message.Content, "not executed: turn ended") {
+			t.Fatalf("the continued history sent the synthetic reply: %q", message.Content)
+		}
+	}
+	if finishReply == nil || finishReply.Content != summary {
+		t.Fatalf("the continued history has no valid finish tool reply: %+v", finishReply)
+	}
+	if answer == nil {
+		t.Fatal("the continued history has no assistant answer message")
+	}
 }
