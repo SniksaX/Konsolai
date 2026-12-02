@@ -1,13 +1,16 @@
 import * as React from "react";
 import type { SessionDetail } from "../types";
-import { changeSummary, readFileChanges } from "../diff";
-import type { FileChangeView } from "../diff";
+import { changeSummary, mergeLiveFileChanges, readFileChanges } from "../diff";
+import type { FileChangeView, LiveFileChangeInput } from "../diff";
 import { cx } from "../format";
 import { DiffBlock } from "./DiffBlock";
 import { IconChat, IconChevron, IconDiff, IconFile, IconRefresh } from "../icons";
 
 export interface ChangesViewProps {
   readonly session: SessionDetail | null;
+  /** R6: the running turn's live file_changed rows (newest wins). */
+  readonly liveChanges?: readonly LiveFileChangeInput[];
+  readonly streaming?: boolean;
   readonly loading?: boolean;
   readonly error?: string | null;
   readonly onRefresh: () => void;
@@ -25,13 +28,17 @@ function fileKey(change: FileChangeView, index: number): string {
  */
 export function ChangesView({
   session,
+  liveChanges = [],
+  streaming = false,
   loading = false,
   error = null,
   onRefresh,
   onBackToChat,
 }: ChangesViewProps): React.ReactElement {
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
-  const changes = session !== null ? readFileChanges(session.file_changes) : [];
+  const storedChanges = session !== null ? readFileChanges(session.file_changes) : [];
+  const changes = streaming && liveChanges.length > 0 ? mergeLiveFileChanges(storedChanges, liveChanges) : storedChanges;
+  const livePaths = new Set(liveChanges.map((change) => change.path));
   const title =
     session !== null && typeof session.title === "string" && session.title.trim().length > 0 ? session.title.trim() : "No session";
   const added = changes.reduce((count, change) => count + change.parsed.added, 0);
@@ -59,7 +66,7 @@ export function ChangesView({
       <header className="changes__header">
         <div>
           <h2>
-            <IconDiff /> Changes
+            <IconDiff /> Changes {streaming ? <span className="tag tag--live">live</span> : null}
           </h2>
           <p className="muted">
             {title} · {changes.length} changed file{changes.length === 1 ? "" : "s"}
@@ -107,6 +114,7 @@ export function ChangesView({
                   <IconFile />
                   <span className="change-file__path">{change.path}</span>
                   <span className="change-file__summary">{changeSummary(change)}</span>
+                  {streaming && livePaths.has(change.path) ? <span className="tag tag--live">live</span> : null}
                   {!change.existed ? <span className="tag tag--plan">new</span> : null}
                   {change.truncated ? <span className="badge badge--warn">truncated</span> : null}
                   {change.diff === null ? <span className="badge badge--muted">no diff</span> : null}
