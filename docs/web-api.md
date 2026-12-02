@@ -41,6 +41,7 @@
 ```json
 {"projects": [{"id": "…", "name": "…", "sessions": [{"id": "…", "title": "…", "status": "finished|failed|active", "age_ms": 120000, "updated_at": "RFC3339"}]}]}
 ```
+The web server attaches a new session row to its project when it is created, using the same project upsert the terminal path uses, so the running session never appears in a catch-all group. Projects group by project id and take the working directory basename as their name; when two projects share that basename each name gets its parent directory as a suffix (`shop · /tmp`, `shop · ~/demo`) and the home directory is shown as `~`, never literally. A session whose project cannot be determined goes into one group named `Other`; there is no catch-all `all` group.
 `GET /api/sessions/{id}?limit=<n>&before=<cursor>` → `200`
 ```json
 {"id": "…", "title": "…", "status": "…", "created_at": "…", "updated_at": "…",
