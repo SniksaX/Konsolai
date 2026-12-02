@@ -27,6 +27,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repl"
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -269,7 +270,13 @@ func run() int {
 	// "active" forever. Best-effort: it logs one line and the run continues.
 	owner := store.CurrentOwner()
 	turn.SetProcessOwner(owner)
-	session.CleanupDeadSessions(ctx, mem.Service(), owner, os.Stderr)
+	// The local short threshold applies only to pre-owner rows under this
+	// project root and profile when no other Konsolai process is alive here.
+	local := session.LocalContext{}
+	if wd, werr := os.Getwd(); werr == nil {
+		local = session.LocalContext{Profile: prof.Name, ProjectRoot: repo.Root(wd)}
+	}
+	session.CleanupDeadSessionsWithLocal(ctx, mem.Service(), owner, local, os.Stderr)
 
 	cwd, err := os.Getwd()
 	if err != nil {
