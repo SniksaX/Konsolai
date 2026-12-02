@@ -103,8 +103,8 @@ func TestCSRFRequiresOriginOnMutations(t *testing.T) {
 	}
 	// Nothing was cancelled by the refused requests: the turn is still active
 	// and can be stopped with a proper browser request.
-	if status, active := server.getActiveTurn(); status != http.StatusOK || active.TurnID != turnID {
-		t.Fatalf("active turn after refused requests: status %d %+v", status, active)
+	if active := server.activeTurnFor(turnID); active == nil {
+		t.Fatalf("turn %s is no longer active after refused requests", turnID)
 	}
 	if status := postEmpty(t, server, "/api/turns/active/cancel"); status != http.StatusNoContent {
 		t.Fatalf("browser cancel: status %d", status)
