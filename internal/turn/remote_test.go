@@ -30,6 +30,11 @@ func remoteAnswerServer(t *testing.T) *httptest.Server {
 func TestRemoteTokenCapTripsThroughRunTurn(t *testing.T) {
 	config.ResetRemoteState()
 	t.Cleanup(config.ResetRemoteState)
+	// C1: --yes no longer approves the remote confirmation; answer it explicitly
+	// so the turn can reach the remote endpoint and the cap sees its usage.
+	config.SetRemoteInteractive(func() bool { return true })
+	config.SetRemotePrompt(func(string) (bool, error) { return true, nil })
+	t.Cleanup(func() { config.SetRemoteInteractive(nil); config.SetRemotePrompt(nil) })
 	srv := remoteAnswerServer(t)
 	r := testRunner(t, llm.New(srv.URL+"/v1", "m"), autoConfirm{})
 	c := config.Builtin()
