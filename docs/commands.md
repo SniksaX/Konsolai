@@ -119,7 +119,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /cd | dir | Change the working directory |
 | /cmd | [clear] [forget] | Toggle shell mode |
 | /remote | action | Forget a declined remote confirmation |
-| /yes | mode | Auto-approve for this REPL session |
+| /yes | mode | Auto-approve for this REPL session, except the remote-model confirmation |
 | /trace | mode | Toggle per-call traces |
 | /think | mode | Override thinking for this session |
 | /model | | Show model, window and endpoint |
