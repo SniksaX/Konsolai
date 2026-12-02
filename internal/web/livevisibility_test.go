@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"strings"
+
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
@@ -158,5 +160,90 @@ func TestLiveVisibilityFramesReachThePageStream(t *testing.T) {
 	}
 	if web.IsLiveVisibilityEventType("text_delta") {
 		t.Fatal("text_delta is reported as a live visibility type")
+	}
+}
+
+// liveShellTurn is a scripted act turn that runs one shell command whose output
+// the page must see while it runs: plan, approved, run_shell, finish.
+func liveShellTurn() []llm.Message {
+	return []llm.Message{
+		// The plan names the command, so approving the plan lets it run without a
+		// second question; the output of the real shell command must stream.
+		approvalPlan("show live output", []string{"live.txt"}, []string{"printf hello-live"}),
+		testsupport.Assistant(testsupport.ToolCall("shell-live", "run_shell", `{"cmd":"printf hello-live"}`)),
+		testsupport.FinishCall(),
+	}
+}
+
+// TestAgentLiveToolOutputReachesThePageStream is the end-to-end R13 server
+// proof: a real agent turn over the real shell command publishes tool_output
+// frames on the page's SSE stream between the tool lines, with the live stdout
+// delta, exactly once.
+func TestAgentLiveToolOutputReachesThePageStream(t *testing.T) {
+	server := startApprovalServer(t, liveShellTurn()...)
+	turnID := server.postTurn("run a command", "")
+	stream := server.openEvents()
+	defer stream.close()
+	_, questionFrame := stream.collectUntilQuestion()
+	question := questionFrame.question(t)
+	server.answerQuestion(turnID, question.QuestionID, "approve")
+	frames := stream.collectUntilClosed()
+
+	type wireFrame struct {
+		Version int             `json:"version"`
+		Type    string          `json:"type"`
+		Data    json.RawMessage `json:"data"`
+	}
+	outputs := make([]map[string]any, 0, 2)
+	var events []string
+	toolStartedAt, toolFinishedAt := -1, -1
+	for index, frame := range frames {
+		events = append(events, frame.Type)
+		switch frame.Type {
+		case "tool_started":
+			if strings.Contains(string(frame.Data), "shell-live") && toolStartedAt < 0 {
+				toolStartedAt = index
+			}
+		case "tool_finished":
+			if strings.Contains(string(frame.Data), "shell-live") && toolFinishedAt < 0 {
+				toolFinishedAt = index
+			}
+		case "tool_output":
+			var envelope wireFrame
+			if err := json.Unmarshal(frame.Data, &envelope); err != nil {
+				t.Fatalf("tool_output envelope: %v (%s)", err, frame.Data)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(envelope.Data, &payload); err != nil {
+				t.Fatalf("tool_output payload: %v", err)
+			}
+			outputs = append(outputs, payload)
+		}
+	}
+	if len(outputs) == 0 {
+		t.Fatalf("the page stream carried no live tool output: %v", events)
+	}
+	if toolStartedAt < 0 || toolFinishedAt < 0 || toolStartedAt > toolFinishedAt {
+		t.Fatalf("tool line indexes started=%d finished=%d in %v", toolStartedAt, toolFinishedAt, events)
+	}
+	streamed := ""
+	for _, payload := range outputs {
+		if payload["id"] != "shell-live" {
+			t.Fatalf("tool_output id %v, want shell-live", payload["id"])
+		}
+		if delta, ok := payload["delta"].(string); ok {
+			streamed += delta
+		}
+	}
+	if !strings.Contains(streamed, "hello-live") {
+		t.Fatalf("live tool output %q misses the command stdout", streamed)
+	}
+	for index, typ := range events {
+		if typ == "tool_output" && (index < toolStartedAt || index > toolFinishedAt) {
+			t.Fatalf("tool_output frame %d outside the tool lines (started %d, finished %d)", index, toolStartedAt, toolFinishedAt)
+		}
+	}
+	if tail := events[len(events)-2:]; tail[0] != "turn_ended" || tail[1] != "stream_closed" {
+		t.Fatalf("stream tail %v", tail)
 	}
 }
