@@ -167,7 +167,14 @@ type webConfirmer struct {
 	ask interaction.Interactor
 }
 
+// Confirm asks about one action after the plan. Plan approval has its own
+// method (ConfirmPlan), so a per-action confirmation never renders as a plan.
 func (w webConfirmer) Confirm(title, preview string) (interaction.Decision, string, error) {
+	return w.askQuestion(interaction.ConfirmActionQuestion(title, preview))
+}
+
+// ConfirmPlan asks to approve a proposed plan.
+func (w webConfirmer) ConfirmPlan(title, preview string) (interaction.Decision, string, error) {
 	return w.askQuestion(interaction.PlanApprovalQuestion(title, preview))
 }
 func (w webConfirmer) ConfirmForced(title, preview string) (interaction.Decision, string, error) {
