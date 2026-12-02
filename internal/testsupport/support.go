@@ -245,6 +245,14 @@ func (f *ScriptedInteractor) Questions() []interaction.Question {
 // ConfirmerAdapter adapts the scripted interactor to agent.Confirmer.
 type ConfirmerAdapter struct{ f *ScriptedInteractor }
 
+func (a ConfirmerAdapter) ConfirmPlan(summary, preview string) (interaction.Decision, string, error) {
+	ans, err := a.f.Ask(context.Background(), interaction.PlanApprovalQuestion(summary, preview))
+	if err != nil {
+		return interaction.Cancelled, "", err
+	}
+	return ans.Decision(), "", nil
+}
+
 func (a ConfirmerAdapter) Confirm(summary, preview string) (interaction.Decision, string, error) {
 	ans, err := a.f.Ask(context.Background(), interaction.PlanApprovalQuestion(summary, preview))
 	return ans.Decision(), "", err
