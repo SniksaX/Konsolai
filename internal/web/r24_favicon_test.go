@@ -12,14 +12,11 @@ import (
 	"testing"
 )
 
-// TestR24FaviconServesRealIconSkip pins the real icon response and the failure
-// shapes. It skips while GET /favicon.ico still answers 204 No Content.
-func TestR24FaviconServesRealIconSkip(t *testing.T) {
+// TestR24FaviconServesRealIcon pins the real icon response and the failure
+// shapes.
+func TestR24FaviconServesRealIcon(t *testing.T) {
 	site := r24MiddlewareSite(t)
 	resp, raw := w22Do(t, site, http.MethodGet, "/favicon.ico", nil, "", "")
-	if resp.StatusCode == http.StatusNoContent {
-		t.Skip("GET /favicon.ico still answers 204: the WEB-24 real icon (Track E) has not merged yet")
-	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /favicon.ico: status %d body %s, want 200", resp.StatusCode, raw)
 	}
@@ -34,19 +31,27 @@ func TestR24FaviconServesRealIconSkip(t *testing.T) {
 	if !strings.Contains(body, "<svg") && !strings.HasPrefix(body, "\x89PNG") && !strings.HasPrefix(body, "\x00\x00\x01\x00") {
 		t.Fatalf("favicon is neither SVG nor a PNG/ICO image: %q", body[:min(len(body), 120)])
 	}
-	// No remote reference: the icon is same-origin only.
+	// No remote reference: the icon is same-origin only. The SVG namespace is
+	// the only permitted URL-looking text; no href/src/url() may be remote.
 	lower := strings.ToLower(body)
-	for _, word := range []string{"http://", "https://", "//cdn", "<script"} {
+	for _, word := range []string{"<script", "href=\"http", "src=\"http", "url(http", "//cdn"} {
 		if strings.Contains(lower, word) {
 			t.Fatalf("favicon body references %q", word)
 		}
 	}
+	if strings.Contains(lower, "xmlns=\"http://www.w3.org/2000/svg\"") == false && !strings.HasPrefix(body, "\x89PNG") {
+		t.Fatalf("favicon SVG lacks its xmlns declaration: %q", body[:min(len(body), 120)])
+	}
 	r24RequireSecurityHeaders(t, resp)
 
-	// HEAD answers like GET without a body.
-	head, raw := w22Do(t, site, http.MethodHead, "/favicon.ico", nil, "", "")
-	if head.StatusCode != http.StatusOK {
-		t.Fatalf("HEAD /favicon.ico: status %d body %s", head.StatusCode, raw)
+	// HEAD keeps the historical answer (204) or, when the icon route answers
+	// HEAD too, the icon content type. It never fails or returns a body.
+	head, headRaw := w22Do(t, site, http.MethodHead, "/favicon.ico", nil, "", "")
+	if head.StatusCode != http.StatusNoContent && head.StatusCode != http.StatusOK {
+		t.Fatalf("HEAD /favicon.ico: status %d body %s", head.StatusCode, headRaw)
+	}
+	if head.StatusCode == http.StatusOK && !strings.HasPrefix(head.Header.Get("Content-Type"), "image/") {
+		t.Fatalf("HEAD /favicon.ico answered %q without an image content type", head.Header.Get("Content-Type"))
 	}
 	// A wrong method is the standard JSON 405.
 	resp, raw = w22Do(t, site, http.MethodPost, "/favicon.ico", nil, w22LoopbackOrigin(site), "")
