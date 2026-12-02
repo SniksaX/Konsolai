@@ -943,6 +943,18 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 			sink.Emit(event.Busy{ID: "answer", On: false})
 		}
 	}
+	// The live page reports the answer stream's waiting/thinking/streaming
+	// status. Only a sink that opts into live events gets the frames, so the
+	// terminal and headless ordered event lists are unchanged.
+	var progress func(llm.Progress)
+	if event.WantsLiveEvents(sink) {
+		emitter, liveProgress := agent.TrackModelStatus(sink, nil)
+		if emitter != nil {
+			emitter.Start()
+			defer emitter.Stop()
+		}
+		progress = liveProgress
+	}
 	busy("thinking")
 	first := true
 	var consider streamConsiderer
@@ -977,7 +989,12 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	}
 	msg, usage, err := client.StreamTools(ctx, msgs, tools, llm.ChatOptions{
 		Thinking: think, ThinkingBudget: budget, Temperature: temp, TopP: topP, MaxTokens: maxTok,
-		OnProgress: func(p llm.Progress) { busySet(agent.ProgressLabel("thinking", p)) },
+		OnProgress: func(p llm.Progress) {
+			busySet(agent.ProgressLabel("thinking", p))
+			if progress != nil {
+				progress(p)
+			}
+		},
 	}, func(delta string) error {
 		s := filter.Write(delta)
 		if first && s != "" {
