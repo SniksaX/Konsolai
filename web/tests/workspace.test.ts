@@ -16,10 +16,10 @@ import {
 
 test("readWorkspaces normalizes the grouped workspace list", () => {
   const response = readWorkspaces({
-    current: "/home/u/shop",
+    current: "/tmp/u/shop",
     workspaces: [
       {
-        path: "/home/u/shop",
+        path: "/tmp/u/shop",
         name: "shop",
         last_activity: "2026-12-02T10:00:00Z",
         current: true,
@@ -28,7 +28,7 @@ test("readWorkspaces normalizes the grouped workspace list", () => {
       { path: "/tmp/scratch", sessions: [] },
     ],
   });
-  assert.equal(response?.current, "/home/u/shop");
+  assert.equal(response?.current, "/tmp/u/shop");
   assert.equal(response?.workspaces.length, 2);
   assert.equal(response?.workspaces[0]?.name, "shop");
   assert.equal(response?.workspaces[0]?.sessions[0]?.status, "active");
@@ -41,50 +41,50 @@ test("readWorkspaces normalizes the grouped workspace list", () => {
 
 test("workspacesToProjects feeds the sidebar grouping", () => {
   const response = readWorkspaces({
-    current: "/home/u/shop",
+    current: "/tmp/u/shop",
     workspaces: [
-      { path: "/home/u/shop", name: "shop", current: true, sessions: [{ id: "s1", title: "One", status: "finished" }] },
+      { path: "/tmp/u/shop", name: "shop", current: true, sessions: [{ id: "s1", title: "One", status: "finished" }] },
     ],
   });
   const projects = workspacesToProjects(response);
   assert.equal(projects.length, 1);
-  assert.equal(projects[0]?.id, "/home/u/shop");
-  assert.equal(projects[0]?.workspace, "/home/u/shop");
+  assert.equal(projects[0]?.id, "/tmp/u/shop");
+  assert.equal(projects[0]?.workspace, "/tmp/u/shop");
   assert.equal(projects[0]?.sessions[0]?.title, "One");
   assert.deepEqual(workspacesToProjects(null), []);
 });
 
 test("breadcrumbFor builds Home > a > b and root paths", () => {
   assert.deepEqual(
-    breadcrumbFor("/home/u/shop/docs", "/home/u"),
+    breadcrumbFor("/tmp/u/shop/docs", "/tmp/u"),
     [
-      { label: "Home", path: "/home/u" },
-      { label: "shop", path: "/home/u/shop" },
-      { label: "docs", path: "/home/u/shop/docs" },
+      { label: "Home", path: "/tmp/u" },
+      { label: "shop", path: "/tmp/u/shop" },
+      { label: "docs", path: "/tmp/u/shop/docs" },
     ],
   );
-  assert.deepEqual(breadcrumbFor("/home/u", "/home/u"), [{ label: "Home", path: "/home/u" }]);
-  assert.deepEqual(breadcrumbFor("/tmp/x", "/home/u"), [
+  assert.deepEqual(breadcrumbFor("/tmp/u", "/tmp/u"), [{ label: "Home", path: "/tmp/u" }]);
+  assert.deepEqual(breadcrumbFor("/tmp/x", "/tmp/u"), [
     { label: "/", path: "/" },
     { label: "tmp", path: "/tmp" },
     { label: "x", path: "/tmp/x" },
   ]);
-  assert.equal(basename("/home/u/shop/"), "shop");
+  assert.equal(basename("/tmp/u/shop/"), "shop");
 });
 
 test("readFsListing normalizes directory entries", () => {
   const listing = readFsListing({
-    path: "/home/u/shop",
+    path: "/tmp/u/shop",
     entries: [
-      { name: "src", path: "/home/u/shop/src" },
+      { name: "src", path: "/tmp/u/shop/src" },
       { name: "", path: "/bad" },
       null,
     ],
     truncated: true,
   });
   assert.deepEqual(listing, {
-    path: "/home/u/shop",
-    entries: [{ name: "src", path: "/home/u/shop/src" }],
+    path: "/tmp/u/shop",
+    entries: [{ name: "src", path: "/tmp/u/shop/src" }],
     truncated: true,
   });
   assert.equal(readFsListing(null), null);
