@@ -81,8 +81,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	applyRemotePolicy(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes, r.Runtime)
-	applyRemotePolicy(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes, r.Runtime)
+	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes, r.AllowRemote, r.Runtime)
+	applyRemotePolicyConsent(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes, r.AllowRemote, r.Runtime)
 	if r.RebindNext {
 		r.Client = nil
 		r.FastClient = nil
