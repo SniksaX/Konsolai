@@ -66,7 +66,7 @@ func WantsLiveEvents(s Sink) bool {
 // sink ignores exactly these kinds where the historical sink printed nothing.
 func IsLiveVisibility(e Event) bool {
 	switch e.(type) {
-	case FileChanged, ModelStatus, ToolOutput:
+	case FileChanged, ModelStatus, ToolOutput, ModelCall:
 		return true
 	}
 	return false
