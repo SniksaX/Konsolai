@@ -70,7 +70,7 @@ func startTwoModelServer(t *testing.T, remoteSecond bool, mainReplies, secondRep
 					}
 					return nil, errors.New("unknown model " + name)
 				},
-				SetAsk: func(ask interaction.Interactor) {
+				SetAsk: func(_ string, ask interaction.Interactor) {
 					askMu.Lock()
 					activeAsk = ask
 					askMu.Unlock()
