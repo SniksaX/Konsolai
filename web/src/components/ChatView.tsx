@@ -46,7 +46,7 @@ export interface LiveActivity {
   readonly id: string;
   readonly tool: string;
   readonly summary: string;
-  readonly status: "running" | "ok" | "error" | "rejected";
+  readonly status: "running" | "ok" | "error" | "rejected" | "waiting";
   readonly meta: string | null;
   readonly durationNs: number | null;
   readonly reason: string | null;
@@ -128,7 +128,7 @@ function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement
     return null;
   }
   const status =
-    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected"
+    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected" || item.status === "waiting"
       ? item.status
       : "error";
   const tool = safeText(item.tool) || "tool";
@@ -136,15 +136,16 @@ function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement
   const reason = safeText(item.reason);
   const meta = safeText(item.meta);
   const durationNs = typeof item.durationNs === "number" && Number.isFinite(item.durationNs) ? item.durationNs : null;
-  const tone = status === "ok" ? "ok" : status === "running" ? "run" : "bad";
+  const tone = status === "ok" ? "ok" : status === "running" || status === "waiting" ? "run" : "bad";
   return (
     <li className={cx("tool-line", `tool-line--${tone}`)}>
       <span className={cx("tool-line__mark", `tool-line__mark--${tone}`)} aria-hidden="true">
-        {status === "ok" ? "✓" : status === "running" ? "…" : "✗"}
+        {status === "ok" ? "✓" : status === "waiting" ? "?" : status === "running" ? "…" : "✗"}
       </span>
       <span className="tool-line__dot" aria-hidden="true" />
       <span className="tool-line__tool">{tool}</span>
       <span className="tool-line__summary">{summary}</span>
+      {status === "waiting" ? <span className="tool-line__waiting">waiting for your answer</span> : null}
       {reason.length > 0 ? <span className="tool-line__reason">{reason}</span> : null}
       <span className="tool-line__meta">
         {item.inPlan === true ? <span className="tag tag--plan">in plan</span> : null}
@@ -241,7 +242,7 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
         <span className="tag tag--plan">plan</span>
         <h2>{safeText(safe.summary) || "Proposed plan"}</h2>
       </header>
-      {preview.length > 0 ? <p className="card__preview">{preview}</p> : null}
+      {preview.length > 0 && planPreviewAddsDetail(preview, safe) ? <p className="card__preview">{preview}</p> : null}
       <div className="plan-grid">
         {steps.length > 0 ? (
           <div className="plan-column">
@@ -312,6 +313,7 @@ function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
 
 const QUESTION_TAG: Record<string, string> = {
   plan_approval: "Plan approval",
+  confirm_action: "Confirm action",
   outside_plan: "Outside the plan",
   remote_confirm: "Remote model",
   mcp_private: "Private MCP server",
@@ -360,6 +362,16 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
     ];
   }
   return [];
+}
+
+// A plan_approval question already renders the plan grid; the standalone plan
+// card would show the same plan twice.
+function questionUsesPlan(question: Question | null, plan: PlanData | null): boolean {
+  if (question === null || plan === null || question.kind !== "plan_approval") {
+    return false;
+  }
+  const safePlan = readPlan(plan);
+  return safePlan !== null && planCoversQuestion(readQuestionLoose(question), safePlan);
 }
 
 function QuestionCard({
@@ -650,7 +662,11 @@ function StatsFooter({
   return (
     <footer className="stats-footer" aria-label="Turn statistics">
       <span className="stats-footer__line">
-        {stats !== null && typeof stats === "object" ? statsSummary(stats) : hasCounts ? `${messageCount} messages · ${actionCount} actions` : "no turn yet"}
+        {stats !== null && typeof stats === "object"
+          ? statsSummary(stats)
+          : hasCounts
+            ? `${messageCount} message${messageCount === 1 ? "" : "s"} · ${actionCount} action${actionCount === 1 ? "" : "s"}`
+            : "no turn yet"}
         {safeOutcome !== null ? (
           <>
             {" · "}
@@ -1135,7 +1151,7 @@ export function ChatView({
           runs={safeArray(commandRuns)}
           {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})}
         />
-        {plan !== null ? <PlanCard plan={plan} /> : null}
+        {plan !== null && !questionUsesPlan(question, plan) ? <PlanCard plan={plan} /> : null}
         {question !== null ? (
           <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
         ) : answeredQuestion !== null ? (
