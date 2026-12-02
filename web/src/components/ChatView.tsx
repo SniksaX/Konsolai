@@ -19,7 +19,7 @@ import type { PaletteEntry } from "../commands";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
-import { cx, formatNs, formatTokens, humanKind, modelDisplayName, statsSummary } from "../format";
+import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import { plainText } from "../markdown";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
@@ -29,6 +29,7 @@ import {
   IconAssistant,
   IconChevron,
   IconClock,
+  IconCloud,
   IconCopy,
   IconFile,
   IconInfo,
@@ -84,6 +85,8 @@ function safeArray<T>(value: readonly T[] | null | undefined): readonly T[] {
 
 export interface ChatViewProps {
   readonly bootstrap: Bootstrap;
+  /** R7: the composer is the only place models are shown, with live status. */
+  readonly models?: readonly ModelInfo[];
   readonly session: SessionDetail | null;
   readonly loading: boolean;
   readonly messages: readonly DisplayMessage[];
@@ -117,13 +120,15 @@ export interface ChatViewProps {
   readonly onTerminalCommand?: (command: CommandInfo) => void;
   readonly onUnknownCommand?: (name: string) => void;
   readonly onOpenChanges?: () => void;
+  /** R13: click a running tool line to focus the running details. */
+  readonly onFocusRunning?: () => void;
   /** R2: an older page of messages exists. */
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
 }
 
-function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement | null {
+function ToolLine({ item, onFocus }: { readonly item: LiveActivity; readonly onFocus?: () => void }): React.ReactElement | null {
   if (item === null || typeof item !== "object") {
     return null;
   }
@@ -143,8 +148,17 @@ function ToolLine({ item }: { readonly item: LiveActivity }): React.ReactElement
         {status === "ok" ? "✓" : status === "waiting" ? "?" : status === "running" ? "…" : "✗"}
       </span>
       <span className="tool-line__dot" aria-hidden="true" />
-      <span className="tool-line__tool">{tool}</span>
-      <span className="tool-line__summary">{summary}</span>
+      {onFocus !== undefined && status === "running" ? (
+        <button type="button" className="tool-line__focus" onClick={onFocus} aria-label={`Show the running ${tool}`}>
+          <span className="tool-line__tool">{tool}</span>
+          <span className="tool-line__summary">{summary}</span>
+        </button>
+      ) : (
+        <>
+          <span className="tool-line__tool">{tool}</span>
+          <span className="tool-line__summary">{summary}</span>
+        </>
+      )}
       {status === "waiting" ? <span className="tool-line__waiting">waiting for your answer</span> : null}
       {reason.length > 0 ? <span className="tool-line__reason">{reason}</span> : null}
       <span className="tool-line__meta">
@@ -161,10 +175,13 @@ function ActivityGroup({
   activity,
   busyLabel,
   onOpenChanges,
+  onFocusRunning,
 }: {
   readonly activity: readonly LiveActivity[];
   readonly busyLabel: string | null;
   readonly onOpenChanges?: () => void;
+  /** R13: click a running tool line to focus the running details. */
+  readonly onFocusRunning?: () => void;
 }): React.ReactElement | null {
   const [open, setOpen] = React.useState(true);
   const items = safeArray(activity).filter((item): item is LiveActivity => item !== null && typeof item === "object");
@@ -199,7 +216,11 @@ function ActivityGroup({
         items.length > 0 ? (
           <ul className="activity__list">
             {items.map((item, index) => (
-              <ToolLine key={safeText(item.id) || `activity-${index}`} item={item} />
+              <ToolLine
+                key={safeText(item.id) || `activity-${index}`}
+                item={item}
+                {...(onFocusRunning !== undefined ? { onFocus: onFocusRunning } : {})}
+              />
             ))}
           </ul>
         ) : (
@@ -828,9 +849,10 @@ export function Composer({
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const firstModel = displayModels.length > 0 ? modelDisplayName(displayModels[0]) : "main";
+  const firstModel: ModelInfo | null = displayModels.length > 0 ? (displayModels[0] ?? null) : null;
   const [text, setText] = React.useState(initialText ?? "");
-  const [model, setModel] = React.useState<string>(firstModel);
+  const [model, setModel] = React.useState<string>(firstModel?.name ?? "main");
+  const selectedModel: ModelInfo | null = displayModels.find((option) => option.name === model) ?? firstModel;
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -978,6 +1000,16 @@ export function Composer({
       <div className="composer__tools">
         <label className="field">
           <span>Model</span>
+          {selectedModel !== null ? (
+            <span className="composer__model-status" title={`${modelDisplayName(selectedModel)} · ${modelStatusLabel(selectedModel.status)}`}>
+              <span
+                className={cx("status-dot", `status-dot--${selectedModel.status === "up" || selectedModel.status === "online" ? "online" : selectedModel.status}`)}
+                aria-hidden="true"
+              />
+              <span className="muted">{modelStatusLabel(selectedModel.status)}</span>
+              {selectedModel.remote === true ? <IconCloud size={12} /> : null}
+            </span>
+          ) : null}
           <select
             value={model}
             onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -1031,6 +1063,7 @@ export function Composer({
 
 export function ChatView({
   bootstrap,
+  models,
   session,
   loading,
   messages,
@@ -1062,6 +1095,7 @@ export function ChatView({
   onTerminalCommand,
   onUnknownCommand,
   onOpenChanges,
+  onFocusRunning,
   hasOlder = false,
   loadingOlder = false,
   onLoadOlder,
@@ -1146,6 +1180,7 @@ export function ChatView({
           activity={activityItems}
           busyLabel={busyLabel}
           {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+          {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
         />
         <CommandResults
           runs={safeArray(commandRuns)}
@@ -1191,7 +1226,7 @@ export function ChatView({
       </div>
       <Composer
         bootstrap={bootstrap}
-        models={bootstrap.models}
+        models={models ?? bootstrap.models}
         disabled={turnActive}
         active={turnActive}
         stopping={stopping}
