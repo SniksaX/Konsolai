@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 )
 
@@ -73,6 +74,8 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not delete session")
 		return
 	}
+	// A deleted session must not survive in the local last-session file either.
+	_ = memory.ClearLast()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -201,6 +204,9 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not clear history")
 		return
 	}
+	// Clearing history also clears the on-disk carry-over source; the web turn
+	// itself never reads it (FullHistory), but nothing may bring the content back.
+	_ = memory.ClearLast()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"scope":         scope,
 		"include_facts": body.IncludeFacts,
