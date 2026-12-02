@@ -1,7 +1,7 @@
 package web
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -81,10 +81,11 @@ func (s *Server) regenerateInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // regenerate answers POST /api/sessions/{id}/regenerate: it optionally undoes
-// the last answer's files, deletes the answer's stored tail, and starts the new
-// turn through the same path POST /api/turns uses (so the process busy/cap
-// answer is the shared one). Nothing is deleted when the request is refused
-// before the mutation.
+// the last answer's files and deletes the answer's stored tail atomically with
+// the start of the new turn. The turn goes through the shared turn manager's
+// start path (Server.startTurnHTTP), so the per-session 409, the process cap 429
+// and the session/workspace validation answer before anything is deleted; the
+// destructive step runs in TurnRequest.BeforeStart under the manager's lock.
 func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	hm, ok := s.historyManager()
 	if !ok {
@@ -104,22 +105,8 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid regenerate request")
 		return
 	}
-	sess, err := hm.SessionByID(r.Context(), id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "session not found")
-		return
-	}
-	if s.activeTurnForSession(id) != nil {
-		writeError(w, http.StatusConflict, "busy", "a turn is running in this session; stop it first")
-		return
-	}
-	// The process runs one turn at a time. The turn manager owns the cap; this
-	// pre-check keeps the destructive tail deletion from running when the turn
-	// it would start cannot run.
-	if s.activeTurnView() != nil {
-		writeError(w, http.StatusConflict, "busy", "a turn is already running in this process")
-		return
-	}
+	// The read-only point resolves the last user message the new turn replays
+	// and rejects the two 404s before the manager lock is taken.
 	point, err := hm.RegeneratePoint(r.Context(), s.opts.Profile, id)
 	switch {
 	case errors.Is(err, session.ErrNoLastUserMessage):
@@ -133,42 +120,43 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not regenerate")
 		return
 	}
+	var sess store.Session
 	if body.UndoFiles {
-		if status, code, message := s.undoLastAnswerFiles(r, sess); status != 0 {
-			if status == http.StatusInternalServerError {
-				s.logHistoryError("regenerate undo", errors.New(message))
-			}
-			writeError(w, status, code, message)
+		sess, err = hm.SessionByID(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not_found", "session not found")
 			return
 		}
 	}
-	if _, err := hm.DeleteRegenerateTail(r.Context(), s.opts.Profile, id); err != nil {
-		switch {
-		case errors.Is(err, session.ErrNoLastUserMessage):
-			writeError(w, http.StatusNotFound, "not_found", "no user message to regenerate")
-		case errors.Is(err, session.ErrSessionNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "session not found")
-		default:
-			s.logHistoryError("delete regenerate tail", err)
-			writeError(w, http.StatusInternalServerError, "internal", "could not regenerate")
+	before := func(ctx context.Context) (int, string, string) {
+		if body.UndoFiles {
+			if status, code, message := s.undoLastAnswerFiles(ctx, sess); status != 0 {
+				if status == http.StatusInternalServerError {
+					s.logHistoryError("regenerate undo", errors.New(message))
+				}
+				return status, code, message
+			}
 		}
-		return
+		if _, err := hm.DeleteRegenerateTail(ctx, s.opts.Profile, id); err != nil {
+			switch {
+			case errors.Is(err, session.ErrNoLastUserMessage):
+				return http.StatusNotFound, "not_found", "no user message to regenerate"
+			case errors.Is(err, session.ErrSessionNotFound):
+				return http.StatusNotFound, "not_found", "session not found"
+			default:
+				s.logHistoryError("delete regenerate tail", err)
+				return http.StatusInternalServerError, "internal", "could not regenerate"
+			}
+		}
+		return 0, "", ""
 	}
-	// Replay the kept user message through the normal turn start: the process
-	// busy/cap check, the session validation and the approval-mode default are
-	// the same ones POST /api/turns applies.
-	raw, err := json.Marshal(TurnRequest{
-		Text: point.LastUserText, SessionID: id, ReuseUserMessage: true,
+	// Replay the kept user message through the same turn manager start path the
+	// POST /api/turns handler uses: the manager enforces the per-session and cap
+	// rules, then BeforeStart runs the undo and the tail delete before the turn
+	// is registered.
+	s.startTurn(w, r, TurnRequest{
+		Text: point.LastUserText, SessionID: id, ReuseUserMessage: true, BeforeStart: before,
 	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "could not regenerate")
-		return
-	}
-	next := r.Clone(r.Context())
-	next.Body = io.NopCloser(bytes.NewReader(raw))
-	next.ContentLength = int64(len(raw))
-	next.Header.Set("Content-Type", "application/json")
-	s.startTurnHTTP(w, next)
 }
 
 // undoLastAnswerFiles reverts the files the replaced answer changed, using the
@@ -176,8 +164,8 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 // user edited since the answer: that is refused (400) instead. The recorded
 // rows are deleted with the transcript tail afterwards, so no reverted marker is
 // needed.
-func (s *Server) undoLastAnswerFiles(r *http.Request, sess store.Session) (int, string, string) {
-	rows, err := s.opts.Sessions.RegenerateFileChanges(r.Context(), s.opts.Profile, sess.ID)
+func (s *Server) undoLastAnswerFiles(ctx context.Context, sess store.Session) (int, string, string) {
+	rows, err := s.opts.Sessions.RegenerateFileChanges(ctx, s.opts.Profile, sess.ID)
 	if err != nil {
 		if errors.Is(err, session.ErrNoLastUserMessage) {
 			return http.StatusNotFound, "not_found", "no user message to regenerate"
