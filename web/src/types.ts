@@ -78,6 +78,12 @@ export interface ProjectGroup {
   readonly sessions: readonly SessionSummary[];
   /** v0.8 R5: the workspace directory of the group, when the server sends it. */
   readonly workspace?: string;
+  /** WEB-24 F4: display label from project prefs (display only). */
+  readonly label?: string;
+  /** WEB-24 F4: hidden by project prefs; the page toggle reveals it. */
+  readonly hidden?: boolean;
+  /** WEB-24 F4: 1 when nested under another project (one level only). */
+  readonly depth?: number;
 }
 
 export interface SessionsResponse {
@@ -644,6 +650,27 @@ export interface FsMkdirRequest {
 }
 
 /** WEB-24 F3: GET /api/fs/workspace's safe-to-open check. */
+/** WEB-24 F4: one project preference row. */
+export interface ProjectPref {
+  readonly path: string;
+  readonly label: string;
+  readonly hidden: boolean;
+  readonly position: number;
+  readonly parent: string;
+}
+
+export interface ProjectPrefsResponse {
+  readonly profile: string;
+  readonly projects: readonly ProjectPref[];
+}
+
+export interface ProjectPrefUpdate {
+  readonly path: string;
+  readonly label?: string;
+  readonly hidden?: boolean;
+  readonly parent?: string | null;
+}
+
 export interface FsWorkspaceResponse {
   readonly path: string;
   readonly allowed: boolean;
