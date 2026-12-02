@@ -40,7 +40,7 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 	if cfg == nil || cfg.Client == nil {
 		return llm.Message{}, llm.Usage{}, fmt.Errorf("agent: no client")
 	}
-	if cfg.Sink == nil {
+	if !event.WantsLiveEvents(cfg.Sink) {
 		return cfg.Client.Complete(ctx, msgs, specs, opts)
 	}
 	emitter, progress := TrackModelStatus(cfg.Sink, cfg.nowFunc())
@@ -94,7 +94,7 @@ func TrackModelStatus(sink event.Sink, now func() time.Time) (*event.ModelStatus
 // action returns. It returns the unchanged context and a nil flush when the sink
 // is absent or the tool has no live output.
 func (cfg *Config) toolLiveOutput(ctx context.Context, call llm.ToolCall) (context.Context, func()) {
-	if cfg == nil || cfg.Sink == nil || call.Function.Name != "run_shell" {
+	if cfg == nil || !event.WantsLiveEvents(cfg.Sink) || call.Function.Name != "run_shell" {
 		return ctx, nil
 	}
 	coalescer := event.NewToolOutputCoalescer(call.ID, cfg.nowFunc())
@@ -113,7 +113,7 @@ func (cfg *Config) toolLiveOutput(ctx context.Context, call llm.ToolCall) (conte
 
 // emitFileChanged forwards one completed file change to the live page stream.
 func (cfg *Config) emitFileChanged(change tools.FileChange) {
-	if cfg == nil || cfg.Sink == nil {
+	if cfg == nil || !event.WantsLiveEvents(cfg.Sink) {
 		return
 	}
 	cfg.Sink.Emit(fileChangedEvent(change))
