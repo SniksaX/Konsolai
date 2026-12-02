@@ -222,6 +222,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "turn_ended",
   "model_status",
   "tool_output",
+  "model_call",
   "question",
   "context_reset",
   "stream_closed",
