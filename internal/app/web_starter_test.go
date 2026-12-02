@@ -141,6 +141,7 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 	sink := &testsupport.RecordingSink{}
 	ask := testsupport.NewScriptedInteractor(
 		interaction.Answer{Choice: interaction.ChoiceApprove},
+		interaction.Answer{Choice: interaction.ChoiceApprove},
 		interaction.Answer{Choice: interaction.ChoiceYes},
 	)
 	start(ctx, web.TurnRequest{Text: "hello"}, sink, ask)
@@ -173,12 +174,22 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeConf()
-	decision, _, err := conf.Confirm("plan: test", "preview")
+	planner, hasPlan := conf.(interface {
+		ConfirmPlan(summary, preview string) (interaction.Decision, string, error)
+	})
+	if !hasPlan {
+		t.Fatalf("page confirmer does not expose the plan question: %T", conf)
+	}
+	decision, _, err := planner.ConfirmPlan("plan: test", "preview")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decision != interaction.Approve {
 		t.Fatalf("page confirmer decision %v, want approve", decision)
+	}
+	actionDecision, _, err := conf.Confirm("write_file package.json", "new file")
+	if err != nil || actionDecision != interaction.Approve {
+		t.Fatalf("per-action confirm %v %v", actionDecision, err)
 	}
 
 	// The MCP private-server question reaches the same interactor as the
@@ -188,14 +199,17 @@ func TestWebStarterInstallsPerTurnSinkAndQuestions(t *testing.T) {
 		t.Fatalf("MCP private hook after the turn started: %v %v", ok, err)
 	}
 	asked := ask.Questions()
-	if len(asked) != 2 {
+	if len(asked) != 3 {
 		t.Fatalf("page questions %v", asked)
 	}
 	if asked[0].Kind != interaction.PlanApproval {
 		t.Fatalf("first question kind %v", asked[0].Kind)
 	}
-	if asked[1].Kind != interaction.MCPPrivate || asked[1].Subject() != "private-srv" {
-		t.Fatalf("MCP private question %+v", asked[1])
+	if asked[1].Kind != interaction.ConfirmAction || asked[1].Title != "write_file package.json" {
+		t.Fatalf("per-action question %+v", asked[1])
+	}
+	if asked[2].Kind != interaction.MCPPrivate || asked[2].Subject() != "private-srv" {
+		t.Fatalf("MCP private question %+v", asked[2])
 	}
 }
 
