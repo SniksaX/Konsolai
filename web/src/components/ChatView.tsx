@@ -21,6 +21,8 @@ import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
 import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
+import type { LiveState } from "../live";
+import { orderLiveChat } from "../chatOrder";
 import { plainText } from "../markdown";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -95,6 +97,8 @@ export interface ChatViewProps {
   readonly question: Question | null;
   /** R4: the plan was approved; the plan card collapses in place. */
   readonly planApproved?: boolean;
+  /** R4: the selected session's live state, used for chronological ordering. */
+  readonly live?: LiveState;
   readonly streamText: string;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
@@ -1121,6 +1125,7 @@ export function ChatView({
   plan,
   question,
   planApproved = false,
+  live,
   streamText,
   busyLabel,
   stats,
@@ -1197,6 +1202,7 @@ export function ChatView({
     );
   }
 
+  const orderedLiveItems = turnActive && live !== undefined ? orderLiveChat(live, planApproved) : [];
   const title = safeText(session.title).trim().length > 0 ? safeText(session.title) : "Untitled session";
   const lastAssistant = [...rows].reverse().find((message) => safeText(message?.role) === "assistant");
   const copyValue = (value: string): void => {
@@ -1238,26 +1244,79 @@ export function ChatView({
           runs={safeArray(commandRuns)}
           {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})}
         />
-        {plan !== null && !questionUsesPlan(question, plan) ? (
-          planApproved ? <PlanApprovedCard plan={plan} /> : <PlanCard plan={plan} />
-        ) : null}
-        {question !== null ? (
-          <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
-        ) : answeredQuestion !== null ? (
-          <AnsweredQuestionCard item={answeredQuestion} />
-        ) : null}
-        {safeText(streamText).length > 0 ? (
-          <AnswerPanel
-            regenerating={regenerating}
-            turnActive={turnActive}
-            text={safeText(streamText)}
-            html={null}
-            streaming={turnActive}
-            onCopy={copyValue}
-            onRegenerate={onRegenerate}
-            onOpenTrajectory={onOpenTrajectory}
-          />
-        ) : null}
+        {orderedLiveItems.length > 0 ? (
+          <div className="chat-live-timeline" aria-label="Chronological activity">
+            {orderedLiveItems.map((item, index) => {
+              if (item.kind === "tool") {
+                return (
+                  <ul key={`tool-${item.item.id}-${index}`} className="activity__list activity__list--ordered">
+                    <ToolLine item={item.item} {...(onFocusRunning !== undefined ? { onFocus: onFocusRunning } : {})} />
+                  </ul>
+                );
+              }
+              if (item.kind === "plan") {
+                return planApproved ? (
+                  <PlanApprovedCard key={`plan-${index}`} plan={item.plan} />
+                ) : (
+                  <PlanCard key={`plan-${index}`} plan={item.plan} />
+                );
+              }
+              if (item.kind === "question") {
+                return (
+                  <QuestionCard
+                    key={`question-${item.question.question_id}-${index}`}
+                    question={item.question}
+                    plan={plan}
+                    answering={answering}
+                    onAnswer={onAnswer}
+                  />
+                );
+              }
+              if (item.kind === "answered") {
+                // A plan approval collapses into the plan line above (R4).
+                return item.question.kind === "plan_approval" ? null : (
+                  <AnsweredQuestionCard key={`answered-${index}`} item={{ question: item.question, label: item.label }} />
+                );
+              }
+              return (
+                <AnswerPanel
+                  key={`answer-${index}`}
+                  regenerating={regenerating}
+                  turnActive={turnActive}
+                  text={item.text}
+                  html={null}
+                  streaming={turnActive}
+                  onCopy={copyValue}
+                  onRegenerate={onRegenerate}
+                  onOpenTrajectory={onOpenTrajectory}
+                />
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            {plan !== null && !questionUsesPlan(question, plan) ? (
+              planApproved ? <PlanApprovedCard plan={plan} /> : <PlanCard plan={plan} />
+            ) : null}
+            {question !== null ? (
+              <QuestionCard question={question} plan={plan} answering={answering} onAnswer={onAnswer} />
+            ) : answeredQuestion !== null ? (
+              <AnsweredQuestionCard item={answeredQuestion} />
+            ) : null}
+            {safeText(streamText).length > 0 ? (
+              <AnswerPanel
+                regenerating={regenerating}
+                turnActive={turnActive}
+                text={safeText(streamText)}
+                html={null}
+                streaming={turnActive}
+                onCopy={copyValue}
+                onRegenerate={onRegenerate}
+                onOpenTrajectory={onOpenTrajectory}
+              />
+            ) : null}
+          </>
+        )}
         {!turnActive && lastAssistant !== undefined ? (
           <div className="action-row action-row--history">
             <button
