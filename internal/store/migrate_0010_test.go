@@ -81,13 +81,13 @@ func TestMigration0010UpgradesSchema9(t *testing.T) {
 	if err := s.migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	ver, err = s.SchemaVersion(context.Background())
-	if err != nil || ver != 13 {
-		t.Fatalf("schema after upgrade %d err=%v", ver, err)
-	}
 	latest, err := LatestVersion()
-	if err != nil || latest != 13 {
+	if err != nil || latest < 10 {
 		t.Fatalf("latest %d err=%v", latest, err)
+	}
+	ver, err = s.SchemaVersion(context.Background())
+	if err != nil || ver != latest {
+		t.Fatalf("schema after upgrade %d err=%v, want latest %d", ver, err, latest)
 	}
 	var def string
 	err = s.pool.QueryRow(context.Background(), `
@@ -128,7 +128,9 @@ func TestMigrationVersionsAreContiguous(t *testing.T) {
 			t.Fatalf("migration numbering %v", versions)
 		}
 	}
-	if len(versions) != 13 {
-		t.Fatalf("migration count %d", len(versions))
+	// The count is not pinned: additive migrations keep landing. The versions
+	// remain contiguous and the last one is the schema the code expects.
+	if len(versions) == 0 || versions[len(versions)-1] != len(versions) {
+		t.Fatalf("migration numbering %v", versions)
 	}
 }
