@@ -6,6 +6,7 @@ import type { DisplayMessage } from "./components/ChatView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
+import { RightPanel } from "./components/RightPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
@@ -34,6 +35,22 @@ import {
   validateTitle,
 } from "./history";
 import { canLoadOlder, prependOlderPage } from "./session";
+import {
+  DRAFT_SESSION_KEY,
+  moveState,
+  removeActiveTurn,
+  runningCount,
+  runningSessionIds,
+  runningTurnViews,
+  sameTurnIds,
+  sessionKey,
+  turnById,
+  turnForSession,
+  upsertActiveTurn,
+  withState,
+  workspaceHasRunningTurn,
+} from "./turns";
+import type { SessionLiveMap } from "./turns";
 import { decisionLabel, cx } from "./format";
 import { isNoiseNotice } from "./stream";
 import {
@@ -46,17 +63,16 @@ import {
   healPendingQuestion,
   liveTurnCounts,
   readActiveTurn,
+  readActiveTurns,
   toolNameByCallID,
   recordAnswer,
   reduceLive,
   setOptimisticUser,
   setReconnecting,
-  setStopping,
-  shouldRestartStream,
   tickLive,
   visibleTrajectory,
 } from "./live";
-import type { LiveState, LiveTurn } from "./live";
+import type { LiveState } from "./live";
 import type {
   ActiveTurn,
   ApprovalPolicy,
@@ -171,6 +187,8 @@ function displayMessagesFor(session: SessionDetail | null, optimisticUser: strin
   return messages;
 }
 
+const EMPTY_LIVE: LiveState = createLiveState(0);
+
 export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
   const [client, setClient] = React.useState<WebClient | null>(null);
@@ -185,9 +203,13 @@ export function App(): React.ReactElement {
   const [trajectoryError, setTrajectoryError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>("chat");
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
-  const [live, setLive] = React.useState<LiveState>(() => createLiveState());
-  const [serverTurn, setServerTurn] = React.useState<ActiveTurn | null>(null);
-  const [streamState, setStreamState] = React.useState<StreamState>("idle");
+  // R8: one live state per session; each running turn has its own stream and
+  // only ever reduces into its own session's state.
+  const [liveBySession, setLiveBySession] = React.useState<SessionLiveMap>({});
+  const [activeTurns, setActiveTurns] = React.useState<readonly ActiveTurn[]>([]);
+  const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [streamStates, setStreamStates] = React.useState<Readonly<Record<string, StreamState>>>({});
+  const [panelOpen, setPanelOpen] = React.useState(false);
   const [streamEpoch, setStreamEpoch] = React.useState(0);
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
@@ -218,36 +240,57 @@ export function App(): React.ReactElement {
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
-  const streamCursorRef = React.useRef("");
-  const terminalSeenRef = React.useRef(false);
   const skipSessionLoadRef = React.useRef<string | null>(null);
-  const refreshRef = React.useRef<() => void>(() => undefined);
+  const refreshRef = React.useRef<(sessionId: string) => void>(() => undefined);
   const refreshSessionsRef = React.useRef<() => void>(() => undefined);
-  const reattachRef = React.useRef<(nextClient: WebClient, active: unknown) => void>(() => undefined);
-  const liveRef = React.useRef<LiveState>(live);
-  const serverTurnRef = React.useRef<ActiveTurn | null>(serverTurn);
+  const reattachRef = React.useRef<(nextClient: WebClient, active: unknown, select: boolean) => void>(() => undefined);
+  const liveBySessionRef = React.useRef<SessionLiveMap>(liveBySession);
+  const activeTurnsRef = React.useRef<readonly ActiveTurn[]>(activeTurns);
+  const streamsRef = React.useRef<
+    Map<string, { readonly close: () => void; cursor: string; terminalSeen: boolean; sessionKey: string }>
+  >(new Map());
   const activeApiMissingRef = React.useRef(false);
-  const streamStateRef = React.useRef<StreamState>(streamState);
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
   const dialogOpenRef = React.useRef(false);
   const commandIdRef = React.useRef(0);
   const lastFrameAtRef = React.useRef(Date.now());
   const healBusyRef = React.useRef(false);
+  const stoppingRef = React.useRef<ReadonlySet<string>>(stoppingIds);
+  const probeTurnsRef = React.useRef<(nextClient: WebClient) => Promise<readonly ActiveTurn[]>>(async () => []);
+  const attachTurnRef = React.useRef<(nextClient: WebClient, incoming: unknown, select: boolean) => void>(() => undefined);
   selectedIdRef.current = selectedId;
-  liveRef.current = live;
-  serverTurnRef.current = serverTurn;
-  streamStateRef.current = streamState;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen;
+  liveBySessionRef.current = liveBySession;
+  activeTurnsRef.current = activeTurns;
+  stoppingRef.current = stoppingIds;
 
-  const resetLive = React.useCallback((): void => {
-    setLive(createLiveState());
-    setAnswering(false);
+  // The live view shown in the conversation column is the selected session's
+  // own state; background sessions keep their state untouched.
+  const selectedKey = sessionKey(selectedId);
+  const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
+  const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
+  const waitingForAnswer = live.question !== null || (turnForSession(activeTurns, selectedId)?.pending_question ?? null) !== null;
+  const totalRunning = runningCount(activeTurns, liveBySession);
+  const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
+  const runningSessions = runningSessionIds(activeTurns);
+  const selectedServerTurn = turnForSession(activeTurns, selectedId);
+  const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
+  const selectedStopping = selectedTurnId !== null && stoppingIds.has(selectedTurnId);
+  const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
+
+  const setLiveFor = React.useCallback((key: string, update: (previous: LiveState) => LiveState): void => {
+    setLiveBySession((previous) => withState(previous, key, update, () => createLiveState()));
   }, []);
-
-  // False while a turn is being followed; the composer, session switching and
-  // the top bar all read this single truth instead of a local "busy" flag.
-  const turnActive = live.turn !== null || serverTurn !== null;
+  /** sessionKeyForTurn maps a stream turn id back to the session that owns it. */
+  const sessionKeyForTurn = React.useCallback((turnId: string): string => {
+    for (const [key, state] of Object.entries(liveBySessionRef.current)) {
+      if (state.turn !== null && state.turn.id === turnId) {
+        return key;
+      }
+    }
+    return turnById(activeTurnsRef.current, turnId)?.session_id ?? DRAFT_SESSION_KEY;
+  }, []);
 
   // Bootstrap: the production client is ApiClient; the dev-only mock module is
   // behind import.meta.env.DEV and is not part of the production bundle.
@@ -280,28 +323,33 @@ export function App(): React.ReactElement {
             }
           });
       }
-      // C2: a reload or a new tab must reattach to a turn that is still
-      // running, from bootstrap if the server embedded it, else from
-      // GET /api/turns/active.
-      let activeSnapshot = readActiveTurn(bootstrap.active_turn);
-      const probe = nextClient.activeTurn;
-      if (activeSnapshot === null && probe !== undefined) {
-        try {
-          activeSnapshot = await probe.call(nextClient);
-        } catch {
-          activeSnapshot = null;
-        }
+      // R8: reattach every running turn from bootstrap (v0.8 active_turns) or
+      // from GET /api/turns/active (a list now; the old single-turn shape is
+      // read too so the page works while the server tracks land).
+      let bootstrapTurns = readActiveTurns(bootstrap.active_turns);
+      if (bootstrapTurns.length === 0 && bootstrap.active_turn !== undefined) {
+        bootstrapTurns = readActiveTurns(bootstrap.active_turn);
+      }
+      if (bootstrapTurns.length === 0) {
+        bootstrapTurns = await probeTurnsRef.current(nextClient);
       }
       if (isCancelled()) {
         return;
       }
-      if (activeSnapshot !== null && activeSnapshot.session_id.length > 0) {
-        reattachRef.current(nextClient, activeSnapshot);
-        return;
+      if (bootstrapTurns.length > 0) {
+        setActiveTurns(bootstrapTurns);
+        for (const turn of bootstrapTurns) {
+          attachTurnRef.current(nextClient, turn, false);
+        }
+        const firstActive = bootstrapTurns.find((turn) => turn.session_id.length > 0);
+        if (firstActive !== undefined) {
+          setSelectedId(firstActive.session_id);
+          return;
+        }
       }
-      // The poll effect may have reattached while the probe above was in
-      // flight; never overwrite a session that is already being followed.
-      if (selectedIdRef.current !== null || liveRef.current.turn !== null) {
+      // The poll effect may have attached while the probe above was in flight;
+      // never overwrite a session that is already being shown.
+      if (selectedIdRef.current !== null) {
         return;
       }
       const first = projectGroups
@@ -383,19 +431,77 @@ export function App(): React.ReactElement {
     };
   }, [client, retryKey]);
 
-  // C2/C3: ask GET /api/turns/active on load, on focus, on return to the tab
-  // and while idle, so an external tab's turn is visible here (Stop + reattach)
-  // and a missed turn_ended does not leave this tab blind.
+  // ---- R8: running turns, reattach and per-turn streams -------------------
+  const probeTurns = React.useCallback(async (nextClient: WebClient): Promise<readonly ActiveTurn[]> => {
+    const listApi = nextClient.activeTurns;
+    if (listApi !== undefined) {
+      try {
+        return readActiveTurns(await listApi.call(nextClient));
+      } catch {
+        return [];
+      }
+    }
+    const singleApi = nextClient.activeTurn;
+    if (singleApi !== undefined) {
+      try {
+        return readActiveTurns(await singleApi.call(nextClient));
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }, []);
+
+  /** attachTurn puts one discovered running turn into its own session state. */
+  const attachTurn = React.useCallback(
+    (nextClient: WebClient, incoming: unknown, select: boolean): void => {
+      const active = readActiveTurn(incoming);
+      if (active === null) {
+        return;
+      }
+      setActiveTurns((previous) => upsertActiveTurn(previous, active));
+      const key = sessionKey(active.session_id);
+      setLiveBySession((previous) => {
+        const existing = previous[key]?.turn;
+        if (existing !== null && existing !== undefined && existing.id === active.turn_id && !existing.pending) {
+          return previous;
+        }
+        return withState(
+          previous,
+          key,
+          () => attachActiveTurn(active),
+          () => createLiveState(),
+        );
+      });
+      if (select && selectedIdRef.current === null && active.session_id.length > 0) {
+        setSelectedId(active.session_id);
+        setTab("chat");
+      }
+      void nextClient
+        .session(active.session_id)
+        .then((detail) => {
+          if (selectedIdRef.current === active.session_id) {
+            skipSessionLoadRef.current = active.session_id;
+            setSession(detail);
+            setSessionLoading(false);
+            setSessionError(null);
+          }
+        })
+        .catch(() => undefined);
+    },
+    [],
+  );
+  reattachRef.current = attachTurn;
+  probeTurnsRef.current = probeTurns;
+  attachTurnRef.current = attachTurn;
+
+  // GET /api/turns/active is polled while the page is visible: it discovers
+  // every running turn (any session), feeds the sidebar/top-bar markers, and
+  // keeps the running details fresh. Removed turns are settled per session.
   React.useEffect(() => {
     if (client === null) {
       return;
     }
-    const probe = client.activeTurn;
-    if (probe === undefined) {
-      activeApiMissingRef.current = true;
-      return;
-    }
-    activeApiMissingRef.current = false;
     let cancelled = false;
     let inFlight = false;
     let timer: number | undefined;
@@ -404,13 +510,12 @@ export function App(): React.ReactElement {
         return;
       }
       inFlight = true;
-      let next: ActiveTurn | null = null;
+      const before = activeTurnsRef.current;
+      let next: readonly ActiveTurn[] = [];
       try {
-        next = await probe.call(client);
-      } catch (error) {
-        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-          activeApiMissingRef.current = true;
-        }
+        next = await probeTurns(client);
+        activeApiMissingRef.current = next.length === 0 && before.length === 0 && client.activeTurns === undefined;
+      } catch {
         inFlight = false;
         return;
       }
@@ -418,30 +523,62 @@ export function App(): React.ReactElement {
       if (cancelled) {
         return;
       }
-      if (next === null) {
-        if (serverTurnRef.current !== null) {
-          serverTurnRef.current = null;
-          setServerTurn(null);
+      const nextIds = new Set(next.map((turn) => turn.turn_id));
+      for (const turn of next) {
+        const key = sessionKey(turn.session_id);
+        const state = liveBySessionRef.current[key];
+        if (state === undefined || state.turn === null || state.turn.id !== turn.turn_id) {
+          attachTurn(client, turn, false);
         }
-        if (liveRef.current.stopping) {
-          setLive((previous) => setStopping(previous, false));
+      }
+      for (const turn of before) {
+        if (nextIds.has(turn.turn_id)) {
+          continue;
         }
-        return;
-      }
-      const followed = liveRef.current.turn;
-      if (followed !== null && followed.id === next.turn_id) {
-        if (serverTurnRef.current?.turn_id !== next.turn_id) {
-          serverTurnRef.current = next;
-          setServerTurn(next);
+        const entry = streamsRef.current.get(turn.turn_id);
+        if (entry !== undefined) {
+          entry.close();
+          streamsRef.current.delete(turn.turn_id);
         }
-        return;
+        setStreamStates((previous) => ({ ...previous, [turn.turn_id]: "idle" }));
+        setStoppingIds((previous) => {
+          if (!previous.has(turn.turn_id)) {
+            return previous;
+          }
+          const nextSet = new Set(previous);
+          nextSet.delete(turn.turn_id);
+          return nextSet;
+        });
+        const key = sessionKey(turn.session_id);
+        if (!entry?.terminalSeen) {
+          setLiveFor(key, (previous) =>
+            previous.turn !== null && previous.turn.id === turn.turn_id
+              ? clearActiveTurn(previous, "the turn ended; reloaded the stored session")
+              : previous,
+          );
+          setLiveBySession((previous) => {
+            const state = previous[key];
+            if (state === undefined || state.turn === null || state.turn.id !== turn.turn_id) {
+              return previous;
+            }
+            return withState(previous, key, (current) => clearActiveTurn(current, "the turn ended; reloaded the stored session"), () => createLiveState());
+          });
+          refreshRef.current(key);
+        }
       }
-      if (serverTurnRef.current?.turn_id === next.turn_id) {
-        return;
+      if (!sameTurnIds(before, next)) {
+        setActiveTurns(next);
+      } else {
+        // Same ids: keep the fresh elapsed/output snapshot but avoid a second
+        // state update when nothing changed at all.
+        setActiveTurns((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
       }
-      serverTurnRef.current = next;
-      setServerTurn(next);
-      reattachRef.current(client, next);
+      if (selectedIdRef.current === null && next.length > 0) {
+        const first = next[0];
+        if (first !== undefined && first.session_id.length > 0) {
+          setSelectedId(first.session_id);
+        }
+      }
     };
     const onVisibility = (): void => {
       if (document.visibilityState === "visible") {
@@ -453,7 +590,7 @@ export function App(): React.ReactElement {
     window.addEventListener("focus", onVisibility);
     timer = window.setInterval(() => {
       void poll();
-    }, 4000);
+    }, 2000);
     return () => {
       cancelled = true;
       if (timer !== undefined) {
@@ -462,30 +599,38 @@ export function App(): React.ReactElement {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onVisibility);
     };
-  }, [client, retryKey]);
+  }, [client, probeTurns, attachTurn, setLiveFor]);
 
-  // Load the selected session first, then its trajectory. The trajectory
-  // endpoint is optional while the server finishes the live adapter: a 404 or
-  // 501 falls back to an empty trajectory instead of failing the session.
+  // Load the selected session and its trajectory. The live state of a running
+  // session is never cleared by selecting it (R8: background streams keep it).
   React.useEffect(() => {
-    if (client === null || selectedId === null) {
+    if (client === null) {
+      return;
+    }
+    if (selectedId === null) {
+      setSession(draftSession());
+      setSessionLoading(false);
+      setSessionError(null);
+      setTrajectory(null);
+      setTrajectoryError(null);
+      setAnswering(false);
+      const draftKey = DRAFT_SESSION_KEY;
+      setLiveBySession((previous) => (previous[draftKey] !== undefined ? previous : { ...previous, [draftKey]: createLiveState() }));
       return;
     }
     if (skipSessionLoadRef.current === selectedId) {
-      // reattachTurn already put this session and the live turn on screen;
-      // keeping them avoids wiping the notices, the question and the outcome.
+      // reattach/send already put this session on screen; keep the live view.
       skipSessionLoadRef.current = null;
       return;
     }
+    const key = sessionKey(selectedId);
     let cancelled = false;
     setSessionLoading(true);
     setSessionError(null);
     setTrajectory(null);
     setTrajectoryError(null);
     setAnswering(false);
-    setStreamState("idle");
-    streamCursorRef.current = "";
-    resetLive();
+    setLiveBySession((previous) => (previous[key] !== undefined ? previous : { ...previous, [key]: createLiveState() }));
     void (async (): Promise<void> => {
       try {
         const detail = await client.session(selectedId);
@@ -495,9 +640,8 @@ export function App(): React.ReactElement {
         setSession(detail);
         setSessionLoading(false);
         const activeSnapshot = readActiveTurn(detail.active_turn);
-        if (activeSnapshot !== null && liveRef.current.turn === null) {
-          reattachRef.current(client, activeSnapshot);
-          return;
+        if (activeSnapshot !== null) {
+          attachTurn(client, activeSnapshot, false);
         }
       } catch (error) {
         if (!cancelled) {
@@ -508,17 +652,14 @@ export function App(): React.ReactElement {
       }
       try {
         const trail = await client.trajectory(selectedId);
-        if (cancelled) {
-          return;
+        if (!cancelled) {
+          setTrajectory(trail);
         }
-        setTrajectory(trail);
       } catch (error) {
         if (cancelled) {
           return;
         }
         if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-          // The adapter is allowed to be absent: an empty trajectory, not a
-          // sample and not a spurious error banner.
           setTrajectory({ events: [] });
         } else {
           setTrajectoryError(describeError(error));
@@ -528,10 +669,9 @@ export function App(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [client, selectedId, resetLive]);
+  }, [client, selectedId, attachTurn]);
 
-  // The sidebar list is refreshed on its own (e.g. at turn_started) so the new
-  // session appears while the live turn keeps the selected session untouched.
+  // The sidebar list is refreshed on its own (e.g. at turn_started).
   const refreshSessions = React.useCallback((): void => {
     if (client === null) {
       return;
@@ -546,459 +686,253 @@ export function App(): React.ReactElement {
   }, [client]);
   refreshSessionsRef.current = refreshSessions;
 
-  // After a turn: reload the list and the turn's session (the one named by
-  // turn_started or the POST answer, else the selected one). With no known id
-  // the conversation on screen is left alone: never fall back to the first
-  // session, which would jump to an old finished conversation.
-  const refreshAfterTurn = React.useCallback((): void => {
-    if (client === null) {
-      return;
-    }
-    void (async (): Promise<void> => {
-      try {
-        const sessions = await client.sessions();
-        const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
-        setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
-        const pending = pendingSessionRef.current;
-        const known = selectedIdRef.current;
-        const target = pending !== null && pending.length > 0 ? pending : known;
-        if (target === null || target.length === 0) {
-          setLive((previous) => ({ ...previous, optimisticUser: null, busyLabel: null, stopping: false }));
-          setAnswering(false);
-          return;
-        }
-        const detail = await client.session(target);
-        setSession(detail);
-        setSessionError(null);
-        setSessionLoading(false);
-        // Clear the optimistic bubble and the streamed text only now that the
-        // stored session is on screen, so no duplicate answer flashes.
-        setLive((previous) => ({ ...previous, optimisticUser: null, streamText: "", busyLabel: null, stopping: false }));
-        setAnswering(false);
-        if (known !== target) {
-          // Select the turn's session without re-running the load effect: the
-          // live notices and the outcome must stay on screen.
-          skipSessionLoadRef.current = target;
-          setSelectedId(target);
-        }
-        try {
-          const trail = await client.trajectory(target);
-          setTrajectory(trail);
-          setTrajectoryError(null);
-        } catch (error) {
-          if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-            setTrajectory({ events: [] });
-            setTrajectoryError(null);
-          } else {
-            setTrajectoryError(describeError(error));
-          }
-        }
-      } catch (error) {
-        setBanner({ message: describeError(error), actions: [] });
-        setLive((previous) => setStopping(previous, false));
-      }
-    })();
-  }, [client]);
-  refreshRef.current = refreshAfterTurn;
-
-  // The server says the turn is over (204 or a probe answer). Settle the local
-  // view and reload the stored session; never invent an outcome.
-  const handleServerIdle = React.useCallback((): void => {
-    setStreamState("idle");
-    if (terminalSeenRef.current) {
-      return;
-    }
-    if (liveRef.current.turn === null && liveRef.current.stopping === false) {
-      refreshRef.current();
-      return;
-    }
-    setLive((previous) => clearActiveTurn(previous, "the server reported no active turn; reloaded the stored session"));
-    serverTurnRef.current = null;
-    setServerTurn(null);
-    setAnswering(false);
-    refreshRef.current();
-  }, []);
-
-  const reattachTurn = React.useCallback((nextClient: WebClient, incoming: unknown): void => {
-    const active = readActiveTurn(incoming);
-    if (active === null) {
-      return;
-    }
-    const followed = liveRef.current.turn;
-    if (followed !== null && followed.id === active.turn_id) {
-      // Already following this turn: do not rebuild the live view, but reopen
-      // the stream if a previous connection stopped for good.
-      serverTurnRef.current = active;
-      setServerTurn(active);
-      if (followed.pending) {
-        setLive((previous) => markTurnId(previous, active.turn_id, active.session_id));
-      }
-      if (shouldRestartStream(streamStateRef.current)) {
-        setStreamEpoch((epoch) => epoch + 1);
-      }
-      return;
-    }
-    serverTurnRef.current = active;
-    setServerTurn(active);
-    setBanner(null);
-    setAnswering(false);
-    setStreamState("connecting");
-    terminalSeenRef.current = false;
-    streamCursorRef.current = "";
-    pendingSessionRef.current = active.session_id.length > 0 ? active.session_id : null;
-    setLive(attachActiveTurn(active));
-    if (active.session_id.length > 0) {
-      if (selectedIdRef.current !== active.session_id) {
-        skipSessionLoadRef.current = active.session_id;
-        setSelectedId(active.session_id);
+  // After a turn: refresh the list and the finished turn's own session view.
+  // Other sessions stay exactly as they are (R8: no cross-session bleed).
+  const refreshAfterTurn = React.useCallback(
+    (turnSessionKey: string): void => {
+      if (client === null) {
+        return;
       }
       void (async (): Promise<void> => {
         try {
-          const detail = await nextClient.session(active.session_id);
-          setSession(detail);
-          setSessionLoading(false);
-          setSessionError(null);
-        } catch (error) {
-          setSessionError(describeError(error));
-          setSessionLoading(false);
-        }
-        try {
-          const trail = await nextClient.trajectory(active.session_id);
-          setTrajectory(trail);
-          setTrajectoryError(null);
-        } catch (error) {
-          if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-            setTrajectory({ events: [] });
-            setTrajectoryError(null);
-          } else {
-            setTrajectoryError(describeError(error));
+          const sessions = await client.sessions();
+          const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
+          setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
+          if (turnSessionKey.length === 0) {
+            setLiveFor(turnSessionKey, (previous) => ({ ...previous, optimisticUser: null, busyLabel: null, stopping: false }));
+            setAnswering(false);
+            return;
           }
+          if (selectedIdRef.current === turnSessionKey) {
+            const detail = await client.session(turnSessionKey);
+            setSession(detail);
+            setSessionError(null);
+            setSessionLoading(false);
+            setLiveFor(turnSessionKey, (previous) => ({
+              ...previous,
+              optimisticUser: null,
+              streamText: "",
+              busyLabel: null,
+              stopping: false,
+            }));
+            setAnswering(false);
+            try {
+              const trail = await client.trajectory(turnSessionKey);
+              setTrajectory(trail);
+              setTrajectoryError(null);
+            } catch (error) {
+              if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
+                setTrajectory({ events: [] });
+                setTrajectoryError(null);
+              } else {
+                setTrajectoryError(describeError(error));
+              }
+            }
+          }
+        } catch (error) {
+          setBanner({ message: describeError(error), actions: [] });
         }
       })();
-    } else {
-      setSession(draftSession());
-    }
-  }, []);
-  reattachRef.current = reattachTurn;
-
-  const applyFrame = React.useCallback((frame: StreamFrame): void => {
-    lastFrameAtRef.current = Date.now();
-    if (frame.id !== null) {
-      streamCursorRef.current = frame.id;
-    }
-    setLive((previous) => reduceLive(previous, frame));
-    switch (frame.type) {
-      case "turn_started":
-        refreshSessionsRef.current();
-        break;
-      case "turn_ended":
-        terminalSeenRef.current = true;
-        serverTurnRef.current = null;
-        setServerTurn(null);
-        setAnswering(false);
-        refreshRef.current();
-        break;
-      case "stream_closed":
-        terminalSeenRef.current = true;
-        break;
-      case "context_reset":
-        refreshRef.current();
-        break;
-      default:
-        break;
-    }
-  }, []);
-  const eventHandlerRef = React.useRef<(frame: StreamFrame) => void>(applyFrame);
-  eventHandlerRef.current = applyFrame;
-  const handleStreamFrame = React.useCallback((frame: StreamFrame): void => {
-    eventHandlerRef.current(frame);
-  }, []);
-
-  const onStreamOpen = React.useCallback((): void => {
-    setStreamState("live");
-  }, []);
-  const onStreamReconnect = React.useCallback((): void => {
-    setStreamState("reconnecting");
-    setLive((previous) => setReconnecting(previous, true));
-  }, []);
-  const onStreamError = React.useCallback((error: Error): void => {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      setStreamState("offline");
-      setBanner({ message: "The page lost its session token; reload to reconnect.", actions: [] });
-      return;
-    }
-    setStreamState("reconnecting");
-  }, []);
-  const onTurnStreamClosed = React.useCallback(
-    (reason: StreamCloseReason): void => {
-      setStreamState(reason === "gave-up" ? "offline" : "idle");
-      if (reason === "terminal") {
-        if (terminalSeenRef.current) {
-          // turn_ended already settled the turn and refreshed the session.
-          return;
-        }
-        // A stream can close with only stream_closed: ask the server, and
-        // settle only when it reports no active turn.
-        void (async (): Promise<void> => {
-          if (client === null) {
-            return;
-          }
-          const probe = client.activeTurn;
-          if (probe === undefined) {
-            // Older server without the active-turn API: no way to ask, so fall
-            // back to the old settle-and-refresh behaviour.
-            handleServerIdle();
-            return;
-          }
-          let active: ActiveTurn | null = null;
-          try {
-            active = await probe.call(client);
-          } catch {
-            active = null;
-          }
-          if (active !== null) {
-            reattachRef.current(client, active);
-          } else {
-            handleServerIdle();
-          }
-        })();
-        return;
-      }
-      if (reason === "idle") {
-        handleServerIdle();
-        return;
-      }
-      setBanner({
-        message: "Lost contact with the server; the running turn was not marked finished. Reload to reconnect.",
-        actions: [],
-      });
     },
-    [client, handleServerIdle],
+    [client, setLiveFor],
   );
-  const probeActive = React.useCallback(async (): Promise<"active" | "idle" | "unknown"> => {
-    if (client === null || client.activeTurn === undefined) {
-      return "unknown";
-    }
-    try {
-      const active = await client.activeTurn();
-      return active !== null ? "active" : "idle";
-    } catch {
-      return "unknown";
-    }
-  }, [client]);
+  refreshRef.current = refreshAfterTurn;
 
-  const turnStream = live.turn !== null && !live.turn.pending ? live.turn.id : null;
+  // settleTurn ends one local live turn when the server no longer reports it.
+  const settleTurn = React.useCallback(
+    (turnId: string, key: string): void => {
+      const entry = streamsRef.current.get(turnId);
+      if (entry !== undefined) {
+        entry.close();
+        streamsRef.current.delete(turnId);
+      }
+      setLiveBySession((previous) => {
+        const state = previous[key];
+        if (state === undefined || state.turn === null || state.turn.id !== turnId) {
+          return previous;
+        }
+        return withState(
+          previous,
+          key,
+          (current) => clearActiveTurn(current, "the server reported no active turn; reloaded the stored session"),
+          () => createLiveState(),
+        );
+      });
+      setActiveTurns((previous) => removeActiveTurn(previous, turnId));
+      setStoppingIds((previous) => {
+        if (!previous.has(turnId)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(turnId);
+        return next;
+      });
+      refreshRef.current(key);
+    },
+    [],
+  );
+
+  // handleTurnFrame reduces one stream's frame into exactly one session state.
+  const handleTurnFrame = React.useCallback(
+    (streamTurnId: string, frame: StreamFrame): void => {
+      lastFrameAtRef.current = Date.now();
+      const key = sessionKeyForTurn(streamTurnId);
+      if (key.length === 0) {
+        return;
+      }
+      const entry = streamsRef.current.get(streamTurnId);
+      if (entry !== undefined && frame.id !== null) {
+        entry.cursor = frame.id;
+      }
+      setLiveBySession((previous) => withState(previous, key, (state) => reduceLive(state, frame), () => createLiveState()));
+      switch (frame.type) {
+        case "turn_started":
+          refreshSessionsRef.current();
+          break;
+        case "turn_ended": {
+          if (entry !== undefined) {
+            entry.terminalSeen = true;
+          }
+          setActiveTurns((previous) => removeActiveTurn(previous, streamTurnId));
+          setStoppingIds((previous) => {
+            if (!previous.has(streamTurnId)) {
+              return previous;
+            }
+            const next = new Set(previous);
+            next.delete(streamTurnId);
+            return next;
+          });
+          setStreamStates((previous) => ({ ...previous, [streamTurnId]: "idle" }));
+          refreshRef.current(key);
+          break;
+        }
+        case "stream_closed":
+          if (entry !== undefined) {
+            entry.terminalSeen = true;
+          }
+          break;
+        case "context_reset":
+          refreshSessionsRef.current();
+          break;
+        default:
+          break;
+      }
+    },
+    [setLiveBySession, sessionKeyForTurn],
+  );
+
+  // One stream per active turn (R8): turns are discovered from the poll or from
+  // the local POST and the effect opens/closes exactly the streams that exist.
+  const streamTargets = React.useMemo(() => {
+    const targets: { readonly turnId: string; readonly key: string }[] = [];
+    for (const [key, state] of Object.entries(liveBySession)) {
+      if (state.turn !== null && !state.turn.pending) {
+        targets.push({ turnId: state.turn.id, key });
+      }
+    }
+    return targets;
+  }, [liveBySession]);
+  const streamTargetSignature = streamTargets.map((target) => `${target.turnId}:${target.key}`).join("|");
+  const turnCursorsRef = React.useRef<Map<string, string>>(new Map());
   React.useEffect(() => {
-    if (client === null || turnStream === null) {
+    if (client === null) {
       return;
     }
-    const cursor = streamCursorRef.current;
-    terminalSeenRef.current = false;
-    setStreamState("connecting");
-    const close = client.openEvents(
-      { turn: turnStream, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
-      {
-        onEvent: handleStreamFrame,
-        onOpen: onStreamOpen,
-        onIdle: handleServerIdle,
-        onReconnect: onStreamReconnect,
-        onClosed: onTurnStreamClosed,
-        onError: onStreamError,
-        probeActive,
-      },
-    );
-    return close;
-  }, [
-    client,
-    turnStream,
-    handleStreamFrame,
-    onStreamOpen,
-    handleServerIdle,
-    onStreamReconnect,
-    onTurnStreamClosed,
-    onStreamError,
-    probeActive,
-    streamEpoch,
-  ]);
+    const wanted = new Map(streamTargets.map((target) => [target.turnId, target.key]));
+    for (const [turnId, entry] of streamsRef.current) {
+      if (!wanted.has(turnId)) {
+        entry.close();
+        streamsRef.current.delete(turnId);
+        turnCursorsRef.current.delete(turnId);
+      }
+    }
+    for (const [turnId, key] of wanted) {
+      if (streamsRef.current.has(turnId)) {
+        continue;
+      }
+      const cursor = turnCursorsRef.current.get(turnId) ?? "";
+      setStreamStates((previous) => ({ ...previous, [turnId]: "connecting" }));
+      const close = client.openEvents(
+        { turn: turnId, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
+        {
+          onEvent: (frame) => {
+            if (frame.id !== null) {
+              turnCursorsRef.current.set(turnId, frame.id);
+            }
+            handleTurnFrame(turnId, frame);
+          },
+          onOpen: () => {
+            setStreamStates((previous) => ({ ...previous, [turnId]: "live" }));
+          },
+          onIdle: () => {
+            setStreamStates((previous) => ({ ...previous, [turnId]: "idle" }));
+            settleTurn(turnId, key);
+          },
+          onReconnect: () => {
+            setStreamStates((previous) => ({ ...previous, [turnId]: "reconnecting" }));
+            setLiveBySession((previous) => withState(previous, key, (state) => setReconnecting(state, true), () => createLiveState()));
+          },
+          onClosed: (reason: StreamCloseReason) => {
+            setStreamStates((previous) => ({ ...previous, [turnId]: reason === "gave-up" ? "offline" : "idle" }));
+            streamsRef.current.delete(turnId);
+            if (reason === "terminal") {
+              return;
+            }
+            if (reason === "idle") {
+              settleTurn(turnId, key);
+              return;
+            }
+            // gave-up: keep the local turn, the poll will retry via the epoch.
+            setStreamEpoch((epoch) => epoch + 1);
+          },
+          onError: (error: Error) => {
+            setStreamStates((previous) => ({
+              ...previous,
+              [turnId]: error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting",
+            }));
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+              setBanner({ message: "The page lost its session token; reload to reconnect.", actions: [] });
+            }
+          },
+          probeActive: async (): Promise<"active" | "idle" | "unknown"> => {
+            const turns = await probeTurns(client);
+            const active = turns.some((turn) => turn.turn_id === turnId);
+            return active ? "active" : "idle";
+          },
+        },
+      );
+      streamsRef.current.set(turnId, { close, cursor, terminalSeen: false, sessionKey: key });
+    }
+  }, [client, streamTargetSignature, streamEpoch, handleTurnFrame, settleTurn, probeTurns]);
 
-  // C4: running durations tick once per second while a turn is followed; no
-  // extra network calls, the event stream remains the only source.
-  const followedTurnId = live.turn?.id ?? null;
+  // R13: the elapsing labels tick while anything runs.
   React.useEffect(() => {
-    if (followedTurnId === null) {
+    if (totalRunning === 0) {
       return;
     }
     const timer = window.setInterval(() => {
       setClock(Date.now());
-      setLive((previous) => tickLive(previous, Date.now()));
+      setLiveBySession((previous) => {
+        let changed = false;
+        const next: Record<string, LiveState> = { ...previous };
+        for (const [key, state] of Object.entries(previous)) {
+          if (state.turn !== null) {
+            next[key] = tickLive(state, Date.now());
+            changed = true;
+          }
+        }
+        return changed ? next : previous;
+      });
     }, 1000);
     return () => {
       window.clearInterval(timer);
     };
-  }, [followedTurnId]);
+  }, [totalRunning]);
 
-  const sendTurn = React.useCallback(
-    (text: string, model: string): void => {
-      if (client === null || session === null) {
-        return;
-      }
-      if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
-        setBanner({
-          message: "A turn is already running; stop it before starting another one.",
-          actions: [],
-        });
-        return;
-      }
-      const continueSession = selectedIdRef.current;
-      pendingSessionRef.current = null;
-      streamCursorRef.current = "";
-      terminalSeenRef.current = false;
-      setBanner(null);
-      setLive(() => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text));
-      void client
-        .createTurn({
-          text,
-          model,
-          approval: approvalMode,
-          ...(continueSession !== null ? { session_id: continueSession } : {}),
-        })
-        .then((created) => {
-          // The POST may answer with an empty id (the core creates it inside
-          // the turn): never lose a pending id already learned from the stream.
-          if (created.session_id.length > 0) {
-            pendingSessionRef.current = created.session_id;
-            // The row exists from the POST already: select the running turn's
-            // session and show its title/status while the turn runs, instead of
-            // leaving the previous session (or a draft) on screen.
-            const known = selectedIdRef.current;
-            if (known !== created.session_id) {
-              skipSessionLoadRef.current = created.session_id;
-              setSelectedId(created.session_id);
-              setSession({
-                ...draftSession(),
-                id: created.session_id,
-                title: Array.from(text).slice(0, 80).join(""),
-                status: "active",
-              });
-            } else {
-              setSession((previous) => (previous !== null ? { ...previous, status: "active" } : previous));
-            }
-            refreshSessionsRef.current();
-          }
-          setLive((previous) =>
-            markTurnId(previous, created.turn_id, created.session_id.length > 0 ? created.session_id : continueSession ?? ""),
-          );
-        })
-        .catch((error: unknown) => {
-          setLive((previous) => clearActiveTurn(previous));
-          if (error instanceof ApiError && error.code === "busy") {
-            void handleBusyRef.current();
-            return;
-          }
-          setBanner({ message: describeError(error), actions: [] });
-        });
-    },
-    [client, session, approvalMode],
-  );
-
-  const stopTarget = React.useCallback(
-    (followed: LiveTurn | null, active: ActiveTurn | null): void => {
-      if (client === null) {
-        return;
-      }
-      if (liveRef.current.stopping) {
-        return;
-      }
-      setLive((previous) => setStopping(previous, true));
-      const fail = (error: unknown): void => {
-        if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
-          setLive((previous) => clearActiveTurn(previous));
-          serverTurnRef.current = null;
-          setServerTurn(null);
-          refreshRef.current();
-          return;
-        }
-        setLive((previous) => setStopping(previous, false));
-        setBanner({ message: `Could not stop the turn: ${describeError(error)}`, actions: [] });
-      };
-      const knownId = followed !== null && followed.id !== "pending" ? followed.id : active !== null ? active.turn_id : null;
-      if (knownId !== null) {
-        void client.cancelTurn(knownId).catch(fail);
-        return;
-      }
-      if (client.cancelActiveTurn !== undefined) {
-        // Idempotent on the shipped server: it answers 204 even when the turn
-        // was not registered yet. If the POST wins that race the turn appears
-        // after this resolves, so clear "stopping" and let the follow path
-        // (markTurnId/poll) show it with an enabled Stop again.
-        void client
-          .cancelActiveTurn()
-          .then(() => {
-            if (liveRef.current.turn?.id === "pending") {
-              setLive((previous) => setStopping(previous, false));
-            }
-          })
-          .catch(fail);
-        return;
-      }
-      setLive((previous) => setStopping(previous, false));
-      setBanner({ message: "This tab knows no turn id to cancel; reload to reconnect and press Stop again.", actions: [] });
-    },
-    [client],
-  );
-
-  const stopTurn = React.useCallback((): void => {
-    stopTarget(liveRef.current.turn, serverTurnRef.current);
-  }, [stopTarget]);
-
-  const inspectActiveTurn = React.useCallback(async (): Promise<void> => {
-    if (client === null) {
-      return;
-    }
-    let active: ActiveTurn | null = null;
-    if (client.activeTurn !== undefined) {
-      try {
-        active = await client.activeTurn();
-      } catch {
-        active = null;
-      }
-    }
-    if (active === null) {
-      setBanner({
-        message: "POST /api/turns (409): one turn is already running in this process, but it could not be inspected. Reload the page to see it.",
-        actions: [],
-      });
-      return;
-    }
-    serverTurnRef.current = active;
-    setServerTurn(active);
-    setBanner({
-      message: "POST /api/turns (409): one turn is already running in this process.",
-      actions: [
-        {
-          label: "Stop the running turn",
-          onClick: () => {
-            stopTarget(null, active);
-          },
-        },
-        {
-          label: "Show it",
-          onClick: () => {
-            if (client !== null) {
-              reattachRef.current(client, active);
-            }
-          },
-        },
-      ],
-    });
-  }, [client, stopTarget]);
-  const handleBusyRef = React.useRef<() => Promise<void>>(inspectActiveTurn);
-  handleBusyRef.current = inspectActiveTurn;
-
-  // Self-healing: while a turn is active with no question card and no frame has
-  // arrived for 5 s, ask the active-turn API and render its pending question.
+  // R13 self-heal: a running turn whose question frame was lost renders the
+  // server snapshot's pending question once (existing WEB-21 behaviour).
   React.useEffect(() => {
-    if (client === null || live.turn === null || live.question !== null) {
+    if (client === null || activeTurns.length === 0) {
       return;
     }
     const id = window.setInterval(() => {
@@ -1008,15 +942,17 @@ export function App(): React.ReactElement {
       healBusyRef.current = true;
       void (async (): Promise<void> => {
         try {
-          if (client.activeTurn === undefined) {
-            return;
-          }
-          const active = await client.activeTurn();
-          if (active === null) {
-            return;
+          const turns = await probeTurns(client);
+          for (const turn of turns) {
+            if (turn.pending_question === null) {
+              continue;
+            }
+            const key = sessionKey(turn.session_id);
+            setLiveBySession((previous) =>
+              withState(previous, key, (state) => healPendingQuestion(state, turn), () => createLiveState()),
+            );
           }
           lastFrameAtRef.current = Date.now();
-          setLive((previous) => healPendingQuestion(previous, active));
         } catch {
           lastFrameAtRef.current = Date.now();
         } finally {
@@ -1027,12 +963,188 @@ export function App(): React.ReactElement {
     return () => {
       window.clearInterval(id);
     };
-  }, [client, live.turn, live.question]);
+  }, [client, activeTurns, probeTurns]);
+
+  // The Changes view refreshes the selected session detail.
+  const refreshSession = React.useCallback((): void => {
+    if (client === null || selectedIdRef.current === null) {
+      return;
+    }
+    const id = selectedIdRef.current;
+    void client
+      .session(id)
+      .then((detail) => {
+        if (selectedIdRef.current === id) {
+          setSession(detail);
+          setSessionError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        setBanner({ message: describeError(error), actions: [] });
+      });
+  }, [client]);
+
+  // R2: fetch one older message page and prepend it without duplicates.
+  const loadOlderMessages = React.useCallback((): void => {
+    if (client === null || session === null || selectedIdRef.current === null || olderLoading) {
+      return;
+    }
+    const cursor = session.next_cursor ?? null;
+    if (!canLoadOlder(session) || cursor === null || cursor.length === 0) {
+      return;
+    }
+    setOlderLoading(true);
+    void client
+      .session(selectedIdRef.current, { before: cursor })
+      .then((page) => {
+        setSession((previous) => (previous === null ? previous : prependOlderPage(previous, page)));
+      })
+      .catch((error: unknown) => {
+        setBanner({ message: `Could not load older messages: ${describeError(error)}`, actions: [] });
+      })
+      .finally(() => {
+        setOlderLoading(false);
+      });
+  }, [client, session, olderLoading]);
+
+  // Send one turn in the selected session. Other sessions may keep running:
+  // one turn per session is the server rule, not a page-wide lock.
+  const sendTurn = React.useCallback(
+    (text: string, model: string): void => {
+      if (client === null || session === null) {
+        return;
+      }
+      const currentKey = sessionKey(selectedIdRef.current);
+      const currentLive = liveBySessionRef.current[currentKey];
+      const serverTurns = activeTurnsRef.current;
+      if ((currentLive?.turn ?? null) !== null || turnForSession(serverTurns, selectedIdRef.current) !== null) {
+        setBanner({
+          message: "A turn is already running in this session; stop it before starting another one.",
+          actions: [],
+        });
+        return;
+      }
+      const continueSession = selectedIdRef.current;
+      const workspace = session.cwd ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+      if (continueSession === null) {
+        const other = workspaceHasRunningTurn(serverTurns, workspace);
+        if (other !== null) {
+          setBanner({ message: "Another turn is running in this folder.", actions: [] });
+        }
+      }
+      pendingSessionRef.current = null;
+      setLiveBySession((previous) =>
+        withState(
+          previous,
+          currentKey,
+          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text),
+          () => createLiveState(),
+        ),
+      );
+      void client
+        .createTurn({
+          text,
+          model,
+          approval: approvalMode,
+          ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
+        })
+        .then((created) => {
+          const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
+          if (created.session_id.length > 0) {
+            pendingSessionRef.current = created.session_id;
+          }
+          setLiveBySession((previous) => {
+            let next: SessionLiveMap = previous;
+            if (createdKey !== currentKey && previous[currentKey] !== undefined) {
+              next = moveState(next, currentKey, createdKey);
+            }
+            return withState(
+              next,
+              createdKey,
+              (state) => markTurnId(state, created.turn_id, created.session_id.length > 0 ? created.session_id : continueSession ?? ""),
+              () => createLiveState(),
+            );
+          });
+          if (created.session_id.length > 0 && selectedIdRef.current === continueSession) {
+            const known = selectedIdRef.current;
+            if (known !== created.session_id) {
+              skipSessionLoadRef.current = created.session_id;
+              setSelectedId(created.session_id);
+              setSession({
+                ...draftSession(),
+                id: created.session_id,
+                title: Array.from(text).slice(0, 80).join(""),
+                status: "active",
+              });
+              setTab("chat");
+            } else {
+              setSession((previous) => (previous !== null ? { ...previous, status: "active" } : previous));
+            }
+            refreshSessionsRef.current();
+          } else {
+            refreshSessionsRef.current();
+          }
+        })
+        .catch((error: unknown) => {
+          setLiveBySession((previous) =>
+            withState(previous, currentKey, (state) => clearActiveTurn(state), () => createLiveState()),
+          );
+          if (error instanceof ApiError) {
+            setBanner({ message: error.message, actions: [] });
+            return;
+          }
+          setBanner({ message: describeError(error), actions: [] });
+        });
+    },
+    [client, session, approvalMode, boot],
+  );
+
+  // Stop one turn by id (used by the top bar, sidebar rows and the chat).
+  const stopTurnById = React.useCallback(
+    (turnId: string): void => {
+      if (client === null || stoppingRef.current.has(turnId)) {
+        return;
+      }
+      setStoppingIds((previous) => new Set(previous).add(turnId));
+      void client
+        .cancelTurn(turnId)
+        .catch((error: unknown) => {
+          setStoppingIds((previous) => {
+            if (!previous.has(turnId)) {
+              return previous;
+            }
+            const next = new Set(previous);
+            next.delete(turnId);
+            return next;
+          });
+          if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
+            const key = sessionKeyForTurn(turnId);
+            settleTurn(turnId, key);
+            return;
+          }
+          setBanner({ message: `Could not stop the turn: ${describeError(error)}`, actions: [] });
+        });
+    },
+    [client, settleTurn, sessionKeyForTurn],
+  );
+
+  const stopTurn = React.useCallback((): void => {
+    const current = liveBySessionRef.current[sessionKey(selectedIdRef.current)];
+    const known = current?.turn !== null && current?.turn !== undefined && current.turn.id !== "pending" ? current.turn.id : null;
+    const server = turnForSession(activeTurnsRef.current, selectedIdRef.current);
+    const target = known ?? server?.turn_id ?? null;
+    if (target === null) {
+      setBanner({ message: "The turn is still starting; press Stop again in a moment.", actions: [] });
+      return;
+    }
+    stopTurnById(target);
+  }, [stopTurnById]);
 
   const answerQuestion = React.useCallback(
     (decision: Decision): void => {
-      const current = liveRef.current;
-      if (client === null || current.turn === null || current.question === null || answering) {
+      const key = sessionKey(selectedIdRef.current);
+      const current = liveBySessionRef.current[key];
+      if (client === null || current === undefined || current.turn === null || current.question === null || answering) {
         return;
       }
       if (current.turn.id === "pending") {
@@ -1045,18 +1157,19 @@ export function App(): React.ReactElement {
         choiceIndex >= 0 ? target.choices[choiceIndex]?.label ?? decisionLabel(decision) : decisionLabel(decision);
       setAnswering(true);
       void client
-        .answer(current.turn.id, {
-          question_id: target.question_id,
-          decision,
-        })
+        .answer(current.turn.id, { question_id: target.question_id, decision })
         .then(() => {
           setAnswering(false);
-          setLive((previous) => recordAnswer(previous, target, label));
+          setLiveBySession((previous) =>
+            withState(previous, key, (state) => recordAnswer(state, target, label), () => createLiveState()),
+          );
         })
         .catch((error: unknown) => {
           setAnswering(false);
           if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
-            setLive((previous) => clearQuestion(previous, target.question_id));
+            setLiveBySession((previous) =>
+              withState(previous, key, (state) => clearQuestion(state, target.question_id), () => createLiveState()),
+            );
             setBanner({ message: "That question already expired; the turn may already be running.", actions: [] });
             return;
           }
@@ -1066,30 +1179,34 @@ export function App(): React.ReactElement {
     [client, answering],
   );
 
-  const selectSession = React.useCallback((id: string): void => {
-    if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
+  const focusSession = React.useCallback((sessionId: string): void => {
+    if (sessionId.length === 0) {
       return;
     }
+    selectedIdRef.current = sessionId;
+    setSelectedId(sessionId);
+    setTab("chat");
+    setSidebarOpen(false);
+    setPanelOpen(true);
+  }, []);
+
+  const selectSession = React.useCallback((id: string): void => {
     setSelectedId(id);
     setSidebarOpen(false);
     setTab("chat");
-    setStreamState("idle");
   }, []);
 
+  // New session stays available while other sessions run (R8): it only clears
+  // the selection and prepares a fresh draft live state.
   const newSession = React.useCallback((): void => {
-    if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
-      return;
-    }
     setSelectedId(null);
     setSession(draftSession());
     setTrajectory(null);
     setTrajectoryError(null);
+    setAnswering(false);
     setTab("chat");
     setSidebarOpen(false);
-    streamCursorRef.current = "";
-    setLive(createLiveState());
-    setServerTurn(null);
-    setStreamState("idle");
+    setLiveBySession((previous) => withState(previous, DRAFT_SESSION_KEY, () => createLiveState(), () => createLiveState()));
   }, []);
 
   const refreshTrajectory = React.useCallback((): void => {
@@ -1116,57 +1233,14 @@ export function App(): React.ReactElement {
   }, [client, selectedId]);
 
   // The Changes view refreshes the selected session detail (file changes and,
-  // with R2, the newest message page).
-  const refreshSession = React.useCallback((): void => {
-    if (client === null || selectedIdRef.current === null) {
-      return;
-    }
-    const id = selectedIdRef.current;
-    void client
-      .session(id)
-      .then((detail) => {
-        if (selectedIdRef.current === id) {
-          setSession(detail);
-          setSessionError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        setBanner({ message: describeError(error), actions: [] });
-      });
-  }, [client]);
-
-  // R2: fetch one older message page and prepend it without duplicates; the
-  // button disappears when the server reports the oldest page.
-  const loadOlderMessages = React.useCallback((): void => {
-    if (client === null || session === null || selectedIdRef.current === null || olderLoading) {
-      return;
-    }
-    const cursor = session.next_cursor ?? null;
-    if (!canLoadOlder(session) || cursor === null || cursor.length === 0) {
-      return;
-    }
-    setOlderLoading(true);
-    void client
-      .session(selectedIdRef.current, { before: cursor })
-      .then((page) => {
-        setSession((previous) => (previous === null ? previous : prependOlderPage(previous, page)));
-      })
-      .catch((error: unknown) => {
-        setBanner({ message: `Could not load older messages: ${describeError(error)}`, actions: [] });
-      })
-      .finally(() => {
-        setOlderLoading(false);
-      });
-  }, [client, session, olderLoading]);
-
-  // P1: run one Data-class command through POST /api/commands/run and render
+  // with R2, the newest message page).  // P1: run one Data-class command through POST /api/commands/run and render
   // the internal/result items as cards in the conversation column.
   const runCommand = React.useCallback(
     (name: string, args: readonly string[]): void => {
       if (client === null) {
         return;
       }
-      if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
+      if (runningCount(activeTurnsRef.current, liveBySessionRef.current) > 0) {
         setBanner({ message: "A turn is already running; stop it before running a command.", actions: [] });
         return;
       }
@@ -1260,9 +1334,9 @@ export function App(): React.ReactElement {
   );
 
   const requestDeleteSession = React.useCallback((target: SessionSummary): void => {
-    const followed = liveRef.current.turn;
-    const discovered = serverTurnRef.current;
-    if ((followed !== null && followed.sessionId === target.id) || (discovered !== null && discovered.session_id === target.id)) {
+    const followed = liveBySessionRef.current[sessionKey(target.id)]?.turn ?? null;
+    const discovered = turnForSession(activeTurnsRef.current, target.id);
+    if ((followed !== null && followed.sessionId === target.id) || discovered !== null) {
       setBanner({ message: "This session owns the running turn; stop it before deleting the session.", actions: [] });
       return;
     }
@@ -1469,7 +1543,7 @@ export function App(): React.ReactElement {
         return;
       }
       if (event.key === "Escape") {
-        if (liveRef.current.turn !== null || serverTurnRef.current !== null) {
+        if (turnActive) {
           stopTurn();
         } else if (sidebarOpen) {
           setSidebarOpen(false);
@@ -1480,7 +1554,7 @@ export function App(): React.ReactElement {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [sidebarOpen, stopTurn, newSession, showShortcuts]);
+  }, [sidebarOpen, stopTurn, newSession, showShortcuts, turnActive]);
 
   if (boot.phase === "loading") {
     return <LoadingApp />;
@@ -1535,7 +1609,6 @@ export function App(): React.ReactElement {
   const trajectoryForView: TrajectoryResponse = {
     events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
   };
-  const shownStreamState: StreamState = turnActive ? streamState : "idle";
 
   const regenerate = (): void => {
     const messages = session !== null && Array.isArray(session.messages) ? session.messages : [];
@@ -1552,7 +1625,6 @@ export function App(): React.ReactElement {
       </a>
       <Sidebar
         bootstrap={bootstrap}
-        models={displayModels}
         projects={visibleProjects}
         selectedId={selectedId}
         search={search}
@@ -1571,6 +1643,10 @@ export function App(): React.ReactElement {
         onRenameCommit={commitRename}
         onRenameCancel={cancelRename}
         actionsBusy={renameBusy || deleteBusy || clearBusy}
+        runningSessions={runningSessions}
+        runningViews={runningViews}
+        onFocusSession={focusSession}
+        onStopTurn={stopTurnById}
       />
       <button
         type="button"
@@ -1583,19 +1659,25 @@ export function App(): React.ReactElement {
       <main className="main" id="main">
         <TopBar
           bootstrap={bootstrap}
-          models={displayModels}
           session={session}
           tab={tab}
           turnActive={turnActive}
-          waitingForAnswer={live.question !== null}
-          stopping={live.stopping}
-          streamState={shownStreamState}
+          waitingForAnswer={waitingForAnswer}
+          stopping={selectedStopping || live.stopping}
+          connection={selectedStreamState === "reconnecting" ? "reconnecting" : selectedStreamState === "offline" ? "offline" : null}
+          runningViews={runningViews}
+          panelOpen={panelOpen}
           onTab={setTab}
           onToggleSidebar={() => {
             setSidebarOpen((open) => !open);
           }}
           onNewSession={newSession}
           onStop={stopTurn}
+          onFocusTurn={focusSession}
+          onStopTurn={stopTurnById}
+          onTogglePanel={() => {
+            setPanelOpen((open) => !open);
+          }}
         />
         {banner !== null ? (
           <div className="banner banner--error" role="alert">
@@ -1648,6 +1730,7 @@ export function App(): React.ReactElement {
               ) : (
                 <ChatView
                   bootstrap={bootstrap}
+                  models={displayModels}
                   session={session}
                   loading={sessionLoading}
                   messages={displayMessages}
@@ -1685,6 +1768,9 @@ export function App(): React.ReactElement {
                   onOpenChanges={() => {
                     setTab("changes");
                   }}
+                  onFocusRunning={() => {
+                    setPanelOpen(true);
+                  }}
                   hasOlder={canLoadOlder(session)}
                   loadingOlder={olderLoading}
                   onLoadOlder={loadOlderMessages}
@@ -1717,6 +1803,17 @@ export function App(): React.ReactElement {
           </ErrorBoundary>
         </div>
       </main>
+      <RightPanel
+        open={panelOpen}
+        plan={live.plan}
+        live={live}
+        views={runningViews}
+        onFocus={focusSession}
+        onStop={stopTurnById}
+        onClose={() => {
+          setPanelOpen(false);
+        }}
+      />
       {deleteTarget !== null ? (
         <DeleteSessionDialog
           sessionTitle={sessionTitleOf(deleteTarget)}
