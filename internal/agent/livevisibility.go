@@ -43,12 +43,41 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 	if cfg.Sink == nil {
 		return cfg.Client.Complete(ctx, msgs, specs, opts)
 	}
-	emitter := event.NewModelStatusEmitter(cfg.Sink, cfg.nowFunc())
+	emitter, progress := TrackModelStatus(cfg.Sink, cfg.nowFunc())
 	previous := opts.OnProgress
 	opts.OnProgress = func(p llm.Progress) {
 		if previous != nil {
 			previous(p)
 		}
+		progress(p)
+	}
+	if emitter != nil {
+		emitter.Start()
+	}
+	msg, usage, err := cfg.Client.Complete(ctx, msgs, specs, opts)
+	if emitter != nil {
+		emitter.Stop()
+	}
+	return msg, usage, err
+}
+
+// TrackModelStatus is the frontend seam for one streaming model call outside the
+// agent step loop (the turn's answer stream). The returned progress callback
+// reports one llm.Progress value to the coalesced model-status frames; Start and
+// Stop bracket the call. A nil sink returns a nil emitter and a no-op callback,
+// so the caller can wire it unconditionally.
+//
+// The turn's streamAnswer wires it in three lines:
+//
+//	emitter, progress := agent.TrackModelStatus(sink, nil)
+//	if emitter != nil { emitter.Start(); defer emitter.Stop() }
+//	... OnProgress: func(p llm.Progress) { busySet(...); progress(p) },
+func TrackModelStatus(sink event.Sink, now func() time.Time) (*event.ModelStatusEmitter, func(llm.Progress)) {
+	if sink == nil {
+		return nil, func(llm.Progress) {}
+	}
+	emitter := event.NewModelStatusEmitter(sink, now)
+	progress := func(p llm.Progress) {
 		switch {
 		case p.ContentTokens > 0:
 			emitter.Update(event.ModelStreaming, p.ContentTokens)
@@ -56,10 +85,7 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 			emitter.Update(event.ModelThinking, p.ReasoningTokens)
 		}
 	}
-	emitter.Start()
-	msg, usage, err := cfg.Client.Complete(ctx, msgs, specs, opts)
-	emitter.Stop()
-	return msg, usage, err
+	return emitter, progress
 }
 
 // toolLiveOutput installs the live output hook for one tool call: the shell tool
