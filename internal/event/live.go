@@ -1,0 +1,53 @@
+package event
+
+// The live-visibility events of the v0.8 contract: a frontend that shows a turn
+// while it runs receives these between the historical frames. They are data
+// only; a frontend that does not understand them may ignore them, and the
+// terminal sink renders nothing for them, so frozen terminal recordings stay
+// byte-identical.
+
+// Model status phases of one running model call.
+const (
+	// ModelWaitingFirstToken is the time before the model produced its first
+	// streamed delta.
+	ModelWaitingFirstToken = "waiting_first_token"
+	// ModelThinking is a reasoning model producing reasoning tokens.
+	ModelThinking = "thinking"
+	// ModelStreaming is the model producing visible content tokens.
+	ModelStreaming = "streaming"
+)
+
+// ModelStatus reports what the model call that is running right now is doing.
+// Tokens is the streamed delta count of the current phase (0 before the first
+// delta); ElapsedMS is the time since the call started. A live frontend
+// coalesces the frames to at most one per 250 ms.
+type ModelStatus struct {
+	Phase     string `json:"phase"`
+	Tokens    int    `json:"tokens"`
+	ElapsedMS int64  `json:"elapsed_ms"`
+}
+
+// ToolOutput is one live chunk of a running tool's output. ID is the tool-call
+// id of the running call, Delta the text bytes observed since the previous
+// frame (stdout and stderr in arrival order). Truncated is true on the single
+// frame that closes a tool whose live output reached the 256 KiB cap; no later
+// frame for that tool follows.
+type ToolOutput struct {
+	ID        string `json:"id"`
+	Delta     string `json:"delta"`
+	Truncated bool   `json:"truncated"`
+}
+
+func (ModelStatus) eventType() string { return "model_status" }
+func (ToolOutput) eventType() string  { return "tool_output" }
+
+// IsLiveVisibility reports whether e is one of the live-visibility events of
+// the v0.8 stream (file changes, model status, live tool output). The terminal
+// sink ignores exactly these kinds where the historical sink printed nothing.
+func IsLiveVisibility(e Event) bool {
+	switch e.(type) {
+	case FileChanged, ModelStatus, ToolOutput:
+		return true
+	}
+	return false
+}
