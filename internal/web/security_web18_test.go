@@ -1283,9 +1283,7 @@ func TestSecurityBodyCapsOnMutatingRoutes(t *testing.T) {
 	if resp.StatusCode < 400 || resp.StatusCode >= 500 {
 		t.Fatalf("oversized POST /api/turns: status %d, want 4xx (%s)", resp.StatusCode, raw)
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("oversized POST /api/turns started a turn: active status %d", status)
-	}
+	server.requireNoActiveTurns()
 
 	// POST /api/turns/{id}/answer: refused, and the pending question is still
 	// answerable afterwards (the oversized body consumed nothing).
@@ -1375,11 +1373,23 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 	}
 	defer close(ctrl.release)
 
-	// Process A itself refuses a second concurrent turn (one active turn per
-	// process) and any control aimed at an id that is not the active turn.
+	// Process A itself refuses a second turn in the SAME session (one active
+	// turn per session) and any control aimed at an id that is not the active
+	// turn.
+	_, firstRaw := processA.postTurnRaw("turn in A", "")
+	var firstTurn struct {
+		TurnID    string `json:"turn_id"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(firstRaw, &firstTurn); err != nil || firstTurn.TurnID == "" || firstTurn.SessionID == "" {
+		t.Fatalf("first turn response %s: %v", firstRaw, err)
+	}
+	turnA = firstTurn.TurnID
 	resp := rawSecurityDo(t, processA.base, rawSecurityRequest{
-		method: http.MethodPost, target: "/api/turns", body: strings.NewReader(`{"text":"second"}`),
-		cookie: securityCookieFromJar(t, processA.browser, processA.base), contentType: "application/json",
+		method: http.MethodPost, target: "/api/turns",
+		body:        strings.NewReader(`{"text":"second","session_id":"` + firstTurn.SessionID + `"}`),
+		cookie:      securityCookieFromJar(t, processA.browser, processA.base),
+		contentType: "application/json",
 	})
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -1482,8 +1492,8 @@ func TestSecurityTurnControlIsProcessLocal(t *testing.T) {
 		t.Fatalf("process B stream A's turn: status %d, want 204", resp.StatusCode)
 	}
 	// Process A's turn is still running and controllable by A.
-	if status, _ := processA.getActiveTurn(); status != http.StatusOK {
-		t.Fatalf("process A lost its turn after B's requests: status %d", status)
+	if active := processA.activeTurnFor(turnA); active == nil {
+		t.Fatalf("process A lost its turn after B's requests")
 	}
 }
 
