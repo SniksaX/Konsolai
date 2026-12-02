@@ -31,7 +31,7 @@ function activeTurn(overrides: Partial<ActiveTurn> = {}): ActiveTurn {
   return {
     turn_id: "turn-1",
     session_id: "session-1",
-    workspace: "/home/u/shop",
+    workspace: "/tmp/u/shop",
     status: "running",
     started_at: "2026-12-02T10:00:00Z",
     intent: "build",
@@ -90,8 +90,8 @@ test("turn lookup helpers follow the session and the workspace", () => {
   assert.equal(turnForSession(turns, null), null);
   assert.equal(turnById(turns, "turn-1")?.session_id, "session-1");
   assert.equal(turnById(turns, "nope"), null);
-  assert.equal(workspaceHasRunningTurn(turns, "/home/u/shop")?.turn_id, "turn-1");
-  assert.equal(workspaceHasRunningTurn(turns, "/home/u"), null);
+  assert.equal(workspaceHasRunningTurn(turns, "/tmp/u/shop")?.turn_id, "turn-1");
+  assert.equal(workspaceHasRunningTurn(turns, "/tmp/u"), null);
   assert.deepEqual([...runningSessionIds(turns)].sort(), ["session-1", "session-2"]);
 });
 
@@ -125,7 +125,7 @@ test("runningTurnViews overlays the live frames on the server snapshot", () => {
   const view = views[0];
   assert.equal(view?.turnId, "turn-1");
   assert.equal(view?.sessionId, "session-1");
-  assert.equal(view?.workspace, "/home/u/shop");
+  assert.equal(view?.workspace, "/tmp/u/shop");
   assert.equal(view?.phase, "streaming");
   assert.equal(view?.tokens, 42);
   // The live phase elapsed wins over the (older) snapshot elapsed.
