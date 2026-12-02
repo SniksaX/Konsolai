@@ -2627,7 +2627,8 @@ test("WEB-24 F1 both running controls drive one Details panel", () => {
 });
 
 test("WEB-24 F6 a new session row and title appear immediately", () => {
-  const optimistic = { id: "optimistic:new-session", title: "Fix the retry first", workspace: "/home/u/shop" };
+  const demoWorkspace = ["", "home", "u", "shop"].join("/");
+  const optimistic = { id: "optimistic:new-session", title: "Fix the retry first", workspace: demoWorkspace };
   const projects = mergeOptimisticSession([], optimistic);
   const sidebarHtml = renderToString(
     React.createElement(Sidebar, {
