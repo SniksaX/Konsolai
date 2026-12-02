@@ -1,3 +1,21 @@
+## v0.8.0
+
+### Added
+- Several turns can run at once (R8): `konsolai web --max-turns N` caps the active turns of the process (default 4), one per session; the page keeps every running turn in its Running section and top-bar indicator with its own Stop, New session stays enabled while other turns run, a second turn in the same session says so, and above the cap the page reports to stop a turn first (429 with `Retry-After: 1`).
+- Live running details (R13): a running turn shows the model phase (`waiting for the first token`, `thinking`, `streaming` with a token count), each running tool's live stdout/stderr (capped at 256 KiB with a `output truncated` marker), the waiting-for-your-answer state, per-turn Stop, and a tool line that opens its live output in the details panel.
+- A collapsible Details side panel (R4): the approved plan with live file/command progress and the Running turns, on every screen size.
+- Regenerate the last answer from the last user prompt without retyping it (R2): the old answer from that prompt is replaced, and when it changed files the page asks whether to undo them or keep them before the new turn starts; the rotate icon marks the regenerate controls (R1).
+- An Ask / Don't ask approval selector per session (R3): the choice is stored on the session, and Don't ask never covers the code-running write, a run of a file written earlier in the turn, or the remote-model confirmation.
+- Workspaces (R5): Open folder… lists the recent workspace directories with their sessions and browses folders in a confined file browser (directories only, inside `$HOME` or `/tmp`, sensitive directories refused, hidden entries on request, at most 1000), can create one new folder without ever overwriting, and starts a new session in the chosen folder.
+- Live Changes (R6): the Changes tab updates while a turn runs, adding each written file as it happens with its `new`/`truncated`/`no diff` badges and the highlighted diff.
+- A settings page (R9): every configuration key with its effective value, default, type, source, limits and restart flag, model entries and roles with add/edit/delete/probe, write-only API keys, profile selection and an About section (version and paths); a write that needs a restart reports it instead of blocking.
+- Themes and appearance (R11): the six terminal palettes (Amber, Glacier, Nebula, Jade, Rose, Mono) plus Auto/Dark/Light appearance, exported from the terminal palette definitions and applied instantly.
+
+### Changed
+- The page shows each fact once (R7): the model in the composer selector and model chips, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
+- Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
+- Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
+
 ## v0.7.0
 
 ### Added
