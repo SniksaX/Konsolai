@@ -1,0 +1,237 @@
+// WEB-25 G3: trajectory readers, composed filters, turn/step labels, timeline
+// zoom and the detail-panel model.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  DEFAULT_TRAJECTORY_FILTERS,
+  detailTabsFor,
+  eventKindLabel,
+  filterEvents,
+  hasSubcalls,
+  laneRows,
+  NOT_RECORDED,
+  payloadText,
+  previewText,
+  readTrajectoryEvent,
+  readTrajectoryResponse,
+  reasoningText,
+  resultText,
+  schemaText,
+  timelineWindow,
+  timingRows,
+  tokenRows,
+  turnOptions,
+  turnStepLabel,
+} from "../src/trajectory.ts";
+import type { TrajectoryEvent } from "../src/types.ts";
+
+const START = "2026-01-01T00:00:00Z";
+
+function event(overrides: Partial<TrajectoryEvent>): TrajectoryEvent {
+  return {
+    id: "e1",
+    kind: "USER",
+    lane: "input",
+    summary: "Fix the retry",
+    detail: null,
+    start: START,
+    duration_ms: 100,
+    tokens: 5,
+    result: null,
+    ...overrides,
+  };
+}
+
+const EVENTS: readonly TrajectoryEvent[] = [
+  event({ id: "u1", kind: "USER", lane: "input", turn: 1, step: 0, summary: "Fix the retry", detail: "failing test" }),
+  event({
+    id: "m1",
+    kind: "ASSISTANT",
+    lane: "model",
+    turn: 1,
+    step: 1,
+    summary: "model call",
+    duration_ms: 2000,
+    tokens: { prompt: 100, completion: 40, reasoning: 10 },
+    timing: {
+      started_at: START,
+      duration_ms: 2000,
+      first_token_ms: 400,
+      generation_ms: 1600,
+      throughput_tps: 25,
+    },
+    reasoning: "think about it",
+    tool_calls: [{ id: "call-1", name: "read_file", arguments: '{"path":"a.go"}' }],
+    result_preview: "read a.go",
+  }),
+  event({
+    id: "t1",
+    kind: "TOOL",
+    lane: "tools",
+    turn: 1,
+    step: 2,
+    summary: "read_file a.go",
+    detail: "payload detail",
+    duration_ms: 50,
+    result: "file content",
+    result_preview: "preview: file",
+    schema: "read_file",
+    tokens: 3,
+  }),
+  event({ id: "m2", kind: "ASSISTANT", lane: "model", turn: 2, step: 1, summary: "second call", duration_ms: 6000 }),
+];
+
+test("G3 readTrajectoryResponse normalizes extended fields and legacy tokens", () => {
+  const response = readTrajectoryResponse({
+    events: [
+      {
+        id: "x1",
+        kind: "TOOL",
+        lane: "tools",
+        summary: "go build",
+        turn: 3,
+        step: 4,
+        schema: "run_shell",
+        result_preview: "ok",
+        timing: { started_at: START, duration_ms: 12.5, first_token_ms: null, generation_ms: null, throughput_tps: null },
+        tokens: { prompt: 1, completion: 2, reasoning: null },
+        reasoning: "r",
+        tool_calls: [{ id: "c", name: "run_shell", arguments: "{}" }],
+      },
+      { id: "x2", summary: "legacy", tokens: 7 },
+      { id: "x3" },
+      null,
+    ],
+  });
+  assert.equal(response.events.length, 2, "the malformed entry is dropped");
+  const first = response.events[0];
+  assert.equal(first?.turn, 3);
+  assert.equal(first?.step, 4);
+  assert.equal(first?.schema, "run_shell");
+  assert.equal(first?.timing?.duration_ms, 12.5);
+  assert.deepEqual(first?.tokens, { prompt: 1, completion: 2, reasoning: null });
+  assert.equal(first?.tool_calls?.[0]?.name, "run_shell");
+  assert.deepEqual(response.events[1]?.tokens, { prompt: null, completion: 7, reasoning: null });
+  // Duplicate ids are dropped, malformed entries skipped.
+  assert.equal(readTrajectoryResponse({ events: [event({ id: "a" }), event({ id: "a" })] }).events.length, 1);
+  assert.equal(readTrajectoryEvent({}, 0), null);
+});
+
+test("G3 Turn N · Step M and honest not-recorded labels", () => {
+  assert.equal(turnStepLabel(EVENTS[1] as TrajectoryEvent), "Turn 1 · Step 1");
+  assert.equal(turnStepLabel(event({ turn: null, step: null })), `Turn ${NOT_RECORDED} · Step ${NOT_RECORDED}`);
+  assert.equal(eventKindLabel(EVENTS[2] as TrajectoryEvent), "TOOL");
+  assert.equal(eventKindLabel(EVENTS[1] as TrajectoryEvent), "MODEL");
+});
+
+test("G3 filters compose: duration, turn, calls, subcalls and search", () => {
+  const all = filterEvents(EVENTS, DEFAULT_TRAJECTORY_FILTERS);
+  assert.equal(all.length, EVENTS.length);
+  const slow = filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, minDurationMs: 1000 });
+  assert.deepEqual(slow.map((item) => item.id), ["m1", "m2"]);
+  const turnTwo = filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, turn: 2 });
+  assert.deepEqual(turnTwo.map((item) => item.id), ["m2"]);
+  const models = filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, calls: "model" });
+  assert.deepEqual(models.map((item) => item.id), ["m1", "m2"]);
+  const tools = filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, calls: "tool" });
+  assert.deepEqual(tools.map((item) => item.id), ["t1"]);
+  const subcalls = filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, subcallsOnly: true });
+  assert.deepEqual(subcalls.map((item) => item.id), ["m1", "t1"]);
+  // Search matches summary, detail, schema, result preview, reasoning and args.
+  for (const [query, expected] of [
+    ["fix", ["u1"]],
+    ["failing", ["u1"]],
+    ["a.go", ["m1", "t1"]],
+    ["preview", ["t1"]],
+    ["think", ["m1"]],
+    ["read_file", ["m1", "t1"]],
+  ] as const) {
+    assert.deepEqual(
+      filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, search: query }).map((item) => item.id),
+      [...expected],
+      query,
+    );
+  }
+  // Filters compose (slow + model + search).
+  assert.deepEqual(
+    filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, minDurationMs: 1000, calls: "model", search: "second" }).map((item) => item.id),
+    ["m2"],
+  );
+  assert.equal(filterEvents(EVENTS, { ...DEFAULT_TRAJECTORY_FILTERS, search: "nothing-matches" }).length, 0);
+  assert.equal(turnOptions(EVENTS).length, 2);
+  assert.equal(hasSubcalls(EVENTS[0] as TrajectoryEvent), false);
+});
+
+test("G3 payload/result/schema/reasoning/timing rows never invent data", () => {
+  const tool = EVENTS[2] as TrajectoryEvent;
+  const model = EVENTS[1] as TrajectoryEvent;
+  assert.equal(payloadText(tool), "payload detail");
+  assert.equal(payloadText(model), '{"path":"a.go"}');
+  assert.equal(payloadText(event({ detail: null })), NOT_RECORDED);
+  assert.equal(resultText(tool), "preview: file");
+  assert.equal(resultText(event({ result: "raw result" })), "raw result");
+  assert.equal(resultText(event({})), NOT_RECORDED);
+  assert.equal(schemaText(tool), "read_file");
+  assert.equal(schemaText(EVENTS[0] as TrajectoryEvent), NOT_RECORDED);
+  assert.equal(reasoningText(model), "think about it");
+  assert.equal(reasoningText(tool), NOT_RECORDED);
+
+  const timing = timingRows(model);
+  assert.deepEqual(
+    timing.map((row) => [row.label, row.missing]),
+    [
+      ["Started", false],
+      ["Total duration", false],
+      ["Time to first token", false],
+      ["Generation time", false],
+      ["Throughput", false],
+    ],
+  );
+  assert.match(timing[0]?.value ?? "", /2026/);
+  const missingTiming = timingRows(event({ start: null, duration_ms: null }));
+  assert.equal(missingTiming[1]?.value, NOT_RECORDED);
+  assert.equal(missingTiming[2]?.missing, true);
+  const tokenRowsModel = tokenRows(model);
+  assert.deepEqual(tokenRowsModel.map((row) => row.value), ["100", "40", "10"]);
+  assert.equal(tokenRows(event({ tokens: null }))[0]?.missing, true);
+  assert.equal(previewText(model).includes("read_file"), true);
+});
+
+test("G3 detail tabs differ for tool, model and plain events", () => {
+  assert.deepEqual(detailTabsFor(EVENTS[2] as TrajectoryEvent).map((tab) => tab.label), [
+    "Summary",
+    "Payload",
+    "Result",
+    "Schema",
+    "Timing",
+  ]);
+  assert.deepEqual(detailTabsFor(EVENTS[1] as TrajectoryEvent).map((tab) => tab.label), [
+    "Summary",
+    "Preview",
+    "Raw",
+  ]);
+  assert.deepEqual(detailTabsFor(EVENTS[0] as TrajectoryEvent).map((tab) => tab.label), [
+    "Summary",
+    "Payload",
+    "Result",
+  ]);
+  assert.deepEqual(detailTabsFor(null), []);
+});
+
+test("G3 the timeline window zooms and places bars relatively per lane", () => {
+  const whole = timelineWindow(EVENTS, 1);
+  assert.equal(whole.bars.length, EVENTS.length);
+  assert.equal(laneRows(whole.bars).length, 3);
+  assert.equal(laneRows(whole.bars)[1]?.lane, "model");
+  assert.equal(laneRows(whole.bars)[1]?.bars.length, 2);
+  for (const bar of whole.bars) {
+    assert.ok(bar.left >= 0 && bar.left <= 1, "left in range");
+    assert.ok(bar.width > 0 && bar.width <= 1, "width in range");
+  }
+  const zoomed = timelineWindow(EVENTS, 2);
+  assert.ok(zoomed.end > zoomed.start);
+  assert.equal(zoomed.bars.length, EVENTS.length);
+  assert.deepEqual(timelineWindow([], 1), { start: 0, end: 1, bars: [] });
+});
