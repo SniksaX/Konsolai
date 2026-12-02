@@ -1,0 +1,467 @@
+// WEB-25 G3: the Trajectory page model — tolerant readers for the WEB-24
+// extended event fields, composed filters, turn/step labels, timeline zoom and
+// the detail-panel rows. Null/absent data always renders as "not recorded";
+// nothing here invents a value.
+
+import type {
+  Lane,
+  TrajectoryEvent,
+  TrajectoryResponse,
+  TrajectoryTiming,
+  TrajectoryTokens,
+  TrajectoryToolCall,
+} from "./types.ts";
+import { formatMs, formatTimestamp, laneLabel } from "./format.ts";
+
+export const NOT_RECORDED = "not recorded";
+
+export const TRAJECTORY_LANES: readonly Lane[] = ["input", "model", "tools"];
+
+const EVENT_KINDS: ReadonlySet<string> = new Set(["USER", "ASSISTANT", "TOOL", "CONTEXT"]);
+const EVENT_LANES: ReadonlySet<string> = new Set(["input", "model", "tools"]);
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** readTrajectoryTokens accepts the historical number or the WEB-24 object. */
+export function readTrajectoryTokens(value: unknown): TrajectoryTokens | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return { prompt: null, completion: Math.max(0, Math.trunc(value)), reasoning: null };
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const prompt = numberOrNull(record["prompt"]);
+  const completion = numberOrNull(record["completion"]);
+  const reasoning = numberOrNull(record["reasoning"]);
+  if (prompt === null && completion === null && reasoning === null) {
+    return null;
+  }
+  return { prompt, completion, reasoning };
+}
+
+/** readTrajectoryTiming reads one timing block; null when absent. */
+export function readTrajectoryTiming(value: unknown): TrajectoryTiming | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const startedAt = text(record["started_at"]).trim();
+  const timing: TrajectoryTiming = {
+    started_at: startedAt.length > 0 ? startedAt : null,
+    duration_ms: numberOrNull(record["duration_ms"]),
+    first_token_ms: numberOrNull(record["first_token_ms"]),
+    generation_ms: numberOrNull(record["generation_ms"]),
+    throughput_tps: numberOrNull(record["throughput_tps"]),
+  };
+  if (
+    timing.started_at === null &&
+    timing.duration_ms === null &&
+    timing.first_token_ms === null &&
+    timing.generation_ms === null &&
+    timing.throughput_tps === null
+  ) {
+    return null;
+  }
+  return timing;
+}
+
+/** readTrajectoryToolCalls reads the WEB-24 [{id,name,arguments}] blocks. */
+export function readTrajectoryToolCalls(value: unknown): readonly TrajectoryToolCall[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const calls: TrajectoryToolCall[] = [];
+  for (const raw of value) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      continue;
+    }
+    const record = raw as Record<string, unknown>;
+    const id = text(record["id"]).trim();
+    const name = text(record["name"]).trim();
+    if (id.length === 0 && name.length === 0) {
+      continue;
+    }
+    calls.push({ id, name: name.length > 0 ? name : "tool", arguments: text(record["arguments"]) });
+  }
+  return calls;
+}
+
+/** readTrajectoryEvent normalizes one stored/live event; malformed → null. */
+export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEvent | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const summary = text(record["summary"]);
+  const detail = text(record["detail"]);
+  if (summary.length === 0 && detail.length === 0) {
+    return null;
+  }
+  const rawKind = text(record["kind"]);
+  const rawLane = text(record["lane"]);
+  const turn = numberOrNull(record["turn"]);
+  const step = numberOrNull(record["step"]);
+  const event: TrajectoryEvent = {
+    id: text(record["id"]).trim().length > 0 ? text(record["id"]).trim() : `event-${index}`,
+    kind: (EVENT_KINDS.has(rawKind) ? rawKind : "CONTEXT") as TrajectoryEvent["kind"],
+    lane: (EVENT_LANES.has(rawLane) ? rawLane : "model") as Lane,
+    summary: summary.length > 0 ? summary : "(no summary recorded)",
+    detail: detail.length > 0 ? detail : null,
+    start: text(record["start"]).trim().length > 0 ? text(record["start"]).trim() : null,
+    duration_ms: numberOrNull(record["duration_ms"]),
+    tokens: readTrajectoryTokens(record["tokens"]),
+    result: text(record["result"]).trim().length > 0 ? text(record["result"]) : null,
+    turn,
+    step,
+    schema: text(record["schema"]).trim().length > 0 ? text(record["schema"]).trim() : null,
+    result_preview: text(record["result_preview"]).trim().length > 0 ? text(record["result_preview"]) : null,
+    timing: readTrajectoryTiming(record["timing"]),
+    reasoning: text(record["reasoning"]).trim().length > 0 ? text(record["reasoning"]) : null,
+    tool_calls: readTrajectoryToolCalls(record["tool_calls"]),
+  };
+  return event;
+}
+
+/** readTrajectoryResponse normalizes {"events":[...]}. */
+export function readTrajectoryResponse(value: unknown): TrajectoryResponse {
+  const record = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const raw = record !== null && Array.isArray(record["events"]) ? record["events"] : Array.isArray(value) ? value : [];
+  const events: TrajectoryEvent[] = [];
+  raw.forEach((entry, index) => {
+    const event = readTrajectoryEvent(entry, index);
+    if (event !== null && !events.some((existing) => existing.id === event.id)) {
+      events.push(event);
+    }
+  });
+  return { events };
+}
+
+/** turnStepLabel is the "Turn N · Step M" line on every event. */
+export function turnStepLabel(event: TrajectoryEvent): string {
+  const turn = typeof event.turn === "number" && Number.isFinite(event.turn) && event.turn >= 0 ? Math.trunc(event.turn) : null;
+  const step = typeof event.step === "number" && Number.isFinite(event.step) && event.step >= 0 ? Math.trunc(event.step) : null;
+  const turnText = turn === null ? NOT_RECORDED : String(turn);
+  const stepText = step === null ? NOT_RECORDED : String(step);
+  return `Turn ${turnText} · Step ${stepText}`;
+}
+
+/** callKind classifies an event for the Calls filter. */
+export function callKind(event: TrajectoryEvent): "model" | "tool" | "other" {
+  if (event.lane === "model") {
+    return "model";
+  }
+  if (event.lane === "tools" || event.kind === "TOOL") {
+    return "tool";
+  }
+  return "other";
+}
+
+/** hasSubcalls marks events carrying tool-call/subagent blocks. */
+export function hasSubcalls(event: TrajectoryEvent): boolean {
+  const calls = event.tool_calls ?? [];
+  return calls.length > 0 || event.lane === "tools";
+}
+
+export interface TrajectoryFilters {
+  /** 0 = all durations; otherwise events at or above this duration. */
+  readonly minDurationMs: number;
+  /** null = all turns. */
+  readonly turn: number | null;
+  readonly calls: "all" | "model" | "tool";
+  /** Show only events with tool-call blocks/subcalls. */
+  readonly subcallsOnly: boolean;
+  readonly search: string;
+}
+
+export const DEFAULT_TRAJECTORY_FILTERS: TrajectoryFilters = {
+  minDurationMs: 0,
+  turn: null,
+  calls: "all",
+  subcallsOnly: false,
+  search: "",
+};
+
+function durationOf(event: TrajectoryEvent): number | null {
+  return event.timing?.duration_ms ?? event.duration_ms;
+}
+
+/** searchHaystack includes payload arguments and result previews. */
+export function searchHaystack(event: TrajectoryEvent): string {
+  const calls = event.tool_calls ?? [];
+  return [
+    event.summary,
+    event.detail ?? "",
+    event.schema ?? "",
+    event.result_preview ?? "",
+    event.result ?? "",
+    event.reasoning ?? "",
+    ...calls.map((call) => `${call.name} ${call.arguments}`),
+  ]
+    .join(" ")
+    .toLowerCase();
+}
+
+/** filterEvents composes every filter; an empty search matches all. */
+export function filterEvents(events: readonly TrajectoryEvent[], filters: TrajectoryFilters): readonly TrajectoryEvent[] {
+  const search = filters.search.trim().toLowerCase();
+  return events.filter((event) => {
+    if (filters.minDurationMs > 0) {
+      const duration = durationOf(event);
+      if (duration === null || duration < filters.minDurationMs) {
+        return false;
+      }
+    }
+    if (filters.turn !== null) {
+      if (event.turn !== filters.turn) {
+        return false;
+      }
+    }
+    if (filters.calls !== "all") {
+      const kind = callKind(event);
+      if (filters.calls === "model" && kind !== "model") {
+        return false;
+      }
+      if (filters.calls === "tool" && kind !== "tool") {
+        return false;
+      }
+    }
+    if (filters.subcallsOnly && !hasSubcalls(event)) {
+      return false;
+    }
+    if (search.length > 0 && !searchHaystack(event).includes(search)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/** turnOptions lists the recorded turns for the Turns filter. */
+export function turnOptions(events: readonly TrajectoryEvent[]): readonly number[] {
+  const turns = new Set<number>();
+  for (const event of events) {
+    if (typeof event.turn === "number" && Number.isFinite(event.turn) && event.turn > 0) {
+      turns.add(Math.trunc(event.turn));
+    }
+  }
+  return [...turns].sort((a, b) => a - b);
+}
+
+/** payloadText is the tool payload (call arguments), never invented. */
+export function payloadText(event: TrajectoryEvent): string {
+  const calls = event.tool_calls ?? [];
+  for (const call of calls) {
+    if (call.arguments.length > 0) {
+      return call.arguments;
+    }
+  }
+  if (event.detail !== null && event.detail.length > 0) {
+    return event.detail;
+  }
+  return NOT_RECORDED;
+}
+
+/** resultText prefers the capped result preview, then the stored result. */
+export function resultText(event: TrajectoryEvent): string {
+  const preview = event.result_preview ?? null;
+  if (preview !== null && preview.length > 0) {
+    return preview;
+  }
+  if (event.result !== null && event.result.length > 0) {
+    return event.result;
+  }
+  return NOT_RECORDED;
+}
+
+/** previewText is the model preview: summary + tool-call blocks. */
+export function previewText(event: TrajectoryEvent): string {
+  const parts: string[] = [event.summary];
+  for (const call of event.tool_calls ?? []) {
+    parts.push(`${call.name}(${call.arguments})`);
+  }
+  if (event.detail !== null && event.detail.length > 0) {
+    parts.push(event.detail);
+  }
+  return parts.join("\n\n");
+}
+
+export interface DetailRow {
+  readonly label: string;
+  readonly value: string;
+  /** True when the value is the honest placeholder. */
+  readonly missing: boolean;
+}
+
+function row(label: string, value: string | number | null | undefined, format?: (value: string | number) => string): DetailRow {
+  if (value === null || value === undefined || (typeof value === "string" && value.trim().length === 0)) {
+    return { label, value: NOT_RECORDED, missing: true };
+  }
+  return { label, value: format !== undefined ? format(value) : String(value), missing: false };
+}
+
+function timeRow(label: string, ms: number | null | undefined): DetailRow {
+  return row(label, typeof ms === "number" ? ms : null, (value) => formatMs(Number(value)));
+}
+
+/** timingRows builds the Timing tab rows (every null is "not recorded"). */
+export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
+  const timing = event.timing;
+  return [
+    row("Started", timing?.started_at ?? event.start, (value) => formatTimestamp(String(value))),
+    timeRow("Total duration", timing?.duration_ms ?? event.duration_ms),
+    timeRow("Time to first token", timing?.first_token_ms ?? null),
+    timeRow("Generation time", timing?.generation_ms ?? null),
+    row(
+      "Throughput",
+      typeof timing?.throughput_tps === "number" ? timing.throughput_tps : null,
+      (value) => `${Number(value).toFixed(Number(value) < 10 ? 1 : 0)} tok/s`,
+    ),
+  ];
+}
+
+/** tokenRows builds the token breakdown rows. */
+export function tokenRows(event: TrajectoryEvent): readonly DetailRow[] {
+  const tokens = readTrajectoryTokens(event.tokens);
+  if (tokens === null) {
+    return [
+      row("Prompt tokens", null),
+      row("Completion tokens", null),
+      row("Reasoning tokens", null),
+    ];
+  }
+  return [
+    row("Prompt tokens", tokens.prompt),
+    row("Completion tokens", tokens.completion),
+    row("Reasoning tokens", tokens.reasoning),
+  ];
+}
+
+/** schemaText is the tool schema name or "not recorded". */
+export function schemaText(event: TrajectoryEvent): string {
+  const schema = event.schema ?? null;
+  return schema !== null && schema.length > 0 ? schema : NOT_RECORDED;
+}
+
+/** reasoningText is the provider reasoning/thinking or "not recorded". */
+export function reasoningText(event: TrajectoryEvent): string {
+  const reasoning = event.reasoning ?? null;
+  return reasoning !== null && reasoning.length > 0 ? reasoning : NOT_RECORDED;
+}
+
+export type DetailTab = "summary" | "preview" | "payload" | "result" | "schema" | "timing" | "raw";
+
+/** detailTabsFor is the per-event-class tab set. */
+export function detailTabsFor(event: TrajectoryEvent | null): readonly { readonly id: DetailTab; readonly label: string }[] {
+  if (event === null) {
+    return [];
+  }
+  if (callKind(event) === "tool") {
+    return [
+      { id: "summary", label: "Summary" },
+      { id: "payload", label: "Payload" },
+      { id: "result", label: "Result" },
+      { id: "schema", label: "Schema" },
+      { id: "timing", label: "Timing" },
+    ];
+  }
+  if (callKind(event) === "model") {
+    return [
+      { id: "summary", label: "Summary" },
+      { id: "preview", label: "Preview" },
+      { id: "raw", label: "Raw" },
+    ];
+  }
+  return [
+    { id: "summary", label: "Summary" },
+    { id: "payload", label: "Payload" },
+    { id: "result", label: "Result" },
+  ];
+}
+
+export interface TimelineBar {
+  readonly event: TrajectoryEvent;
+  /** 0..1 position and width inside the zoom window. */
+  readonly left: number;
+  readonly width: number;
+}
+
+export interface TimelineWindow {
+  readonly start: number;
+  readonly end: number;
+  readonly bars: readonly TimelineBar[];
+}
+
+function startMs(event: TrajectoryEvent): number | null {
+  const raw = event.start;
+  if (raw === null) {
+    return null;
+  }
+  const parsed = new Date(raw).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * timelineWindow computes the horizontal chart window at one zoom level
+ * (zoom 1 = whole session, 2 = second half detail, etc.) and each bar's
+ * relative left/width. Events without a time are placed by arrival order.
+ */
+export function timelineWindow(events: readonly TrajectoryEvent[], zoom: 1 | 2 | 4 = 1): TimelineWindow {
+  if (events.length === 0) {
+    return { start: 0, end: 1, bars: [] };
+  }
+  const times = events.map((event) => startMs(event));
+  const timed = times.filter((value): value is number => value !== null);
+  if (timed.length === 0) {
+    return { start: 0, end: 1, bars: events.map((event) => ({ event, left: 0, width: 0.02 })) };
+  }
+  const first = Math.min(...timed);
+  let last = first;
+  times.forEach((value, index) => {
+    if (value === null) {
+      return;
+    }
+    const event = events[index];
+    if (event === undefined) {
+      return;
+    }
+    last = Math.max(last, value + (durationOf(event) ?? 0));
+  });
+  const total = Math.max(1, last - first);
+  const windowSize = total / zoom;
+  const windowStart = zoom === 1 ? first : last - windowSize;
+  const clamp = (value: number): number => Math.max(0, Math.min(1, (value - windowStart) / windowSize));
+  const bars = events.map((event, index) => {
+    const start = times[index] ?? null;
+    const duration = durationOf(event) ?? 0;
+    const left = start === null ? index / Math.max(1, events.length) : clamp(start);
+    const width = start === null ? 0.02 : Math.max(0.01, Math.min(1 - left, duration / windowSize));
+    return { event, left, width };
+  });
+  return { start: windowStart, end: windowStart + windowSize, bars };
+}
+
+/** laneRows groups bars by lane for the three-lane chart. */
+export function laneRows(bars: readonly TimelineBar[]): readonly { readonly lane: Lane; readonly label: string; readonly bars: readonly TimelineBar[] }[] {
+  return TRAJECTORY_LANES.map((lane) => ({
+    lane,
+    label: laneLabel(lane),
+    bars: bars.filter((bar) => bar.event.lane === lane),
+  }));
+}
+
+/** eventKindLabel is the row/kind tag label. */
+export function eventKindLabel(event: TrajectoryEvent): string {
+  if (event.kind === "TOOL" || event.lane === "tools") {
+    return "TOOL";
+  }
+  if (event.lane === "model") {
+    return event.kind === "CONTEXT" ? "CONTEXT" : "MODEL";
+  }
+  return event.kind;
+}
