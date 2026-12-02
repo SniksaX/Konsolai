@@ -64,15 +64,20 @@ func TestIntegratorRemoteGateDeclineIsRemembered(t *testing.T) {
 	}
 }
 
-func TestIntegratorRemoteGateYesSkipsPrompt(t *testing.T) {
+// TestIntegratorRemoteGateYesStillAsksPrompt pins the C1 privacy rule on the
+// historical --yes path: the remote confirmation is never skipped by
+// approve-all state, so the prompt is asked once and the explicit answer
+// decides.
+func TestIntegratorRemoteGateYesStillAsksPrompt(t *testing.T) {
 	remoteGateTest(t)
+	SetRemoteInteractive(func() bool { return true })
 	prompts := 0
 	SetRemotePrompt(func(string) (bool, error) { prompts++; return true, nil })
 	if err := remoteProfile().remoteCallError("main", "api", true); err != nil {
-		t.Fatalf("--yes: %v", err)
+		t.Fatalf("--yes with an explicit yes: %v", err)
 	}
-	if prompts != 0 {
-		t.Fatalf("--yes asked %d times", prompts)
+	if prompts != 1 {
+		t.Fatalf("--yes asked %d times, want 1", prompts)
 	}
 }
 
