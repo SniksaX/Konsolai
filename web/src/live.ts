@@ -14,6 +14,8 @@ import type {
   Question,
   QuestionChoice,
   QuestionKind,
+  RegenerateInfo,
+  RunningTool,
   StreamEventType,
   TrajectoryEvent,
   TurnOutcome,
@@ -36,6 +38,31 @@ export interface LiveActivity {
 export interface AnsweredQuestionView {
   readonly question: Question;
   readonly label: string;
+}
+
+/** v0.8 R13: the coalesced model-call phase of one running turn in the page. */
+export interface LiveModelState {
+  readonly phase: string;
+  readonly tokens: number | null;
+  readonly elapsedMs: number | null;
+}
+
+/** v0.8 R13: live stdout/stderr accumulated for one running tool. */
+export interface LiveToolOutput {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+/** v0.8 R6: one file changed by the running turn, from a live file_changed frame. */
+export interface LiveFileChange {
+  readonly path: string;
+  readonly isNew: boolean;
+  readonly isDeleted: boolean;
+  readonly linesAdded: number;
+  readonly linesRemoved: number;
+  readonly diff: string;
+  readonly truncated: boolean;
+  readonly originalBytes: number | null;
 }
 
 /** The turn this tab is following, locally started or reattached. */
@@ -80,6 +107,14 @@ export interface LiveState {
   readonly liveMessages: number;
   /** Live counters while the turn runs: tool actions that started. */
   readonly liveActions: number;
+  /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
+  readonly turnStartedAt: number | null;
+  /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
+  readonly modelState: LiveModelState | null;
+  /** v0.8 R13: accumulated live output per running tool id. */
+  readonly toolOutputs: Readonly<Record<string, LiveToolOutput>>;
+  /** v0.8 R6: files changed by the running turn, from live frames. */
+  readonly liveFileChanges: readonly LiveFileChange[];
 }
 
 export interface ReduceOptions {
@@ -105,6 +140,8 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "stats_ready",
   "notice",
   "turn_ended",
+  "model_status",
+  "tool_output",
   "question",
   "context_reset",
   "stream_closed",
@@ -115,6 +152,9 @@ const KNOWN_FRAME_SET: ReadonlySet<string> = new Set(KNOWN_FRAME_TYPES);
 const NOTICE_LIMIT = 60;
 const ACTIVITY_LIMIT = 200;
 const MAX_REASON_LENGTH = 240;
+/** Defensive client cap for accumulated tool output (the server caps at 256 KiB). */
+export const TOOL_OUTPUT_LIMIT = 256 * 1024;
+const FILE_CHANGE_LIMIT = 100;
 
 const loggedUnknownTypes = new Set<string>();
 
@@ -159,6 +199,10 @@ export function createLiveState(now = Date.now()): LiveState {
     nowMs: now,
     liveMessages: 0,
     liveActions: 0,
+    turnStartedAt: null,
+    modelState: null,
+    toolOutputs: {},
+    liveFileChanges: [],
   };
 }
 
@@ -476,6 +520,19 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
     model: str(value["model"]),
     pending_question: readQuestion(value["pending_question"]),
     last_event_id: lastEventId,
+    workspace: str(value["workspace"]),
+    running: value["running"] !== false,
+    ...(readModelState(value["model_state"]) !== null
+      ? {
+          model_state: (() => {
+            const modelState = readModelState(value["model_state"]) as LiveModelState;
+            return { phase: modelState.phase, tokens: modelState.tokens, elapsed_ms: modelState.elapsedMs };
+          })(),
+        }
+      : {}),
+    ...(readRunningTools(value["running_tools"]).length > 0
+      ? { running_tools: readRunningTools(value["running_tools"]) }
+      : {}),
   };
 }
 
@@ -486,6 +543,103 @@ function parseEventId(value: string): number | null {
   }
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/** readModelState normalizes the model-call phase of one frame/snapshot row. */
+export function readModelState(value: unknown): LiveModelState | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const phase = str(value["phase"]).trim();
+  if (phase.length === 0) {
+    return null;
+  }
+  const tokens = num(value["tokens"]);
+  const elapsedMs = num(value["elapsed_ms"]);
+  return {
+    phase,
+    tokens: tokens === null ? null : Math.max(0, Math.trunc(tokens)),
+    elapsedMs: elapsedMs === null ? null : Math.max(0, Math.trunc(elapsedMs)),
+  };
+}
+
+/** readRunningTool normalizes one running-tools snapshot row. */
+export function readRunningTool(value: unknown): RunningTool | null {
+  const record = isRecord(value) ? value : null;
+  if (record === null) {
+    return null;
+  }
+  const id = str(record["id"]).trim();
+  if (id.length === 0) {
+    return null;
+  }
+  return {
+    id,
+    tool: str(record["tool"]).trim() || "tool",
+    summary: str(record["summary"]).trim(),
+    started_at: str(record["started_at"]),
+    elapsed_ms: num(record["elapsed_ms"]),
+    waiting_for_answer: record["waiting_for_answer"] === true,
+    output: str(record["output"]),
+    truncated: record["truncated"] === true,
+  };
+}
+
+/** readRunningTools normalizes the running-tools snapshot rows. */
+export function readRunningTools(value: unknown): readonly RunningTool[] {
+  const tools: RunningTool[] = [];
+  for (const raw of Array.isArray(value) ? value : []) {
+    const tool = readRunningTool(raw);
+    if (tool !== null) {
+      tools.push(tool);
+    }
+  }
+  return tools;
+}
+
+/**
+ * readActiveTurns normalizes GET /api/turns/active from the v0.8 list shape
+ * ({"turns":[...]}, idle {"turns":[]}), the older single-object/204 shape, and
+ * a bare array, so the page works across the server track landing.
+ */
+export function readActiveTurns(value: unknown): readonly ActiveTurn[] {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  const record = isRecord(value) ? value : null;
+  const source = record !== null ? record["turns"] : value;
+  const rows = Array.isArray(source) ? source : [];
+  const turns: ActiveTurn[] = [];
+  for (const row of rows) {
+    const turn = readActiveTurn(row);
+    if (turn !== null) {
+      turns.push(turn);
+    }
+  }
+  // Older adapter: one bare object (or {turn:...}) instead of a list.
+  if (turns.length === 0 && record !== null && record["turn_id"] === undefined && isRecord(record["turn"])) {
+    const single = readActiveTurn(record["turn"]);
+    return single === null ? [] : [single];
+  }
+  if (turns.length === 0 && record !== null && record["turn_id"] !== undefined) {
+    const single = readActiveTurn(record);
+    return single === null ? [] : [single];
+  }
+  return turns;
+}
+
+/** readRegenerateInfo normalizes GET /api/sessions/{id}/regenerate. */
+export function readRegenerateInfo(value: unknown): RegenerateInfo | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const filesChanged = num(value["files_changed"]);
+  return {
+    can_regenerate: value["can_regenerate"] === true,
+    running: value["running"] === true,
+    last_user_message: str(value["last_user_message"]),
+    files_changed: filesChanged === null ? 0 : Math.max(0, Math.trunc(filesChanged)),
+  };
 }
 
 /** The normalized end of a turn: status, exit code and a readable reason. */
@@ -1040,6 +1194,10 @@ function applyFrame(
         outcome: null,
         stopping: false,
         busyLabel: null,
+        turnStartedAt: now,
+        modelState: null,
+        toolOutputs: {},
+        liveFileChanges: [],
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
@@ -1265,17 +1423,79 @@ function applyFrame(
       const kind = str(data["kind"]).trim();
       const additions = num(data["additions"]);
       const deletions = num(data["deletions"]);
+      const linesAdded = num(data["lines_added"]) ?? additions;
+      const linesRemoved = num(data["lines_removed"]) ?? deletions;
+      const isNew = data["is_new"] === true;
+      const isDeleted = data["is_deleted"] === true;
       const item: LiveActivity = {
-        id: `live-file-${state.activity.length}`,
+        id: `live-file-${path}`,
         tool: "file",
-        summary: `${path} (${kind.length > 0 ? kind : "changed"})`,
+        summary: `${path} (${kind.length > 0 ? kind : isNew ? "new" : isDeleted ? "deleted" : "changed"})`,
         status: "ok",
-        meta: `+${additions ?? 0} −${deletions ?? 0}`,
+        meta: `+${linesAdded ?? 0} −${linesRemoved ?? 0}`,
         durationNs: null,
         reason: null,
         inPlan: false,
       };
-      return { ...state, activity: upsertActivity(state.activity, item) };
+      // v0.8 R6: the live Changes view appends the file with its diff at once.
+      const liveChange: LiveFileChange = {
+        path,
+        isNew,
+        isDeleted,
+        linesAdded: linesAdded === null ? 0 : Math.max(0, Math.trunc(linesAdded)),
+        linesRemoved: linesRemoved === null ? 0 : Math.max(0, Math.trunc(linesRemoved)),
+        diff: str(data["diff"]),
+        truncated: data["truncated"] === true,
+        originalBytes: num(data["original_bytes"]),
+      };
+      const changes: LiveFileChange[] = [];
+      let replaced = false;
+      for (const change of state.liveFileChanges) {
+        if (change.path === path) {
+          changes.push(liveChange);
+          replaced = true;
+        } else {
+          changes.push(change);
+        }
+      }
+      if (!replaced) {
+        changes.push(liveChange);
+      }
+      return {
+        ...state,
+        activity: upsertActivity(state.activity, item),
+        liveFileChanges: changes.slice(Math.max(0, changes.length - FILE_CHANGE_LIMIT)),
+      };
+    }
+    case "model_status": {
+      if (data === null) {
+        return state;
+      }
+      const modelState = readModelState(data);
+      return modelState === null ? state : { ...state, modelState };
+    }
+    case "tool_output": {
+      if (data === null) {
+        return state;
+      }
+      const id = str(data["id"]).trim();
+      if (id.length === 0) {
+        return state;
+      }
+      const delta = str(data["delta"]);
+      const flagged = data["truncated"] === true;
+      const previous = state.toolOutputs[id] ?? { text: "", truncated: false };
+      if (previous.truncated) {
+        return state;
+      }
+      let text = previous.text + delta;
+      let truncated = flagged;
+      if (text.length > TOOL_OUTPUT_LIMIT) {
+        text = text.slice(0, TOOL_OUTPUT_LIMIT);
+        truncated = true;
+      }
+      const next: LiveToolOutput = { text, truncated };
+      return { ...state, toolOutputs: { ...state.toolOutputs, [id]: next } };
     }
     case "stats_ready": {
       if (data === null) {
@@ -1323,6 +1543,8 @@ function applyFrame(
           reconnecting: false,
           busyLabel: null,
           question: null,
+          modelState: null,
+          toolOutputs: {},
           reattachedPendingId: null,
           reattachLastEventId: null,
           outcome,
