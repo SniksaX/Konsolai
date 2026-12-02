@@ -92,6 +92,8 @@ export interface ChatViewProps {
   readonly streamText: string;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
+  /** Live message/action counters while the turn runs (null when idle). */
+  readonly liveCounts?: { readonly messages: number; readonly actions: number } | null;
   readonly notices: readonly NoticeData[];
   readonly turnActive: boolean;
   readonly answering?: boolean;
