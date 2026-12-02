@@ -32,7 +32,7 @@ ADDED_ONLY = {
 PAIR_ONLY = {
     "internal/store/report_test.go": (
         "\tif latest != 9 {",
-        "\tif latest != 13 {",
+        "\tif latest < 1 {",
     ),
 }
 CONST_INSERT = re.compile(
