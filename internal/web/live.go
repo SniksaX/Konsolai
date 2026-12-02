@@ -705,8 +705,12 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).
+	var projectID *int64
+	if s.opts.ProjectID != nil {
+		projectID = s.opts.ProjectID(ctx, s.opts.CWD)
+	}
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
-		Profile: s.opts.Profile, CWD: s.opts.CWD, Mode: turn.SessionMode(req.Intent),
+		Profile: s.opts.Profile, ProjectID: projectID, CWD: s.opts.CWD, Mode: turn.SessionMode(req.Intent),
 		Model: s.mainModelID(), Title: title,
 	})
 	if err != nil {
