@@ -643,6 +643,12 @@ export interface FsMkdirRequest {
   readonly name: string;
 }
 
+/** WEB-24 F3: GET /api/fs/workspace's safe-to-open check. */
+export interface FsWorkspaceResponse {
+  readonly path: string;
+  readonly allowed: boolean;
+}
+
 export interface FsMkdirResponse {
   readonly path: string;
 }
