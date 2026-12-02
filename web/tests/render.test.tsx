@@ -1413,3 +1413,37 @@ test("TopBar shows the running turn's session title and running status", () => {
   assert.match(html, /create a Go module named shop/);
   assert.match(html, /running/);
 });
+
+// --- WEB-20 B2/B3: internal reminders are never user messages --------------
+test("ChatView renders an internal reminder as a muted note, not a user bubble", () => {
+  const withNote = {
+    ...SESSION,
+    messages: [
+      ...SESSION.messages,
+      {
+        seq: 99,
+        role: "system",
+        content: "To change files or run commands, call propose_plan; write and shell tools unlock after the user approves it.",
+        html: null,
+        tool_calls: null,
+        tool_call_id: null,
+        cwd: null,
+      },
+    ],
+  } as unknown as SessionDetail;
+  const html = renderChat({
+    session: withNote,
+    messages: (withNote.messages as readonly { role: string; content: string; html?: string | null }[]).map((message, index) => ({
+      seq: index,
+      role: message.role as never,
+      content: message.content,
+      html: message.html ?? null,
+      live: false,
+    })),
+  });
+  assert.match(html, /the agent was reminded to propose a plan/);
+  assert.match(html, /message--note/);
+  assert.doesNotMatch(html, /call propose_plan; write and shell tools unlock/);
+  // The reminder is not counted as a message in the footer.
+  assert.match(html, /3 messages/);
+});
