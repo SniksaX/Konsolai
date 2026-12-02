@@ -59,6 +59,10 @@ func TestAllowRemoteOffBlocksEveryRemoteRole(t *testing.T) {
 func TestRemoteRolesBlockExactlyTheUnlistedRole(t *testing.T) {
 	ResetRemoteState()
 	t.Cleanup(ResetRemoteState)
+	// The remote confirmation is explicit (C1): make it answerable here.
+	SetRemoteInteractive(func() bool { return true })
+	SetRemotePrompt(func(string) (bool, error) { return true, nil })
+	t.Cleanup(func() { SetRemoteInteractive(nil); SetRemotePrompt(nil) })
 
 	c := roleGateProfile()
 	c.Privacy.AllowRemote = true
