@@ -404,7 +404,9 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	user := llm.Message{Role: llm.RoleUser, Content: req.Text}
 	assistant := llm.Message{Role: llm.RoleAssistant, Content: answer}
-	_ = rec.Message(ctx, user)
+	if !req.ReuseUserMessage {
+		_ = rec.Message(ctx, user)
+	}
 	_ = rec.Message(ctx, assistant)
 	if sessionID != "" && !req.KeepOpen {
 		if st := mem.Store(); st != nil {
