@@ -1,0 +1,216 @@
+package turn
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+// The deeper-trajectory recorder (F9): one stored row per model call, plus the
+// live model_call frame for a page sink that opted into the live events. The
+// rule for turn/step is the one the trajectory API documents:
+//
+//   - a turn is 1-based and starts at each stored user message; the number of
+//     stored user messages is the turn the calls belong to;
+//   - a step is 1-based within the turn and advances once per stored assistant
+//     message (the visible result of one logical model call). Tool results and
+//     the actions performed in a step belong to that step.
+//
+// The client callback pushes the measured trace; the session recorder's
+// assistant-message hook consumes it, so a call whose message is discarded
+// (a failed or retried attempt) never becomes a trajectory row, while every
+// completed call still reaches the live stream.
+
+// trajectoryTrace is the per-turn recorder. It is created after the session id
+// is known and dropped when the turn ends; nil means the turn records nothing
+// (no session service: memory off).
+type trajectoryTrace struct {
+	mu        sync.Mutex
+	mem       *memory.Guard
+	sessionID string
+	sink      event.Sink
+	timeout   time.Duration
+
+	pending *llm.CallTrace
+	turn    int
+	step    int
+}
+
+// beginTrajectory arms the recorder for this turn. It returns nil when the
+// session service is unavailable (no database and no explicit in-memory
+// service): the turn then records neither rows nor rows' live frames, exactly
+// like the turn stats.
+func (r *Runner) beginTrajectory(sessionID string) *trajectoryTrace {
+	if r == nil || sessionID == "" {
+		return nil
+	}
+	mem := r.mem()
+	if mem.Service() == nil {
+		return nil
+	}
+	return &trajectoryTrace{
+		mem:       mem,
+		sessionID: sessionID,
+		sink:      r.Sink,
+		timeout:   r.statsInsertTimeout(),
+	}
+}
+
+// onCall receives one completed model call from the client trace callback.
+// Every completed call reaches a live page sink; only a call that produced a
+// stored assistant message becomes a row (onAssistantMessage).
+func (t *trajectoryTrace) onCall(trace llm.CallTrace) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	cp := trace
+	t.pending = &cp
+	sink := t.sink
+	t.mu.Unlock()
+	if sink != nil && event.WantsLiveEvents(sink) {
+		sink.Emit(modelCallEvent(trace))
+	}
+}
+
+// onAssistantMessage consumes the pending trace of the assistant message just
+// stored and writes its llm_calls row. It is best-effort: a store failure never
+// changes the turn.
+func (t *trajectoryTrace) onAssistantMessage(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	trace := t.pending
+	t.pending = nil
+	t.mu.Unlock()
+	if trace == nil {
+		return
+	}
+	if err := t.record(ctx, *trace); err != nil {
+		_ = err
+	}
+}
+
+// record assigns turn/step and persists one row.
+func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error {
+	t.mu.Lock()
+	if t.turn == 0 {
+		t.turn = t.countTurnLocked(ctx)
+	}
+	t.step++
+	turn, step := t.turn, t.step
+	t.mu.Unlock()
+	row := store.LLMCall{
+		Turn:          turn,
+		Step:          step,
+		Model:         trace.Model,
+		StartedAt:     trace.StartedAt,
+		DurationMS:    int64(trace.Duration / time.Millisecond),
+		ReasoningText: trace.ReasoningText,
+	}
+	if trace.HaveFirst {
+		ms := int64(trace.FirstToken / time.Millisecond)
+		row.FirstTokenMS = &ms
+	}
+	if trace.HaveGeneration {
+		ms := int64(trace.Generation / time.Millisecond)
+		row.GenerationMS = &ms
+	}
+	if trace.Usage.PromptTokens > 0 {
+		n := trace.Usage.PromptTokens
+		row.PromptTokens = &n
+	}
+	if trace.Usage.CompletionTokens > 0 {
+		n := trace.Usage.CompletionTokens
+		row.CompletionTokens = &n
+	}
+	if trace.Usage.ReasoningTokens > 0 {
+		n := trace.Usage.ReasoningTokens
+		row.ReasoningTokens = &n
+	}
+	if blocks := toolCallBlocks(trace.ToolCalls); len(blocks) > 0 {
+		if raw, err := json.Marshal(blocks); err == nil {
+			row.ToolCalls = raw
+		}
+	}
+	svc := t.mem.Service()
+	if svc == nil {
+		return nil
+	}
+	ictx, cancel := t.mem.Isolated(ctx)
+	defer cancel()
+	_, err := svc.RecordLLMCall(ictx, t.sessionID, row)
+	return err
+}
+
+// countTurnLocked reads the stored messages and counts the user messages: the
+// current turn's user message is already stored when the first model call of
+// the turn completes.
+func (t *trajectoryTrace) countTurnLocked(ctx context.Context) int {
+	svc := t.mem.Service()
+	if svc == nil {
+		return 1
+	}
+	msgs, err := svc.LoadMessages(ctx, t.sessionID)
+	if err != nil {
+		return 1
+	}
+	count := 0
+	for _, m := range msgs {
+		if m.Role == "user" {
+			count++
+		}
+	}
+	if count == 0 {
+		return 1
+	}
+	return count
+}
+
+// modelCallEvent is the live SSE frame of one completed model call.
+func modelCallEvent(trace llm.CallTrace) event.ModelCall {
+	out := event.ModelCall{
+		Model:      trace.Model,
+		StartedAt:  trace.StartedAt.UTC().Format(time.RFC3339),
+		DurationMS: int64(trace.Duration / time.Millisecond),
+		Reasoning:  trace.ReasoningText,
+		ToolCalls:  toolCallBlocks(trace.ToolCalls),
+	}
+	if trace.HaveFirst {
+		ms := int64(trace.FirstToken / time.Millisecond)
+		out.FirstTokenMS = &ms
+	}
+	if trace.HaveGeneration {
+		ms := int64(trace.Generation / time.Millisecond)
+		out.GenerationMS = &ms
+	}
+	if trace.Usage.PromptTokens > 0 {
+		n := trace.Usage.PromptTokens
+		out.PromptTokens = &n
+	}
+	if trace.Usage.CompletionTokens > 0 {
+		n := trace.Usage.CompletionTokens
+		out.CompletionTokens = &n
+	}
+	if trace.Usage.ReasoningTokens > 0 {
+		n := trace.Usage.ReasoningTokens
+		out.ReasoningTokens = &n
+	}
+	return out
+}
+
+// toolCallBlocks converts the provider-returned calls to the page block shape.
+func toolCallBlocks(calls []llm.ToolCall) []event.ToolCallBlock {
+	out := make([]event.ToolCallBlock, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, event.ToolCallBlock{ID: c.ID, Name: c.Function.Name, Arguments: c.Function.Arguments})
+	}
+	return out
+}
