@@ -111,8 +111,8 @@ func TestMCPPrivateLabelsStayAConfigSnapshot(t *testing.T) {
 	if !ok || !server.Private || server.TrustMode() != config.MCPTrustReadOnly {
 		t.Fatalf("profile labels %+v ok=%v", server, ok)
 	}
-	if !rt.privateAllowed("srv", true, true, nil) {
-		t.Fatal("--yes did not allow the private server")
+	if !rt.privateAllowed("srv", true, false, func(string) (bool, error) { return true, nil }) {
+		t.Fatal("an explicit confirm did not allow the private server")
 	}
 	// A later /set mcp re-read changes the labels but not the decision.
 	refreshed := profile
