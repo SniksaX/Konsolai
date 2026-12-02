@@ -3799,3 +3799,18 @@ kbd.kbd {
     padding: 16px;
   }
 }
+
+/* F12: CSP-safe progress bar widths (no inline style attribute). */
+.result-progress__bar {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 120ms ease-out;
+}
+
+.result-progress__bar--0 { width: 0%; }
+.result-progress__bar--25 { width: 25%; }
+.result-progress__bar--50 { width: 50%; }
+.result-progress__bar--75 { width: 75%; }
+.result-progress__bar--100 { width: 100%; }
