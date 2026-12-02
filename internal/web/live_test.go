@@ -75,7 +75,7 @@ func doJSON(t *testing.T, client *http.Client, method, url string, body string, 
 	return out
 }
 
-func sseEvents(t *testing.T, client *http.Client, url, lastID string) []string {
+func openSSE(t *testing.T, client *http.Client, url, lastID string) *http.Response {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	if lastID != "" {
@@ -85,10 +85,16 @@ func sseEvents(t *testing.T, client *http.Client, url, lastID string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		resp.Body.Close()
 		t.Fatalf("events status %d", resp.StatusCode)
 	}
+	return resp
+}
+
+func readSSEEvents(t *testing.T, resp *http.Response) []string {
+	t.Helper()
+	defer resp.Body.Close()
 	var events []string
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -109,6 +115,11 @@ func sseEvents(t *testing.T, client *http.Client, url, lastID string) []string {
 		t.Fatal(err)
 	}
 	return events
+}
+
+func sseEvents(t *testing.T, client *http.Client, url, lastID string) []string {
+	t.Helper()
+	return readSSEEvents(t, openSSE(t, client, url, lastID))
 }
 
 func TestWebAnswerTurnSSE(t *testing.T) {
@@ -176,17 +187,33 @@ func TestWebSecondTurn409(t *testing.T) {
 		t.Fatalf("the second session reused %q", sessionID)
 	}
 
-	// Stopping the first turn leaves the server usable and the map empty.
+	// Stopping the turns drains each turn's own stream deterministically: with
+	// two turns active the legacy process stream is ambiguous by contract
+	// (404), so subscribe to both per-turn streams before releasing them and
+	// then read each to its stream_closed.
+	firstStream := openSSE(t, client, base+"/events?turn="+turnID, "")
+	otherStream := openSSE(t, client, base+"/events?turn="+other["turn_id"].(string), "")
 	close(release)
-	events := sseEvents(t, client, base+"/events", "")
-	if len(events) == 0 || events[len(events)-1] != "stream_closed" {
-		t.Fatalf("stream events %v, want stream_closed", events)
+	for _, stream := range []struct {
+		id   string
+		resp *http.Response
+	}{{turnID, firstStream}, {other["turn_id"].(string), otherStream}} {
+		events := readSSEEvents(t, stream.resp)
+		ended := false
+		for _, e := range events {
+			if e == "turn_ended" {
+				ended = true
+			}
+		}
+		if len(events) == 0 || events[len(events)-1] != "stream_closed" || !ended {
+			t.Fatalf("turn %s stream events %v, want turn_ended..stream_closed", stream.id, events)
+		}
 	}
 	srv.turnMu.Lock()
 	remaining := len(srv.turns)
 	srv.turnMu.Unlock()
 	if remaining != 0 {
-		t.Fatalf("%d turns still active after the stream closed", remaining)
+		t.Fatalf("%d turns still active after the streams closed", remaining)
 	}
 }
 
