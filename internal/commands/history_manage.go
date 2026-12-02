@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/session"
 )
@@ -67,6 +68,8 @@ func historyDeleteData(ctx context.Context, env *Env, args []string) result.Resu
 	if err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: delete session: " + err.Error()}}, ExitCode: 1}
 	}
+	// The local last-session copy must not survive the deleted session.
+	_ = memory.ClearLast()
 	return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: fmt.Sprintf(
 		"deleted session %d (%d messages, %d actions, %d file changes)",
 		n, counts.Messages, counts.Actions, counts.FileChanges)}}}
@@ -108,6 +111,7 @@ func historyClearData(ctx context.Context, env *Env, args []string) result.Resul
 	if err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: clear history: " + err.Error()}}, ExitCode: 1}
 	}
+	_ = memory.ClearLast()
 	items := []result.Item{result.Notice{Level: result.LevelInfo, Text: fmt.Sprintf(
 		"cleared %d sessions (%d messages, %d actions, %d file changes, %d turn stats)",
 		counts.Sessions, counts.Messages, counts.Actions, counts.FileChanges, counts.TurnStats)}}
