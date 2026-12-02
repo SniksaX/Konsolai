@@ -146,6 +146,91 @@ func IsAbandoned(me Owner, rowOwner Owner, lastActivity, now time.Time, unknownO
 	return !rowOwner.Alive()
 }
 
+// UnknownOwnerSession is one active session row created before the owner
+// columns existed, as returned by the bounded local-cleanup scan.
+type UnknownOwnerSession struct {
+	ID           string
+	CWD          string
+	LastActivity time.Time
+}
+
+// UnknownOwnerActiveSessions lists at most DeadSessionScanLimit active sessions
+// of one profile that have no recorded owner and were last active before the
+// cutoff. The caller decides which rows belong to its own project root.
+func (s *Store) UnknownOwnerActiveSessions(ctx context.Context, profile string, before time.Time) ([]UnknownOwnerSession, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, cwd, last_activity_at
+		FROM sessions
+		WHERE status = 'active' AND owner_host = '' AND profile = $1 AND last_activity_at < $2
+		ORDER BY last_activity_at
+		LIMIT $3`, profile, before, DeadSessionScanLimit)
+	if err != nil {
+		return nil, fmt.Errorf("store: scan unknown-owner sessions: %w", err)
+	}
+	defer rows.Close()
+	out := make([]UnknownOwnerSession, 0, 8)
+	for rows.Next() {
+		var row UnknownOwnerSession
+		if err := rows.Scan(&row.ID, &row.CWD, &row.LastActivity); err != nil {
+			return nil, fmt.Errorf("store: scan unknown-owner sessions: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: scan unknown-owner sessions: %w", err)
+	}
+	return out, nil
+}
+
+// CloseSessionsAborted closes the named active sessions as aborted.
+func (s *Store) CloseSessionsAborted(ctx context.Context, ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE sessions
+		SET status = 'aborted', ended_at = now(), last_activity_at = now()
+		WHERE status = 'active' AND owner_host = '' AND id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return 0, fmt.Errorf("store: close abandoned sessions: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// OtherKonsolaiProcessAlive reports whether another process whose executable or
+// arguments name konsolai is alive on this host. It lets the local cleanup close
+// a pre-owner session only when no live Konsolai process can still own it. On a
+// platform without /proc it answers true (conservative: never close early).
+func OtherKonsolaiProcessAlive() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return true
+	}
+	self := os.Getpid()
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		cmdline, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if err != nil || len(cmdline) == 0 {
+			continue
+		}
+		name := strings.ToLower(filepath.Base(strings.SplitN(string(cmdline), "\x00", 2)[0]))
+		if strings.Contains(name, "konsolai") {
+			return true
+		}
+	}
+	return false
+}
+
 // SetSessionOwner records the process working on one session and refreshes its
 // activity time. It is best-effort at the turn level; the caller does not stop
 // a run when it fails.
