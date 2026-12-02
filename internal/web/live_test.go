@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -136,6 +135,9 @@ func TestWebAnswerTurnSSE(t *testing.T) {
 	}
 }
 
+// TestWebSecondTurn409 pins the one-turn-per-session rule: a second turn in the
+// same session answers 409 with the documented busy message, while a different
+// session may start its own turn (the concurrency contract).
 func TestWebSecondTurn409(t *testing.T) {
 	release := make(chan struct{})
 	start := func(ctx context.Context, _ TurnRequest, _ event.Sink, _ interaction.Interactor) turn.Result {
@@ -146,14 +148,57 @@ func TestWebSecondTurn409(t *testing.T) {
 		}
 		return turn.Result{ExitCode: 0}
 	}
-	_, client, base := newTestServer(t, start)
+	srv, client, base := newTestServer(t, start)
 	first := doJSON(t, client, http.MethodPost, base+"/api/turns", `{"text":"one"}`, 201)
-	if first["turn_id"] == "" {
-		t.Fatal("no turn id")
+	turnID, _ := first["turn_id"].(string)
+	sessionID, _ := first["session_id"].(string)
+	if turnID == "" || sessionID == "" {
+		t.Fatalf("first turn ids %v", first)
 	}
-	doJSON(t, client, http.MethodPost, base+"/api/turns", `{"text":"two"}`, 409)
+
+	secondBody := `{"text":"two","session_id":"` + sessionID + `"}`
+	resp, err := doRaw(t, client, http.MethodPost, base+"/api/turns", secondBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("same-session second turn: status %d body %s, want 409", resp.StatusCode, raw)
+	}
+	if !strings.Contains(string(raw), "a turn is running in this session; stop it first") {
+		t.Fatalf("same-session 409 body %s", raw)
+	}
+
+	// A different session is accepted while the first turn runs.
+	other := doJSON(t, client, http.MethodPost, base+"/api/turns", `{"text":"other session"}`, 201)
+	if other["session_id"] == sessionID {
+		t.Fatalf("the second session reused %q", sessionID)
+	}
+
+	// Stopping the first turn leaves the server usable and the map empty.
 	close(release)
-	time.Sleep(50 * time.Millisecond)
+	events := sseEvents(t, client, base+"/events", "")
+	if len(events) == 0 || events[len(events)-1] != "stream_closed" {
+		t.Fatalf("stream events %v, want stream_closed", events)
+	}
+	srv.turnMu.Lock()
+	remaining := len(srv.turns)
+	srv.turnMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("%d turns still active after the stream closed", remaining)
+	}
+}
+
+// doRaw sends one request and returns the response without reading the body.
+func doRaw(t *testing.T, client *http.Client, method, url, body string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return client.Do(req)
 }
 
 func TestWebCancelTurn(t *testing.T) {
