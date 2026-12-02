@@ -236,6 +236,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	sessionID, history := picked.ID, picked.Messages
+	if req.ReuseUserMessage {
+		history = historyWithoutTrailingUser(history)
+	}
 	r.setStatSession(sessionID)
 	if req.UpdateRouting {
 		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
@@ -290,7 +293,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if len(tap.msgs) > 20 {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
-	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, tap, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
+	var store agent.Recorder = tap
+	if req.ReuseUserMessage {
+		store = newReuseUserRecorder(tap)
+	}
+	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, store, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
 	if tap.answer != "" {
 		answer = tap.answer
 	}
