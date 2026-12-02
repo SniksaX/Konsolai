@@ -73,7 +73,10 @@ func SetRemoteGateHooks(before, after func()) {
 	remoteDecision().SetHooks(before, after)
 }
 
-// RemoteCallPolicy is the per-call gate for one remote model.
+// RemoteCallPolicy is the per-call gate for one remote model. assumeYes keeps
+// the historical call signature (the turn entry's --yes flag); since C1 it no
+// longer approves the remote-model confirmation: that consent is only given by
+// an explicit answer or the configured privacy setting.
 func (c Config) RemoteCallPolicy(role, model string, assumeYes bool) func() error {
 	return func() error { return c.remoteCallError(role, model, assumeYes) }
 }
@@ -102,12 +105,13 @@ func (c Config) remoteCallError(role, model string, assumeYes bool) error {
 	if asked {
 		return fmt.Errorf("config: remote use declined for this process; model %q (%s) is refused; run /remote allow to reset", model, host)
 	}
-	if assumeYes {
-		decision.Remember(true)
-		return nil
-	}
+	// C1 privacy: --yes (approve-all) and the remembered /yes state never
+	// answer the remote confirmation. The consent is explicit: a TTY asks, a
+	// non-interactive run refuses, and a configured privacy setting still
+	// decides before this point.
+	_ = assumeYes
 	if !decision.Interactive() {
-		return fmt.Errorf("config: model %q is remote (%s); a non-interactive run refuses it without --yes; run /remote allow in the REPL to reset", model, host)
+		return fmt.Errorf("config: model %q is remote (%s); a non-interactive run cannot answer the remote confirmation, so it refuses it; answer the question in a TTY or set privacy.allow_remote to decide", model, host)
 	}
 
 	okAsk, err := decision.Ask(host)
