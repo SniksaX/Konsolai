@@ -119,6 +119,8 @@ export interface ChatViewProps {
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
+  /** F3: this server has no regenerate routes (404/405/501). */
+  readonly regenerateUnavailable?: boolean;
   readonly onOpenTrajectory: () => void;
   /** WEB-18: server-side slash commands and their results (optional). */
   readonly commands?: readonly CommandInfo[];
@@ -615,6 +617,7 @@ function AnswerPanel({
   onRegenerate,
   regenerating = false,
   turnActive = false,
+  regenerateUnavailable = false,
   onOpenTrajectory,
 }: {
   readonly text: string;
@@ -626,6 +629,8 @@ function AnswerPanel({
   readonly regenerating?: boolean;
   /** R2: disabled while the session already has a running turn. */
   readonly turnActive?: boolean;
+  /** F3: the server does not offer regenerate. */
+  readonly regenerateUnavailable?: boolean;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
   const safeHtml = safeText(html);
@@ -657,8 +662,9 @@ function AnswerPanel({
             type="button"
             className="button button--ghost button--small"
             onClick={onRegenerate}
-            disabled={regenerating || turnActive}
+            disabled={regenerating || turnActive || regenerateUnavailable}
             aria-busy={regenerating}
+            title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
           >
             <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
           </button>
@@ -759,9 +765,7 @@ function StatsFooter({
             <IconClock /> {formatTokens(stats.prompt_tokens)} prompt
           </React.Fragment>
         ) : null}
-        <span className={cx("badge", history === "saved" ? "badge--ok" : "badge--warn")}>
-          {history === "saved" ? "history saved" : "history not saved"}
-        </span>
+        {history === "not-saved" ? <span className="badge badge--warn">history not saved</span> : null}
       </span>
     </footer>
   );
@@ -1126,6 +1130,7 @@ export function ChatView({
   question,
   planApproved = false,
   live,
+  regenerateUnavailable = false,
   streamText,
   busyLabel,
   stats,
@@ -1282,6 +1287,7 @@ export function ChatView({
                 <AnswerPanel
                   key={`answer-${index}`}
                   regenerating={regenerating}
+                  regenerateUnavailable={regenerateUnavailable}
                   turnActive={turnActive}
                   text={item.text}
                   html={null}
@@ -1306,6 +1312,7 @@ export function ChatView({
             {safeText(streamText).length > 0 ? (
               <AnswerPanel
                 regenerating={regenerating}
+                regenerateUnavailable={regenerateUnavailable}
                 turnActive={turnActive}
                 text={safeText(streamText)}
                 html={null}
@@ -1333,8 +1340,9 @@ export function ChatView({
               type="button"
               className="button button--ghost button--small"
               onClick={onRegenerate}
-              disabled={regenerating}
+              disabled={regenerating || regenerateUnavailable}
               aria-busy={regenerating}
+              title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
             >
               <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
             </button>
