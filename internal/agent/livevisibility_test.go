@@ -11,6 +11,14 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
+// liveRecorder is an event recorder that opts into the live-visibility stream,
+// the way the web page's sink does.
+type liveRecorder struct {
+	event.Recorder
+}
+
+func (l *liveRecorder) WantsLiveEvents() bool { return true }
+
 // agentClock is an injectable clock for the live coalescers: tests advance it
 // instead of sleeping.
 type agentClock struct{ at time.Time }
@@ -20,6 +28,26 @@ func newAgentClock() *agentClock { return &agentClock{at: time.Unix(1_700_000_00
 func (c *agentClock) Now() time.Time { return c.at }
 
 func (c *agentClock) Advance(d time.Duration) { c.at = c.at.Add(d) }
+
+// TestLiveVisibilityRequiresSinkOptIn pins the capability gate on the agent
+// side: the same run with a sink that does not ask for live events emits exactly
+// the historical kinds, so the headless/terminal stream stays unchanged.
+func TestLiveVisibilityRequiresSinkOptIn(t *testing.T) {
+	plain := &event.Recorder{}
+	_, _, err := setupCfg(t, []llm.Message{
+		assistant(call("shell-1", "run_shell", `{"cmd":"printf 'quiet\n'"}`)),
+		assistant(call("write-1", "write_file", `{"path":"b.txt","content":"hello"}`)),
+		assistant(call("finish-1", "finish", `{"summary":"done"}`)),
+	}, nil, Config{Sink: plain, Now: newAgentClock().Now, Intent: "act"})
+	if err != nil {
+		t.Fatalf("agent run: %v", err)
+	}
+	for _, e := range plain.Events() {
+		if event.IsLiveVisibility(e) {
+			t.Fatalf("a non-opted-in sink received %T", e)
+		}
+	}
+}
 
 // TestFileChangedFrameCarriesCappedDiffAndNewFileMarker pins the live
 // file_changed payload: the relative path, the new-file marker, the line
@@ -79,7 +107,7 @@ func TestFileChangedFrameCarriesCappedDiffAndNewFileMarker(t *testing.T) {
 // through the typed sink in event order.
 func TestAgentEmitsLiveVisibilityEvents(t *testing.T) {
 	clock := newAgentClock()
-	sink := &event.Recorder{}
+	sink := &liveRecorder{}
 	_, _, err := setupCfg(t, []llm.Message{
 		assistant(call("shell-1", "run_shell", `{"cmd":"printf 'stream-line\n'"}`)),
 		assistant(call("write-1", "write_file", `{"path":"a.txt","content":"hello world"}`)),
