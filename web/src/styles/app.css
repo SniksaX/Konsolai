@@ -3975,3 +3975,36 @@ kbd.kbd {
 .bad-text {
   color: var(--bad);
 }
+
+/* ---- WEB-24 F2/F3: the folder picker fits the window ---------------------- */
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog__body {
+  min-height: 0;
+  overflow: auto;
+}
+
+.dialog__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--panel);
+}
+
+.dialog:has(.ws-miller) {
+  width: min(920px, 96vw);
+  max-height: min(90vh, 820px);
+}
+
+.ws-miller {
+  overflow-x: hidden;
+}
+
+.ws-column {
+  flex: 1 1 0;
+  min-width: 110px;
+}
