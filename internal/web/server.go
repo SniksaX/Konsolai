@@ -423,6 +423,24 @@ type projectRow struct {
 	Sessions []sessionRow `json:"sessions"`
 }
 
+// projectDisplayName returns the label for one project group: the working
+// directory basename plus the parent directory when two projects share that
+// basename, so /tmp/shop and ~/demo/shop read "shop · /tmp" and "shop · ~/demo".
+// The home directory is never printed literally; it is shown as "~".
+func projectDisplayName(cwd string) (base, parent string) {
+	base = path.Base(cwd)
+	parent = path.Dir(cwd)
+	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
+		switch {
+		case parent == home:
+			parent = "~"
+		case strings.HasPrefix(parent, home+string(os.PathSeparator)):
+			parent = "~" + strings.TrimPrefix(parent, home)
+		}
+	}
+	return base, parent
+}
+
 func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
@@ -438,34 +456,54 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	projects := map[string]*projectRow{}
+	type projectGroup struct {
+		id       string
+		cwd      string
+		sessions []sessionRow
+	}
+	groups := map[string]*projectGroup{}
+	order := make([]string, 0, 4)
+	basenames := map[string]string{}
+	basenameCount := map[string]int{}
 	for _, row := range rows {
 		if q != "" && !strings.Contains(strings.ToLower(row.Title+" "+row.FirstUser), q) {
 			continue
 		}
-		key := "all"
-		name := "all"
+		key := "other"
 		if row.ProjectID != nil {
 			key = strconv.FormatInt(*row.ProjectID, 10)
-			name = path.Base(row.CWD)
+			base, _ := projectDisplayName(row.CWD)
+			basenames[key] = base
+			basenameCount[base]++
 		}
-		p := projects[key]
-		if p == nil {
-			p = &projectRow{ID: key, Name: name}
-			projects[key] = p
+		group := groups[key]
+		if group == nil {
+			group = &projectGroup{id: key, cwd: row.CWD}
+			groups[key] = group
+			order = append(order, key)
 		}
-		p.Sessions = append(p.Sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
+		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
 			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339)})
 	}
-	keys := make([]string, 0, len(projects))
-	for k := range projects {
-		keys = append(keys, k)
+	out := make([]projectRow, 0, len(order))
+	for _, key := range order {
+		group := groups[key]
+		name := "Other"
+		if key != "other" {
+			name = basenames[key]
+			if basenameCount[name] > 1 {
+				_, parent := projectDisplayName(group.cwd)
+				name = name + " · " + parent
+			}
+		}
+		out = append(out, projectRow{ID: group.id, Name: name, Sessions: group.sessions})
 	}
-	sort.Strings(keys)
-	out := make([]projectRow, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, *projects[k])
-	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].ID == "other") != (out[j].ID == "other") {
+			return out[j].ID == "other"
+		}
+		return out[i].Name < out[j].Name
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
 }
 
