@@ -22,10 +22,18 @@ type Policy struct {
 	autoApprove func() bool
 	transport   Transport
 	approved    map[Kind]bool
-	// approvalMode marks the page's "ask"/"all_safe" predicate: unlike the
+	// approvalMode marks the page's "ask"/"all_safe" policy: unlike the
 	// terminal/headless approve-all, a mode never auto-answers a consent
-	// question (see approvalModeNeverAuto).
+	// question (see approvalModeNeverAuto) and its mode can change while the
+	// turn runs (SetMode in mode.go).
 	approvalMode bool
+	// pageMode marks the G1 mutable page policy created from an initial bool:
+	// its mode lives in allSafe below. A policy created from the historical
+	// predicate form (approvalMode true, pageMode false) keeps its predicate.
+	pageMode bool
+	// allSafe is the current page approval mode of a pageMode policy: true means
+	// all_safe (auto-answer ordinary questions), false means ask.
+	allSafe bool
 }
 
 // NewPolicy wraps transport with an optional per-question auto-approve
@@ -37,15 +45,29 @@ func NewPolicy(autoApprove func() bool, transport Transport) *Policy {
 }
 
 // NewApprovalModePolicy is the page approval-mode policy behind
-// interaction.NewInteractor: the predicate means "all_safe", so it answers the
-// ordinary plan and per-action questions without the user but never a consent
-// question. RemoteConfirm and MCPPrivate always reach the transport (the
-// maintainer named the remote confirmation; a private-server consent sends
-// results off the machine too, so it follows the same rule), and
+// interaction.NewInteractor: initial is the turn's starting mode (true means
+// all_safe), so it answers the ordinary plan and per-action questions without
+// the user but never a consent question. The mode stays mutable for the life of
+// the turn through SetMode (mode.go), so the web layer can switch it when the
+// session's mode changes mid-turn. RemoteConfirm and MCPPrivate always reach the
+// transport (the maintainer named the remote confirmation; a private-server
+// consent sends results off the machine too, so it follows the same rule), and
 // NeverAutoAnswered still covers the code-running writes.
-func NewApprovalModePolicy(autoApprove func() bool, transport Transport) *Policy {
-	p := NewPolicy(autoApprove, transport)
-	p.approvalMode = true
+//
+// The generic parameter keeps the historical predicate form compiling while the
+// callers that predate G1 migrate: passing a func() bool still means "the page
+// mode auto-approves when the predicate says so" (a fixed predicate, no
+// SetMode), while passing a bool creates the mutable per-turn policy. This is
+// internal API: the web entry always passes the bool.
+func NewApprovalModePolicy[T bool | func() bool](initial T, transport Transport) *Policy {
+	p := &Policy{transport: transport, approved: map[Kind]bool{}, approvalMode: true}
+	switch mode := any(initial).(type) {
+	case bool:
+		p.pageMode = true
+		p.allSafe = mode
+	case func() bool:
+		p.autoApprove = mode
+	}
 	return p
 }
 
@@ -96,8 +118,11 @@ func (p *Policy) mode() bool {
 
 func (p *Policy) auto() bool {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pageMode {
+		return p.allSafe
+	}
 	fn := p.autoApprove
-	p.mu.Unlock()
 	return fn != nil && fn()
 }
 
