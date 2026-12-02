@@ -37,19 +37,24 @@ func TestApprovalModePolicyNeverAutoAnswersConsent(t *testing.T) {
 	}
 }
 
-// TestLegacyPolicyAutoStillCoversConsent keeps the terminal and headless
-// approve-all (/yes) behaviour frozen: only the approval-mode policy excludes
-// the consent questions.
-func TestLegacyPolicyAutoStillCoversConsent(t *testing.T) {
+// TestLegacyPolicyAutoCoversOnlyTheHistoricalConsent keeps the terminal and
+// headless approve-all (/yes) coverage that C1 does not change: the private-MCP
+// consent is still auto-answered, while the remote-model confirmation is never
+// auto-answered (it always reaches the transport).
+func TestLegacyPolicyAutoCoversOnlyTheHistoricalConsent(t *testing.T) {
 	tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
 	p := NewPolicy(func() bool { return true }, tr)
-	for _, kind := range []Kind{RemoteConfirm, MCPPrivate} {
-		ans, err := p.Ask(context.Background(), Question{Kind: kind})
-		if err != nil || ans.Choice != ChoiceApprove {
-			t.Fatalf("%v: legacy auto answer %v err=%v", kind, ans.Choice, err)
-		}
+	ans, err := p.Ask(context.Background(), MCPPrivateQuestion("srv"))
+	if err != nil || ans.Choice != ChoiceApprove {
+		t.Fatalf("private-server legacy auto answer %v err=%v", ans.Choice, err)
 	}
 	if len(tr.asked) != 0 {
-		t.Fatalf("legacy auto asked %v", tr.asked)
+		t.Fatalf("private-server legacy auto asked %v", tr.asked)
+	}
+	if _, err := p.Ask(context.Background(), RemoteConfirmQuestion("example.test")); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.asked) != 1 || tr.asked[0] != RemoteConfirm {
+		t.Fatalf("remote confirmation bypassed the transport: %v", tr.asked)
 	}
 }
