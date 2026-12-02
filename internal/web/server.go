@@ -285,7 +285,7 @@ func (s *Server) authorized(r *http.Request) bool {
 // extraRoutes lets a feature file register its handlers without editing this
 // function (parallel tracks on disjoint files). It is package-level and only
 // appended at init time.
-var extraRoutes []func(*http.ServeMux)
+var extraRoutes []func(*Server, *http.ServeMux)
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
@@ -304,7 +304,7 @@ func (s *Server) routes() http.Handler {
 	s.historyRoutes(mux)
 	commandRoutes(mux, s.opts.Commands, func() bool { return s.activeTurnView() != nil })
 	for _, register := range extraRoutes {
-		register(mux)
+		register(s, mux)
 	}
 	return mux
 }
