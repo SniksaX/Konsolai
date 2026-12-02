@@ -977,7 +977,6 @@ export function App(): React.ReactElement {
         .answer(current.turn.id, {
           question_id: target.question_id,
           decision,
-          ...(choiceIndex >= 0 ? { choice: choiceIndex } : {}),
         })
         .then(() => {
           setAnswering(false);
