@@ -3,17 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
 var askRestore = confirmRestoreAnyway
@@ -165,14 +163,13 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 			fmt.Printf("%s: skipped (%s)\n", r.Path, r.UndoBlocked)
 			continue
 		}
-		full := filepath.Join(base, r.Path)
 		if !r.ExistedBefore {
-			cur, err := os.ReadFile(full)
+			cur, err := undo.Current(base, r)
 			if err != nil {
 				fmt.Printf("%s: %v\n", r.Path, err)
 				continue
 			}
-			if sha256Hex(cur) != r.AfterHash {
+			if !undo.Matches(cur, r) {
 				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
 				ok, err := shouldForceRestore(yes, ia)
 				if err != nil {
@@ -184,17 +181,17 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 					continue
 				}
 			}
-			if err := os.Remove(full); err != nil {
+			if err := undo.Remove(base, r); err != nil {
 				fmt.Printf("%s: %v\n", r.Path, err)
 				continue
 			}
 		} else {
-			cur, err := os.ReadFile(full)
+			cur, err := undo.Current(base, r)
 			if err != nil {
 				fmt.Printf("%s: %v\n", r.Path, err)
 				continue
 			}
-			if sha256Hex(cur) != r.AfterHash {
+			if !undo.Matches(cur, r) {
 				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
 				ok, err := shouldForceRestore(yes, ia)
 				if err != nil {
@@ -206,7 +203,7 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 					continue
 				}
 			}
-			if err := atomicWriteBytes(full, r.BeforeContent); err != nil {
+			if err := undo.Restore(base, r); err != nil {
 				fmt.Printf("%s: %v\n", r.Path, err)
 				continue
 			}
@@ -267,39 +264,4 @@ func confirmUndo(ia interaction.Interactor) (bool, error) {
 	}
 	line := strings.ToLower(strings.TrimSpace(sc.Text()))
 	return line == "y" || line == "yes", nil
-}
-
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func atomicWriteBytes(path string, content []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".konsolai-undo-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := true
-	defer func() {
-		_ = f.Close()
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(content); err != nil {
-		return err
-	}
-	if fi, err := os.Stat(path); err == nil {
-		_ = f.Chmod(fi.Mode().Perm())
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }
