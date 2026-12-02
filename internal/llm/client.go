@@ -755,6 +755,10 @@ type ChatOptions struct {
 	// chat_template_kwargs receive it as thinking_budget. Others get it
 	// added to MaxTokens.
 	ThinkingBudget int
+	// Trace observes one completed model call (F9 deeper trajectory). It is
+	// called once per successful completion, after the response is read; a nil
+	// callback disables the measurement. It must never affect the call result.
+	Trace func(CallTrace)
 }
 
 type Usage struct {
@@ -1239,6 +1243,28 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 	if idle <= 0 {
 		idle = defaultIdleTimeout
 	}
+	tt := newTraceTiming(time.Now(), opts.Trace != nil)
+	// emitTrace builds and delivers the measured trace of this attempt. A trace
+	// must never change the call result, so an observer panic is recovered.
+	emitTrace := func(msg Message, usage Usage) {
+		if tt.t == nil || opts.Trace == nil {
+			return
+		}
+		duration, first, generation, haveFirst, haveGeneration := tt.t.finish()
+		defer func() { _ = recover() }()
+		opts.Trace(CallTrace{
+			Model:          model,
+			StartedAt:      tt.t.start,
+			Duration:       duration,
+			FirstToken:     first,
+			Generation:     generation,
+			HaveFirst:      haveFirst,
+			HaveGeneration: haveGeneration,
+			Usage:          usage,
+			ReasoningText:  msg.ReasoningContent,
+			ToolCalls:      append([]ToolCall(nil), msg.ToolCalls...),
+		})
+	}
 	reqCtx, stopIdle := context.WithCancel(ctx)
 	timer := time.AfterFunc(idle, stopIdle)
 	defer func() {
@@ -1276,9 +1302,15 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 	}
 	if !isSSE(preview) {
 		msg, usage, err := decodeJSONCompletion(br, opts, c.TokensPerChar())
+		if err == nil {
+			emitTrace(msg, usage)
+		}
 		return msg, usage, err, gotBytes
 	}
-	msg, usage, err := readSSE(ctx, reqCtx, br, opts, onDelta, c.TokensPerChar(), reqBody.ReasoningEffort != "")
+	msg, usage, err := readSSE(ctx, reqCtx, br, opts, onDelta, c.TokensPerChar(), reqBody.ReasoningEffort != "", tt)
+	if err == nil {
+		emitTrace(msg, usage)
+	}
 	return msg, usage, err, gotBytes
 }
 
@@ -1336,7 +1368,7 @@ func reasoningContentChars(data []byte) int {
 	return len(body.Choices[0].Message.ReasoningContent) + len(body.Choices[0].Message.Reasoning)
 }
 
-func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDelta func(string) error, ratio float64, reasoningModel bool) (Message, Usage, error) {
+func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDelta func(string) error, ratio float64, reasoningModel bool, tt traceTiming) (Message, Usage, error) {
 	acc := newAccum()
 	prog := newProgress(opts.OnProgress)
 	defer prog.flush()
@@ -1368,6 +1400,9 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 				acc.finish = choice.FinishReason
 			}
 			d := choice.Delta
+			if d.Content != "" || d.Reasoning != "" || d.ReasoningContent != "" || len(d.ToolCalls) > 0 {
+				tt.token(time.Now())
+			}
 			if d.Content != "" {
 				acc.content.WriteString(d.Content)
 				prog.add(0, len(d.Content))
