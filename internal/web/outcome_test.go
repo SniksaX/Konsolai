@@ -113,9 +113,7 @@ func TestTurnEndedReasonProviderError(t *testing.T) {
 		t.Fatalf("provider error ended %+v, want failed/1", ended)
 	}
 	assertSanitizedReason(t, ended.Reason)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a provider error: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
 
 // TestTurnEndedReasonProviderTimeout covers a model call that never answers
@@ -143,9 +141,7 @@ func TestTurnEndedReasonProviderTimeout(t *testing.T) {
 	if !strings.Contains(strings.ToLower(ended.Reason), "respond") && !strings.Contains(strings.ToLower(ended.Reason), "model") {
 		t.Fatalf("timeout reason %q does not name the model problem", ended.Reason)
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a provider timeout: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
 
 // panicAction is a tool action that panics, standing in for a bug in a tool.
@@ -213,9 +209,7 @@ func TestTurnPanicEndsFailedAndFreesTheSlot(t *testing.T) {
 	if ended.Reason != "internal error" {
 		t.Fatalf("panicked turn reason %q, want %q", ended.Reason, "internal error")
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a panic: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 	logsMu.Lock()
 	logged := logs.String()
 	logsMu.Unlock()
@@ -288,9 +282,7 @@ func TestSessionStoreErrorIsReported(t *testing.T) {
 			t.Fatalf("session error body leaks %q: %s", leak, body)
 		}
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a store error: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 	// The store recovered: the same browser can start a turn and finish it.
 	turnID, _ := server.postTurnIDs("hello", "")
 	stream := server.openEventsForTurn(turnID)
@@ -322,9 +314,7 @@ func TestTurnEndedRemoteRefusal(t *testing.T) {
 		t.Fatalf("declined remote turn has no reason (%+v)", ended)
 	}
 	assertSanitizedReason(t, ended.Reason)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after a remote refusal: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
 
 // TestClosedClientTurnKeepsRunning proves a dropped SSE consumer does not
@@ -340,8 +330,8 @@ func TestClosedClientTurnKeepsRunning(t *testing.T) {
 	}
 	stream.close() // the page goes away mid-turn
 
-	if status, active := server.getActiveTurn(); status != http.StatusOK || active.TurnID != turnID {
-		t.Fatalf("turn after the consumer left: status %d body %+v, want 200 and the same turn", status, active)
+	if active := server.activeTurnFor(turnID); active == nil {
+		t.Fatalf("turn %s is no longer active after the consumer left", turnID)
 	}
 	close(ctrl.release)
 	reattached := server.openEventsForTurn(turnID)
@@ -373,9 +363,7 @@ func TestTurnWithoutCoreEventsEndsOnce(t *testing.T) {
 		t.Fatalf("event-less turn ended %+v, want failed/1", ended)
 	}
 	assertSanitizedReason(t, ended.Reason)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after an event-less failure: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
 
 // TestNoStarterKeepsTurnEndpointsClosed covers the unwired adapter: the turn
@@ -389,7 +377,5 @@ func TestNoStarterKeepsTurnEndpointsClosed(t *testing.T) {
 	if status, body := server.postTurnRaw("hello", ""); status != http.StatusNotImplemented {
 		t.Fatalf("POST turn without a starter: status %d body %s, want 501", status, body)
 	}
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn without a starter: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
