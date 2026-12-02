@@ -180,6 +180,7 @@ function ModelsSection({ props }: { readonly props: SettingsPageProps }): React.
   const [newName, setNewName] = React.useState("");
   const [newModel, setNewModel] = React.useState("");
   const [newEndpoint, setNewEndpoint] = React.useState("");
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, { readonly model: string; readonly endpoint: string }>>>({});
   return (
     <div className="settings-models">
       <p className="muted">
@@ -203,7 +204,36 @@ function ModelsSection({ props }: { readonly props: SettingsPageProps }): React.
                 <span className="badge badge--muted">roles: {(model.roles ?? []).join(", ") || "none"}</span>
                 {props.modelProbe[name] !== undefined ? <span className="badge badge--muted">{props.modelProbe[name]}</span> : null}
               </div>
-              <p className="muted model-row__endpoint">{model.endpoint}</p>
+              <div className="model-row__fields">
+                <label className="field">
+                  <span>Model id</span>
+                  <input
+                    type="text"
+                    value={drafts[name]?.model ?? model.model}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                      const value = event.target.value;
+                      setDrafts((previous) => ({
+                        ...previous,
+                        [name]: { model: value, endpoint: previous[name]?.endpoint ?? model.endpoint },
+                      }));
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>Endpoint</span>
+                  <input
+                    type="text"
+                    value={drafts[name]?.endpoint ?? model.endpoint}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                      const value = event.target.value;
+                      setDrafts((previous) => ({
+                        ...previous,
+                        [name]: { model: previous[name]?.model ?? model.model, endpoint: value },
+                      }));
+                    }}
+                  />
+                </label>
+              </div>
               <div className="model-row__actions">
                 <button
                   type="button"
@@ -220,10 +250,14 @@ function ModelsSection({ props }: { readonly props: SettingsPageProps }): React.
                   className="button button--ghost button--small"
                   disabled={props.modelBusy === name}
                   onClick={() => {
-                    props.onSaveModel(model);
+                    props.onSaveModel({
+                      ...model,
+                      model: drafts[name]?.model ?? model.model,
+                      endpoint: drafts[name]?.endpoint ?? model.endpoint,
+                    });
                   }}
                 >
-                  Save roles
+                  Save
                 </button>
                 <button
                   type="button"
