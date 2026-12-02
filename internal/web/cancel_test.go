@@ -77,9 +77,7 @@ func TestCancelActiveTurn(t *testing.T) {
 	}
 	tail := stream.collectUntilClosed()
 	assertSingleAbort(t, tail)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after cancel: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 	// The convenience route is idempotent: stopping an idle process is 204.
 	if status := postEmpty(t, server, "/api/turns/active/cancel"); status != http.StatusNoContent {
 		t.Fatalf("second active cancel: status %d, want 204", status)
@@ -133,9 +131,7 @@ func TestCancelDuringSilentModel(t *testing.T) {
 	}
 	tail := stream.collectUntilClosed()
 	assertSingleAbort(t, tail)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after cancel: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 
 	// A following turn is accepted and finishes: no stale active slot or
 	// cancellation leak.
@@ -218,9 +214,7 @@ func TestCancelDuringTool(t *testing.T) {
 	}
 	tail := stream.collectUntilClosed()
 	assertSingleAbort(t, tail)
-	if status, _ := server.getActiveTurn(); status != http.StatusNoContent {
-		t.Fatalf("active turn after the tool cancel: status %d, want 204", status)
-	}
+	server.requireNoActiveTurns()
 }
 
 // TestCancelKeepsQuestionAnswerable checks that a cancelled pending question is
