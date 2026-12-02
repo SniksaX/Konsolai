@@ -61,6 +61,26 @@ func TestConfigModelsGETListsNamesRolesAndNoKey(t *testing.T) {
 	}
 }
 
+// TestConfigModelsMasksEndpointPassword keeps an embedded endpoint password out
+// of the page response.
+func TestConfigModelsMasksEndpointPassword(t *testing.T) {
+	ss := newSettingsServer(t, "defaults:\n  models:\n    default:\n      endpoint: http://user:endpoint-secret@127.0.0.1:8000/v1\n      model: m\n  roles:\n    main: default\n")
+	resp, raw := ss.do(t, http.MethodGet, "/api/config/models", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET models: %d %s", resp.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), "endpoint-secret") {
+		t.Fatalf("response leaks the endpoint password: %s", raw)
+	}
+	var body modelsResponse
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Models[0].Endpoint, "***") {
+		t.Fatalf("endpoint not masked: %q", body.Models[0].Endpoint)
+	}
+}
+
 // TestConfigModelsAddEditDelete walks the whole model edit path and checks the
 // roles and the file comments stay consistent.
 func TestConfigModelsAddEditDelete(t *testing.T) {
