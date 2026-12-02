@@ -50,9 +50,9 @@ func TestShutdownCancelsActiveTurn(t *testing.T) {
 	deadline := time.After(2 * time.Second)
 	for {
 		srv.turnMu.Lock()
-		active := srv.active
+		active := len(srv.turns) > 0
 		srv.turnMu.Unlock()
-		if active == nil {
+		if !active {
 			break
 		}
 		select {
