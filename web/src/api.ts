@@ -496,6 +496,69 @@ export class ApiClient implements WebClient {
     return this.request<unknown>("/api/about");
   }
 
+  // ---- R9/R11: the names the page calls on WebClient --------------------
+  // App/SettingsPage call the optional WebClient method names; these thin
+  // aliases are the real implementations of that contract (the older names
+  // above stay for compatibility with the pre-settings page).
+  async getConfig(): Promise<unknown> {
+    return this.request<unknown>("/api/config");
+  }
+
+  async setConfig(input: { readonly key: string; readonly value: unknown }): Promise<unknown> {
+    return this.request<unknown>("/api/config", {
+      method: "POST",
+      body: JSON.stringify({ key: input.key, value: input.value }),
+    });
+  }
+
+  async getSecrets(): Promise<unknown> {
+    return this.request<unknown>("/api/config/secrets");
+  }
+
+  async setSecret(input: { readonly name: string; readonly value: string }): Promise<void> {
+    await this.requestEmpty("/api/config/secrets", {
+      method: "POST",
+      body: JSON.stringify({ name: input.name, value: input.value }),
+    });
+  }
+
+  async getProfiles(): Promise<unknown> {
+    return this.request<unknown>("/api/config/profiles");
+  }
+
+  async setProfile(input: { readonly name: string }): Promise<unknown> {
+    return this.request<unknown>("/api/config/profiles", {
+      method: "POST",
+      body: JSON.stringify({ name: input.name }),
+    });
+  }
+
+  async getModels(): Promise<unknown> {
+    return this.request<unknown>("/api/config/models");
+  }
+
+  async addModel(input: { readonly name: string; readonly model: string; readonly endpoint: string }): Promise<unknown> {
+    return this.request<unknown>("/api/config/models", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async updateModel(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown> {
+    return this.request<unknown>(`/api/config/models/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async deleteModel(name: string): Promise<void> {
+    await this.requestEmpty(`/api/config/models/${encodeURIComponent(name)}`, { method: "DELETE" });
+  }
+
+  async getAbout(): Promise<unknown> {
+    return this.request<unknown>("/api/about");
+  }
+
   async cancelActiveTurn(): Promise<void> {
     await this.requestEmpty("/api/turns/active/cancel", { method: "POST" });
   }
@@ -742,4 +805,16 @@ export class ApiClient implements WebClient {
       throw await errorFrom(response, init?.method ?? "GET", path);
     }
   }
+}
+
+/**
+ * Compile-time contract guard: WebClient's optional settings methods are only
+ * checked at the call site, so a name drift between the interface and the real
+ * client used to fail silently at runtime. Requiring every WebClient name here
+ * turns such drift into a TypeScript error.
+ */
+type RequiredWebClient = Required<Pick<WebClient, keyof WebClient>>;
+
+export function assertWebClientContract(impl: ApiClient): RequiredWebClient {
+  return impl;
 }
