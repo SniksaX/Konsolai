@@ -2,7 +2,7 @@ import * as React from "react";
 import type { RunningTurnView } from "../turns";
 import { formatElapsed } from "../turns";
 import { cx } from "../format";
-import { IconChevron, IconStop } from "../icons";
+import { IconStop } from "../icons";
 
 /** phaseHeadline is the one-line "what is it doing" label of a running turn. */
 export function phaseHeadline(view: RunningTurnView): string {
@@ -113,13 +113,17 @@ export function RunningList({ views, onFocus, onStop, compact = false }: Running
 
 export interface RunningIndicatorProps {
   readonly views: readonly RunningTurnView[];
-  readonly onFocus: (sessionId: string) => void;
-  readonly onStop: (turnId: string) => void;
+  /** WEB-24 F1: the same single Details panel the sidebar Running action opens. */
+  readonly open: boolean;
+  readonly onToggle: () => void;
 }
 
-/** RunningIndicator is the top-bar "N running" dropdown (R13). */
-export function RunningIndicator({ views, onFocus, onStop }: RunningIndicatorProps): React.ReactElement | null {
-  const [open, setOpen] = React.useState(false);
+/**
+ * RunningIndicator is the top-bar "N running" control. It is ONE toggle for the
+ * right-hand Details panel (WEB-24 F1), not a second dropdown: the sidebar
+ * Running action and this button share the same open state.
+ */
+export function RunningIndicator({ views, open, onToggle }: RunningIndicatorProps): React.ReactElement | null {
   if (views.length === 0) {
     return null;
   }
@@ -129,19 +133,12 @@ export function RunningIndicator({ views, onFocus, onStop }: RunningIndicatorPro
         type="button"
         className="button button--ghost button--small running-indicator__toggle"
         aria-expanded={open}
-        aria-haspopup="true"
-        onClick={() => {
-          setOpen((value) => !value);
-        }}
+        aria-controls="details-panel"
+        title={open ? "Hide the running details" : "Show the running turns in the Details panel"}
+        onClick={onToggle}
       >
         <span className="pulse-dot" aria-hidden="true" /> {views.length} running
-        <IconChevron className={cx("chevron", open && "chevron--open")} />
       </button>
-      {open ? (
-        <div className="running-indicator__menu">
-          <RunningList views={views} onFocus={onFocus} onStop={onStop} />
-        </div>
-      ) : null}
     </span>
   );
 }
