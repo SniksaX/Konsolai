@@ -163,6 +163,29 @@ export interface SessionDetail {
   readonly cwd?: string;
 }
 
+/** WEB-25 G3: request timing for one model call / tool call. */
+export interface TrajectoryTiming {
+  readonly started_at: string | null;
+  readonly duration_ms: number | null;
+  readonly first_token_ms: number | null;
+  readonly generation_ms: number | null;
+  readonly throughput_tps: number | null;
+}
+
+/** WEB-25 G3: token breakdown; absent fields are "not recorded". */
+export interface TrajectoryTokens {
+  readonly prompt: number | null;
+  readonly completion: number | null;
+  readonly reasoning: number | null;
+}
+
+/** WEB-25 G3: one tool-call block kept by the model call. */
+export interface TrajectoryToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: string;
+}
+
 export interface TrajectoryEvent {
   readonly id: string;
   readonly kind: EventKind;
@@ -171,8 +194,17 @@ export interface TrajectoryEvent {
   readonly detail: string | null;
   readonly start: string | null;
   readonly duration_ms: number | null;
-  readonly tokens: number | null;
+  /** Historic numeric count or the WEB-24 token breakdown object. */
+  readonly tokens: number | TrajectoryTokens | null;
   readonly result: string | null;
+  /** WEB-24 extended fields; all optional for old/partial servers. */
+  readonly turn?: number | null;
+  readonly step?: number | null;
+  readonly schema?: string | null;
+  readonly result_preview?: string | null;
+  readonly timing?: TrajectoryTiming | null;
+  readonly reasoning?: string | null;
+  readonly tool_calls?: readonly TrajectoryToolCall[] | null;
 }
 
 export interface TrajectoryResponse {
@@ -458,7 +490,8 @@ export type WireEventType =
   | "notice"
   | "turn_ended"
   | "model_status"
-  | "tool_output";
+  | "tool_output"
+  | "model_call";
 
 export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
 
@@ -479,6 +512,7 @@ export interface StreamEventMap {
   readonly turn_ended: TurnEndedData;
   readonly model_status: ModelStatusData;
   readonly tool_output: ToolOutputData;
+  readonly model_call: ModelCallData;
   readonly question: QuestionData;
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
@@ -489,6 +523,20 @@ export interface ModelStatusData {
   readonly phase: ModelPhase | string;
   readonly tokens?: number;
   readonly elapsed_ms?: number;
+}
+
+/** WEB-25 G3: one completed model call, emitted after each call. */
+export interface ModelCallData {
+  readonly model?: string;
+  readonly started_at?: string;
+  readonly duration_ms?: number;
+  readonly first_token_ms?: number | null;
+  readonly generation_ms?: number | null;
+  readonly prompt_tokens?: number | null;
+  readonly completion_tokens?: number | null;
+  readonly reasoning_tokens?: number | null;
+  readonly reasoning?: string;
+  readonly tool_calls?: readonly TrajectoryToolCall[];
 }
 
 /** v0.8 R13: one live stdout/stderr delta of a running shell tool. */
