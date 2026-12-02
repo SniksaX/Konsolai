@@ -62,7 +62,7 @@ func TestRunAnswerShowsLineBeforeNextChunk(t *testing.T) {
 	r.Err = io.Discard
 	wireTestSink(r, true, false)
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"how to use types", agent.AnswerPrompt, false,
+		"how to use types", "", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
 	if code != 0 || esc != "" {
 		t.Fatalf("code %d esc %q answer %q out %q", code, esc, answer, out.buf.String())
@@ -227,7 +227,7 @@ func ptyStreamChild() {
 	}
 	wireTestSink(r, true, false)
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"how to use types", agent.AnswerPrompt, false,
+		"how to use types", "", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
 	if code != 0 || esc != "" || !strings.Contains(answer, "alpha line one") {
 		fmt.Fprintf(os.Stderr, "code=%d esc=%s answer=%q\n", code, esc, answer)
