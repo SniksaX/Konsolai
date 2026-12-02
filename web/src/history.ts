@@ -274,3 +274,82 @@ export function clearSummaryText(
   }
   return parts.length > 0 ? `Cleared ${parts.join(" and ")} from ${which}.` : `Cleared history from ${which}.`;
 }
+
+// ---- WEB-24 F6: the optimistic row for a brand-new session ----------------
+
+/** The synthetic id of the not-yet-created session row in the sidebar. */
+export const OPTIMISTIC_SESSION_ID = "optimistic:new-session";
+
+export interface OptimisticSession {
+  readonly id: string;
+  readonly title: string;
+  /** The workspace directory the new session starts in. */
+  readonly workspace: string;
+}
+
+/** optimisticSessionTitle keeps the row/top-bar title from the first message. */
+export function optimisticSessionTitle(text: string): string {
+  const trimmed = readTrimmed(text);
+  if (trimmed.length === 0) {
+    return "New session";
+  }
+  return Array.from(trimmed).slice(0, 80).join("");
+}
+
+/**
+ * mergeOptimisticSession adds the pending first-message row to the sidebar
+ * immediately. Once the server's row is present (same id), nothing is added,
+ * so the optimistic row is replaced by the real one without a duplicate.
+ */
+export function mergeOptimisticSession(
+  projects: readonly ProjectGroup[],
+  optimistic: OptimisticSession | null,
+): readonly ProjectGroup[] {
+  if (optimistic === null) {
+    return projects;
+  }
+  if (findSession(projects, optimistic.id) !== null) {
+    return projects;
+  }
+  const summary: SessionSummary = {
+    id: optimistic.id,
+    title: optimistic.title,
+    status: "active",
+    age_ms: 0,
+    updated_at: null,
+  };
+  const workspace = optimistic.workspace;
+  if (workspace.length > 0) {
+    for (const project of projects) {
+      if (project.workspace === workspace || project.id === workspace) {
+        return projects.map((item) => (item === project ? { ...item, sessions: [summary, ...sessionsOf(item)] } : item));
+      }
+    }
+    return [
+      {
+        id: workspace,
+        name: workspace.split("/").filter((part) => part.length > 0).pop() ?? workspace,
+        sessions: [summary],
+        workspace,
+      },
+      ...projects,
+    ];
+  }
+  const first = projects[0];
+  if (first !== undefined) {
+    return projects.map((project) => (project === first ? { ...project, sessions: [summary, ...sessionsOf(project)] } : project));
+  }
+  return [{ id: "", name: "New session", sessions: [summary] }];
+}
+
+/** replaceOptimisticSessionId turns the synthetic row into the created one. */
+export function replaceOptimisticSessionId(
+  optimistic: OptimisticSession | null,
+  sessionId: string,
+  title?: string,
+): OptimisticSession | null {
+  if (optimistic === null || sessionId.length === 0) {
+    return optimistic;
+  }
+  return { ...optimistic, id: sessionId, ...(title !== undefined && title.length > 0 ? { title } : {}) };
+}
