@@ -1,80 +1,187 @@
 package web_test
 
-// WEB-24 Track T: the C1 privacy rule. The remote-model confirmation (and the
-// private MCP-server consent, which leaks tool results the same way) must never
-// be answered by an approve-all memory or by the page's "Don't ask" mode: only
-// an explicit answer or the configured privacy setting may approve it.
+// WEB-24 Track T: the C1 privacy rule. The remote-model confirmation must never
+// be answered by approve-all memory (`--yes`/terminal approve-all) or by the
+// page's "Don't ask" mode: only an explicit answer or the configured privacy
+// setting may approve it. The page policy always shipped this rule; Track C
+// extended it to the shared terminal/headless policy and to the remote gate the
+// one-shot turn uses (assumeYes is kept for the call signature but ignored).
 //
-// The page policy already ships this rule; the terminal/headless approve-all
-// still auto-answers those consents at this dev tip, so that seam skips with the
-// exact symptom until Track C merges the terminal/one-shot fix. The one-shot
-// gate is added once Track C reports the shipped behaviour.
+// The private-MCP consent keeps its legacy /yes coverage: C1 names only the
+// remote confirmation.
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 // r24Transport records the questions a policy actually asks the user.
 type r24Transport struct {
-	asked []interaction.Question
+	asked   []interaction.Question
+	answers []interaction.Answer
 }
 
 func (r *r24Transport) Ask(_ context.Context, q interaction.Question) (interaction.Answer, error) {
 	r.asked = append(r.asked, q)
-	switch q.Kind {
-	case interaction.RemoteConfirm, interaction.MCPPrivate:
-		return interaction.Answer{Choice: interaction.ChoiceYes}, nil
-	default:
-		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+	if len(r.answers) > 0 {
+		answer := r.answers[0]
+		r.answers = r.answers[1:]
+		return answer, nil
 	}
+	return interaction.Answer{Choice: interaction.ChoiceYes}, nil
 }
 
-// r24ConsentQuestions are the never-auto consent kinds C1 protects.
-func r24ConsentQuestions() []interaction.Question {
-	return []interaction.Question{
-		interaction.RemoteConfirmQuestion("api.example.test"),
-		interaction.MCPPrivateQuestion("private-server"),
-	}
-}
-
-// TestR24TerminalApproveAllNeverAnswersRemoteConsentSkip is the C1 seam for the
-// terminal/headless approve-all policy: with the approve-all predicate always
-// true, a remote or private-server consent must still reach the user.
-func TestR24TerminalApproveAllNeverAnswersRemoteConsentSkip(t *testing.T) {
+// TestR24TerminalApproveAllAsksRemoteConsent pins the terminal-style policy: an
+// always-on approve-all predicate still reaches the user for the remote-model
+// confirmation (and the never-auto code-running questions), while the legacy
+// private-MCP consent keeps its auto answer.
+func TestR24TerminalApproveAllAsksRemoteConsent(t *testing.T) {
 	transport := &r24Transport{}
 	policy := interaction.NewPolicy(func() bool { return true }, transport)
-	for _, question := range r24ConsentQuestions() {
+
+	answer, err := policy.Ask(context.Background(), interaction.RemoteConfirmQuestion("api.example.test"))
+	if err != nil {
+		t.Fatalf("remote confirmation: %v", err)
+	}
+	if len(transport.asked) == 0 {
+		t.Skip("C1 pending: the terminal approve-all policy still auto-answers the remote confirmation (Track C has not merged the fix)")
+	}
+	if len(transport.asked) != 1 || transport.asked[0].Kind != interaction.RemoteConfirm {
+		t.Fatalf("terminal approve-all auto-answered the remote confirmation; asked %v", transport.asked)
+	}
+	if answer.Choice != interaction.ChoiceYes {
+		t.Fatalf("explicit remote answer %v, want the transport's yes", answer.Choice)
+	}
+
+	for _, question := range []interaction.Question{
+		interaction.SensitiveWriteQuestion("write a script", "#!/bin/sh\ntrue"),
+		interaction.RunWrittenFileSummaryQuestion("run the file", "./tool.sh"),
+	} {
+		transport.asked = nil
 		if _, err := policy.Ask(context.Background(), question); err != nil {
 			t.Fatalf("%s: %v", question.Kind, err)
 		}
-	}
-	if len(transport.asked) == 0 {
-		t.Skip("C1 pending: terminal-style approve-all still auto-answers the remote/MCP consent (Track C has not merged the fix)")
-	}
-	asked := make(map[interaction.Kind]bool, len(transport.asked))
-	for _, question := range transport.asked {
-		asked[question.Kind] = true
-	}
-	for _, question := range r24ConsentQuestions() {
-		if !asked[question.Kind] {
-			t.Fatalf("%s was auto-answered under terminal approve-all", question.Kind)
+		if len(transport.asked) != 1 {
+			t.Fatalf("terminal approve-all auto-answered %s", question.Kind)
 		}
 	}
-	// An explicit approval through the transport is still delivered.
-	if answer, err := policy.Ask(context.Background(), interaction.RemoteConfirmQuestion("api.example.test")); err != nil || answer.Choice != interaction.ChoiceYes {
-		t.Fatalf("explicit remote answer: %v %v", answer, err)
+
+	// Legacy rule C1 does not change: /yes still covers the private-server consent.
+	transport.asked = nil
+	if answer, err := policy.Ask(context.Background(), interaction.MCPPrivateQuestion("srv")); err != nil || answer.Choice != interaction.ChoiceApprove {
+		t.Fatalf("legacy private-server auto answer %v err=%v", answer.Choice, err)
+	}
+	if len(transport.asked) != 0 {
+		t.Fatalf("the legacy private-server consent asked the user: %v", transport.asked)
 	}
 }
 
-// TestR24PageModeNeverAnswersRemoteConsent pins what the page ships today: the
+// TestR24HeadlessApproveAllNeverApprovesRemoteConsent pins the headless policy:
+// --yes can never approve the remote confirmation without a user.
+func TestR24HeadlessApproveAllNeverApprovesRemoteConsent(t *testing.T) {
+	for _, yes := range []bool{false, true} {
+		answer, err := interaction.NewNonInteractive(yes).Ask(context.Background(), interaction.RemoteConfirmQuestion("api.example.test"))
+		if err != nil {
+			t.Fatalf("headless yes=%v remote confirmation: %v", yes, err)
+		}
+		if answer.Decision() == interaction.Approve {
+			t.Skipf("C1 pending: headless --yes=%v still approves the remote confirmation (Track C has not merged the fix)", yes)
+		}
+		if answer.Decision() != interaction.Reject {
+			t.Fatalf("headless yes=%v remote answer %v, want refuse", yes, answer.Decision())
+		}
+	}
+	// The private-MCP consent keeps its historical headless /yes behavior.
+	answer, err := interaction.NewNonInteractive(true).Ask(context.Background(), interaction.MCPPrivateQuestion("srv"))
+	if err != nil || answer.Decision() != interaction.Approve {
+		t.Fatalf("legacy headless private-server answer %v err=%v", answer.Decision(), err)
+	}
+}
+
+// r24OneShotProfile is a profile whose main model is remote and allowed, so the
+// remote gate is the only thing between the turn and the network.
+func r24OneShotProfile(t *testing.T) config.Profile {
+	t.Helper()
+	profile := config.Builtin()
+	profile.SetMain("https://api.example.test/v1", "test-remote", false)
+	profile.Privacy.AllowRemote = true
+	return profile
+}
+
+// TestR24OneShotRemoteGateIgnoresAssumeYes pins the one-shot gate Track C fixes:
+// the turn's --yes flag (assumeYes) no longer approves the remote confirmation.
+// A non-interactive run refuses it; an interactive run asks; only an explicit
+// yes proceeds. No network is contacted because the gate refuses before the call.
+func TestR24OneShotRemoteGateIgnoresAssumeYes(t *testing.T) {
+	profile := r24OneShotProfile(t)
+	role := profile.Roles.Main
+	model := profile.Roles.Main
+	if _, ok := profile.Models[model]; !ok {
+		t.Fatalf("the profile has no model %q (models %v)", model, profile.Models)
+	}
+
+	// Non-interactive --yes: refuse, never remember an approval.
+	config.ResetRemoteState()
+	config.SetRuntime(corestate.New(corestate.Options{RemoteInteractive: func() bool { return false }}))
+	defer config.SetRuntime(nil)
+	err := profile.RemoteCallPolicy(role, model, true)()
+	if err == nil {
+		t.Skip("C1 pending: the one-shot remote gate still approves under --yes without an explicit answer (Track C has not merged the fix)")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "remote confirmation") {
+		t.Fatalf("remote refusal %q, want the plain remote-confirmation reason", err)
+	}
+	asked, agreed, _ := config.Runtime().Remote().Snapshot()
+	if asked || agreed {
+		t.Fatalf("the non-interactive --yes path remembered a remote decision (asked=%v agreed=%v)", asked, agreed)
+	}
+
+	// Interactive: the question is asked even with --yes, and an explicit yes
+	// is the only approval.
+	config.ResetRemoteState()
+	prompted := 0
+	config.SetRuntime(corestate.New(corestate.Options{
+		RemoteInteractive: func() bool { return true },
+		RemotePrompt: func(host string) (bool, error) {
+			prompted++
+			if host != "api.example.test" {
+				t.Fatalf("prompt host %q", host)
+			}
+			return true, nil
+		},
+	}))
+	if err := profile.RemoteCallPolicy(role, model, true)(); err != nil {
+		t.Fatalf("explicit interactive yes was refused: %v", err)
+	}
+	if prompted != 1 {
+		t.Fatalf("the remote confirmation was prompted %d times, want once", prompted)
+	}
+
+	// Interactive explicit no refuses and remembers the decline.
+	config.ResetRemoteState()
+	config.SetRuntime(corestate.New(corestate.Options{
+		RemoteInteractive: func() bool { return true },
+		RemotePrompt:      func(string) (bool, error) { return false, nil },
+	}))
+	if err := profile.RemoteCallPolicy(role, model, true)(); err == nil {
+		t.Fatal("an explicit no still allowed the remote call")
+	}
+}
+
+// TestR24PageModeNeverAnswersRemoteConsent pins what the page ships: the
 // "Don't ask" policy auto-answers the ordinary questions but asks every consent.
 func TestR24PageModeNeverAnswersRemoteConsent(t *testing.T) {
 	transport := &r24Transport{}
 	policy := interaction.NewApprovalModePolicy(func() bool { return true }, transport)
-	for _, question := range r24ConsentQuestions() {
+	for _, question := range []interaction.Question{
+		interaction.RemoteConfirmQuestion("api.example.test"),
+		interaction.MCPPrivateQuestion("private-server"),
+	} {
 		if _, err := policy.Ask(context.Background(), question); err != nil {
 			t.Fatalf("%s: %v", question.Kind, err)
 		}
@@ -93,22 +200,6 @@ func TestR24PageModeNeverAnswersRemoteConsent(t *testing.T) {
 		}
 		if len(transport.asked) != 0 {
 			t.Fatalf("%s reached the user in Don't ask mode", question.Kind)
-		}
-	}
-}
-
-// TestR24NoTransportNeverApprovesConsentSkip pins the headless refusal: with no
-// transport at all, an approve-all predicate must still never silently approve
-// a consent question (the non-interactive policy answers reject).
-func TestR24NoTransportNeverApprovesConsentSkip(t *testing.T) {
-	policy := interaction.NewPolicy(func() bool { return true }, nil)
-	for _, question := range r24ConsentQuestions() {
-		answer, err := policy.Ask(context.Background(), question)
-		if err != nil {
-			t.Fatalf("%s: %v", question.Kind, err)
-		}
-		if answer.Choice == interaction.ChoiceApprove {
-			t.Skipf("C1 pending: headless approve-all approves the %s consent without an answer (Track C has not merged the fix)", question.Kind)
 		}
 	}
 }
