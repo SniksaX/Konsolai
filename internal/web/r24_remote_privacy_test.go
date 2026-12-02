@@ -7,8 +7,8 @@ package web_test
 // extended it to the shared terminal/headless policy and to the remote gate the
 // one-shot turn uses (assumeYes is kept for the call signature but ignored).
 //
-// The private-MCP consent keeps its legacy /yes coverage: C1 names only the
-// remote confirmation.
+// G2(b) extends the same rule to the private-MCP consent: it is never
+// auto-answered by approve-all either.
 
 import (
 	"context"
@@ -37,9 +37,8 @@ func (r *r24Transport) Ask(_ context.Context, q interaction.Question) (interacti
 }
 
 // TestR24TerminalApproveAllAsksRemoteConsent pins the terminal-style policy: an
-// always-on approve-all predicate still reaches the user for the remote-model
-// confirmation (and the never-auto code-running questions), while the legacy
-// private-MCP consent keeps its auto answer.
+// always-on approve-all predicate still reaches the user for every consent
+// (remote model, private MCP) and the never-auto code-running questions.
 func TestR24TerminalApproveAllAsksRemoteConsent(t *testing.T) {
 	transport := &r24Transport{}
 	policy := interaction.NewPolicy(func() bool { return true }, transport)
@@ -71,13 +70,14 @@ func TestR24TerminalApproveAllAsksRemoteConsent(t *testing.T) {
 		}
 	}
 
-	// Legacy rule C1 does not change: /yes still covers the private-server consent.
+	// G2(b): the private-server consent always reaches the transport too.
 	transport.asked = nil
-	if answer, err := policy.Ask(context.Background(), interaction.MCPPrivateQuestion("srv")); err != nil || answer.Choice != interaction.ChoiceApprove {
-		t.Fatalf("legacy private-server auto answer %v err=%v", answer.Choice, err)
+	answer, err = policy.Ask(context.Background(), interaction.MCPPrivateQuestion("srv"))
+	if err != nil || answer.Choice != interaction.ChoiceYes {
+		t.Fatalf("private-server consent %v err=%v", answer.Choice, err)
 	}
-	if len(transport.asked) != 0 {
-		t.Fatalf("the legacy private-server consent asked the user: %v", transport.asked)
+	if len(transport.asked) != 1 || transport.asked[0].Kind != interaction.MCPPrivate {
+		t.Fatalf("terminal approve-all auto-answered the private-server consent; asked %v", transport.asked)
 	}
 }
 
@@ -96,10 +96,10 @@ func TestR24HeadlessApproveAllNeverApprovesRemoteConsent(t *testing.T) {
 			t.Fatalf("headless yes=%v remote answer %v, want refuse", yes, answer.Decision())
 		}
 	}
-	// The private-MCP consent keeps its historical headless /yes behavior.
+	// G2(b): the private-MCP consent keeps the same headless rule: --yes refuses.
 	answer, err := interaction.NewNonInteractive(true).Ask(context.Background(), interaction.MCPPrivateQuestion("srv"))
-	if err != nil || answer.Decision() != interaction.Approve {
-		t.Fatalf("legacy headless private-server answer %v err=%v", answer.Decision(), err)
+	if err != nil || answer.Decision() != interaction.Reject {
+		t.Fatalf("headless --yes private-server answer %v err=%v", answer.Decision(), err)
 	}
 }
 
