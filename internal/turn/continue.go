@@ -8,6 +8,22 @@ import (
 
 const continueNote = "The previous attempt stopped before finishing; continue from where it stopped."
 
+// resetContinuity drops the previous-turn memory a continuing terminal session
+// uses. A frontend with full history resets it before every turn, so one
+// session's exchange can never leak into another.
+func (r *Runner) resetContinuity() {
+	r.lastIntent = ""
+	r.lastUser = ""
+	r.lastAssistant = ""
+	r.lastLang = ""
+	r.lastTask = ""
+	r.lastEscalate = ""
+	r.lastEffort = ""
+	r.lastCode = 0
+	r.lastPromise = false
+	r.answerCut = false
+}
+
 func isContinue(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "continue", "go on", "keep going", "vas-y", "continue stp", "poursuis", "go ahead", "ok do it", "fais-le":
