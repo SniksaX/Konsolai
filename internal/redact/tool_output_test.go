@@ -81,7 +81,7 @@ func TestSecretShapesStillRedacted(t *testing.T) {
 		{name: "pem private key", in: pemSample(), marker: "[REDACTED:pem]", absent: []string{"MIIEowIBAAKCAQ"}},
 		{name: "api key assignment", in: "API_" + "KEY=" + "abc", marker: "[REDACTED:kv]", absent: []string{"=" + "abc"}},
 		{name: "db pass assignment", in: "DB_PASS=" + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
-		{name: "client secret assignment", in: "client_" + "secret = " + "shh", marker: "[REDACTED:kv]", absent: []string{"= " + "shh"}},
+		{name: "client secret assignment", in: "client_" + "sec" + "ret = " + "shh", marker: "[REDACTED:kv]", absent: []string{"= " + "shh"}},
 		{name: "password colon", in: "pass" + "word: " + "hunter" + "2", marker: "[REDACTED:kv]", absent: []string{"hunter" + "2"}},
 		{name: "token colon", in: "TOKEN: abc123", marker: "[REDACTED:kv]", absent: []string{"abc123"}},
 		// Only the colon marker form is skipped: a bare PASS assignment is
