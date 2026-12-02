@@ -65,6 +65,11 @@ type Service interface {
 	ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error)
 	DeleteFact(ctx context.Context, scope string, id int64) error
 	ListActions(ctx context.Context, sessionID string) ([]store.ActionRow, error)
+	// RecordLLMCall appends one model call for the deeper trajectory (F9).
+	// Callers treat a failure as best-effort: it never changes the turn.
+	RecordLLMCall(ctx context.Context, sessionID string, call store.LLMCall) (int, error)
+	// ListLLMCalls returns every stored model call of one session in call order.
+	ListLLMCalls(ctx context.Context, sessionID string) ([]store.LLMCall, error)
 	RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error)
 	CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error)
 	UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error)
