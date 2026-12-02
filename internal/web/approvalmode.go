@@ -36,7 +36,7 @@ func (s *Server) approvalModeForSession(ctx context.Context, sessionID, explicit
 // never-auto kinds (sensitive_write, run_written_file) and every other question
 // kind (remote, mcp, set, index, run, undo) never change the session mode.
 func (s *Server) answerSessionApprovalMode(ctx context.Context, lt *liveTurn, questionID, decision string) {
-	if lt == nil || s.opts.Sessions == nil || decision != string(interaction.ChoiceApproveAll) {
+	if lt == nil || decision != string(interaction.ChoiceApproveAll) {
 		return
 	}
 	lt.mu.Lock()
@@ -44,6 +44,13 @@ func (s *Server) answerSessionApprovalMode(ctx context.Context, lt *liveTurn, qu
 	allowed := p != nil && approvalAllKind(p.q.Kind) && p.q.ChoiceAllowed(interaction.ChoiceApproveAll)
 	lt.mu.Unlock()
 	if !allowed {
+		return
+	}
+	// G1: the running turn follows the same choice immediately; the pending
+	// answer is still delivered unchanged, so the next question is the first one
+	// judged by the new mode.
+	s.setTurnApprovalMode(lt, true)
+	if s.opts.Sessions == nil {
 		return
 	}
 	if err := s.opts.Sessions.SetSessionApprovalMode(ctx, lt.session, session.ApprovalModeAllSafe); err != nil {
