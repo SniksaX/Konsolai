@@ -1560,3 +1560,13 @@ test("an activity item waiting for an answer reads waiting for your answer", () 
   assert.match(html, /waiting for your answer/);
   assert.doesNotMatch(html, /write package\.json …/);
 });
+
+test("R1 the regenerate controls use the rotate icon, not a check mark", () => {
+  const html = renderChat();
+  const regenerateButtons = html.split("<button").filter((part) => part.includes("Regenerate"));
+  assert.ok(regenerateButtons.length >= 1, "no regenerate button rendered");
+  for (const button of regenerateButtons) {
+    assert.match(button.slice(0, 400), /regenerate-icon/, "regenerate button has no rotate icon");
+  }
+  assert.equal(html.includes("regenerate-icon"), true);
+});
