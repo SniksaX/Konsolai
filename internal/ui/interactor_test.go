@@ -159,7 +159,6 @@ func TestInteractorAutoApprove(t *testing.T) {
 	for _, q := range []interaction.Question{
 		interaction.PlanApprovalQuestion("plan", "preview"),
 		interaction.OutsidePlanQuestion("outside", "preview"),
-		interaction.MCPPrivateQuestion("srv"),
 	} {
 		ans, err := in.Ask(context.Background(), q)
 		if err != nil || ans.Decision() != interaction.Approve {
@@ -168,6 +167,41 @@ func TestInteractorAutoApprove(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatalf("auto approve printed %q", out.String())
+	}
+}
+
+// TestInteractorApproveAllStillAsksMCPPrivate is the G2(b) rule at the real
+// terminal interactor: under approve-all state (/yes or a configured all_safe
+// mode) the private-server consent still asks the line reader, and only the
+// typed answer decides.
+func TestInteractorApproveAllStillAsksMCPPrivate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer string
+		want   bool
+	}{
+		{name: "explicit yes", answer: "y\n", want: true},
+		{name: "explicit no", answer: "n\n", want: false},
+		{name: "empty", answer: "\n", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := &lineScript{lines: []string{tc.answer}}
+			in := NewInteractor(InteractorOptions{
+				AutoApprove: func() bool { return true },
+				LineReader:  script.read,
+			})
+			ok, err := in.AskMCPPrivate(context.Background(), "srv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != tc.want {
+				t.Fatalf("approve-all private-server answer %v, want %v", ok, tc.want)
+			}
+			wantPrompt := "this sends MCP results from srv to the remote model [y/N]: "
+			if len(script.prompts) != 1 || script.prompts[0] != wantPrompt {
+				t.Fatalf("prompts %v, want %q", script.prompts, wantPrompt)
+			}
+		})
 	}
 }
 
