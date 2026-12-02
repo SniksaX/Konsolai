@@ -1,6 +1,13 @@
 ## v0.7.0
 
 ### Added
+- The sidebar can group sessions under projects you arrange: rename a project (display label only, the folder is untouched), hide and unhide projects with "Show hidden projects", drag to reorder, and drag a project onto another to nest it one level; the layout is stored per profile, so every tab and reload agrees.
+- Open folder… browses any directory the server can read (Home starts the picker; `/` and other readable folders are reachable), with a breadcrumb that always matches the columns and a dialog that fits the window; opening a system location (`/`, `/etc`, `/usr`, …) or a sensitive directory as a workspace is refused with a plain reason, and the dialog stays open. The file browser still lists names only and never contents.
+- The Trajectory tab is a deep timeline: Input/Model/Tools lanes, filters for Duration, Turns, Calls and Subcalls plus search, one row per event with its payload and result preview, and a detail panel with tool tabs (Summary, Payload, Result, Schema, Timing) and model-step tabs (Summary, Preview, Raw) including the provider-returned thinking block, tool-call blocks and request timing (start, total, time to first token, generation, throughput, tokens) with "Turn N · Step M" everywhere; unknown data reads "not recorded".
+- Attention signals: a short generated ding when a question waits (Web Audio, no file or network; once per question; switchable off in Settings → Notifications, stored in the page), a state-coloured sidebar logo, and a browser-tab favicon badge and title prefix (orange = question waiting, red = failed or disconnected, green = working, plain = idle) on top of a real served favicon.
+- The end of a turn shows the agent's finish summary in full markdown and a "Turn summary" card with the files created/changed (counts and Changes links), commands with exit codes, visible test results, duration and tokens; the synthetic "summary · not executed: turn ended" row is gone and answered cards/collapsed plan keep their place in time.
+- Settings is discoverable through a labelled sidebar entry and a top-bar menu, both keyboard reachable.
+- `run_shell` commands run in their own process group and the whole group is terminated when the call ends, the turn ends or is stopped: background children started with `&` do not survive.
 - Several turns can run at once (R8): `konsolai web --max-turns N` caps the active turns of the process (default 4), one per session; the page keeps every running turn in its Running section and top-bar indicator with its own Stop, New session stays enabled while other turns run, a second turn in the same session says so, and above the cap the page reports to stop a turn first (429 with `Retry-After: 1`).
 - Live running details (R13): a running turn shows the model phase (`waiting for the first token`, `thinking`, `streaming` with a token count), each running tool's live stdout/stderr (capped at 256 KiB with a `output truncated` marker), the waiting-for-your-answer state, per-turn Stop, and a tool line that opens its live output in the details panel.
 - A collapsible Details side panel (R4): the approved plan with live file/command progress and the Running turns, on every screen size.
@@ -25,6 +32,17 @@
 - History deletion, renaming and clearing are `DELETE`/`POST` routes only and no model tool can reach them; the page's command palette runs only the read-only Data-class commands, never a shell command, a tool or a model request.
 
 ### Fixed
+- The page could crash with "Minified React error #310" on every load: three App hooks were called after the loading/error early returns; a static rules-of-hooks check now guards every component and hook.
+- The selected session could jump to another session when that session's running turn produced frames: only a user action changes the selection now.
+- A new session did not appear in the sidebar or the top bar until a refresh: it now appears immediately with the typed message as its title, replaced by the server row without duplication.
+- Clicking Running opened a panel over the sidebar while the top-bar running control opened another view: both now toggle the same right-hand Details panel.
+- The sidebar close button did nothing and Settings was an unlabelled icon; close now collapses the sidebar (the menu reopens it) and Settings is labelled in the sidebar and the top-bar menu.
+- The folder picker said "/" was denied and breadcrumbs did not navigate; it now browses any readable folder, refuses only sensitive/system paths, and the breadcrumb/columns always match.
+- With "Don't ask" the page kept asking about outside-plan commands; those questions are now auto-answered while the never-auto four still ask.
+- The finish summary was duplicated or truncated and a "not executed: turn ended" row survived; the summary now renders once in full with a Turn-summary card and the synthetic row is gone.
+- Background processes started by `run_shell` survived the call; the call's process group is now terminated.
+- The page rendered green although the default theme is amber; configured `ui.theme`/`ui.appearance` now apply (amber when unset).
+- The remote-model confirmation could be auto-answered by approve-all/`--yes`; it now always needs the user's explicit answer or the configured privacy setting (a privacy fix; terminal bytes unchanged because no frozen recording covered it).
 - A crashed run left its session stuck as active forever: sessions now record their owning process, and a startup closes a session whose owner is not alive on this host (or whose owner is unknown and last active more than 24 h ago) as aborted, reports `konsolai: closed N session(s) left active by a dead process` and never touches a session owned by another live process, so two web servers can share one database.
 - A code-running write could be auto-approved by `all_safe`: the web confirmer now implements the separate sensitive-write question, so the write always asks the page and no approve-all answer covers it.
 - A run of a file written earlier in the turn was refused without asking: the web confirmer now asks the run-written-file question.
@@ -53,6 +71,7 @@
 - A one-shot turn whose code-running write or run-after-write was refused exits with the new code 6 (refused); a turn without such a refusal keeps its previous code.
 
 ### Changed
+- "Don't ask" now auto-answers every question kind (plan approvals, per-action confirmations, outside-plan actions and command questions) except code-running writes, runs of a written file, remote-model confirmations and private-MCP-server consents, which always ask.
 - The page shows each fact once (R7): the model only in the composer selector, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
 - Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
 - Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
