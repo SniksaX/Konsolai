@@ -91,7 +91,10 @@ func (t *shellTool) Spec() llm.ToolSpec {
 }
 
 type shellArgs struct {
-	Cmd        string `json:"cmd"`
+	Cmd string `json:"cmd"`
+	// Command is the same field under the name some models emit; it is accepted
+	// as an alias so a model's argument naming never becomes a decoder error.
+	Command    string `json:"command"`
 	Cwd        string `json:"cwd"`
 	TimeoutSec int    `json:"timeout_sec"`
 }
@@ -256,6 +259,9 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 		return nil, fmt.Errorf("tools: decode run_shell: %w", err)
 	}
 	cmd := strings.TrimSpace(args.Cmd)
+	if cmd == "" {
+		cmd = strings.TrimSpace(args.Command)
+	}
 	if cmd == "" {
 		return nil, errors.New("tools: run_shell: cmd is required")
 	}
