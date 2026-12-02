@@ -136,7 +136,7 @@ func TestSensitiveWriteQuestionIsNeverAutoAnswered(t *testing.T) {
 	})
 	t.Run("web interactor auto-approve still asks", func(t *testing.T) {
 		f := fake.New(interaction.Answer{Choice: interaction.ChoiceReject})
-		ask := web.NewInteractor(func() bool { return true }, f)
+		ask := web.NewInteractor(true, f)
 		if ans, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil || ans.Decision() != interaction.Approve {
 			t.Fatalf("web auto-approve plan answer %v %v", ans.Decision(), err)
 		}
@@ -156,7 +156,7 @@ func TestSensitiveWriteQuestionIsNeverAutoAnswered(t *testing.T) {
 			interaction.Answer{Choice: interaction.ChoiceApproveAll},
 			interaction.Answer{Choice: interaction.ChoiceReject},
 		)
-		ask := web.NewInteractor(nil, f)
+		ask := web.NewInteractor(false, f)
 		if _, err := ask.Ask(context.Background(), interaction.PlanApprovalQuestion("plan", "")); err != nil {
 			t.Fatal(err)
 		}
