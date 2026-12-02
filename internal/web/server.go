@@ -412,14 +412,20 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if models == nil {
 		models = []Model{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
 		"capabilities": map[string]bool{"web": true, "trajectory": true, "commands": true, "files": true},
 		// active_turn lets a page that just opened attach to a turn it did not
 		// start; null means the process is idle.
 		"active_turn": s.activeTurnView(),
-	})
+	}
+	// Themes, appearance and the approval mode come from the settings feature
+	// files (R9/R11) without editing the bootstrap shape here.
+	for k, v := range s.bootstrapExtras() {
+		payload[k] = v
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // status serves the cached per-model rows. It never waits for a probe: a stale
