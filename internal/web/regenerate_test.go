@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -367,24 +368,60 @@ func TestRegenerateUndoFiles(t *testing.T) {
 	})
 }
 
-// TestRegenerateBusyOnAnotherSession: while another session's turn runs, a
-// regenerate of an idle session is refused before it deletes anything.
-func TestRegenerateBusyOnAnotherSession(t *testing.T) {
-	server := startRegenerateServer(t, approvalActDecision, writeMakefileTurn()...)
-	other := server.createSession("idle other")
-	server.appendStoredMessage(other, "user", "hello")
-	turnID, _ := server.postTurnIDs("write a Makefile", "")
-	stream := server.openEvents()
-	defer stream.close()
-	nextQuestion(t, stream, "plan_approval")
+// TestRegenerateProcessCap proves the manager's cap check runs before the
+// destructive step: at the cap the regenerate answers the documented 429 (plus
+// Retry-After) and the stored transcript is untouched.
+func TestRegenerateProcessCap(t *testing.T) {
+	replies := make([]llm.Message, 0, web.DefaultMaxTurns)
+	for i := 0; i < web.DefaultMaxTurns; i++ {
+		replies = append(replies, approvalPlan("write a", []string{"a.txt"}, nil))
+	}
+	server := startRegenerateServer(t, approvalActDecision, replies...)
+	target := server.createSession("idle target")
+	server.appendStoredMessage(target, "user", "keep me")
 
-	if status, _, _, raw := server.postRegenerate(other, `{}`); status != http.StatusConflict {
-		t.Fatalf("POST regenerate while another turn runs: status %d body %s", status, raw)
+	turnIDs := make([]string, 0, web.DefaultMaxTurns)
+	for i := 0; i < web.DefaultMaxTurns; i++ {
+		turnID, _ := server.postTurnIDs("write a", "")
+		turnIDs = append(turnIDs, turnID)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(server.getActiveTurns()) != i+1 {
+			if time.Now().After(deadline) {
+				t.Fatalf("active turns did not reach %d", i+1)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
 	}
-	msgs, _ := server.sessions.LoadMessages(context.Background(), other)
+
+	req, err := http.NewRequest(http.MethodPost, server.base+"/api/sessions/"+target+"/regenerate", bytes.NewReader([]byte(`{"undo_files":true}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("POST regenerate at cap: status %d body %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "1" {
+		t.Fatalf("Retry-After %q, want 1", got)
+	}
+	if msg := string(body); !strings.Contains(msg, "too many turns are running in this process") || !strings.Contains(msg, "stop one first") {
+		t.Fatalf("cap message %s", msg)
+	}
+	msgs, _ := server.sessions.LoadMessages(context.Background(), target)
 	if len(msgs) != 1 {
-		t.Fatalf("refused regenerate changed the other session: %+v", msgs)
+		t.Fatalf("cap refusal changed the transcript: %+v", msgs)
 	}
-	server.cancelTurn(turnID)
-	stream.collectUntilClosed()
+	if _, _, raw := server.getRegenerateInfo(target); len(raw) == 0 {
+		t.Fatal("regenerate info empty after cap refusal")
+	}
+
+	for _, id := range turnIDs {
+		server.cancelTurn(id)
+	}
 }
