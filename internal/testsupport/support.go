@@ -42,6 +42,9 @@ type ScriptedProvider struct {
 	controls []scriptedReplyControl
 	seen     int
 	requests int
+	// chats keeps the decoded model messages of every non-router chat request,
+	// in order, so a test can assert exactly what the core sent to the model.
+	chats [][]llm.Message
 }
 
 // HoldNextReply keeps the next content reply silent until release is closed (or
@@ -137,6 +140,12 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 		if idx < len(p.replies) {
 			msg = p.replies[idx]
 		}
+		var request struct {
+			Messages []llm.Message `json:"messages"`
+		}
+		if err := json.Unmarshal(body, &request); err == nil {
+			p.chats = append(p.chats, request.Messages)
+		}
 		control := p.takeControl()
 		p.mu.Unlock()
 		if control.status != 0 {
@@ -163,6 +172,18 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return llm.New(srv.URL+"/v1", "test"), p, srv.URL + "/v1"
+}
+
+// ChatRequests returns the decoded messages of every non-router chat request in
+// order (copy), so a test can assert what the core sent to the model.
+func (p *ScriptedProvider) ChatRequests() [][]llm.Message {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([][]llm.Message, len(p.chats))
+	for i, msgs := range p.chats {
+		out[i] = append([]llm.Message(nil), msgs...)
+	}
+	return out
 }
 
 // Calls reports how many chat-completion requests the provider served.
