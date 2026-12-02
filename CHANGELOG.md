@@ -12,7 +12,7 @@
 - Themes and appearance (R11): the six terminal palettes (Amber, Glacier, Nebula, Jade, Rose, Mono) plus Auto/Dark/Light appearance, exported from the terminal palette definitions and applied instantly.
 
 ### Changed
-- The page shows each fact once (R7): the model in the composer selector and model chips, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
+- The page shows each fact once (R7): the model only in the composer selector, the top bar only the title, status, tabs, running indicator, details toggle, New session and Stop, connection state only when reconnecting or offline, the history warning only when history is not saved, the version only in Settings → About, and the sidebar footer only New session, Open folder…, the Running section and the Settings gear.
 - Chat is chronological (R4) and an approved plan collapses to one line instead of repeating the plan card.
 - Turn controls keep up with several turns: Stop in the top bar cancels every turn in the process, a running row's Stop cancels only its turn, and the 409/429 banners explain which limit was hit.
 
