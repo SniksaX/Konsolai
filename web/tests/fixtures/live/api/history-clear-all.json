@@ -28,6 +28,7 @@
       "body": {
         "actions": [],
         "active_turn": null,
+        "approval_mode": "ask",
         "created_at": "TIMESTAMP",
         "file_changes": [],
         "has_more": false,
