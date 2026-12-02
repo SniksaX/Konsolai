@@ -150,6 +150,24 @@ func (m *Memory) DeleteRegenerateTail(_ context.Context, profile, id string) (Re
 	if s.CompactedUpto != nil && *s.CompactedUpto > lastSeq {
 		s.CompactedUpto, s.CompactSummary = nil, ""
 	}
+	// The deeper-trajectory rows of the re-run turn go too; the turn number is
+	// the count of stored user messages, the rule the recorder uses.
+	lastTurn := 0
+	for _, msg := range s.messages {
+		if msg.Role == "user" {
+			lastTurn++
+		}
+	}
+	if calls := m.llmCalls[id]; len(calls) > 0 {
+		keptCalls := calls[:0]
+		for _, call := range calls {
+			if call.Turn >= lastTurn {
+				continue
+			}
+			keptCalls = append(keptCalls, call)
+		}
+		m.llmCalls[id] = keptCalls
+	}
 	return counts, nil
 }
 
