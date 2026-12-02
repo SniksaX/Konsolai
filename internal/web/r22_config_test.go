@@ -46,15 +46,16 @@ func TestLiveClientR22Config(t *testing.T) {
 	cmd.Dir = webDir
 	output, err := cmd.CombinedOutput()
 	t.Logf("settings contract client output:\n%s", output)
+	text := string(output)
 	if err != nil {
 		t.Fatalf("the real client settings script failed: %v", err)
 	}
-	text := string(output)
 	for _, marker := range []string{
 		"MARK bootstrap themes=6 appearance=",
 		"MARK config keys=",
 		"MARK secret write-only set=true value-echoed=false",
-		"MARK probe status=online latency=7",
+		"MARK models typed=add/update/delete probe=online/7",
+		"MARK profiles current=beta restart=true",
 		"MARK settings ok config=yes secrets=yes models=yes profiles=yes about=yes",
 		"CONFIG-R22-OK",
 	} {
