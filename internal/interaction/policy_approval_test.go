@@ -36,24 +36,23 @@ func TestApprovalModePolicyNeverAutoAnswersConsent(t *testing.T) {
 	}
 }
 
-// TestLegacyPolicyAutoCoversOnlyTheHistoricalConsent keeps the terminal and
-// headless approve-all (/yes) coverage that C1 does not change: the private-MCP
-// consent is still auto-answered, while the remote-model confirmation is never
-// auto-answered (it always reaches the transport).
-func TestLegacyPolicyAutoCoversOnlyTheHistoricalConsent(t *testing.T) {
-	tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
-	p := NewPolicy(func() bool { return true }, tr)
-	ans, err := p.Ask(context.Background(), MCPPrivateQuestion("srv"))
-	if err != nil || ans.Choice != ChoiceApprove {
-		t.Fatalf("private-server legacy auto answer %v err=%v", ans.Choice, err)
-	}
-	if len(tr.asked) != 0 {
-		t.Fatalf("private-server legacy auto asked %v", tr.asked)
-	}
-	if _, err := p.Ask(context.Background(), RemoteConfirmQuestion("example.test")); err != nil {
-		t.Fatal(err)
-	}
-	if len(tr.asked) != 1 || tr.asked[0] != RemoteConfirm {
-		t.Fatalf("remote confirmation bypassed the transport: %v", tr.asked)
+// TestLegacyPolicyAutoNeverAnswersAnyConsent is the G2(b) rule at the shared
+// terminal/headless approve-all (/yes) seam: the private-MCP consent is never
+// auto-answered, exactly like the remote-model confirmation. The transport is
+// asked and its explicit answer is returned.
+func TestLegacyPolicyAutoNeverAnswersAnyConsent(t *testing.T) {
+	for _, question := range []Question{
+		MCPPrivateQuestion("srv"),
+		RemoteConfirmQuestion("example.test"),
+	} {
+		tr := &scriptTransport{answer: Answer{Choice: ChoiceNo}}
+		p := NewPolicy(func() bool { return true }, tr)
+		ans, err := p.Ask(context.Background(), question)
+		if err != nil || ans.Choice != ChoiceNo {
+			t.Fatalf("%s auto answer %v err=%v", question.Kind, ans.Choice, err)
+		}
+		if len(tr.asked) != 1 || tr.asked[0] != question.Kind {
+			t.Fatalf("%s bypassed the transport: %v", question.Kind, tr.asked)
+		}
 	}
 }
