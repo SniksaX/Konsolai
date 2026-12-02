@@ -115,3 +115,7 @@ func typedNode(value any) (*yaml.Node, error) {
 		return nil, fmt.Errorf("config: unsupported value type %T", value)
 	}
 }
+
+// ValidModelName reports whether name can key a model entry: non-empty and
+// free of dots, separators and whitespace.
+func ValidModelName(name string) bool { return validModelName(name) }
