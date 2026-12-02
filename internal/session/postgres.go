@@ -41,6 +41,24 @@ func (p *Postgres) AppendMessage(ctx context.Context, sessionID string, seq int,
 	return s.AppendMessage(ctx, sessionID, seq, m)
 }
 
+// RecordLLMCall delegates to the store's additive llm_calls table (F9).
+func (p *Postgres) RecordLLMCall(ctx context.Context, sessionID string, call store.LLMCall) (int, error) {
+	s, err := p.store()
+	if err != nil {
+		return 0, err
+	}
+	return s.RecordLLMCall(ctx, sessionID, call)
+}
+
+// ListLLMCalls delegates to the store's additive llm_calls table (F9).
+func (p *Postgres) ListLLMCalls(ctx context.Context, sessionID string) ([]store.LLMCall, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.ListLLMCalls(ctx, sessionID)
+}
+
 func (p *Postgres) UpdateSessionRoute(ctx context.Context, id, mode, model string, projectID *int64) error {
 	s, err := p.store()
 	if err != nil {
