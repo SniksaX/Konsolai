@@ -91,6 +91,19 @@ import type { SessionLiveMap } from "./turns";
 import { decisionLabel } from "./format";
 import { planApprovedFromLive } from "./plan";
 import { buildTurnSummary } from "./turnSummary";
+import {
+  applyProjectPrefs,
+  canNestProject,
+  prefPatchForHidden,
+  prefPatchForParent,
+  prefPatchForRename,
+  readProjectPrefs,
+  reorderedPaths,
+  topLevelOrder,
+  upsertProjectPref,
+  withProjectOrder,
+} from "./projectPrefs";
+import type { ProjectPrefsResponse } from "./types";
 import { isNoiseNotice } from "./stream";
 import {
   attachActiveTurn,
@@ -256,6 +269,9 @@ export function App(): React.ReactElement {
   // WEB-24 F10: the top-bar menu (Settings entry) and WEB-24 F1: the one
   // right-hand Details panel shared by the top bar and the sidebar Running.
   const [menuOpen, setMenuOpen] = React.useState(false);
+  // WEB-24 F4: project display preferences (tolerant when the route is absent).
+  const [projectPrefs, setProjectPrefs] = React.useState<ProjectPrefsResponse | null>(null);
+  const [showHiddenProjects, setShowHiddenProjects] = React.useState(false);
   // WEB-24 F11: the ding preference lives only in page settings storage.
   const [dingEnabled, setDingEnabled] = React.useState<boolean>(() =>
     typeof window !== "undefined" ? readDingEnabled(window.localStorage) : true,
@@ -530,6 +546,16 @@ export function App(): React.ReactElement {
         }
       } catch {
         // Older/dev servers: fall back to the bootstrap session projects.
+      }
+      try {
+        if (client.getProjectPrefs !== undefined) {
+          const parsed = readProjectPrefs(await client.getProjectPrefs());
+          if (!cancelled && parsed !== null) {
+            setProjectPrefs(parsed);
+          }
+        }
+      } catch {
+        // Older/dev servers: no project prefs, the session-derived groups stay.
       }
       try {
         if (client.getConfig !== undefined) {
@@ -1864,6 +1890,65 @@ export function App(): React.ReactElement {
     setMenuOpen(false);
   }, []);
 
+  // WEB-24 F4: optimistic project-pref saves (display only; server is
+  // authoritative and the UI reverts on a real API error).
+  const saveProjectPrefs = React.useCallback(
+    (next: ProjectPrefsResponse, request: (() => Promise<unknown>) | null): void => {
+      const previous = projectPrefs;
+      setProjectPrefs(next);
+      if (request === null || client === null) {
+        return;
+      }
+      void request().catch((error: unknown) => {
+        setProjectPrefs(previous);
+        setBanner({ message: `Could not save the project layout: ${describeError(error)}`, actions: [] });
+      });
+    },
+    [client, projectPrefs],
+  );
+  const renameProject = React.useCallback(
+    (path: string, label: string): void => {
+      const patch = prefPatchForRename(path, label);
+      saveProjectPrefs(
+        upsertProjectPref(projectPrefs, patch),
+        client?.putProjectPref !== undefined ? () => client.putProjectPref?.(patch) ?? Promise.resolve(null) : null,
+      );
+    },
+    [client, projectPrefs, saveProjectPrefs],
+  );
+  const hideProject = React.useCallback(
+    (path: string, hidden: boolean): void => {
+      const patch = prefPatchForHidden(path, hidden);
+      saveProjectPrefs(
+        upsertProjectPref(projectPrefs, patch),
+        client?.putProjectPref !== undefined ? () => client.putProjectPref?.(patch) ?? Promise.resolve(null) : null,
+      );
+    },
+    [client, projectPrefs, saveProjectPrefs],
+  );
+  const moveProject = React.useCallback(
+    (fromPath: string, toPath: string, nest: boolean): void => {
+      if (nest) {
+        if (!canNestProject(fromPath, toPath)) {
+          setBanner({ message: "A project can only nest one level and not inside itself.", actions: [] });
+          return;
+        }
+        const patch = prefPatchForParent(fromPath, toPath);
+        saveProjectPrefs(
+          upsertProjectPref(projectPrefs, patch),
+          client?.putProjectPref !== undefined ? () => client.putProjectPref?.(patch) ?? Promise.resolve(null) : null,
+        );
+        return;
+      }
+      const order = reorderedPaths(topLevelOrder(sidebarProjects, projectPrefs), fromPath, toPath);
+      saveProjectPrefs(
+        withProjectOrder(projectPrefs, order),
+        client?.setProjectOrder !== undefined ? () => client.setProjectOrder?.(order) ?? Promise.resolve(null) : null,
+      );
+    },
+    [client, projectPrefs, saveProjectPrefs, sidebarProjects],
+  );
+
   const refreshTrajectory = React.useCallback((): void => {
     if (client === null || selectedId === null) {
       return;
@@ -2364,7 +2449,7 @@ export function App(): React.ReactElement {
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
-  const visibleProjects = mergeOptimisticSession(safeProjects, optimisticSession)
+  const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs, showHiddenProjects)
     .map((project) => ({
       ...project,
       sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
@@ -2428,6 +2513,13 @@ export function App(): React.ReactElement {
           requestDetailsPanel("toggle");
         }}
         attentionTone={attention.tone}
+        showHiddenProjects={showHiddenProjects}
+        onToggleShowHidden={() => {
+          setShowHiddenProjects((value) => !value);
+        }}
+        onRenameProject={renameProject}
+        onHideProject={hideProject}
+        onMoveProject={moveProject}
       />
       <button
         type="button"
@@ -2724,3 +2816,4 @@ export function App(): React.ReactElement {
     </div>
   );
 }
+
