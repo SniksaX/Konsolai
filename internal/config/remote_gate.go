@@ -76,12 +76,29 @@ func SetRemoteGateHooks(before, after func()) {
 // RemoteCallPolicy is the per-call gate for one remote model. assumeYes keeps
 // the historical call signature (the turn entry's --yes flag); since C1 it no
 // longer approves the remote-model confirmation: that consent is only given by
-// an explicit answer or the configured privacy setting.
+// an explicit answer, the configured privacy setting or an explicit
+// process-scoped entry opt-in (see RemoteCallPolicyConsent).
 func (c Config) RemoteCallPolicy(role, model string, assumeYes bool) func() error {
-	return func() error { return c.remoteCallError(role, model, assumeYes) }
+	return c.RemoteCallPolicyConsent(role, model, assumeYes, false)
 }
 
+// RemoteCallPolicyConsent is RemoteCallPolicy with the entry's explicit
+// process-scoped consent (the --allow-remote flag). The consent is honored only
+// for a non-interactive run: a TTY still asks the confirmation, and an earlier
+// explicit decline for this process wins. It never overrides
+// privacy.allow_remote=false, the role rules or the session token cap, is
+// remembered for this process only, and answers no other question.
+func (c Config) RemoteCallPolicyConsent(role, model string, assumeYes, allowRemote bool) func() error {
+	return func() error { return c.remoteCallErrorConsent(role, model, assumeYes, allowRemote) }
+}
+
+// remoteCallError keeps the historical three-argument seam used by the C1
+// characterization tests; it is RemoteCallPolicy without the entry consent.
 func (c Config) remoteCallError(role, model string, assumeYes bool) error {
+	return c.remoteCallErrorConsent(role, model, assumeYes, false)
+}
+
+func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemote bool) error {
 	m, ok := c.Models[model]
 	if !ok || !m.Remote() {
 		return nil
@@ -110,8 +127,15 @@ func (c Config) remoteCallError(role, model string, assumeYes bool) error {
 	// non-interactive run refuses, and a configured privacy setting still
 	// decides before this point.
 	_ = assumeYes
+	// G2(a): --allow-remote is the entry's explicit consent for this process,
+	// and only a non-interactive run needs it. A TTY still asks explicitly, and
+	// the "asked" branch above keeps an earlier decline authoritative.
+	if allowRemote && !decision.Interactive() {
+		decision.Remember(true)
+		return nil
+	}
 	if !decision.Interactive() {
-		return fmt.Errorf("config: model %q is remote (%s); a non-interactive run cannot answer the remote confirmation, so it refuses it; answer the question in a TTY or set privacy.allow_remote to decide", model, host)
+		return fmt.Errorf("config: model %q is remote (%s); a non-interactive run cannot answer the remote confirmation; pass --allow-remote to send prompts to %s, or set privacy.allow_remote to decide", model, host, host)
 	}
 
 	okAsk, err := decision.Ask(host)
