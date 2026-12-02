@@ -815,13 +815,19 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
+	// The one documented answer shape: the pending question id and the stable
+	// decision id of an offered choice. The choice's human label is presentation
+	// and never sent back; unknown fields (for example an index-style "choice")
+	// are refused so a client can never answer with a list position instead of
+	// the decision the server validates.
 	var body struct {
 		QuestionID string `json:"question_id"`
 		Decision   string `json:"decision"`
-		Choice     string `json:"choice"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err := dec.Decode(&body); err != nil {
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil ||
+		strings.TrimSpace(body.QuestionID) == "" || strings.TrimSpace(body.Decision) == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid answer")
 		return
 	}
@@ -832,11 +838,7 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		writeError(w, http.StatusBadRequest, "bad_request", "turn is not active")
 		return
 	}
-	choice := body.Decision
-	if choice == "" {
-		choice = body.Choice
-	}
-	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(choice)})
+	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision)})
 	s.turnMu.Unlock()
 	if status != 204 {
 		writeError(w, status, "bad_request", msg)
