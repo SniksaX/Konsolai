@@ -26,8 +26,17 @@ func TestNonInteractive(t *testing.T) {
 	yes := NewNonInteractive(true)
 	for _, q := range questions {
 		ans, err := yes.Ask(context.Background(), q)
-		if err != nil || ans.Decision() != Approve {
-			t.Fatalf("with --yes %v: %v %v", q.Kind, ans.Decision(), err)
+		if err != nil {
+			t.Fatalf("with --yes %v: %v", q.Kind, err)
+		}
+		// C1 privacy: --yes never approves the remote confirmation, so a
+		// headless frontend refuses it instead.
+		want := Approve
+		if q.Kind == RemoteConfirm {
+			want = Reject
+		}
+		if ans.Decision() != want {
+			t.Fatalf("with --yes %v: %v want %v", q.Kind, ans.Decision(), want)
 		}
 	}
 }
