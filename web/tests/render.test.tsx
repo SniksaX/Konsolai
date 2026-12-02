@@ -1308,6 +1308,46 @@ test("ApiClient sends the WEB-18 requests to the documented endpoints", async ()
   });
 });
 
+test("ApiClient sends the v0.8 running, regenerate, approval and fs requests", async () => {
+  const calls: { readonly url: string; readonly method: string; readonly body: string | null }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      body: init?.body === undefined || init.body === null ? null : String(init.body),
+    });
+    return { ok: true, status: 200, json: async () => ({}) } as Response;
+  }) as unknown as typeof fetch;
+  try {
+    const client = new ApiClient();
+    await client.activeTurns();
+    await client.regenerateInfo("s1");
+    await client.regenerate("s1", { undo_files: true });
+    await client.patchSession("s1", { approval_mode: "all_safe" });
+    await client.workspaces();
+    await client.fsList({ path: "/home/u/shop", hidden: true });
+    await client.fsMkdir({ path: "/home/u/shop", name: "new-folder" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(
+    calls.map((call) => `${call.method} ${call.url}`),
+    [
+      "GET /api/turns/active",
+      "GET /api/sessions/s1/regenerate",
+      "POST /api/sessions/s1/regenerate",
+      "PATCH /api/sessions/s1",
+      "GET /api/workspaces",
+      "GET /api/fs/list?path=%2Fhome%2Fu%2Fshop&hidden=1",
+      "POST /api/fs/mkdir",
+    ],
+  );
+  assert.deepEqual(JSON.parse(calls[2]?.body ?? "{}"), { undo_files: true });
+  assert.deepEqual(JSON.parse(calls[3]?.body ?? "{}"), { approval_mode: "all_safe" });
+  assert.deepEqual(JSON.parse(calls[6]?.body ?? "{}"), { path: "/home/u/shop", name: "new-folder" });
+});
+
 test("ApiClient surfaces the history error bodies as readable ApiError", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async () => ({
