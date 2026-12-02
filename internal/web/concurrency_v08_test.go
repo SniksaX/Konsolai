@@ -76,9 +76,16 @@ func TestTurnWorkspaceWinsForANewSession(t *testing.T) {
 	if status != http.StatusBadRequest || !strings.Contains(string(raw), "workspace does not match the session") {
 		t.Fatalf("mismatched workspace: status %d body %s", status, raw)
 	}
-	// The workspace uses the file browser's confinement: a relative path and an
-	// absent path are 400, a path outside $HOME//tmp (or a sensitive directory)
-	// is 403, and the error text never leaks the path.
+	// The workspace uses the open-safety rule: a relative path and an absent
+	// path are 400 invalid path, a system location or a sensitive directory is
+	// 403 with the plain reason, and the error text never leaks the path.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KONSOLAI_CONFIG", filepath.Join(home, "config.yaml"))
+	sensitive := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sensitive, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		workspace string
 		want      int
@@ -86,7 +93,8 @@ func TestTurnWorkspaceWinsForANewSession(t *testing.T) {
 	}{
 		{"relative/dir", http.StatusBadRequest, "invalid path"},
 		{filepath.Join(workspace, "absent-child"), http.StatusBadRequest, "invalid path"},
-		{"/etc", http.StatusForbidden, "path is not allowed"},
+		{"/etc", http.StatusForbidden, "system location"},
+		{sensitive, http.StatusForbidden, "protected"},
 	} {
 		status, raw, _, _ = postTurnStatus(t, server, map[string]any{"text": "x", "workspace": tc.workspace})
 		if status != tc.want || !strings.Contains(string(raw), tc.text) {
