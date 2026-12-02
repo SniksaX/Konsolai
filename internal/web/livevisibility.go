@@ -39,6 +39,13 @@ func ShouldPublishEvent(e event.Event) bool {
 	return true
 }
 
+// WantsLiveEvents opts the page's per-turn SSE sink into the v0.8
+// live-visibility kinds. The terminal and headless sinks do not implement this
+// capability, so their frozen byte/event-sequence guards stay unchanged. It
+// lives here rather than in live.go so parallel tracks keep disjoint files; an
+// S1 refactor that renames or replaces webSink must keep this opt-in.
+func (w *webSink) WantsLiveEvents() bool { return true }
+
 // LiveVisibilityEvent is the exported event-set predicate, for tests and future
 // adapters that need to tell the live kinds apart from the historical ones.
 func LiveVisibilityEvent(e event.Event) bool {
