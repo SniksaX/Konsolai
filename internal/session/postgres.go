@@ -172,6 +172,15 @@ func (p *Postgres) EndSession(ctx context.Context, id, status string) error {
 	return s.EndSession(ctx, id, status)
 }
 
+// SetSessionApprovalMode writes one stored session's page approval mode (R3).
+func (p *Postgres) SetSessionApprovalMode(ctx context.Context, id, mode string) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.SetSessionApprovalMode(ctx, id, mode)
+}
+
 func (p *Postgres) SessionByID(ctx context.Context, id string) (store.Session, error) {
 	s, err := p.store()
 	if err != nil {
