@@ -43,6 +43,7 @@ import {
   clearQuestion,
   createLiveState,
   markTurnId,
+  healPendingQuestion,
   liveTurnCounts,
   readActiveTurn,
   toolNameByCallID,
@@ -230,6 +231,8 @@ export function App(): React.ReactElement {
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
   const dialogOpenRef = React.useRef(false);
   const commandIdRef = React.useRef(0);
+  const lastFrameAtRef = React.useRef(Date.now());
+  const healBusyRef = React.useRef(false);
   selectedIdRef.current = selectedId;
   liveRef.current = live;
   serverTurnRef.current = serverTurn;
@@ -679,6 +682,7 @@ export function App(): React.ReactElement {
   reattachRef.current = reattachTurn;
 
   const applyFrame = React.useCallback((frame: StreamFrame): void => {
+    lastFrameAtRef.current = Date.now();
     if (frame.id !== null) {
       streamCursorRef.current = frame.id;
     }
@@ -991,6 +995,40 @@ export function App(): React.ReactElement {
   const handleBusyRef = React.useRef<() => Promise<void>>(inspectActiveTurn);
   handleBusyRef.current = inspectActiveTurn;
 
+  // Self-healing: while a turn is active with no question card and no frame has
+  // arrived for 5 s, ask the active-turn API and render its pending question.
+  React.useEffect(() => {
+    if (client === null || live.turn === null || live.question !== null) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      if (healBusyRef.current || Date.now() - lastFrameAtRef.current < 5000) {
+        return;
+      }
+      healBusyRef.current = true;
+      void (async (): Promise<void> => {
+        try {
+          if (client.activeTurn === undefined) {
+            return;
+          }
+          const active = await client.activeTurn();
+          if (active === null) {
+            return;
+          }
+          lastFrameAtRef.current = Date.now();
+          setLive((previous) => healPendingQuestion(previous, active));
+        } catch {
+          lastFrameAtRef.current = Date.now();
+        } finally {
+          healBusyRef.current = false;
+        }
+      })();
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [client, live.turn, live.question]);
+
   const answerQuestion = React.useCallback(
     (decision: Decision): void => {
       const current = liveRef.current;
@@ -1018,7 +1056,7 @@ export function App(): React.ReactElement {
         .catch((error: unknown) => {
           setAnswering(false);
           if (error instanceof ApiError && (error.code === "not_found" || error.status === 404)) {
-            setLive((previous) => clearQuestion(previous));
+            setLive((previous) => clearQuestion(previous, target.question_id));
             setBanner({ message: "That question already expired; the turn may already be running.", actions: [] });
             return;
           }
@@ -1549,6 +1587,7 @@ export function App(): React.ReactElement {
           session={session}
           tab={tab}
           turnActive={turnActive}
+          waitingForAnswer={live.question !== null}
           stopping={live.stopping}
           streamState={shownStreamState}
           onTab={setTab}
