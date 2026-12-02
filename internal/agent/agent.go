@@ -813,9 +813,34 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.skipSummary = true
 					return err
 				}
-				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: err.Error(), Args: shortArgSummary(call.Function.Arguments)})
+				offered := false
+				for _, spec := range stepSpecs {
+					if spec.Function.Name == call.Function.Name {
+						offered = true
+						break
+					}
+				}
+				cause := err.Error()
+				decision := "invalid"
+				decodeErr := strings.Contains(cause, "json:") || strings.Contains(cause, "decode ") || strings.Contains(cause, "unknown field")
+				if decodeErr && !offered && cfg.RequirePlan && !state.planApproved &&
+					call.Function.Name != "finish" && call.Function.Name != "propose_plan" {
+					// A locked mutating tool whose arguments are wrong must still get
+					// the plan gate message, not a decoder error from the registry.
+					cause = call.Function.Name + " is locked until a plan is approved; call propose_plan"
+					decision = "gate_blocked"
+					if !state.sawGateReject {
+						state.sawGateReject = true
+						state.forcePropose = true
+					}
+				} else if decodeErr && !offered {
+					cause = call.Function.Name + " is not available in this step"
+				} else if decodeErr {
+					cause = "invalid arguments for " + call.Function.Name + "; check the tool schema"
+				}
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
 				st.Rejects++
-				content := "error: " + err.Error()
+				content := "error: " + cause
 				failKey := call.Function.Name + "\x00" + call.Function.Arguments
 				if failKey == state.prepRejectKey {
 					state.prepRejects++
@@ -835,7 +860,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: "invalid", IsError: true, Output: tm.Content})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Output: tm.Content})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
 					return fmt.Errorf("%w: %s, %d times", ErrRejected, call.Function.Name, state.prepRejects)
 				}
@@ -845,7 +870,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			state.prepRejects = 0
 			kind := action.Kind()
 			if kind == tools.Mutating && cfg.RequirePlan && !state.planApproved {
-				reason := "call propose_plan first"
+				reason := call.Function.Name + " is locked until a plan is approved; call propose_plan"
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
 				st.Rejects++
 				tm := llm.Message{
@@ -1338,7 +1363,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 		}
 	}
-	note := llm.Message{Role: llm.RoleSystem, Content: MaxStepsNote}
+	// The step-limit note stays a user-role message: the frozen Batch-2 terminal
+	// recording pins the model request bytes for the max-steps scenario.
+	note := llm.Message{Role: llm.RoleUser, Content: MaxStepsNote}
 	msgs = append(msgs, note)
 	_ = rec.Message(ctx, note)
 	_, maxTok, elide, prepErr := PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
