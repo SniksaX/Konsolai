@@ -201,6 +201,28 @@ func TestSessionApprovalModePatch(t *testing.T) {
 	}
 }
 
+// TestNewSessionInheritsProcessApprovalMode: a web session starts with the
+// process default, so a server started in all_safe keeps that mode until the
+// page changes the session row.
+func TestNewSessionInheritsProcessApprovalMode(t *testing.T) {
+	server := startApprovalServerMode(t, "all_safe",
+		approvalPlan("write a", []string{"a.txt"}, nil),
+		approvalToolCall("w1", "write_file", map[string]any{"path": "a.txt", "content": "hello"}),
+		testsupport.FinishCall(),
+	)
+	turnID, sessionID := server.postTurnIDs("write a", "act")
+	stream := server.openEvents()
+	defer stream.close()
+	// The plan is auto-approved by the inherited mode: no question is asked.
+	tail := stream.collectUntilClosed()
+	assertNoQuestion(t, tail)
+	assertTurnEnd(t, tail, 0, "finished")
+	_ = turnID
+	if mode := server.sessionApprovalMode(sessionID); mode != "all_safe" {
+		t.Fatalf("new session approval_mode %q, want inherited all_safe", mode)
+	}
+}
+
 // TestApproveAllPersistsSessionApprovalMode is the R3 core: approving a plan
 // with approve_all stores all_safe on the session row, and a later turn with no
 // explicit approval auto-approves the plan because of the stored mode.
