@@ -5,11 +5,10 @@ import (
 	"testing"
 )
 
-// The C1 privacy rule: the remote-model confirmation is only approved by an
-// explicit answer (or the configured privacy setting), never by approve-all
-// state. The shared policy therefore never auto-answers RemoteConfirm, while
-// the legacy private-MCP consent keeps its historical /yes coverage until its
-// own contract says otherwise.
+// The G2 privacy rule: a consent that sends data off the machine (the
+// remote-model confirmation and the private MCP server) is only approved by an
+// explicit answer or the configured privacy setting, never by approve-all
+// state. The shared policy therefore never auto-answers either question.
 
 // TestPolicyAutoNeverAnswersRemoteConfirm proves an approve-all predicate does
 // not answer the remote confirmation: the transport is asked exactly once and
@@ -34,17 +33,23 @@ func TestPolicyAutoNeverAnswersRemoteConfirm(t *testing.T) {
 	}
 }
 
-// TestPolicyAutoStillCoversMCPPrivate pins the part of the legacy policy C1
-// does not change: /yes still accepts the private-server consent.
-func TestPolicyAutoStillCoversMCPPrivate(t *testing.T) {
-	tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
-	p := NewPolicy(func() bool { return true }, tr)
-	ans, err := p.Ask(context.Background(), MCPPrivateQuestion("srv"))
-	if err != nil || ans.Choice != ChoiceApprove {
-		t.Fatalf("legacy private-server auto answer %v err=%v", ans.Choice, err)
-	}
-	if len(tr.asked) != 0 {
-		t.Fatalf("legacy private-server auto asked %v", tr.asked)
+// TestPolicyAutoNeverAnswersMCPPrivate is the G2(b) rule: the same approve-all
+// predicate that never answers RemoteConfirm also never answers the private-MCP
+// consent. The transport is asked exactly once and its answer is returned.
+func TestPolicyAutoNeverAnswersMCPPrivate(t *testing.T) {
+	for _, answer := range []Answer{{Choice: ChoiceNo}, {Choice: ChoiceYes}} {
+		tr := &scriptTransport{answer: answer}
+		p := NewPolicy(func() bool { return true }, tr)
+		ans, err := p.Ask(context.Background(), MCPPrivateQuestion("srv"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tr.asked) != 1 || tr.asked[0] != MCPPrivate {
+			t.Fatalf("the private-MCP consent bypassed the transport: asked %v", tr.asked)
+		}
+		if ans.Choice != answer.Choice {
+			t.Fatalf("answer %v, want the transport's %v", ans.Choice, answer.Choice)
+		}
 	}
 }
 
