@@ -100,12 +100,10 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	req.TurnID = lt.id
 	sink := &webSink{server: s, turn: lt}
 	// The page may pick "ask" or "all_safe" for one turn; an absent value keeps
-	// the process approval mode. The never-auto rules are inside the policy, so
-	// a per-turn mode cannot widen them.
-	approval := req.Approval
-	if approval == "" {
-		approval = s.opts.Approval
-	}
+	// the session's stored approval mode, then the process default. The
+	// never-auto rules are inside the policy, so a per-turn mode cannot widen
+	// them.
+	approval := s.approvalModeForSession(tctx, lt.session, req.Approval)
 	auto := func() bool { return approval == "all_safe" }
 	ask := NewInteractor(auto, &webTransport{turn: lt})
 	res, recovered := s.callStartTurn(tctx, req, sink, ask)
@@ -1016,6 +1014,9 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		writeError(w, http.StatusBadRequest, "bad_request", "turn is not active")
 		return
 	}
+	// An approve_all answer on a plan or per-action confirmation stores the
+	// session's all_safe mode; the answer itself is delivered unchanged below.
+	s.answerSessionApprovalMode(r.Context(), lt, body.QuestionID, body.Decision)
 	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision)})
 	if status == 204 && s.opts.AnswerBarrier != nil {
 		if barrier := s.opts.AnswerBarrier(turnID); barrier != nil {
