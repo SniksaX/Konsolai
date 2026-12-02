@@ -8,6 +8,7 @@
       "path": "/api/sessions/session-1",
       "status": 200,
       "body": {
+        "approval_mode": "ask",
         "id": "session-1",
         "title": "Renamed title"
       }
@@ -24,6 +25,7 @@
             "sessions": [
               {
                 "age_ms": 0,
+                "approval_mode": "ask",
                 "id": "session-1",
                 "status": "active",
                 "title": "Renamed title",
@@ -41,6 +43,7 @@
       "body": {
         "actions": [],
         "active_turn": null,
+        "approval_mode": "ask",
         "created_at": "TIMESTAMP",
         "file_changes": [],
         "has_more": false,
