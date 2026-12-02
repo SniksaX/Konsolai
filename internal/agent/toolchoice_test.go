@@ -172,7 +172,7 @@ func TestMissingForcedPlanIsNudgedOnceThenPasses(t *testing.T) {
 	nudges := 0
 	if len(reqs) > 0 {
 		for _, m := range reqs[len(reqs)-1] {
-			if m.Role == llm.RoleUser && m.Content == ForcedPlanNote {
+			if m.Role == llm.RoleSystem && m.Content == ForcedPlanNote {
 				nudges++
 			}
 		}
