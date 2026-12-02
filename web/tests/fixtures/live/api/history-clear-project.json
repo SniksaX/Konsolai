@@ -33,6 +33,7 @@
             "sessions": [
               {
                 "age_ms": 0,
+                "approval_mode": "ask",
                 "id": "session-2",
                 "status": "active",
                 "title": "Other project session to keep",
