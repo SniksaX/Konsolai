@@ -23,7 +23,7 @@ func TestRunAnswerDiscardsPromise(t *testing.T) {
 	r.Profile = config.Builtin()
 	r.Profile.Name = "default"
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"good can, you create me a README.md for this project ?", agent.AnswerPrompt, false,
+		"good can, you create me a README.md for this project ?", "", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
 	if code != 0 {
 		t.Fatalf("code %d", code)
@@ -96,7 +96,7 @@ func TestRunAnswerDiscardsActionClaim(t *testing.T) {
 	r.Profile = config.Builtin()
 	r.Profile.Name = "default"
 	code, answer, _, _, esc := r.runAnswer(context.Background(), client, client, sysctx.Snapshot{}, nil, nil,
-		"okey delete it", agent.AnswerPrompt, false,
+		"okey delete it", "", agent.AnswerPrompt, false,
 		Request{Plain: true}, intent.Decision{Intent: intent.Answer}, 0)
 	if code != 0 {
 		t.Fatalf("code %d", code)
