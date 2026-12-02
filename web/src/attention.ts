@@ -1,0 +1,217 @@
+// WEB-24 F11: attention signals — the sidebar logo marker, the browser tab
+// favicon/title, and the short ding with an on/off preference stored only in
+// the page's own settings storage. Pure helpers + an injectable player keep the
+// tests free of real audio.
+
+/** The real icon Track E serves at GET /favicon.ico (same-origin). */
+export const BASE_FAVICON_HREF = "/favicon.ico";
+
+/** Page-setting storage key for the ding preference (no config key). */
+export const DING_STORAGE_KEY = "konsolai.web.ding";
+
+export type AttentionTone = "question" | "error" | "working" | "idle";
+
+export interface AttentionInput {
+  /** A question is waiting for the user. */
+  readonly questionWaiting: boolean;
+  /** The turn failed/refused or the page lost the server. */
+  readonly failed: boolean;
+  /** The event stream is offline. */
+  readonly connectionLost: boolean;
+  /** A turn is working. */
+  readonly working: boolean;
+}
+
+export interface AttentionVisual {
+  readonly tone: AttentionTone;
+  /** Badge color for the favicon; null when idle. */
+  readonly color: string | null;
+  /** Tab-title prefix; empty when idle. */
+  readonly titlePrefix: string;
+  /** Short human label for the sidebar logo aria/title. */
+  readonly label: string;
+}
+
+/** attentionVisual is the one state→(icon color, title prefix) decision. */
+export function attentionVisual(input: AttentionInput): AttentionVisual {
+  if (input.failed || input.connectionLost) {
+    return { tone: "error", color: "#ef4444", titlePrefix: "● ", label: "attention needed" };
+  }
+  if (input.questionWaiting) {
+    return { tone: "question", color: "#f59e0b", titlePrefix: "● ", label: "waiting for your answer" };
+  }
+  if (input.working) {
+    return { tone: "working", color: "#22c55e", titlePrefix: "● ", label: "working" };
+  }
+  return { tone: "idle", color: null, titlePrefix: "", label: "idle" };
+}
+
+/** titleWithPrefix composes the tab title without doubling the prefix. */
+export function titleWithPrefix(prefix: string, title: string): string {
+  const text = typeof title === "string" && title.trim().length > 0 ? title.trim() : "Konsolai";
+  const mark = typeof prefix === "string" ? prefix : "";
+  return `${mark}${text}`;
+}
+
+/**
+ * faviconHref returns the real served icon when idle, or a small generated
+ * badge (data: URI SVG, allowed by the CSP img-src 'self' data:) with the
+ * state color while something needs attention.
+ */
+export function faviconHref(visual: AttentionVisual): string {
+  if (visual.tone === "idle" || visual.color === null) {
+    return BASE_FAVICON_HREF;
+  }
+  const glyph = visual.tone === "question" ? "?" : visual.tone === "error" ? "!" : "•";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="${visual.color}"/><text x="32" y="43" font-family="system-ui,sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b0a07">${glyph}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+/** shouldDing plays at most once per question id. */
+export function shouldDing(
+  questionId: string | null,
+  lastDingedQuestionId: string | null,
+  enabled: boolean,
+): boolean {
+  if (!enabled || questionId === null || questionId.length === 0) {
+    return false;
+  }
+  return questionId !== lastDingedQuestionId;
+}
+
+/** A tiny storage interface so the preference is testable without a browser. */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function readDingEnabled(storage: KeyValueStore | null | undefined): boolean {
+  if (storage === null || storage === undefined) {
+    return true;
+  }
+  try {
+    return storage.getItem(DING_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function writeDingEnabled(storage: KeyValueStore | null | undefined, enabled: boolean): void {
+  if (storage === null || storage === undefined) {
+    return;
+  }
+  try {
+    storage.setItem(DING_STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    // Private mode or a blocked storage quota: the page still works, the
+    // preference just cannot be remembered.
+  }
+}
+
+// ---- the ding player (Web Audio generated tone, no audio file/network) ----
+
+export interface ToneOscillatorLike {
+  type: string;
+  frequency: { setValueAtTime(value: number, at: number): void };
+  connect(node: unknown): void;
+  start(at: number): void;
+  stop(at: number): void;
+}
+
+export interface ToneGainLike {
+  gain: {
+    setValueAtTime(value: number, at: number): void;
+    exponentialRampToValueAtTime(value: number, at: number): void;
+  };
+  connect(node: unknown): void;
+}
+
+/** The small AudioContext surface the ding needs (injectable for tests). */
+export interface AudioContextLike {
+  readonly state: string;
+  readonly currentTime: number;
+  readonly destination: unknown;
+  resume(): Promise<void>;
+  createOscillator(): ToneOscillatorLike;
+  createGain(): ToneGainLike;
+}
+
+export type Tone = "question" | "error";
+
+export interface DingPlayer {
+  /** Must be called from a user gesture to create/resume the context. */
+  unlock(): Promise<boolean>;
+  /** Returns true when a tone was emitted now; otherwise it is queued. */
+  play(tone: Tone): boolean;
+}
+
+/**
+ * createDingPlayer keeps autoplay rules: no AudioContext before the first user
+ * gesture. A tone requested before the gesture is queued and played once the
+ * context resumes; failures are swallowed (never thrown at the page).
+ */
+export function createDingPlayer(createContext: () => AudioContextLike | null): DingPlayer {
+  let context: AudioContextLike | null = null;
+  let pending: Tone | null = null;
+
+  const ensure = (): AudioContextLike | null => {
+    if (context === null) {
+      try {
+        context = createContext();
+      } catch {
+        context = null;
+      }
+    }
+    return context;
+  };
+
+  const emit = (tone: Tone): boolean => {
+    const audio = ensure();
+    if (audio === null || audio.state !== "running") {
+      pending = tone;
+      return false;
+    }
+    try {
+      const at = audio.currentTime;
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(tone === "error" ? 320 : 660, at);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.16, at + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start(at);
+      oscillator.stop(at + 0.17);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  return {
+    async unlock(): Promise<boolean> {
+      const audio = ensure();
+      if (audio === null) {
+        return false;
+      }
+      try {
+        if (audio.state !== "running") {
+          await audio.resume();
+        }
+      } catch {
+        return false;
+      }
+      if (audio.state === "running" && pending !== null) {
+        const queued = pending;
+        pending = null;
+        emit(queued);
+      }
+      return audio.state === "running";
+    },
+    play(tone: Tone): boolean {
+      return emit(tone);
+    },
+  };
+}
