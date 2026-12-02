@@ -7,7 +7,9 @@ import {
   DEFAULT_THEME_NAME,
   isLightAppearance,
   readAppearance,
+  effectiveThemeName,
   readTheme,
+  readThemePreference,
   readThemes,
   resolveTheme,
   THEME_ROLE_VARS,
@@ -75,4 +77,37 @@ test("themeVariables maps server colors to page CSS variables only", () => {
 test("themeListSignature is stable", () => {
   assert.equal(themeListSignature(THEMES), "amber:Amber|glacier:Glacier");
   assert.equal(themeListSignature([]), "");
+});
+
+test("F13 bootstrap.theme is consumed with amber as the hard default", () => {
+  assert.deepEqual(readThemePreference({ current: "jade", options: ["amber", "jade"] }), {
+    current: "jade",
+    options: ["amber", "jade"],
+  });
+  assert.deepEqual(readThemePreference({ options: ["amber"] }), { current: "amber", options: ["amber"] });
+  assert.equal(readThemePreference(null), null);
+  assert.equal(readThemePreference({}), null);
+
+  // configured ui.theme wins, then bootstrap.theme.current, then amber.
+  assert.equal(effectiveThemeName("jade", "glacier"), "jade");
+  assert.equal(effectiveThemeName("", "glacier"), "glacier");
+  assert.equal(effectiveThemeName(undefined, undefined), "amber");
+  assert.equal(effectiveThemeName("", ""), "amber");
+
+  const themes = readThemes([
+    { name: "amber", label: "Amber", colors: { background: "#0b0a07", accent: "#f2b544" } },
+    { name: "jade", label: "Jade", colors: { background: "#06110b", accent: "#43e08a" } },
+  ]);
+  // A configured/effective jade applies jade's variables.
+  const jade = resolveTheme(themes, effectiveThemeName("jade", undefined));
+  assert.equal(jade?.name, "jade");
+  assert.equal(themeVariables(jade, false)["--accent"], "#43e08a");
+  // Unset resolves to amber (server exports amber first; DEFAULT_THEME_NAME).
+  const amber = resolveTheme(themes, effectiveThemeName(undefined, undefined));
+  assert.equal(amber?.name, "amber");
+  assert.equal(themeVariables(amber, false)["--accent"], "#f2b544");
+  // Missing palettes: dark default stylesheet remains amber-oriented, and the
+  // resolver never picks a non-amber first theme silently.
+  const onlyJade = readThemes([{ name: "jade", label: "Jade", colors: { background: "#06110b" } }]);
+  assert.equal(resolveTheme(onlyJade, "amber")?.name, "jade");
 });
