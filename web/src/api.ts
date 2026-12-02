@@ -9,9 +9,13 @@ import type {
   Bootstrap,
   ClearSessionsRequest,
   CommandRunRequest,
+  FsListQuery,
+  FsMkdirRequest,
+  RegenerateRequest,
   SessionsQuery,
   SessionsResponse,
   SessionDetail,
+  SessionPatch,
   SessionQuery,
   StatusResponse,
   StreamEventType,
@@ -73,11 +77,22 @@ export interface WebClient {
   status?(): Promise<StatusResponse>;
   /** Optional because an older server may not expose the active-turn API. */
   activeTurn?(): Promise<ActiveTurn | null>;
+  /** v0.8 R8: the running-turn list; raw so the page can accept both shapes. */
+  activeTurns?(): Promise<unknown>;
   /** Optional: cancel whatever turn is active, when this tab does not know its id. */
   cancelActiveTurn?(): Promise<void>;
   /** Optional WEB-18 commands API; absent on an older server (501 there too). */
   commands?(): Promise<unknown>;
   runCommand?(request: CommandRunRequest): Promise<unknown>;
+  /** v0.8 R2: regenerate contract. */
+  regenerateInfo?(sessionId: string): Promise<unknown>;
+  regenerate?(sessionId: string, request: RegenerateRequest): Promise<TurnCreated>;
+  /** v0.8 R3: partial session update (title and/or approval mode). */
+  patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
+  /** v0.8 R5: workspace picker routes. */
+  workspaces?(): Promise<unknown>;
+  fsList?(query?: FsListQuery): Promise<unknown>;
+  fsMkdir?(request: FsMkdirRequest): Promise<unknown>;
   /** Optional WEB-18 history API. */
   deleteSession?(id: string): Promise<void>;
   renameSession?(id: string, title: string): Promise<unknown>;
@@ -299,6 +314,51 @@ export class ApiClient implements WebClient {
       return null;
     }
     return readActiveTurn(body);
+  }
+
+  async activeTurns(): Promise<unknown> {
+    return this.request<unknown>("/api/turns/active");
+  }
+
+  async regenerateInfo(sessionId: string): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/regenerate`);
+  }
+
+  async regenerate(sessionId: string, request: RegenerateRequest): Promise<TurnCreated> {
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({ undo_files: request.undo_files === true }),
+    });
+  }
+
+  async patchSession(id: string, patch: SessionPatch): Promise<unknown> {
+    return this.request<unknown>(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async workspaces(): Promise<unknown> {
+    return this.request<unknown>("/api/workspaces");
+  }
+
+  async fsList(query?: FsListQuery): Promise<unknown> {
+    const params = new URLSearchParams();
+    if (query?.path !== undefined && query.path.length > 0) {
+      params.set("path", query.path);
+    }
+    if (query?.hidden === true) {
+      params.set("hidden", "1");
+    }
+    const suffix = params.toString();
+    return this.request<unknown>(`/api/fs/list${suffix.length > 0 ? `?${suffix}` : ""}`);
+  }
+
+  async fsMkdir(request: FsMkdirRequest): Promise<unknown> {
+    return this.request<unknown>("/api/fs/mkdir", {
+      method: "POST",
+      body: JSON.stringify({ path: request.path, name: request.name }),
+    });
   }
 
   async cancelActiveTurn(): Promise<void> {
