@@ -248,7 +248,7 @@ func runContract(t *testing.T, svc Service) {
 		}
 	}
 
-	if version, err := svc.SchemaVersion(ctx); err != nil || version != 11 {
+	if version, err := svc.SchemaVersion(ctx); err != nil || version != 12 {
 		t.Fatalf("schema %d %v", version, err)
 	}
 	if _, err := svc.UsageReport(ctx, nil); err != nil {
