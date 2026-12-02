@@ -1447,3 +1447,38 @@ test("ChatView renders an internal reminder as a muted note, not a user bubble",
   // The reminder is not counted as a message in the footer.
   assert.match(html, /3 messages/);
 });
+
+// --- WEB-20 B6: the finish reply renders as the turn summary ----------------
+test("ChatView renders a finish reply as the turn summary", () => {
+  const messages = [
+    ...SESSION.messages,
+    {
+      seq: 98,
+      role: "summary" as never,
+      content: "wrote main.go and main_test.go; go build and go test pass",
+      html: null,
+      live: false,
+    },
+  ];
+  const html = renderChat({ messages: messages as never });
+  assert.match(html, /message--summary/);
+  assert.match(html, /wrote main\.go and main_test\.go/);
+  assert.doesNotMatch(html, /not executed: turn ended/);
+});
+
+test("ChatView labels a finish tool call as the summary, not a failed tool", () => {
+  const messages = [
+    {
+      seq: 1,
+      role: "assistant" as never,
+      content: "",
+      html: null,
+      live: false,
+      toolCalls: [{ id: "f1", function: { name: "finish", arguments: '{"summary":"all checks passed"}' } }],
+    },
+  ];
+  const html = renderChat({ messages: messages as never });
+  assert.match(html, /tool-line__tool">summary</);
+  assert.match(html, /all checks passed/);
+  assert.doesNotMatch(html, /not executed: turn ended/);
+});
