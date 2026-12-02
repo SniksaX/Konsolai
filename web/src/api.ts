@@ -133,6 +133,10 @@ export interface WebClient {
   workspaces?(): Promise<unknown>;
   /** WEB-24 F3: check a folder is safe to open as a workspace. */
   fsWorkspace?(path: string): Promise<unknown>;
+  /** WEB-24 F4: project display preferences (label/hidden/order/parent). */
+  getProjectPrefs?(): Promise<unknown>;
+  putProjectPref?(update: { readonly path: string; readonly label?: string; readonly hidden?: boolean; readonly parent?: string | null }): Promise<unknown>;
+  setProjectOrder?(paths: readonly string[]): Promise<unknown>;
   /** v0.8 R9/R11: settings, secrets, profiles, models, about. */
   getConfig?(): Promise<unknown>;
   setConfig?(input: { readonly key: string; readonly value: unknown }): Promise<unknown>;
@@ -421,6 +425,18 @@ export class ApiClient implements WebClient {
 
   async fsWorkspace(path: string): Promise<unknown> {
     return this.request<unknown>(`/api/fs/workspace?path=${encodeURIComponent(path)}`);
+  }
+
+  async getProjectPrefs(): Promise<unknown> {
+    return this.request<unknown>("/api/project-prefs");
+  }
+
+  async putProjectPref(update: { readonly path: string; readonly label?: string; readonly hidden?: boolean; readonly parent?: string | null }): Promise<unknown> {
+    return this.request<unknown>("/api/project-prefs", { method: "PUT", body: JSON.stringify(update) });
+  }
+
+  async setProjectOrder(paths: readonly string[]): Promise<unknown> {
+    return this.request<unknown>("/api/project-prefs/order", { method: "PUT", body: JSON.stringify({ paths }) });
   }
 
   async fsList(query?: FsListQuery): Promise<unknown> {
