@@ -1,14 +1,19 @@
 package web_test
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
-// TestFavicon covers the browser's automatic icon request: a tiny answer that
-// goes through the same token, cookie, Host and Origin checks and CSP headers
-// as every other route.
+// TestFavicon covers the browser's automatic icon request: the real same-origin
+// SVG brand icon, behind the same token, cookie, Host and Origin checks and CSP
+// headers as every other route. The page only loads after the token exchange,
+// so the real request carries the cookie; a cookie-less request stays the same
+// 401 as every other route (conservative choice, documented in favicon.go).
 func TestFavicon(t *testing.T) {
 	server := startApprovalServer(t)
 
@@ -16,15 +21,57 @@ func TestFavicon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("favicon with cookie: status %d, want 204", resp.StatusCode)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
-		t.Fatalf("favicon CSP %q", csp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("favicon with cookie: status %d, want 200", resp.StatusCode)
+	}
+	if contentType := resp.Header.Get("Content-Type"); contentType != "image/svg+xml" {
+		t.Fatalf("favicon content type %q, want image/svg+xml", contentType)
+	}
+	// The CSP img-src keeps exactly 'self' and data: — the same-origin SVG needs
+	// no wider source.
+	wantCSP := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	if csp := resp.Header.Get("Content-Security-Policy"); csp != wantCSP {
+		t.Fatalf("favicon CSP %q, want %q", csp, wantCSP)
+	}
+	for _, token := range []string{"img-src 'self' data:", "blob:", "https:", "*"} {
+		csp := resp.Header.Get("Content-Security-Policy")
+		switch token {
+		case "img-src 'self' data:":
+			if !strings.Contains(csp, token) {
+				t.Fatalf("favicon CSP misses %q", token)
+			}
+		default:
+			if strings.Contains(csp, token) {
+				t.Fatalf("favicon CSP allows more than documented: %q", token)
+			}
+		}
 	}
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("favicon missing nosniff")
+	}
+	if resp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("favicon missing referrer policy")
+	}
+	// The icon is the default amber brand drawn from the exported palette, so
+	// the test compares against the theme package rather than a copied hex.
+	signature := string(body)
+	if !strings.HasPrefix(signature, "<svg") || !strings.HasSuffix(signature, "</svg>") {
+		t.Fatalf("favicon is not an SVG document: %q", signature)
+	}
+	palettes := theme.ExportPalettes()
+	if len(palettes) == 0 {
+		t.Fatal("no exported palettes")
+	}
+	if accent := palettes[0].Colors[theme.PageAccent]; !strings.Contains(signature, accent) {
+		t.Fatalf("favicon does not use the amber accent %s: %q", accent, signature)
+	}
+	if background := palettes[0].Colors[theme.PageBackground]; !strings.Contains(signature, background) {
+		t.Fatalf("favicon does not use the amber background %s: %q", background, signature)
 	}
 
 	// No cookie: the same 401 contract as every API path.
