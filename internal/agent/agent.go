@@ -247,17 +247,21 @@ func writtenRunTarget(guard *safety.Guard, written map[string]string, command, c
 }
 
 type Config struct {
-	Client            *llm.Client
-	Tools             *tools.Registry
-	Confirmer         Confirmer
-	Out               io.Writer
-	MaxSteps          int
-	ThinkingPolicy    ThinkingPolicy
-	RequirePlan       bool
-	Prompt            string
-	Temperature       float64
-	Recorder          Recorder
-	History           []llm.Message
+	Client         *llm.Client
+	Tools          *tools.Registry
+	Confirmer      Confirmer
+	Out            io.Writer
+	MaxSteps       int
+	ThinkingPolicy ThinkingPolicy
+	RequirePlan    bool
+	Prompt         string
+	Temperature    float64
+	Recorder       Recorder
+	History        []llm.Message
+	// StoredTask is what the transcript records as the user message. Empty means
+	// task itself; a frontend that adds model-only context sets it so the stored
+	// message stays exactly what the user typed.
+	StoredTask        string
 	AutoApprove       bool
 	Approve           string
 	TopP              float64
@@ -454,7 +458,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	userMsg := llm.Message{Role: llm.RoleUser, Content: task}
 	msgs = append(msgs, userMsg)
 	userIdx := len(msgs) - 1
-	_ = rec.Message(ctx, userMsg)
+	storedUser := userMsg
+	if strings.TrimSpace(cfg.StoredTask) != "" {
+		storedUser.Content = cfg.StoredTask
+	}
+	_ = rec.Message(ctx, storedUser)
 	// If the step ends early (interrupt, abort, rejected, final call), the last
 	// assistant tool_calls message may not have all its replies. Record them so
 	// the stored history stays valid for a resume. The closure reads the final
@@ -512,7 +520,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if forcingPlan {
 				note = ForcedPlanNote
 			}
-			gone := llm.Message{Role: llm.RoleUser, Content: note}
+			gone := llm.Message{Role: llm.RoleSystem, Content: note}
 			msgs = append(msgs, gone)
 			_ = rec.Message(ctx, gone)
 			state.goneNoteAdded = true
@@ -631,7 +639,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				return ErrNoPlan
 			}
 			state.planNudged = true
-			nudge := llm.Message{Role: llm.RoleUser, Content: ForcedPlanNote}
+			nudge := llm.Message{Role: llm.RoleSystem, Content: ForcedPlanNote}
 			msgs = append(msgs, nudge)
 			_ = rec.Message(ctx, nudge)
 			continue
@@ -742,7 +750,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				// A change request answered with prose: the mutating tools are
 				// locked behind the plan, so nudge once to call propose_plan.
 				state.changeNudged = true
-				nudge := llm.Message{Role: llm.RoleUser, Content: PlanUnlockNote}
+				nudge := llm.Message{Role: llm.RoleSystem, Content: PlanUnlockNote}
 				msgs = append(msgs, nudge)
 				_ = rec.Message(ctx, nudge)
 				continue
@@ -753,7 +761,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if wantsDocExport(task, state.planFiles) {
 					note = DocsExportNote
 				}
-				nudge := llm.Message{Role: llm.RoleUser, Content: note}
+				nudge := llm.Message{Role: llm.RoleSystem, Content: note}
 				msgs = append(msgs, nudge)
 				_ = rec.Message(ctx, nudge)
 				continue
@@ -1269,12 +1277,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				state.postPlanReads++
 				if cfg.Task == "docs" && !state.wroteFile && state.postPlanReads == postPlanDocsAt && !state.docsWriteNoted {
 					state.docsWriteNoted = true
-					nudge := llm.Message{Role: llm.RoleUser, Content: docsPlannedWriteNote(state.planFiles)}
+					nudge := llm.Message{Role: llm.RoleSystem, Content: docsPlannedWriteNote(state.planFiles)}
 					msgs = append(msgs, nudge)
 					_ = rec.Message(ctx, nudge)
 				}
 				if state.postPlanReads == postPlanNoteAt {
-					nudge := llm.Message{Role: llm.RoleUser, Content: PostPlanNote}
+					nudge := llm.Message{Role: llm.RoleSystem, Content: PostPlanNote}
 					msgs = append(msgs, nudge)
 					_ = rec.Message(ctx, nudge)
 				}
@@ -1290,7 +1298,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			state.docsExportWait++
 			if state.docsExportWait == docsExportNoteAt && !state.docsExportNoted {
 				state.docsExportNoted = true
-				nudge := llm.Message{Role: llm.RoleUser, Content: DocsExportNote}
+				nudge := llm.Message{Role: llm.RoleSystem, Content: DocsExportNote}
 				msgs = append(msgs, nudge)
 				_ = rec.Message(ctx, nudge)
 			}
@@ -1330,7 +1338,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 		}
 	}
-	note := llm.Message{Role: llm.RoleUser, Content: MaxStepsNote}
+	note := llm.Message{Role: llm.RoleSystem, Content: MaxStepsNote}
 	msgs = append(msgs, note)
 	_ = rec.Message(ctx, note)
 	_, maxTok, elide, prepErr := PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
