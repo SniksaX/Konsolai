@@ -159,7 +159,7 @@ func TestR22NeverAutoQuestionsUnderAllSafe(t *testing.T) {
 
 	t.Run("sensitive_write asks", func(t *testing.T) {
 		transport := &r22RecordTransport{}
-		ask := web.NewInteractor(func() bool { return true }, transport)
+		ask := web.NewInteractor(true, transport)
 		if _, err := ask.Ask(ctx, interaction.SensitiveWriteQuestion("write a Makefile", "preview")); err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestR22NeverAutoQuestionsUnderAllSafe(t *testing.T) {
 
 	t.Run("run_written_file asks", func(t *testing.T) {
 		transport := &r22RecordTransport{}
-		ask := web.NewInteractor(func() bool { return true }, transport)
+		ask := web.NewInteractor(true, transport)
 		if _, err := ask.Ask(ctx, interaction.RunWrittenFileSummaryQuestion("run the file", "./tool.sh")); err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestR22NeverAutoQuestionsUnderAllSafe(t *testing.T) {
 
 	t.Run("remote_confirm asks", func(t *testing.T) {
 		transport := &r22RecordTransport{}
-		ask := web.NewInteractor(func() bool { return true }, transport)
+		ask := web.NewInteractor(true, transport)
 		if _, err := ask.Ask(ctx, interaction.RemoteConfirmQuestion("remote.example")); err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +197,7 @@ func TestR22NeverAutoQuestionsUnderAllSafe(t *testing.T) {
 
 	t.Run("mcp_private asks", func(t *testing.T) {
 		transport := &r22RecordTransport{}
-		ask := web.NewInteractor(func() bool { return true }, transport)
+		ask := web.NewInteractor(true, transport)
 		if _, err := ask.Ask(ctx, interaction.MCPPrivateQuestion("private-server")); err != nil {
 			t.Fatal(err)
 		}
