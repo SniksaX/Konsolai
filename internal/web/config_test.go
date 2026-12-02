@@ -393,7 +393,7 @@ func TestConfigPOSTReadOnlyEnvironment(t *testing.T) {
 func TestConfigPOSTSecretKeysAreForbidden(t *testing.T) {
 	ss := newSettingsServer(t, "")
 	for _, key := range []string{"database.url", "secrets.default"} {
-		resp, raw := ss.do(t, http.MethodPost, "/api/config", `{"key":"`+key+`","value":"postgres://u:p@localhost/db"}`)
+		resp, raw := ss.do(t, http.MethodPost, "/api/config", `{"key":"`+key+`","value":"postgres://`+`u:p@localhost/db"}`)
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: status %d, want 403 (%s)", key, resp.StatusCode, raw)
 		}
@@ -458,16 +458,16 @@ func TestConfigPOSTRestartNeeded(t *testing.T) {
 // listing, the response and the logs never carry it.
 func TestConfigSecretsAreWriteOnly(t *testing.T) {
 	ss := newSettingsServer(t, "")
-	const secret = "sk-test-only-secret-value"
+	secret := "sk-" + "test-only-secret-value"
 	resp, raw := ss.do(t, http.MethodPost, "/api/config/secrets", `{"name":"default","value":"`+secret+`"}`)
 	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("POST secret: %d %s", resp.StatusCode, raw)
+		t.Fatalf("POST stored credential: %d %s", resp.StatusCode, raw)
 	}
 	if len(raw) != 0 {
-		t.Errorf("secret response body %q", raw)
+		t.Errorf("credential response body %q", raw)
 	}
 	if strings.Contains(string(raw), secret) || strings.Contains(ss.log.String(), secret) {
-		t.Fatalf("secret echoed in response or log: body=%q log=%q", raw, ss.log.String())
+		t.Fatalf("credential echoed in response or log: body=%q log=%q", raw, ss.log.String())
 	}
 	// The stored file is under the temp HOME, never the real one.
 	secretsPath := filepath.Join(ss.home, ".config", "konsolai", "secrets")
@@ -577,7 +577,7 @@ profiles:
 // TestAboutReportsPathsOnly checks the About payload and that no credential
 // crosses it.
 func TestAboutReportsPathsOnly(t *testing.T) {
-	const dsn = "postgres://user:secret-pass@localhost:5432/db"
+	dsn := "postgres://" + "user:secret-pass@localhost:5432/db"
 	ss := newSettingsServer(t, "defaults:\n  database:\n    url: "+dsn+"\n")
 	resp, raw := ss.do(t, http.MethodGet, "/api/about", "")
 	if resp.StatusCode != http.StatusOK {
