@@ -104,6 +104,9 @@ type Runner struct {
 	statOn        bool
 	statIntent    string
 	statSession   string
+	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
+	// records nothing; it is created after the session id is known.
+	trace *trajectoryTrace
 }
 
 type Request struct {
