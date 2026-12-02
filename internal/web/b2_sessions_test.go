@@ -45,9 +45,11 @@ func TestSessionCreationAttachesProject(t *testing.T) {
 	server := startApprovalServerTuned(t, func(opts *web.Options) {
 		opts.ProjectID = func(context.Context, string) *int64 { return &want }
 	}, approvalPlan("write a file", []string{"a.txt"}, nil), testsupport.Assistant(testsupport.ToolCall("w1", "write_file", `{"path":"a.txt","content":"hello"}`)), testsupport.FinishCall())
-	server.postTurn("write a.txt", "")
-	tail := server.openEvents().collectUntilClosed()
-	assertTurnEnd(t, tail, 0, "finished")
+	turnID := server.postTurn("write a.txt", "")
+	stream := server.openEvents()
+	_, frame := stream.collectUntilQuestion()
+	server.answerQuestion(turnID, frame.question(t).QuestionID, "approve")
+	assertTurnEnd(t, stream.collectUntilClosed(), 0, "finished")
 	rows, err := server.sessions.NumberedSessions(context.Background(), "web-approval", nil, server.projectDir, 10, false)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("stored sessions: %v %d", err, len(rows))
