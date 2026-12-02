@@ -48,6 +48,8 @@ export interface SidebarProps {
   /** WEB-24 F1: the sidebar Running action toggles the same right Details panel. */
   readonly runningPanelOpen?: boolean;
   readonly onToggleRunningPanel?: () => void;
+  /** WEB-24 F11: the logo reflects the page attention state. */
+  readonly attentionTone?: "question" | "error" | "working" | "idle";
 }
 
 function sessionTitle(session: SessionSummary): string {
@@ -83,6 +85,7 @@ export function Sidebar({
   onOpenSettings,
   runningPanelOpen = false,
   onToggleRunningPanel,
+  attentionTone = "idle",
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
@@ -90,7 +93,12 @@ export function Sidebar({
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
-        <span className="brand-mark" aria-hidden="true">
+        <span
+          className={cx("brand-mark", attentionTone !== "idle" && `brand-mark--${attentionTone}`)}
+          data-attention={attentionTone}
+          title={attentionTone === "idle" ? "Konsolai" : attentionTone === "question" ? "waiting for your answer" : attentionTone === "error" ? "attention needed" : "working"}
+          aria-hidden="true"
+        >
           <IconLogo size={22} />
         </span>
         <span className="brand-text">
