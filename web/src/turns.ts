@@ -3,7 +3,7 @@
 // how the sidebar/top-bar markers look and how the server's running snapshot
 // merges with the frames the page already reduced.
 
-import type { ActiveTurn, Question } from "./types.ts";
+import type { ActiveTurn, ApprovalPolicy, Question } from "./types.ts";
 import type { LiveState } from "./live.ts";
 import { isRecord, readNumber, readText, readTrimmed } from "./read.ts";
 
@@ -317,4 +317,40 @@ export function runningCount(turns: readonly ActiveTurn[], states: SessionLiveMa
     }
   }
   return count;
+}
+
+/**
+ * F1: a turn must carry the session's own approval mode; the process default
+ * only applies to a brand-new (draft) session that has no session detail yet.
+ */
+export function approvalForTurn(
+  sessionApproval: string | null | undefined,
+  processDefault: string | null | undefined,
+): ApprovalPolicy {
+  const value = sessionApproval ?? processDefault;
+  return value === "all_safe" ? "all_safe" : "ask";
+}
+
+/**
+ * F11: remember locally terminal turn ids so a poll snapshot captured before
+ * the terminal frame cannot re-attach an already finished turn.
+ */
+export function rememberTerminalTurn(finished: Set<string>, turnId: string, limit = 200): void {
+  if (turnId.length === 0) {
+    return;
+  }
+  finished.delete(turnId);
+  finished.add(turnId);
+  while (finished.size > limit) {
+    const oldest = finished.values().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    finished.delete(oldest);
+  }
+}
+
+/** isTerminalTurn reports whether this turn id already ended locally. */
+export function isTerminalTurn(finished: ReadonlySet<string>, turnId: string): boolean {
+  return turnId.length > 0 && finished.has(turnId);
 }
