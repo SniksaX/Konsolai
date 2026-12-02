@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  abandonTurn,
   KNOWN_FRAME_TYPES,
   attachActiveTurn,
   beginTurn,
@@ -33,6 +34,7 @@ import {
   resetUnknownFrameLog,
   sanitizeReason,
   setReconnecting,
+  settleStoredTurn,
   setStopping,
   shouldRestartStream,
   toolCallLines,
@@ -890,4 +892,40 @@ test("R8: interleaved frames from two sessions reduce into their own state only"
   assert.equal(s2.turn, null);
   assert.notEqual(s1.turn, null);
   assert.equal(s1.outcome, null);
+});
+
+test("F4 abandonTurn drops the optimistic prompt and pending turn", () => {
+  const optimistic = reduceLive(createLiveState(NOW), frame("turn_started", { session: "s1" }, "1"), { now: NOW });
+  const withBubble = { ...optimistic, optimisticUser: "hello", turn: { id: "pending", sessionId: "s1", pending: true } };
+  const abandoned = abandonTurn(withBubble);
+  assert.equal(abandoned.optimisticUser, null);
+  assert.equal(abandoned.turn, null);
+  assert.equal(abandoned.streamText, "");
+  assert.equal(abandoned.notices.length, 0);
+});
+
+test("F10 settleStoredTurn clears live activity/outcome but keeps the approved plan", () => {
+  let state = createLiveState(NOW);
+  state = reduceLive(state, frame("turn_started", { session: "s1" }, "1"), { now: NOW });
+  state = reduceLive(state, frame("plan_shown", { plan: { summary: "Fix", steps: [], files: [], commands: [] } }, "2"), { now: NOW + 1 });
+  state = reduceLive(state, frame("tool_started", { id: "call-1", tool: "read_file", summary: "read" }, "3"), { now: NOW + 2 });
+  state = reduceLive(state, frame("text_delta", { text: "answer" }, "4"), { now: NOW + 3 });
+  assert.equal(state.activity.length, 1);
+  const settled = settleStoredTurn(state);
+  assert.equal(settled.activity.length, 0, "duplicate tool lines are cleared");
+  assert.equal(settled.trajectory.length, 0);
+  assert.equal(settled.streamText, "");
+  assert.equal(settled.plan?.summary, "Fix", "the plan stays for the collapsed approved line");
+  assert.equal(settled.turn, null);
+  assert.equal(settled.optimisticUser, null);
+});
+
+test("F6c a delivered frame clears the stale reconnecting notice", () => {
+  const disconnected = setReconnecting(createLiveState(NOW), true);
+  assert.equal(disconnected.reconnecting, true);
+  assert.equal(disconnected.notices.some((notice) => notice.text.includes("event stream dropped")), true);
+  const recovered = reduceLive(disconnected, frame("text_delta", { text: "back" }, "2"), { now: NOW + 10 });
+  assert.equal(recovered.reconnecting, false);
+  assert.equal(recovered.notices.some((notice) => notice.text.includes("event stream dropped")), false);
+  assert.equal(recovered.streamText, "back");
 });
