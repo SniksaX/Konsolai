@@ -309,6 +309,9 @@ type Config struct {
 	JSONMaxLines int
 	// Sink is the typed frontend stream. Nil keeps the legacy writer path.
 	Sink event.Sink
+	// CallTrace observes each completed model call (F9 deeper trajectory). A nil
+	// callback records nothing and never changes the call.
+	CallTrace func(llm.CallTrace)
 	// Now is the injectable clock of the live-visibility coalescers; nil means
 	// time.Now. Tests advance it instead of sleeping.
 	Now func() time.Time
@@ -512,7 +515,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		if cfg.ThinkingPolicy == ThinkPlanStep && state.planRejected && !state.planApproved {
 			think = true
 		}
-		opts := llm.ChatOptions{Thinking: think, Temperature: temp, TopP: cfg.TopP}
+		opts := llm.ChatOptions{Thinking: think, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace}
 		state.shellFail = false
 		forcingPlan := state.toolsGone && cfg.RequirePlan && !state.planApproved
 		if forcingPlan && cfg.ThinkingPolicy == ThinkPlanStep {
@@ -1411,7 +1414,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	busy := startBusy(cfg, "agent-summary", "thinking")
 	t0 := time.Now()
 	msg, usage, err := cfg.completeWithModelStatus(ctx, msgs, nil, llm.ChatOptions{
-		Thinking: false, Temperature: temp, MaxTokens: maxTok,
+		Thinking: false, Temperature: temp, MaxTokens: maxTok, Trace: cfg.CallTrace,
 		OnProgress: func(p llm.Progress) { busy.SetLabel(ProgressLabel("thinking", p)) },
 	})
 	busy.Stop()
