@@ -3,7 +3,8 @@ import type { Bootstrap, SessionDetail } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx } from "../format";
 import { RunningIndicator } from "./RunningIndicator";
-import { IconChat, IconDiff, IconInfo, IconMenu, IconPlus, IconRoute, IconStop } from "../icons";
+import { IconChat, IconDiff, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconRoute, IconStop } from "../icons";
+import { menuKeyAction, SETTINGS_MENU_LABEL } from "../layout";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
 
@@ -23,14 +24,18 @@ export interface TopBarProps {
   /** R13: every running turn in this process. */
   readonly runningViews?: readonly RunningTurnView[];
   readonly panelOpen?: boolean;
+  /** WEB-24 F6: the optimistic title of a not-yet-created session. */
+  readonly titleOverride?: string;
+  /** WEB-24 F10: the small top-bar menu with a Settings entry. */
+  readonly menuOpen?: boolean;
+  readonly onToggleMenu?: () => void;
+  readonly onCloseMenu?: () => void;
+  readonly onOpenSettings?: () => void;
   readonly onTab: (tab: ViewTab) => void;
   readonly onToggleSidebar: () => void;
   readonly onNewSession: () => void;
   /** R8: stop the selected session's turn. */
   readonly onStop?: () => void;
-  /** R8/R13: focus or stop one specific running turn. */
-  readonly onFocusTurn?: (sessionId: string) => void;
-  readonly onStopTurn?: (turnId: string) => void;
   readonly onTogglePanel?: () => void;
 }
 
@@ -54,15 +59,19 @@ export function TopBar({
   connection = null,
   runningViews = [],
   panelOpen = false,
+  titleOverride = "",
+  menuOpen = false,
+  onToggleMenu,
+  onCloseMenu,
+  onOpenSettings,
   onTab,
   onToggleSidebar,
   onNewSession,
   onStop,
-  onFocusTurn,
-  onStopTurn,
   onTogglePanel,
 }: TopBarProps): React.ReactElement {
-  const title = session !== null && safeText(session.title).trim().length > 0 ? safeText(session.title) : "Konsolai";
+  const sessionTitle = session !== null ? safeText(session.title).trim() : "";
+  const title = sessionTitle.length > 0 ? sessionTitle : safeText(titleOverride).trim().length > 0 ? safeText(titleOverride) : "Konsolai";
   const capabilities = (bootstrap as unknown as { capabilities?: { trajectory?: boolean; files?: boolean } })?.capabilities;
   const trajectoryEnabled = capabilities?.trajectory === true;
   const changesEnabled = capabilities?.files === true && session !== null;
@@ -144,8 +153,8 @@ export function TopBar({
           ))}
         </div>
 
-        {runningViews.length > 0 && onFocusTurn !== undefined && onStopTurn !== undefined ? (
-          <RunningIndicator views={runningViews} onFocus={onFocusTurn} onStop={onStopTurn} />
+        {runningViews.length > 0 && onTogglePanel !== undefined ? (
+          <RunningIndicator views={runningViews} open={panelOpen} onToggle={onTogglePanel} />
         ) : null}
 
         {onTogglePanel !== undefined ? (
@@ -173,6 +182,56 @@ export function TopBar({
           </button>
         ) : null}
 
+        <div className="topbar__more">
+          <button
+            type="button"
+            className="icon-button topbar__more-button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label="More actions"
+            title="More actions"
+            onClick={onToggleMenu}
+            onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
+              const action = menuKeyAction(event.key);
+              if (action === "none") {
+                return;
+              }
+              event.preventDefault();
+              if (action === "close") {
+                onCloseMenu?.();
+              } else {
+                onToggleMenu?.();
+              }
+            }}
+          >
+            <IconMore />
+          </button>
+          {menuOpen ? (
+            <div
+              className="topbar__menu-panel"
+              role="menu"
+              aria-label="More actions"
+              onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  onCloseMenu?.();
+                }
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="topbar__menu-item"
+                onClick={() => {
+                  onOpenSettings?.();
+                  onCloseMenu?.();
+                }}
+              >
+                <IconGear /> {SETTINGS_MENU_LABEL}
+              </button>
+            </div>
+          ) : null}
+        </div>
         <button type="button" className="icon-button topbar__new" onClick={onNewSession} aria-label="New session" title="New session (⌘N)">
           <IconPlus />
         </button>
