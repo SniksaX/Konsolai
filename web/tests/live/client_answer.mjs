@@ -108,6 +108,14 @@ function endFrame(frames) {
   return null;
 }
 
+// activeTurnList reads the documented v0.8 multi-turn list:
+// GET /api/turns/active always answers 200 {"turns":[...]} (idle: []).
+async function activeTurnList(client) {
+  const body = await client.activeTurns();
+  const turns = body !== null && typeof body === "object" && Array.isArray(body.turns) ? body.turns : [];
+  return turns.filter((turn) => turn !== null && typeof turn === "object");
+}
+
 async function exchangeToken() {
   const exchange = await fetch(`${base}/?token=${token}`, { redirect: "manual" });
   const cookies = exchange.headers.getSetCookie();
@@ -197,7 +205,8 @@ async function main() {
   let active = null;
   for (let attempt = 0; attempt < 1000 && active === null; attempt++) {
     deadline();
-    active = await observer.activeTurn();
+    const turns = await activeTurnList(observer);
+    active = turns.find((turn) => turn.turn_id === turn2.turn_id) ?? null;
     if (active === null) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
@@ -230,7 +239,7 @@ async function main() {
   const end2 = endFrame(frames2);
   check(end2 !== null && end2.data?.status === "finished" && end2.data?.exit_code === 0, "turn 2 did not finish");
   mark(`turn2-finished status=${end2.data.status} exit=${end2.data.exit_code}`);
-  check((await observer.activeTurn()) === null, "the active turn is still reported after the turn finished");
+  check((await activeTurnList(observer)).length === 0, "an active turn is still reported after the turn finished");
   console.log("LIVE-B1-OK");
 }
 
