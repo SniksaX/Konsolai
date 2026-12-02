@@ -8,6 +8,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
+import { SettingsPage } from "./components/SettingsPage";
+import type { SettingsSection } from "./components/SettingsPage";
+import { WorkspacePicker } from "./components/WorkspacePicker";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
@@ -36,6 +39,19 @@ import {
   validateTitle,
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
+import { readAppearance, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
+import { readWorkspaces, workspacesToProjects } from "./workspace";
+import {
+  configKeyValue,
+  patchModelLocally,
+  probeStatusText,
+  readAbout,
+  readConfigModels,
+  readConfigResponse,
+  readProfiles,
+  readSecrets,
+  updateConfigValue,
+} from "./config";
 import {
   DRAFT_SESSION_KEY,
   moveState,
@@ -83,6 +99,8 @@ import type {
   ClearMetadata,
   ClearScope,
   CommandInfo,
+  ConfigModelsResponse,
+  ConfigResponse,
   Decision,
   Message,
   ModelInfo,
@@ -90,6 +108,9 @@ import type {
   SessionDetail,
   SessionSummary,
   StatusModel,
+  AboutResponse,
+  ProfileInfo,
+  SecretsResponse,
   StatusResponse,
   StreamFrame,
   TrajectoryResponse,
@@ -101,6 +122,8 @@ type BootState =
   | { readonly phase: "ready"; readonly bootstrap: Bootstrap; readonly projects: readonly ProjectGroup[] };
 
 type StreamState = "connecting" | "live" | "idle" | "reconnecting" | "offline";
+
+type WorkspacesLike = ReturnType<typeof readWorkspaces>;
 
 interface BannerAction {
   readonly label: string;
@@ -193,6 +216,17 @@ function displayMessagesFor(session: SessionDetail | null, optimisticUser: strin
 
 const EMPTY_LIVE: LiveState = createLiveState(0);
 
+/** readConfigValueSafely narrows a POST /api/config response value. */
+function readConfigValueSafely(value: unknown): string | number | boolean | readonly string[] | undefined {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is string => typeof entry === "string");
+  }
+  return undefined;
+}
+
 export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
   const [client, setClient] = React.useState<WebClient | null>(null);
@@ -245,6 +279,23 @@ export function App(): React.ReactElement {
   const [regenFilesChanged, setRegenFilesChanged] = React.useState<number | null>(null);
   const [regenBusy, setRegenBusy] = React.useState(false);
   const regenSnapshotRef = React.useRef<{ readonly sessionId: string; readonly messages: readonly Message[] } | null>(null);
+  // R5/R9/R11: workspace picker, settings page, themes.
+  const [workspaceData, setWorkspaceData] = React.useState<WorkspacesLike | null>(null);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
+  const [configData, setConfigData] = React.useState<ConfigResponse | null>(null);
+  const [configLoading, setConfigLoading] = React.useState(false);
+  const [configError, setConfigError] = React.useState<string | null>(null);
+  const [savingKey, setSavingKey] = React.useState<string | null>(null);
+  const [modelsData, setModelsData] = React.useState<ConfigModelsResponse | null>(null);
+  const [modelBusy, setModelBusy] = React.useState<string | null>(null);
+  const [modelProbe, setModelProbe] = React.useState<Readonly<Record<string, string>>>({});
+  const [secretsData, setSecretsData] = React.useState<SecretsResponse | null>(null);
+  const [profilesData, setProfilesData] = React.useState<ProfileInfo | null>(null);
+  const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
+  const [themeName, setThemeName] = React.useState("");
+  const [appearanceMode, setAppearanceMode] = React.useState("");
 
   const selectedIdRef = React.useRef<string | null>(null);
   const pendingSessionRef = React.useRef<string | null>(null);
@@ -286,6 +337,342 @@ export function App(): React.ReactElement {
   const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
   const selectedStopping = selectedTurnId !== null && stoppingIds.has(selectedTurnId);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
+
+  // ---- R5/R9/R11: workspaces, settings and themes -------------------------
+  // R11: the palette comes from the server (bootstrap.themes); the client only
+  // maps page roles to CSS variables, so there is no baked-in palette table.
+  const themes = React.useMemo(() => readThemes(boot.phase === "ready" ? boot.bootstrap.themes : undefined), [boot]);
+  const appearanceContract = readAppearance(boot.phase === "ready" ? boot.bootstrap.appearance : undefined);
+  const effectiveAppearance = appearanceMode.length > 0 ? appearanceMode : appearanceContract?.current ?? "auto";
+  const theme = React.useMemo(() => resolveTheme(themes, themeName), [themes, themeName]);
+  React.useEffect(() => {
+    const root = typeof document !== "undefined" ? document.documentElement : null;
+    if (root === null) {
+      return;
+    }
+    const media =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: light)")
+        : null;
+    const apply = (): void => {
+      const variables = themeVariables(theme, isLightAppearance(effectiveAppearance, media?.matches === true));
+      for (const [name, value] of Object.entries(variables)) {
+        root.style.setProperty(name, value);
+      }
+      root.dataset["appearance"] = effectiveAppearance;
+      if (theme !== null) {
+        root.dataset["theme"] = theme.name;
+      }
+    };
+    apply();
+    if (effectiveAppearance === "auto" && media !== null) {
+      media.addEventListener("change", apply);
+      return () => {
+        media.removeEventListener("change", apply);
+      };
+    }
+    return undefined;
+  }, [theme, effectiveAppearance]);
+
+  // R5: workspaces group sessions by their cwd; "current" starts new sessions.
+  const currentWorkspace = workspaceData?.current ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+  const currentWorkspaceRef = React.useRef(currentWorkspace);
+  currentWorkspaceRef.current = currentWorkspace;
+  const sidebarProjects: readonly ProjectGroup[] =
+    workspaceData !== null ? workspacesToProjects(workspaceData) : boot.phase === "ready" ? boot.projects : [];
+  const refreshWorkspaces = React.useCallback((): void => {
+    if (client === null || client.workspaces === undefined) {
+      return;
+    }
+    void client
+      .workspaces()
+      .then((raw) => {
+        const parsed = readWorkspaces(raw);
+        if (parsed !== null) {
+          setWorkspaceData(parsed);
+        }
+      })
+      .catch(() => undefined);
+  }, [client]);
+  const refreshWorkspacesRef = React.useRef(refreshWorkspaces);
+  refreshWorkspacesRef.current = refreshWorkspaces;
+
+  React.useEffect(() => {
+    if (client === null || boot.phase !== "ready") {
+      return;
+    }
+    let cancelled = false;
+    void (async (): Promise<void> => {
+      try {
+        if (client.workspaces !== undefined) {
+          const parsed = readWorkspaces(await client.workspaces());
+          if (!cancelled && parsed !== null) {
+            setWorkspaceData(parsed);
+          }
+        }
+      } catch {
+        // Older/dev servers: fall back to the bootstrap session projects.
+      }
+      try {
+        if (client.getConfig !== undefined) {
+          const config = readConfigResponse(await client.getConfig());
+          if (!cancelled && config !== null) {
+            setConfigData(config);
+            const currentTheme = configKeyValue(config, "ui.theme");
+            if (typeof currentTheme === "string") {
+              setThemeName(currentTheme);
+            }
+            const currentAppearance = configKeyValue(config, "ui.appearance");
+            if (typeof currentAppearance === "string") {
+              setAppearanceMode(currentAppearance);
+            }
+          }
+        }
+      } catch {
+        // Settings load lazily when the gear opens.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, boot.phase]);
+
+  const loadSettings = React.useCallback((): void => {
+    if (client === null) {
+      return;
+    }
+    setConfigLoading(true);
+    setConfigError(null);
+    void (async (): Promise<void> => {
+      try {
+        const [configRaw, modelsRaw, secretsRaw, profilesRaw, aboutRaw] = await Promise.all([
+          client.getConfig?.(),
+          client.getModels?.(),
+          client.getSecrets?.(),
+          client.getProfiles?.(),
+          client.getAbout?.(),
+        ]);
+        const config = readConfigResponse(configRaw);
+        if (config !== null) {
+          setConfigData(config);
+          const currentTheme = configKeyValue(config, "ui.theme");
+          if (typeof currentTheme === "string") {
+            setThemeName(currentTheme);
+          }
+          const currentAppearance = configKeyValue(config, "ui.appearance");
+          if (typeof currentAppearance === "string") {
+            setAppearanceMode(currentAppearance);
+          }
+        }
+        const models = readConfigModels(modelsRaw);
+        if (models !== null) {
+          setModelsData(models);
+        }
+        const secrets = readSecrets(secretsRaw);
+        if (secrets !== null) {
+          setSecretsData(secrets);
+        }
+        const profiles = readProfiles(profilesRaw);
+        if (profiles !== null) {
+          setProfilesData(profiles);
+        }
+        const about = readAbout(aboutRaw);
+        if (about !== null) {
+          setAboutData(about);
+        }
+        if (config === null && models === null && secrets === null && profiles === null && about === null) {
+          setConfigError("This server does not expose the settings routes.");
+        }
+      } catch (error) {
+        setConfigError(describeError(error));
+      } finally {
+        setConfigLoading(false);
+      }
+    })();
+  }, [client]);
+
+  const saveConfigKey = React.useCallback(
+    (key: string, value: unknown): void => {
+      if (client === null) {
+        return;
+      }
+      if (client.setConfig === undefined) {
+        setConfigError("This server does not expose configuration writes.");
+        return;
+      }
+      setSavingKey(key);
+      setConfigError(null);
+      void client
+        .setConfig({ key, value })
+        .then((saved) => {
+          const savedValue =
+            saved !== null && typeof saved === "object" ? (saved as Record<string, unknown>)["value"] : undefined;
+          setConfigData((previous) => updateConfigValue(previous, key, readConfigValueSafely(savedValue)));
+          if (key === "ui.theme" && typeof value === "string") {
+            setThemeName(value);
+          }
+          if (key === "ui.appearance" && typeof value === "string") {
+            setAppearanceMode(value);
+          }
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        })
+        .finally(() => {
+          setSavingKey(null);
+        });
+    },
+    [client],
+  );
+
+  const applyTheme = React.useCallback(
+    (name: string): void => {
+      setThemeName(name);
+      saveConfigKey("ui.theme", name);
+    },
+    [saveConfigKey],
+  );
+  const applyAppearance = React.useCallback(
+    (mode: string): void => {
+      setAppearanceMode(mode);
+      saveConfigKey("ui.appearance", mode);
+    },
+    [saveConfigKey],
+  );
+
+  const saveSecretHandler = React.useCallback(
+    (name: string, value: string): void => {
+      if (client === null) {
+        return;
+      }
+      if (client.setSecret === undefined) {
+        setConfigError("This server does not expose secret writes.");
+        return;
+      }
+      void client
+        .setSecret({ name, value })
+        .then(() => {
+          setSecretsData((previous) => {
+            const secrets = previous?.secrets ?? [];
+            const found = secrets.some((secret) => secret.name === name);
+            return {
+              secrets: found
+                ? secrets.map((secret) => (secret.name === name ? { ...secret, set: true } : secret))
+                : [...secrets, { name, set: true }],
+            };
+          });
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        });
+    },
+    [client],
+  );
+
+  const switchProfileHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.setProfile === undefined) {
+        setConfigError("This server does not expose profile switching.");
+        return;
+      }
+      void client
+        .setProfile({ name })
+        .then(() => {
+          setProfilesData((previous) => (previous !== null ? { ...previous, current: name } : previous));
+          setConfigError(null);
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        });
+    },
+    [client],
+  );
+
+  const probeModelHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.probeModel === undefined) {
+        setConfigError("This server does not expose model probes.");
+        return;
+      }
+      setModelBusy(name);
+      void client
+        .probeModel(name)
+        .then((raw) => {
+          setModelProbe((previous) => ({ ...previous, [name]: probeStatusText(raw) }));
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        })
+        .finally(() => {
+          setModelBusy(null);
+        });
+    },
+    [client],
+  );
+
+  const deleteModelHandler = React.useCallback(
+    (name: string): void => {
+      if (client === null || client.deleteModel === undefined) {
+        setConfigError("This server does not expose model deletes.");
+        return;
+      }
+      setModelBusy(name);
+      void client
+        .deleteModel(name)
+        .then(() => {
+          setModelsData((previous) =>
+            previous === null ? previous : { ...previous, models: previous.models.filter((model) => model.name !== name) },
+          );
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        })
+        .finally(() => {
+          setModelBusy(null);
+        });
+    },
+    [client],
+  );
+
+  const saveModelHandler = React.useCallback(
+    (model: ConfigModelsResponse["models"][number]): void => {
+      if (client === null || client.updateModel === undefined) {
+        setConfigError("This server does not expose model edits.");
+        return;
+      }
+      setModelBusy(model.name);
+      void client
+        .updateModel(model.name, { roles: model.roles })
+        .then(() => {
+          setModelsData((previous) => patchModelLocally(previous, model.name, { roles: model.roles }));
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        })
+        .finally(() => {
+          setModelBusy(null);
+        });
+    },
+    [client],
+  );
+
+  const addModelHandler = React.useCallback(
+    (input: { readonly name: string; readonly model: string; readonly endpoint: string }): void => {
+      if (client === null || client.addModel === undefined) {
+        setConfigError("This server does not expose model adds.");
+        return;
+      }
+      void client
+        .addModel(input)
+        .then(() => {
+          loadSettings();
+        })
+        .catch((error: unknown) => {
+          setConfigError(describeError(error));
+        });
+    },
+    [client, loadSettings],
+  );
 
   const setLiveFor = React.useCallback((key: string, update: (previous: LiveState) => LiveState): void => {
     setLiveBySession((previous) => withState(previous, key, update, () => createLiveState()));
@@ -706,6 +1093,7 @@ export function App(): React.ReactElement {
           const sessions = await client.sessions();
           const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
           setBoot((previous) => (previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous));
+          refreshWorkspacesRef.current();
           if (turnSessionKey.length === 0) {
             setLiveFor(turnSessionKey, (previous) => ({ ...previous, optimisticUser: null, busyLabel: null, stopping: false }));
             setAnswering(false);
@@ -1072,7 +1460,7 @@ export function App(): React.ReactElement {
         return;
       }
       const continueSession = selectedIdRef.current;
-      const workspace = session.cwd ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+      const workspace = continueSession === null ? currentWorkspaceRef.current : (session.cwd ?? currentWorkspaceRef.current);
       if (continueSession === null) {
         const other = workspaceHasRunningTurn(serverTurns, workspace);
         if (other !== null) {
@@ -1260,6 +1648,44 @@ export function App(): React.ReactElement {
     setSidebarOpen(false);
     setLiveBySession((previous) => withState(previous, DRAFT_SESSION_KEY, () => createLiveState(), () => createLiveState()));
   }, []);
+
+  // R5: "Open folder…" and the picker switch the current workspace; the next
+  // "New session" starts there (POST /api/turns carries its workspace).
+  const chooseWorkspace = React.useCallback(
+    (path: string): void => {
+      setPickerOpen(false);
+      if (path.length === 0) {
+        return;
+      }
+      setWorkspaceData((previous) =>
+        previous !== null
+          ? {
+              current: path,
+              workspaces: previous.workspaces.some((workspace) => workspace.path === path)
+                ? previous.workspaces.map((workspace) => ({ ...workspace, current: workspace.path === path }))
+                : [
+                    {
+                      path,
+                      name: path.split("/").filter((part) => part.length > 0).pop() ?? path,
+                      last_activity: "",
+                      current: true,
+                      sessions: [],
+                    },
+                    ...previous.workspaces,
+                  ],
+            }
+          : { current: path, workspaces: [] },
+      );
+      newSession();
+    },
+    [newSession],
+  );
+
+  const openSettings = React.useCallback((): void => {
+    setSettingsOpen(true);
+    setSidebarOpen(false);
+    loadSettings();
+  }, [loadSettings]);
 
   const refreshTrajectory = React.useCallback((): void => {
     if (client === null || selectedId === null) {
@@ -1640,9 +2066,7 @@ export function App(): React.ReactElement {
       : configuredModels;
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
-  const safeProjects = Array.isArray(boot.projects)
-    ? boot.projects.filter((project) => project !== null && typeof project === "object")
-    : [];
+  const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
   const visibleProjects = safeProjects
     .map((project) => ({
       ...project,
@@ -1799,6 +2223,10 @@ export function App(): React.ReactElement {
         runningViews={runningViews}
         onFocusSession={focusSession}
         onStopTurn={stopTurnById}
+        onOpenFolder={() => {
+          setPickerOpen(true);
+        }}
+        onOpenSettings={openSettings}
       />
       <button
         type="button"
@@ -1918,6 +2346,7 @@ export function App(): React.ReactElement {
                   onDismissCommandRun={dismissCommandRun}
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
+                  live={live}
                   planApproved={planApprovedFromLive(live) === true}
                   onOpenChanges={() => {
                     setTab("changes");
@@ -1959,6 +2388,62 @@ export function App(): React.ReactElement {
           </ErrorBoundary>
         </div>
       </main>
+      {settingsOpen ? (
+        <SettingsPage
+          bootstrap={bootstrap}
+          themes={themes}
+          appearanceOptions={appearanceContract?.options ?? ["auto", "dark", "light"]}
+          themeName={theme?.name ?? "amber"}
+          appearance={effectiveAppearance}
+          config={configData}
+          configLoading={configLoading}
+          configError={configError}
+          savingKey={savingKey}
+          models={modelsData}
+          modelBusy={modelBusy}
+          modelProbe={modelProbe}
+          secrets={secretsData}
+          profiles={profilesData}
+          about={aboutData}
+          section={settingsSection}
+          onSection={setSettingsSection}
+          onClose={() => {
+            setSettingsOpen(false);
+          }}
+          onSaveConfig={saveConfigKey}
+          onApplyTheme={applyTheme}
+          onApplyAppearance={applyAppearance}
+          onSaveSecret={saveSecretHandler}
+          onSwitchProfile={switchProfileHandler}
+          onProbeModel={probeModelHandler}
+          onDeleteModel={deleteModelHandler}
+          onSaveModel={saveModelHandler}
+          onAddModel={addModelHandler}
+        />
+      ) : null}
+      {pickerOpen ? (
+        <WorkspacePicker
+          initialPath={currentWorkspace}
+          fsList={(query) => {
+            const list = client?.fsList;
+            if (list === undefined) {
+              return Promise.reject(new Error("This server does not expose the file browser."));
+            }
+            return list.call(client, query);
+          }}
+          fsMkdir={(request) => {
+            const mkdir = client?.fsMkdir;
+            if (mkdir === undefined) {
+              return Promise.reject(new Error("This server does not expose the file browser."));
+            }
+            return mkdir.call(client, request);
+          }}
+          onCancel={() => {
+            setPickerOpen(false);
+          }}
+          onOpen={chooseWorkspace}
+        />
+      ) : null}
       <RightPanel
         open={panelOpen}
         plan={live.plan}
