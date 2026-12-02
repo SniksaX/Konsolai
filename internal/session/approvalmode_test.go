@@ -77,6 +77,19 @@ func TestSessionApprovalModeContract(t *testing.T) {
 				t.Fatalf("stored approval_mode %q, want %q", sess.ApprovalMode, ApprovalModeAsk)
 			}
 
+			// A creation-time mode (the web process default) is stored as
+			// given; an empty one keeps the ask default checked above.
+			allSafeID, err := svc.CreateSession(ctx, store.NewSession{
+				Profile: "p", CWD: "/work/app", Mode: "answer", Model: "m", Title: "inherited",
+				ApprovalMode: ApprovalModeAllSafe,
+			})
+			if err != nil {
+				t.Fatalf("create all_safe session: %v", err)
+			}
+			if created, err := svc.SessionByID(ctx, allSafeID); err != nil || created.ApprovalMode != ApprovalModeAllSafe {
+				t.Fatalf("creation-time approval_mode %q err=%v, want %q", created.ApprovalMode, err, ApprovalModeAllSafe)
+			}
+
 			// Invalid and unknown writes never change the stored row.
 			if err := svc.SetSessionApprovalMode(ctx, id, "never"); !errors.Is(err, ErrInvalidApprovalMode) {
 				t.Fatalf("invalid mode err %v, want ErrInvalidApprovalMode", err)
