@@ -769,7 +769,7 @@ func (m *Memory) UsageReport(context.Context, *time.Time) (store.UsageReport, er
 	return store.UsageReport{}, nil
 }
 
-func (m *Memory) SchemaVersion(context.Context) (int, error) { return 12, nil }
+func (m *Memory) SchemaVersion(context.Context) (int, error) { return store.LatestVersion() }
 
 func (m *Memory) WelcomeMemory(_ context.Context, _ string, projectID *int64) (int, int, error) {
 	m.mu.Lock()
