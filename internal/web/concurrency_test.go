@@ -302,6 +302,29 @@ func TestAboveCapIs429(t *testing.T) {
 	}
 }
 
+// TestDefaultCapIsFourTurns pins the documented default cap: four turns run at
+// once and the fifth different session answers 429 naming max 4.
+func TestDefaultCapIsFourTurns(t *testing.T) {
+	server, blocker := startBlockerServer(t, nil)
+	sessions := make([]string, 0, web.DefaultMaxTurns)
+	for i := 0; i < web.DefaultMaxTurns; i++ {
+		status, raw, _, sessionID := postTurnBody(t, server, map[string]any{"text": "turn"})
+		if status != http.StatusCreated {
+			t.Fatalf("turn %d: status %d body %s", i, status, raw)
+		}
+		blocker.waitStarted(t, sessionID)
+		sessions = append(sessions, sessionID)
+	}
+	status, raw, _, _ := postTurnBody(t, server, map[string]any{"text": "overflow"})
+	if status != http.StatusTooManyRequests || !strings.Contains(string(raw),
+		"too many turns are running in this process (max 4); stop one first") {
+		t.Fatalf("fifth turn: status %d body %s, want 429 naming max 4", status, raw)
+	}
+	for _, sessionID := range sessions {
+		blocker.releaseTurn(sessionID)
+	}
+}
+
 // TestActiveTurnsListShapes pins the discovery JSON: idle is 200 with an empty
 // list; every entry carries workspace, model_state and running_tools.
 func TestActiveTurnsListShapes(t *testing.T) {
@@ -357,6 +380,9 @@ func TestActiveTurnsListShapes(t *testing.T) {
 	status, raw = server.getRaw("/api/bootstrap")
 	if status != http.StatusOK || !strings.Contains(string(raw), `"active_turns":[`) {
 		t.Fatalf("running bootstrap: status %d body %s", status, raw)
+	}
+	if bootstrap := bootstrapActiveTurns(t, server.bootstrapBody()); len(bootstrap) != 2 {
+		t.Fatalf("bootstrap active_turns %v, want 2", bootstrap)
 	}
 	detail := server.sessionDetail(sessionA)
 	if detail["active_turn"] == nil {
