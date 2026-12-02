@@ -85,17 +85,14 @@ func r24PrefsPath(t *testing.T, site *r5Site, path string) (r24PrefsRow, bool) {
 	return r24PrefsRow{}, false
 }
 
-// TestR24ProjectPrefsContractSkip pins the project-prefs route contract, the
+// TestR24ProjectPrefsContract pins the project-prefs route contract, the
 // validations and the pointers that must not change with it.
-func TestR24ProjectPrefsContractSkip(t *testing.T) {
+func TestR24ProjectPrefsContract(t *testing.T) {
 	svc := session.NewMemory(session.MemoryOptions{})
 	alpha := r24PrefsSite(t, svc, "r24-prefs-alpha")
 	beta := r24PrefsSite(t, svc, "r24-prefs-beta")
 
 	status, raw := r24PrefsDo(t, alpha, http.MethodGet, "/api/project-prefs", "")
-	if status == http.StatusNotFound {
-		t.Skip("the /api/project-prefs routes have not merged yet (Track E)")
-	}
 	if status != http.StatusOK {
 		t.Fatalf("GET /api/project-prefs: status %d body %s", status, raw)
 	}
@@ -173,7 +170,7 @@ func TestR24ProjectPrefsContractSkip(t *testing.T) {
 	for _, body := range []string{
 		fmt.Sprintf(`{"path":%q,"parent":%q}`, projB, projA), // cycle
 		fmt.Sprintf(`{"path":%q,"parent":%q}`, projB, projB), // itself
-		fmt.Sprintf(`{"path":%q,"parent":%q}`, projC, projB), // parent already has a parent
+		fmt.Sprintf(`{"path":%q,"parent":%q}`, projC, projA), // parent already has a parent
 	} {
 		status, raw := r24PrefsDo(t, alpha, http.MethodPut, "/api/project-prefs", body)
 		if status != http.StatusBadRequest {
