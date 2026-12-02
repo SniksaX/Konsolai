@@ -20,7 +20,7 @@ import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
 import { cx, formatNs, formatTokens, humanKind, modelDisplayName, statsSummary } from "../format";
-import { readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
+import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import { plainText } from "../markdown";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -458,7 +458,7 @@ function QuestionCard({
           </ul>
         </div>
       ) : null}
-      {detail.length > 0 ? (
+      {detail.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
         <div className="question-preview">
           <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
           <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(detail) : detail}</pre>
@@ -615,11 +615,15 @@ function StatsFooter({
   session,
   history,
   outcome,
+  turnActive,
+  liveCounts,
 }: {
   readonly stats: TurnStats | null;
   readonly session: SessionDetail | null;
   readonly history: HistoryMode;
   readonly outcome: TurnOutcome | null;
+  readonly turnActive: boolean;
+  readonly liveCounts: { readonly messages: number; readonly actions: number } | null;
 }): React.ReactElement {
   const safeOutcome: TurnOutcome | null =
     outcome !== null && typeof outcome === "object" && typeof outcome.exitCode === "number" && Number.isFinite(outcome.exitCode)
@@ -635,12 +639,16 @@ function StatsFooter({
           ...(sanitizeReason(outcome.reason).length > 0 ? { reason: sanitizeReason(outcome.reason) } : {}),
         }
       : null;
-  const messageCount = session !== null ? safeArray(session.messages).length : 0;
-  const actionCount = session !== null ? safeArray(session.actions).length : 0;
+  // While a turn runs the footer shows the live counters (the stored session is
+  // refreshed only after it ends); a reattached replay feeds the same counters.
+  const live = turnActive ? liveCounts : null;
+  const messageCount = live !== null ? live.messages : session !== null ? safeArray(session.messages).length : 0;
+  const actionCount = live !== null ? live.actions : session !== null ? safeArray(session.actions).length : 0;
+  const hasCounts = live !== null || session !== null;
   return (
     <footer className="stats-footer" aria-label="Turn statistics">
       <span className="stats-footer__line">
-        {stats !== null && typeof stats === "object" ? statsSummary(stats) : session !== null ? `${messageCount} messages · ${actionCount} actions` : "no turn yet"}
+        {stats !== null && typeof stats === "object" ? statsSummary(stats) : hasCounts ? `${messageCount} messages · ${actionCount} actions` : "no turn yet"}
         {safeOutcome !== null ? (
           <>
             {" · "}
@@ -994,6 +1002,7 @@ export function ChatView({
   streamText,
   busyLabel,
   stats,
+  liveCounts = null,
   notices,
   turnActive,
   answering = false,
@@ -1157,7 +1166,14 @@ export function ChatView({
         {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
         {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
       />
-      <StatsFooter stats={stats} session={session} history={history} outcome={outcome} />
+      <StatsFooter
+        stats={stats}
+        session={session}
+        history={history}
+        outcome={outcome}
+        turnActive={turnActive}
+        liveCounts={liveCounts}
+      />
     </div>
   );
 }
