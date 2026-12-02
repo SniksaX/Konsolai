@@ -1,200 +1,103 @@
 import * as React from "react";
-import type { Lane, SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../types";
-import { cx, formatMs, formatTimestamp, formatTokens, humanKind, laneLabel } from "../format";
-import { IconAssistant, IconChat, IconContext, IconRefresh, IconTool, IconUser } from "../icons";
+import type { SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../types";
+import { cx, formatMs, formatTimestamp, formatTokens, laneLabel } from "../format";
+import { IconChat, IconRefresh } from "../icons";
+import {
+  callKind,
+  DEFAULT_TRAJECTORY_FILTERS,
+  detailTabsFor,
+  eventKindLabel,
+  filterEvents,
+  laneRows,
+  NOT_RECORDED,
+  payloadText,
+  previewText,
+  reasoningText,
+  readTrajectoryResponse,
+  readTrajectoryTokens,
+  resultText,
+  schemaText,
+  timelineWindow,
+  timingRows,
+  tokenRows,
+  turnOptions,
+  turnStepLabel,
+} from "../trajectory";
+import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
 
 export interface TrajectoryViewProps {
   readonly trajectory: TrajectoryResponse | null;
   readonly session: SessionDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
-  /** C4: the same live frames update this tab; shows a live badge and running durations. */
   readonly live?: boolean;
-  /** Wall clock for running durations; App ticks it once per second while active. */
   readonly now?: number | null;
   readonly onRefresh: () => void;
   readonly onBackToChat: () => void;
-}
-
-const LANES: readonly Lane[] = ["input", "model", "tools"];
-const KINDS: ReadonlySet<string> = new Set(["USER", "ASSISTANT", "TOOL", "CONTEXT"]);
-const LANE_HEIGHT = 56;
-const CHART_WIDTH = 960;
-const CHART_PADDING = 24;
-
-interface Bar {
-  readonly event: TrajectoryEvent;
-  readonly x: number;
-  readonly width: number;
-  readonly laneIndex: number;
+  /** Test/SSR seams: open with a selected event, tab, filters or zoom. */
+  readonly initialSelectedId?: string | null;
+  readonly initialTab?: DetailTab;
+  readonly initialFilters?: TrajectoryFilters;
+  readonly initialZoom?: 1 | 2 | 4;
 }
 
 function safeText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function safeNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-/**
- * readEvent normalizes one stored or live trajectory event. A malformed entry
- * is dropped; a missing id or a new kind/lane falls back to a renderable form,
- * so a version skew cannot blank the tab.
- */
-function readEvent(value: unknown, index: number): TrajectoryEvent | null {
-  if (value === null || typeof value !== "object") {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const rawKind = safeText(record["kind"]);
-  const rawLane = safeText(record["lane"]);
-  const summary = safeText(record["summary"]);
-  if (summary.length === 0 && safeText(record["detail"]).length === 0) {
-    return null;
-  }
-  return {
-    id: safeText(record["id"]).length > 0 ? safeText(record["id"]) : `event-${index}`,
-    kind: (KINDS.has(rawKind) ? rawKind : "CONTEXT") as TrajectoryEvent["kind"],
-    lane: (LANES as readonly string[]).includes(rawLane) ? (rawLane as Lane) : "model",
-    summary: summary.length > 0 ? summary : "(no summary recorded)",
-    detail: safeText(record["detail"]).length > 0 ? safeText(record["detail"]) : null,
-    start: safeText(record["start"]).length > 0 ? safeText(record["start"]) : null,
-    duration_ms: safeNumber(record["duration_ms"]),
-    tokens: safeNumber(record["tokens"]),
-    result: safeText(record["result"]).length > 0 ? safeText(record["result"]) : null,
-  };
-}
-
-function normalizeEvents(trajectory: TrajectoryResponse | null | undefined): readonly TrajectoryEvent[] {
-  const rawEvents =
-    trajectory !== null && typeof trajectory === "object" && Array.isArray(trajectory.events) ? trajectory.events : [];
-  const events: TrajectoryEvent[] = [];
-  rawEvents.forEach((value, index) => {
-    const event = readEvent(value, index);
-    if (event !== null && !events.some((existing) => existing.id === event.id)) {
-      events.push(event);
-    }
-  });
-  return events;
-}
-
-function parseStart(value: string | null): number | null {
-  if (value === null) {
-    return null;
-  }
-  const time = new Date(value).getTime();
-  return Number.isNaN(time) ? null : time;
-}
-
-function barsFor(events: readonly TrajectoryEvent[]): { readonly bars: readonly Bar[]; readonly span: number } {
-  const times = events.map((event) => parseStart(event.start)).filter((time): time is number => time !== null);
-  const starts = times.length > 0 ? times : [0];
-  const first = Math.min(...starts);
-  const last = Math.max(...starts.map((time, index) => time + (safeNumber(events[index]?.duration_ms) ?? 0)));
-  const span = Math.max(1, last - first);
-  const usable = CHART_WIDTH - CHART_PADDING * 2;
-  const bars = events.map((event) => {
-    const start = parseStart(event.start) ?? first;
-    const duration = safeNumber(event.duration_ms) ?? 0;
-    const width = Math.max(8, Math.min(usable, (duration / span) * usable + 8));
-    const laneIndex = LANES.indexOf(event.lane);
-    return {
-      event,
-      x: CHART_PADDING + ((start - first) / span) * Math.max(1, usable - width),
-      width,
-      laneIndex: laneIndex < 0 ? LANES.length - 1 : laneIndex,
-    };
-  });
-  return { bars, span };
-}
-
-function eventIcon(kind: TrajectoryEvent["kind"]): React.ReactElement {
-  if (kind === "USER") {
-    return <IconUser />;
-  }
-  if (kind === "ASSISTANT") {
-    return <IconAssistant />;
-  }
-  if (kind === "TOOL") {
-    return <IconTool />;
-  }
-  return <IconContext />;
-}
-
-/** durationText shows a stored duration, or the running elapsed time live. */
 function durationText(event: TrajectoryEvent, live: boolean, now: number | null): string {
-  const stored = safeNumber(event.duration_ms);
-  if (stored !== null) {
-    return formatMs(stored);
+  const timing = event.timing?.duration_ms ?? event.duration_ms;
+  if (timing !== null && timing !== undefined) {
+    return formatMs(timing);
   }
-  if (!live || now === null) {
-    return "n/a";
+  if (!live || now === null || event.start === null) {
+    return NOT_RECORDED;
   }
-  const start = parseStart(event.start);
-  if (start === null) {
+  const start = new Date(event.start).getTime();
+  if (Number.isNaN(start)) {
     return "running";
   }
   return `${formatMs(Math.max(0, now - start))} · running`;
 }
 
-function Timeline({
-  bars,
-  selectedId,
-  onSelect,
-}: {
-  readonly bars: readonly Bar[];
-  readonly selectedId: string | null;
-  readonly onSelect: (id: string) => void;
-}): React.ReactElement {
-  const height = LANES.length * LANE_HEIGHT + 24;
-  if (bars.length === 0) {
-    return <p className="muted">No recorded events for this session.</p>;
+function tokenText(event: TrajectoryEvent): string {
+  const tokens = readTrajectoryTokens(event.tokens);
+  if (tokens === null) {
+    return "tokens not recorded";
   }
+  const parts: string[] = [];
+  if (tokens.prompt !== null) {
+    parts.push(`${formatTokens(tokens.prompt)} prompt`);
+  }
+  if (tokens.completion !== null) {
+    parts.push(`${formatTokens(tokens.completion)} completion`);
+  }
+  if (tokens.reasoning !== null) {
+    parts.push(`${formatTokens(tokens.reasoning)} reasoning`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "tokens not recorded";
+}
+
+function DetailRows({ rows }: { readonly rows: readonly DetailRow[] }): React.ReactElement {
   return (
-    <div className="timeline" role="img" aria-label="Trajectory timeline: input, model and tools lanes">
-      <svg viewBox={`0 0 ${CHART_WIDTH} ${height}`} width="100%" role="presentation" focusable="false">
-        {LANES.map((lane, index) => (
-          <g key={lane}>
-            <line
-              x1={CHART_PADDING}
-              y1={index * LANE_HEIGHT + LANE_HEIGHT / 2}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={index * LANE_HEIGHT + LANE_HEIGHT / 2}
-              className="timeline__lane-line"
-            />
-            <text x={0} y={index * LANE_HEIGHT + LANE_HEIGHT / 2 + 4} className="timeline__lane-label">
-              {laneLabel(lane)}
-            </text>
-          </g>
-        ))}
-        {bars.map((bar) => {
-          const y = bar.laneIndex * LANE_HEIGHT + LANE_HEIGHT / 2 - 10;
-          return (
-            <rect
-              key={bar.event.id}
-              x={bar.x}
-              y={y}
-              width={bar.width}
-              height={20}
-              rx={5}
-              className={cx(
-                "timeline__bar",
-                `timeline__bar--${bar.event.kind.toLowerCase()}`,
-                bar.event.id === selectedId && "timeline__bar--selected",
-              )}
-              onClick={() => {
-                onSelect(bar.event.id);
-              }}
-            >
-              <title>
-                {bar.event.kind} · {bar.event.summary}
-              </title>
-            </rect>
-          );
-        })}
-      </svg>
-    </div>
+    <dl className="inspector__meta inspector__meta--rows">
+      {rows.map((row) => (
+        <div key={row.label} className={row.missing ? "inspector__row--missing" : undefined}>
+          <dt>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function TextBlock({ label, value }: { readonly label: string; readonly value: string }): React.ReactElement {
+  const missing = value === NOT_RECORDED;
+  return (
+    <section className="inspector__section" aria-label={label}>
+      <h4>{label}</h4>
+      <pre className={cx("inspector__body", missing && "inspector__body--missing")}>{value}</pre>
+    </section>
   );
 }
 
@@ -202,12 +105,15 @@ function Detail({
   event,
   live,
   now,
+  initialTab = "summary",
 }: {
   readonly event: TrajectoryEvent | null;
   readonly live: boolean;
   readonly now: number | null;
+  readonly initialTab?: DetailTab;
 }): React.ReactElement {
-  const [tab, setTab] = React.useState<"summary" | "detail" | "result">("summary");
+  const tabs = detailTabsFor(event);
+  const [tab, setTab] = React.useState<DetailTab>(initialTab);
   React.useEffect(() => {
     setTab("summary");
   }, [event?.id]);
@@ -218,45 +124,102 @@ function Detail({
       </aside>
     );
   }
-  const tabs: readonly { readonly id: "summary" | "detail" | "result"; readonly label: string }[] = [
-    { id: "summary", label: "Summary" },
-    { id: "detail", label: "Detail" },
-    { id: "result", label: "Result" },
-  ];
-  const body =
-    tab === "summary"
-      ? event.summary
-      : tab === "detail"
-        ? event.detail ?? "Not recorded."
-        : event.result ?? "Not recorded.";
+  const kind = callKind(event);
+  const activeTab = tabs.some((item) => item.id === tab) ? tab : "summary";
+  const timing = timingRows(event);
+  const tokens = tokenRows(event);
+  let body: React.ReactNode;
+  if (activeTab === "summary") {
+    body = (
+      <>
+        <TextBlock label="Summary" value={event.summary} />
+        <DetailRows
+          rows={[
+            { label: "Turn / step", value: turnStepLabel(event), missing: false },
+            { label: "Lane", value: laneLabel(event.lane), missing: false },
+            { label: "Kind", value: eventKindLabel(event), missing: false },
+            { label: "Started", value: event.start === null ? NOT_RECORDED : formatTimestamp(event.start), missing: event.start === null },
+            { label: "Duration", value: durationText(event, live, now), missing: durationText(event, live, now) === NOT_RECORDED },
+            ...(kind === "model" ? tokens : []),
+          ]}
+        />
+        {kind === "tool" ? (
+          <>
+            <TextBlock label="Result preview" value={resultText(event)} />
+            <TextBlock label="Schema" value={schemaText(event)} />
+          </>
+        ) : null}
+        {kind === "model" ? <TextBlock label="Reasoning" value={reasoningText(event)} /> : null}
+        {kind === "other" ? <TextBlock label="Result" value={resultText(event)} /> : null}
+      </>
+    );
+  } else if (activeTab === "payload") {
+    body = <TextBlock label="Payload" value={payloadText(event)} />;
+  } else if (activeTab === "result") {
+    body = (
+      <>
+        <TextBlock label="Result" value={resultText(event)} />
+        {event.result !== null && event.result_preview !== null && event.result !== event.result_preview ? (
+          <TextBlock label="Stored result" value={event.result} />
+        ) : null}
+      </>
+    );
+  } else if (activeTab === "schema") {
+    body = <TextBlock label="Schema" value={schemaText(event)} />;
+  } else if (activeTab === "preview") {
+    body = <TextBlock label="Preview" value={previewText(event)} />;
+  } else if (activeTab === "timing") {
+    body = (
+      <>
+        <h4 className="inspector__section-title">Request timing</h4>
+        <DetailRows rows={timing} />
+        <h4 className="inspector__section-title">Tokens</h4>
+        <DetailRows rows={tokens} />
+      </>
+    );
+  } else {
+    // Model Raw tab: thinking block, tool-call blocks and request details.
+    const calls = event.tool_calls ?? [];
+    body = (
+      <>
+        <TextBlock label="Reasoning / thinking" value={reasoningText(event)} />
+        <section className="inspector__section" aria-label="Tool-call blocks">
+          <h4>Tool-call blocks</h4>
+          {calls.length === 0 ? (
+            <p className="muted">{NOT_RECORDED}</p>
+          ) : (
+            <ul className="inspector__calls">
+              {calls.map((call, index) => (
+                <li key={`${call.id}-${index}`}>
+                  <code className="inspector__call-name">{call.name}</code>
+                  <pre className="inspector__body">{call.arguments.length > 0 ? call.arguments : NOT_RECORDED}</pre>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <h4 className="inspector__section-title">Request timing</h4>
+        <DetailRows rows={timing} />
+        <h4 className="inspector__section-title">Tokens</h4>
+        <DetailRows rows={tokens} />
+        <TextBlock label="Preview" value={previewText(event)} />
+      </>
+    );
+  }
   return (
     <aside className="inspector" aria-label="Event detail">
       <header className="inspector__header">
-        <span className={cx("kind-tag", `kind-tag--${event.kind.toLowerCase()}`)}>{event.kind}</span>
-        <span className="muted">{laneLabel(event.lane)} lane</span>
+        <span className={cx("kind-tag", `kind-tag--${event.kind.toLowerCase()}`)}>{eventKindLabel(event)}</span>
+        <span className="muted">{turnStepLabel(event)}</span>
       </header>
-      <dl className="inspector__meta">
-        <div>
-          <dt>Started</dt>
-          <dd>{formatTimestamp(event.start)}</dd>
-        </div>
-        <div>
-          <dt>Duration</dt>
-          <dd>{durationText(event, live, now)}</dd>
-        </div>
-        <div>
-          <dt>Tokens</dt>
-          <dd>{formatTokens(event.tokens)}</dd>
-        </div>
-      </dl>
       <div className="tabs tabs--small" role="tablist" aria-label="Event detail sections">
         {tabs.map((item) => (
           <button
             key={item.id}
             type="button"
             role="tab"
-            className={cx("tab", tab === item.id && "tab--active")}
-            aria-selected={tab === item.id}
+            className={cx("tab", activeTab === item.id && "tab--active")}
+            aria-selected={activeTab === item.id}
             onClick={() => {
               setTab(item.id);
             }}
@@ -265,10 +228,82 @@ function Detail({
           </button>
         ))}
       </div>
-      <pre className="inspector__body" role="tabpanel">
+      <div role="tabpanel" className="inspector__panel">
         {body}
-      </pre>
+      </div>
     </aside>
+  );
+}
+
+function Filters({
+  filters,
+  turns,
+  onChange,
+}: {
+  readonly filters: TrajectoryFilters;
+  readonly turns: readonly number[];
+  readonly onChange: (filters: TrajectoryFilters) => void;
+}): React.ReactElement {
+  return (
+    <form className="trajectory-filters" aria-label="Trajectory filters" onSubmit={(event: React.FormEvent<HTMLFormElement>) => event.preventDefault()}>
+      <label className="field">
+        <span>Duration</span>
+        <select
+          value={String(filters.minDurationMs)}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => onChange({ ...filters, minDurationMs: Number(event.target.value) })}
+        >
+          <option value="0">All durations</option>
+          <option value="1000">≥ 1 s</option>
+          <option value="5000">≥ 5 s</option>
+        </select>
+      </label>
+      <label className="field">
+        <span>Turns</span>
+        <select
+          value={filters.turn === null ? "all" : String(filters.turn)}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) =>
+            onChange({ ...filters, turn: event.target.value === "all" ? null : Number(event.target.value) })
+          }
+        >
+          <option value="all">All turns</option>
+          {turns.map((turn) => (
+            <option key={turn} value={String(turn)}>
+              Turn {turn}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>Calls</span>
+        <select
+          value={filters.calls}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) =>
+            onChange({ ...filters, calls: event.target.value === "model" ? "model" : event.target.value === "tool" ? "tool" : "all" })
+          }
+        >
+          <option value="all">All calls</option>
+          <option value="model">Model calls</option>
+          <option value="tool">Tool calls</option>
+        </select>
+      </label>
+      <label className="settings-check">
+        <input
+          type="checkbox"
+          checked={filters.subcallsOnly}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => onChange({ ...filters, subcallsOnly: event.target.checked })}
+        />
+        <span>Subcalls only</span>
+      </label>
+      <label className="field trajectory-filters__search">
+        <span>Search</span>
+        <input
+          type="search"
+          value={filters.search}
+          placeholder="summary, result, payload…"
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => onChange({ ...filters, search: event.target.value })}
+        />
+      </label>
+    </form>
   );
 }
 
@@ -281,12 +316,19 @@ export function TrajectoryView({
   now = null,
   onRefresh,
   onBackToChat,
+  initialSelectedId = null,
+  initialTab = "summary",
+  initialFilters,
+  initialZoom = 1,
 }: TrajectoryViewProps): React.ReactElement {
-  const events = normalizeEvents(trajectory);
-  const nowMs = safeNumber(now);
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const selected = events.find((event) => event.id === selectedId) ?? events[0] ?? null;
-  const title = safeText(session?.title).trim().length > 0 ? safeText(session?.title) : "No session";
+  const events = readTrajectoryResponse(trajectory).events;
+  const nowMs = typeof now === "number" && Number.isFinite(now) ? now : null;
+  const [selectedId, setSelectedId] = React.useState<string | null>(initialSelectedId);
+  const [filters, setFilters] = React.useState<TrajectoryFilters>(initialFilters ?? DEFAULT_TRAJECTORY_FILTERS);
+  const [zoom, setZoom] = React.useState<1 | 2 | 4>(initialZoom);
+  const filtered = filterEvents(events, filters);
+  const selected = events.find((event) => event.id === selectedId) ?? filtered[0] ?? events[0] ?? null;
+  const title = session !== null && safeText(session.title).trim().length > 0 ? safeText(session.title) : "No session";
   if (loading) {
     return (
       <div className="trajectory trajectory--loading" role="status" aria-label="Loading trajectory">
@@ -304,7 +346,8 @@ export function TrajectoryView({
       </div>
     );
   }
-  const { bars } = barsFor(events);
+  const window = timelineWindow(filtered, zoom);
+  const lanes = laneRows(window.bars);
   return (
     <div className="trajectory">
       <div className="trajectory__main">
@@ -314,10 +357,23 @@ export function TrajectoryView({
               Trajectory {live ? <span className="tag tag--live">live</span> : null}
             </h2>
             <p className="muted">
-              {title} · {events.length} events{live ? " · updating from the event stream" : ""}
+              {title} · {filtered.length} of {events.length} events{live ? " · updating from the event stream" : ""}
             </p>
           </div>
           <div className="trajectory__actions">
+            <div className="trajectory__zoom" role="group" aria-label="Timeline zoom">
+              {([1, 2, 4] as const).map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  className={cx("button", "button--ghost", "button--small", zoom === level && "button--primary")}
+                  aria-pressed={zoom === level}
+                  onClick={() => setZoom(level)}
+                >
+                  {level}×
+                </button>
+              ))}
+            </div>
             <button type="button" className="button button--ghost button--small" onClick={onRefresh}>
               <IconRefresh /> Refresh
             </button>
@@ -326,45 +382,76 @@ export function TrajectoryView({
             </button>
           </div>
         </header>
+        <Filters filters={filters} turns={turnOptions(events)} onChange={setFilters} />
         {events.length === 0 ? (
           <div className="empty-state empty-state--inline">
             <h3>No trajectory recorded for this session</h3>
             <p className="muted">Run a turn and the input, model and tool events appear here.</p>
-            <button type="button" className="button button--ghost button--small" onClick={onRefresh}>
-              <IconRefresh /> Refresh
-            </button>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-state empty-state--inline" role="status">
+            <h3>No events match these filters</h3>
+            <p className="muted">Adjust the duration, turn, calls, subcalls or search filter.</p>
           </div>
         ) : (
-          <Timeline bars={bars} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
+          <div className="timeline" role="group" aria-label="Trajectory timeline: input, model and tools lanes">
+            {lanes.map((lane) => (
+              <div key={lane.lane} className="timeline__lane" data-lane={lane.lane} aria-label={`${lane.label} lane`}>
+                <span className="timeline__lane-label">{lane.label}</span>
+                <div className="timeline__track">
+                  {lane.bars.map((bar) => (
+                    <button
+                      key={bar.event.id}
+                      type="button"
+                      className={cx(
+                        "timeline__bar",
+                        `timeline__bar--${bar.event.kind.toLowerCase()}`,
+                        bandClass(bar.event),
+                        selected?.id === bar.event.id && "timeline__bar--selected",
+                      )}
+                      style={{ left: `${bar.left * 100}%`, width: `${Math.max(0.8, bar.width * 100)}%` }}
+                      title={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                      aria-label={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                      aria-pressed={selected?.id === bar.event.id}
+                      onClick={() => setSelectedId(bar.event.id)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
         )}
         <ul className="event-list" aria-label="Events">
-          {events.map((event) => (
+          {filtered.map((event) => (
             <li key={event.id}>
               <button
                 type="button"
                 className={cx("event-row", selected?.id === event.id && "event-row--selected")}
-                onClick={() => {
-                  setSelectedId(event.id);
-                }}
+                onClick={() => setSelectedId(event.id)}
                 aria-pressed={selected?.id === event.id}
               >
-                <span className={cx("kind-tag", `kind-tag--${event.kind.toLowerCase()}`)}>{event.kind}</span>
+                <span className={cx("kind-tag", `kind-tag--${(eventKindLabel(event) === "MODEL" ? "assistant" : event.kind.toLowerCase())}`)}>
+                  {eventKindLabel(event)}
+                </span>
                 <span className="event-row__body">
                   <span className="event-row__summary">{event.summary}</span>
                   <span className="event-row__meta">
-                    {laneLabel(event.lane)} · {durationText(event, live, nowMs)} · {formatTokens(event.tokens)} tokens
+                    {turnStepLabel(event)} · {laneLabel(event.lane)} · {durationText(event, live, nowMs)}
                   </span>
+                  <span className="event-row__result">{resultText(event)}</span>
                 </span>
+                <span className="muted event-row__tokens">{tokenText(event)}</span>
               </button>
             </li>
           ))}
         </ul>
       </div>
-      <Detail event={selected} live={live} now={nowMs} />
+      <Detail event={selected} live={live} now={nowMs} initialTab={initialTab} />
     </div>
   );
 }
 
-// Referenced for the kind legend so the icon set is used consistently.
-export const TRAJECTORY_KIND_ICON = eventIcon;
-export const TRAJECTORY_KIND_LABEL = humanKind;
+function bandClass(event: TrajectoryEvent): string {
+  const kind = callKind(event);
+  return kind === "model" ? "timeline__bar--lane-model" : kind === "tool" ? "timeline__bar--lane-tools" : "timeline__bar--lane-input";
+}
