@@ -1482,3 +1482,81 @@ test("ChatView labels a finish tool call as the summary, not a failed tool", () 
   assert.match(html, /all checks passed/);
   assert.doesNotMatch(html, /not executed: turn ended/);
 });
+
+// --- WEB-21: question tags, the plan shown once, singular counts, waiting ---
+test("ChatView tags a per-action confirmation as Confirm action, not Plan approval", () => {
+  const question = {
+    question_id: "q-confirm",
+    kind: "confirm_action",
+    title: "write_file package.json",
+    detail: "new file (208 B)",
+    choices: [
+      { label: "Yes", decision: "approve" },
+      { label: "No", decision: "reject" },
+      { label: "Yes for all", decision: "approve_all" },
+      { label: "Quit", decision: "quit" },
+    ],
+  } as unknown as Question;
+  const html = renderChat({ question });
+  assert.match(html, />Confirm action</);
+  assert.doesNotMatch(html, />Plan approval</);
+  assert.match(html, /write_file package\.json/);
+  assert.match(html, /new file \(208 B\)/);
+});
+
+test("ChatView shows a plan once: numbered preview covered by the grid is hidden", () => {
+  const plan = {
+    summary: "scaffold the app",
+    preview: "1. write package.json\n2. write src/index.ts\nfiles: package.json, src/index.ts\ncommands: bun install",
+    steps: ["write package.json", "write src/index.ts"],
+    files: ["package.json", "src/index.ts"],
+    commands: ["bun install"],
+    mcp_tools: [],
+    absolute_paths: [],
+  };
+  const question = {
+    question_id: "q-plan",
+    kind: "plan_approval",
+    title: "plan: scaffold the app",
+    detail: plan.preview,
+    choices: [{ label: "Yes", decision: "approve" }],
+  } as unknown as Question;
+  const html = renderChat({ plan, question });
+  assert.doesNotMatch(html, /card__preview/);
+  assert.equal((html.match(/write package\.json/g) ?? []).length, 1);
+});
+
+test("ChatView says 1 message and 1 action in the singular", () => {
+  const session = { ...SESSION, messages: [{ seq: 1, role: "user", content: "hi", html: null, tool_calls: null, tool_call_id: null, cwd: null }], actions: [{ seq: 1, tool: "write_file", kind: "mutating", decision: "auto", is_error: false, duration_ms: 1, output: "" }] } as unknown as SessionDetail;
+  const html = renderChat({ session, messages: [{ seq: 1, role: "user", content: "hi", html: null, toolCalls: null, live: false }] });
+  assert.match(html, /1 message · 1 action/);
+  assert.doesNotMatch(html, /1 messages/);
+});
+
+test("TopBar shows waiting for you while a question is pending", () => {
+  const html = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: true,
+      waitingForAnswer: true,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onStop: () => undefined,
+    }),
+  );
+  assert.match(html, /waiting for you/);
+});
+
+test("an activity item waiting for an answer reads waiting for your answer", () => {
+  const html = renderChat({
+    turnActive: true,
+    activity: [
+      { id: "w1", tool: "write_file", summary: "write package.json", status: "waiting", meta: null, durationNs: null, reason: null, inPlan: true },
+    ],
+  });
+  assert.match(html, /waiting for your answer/);
+  assert.doesNotMatch(html, /write package\.json …/);
+});
