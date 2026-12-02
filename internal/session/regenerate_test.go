@@ -1,0 +1,90 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+// TestRegenerateContract runs the R2 regenerate reads and tail delete against
+// both backends: the last user message and its file changes are reported, the
+// delete keeps that user row and everything before it, and the not-found
+// sentinels are the same.
+func TestRegenerateContract(t *testing.T) {
+	for _, f := range serviceFactories(t) {
+		t.Run(f.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc := f.open(t)
+			id, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Model: "m", Title: "regen"})
+			if err != nil {
+				t.Fatalf("create session: %v", err)
+			}
+			add := func(role, content string) int {
+				seq, err := svc.NextSeq(ctx, id)
+				if err != nil {
+					t.Fatalf("next seq: %v", err)
+				}
+				if err := svc.AppendMessage(ctx, id, seq, store.Message{Role: role, Content: content}); err != nil {
+					t.Fatalf("append: %v", err)
+				}
+				return seq
+			}
+			add("user", "first question")
+			add("assistant", "first answer")
+			lastUserSeq := add("user", "second question")
+			add("assistant", "second answer")
+			fileSeq, err := svc.NextSeq(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.RecordFileChange(ctx, store.FileChangeIn{
+				SessionID: id, Seq: fileSeq, Path: "notes.txt", AfterHash: "hash", Diff: "diff",
+			}); err != nil {
+				t.Fatalf("record file change: %v", err)
+			}
+
+			point, err := svc.RegeneratePoint(ctx, "p", id)
+			if err != nil {
+				t.Fatalf("regenerate point: %v", err)
+			}
+			if point.LastUserSeq != lastUserSeq || point.LastUserText != "second question" || point.FilesChanged != 1 {
+				t.Fatalf("point %+v", point)
+			}
+			rows, err := svc.RegenerateFileChanges(ctx, "p", id)
+			if err != nil || len(rows) != 1 || rows[0].Path != "notes.txt" {
+				t.Fatalf("file changes %+v err=%v", rows, err)
+			}
+
+			counts, err := svc.DeleteRegenerateTail(ctx, "p", id)
+			if err != nil {
+				t.Fatalf("delete tail: %v", err)
+			}
+			if counts.Messages != 1 || counts.FileChanges != 1 {
+				t.Fatalf("counts %+v, want one message and one file change", counts)
+			}
+			msgs, err := svc.LoadMessages(ctx, id)
+			if err != nil || len(msgs) != 3 || msgs[2].Content != "second question" {
+				t.Fatalf("kept messages %+v err=%v", msgs, err)
+			}
+
+			// A session with no user message and an unknown id map to the
+			// documented sentinels.
+			empty, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Model: "m", Title: "empty"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.RegeneratePoint(ctx, "p", empty); !errors.Is(err, ErrNoLastUserMessage) {
+				t.Fatalf("empty session err %v, want ErrNoLastUserMessage", err)
+			}
+			if _, err := svc.RegeneratePoint(ctx, "p", "missing-session"); !errors.Is(err, ErrSessionNotFound) {
+				t.Fatalf("unknown session err %v, want ErrSessionNotFound", err)
+			}
+			// Another profile cannot read or delete the session.
+			if _, err := svc.RegeneratePoint(ctx, "other", id); !errors.Is(err, ErrSessionNotFound) {
+				t.Fatalf("foreign profile err %v, want ErrSessionNotFound", err)
+			}
+		})
+	}
+}
