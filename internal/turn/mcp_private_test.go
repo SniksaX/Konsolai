@@ -70,7 +70,7 @@ func TestPrivateServerRefusedWhenMainRemote(t *testing.T) {
 	}
 }
 
-func TestPrivateServerAllowedOnceAndYesSkipsPrompt(t *testing.T) {
+func TestPrivateServerAllowedOnceByExplicitConfirm(t *testing.T) {
 	profile := privateProfile()
 	caller := &countingMCP{lists: map[string]int{}}
 	rt := &MCPRuntime{Profile: profile, Bridge: tools.NewMCPBridge(caller, profile), MaxInline: 15}
@@ -93,10 +93,12 @@ func TestPrivateServerAllowedOnceAndYesSkipsPrompt(t *testing.T) {
 	}
 	caller2 := &countingMCP{lists: map[string]int{}}
 	rt2 := &MCPRuntime{Profile: profile, Bridge: tools.NewMCPBridge(caller2, profile), MaxInline: 15}
-	if _, err := rt2.ToolsFor(context.Background(), "build", true, true, nil); err != nil {
+	if _, err := rt2.ToolsFor(context.Background(), "build", true, false, func(string) (bool, error) {
+		return true, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if caller2.lists["priv"] != 1 {
-		t.Fatalf("--yes did not allow the private server: %v", caller2.lists)
+		t.Fatalf("explicit confirm did not allow the private server: %v", caller2.lists)
 	}
 }
