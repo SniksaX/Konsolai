@@ -12,10 +12,9 @@ import (
 // never covers the code-running writes. Same predicate as the terminal /yes
 // approve-all, different policy: /yes keeps its historical coverage.
 func TestApprovalModePolicyNeverAutoAnswersConsent(t *testing.T) {
-	auth := func() bool { return true }
 	for _, kind := range []Kind{PlanApproval, ConfirmAction, OutsidePlan, SetConfirm, IndexConfirm, RunConfirm, UndoConfirm} {
 		tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
-		p := NewApprovalModePolicy(auth, tr)
+		p := NewApprovalModePolicy(true, tr)
 		ans, err := p.Ask(context.Background(), Question{Kind: kind})
 		if err != nil || ans.Choice != ChoiceApprove {
 			t.Fatalf("%v: auto answer %v err=%v", kind, ans.Choice, err)
@@ -26,7 +25,7 @@ func TestApprovalModePolicyNeverAutoAnswersConsent(t *testing.T) {
 	}
 	for _, kind := range []Kind{RemoteConfirm, MCPPrivate, SensitiveWrite, RunWrittenFile} {
 		tr := &scriptTransport{answer: Answer{Choice: ChoiceReject}}
-		p := NewApprovalModePolicy(auth, tr)
+		p := NewApprovalModePolicy(true, tr)
 		ans, err := p.Ask(context.Background(), Question{Kind: kind})
 		if err != nil || ans.Choice != ChoiceReject {
 			t.Fatalf("%v: never-auto answer %v err=%v", kind, ans.Choice, err)
