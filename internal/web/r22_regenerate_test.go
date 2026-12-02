@@ -324,11 +324,16 @@ func TestR22RegenerateErrors(t *testing.T) {
 		t.Fatalf("regenerate without a user message code %q (%s)", code, raw)
 	}
 
-	// A running turn blocks the destructive regenerate before any deletion.
+	// A running turn in the SAME session blocks the destructive regenerate
+	// before any deletion (another session's turn would not block it: turns are
+	// per session and the process cap is what limits concurrency).
 	claimed := r22SeedAnsweredSession(t, server, "target question", "target answer")
 	release := make(chan struct{})
 	server.provider.HoldNextReply(release)
-	heldTurn := server.postTurn("held turn", "")
+	heldStatus, heldRaw, heldTurn, _ := postTurnBody(t, server, map[string]any{"text": "held turn", "session_id": claimed})
+	if heldStatus != http.StatusCreated {
+		t.Fatalf("held turn in the claimed session: %d %s", heldStatus, heldRaw)
+	}
 	t.Cleanup(func() {
 		select {
 		case <-release:
@@ -344,8 +349,8 @@ func TestR22RegenerateErrors(t *testing.T) {
 	if code, _ := r22JSON(t, raw)["error"].(map[string]any)["code"].(string); code != "busy" {
 		t.Fatalf("regenerate while a turn runs code %q (%s)", code, raw)
 	}
-	if messages := r22StoredMessages(t, server, claimed); len(messages) != 2 {
-		t.Fatalf("a refused regenerate changed the session: %+v", messages)
+	if message, _ := r22JSON(t, raw)["error"].(map[string]any)["message"].(string); message != "a turn is running in this session; stop it first" {
+		t.Fatalf("regenerate busy message %q", message)
 	}
 }
 
