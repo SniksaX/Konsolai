@@ -32,6 +32,10 @@ const (
 	maxSSE       = 8
 	cookieName   = "konsolai_web"
 	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+	// DefaultMaxTurns is the per-process cap on active turns when the entry
+	// passes no --max-turns value.
+	DefaultMaxTurns = 4
 )
 
 // TurnRequest is the validated input for one web turn. An empty SessionID
@@ -44,9 +48,21 @@ type TurnRequest struct {
 	Model     string
 	Approval  string `json:"approval"`
 	SessionID string `json:"session_id"`
+	// Workspace is the optional absolute directory a NEW session runs in. With
+	// a session id the stored session cwd wins and a different workspace is a
+	// 400; the server resolves the authoritative directory into CWD.
+	Workspace string `json:"workspace"`
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
+	// CWD is the authoritative working directory the server resolved for this
+	// turn (the workspace for a new session, the stored cwd for a continued
+	// one). The core runs with this as its guard base; json:"-" keeps it off
+	// the request body.
+	CWD string `json:"-"`
+	// TurnID is the server's id for this turn, handed to the per-turn wiring so
+	// process-wide helpers can address it. json:"-".
+	TurnID string `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
@@ -91,6 +107,11 @@ type Options struct {
 	// production default; tests inject a short interval to prove a silent turn
 	// keeps its stream open.
 	KeepAlive time.Duration
+
+	// MaxTurns caps how many turns may run at once in this process. Zero uses
+	// DefaultMaxTurns; the entry wires it from --max-turns. A negative value is
+	// refused by New.
+	MaxTurns int
 
 	// Owner is this process's identity (host, pid, process-start marker). The
 	// startup cleanup closes only rows whose recorded owner is proven dead, so
