@@ -36,11 +36,11 @@
           "choices": [
             {
               "decision": "yes",
-              "label": "yes"
+              "label": "Yes"
             },
             {
               "decision": "no",
-              "label": "no"
+              "label": "No"
             }
           ],
           "default": "no",
