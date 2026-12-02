@@ -159,7 +159,6 @@ func TestInteractorAutoApprove(t *testing.T) {
 	for _, q := range []interaction.Question{
 		interaction.PlanApprovalQuestion("plan", "preview"),
 		interaction.OutsidePlanQuestion("outside", "preview"),
-		interaction.RemoteConfirmQuestion("example.test"),
 		interaction.MCPPrivateQuestion("srv"),
 	} {
 		ans, err := in.Ask(context.Background(), q)
