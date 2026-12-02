@@ -1,0 +1,201 @@
+// Tests for the multi-turn page helpers (R8/R13): no cross-session bleed, the
+// running markers, and the snapshot/frame merge of the running UI.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { createLiveState } from "../src/live.ts";
+import type { LiveState } from "../src/live.ts";
+import {
+  formatElapsed,
+  moveState,
+  removeActiveTurn,
+  runningCount,
+  runningSessionIds,
+  runningTurnViews,
+  sameTurnIds,
+  sessionActivityLabel,
+  sessionKey,
+  turnById,
+  turnForSession,
+  upsertActiveTurn,
+  withState,
+  workspaceHasRunningTurn,
+} from "../src/turns.ts";
+import type { ActiveTurn } from "../src/types.ts";
+
+function activeTurn(overrides: Partial<ActiveTurn> = {}): ActiveTurn {
+  return {
+    turn_id: "turn-1",
+    session_id: "session-1",
+    workspace: "/home/u/shop",
+    status: "running",
+    started_at: "2026-12-02T10:00:00Z",
+    intent: "build",
+    model: "main",
+    pending_question: null,
+    last_event_id: "17",
+    running: true,
+    model_state: { phase: "thinking", tokens: 0, elapsed_ms: 1500 },
+    running_tools: [
+      {
+        id: "call-1",
+        tool: "run_shell",
+        summary: "go test ./...",
+        started_at: "2026-12-02T10:00:01Z",
+        elapsed_ms: 800,
+        waiting_for_answer: false,
+        output: "snapshot output",
+        truncated: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function liveStateWith(overrides: Partial<LiveState> = {}): LiveState {
+  return { ...createLiveState(1_000), ...overrides };
+}
+
+test("sessionKey maps the draft and real sessions distinctly", () => {
+  assert.equal(sessionKey(null), "");
+  assert.equal(sessionKey(undefined), "");
+  assert.equal(sessionKey(""), "");
+  assert.equal(sessionKey("s1"), "s1");
+});
+
+test("withState and moveState only touch their own session", () => {
+  const a = liveStateWith({ streamText: "a" });
+  const states = { s1: a };
+  const next = withState(states, "s2", (previous) => ({ ...previous, streamText: "b" }), () => createLiveState(2));
+  assert.equal(next.s1, a);
+  assert.equal(next.s2?.streamText, "b");
+  // Unchanged updates return the same map.
+  assert.equal(withState(next, "s1", (previous) => previous, () => createLiveState(3)), next);
+
+  const moved = moveState({ "": a, s1: a }, "", "s1");
+  assert.equal(moved[""], undefined);
+  assert.equal(moved.s1, a);
+});
+
+test("turn lookup helpers follow the session and the workspace", () => {
+  const one = activeTurn();
+  const two = activeTurn({ turn_id: "turn-2", session_id: "session-2", workspace: "/tmp/other" });
+  const turns = [one, two];
+  assert.equal(turnForSession(turns, "session-2")?.turn_id, "turn-2");
+  assert.equal(turnForSession(turns, "nope"), null);
+  assert.equal(turnForSession(turns, null), null);
+  assert.equal(turnById(turns, "turn-1")?.session_id, "session-1");
+  assert.equal(turnById(turns, "nope"), null);
+  assert.equal(workspaceHasRunningTurn(turns, "/home/u/shop")?.turn_id, "turn-1");
+  assert.equal(workspaceHasRunningTurn(turns, "/home/u"), null);
+  assert.deepEqual([...runningSessionIds(turns)].sort(), ["session-1", "session-2"]);
+});
+
+test("upsertActiveTurn, removeActiveTurn and sameTurnIds keep the list stable", () => {
+  const one = activeTurn();
+  const turns = upsertActiveTurn([], one);
+  assert.equal(turns.length, 1);
+  const replaced = upsertActiveTurn(turns, { ...one, model: "fast" });
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0]?.model, "fast");
+  const added = upsertActiveTurn(replaced, activeTurn({ turn_id: "turn-2", session_id: "session-2" }));
+  assert.equal(added.length, 2);
+  assert.equal(removeActiveTurn(added, "turn-1").length, 1);
+  assert.equal(removeActiveTurn(added, "nope"), added);
+  assert.equal(sameTurnIds(added, [one, activeTurn({ turn_id: "turn-2" })]), true);
+  assert.equal(sameTurnIds(added, [one]), false);
+});
+
+test("runningTurnViews overlays the live frames on the server snapshot", () => {
+  const turn = activeTurn();
+  const live = liveStateWith({
+    turn: { id: "turn-1", sessionId: "session-1", pending: false },
+    modelState: { phase: "streaming", tokens: 42, elapsedMs: 2500 },
+    question: null,
+    toolOutputs: { "call-1": { text: "live output so far", truncated: false } },
+    activity: [],
+  });
+  const now = 10_000;
+  const views = runningTurnViews([turn], { "session-1": live }, now, new Set());
+  assert.equal(views.length, 1);
+  const view = views[0];
+  assert.equal(view?.turnId, "turn-1");
+  assert.equal(view?.sessionId, "session-1");
+  assert.equal(view?.workspace, "/home/u/shop");
+  assert.equal(view?.phase, "streaming");
+  assert.equal(view?.tokens, 42);
+  // The live phase elapsed wins over the (older) snapshot elapsed.
+  assert.equal(view?.elapsedMs, 2500);
+  assert.equal(view?.tools.length, 1);
+  assert.equal(view?.tools[0]?.output, "live output so far");
+  assert.equal(view?.waitingForAnswer, false);
+});
+
+test("runningTurnViews marks waiting questions and derived frame tools", () => {
+  const turn = activeTurn({ running_tools: [] });
+  const live = liveStateWith({
+    turn: { id: "turn-1", sessionId: "session-1", pending: false },
+    activity: [
+      { id: "call-9", tool: "write_file", summary: "write a.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: 9_500 },
+    ],
+    question: {
+      question_id: "q1",
+      kind: "sensitive_write",
+      title: "Write a.go?",
+      detail: "",
+      choices: [{ label: "approve", decision: "approve" }, { label: "reject", decision: "reject" }],
+    },
+  });
+  const views = runningTurnViews([turn], { "session-1": live }, 10_000, new Set(["turn-1"]));
+  assert.equal(views[0]?.waitingForAnswer, true);
+  assert.equal(views[0]?.stopping, true);
+  assert.equal(views[0]?.tools[0]?.id, "call-9");
+  assert.equal(views[0]?.tools[0]?.elapsedMs, 500);
+  assert.equal(views[0]?.tools[0]?.waitingForAnswer, true);
+});
+
+test("runningTurnViews only reads its own session state (no bleed)", () => {
+  const one = activeTurn();
+  const two = activeTurn({ turn_id: "turn-2", session_id: "session-2", model: "fast" });
+  const states = {
+    "session-1": liveStateWith({ modelState: { phase: "thinking", tokens: 1, elapsedMs: 100 } }),
+    "session-2": liveStateWith({ modelState: { phase: "streaming", tokens: 99, elapsedMs: 900 } }),
+  };
+  const views = runningTurnViews([one, two], states, 10_000, new Set());
+  assert.equal(views[0]?.phase, "thinking");
+  assert.equal(views[0]?.tokens, 1);
+  assert.equal(views[1]?.phase, "streaming");
+  assert.equal(views[1]?.tokens, 99);
+});
+
+test("sessionActivityLabel and runningCount describe the selected/all turns", () => {
+  assert.equal(sessionActivityLabel(undefined, null), null);
+  assert.equal(sessionActivityLabel(liveStateWith({ turn: { id: "t", sessionId: "s", pending: false } }), null), "running");
+  const waiting = liveStateWith({
+    question: {
+      question_id: "q",
+      kind: "plan_approval",
+      title: "Approve?",
+      detail: "",
+      choices: [],
+    },
+  });
+  assert.equal(sessionActivityLabel(waiting, null), "waiting for you");
+  assert.equal(sessionActivityLabel(undefined, activeTurn()), "running");
+  assert.equal(sessionActivityLabel(undefined, activeTurn({ pending_question: waiting.question ?? null })), "waiting for you");
+
+  const pending = liveStateWith({ turn: { id: "pending", sessionId: "", pending: true } });
+  assert.equal(runningCount([], { "": pending }), 1);
+  assert.equal(runningCount([activeTurn()], { "session-1": liveStateWith({ turn: { id: "turn-1", sessionId: "session-1", pending: false } }) }), 1);
+  assert.equal(runningCount([activeTurn()], {}), 1);
+});
+
+test("formatElapsed is compact and defensive", () => {
+  assert.equal(formatElapsed(0), "0ms");
+  assert.equal(formatElapsed(999), "999ms");
+  assert.equal(formatElapsed(1500), "1s");
+  assert.equal(formatElapsed(65_000), "1m 5s");
+  assert.equal(formatElapsed(null), "0ms");
+  assert.equal(formatElapsed(Number.NaN), "0ms");
+});
