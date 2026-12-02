@@ -131,6 +131,8 @@ export interface WebClient {
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
   workspaces?(): Promise<unknown>;
+  /** WEB-24 F3: check a folder is safe to open as a workspace. */
+  fsWorkspace?(path: string): Promise<unknown>;
   /** v0.8 R9/R11: settings, secrets, profiles, models, about. */
   getConfig?(): Promise<unknown>;
   setConfig?(input: { readonly key: string; readonly value: unknown }): Promise<unknown>;
@@ -415,6 +417,10 @@ export class ApiClient implements WebClient {
 
   async workspaces(): Promise<unknown> {
     return this.request<unknown>("/api/workspaces");
+  }
+
+  async fsWorkspace(path: string): Promise<unknown> {
+    return this.request<unknown>(`/api/fs/workspace?path=${encodeURIComponent(path)}`);
   }
 
   async fsList(query?: FsListQuery): Promise<unknown> {
