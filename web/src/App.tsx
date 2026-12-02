@@ -642,7 +642,7 @@ export function App(): React.ReactElement {
       }
       setModelBusy(model.name);
       void client
-        .updateModel(model.name, { roles: model.roles })
+        .updateModel(model.name, { roles: model.roles, model: model.model, endpoint: model.endpoint })
         .then(() => {
           setModelsData((previous) => patchModelLocally(previous, model.name, { roles: model.roles }));
         })
