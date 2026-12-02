@@ -22,6 +22,8 @@ import type { CommandInfo } from "../types";
 import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
+import { isSuppressedFinishReplyText } from "../turnSummary";
+import type { TurnSummary } from "../turnSummary";
 import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
 import { plainText } from "../markdown";
@@ -100,6 +102,8 @@ export interface ChatViewProps {
   readonly planApproved?: boolean;
   /** R4: the selected session's live state, used for chronological ordering. */
   readonly live?: LiveState;
+  /** WEB-24 F12: the stored turn summary card (null when there is no data). */
+  readonly turnSummary?: TurnSummary | null;
   readonly streamText: string;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
@@ -772,6 +776,110 @@ function StatsFooter({
   );
 }
 
+
+function turnDurationLabel(durationMs: number | null): string {
+  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) {
+    return "";
+  }
+  if (durationMs < 1000) {
+    return `${Math.round(durationMs)} ms`;
+  }
+  return `${Math.round(durationMs / 100) / 10} s`;
+}
+
+/** WEB-24 F12: the stored turn summary card. Missing values are omitted. */
+function TurnSummaryCard({
+  summary,
+  onOpenChanges,
+}: {
+  readonly summary: TurnSummary;
+  readonly onOpenChanges?: () => void;
+}): React.ReactElement | null {
+  if (!summary.hasData) {
+    return null;
+  }
+  const duration = turnDurationLabel(summary.durationMs);
+  const tokens =
+    summary.totalTokens !== null
+      ? `${formatTokens(summary.totalTokens)} tokens`
+      : summary.completionTokens !== null
+        ? `${formatTokens(summary.completionTokens)} completion tokens`
+        : "";
+  return (
+    <section className="card card--turn-summary" aria-label="Turn summary">
+      <header className="turn-summary__head">
+        <h3>Turn summary</h3>
+        <span className="muted">
+          {[duration, tokens].filter((part) => part.length > 0).join(" · ")}
+        </span>
+      </header>
+      {summary.files.length > 0 ? (
+        <div className="turn-summary__section">
+          <h4>Files</h4>
+          <ul className="turn-summary__files">
+            {summary.files.map((file) => (
+              <li key={file.path}>
+                <code className="turn-summary__path">{file.path}</code>
+                <span className="ok-text">+{file.added}</span>
+                <span className="bad-text">−{file.removed}</span>
+                {file.isNew ? <span className="tag tag--plan">new</span> : null}
+                {file.isDeleted ? <span className="tag tag--warn">deleted</span> : null}
+                {onOpenChanges !== undefined ? (
+                  <button
+                    type="button"
+                    className="button button--ghost button--small"
+                    aria-label={`Open the Changes tab for ${file.path}`}
+                    onClick={onOpenChanges}
+                  >
+                    Changes
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {summary.commands.length > 0 ? (
+        <div className="turn-summary__section">
+          <h4>Commands</h4>
+          <ul className="turn-summary__commands">
+            {summary.commands.map((command, index) => (
+              <li key={`${command.label}-${index}`}>
+                <code>{command.label}</code>
+                {command.exitCode !== null ? (
+                  <span className={cx("badge", command.exitCode === 0 ? "badge--ok" : "badge--failed")}>
+                    exit {command.exitCode}
+                  </span>
+                ) : command.failed ? (
+                  <span className="badge badge--failed">failed</span>
+                ) : (
+                  <span className="badge badge--muted">exit not recorded</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {summary.tests.length > 0 ? (
+        <div className="turn-summary__section">
+          <h4>Tests</h4>
+          <ul className="turn-summary__tests">
+            {summary.tests.map((test) => (
+              <li key={test.label}>
+                <span className={cx("badge", test.status === "passed" ? "badge--ok" : test.status === "failed" ? "badge--failed" : "badge--muted")}>
+                  {test.status}
+                </span>
+                <span>{test.label}</span>
+                {test.detail.length > 0 ? <span className="muted">{test.detail}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function MessageRow({ message }: { readonly message: DisplayMessage }): React.ReactElement | null {
   const role = safeText(message?.role);
   const content = safeText(message?.content);
@@ -779,10 +887,18 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
   const live = message?.live === true;
   const toolLines = toolCallLines(message?.toolCalls);
   if (role === "summary") {
+    // WEB-24 F12: the synthetic "not executed: turn ended" reply and Track F's
+    // "turn ended before the finish call was executed" reply are never rows;
+    // a real legacy finish summary renders IN FULL, never truncated.
+    if (isSuppressedFinishReplyText(content)) {
+      return null;
+    }
     return (
-      <article className="message message--summary" aria-label="Turn summary">
+      <article className="message message--summary" aria-label="Finish summary">
         <span className="tag tag--plan">summary</span>
-        <span className="muted">{content.length > 0 ? content : "turn ended"}</span>
+        <div className="message__body message__body--finish">
+          {html.length > 0 ? <MarkdownBlock html={html} /> : renderLiveAnswer(content)}
+        </div>
       </article>
     );
   }
@@ -1131,6 +1247,7 @@ export function ChatView({
   question,
   planApproved = false,
   live,
+  turnSummary = null,
   regenerateUnavailable = false,
   streamText,
   busyLabel,
@@ -1339,6 +1456,7 @@ export function ChatView({
             ) : null}
           </>
         )}
+        {!turnActive ? <TurnSummaryCard summary={turnSummary ?? { files: [], commands: [], tests: [], durationMs: null, promptTokens: null, completionTokens: null, totalTokens: null, hasData: false }} onOpenChanges={onOpenChanges} /> : null}
         {!turnActive && lastAssistant !== undefined ? (
           <div className="action-row action-row--history">
             <button
