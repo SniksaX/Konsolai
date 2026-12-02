@@ -62,6 +62,24 @@ func (r *Runner) beginTrajectory(sessionID string) *trajectoryTrace {
 	}
 }
 
+// callTrace returns the client callback of the running turn, or nil when no
+// recorder is armed.
+func (r *Runner) callTrace() func(llm.CallTrace) {
+	if r == nil || r.trace == nil {
+		return nil
+	}
+	return r.trace.onCall
+}
+
+// endTrajectory drops the recorder; a pending trace of a discarded final call
+// is simply forgotten.
+func (r *Runner) endTrajectory() {
+	if r == nil {
+		return
+	}
+	r.trace = nil
+}
+
 // onCall receives one completed model call from the client trace callback.
 // Every completed call reaches a live page sink; only a call that produced a
 // stored assistant message becomes a row (onAssistantMessage).
