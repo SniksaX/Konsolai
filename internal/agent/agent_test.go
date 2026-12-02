@@ -352,7 +352,7 @@ func TestPlanGateBlocksMutating(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rep.lastTool()
-	if !strings.Contains(got.Content, "call propose_plan first") {
+	if !strings.Contains(got.Content, "locked until a plan is approved; call propose_plan") {
 		t.Fatalf("%q", got.Content)
 	}
 	if _, err := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(err) {
@@ -1401,7 +1401,7 @@ func TestHardExploreStopDropsTools(t *testing.T) {
 	}
 	found := false
 	for _, m := range rep.reqs[3] {
-		if m.Role == llm.RoleUser && m.Content == ToolsGoneNote {
+		if m.Role == llm.RoleSystem && m.Content == ToolsGoneNote {
 			found = true
 		}
 	}
@@ -1440,7 +1440,7 @@ func TestHardExploreStopBuildKeepsProposePlan(t *testing.T) {
 	}
 	found := false
 	for _, m := range rep.reqs[3] {
-		if m.Role == llm.RoleUser && m.Content == ForcedPlanNote {
+		if m.Role == llm.RoleSystem && m.Content == ForcedPlanNote {
 			found = true
 		}
 	}
@@ -1789,7 +1789,7 @@ func TestPrePlanExploreCountsEveryStep(t *testing.T) {
 	blocked := false
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleTool && strings.Contains(m.Content, "call propose_plan first") {
+			if m.Role == llm.RoleTool && strings.Contains(m.Content, "locked until a plan is approved; call propose_plan") {
 				blocked = true
 			}
 		}
@@ -1878,7 +1878,7 @@ func TestDocsNudgeFiresOnce(t *testing.T) {
 		t.Fatal("no requests")
 	}
 	for _, m := range rep.reqs[len(rep.reqs)-1] {
-		if m.Role == llm.RoleUser && m.Content == DocsFileNote {
+		if m.Role == llm.RoleSystem && m.Content == DocsFileNote {
 			n++
 		}
 	}
@@ -1907,10 +1907,10 @@ func TestDocsExportNudge(t *testing.T) {
 	found := false
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleUser && m.Content == DocsExportNote {
+			if m.Role == llm.RoleSystem && m.Content == DocsExportNote {
 				found = true
 			}
-			if m.Role == llm.RoleUser && m.Content == DocsFileNote {
+			if m.Role == llm.RoleSystem && m.Content == DocsFileNote {
 				t.Fatal("want export_doc nudge, got generic docs note")
 			}
 		}
@@ -2281,7 +2281,7 @@ func TestPostPlanNoteAtFour(t *testing.T) {
 	found := false
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleUser && m.Content == PostPlanNote {
+			if m.Role == llm.RoleSystem && m.Content == PostPlanNote {
 				found = true
 			}
 		}
@@ -2360,7 +2360,7 @@ func TestPostPlanResetOnMutation(t *testing.T) {
 	}
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleUser && m.Content == PostPlanNote {
+			if m.Role == llm.RoleSystem && m.Content == PostPlanNote {
 				t.Fatal("note should reset after write_file")
 			}
 		}
@@ -2388,7 +2388,7 @@ func TestDocsExportNoteAfterWrite(t *testing.T) {
 	found := false
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleUser && m.Content == DocsExportNote {
+			if m.Role == llm.RoleSystem && m.Content == DocsExportNote {
 				found = true
 			}
 		}
@@ -2466,7 +2466,7 @@ func TestPostPlanDocsFileNote(t *testing.T) {
 	found := false
 	for _, msgs := range rep.reqs {
 		for _, m := range msgs {
-			if m.Role == llm.RoleUser && strings.Contains(m.Content, "docs/OVERVIEW.md") && strings.Contains(m.Content, "write_file") {
+			if m.Role == llm.RoleSystem && strings.Contains(m.Content, "docs/OVERVIEW.md") && strings.Contains(m.Content, "write_file") {
 				found = true
 			}
 		}
@@ -2574,8 +2574,8 @@ func TestExportDocUnknownContentRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rep.lastTool()
-	if !strings.Contains(got.Content, "unknown field") {
-		t.Fatalf("want unknown field reject, got %q", got.Content)
+	if !strings.Contains(got.Content, "invalid arguments for export_doc") {
+		t.Fatalf("want the model-facing invalid-arguments message, got %q", got.Content)
 	}
 }
 
@@ -2743,7 +2743,7 @@ func TestShellStillRequiresPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rep.lastTool()
-	if !strings.Contains(got.Content, "call propose_plan first") {
+	if !strings.Contains(got.Content, "locked until a plan is approved; call propose_plan") {
 		t.Fatalf("%q", got.Content)
 	}
 }
@@ -2770,7 +2770,7 @@ func TestAcceptedPlanAllowsShell(t *testing.T) {
 	if shell == "" {
 		t.Fatal("shell did not run")
 	}
-	if strings.Contains(shell, "call propose_plan first") {
+	if strings.Contains(shell, "locked until a plan is approved; call propose_plan") {
 		t.Fatalf("%q", shell)
 	}
 }
