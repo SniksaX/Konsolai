@@ -14,6 +14,8 @@ export interface TopBarProps {
   readonly tab: ViewTab;
   readonly turnActive: boolean;
   readonly stopping?: boolean;
+  /** WEB-21: a pending question is waiting for the user. */
+  readonly waitingForAnswer?: boolean;
   readonly streamState?: StreamState;
   readonly onTab: (tab: ViewTab) => void;
   readonly onToggleSidebar: () => void;
@@ -33,6 +35,7 @@ export function TopBar({
   tab,
   turnActive,
   stopping = false,
+  waitingForAnswer = false,
   streamState = "connecting",
   onTab,
   onToggleSidebar,
@@ -79,7 +82,11 @@ export function TopBar({
             <h1>{title}</h1>
             {session !== null ? (
               <span className={cx("badge", `badge--${session.status}`)}>
-                {turnActive ? (
+                {waitingForAnswer ? (
+                  <React.Fragment>
+                    <span className="pulse-dot" aria-hidden="true" /> waiting for you
+                  </React.Fragment>
+                ) : turnActive ? (
                   <React.Fragment>
                     <span className="pulse-dot" aria-hidden="true" /> running
                   </React.Fragment>
