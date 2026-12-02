@@ -776,12 +776,17 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown approval mode")
 		return
 	}
-	if req.Workspace != "" && !filepath.IsAbs(req.Workspace) {
-		writeError(w, http.StatusBadRequest, "bad_request", "workspace must be an absolute path")
-		return
-	}
 	if req.Workspace != "" {
-		req.Workspace = filepath.Clean(req.Workspace)
+		// The turn workspace uses exactly the file-browser confinement (R5):
+		// absolute, existing, symlink-resolved, inside $HOME or /tmp, never a
+		// sensitive directory. The refusal carries the same status/code and a
+		// path-free message as GET /api/fs/list.
+		resolved, pathErr := s.resolveWorkspacePath(req.Workspace)
+		if pathErr != nil {
+			pathErr.write(w)
+			return
+		}
+		req.Workspace = resolved
 	}
 
 	s.turnMu.Lock()
@@ -840,7 +845,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 		if err != nil {
 			return "", "", http.StatusNotFound, "not_found", "session not found"
 		}
-		if req.Workspace != "" && filepath.Clean(req.Workspace) != filepath.Clean(sess.CWD) {
+		if req.Workspace != "" && !sameWorkspace(req.Workspace, sess.CWD) {
 			return "", "", http.StatusBadRequest, "bad_request", "workspace does not match the session"
 		}
 		return req.SessionID, sess.CWD, 0, "", ""
@@ -867,6 +872,19 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 		return "", "", http.StatusInternalServerError, "", ""
 	}
 	return id, cwd, 0, "", ""
+}
+
+// sameWorkspace compares two directories after symlink resolution, so the
+// stored session cwd and a re-supplied workspace name the same directory even
+// when one path uses a symlinked prefix.
+func sameWorkspace(a, b string) bool {
+	resolve := func(p string) string {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Clean(real)
+		}
+		return filepath.Clean(p)
+	}
+	return resolve(a) == resolve(b)
 }
 
 // mainModelID is the configured main model id the bootstrap models list carries
