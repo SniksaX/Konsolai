@@ -52,6 +52,8 @@ export interface Bootstrap {
   readonly active_turns?: readonly ActiveTurn[];
   /** v0.8 R11: terminal palettes exported by the server (amber first). */
   readonly themes?: readonly ThemeInfo[];
+  /** WEB-24 F13: the effective theme from bootstrap (symmetric with appearance). */
+  readonly theme?: ThemePreference;
   /** v0.8 R11: appearance mode from the current config. */
   readonly appearance?: AppearanceInfo;
   /** v0.8 R3: the process default approval mode. */
@@ -646,6 +648,12 @@ export interface FsMkdirResponse {
 }
 
 /** v0.8 R11: one exported terminal palette. Colors are CSS-ready strings. */
+/** WEB-24 F13: bootstrap.theme = {current, options}; current defaults to amber. */
+export interface ThemePreference {
+  readonly current: string;
+  readonly options: readonly string[];
+}
+
 export interface ThemeInfo {
   readonly name: string;
   readonly label: string;
