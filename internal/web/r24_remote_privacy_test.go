@@ -119,7 +119,9 @@ func r24OneShotProfile(t *testing.T) config.Profile {
 // yes proceeds. No network is contacted because the gate refuses before the call.
 func TestR24OneShotRemoteGateIgnoresAssumeYes(t *testing.T) {
 	profile := r24OneShotProfile(t)
-	role := profile.Roles.Main
+	// The gate's role argument names the served role, not the model: the turn
+	// passes "main"/"fast" (see internal/turn applyRemotePolicy).
+	role := "main"
 	model := profile.Roles.Main
 	if _, ok := profile.Models[model]; !ok {
 		t.Fatalf("the profile has no model %q (models %v)", model, profile.Models)
