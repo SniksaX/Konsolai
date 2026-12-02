@@ -8,13 +8,20 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/web"
 )
 
 // The R2 regenerate contract: GET /api/sessions/{id}/regenerate reports whether
@@ -129,11 +136,42 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// startRegenerateServer is the real web chain whose runner records into the
+// same in-memory session service the routes serve: the regenerate transcript
+// reads must see the turn writes. The stock approval helper uses a guard with
+// no service, which is enough for approval frames but not for a stored
+// transcript.
+func startRegenerateServer(t *testing.T, decision string, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	projectDir := t.TempDir()
+	t.Chdir(projectDir)
+	client, provider, endpoint := testsupport.NewProvider(t, decision, replies...)
+	profile := approvalProfile(endpoint)
+	svc := session.NewMemory(session.MemoryOptions{})
+	runtime := corestate.New(corestate.Options{})
+	startTurn := app.WebStarter(app.WebStarterOptions{
+		Profile: profile, Client: client, Mem: memory.NewGuardService(svc, nil),
+		Runtime: runtime, Version: "test", CWD: projectDir,
+	})
+	srv, err := web.New(web.Options{
+		Sessions: svc, CWD: projectDir, Profile: profile.Name, Version: "test", History: "not-saved",
+		Approval: "ask", Models: []web.Model{{Name: "main", Model: "test"}}, StartTurn: startTurn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httptest.NewServer(srv.Handler())
+	t.Cleanup(h.Close)
+	t.Cleanup(srv.Shutdown)
+	browser := approvalExchange(t, srv, h.URL)
+	return &approvalServer{t: t, base: h.URL, browser: browser, projectDir: projectDir, srv: srv, provider: provider, sessions: svc}
+}
+
 // TestRegenerateReplacesTheAnswer drives the whole flow: an answer turn is
 // stored, the page regenerates it, and the transcript keeps exactly one user
 // row while the assistant row is the new answer.
 func TestRegenerateReplacesTheAnswer(t *testing.T) {
-	server := startApprovalServerDecision(t, approvalAnswerDecision,
+	server := startRegenerateServer(t, approvalAnswerDecision,
 		testsupport.ContentMessage("first answer"),
 		testsupport.ContentMessage("regenerated answer"),
 	)
@@ -188,7 +226,7 @@ func TestRegenerateReplacesTheAnswer(t *testing.T) {
 // TestRegenerateNotFound covers the two 404s: an unknown session and a session
 // with no user message to reuse.
 func TestRegenerateNotFound(t *testing.T) {
-	server := startApprovalServerDecision(t, approvalAnswerDecision)
+	server := startRegenerateServer(t, approvalAnswerDecision)
 	if status, _, raw := server.getRegenerateInfo("missing"); status != http.StatusNotFound {
 		t.Fatalf("GET unknown: status %d body %s", status, raw)
 	}
@@ -206,7 +244,7 @@ func TestRegenerateNotFound(t *testing.T) {
 
 // TestRegenerateBadBody: the body must be a JSON object; anything else is 400.
 func TestRegenerateBadBody(t *testing.T) {
-	server := startApprovalServerDecision(t, approvalAnswerDecision)
+	server := startRegenerateServer(t, approvalAnswerDecision)
 	id := server.createSession("bad body")
 	server.appendStoredMessage(id, "user", "hello")
 	for _, body := range []string{`{`, `[`, `{"undo_files":"yes"}`} {
@@ -219,12 +257,13 @@ func TestRegenerateBadBody(t *testing.T) {
 // TestRegenerateRunning: the session's running turn blocks both routes with the
 // documented 409 message, and nothing is deleted.
 func TestRegenerateRunning(t *testing.T) {
-	server := startApprovalServer(t, writeMakefileTurn()...)
+	server := startRegenerateServer(t, approvalActDecision, writeMakefileTurn()...)
 	turnID, sessionID := server.postTurnIDs("write a Makefile", "")
 	stream := server.openEvents()
 	defer stream.close()
 	nextQuestion(t, stream, "plan_approval")
 
+	before, _ := server.sessions.LoadMessages(context.Background(), sessionID)
 	status, _, raw := server.getRegenerateInfo(sessionID)
 	if status != http.StatusConflict || !strings.Contains(string(raw), "a turn is running in this session; stop it first") {
 		t.Fatalf("GET running: status %d body %s", status, raw)
@@ -232,20 +271,19 @@ func TestRegenerateRunning(t *testing.T) {
 	if status, _, _, raw := server.postRegenerate(sessionID, `{}`); status != http.StatusConflict {
 		t.Fatalf("POST running: status %d body %s", status, raw)
 	}
-	before, _ := server.sessions.LoadMessages(context.Background(), sessionID)
-	server.cancelTurn(turnID)
-	stream.collectUntilClosed()
 	after, _ := server.sessions.LoadMessages(context.Background(), sessionID)
 	if len(before) != len(after) {
 		t.Fatalf("409 changed the transcript: before %d after %d", len(before), len(after))
 	}
+	server.cancelTurn(turnID)
+	stream.collectUntilClosed()
 }
 
 // TestRegenerateDeletesTailAndKeepsFiles: regenerate without undo_files deletes
 // the old answer's messages, actions and file-change rows, keeps the files on
 // disk, and appends the new answer.
 func TestRegenerateDeletesTailAndKeepsFiles(t *testing.T) {
-	server := startApprovalServerDecision(t, approvalAnswerDecision, testsupport.ContentMessage("fresh answer"))
+	server := startRegenerateServer(t, approvalAnswerDecision, testsupport.ContentMessage("fresh answer"))
 	id := server.createSession("tail")
 	server.seedConversation(id)
 	if status, info, raw := server.getRegenerateInfo(id); status != http.StatusOK || !info.CanRegenerate || info.FilesChanged != 1 || info.LastUserMessage != "second question" {
@@ -287,7 +325,7 @@ func TestRegenerateDeletesTailAndKeepsFiles(t *testing.T) {
 // since refuses the undo with 400 and leaves the transcript intact.
 func TestRegenerateUndoFiles(t *testing.T) {
 	t.Run("undo restores the file", func(t *testing.T) {
-		server := startApprovalServerDecision(t, approvalAnswerDecision, testsupport.ContentMessage("fresh answer"))
+		server := startRegenerateServer(t, approvalAnswerDecision, testsupport.ContentMessage("fresh answer"))
 		id := server.createSession("undo")
 		server.seedConversation(id)
 		status, _, sessionID, raw := server.postRegenerate(id, `{"undo_files":true}`)
@@ -309,7 +347,7 @@ func TestRegenerateUndoFiles(t *testing.T) {
 	})
 
 	t.Run("a modified file refuses the undo", func(t *testing.T) {
-		server := startApprovalServerDecision(t, approvalAnswerDecision)
+		server := startRegenerateServer(t, approvalAnswerDecision)
 		id := server.createSession("undo refused")
 		server.seedConversation(id)
 		if err := os.WriteFile(filepath.Join(server.projectDir, "notes.txt"), []byte("modified by hand"), 0o644); err != nil {
@@ -332,7 +370,7 @@ func TestRegenerateUndoFiles(t *testing.T) {
 // TestRegenerateBusyOnAnotherSession: while another session's turn runs, a
 // regenerate of an idle session is refused before it deletes anything.
 func TestRegenerateBusyOnAnotherSession(t *testing.T) {
-	server := startApprovalServer(t, writeMakefileTurn()...)
+	server := startRegenerateServer(t, approvalActDecision, writeMakefileTurn()...)
 	other := server.createSession("idle other")
 	server.appendStoredMessage(other, "user", "hello")
 	turnID, _ := server.postTurnIDs("write a Makefile", "")
