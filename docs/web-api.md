@@ -29,11 +29,11 @@
   "models": [{"name": "main", "model": "…", "remote": false, "status": "up|checking|offline"}],
   "approval": "ask|all_safe",
   "capabilities": {"web": true, "trajectory": true, "commands": true, "files": true},
-  "active_turn": null
+  "active_turns": []
 }
 ```
 `history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend.
-`active_turn` is the running turn of this process, or `null` when idle. Its shape is exactly the `GET /api/turns/active` body below, so a page that reloads can rebuild live state (attach to the turn stream, show the pending question, show Stop) before the first SSE frame arrives.
+Since v0.8 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
 
 ## Sessions
 
@@ -50,9 +50,9 @@ A stored user message always holds exactly the text the user sent: model-only co
  "actions": [{"seq": 2, "tool": "…", "kind": "…", "decision": "…", "is_error": false, "duration_ms": 0, "output": "…", "output_truncated": false, "output_bytes": 42}],
  "file_changes": [{"path": "…", "existed": true, "before_hash": "…", "after_hash": "…", "diff": "…", "diff_truncated": false, "diff_bytes": 42}],
  "has_more": false, "next_cursor": null,
- "active_turn": null}
+ "active_turns": []}
 ```
-`active_turn` is the running turn object (same shape as `GET /api/turns/active`) when this session owns it, and `null` otherwise.
+`active_turn` is the running turn object (same shape as a `GET /api/turns/active` item) when this session owns it, and `null` otherwise. The bootstrap carries the full `active_turns` list instead of a single object.
 `limit` is the page size for messages: the default is 200 and a value above 500 is clamped to 500; a value that is not an integer or is below 1 returns `400 {"error":{"code":"bad_request","message":"invalid limit"}}`. The first request returns the newest page; within one page the messages are oldest→newest, so the newest page still reads in order. `has_more` says an older page exists; `next_cursor` is the opaque cursor for it (send it back as `before`) and is `null` on the last page. A `before` value the server did not issue returns `400 {"error":{"code":"bad_request","message":"invalid cursor"}}`. Actions and file changes are bounded but not paged by this cursor: the response carries the newest 200 actions and the newest 100 file changes.
 A stored tool-role message content is capped at 8192 bytes: `content_truncated` is then `true`, `content_bytes` always carries the full stored size, and the content ends with `[content truncated: showing the first N of M bytes]`; `html` is rendered from the capped content. An action output is capped at the same 8192 bytes with `output_truncated`, `output_bytes` and the marker `[output truncated: showing the first N of M bytes]`. A file-change diff is capped at 65536 bytes with `diff_truncated`, `diff_bytes` and `[diff truncated: showing the first N of M bytes]`. `N` may be a few bytes below the cap so the cut stays on a UTF-8 boundary. The caps apply to the response only: stored rows are never modified. A store failure while loading the pages returns `500 {"error":{"code":"internal","message":"could not load session messages"}}`.
 `PATCH /api/sessions/{id}` body `{"title": "…"}` → `200 {"id": "…", "title": "…"}`. The title is stripped of unicode control runes and trimmed, and must then be 1–120 runes. `400` cases: `invalid title request` (malformed body or missing `title`), `title is required (1-120 characters)` (empty after trimming) and `title is too long (max 120 characters)`; all with code `bad_request`. An unknown or other-profile session returns `404 {"error":{"code":"not_found","message":"session not found"}}`; a store failure returns `500 {"error":{"code":"internal","message":"could not rename session"}}`. Only `sessions.title` changes.
@@ -107,7 +107,7 @@ The optional `approval` overrides the page approval mode for this turn: `ask` al
   "last_event_id": 17
 }
 ```
-`intent` is the intent the request carried (empty when the page sent none; the core routes it during the turn). `model` is the per-turn model name when chosen, else the configured main model id. `pending_question` is the same object the `question` SSE frame carries (see SSE) while the turn waits for the page, else `null`. `last_event_id` is the id of the newest frame in the turn's ring, usable as `Last-Event-ID` when reattaching. The same object is served as `active_turn` in the bootstrap and in the owning session's detail; both are `null` when idle.
+`intent` is the intent the request carried (empty when the page sent none; the core routes it during the turn). `model` is the per-turn model name when chosen, else the configured main model id. `pending_question` is the same object the `question` SSE frame carries (see SSE) while the turn waits for the page, else `null`. `last_event_id` is the id of the newest frame in the turn's ring, usable as `Last-Event-ID` when reattaching. The same object is served as the list item in `GET /api/turns/active`, in the bootstrap's `active_turns`, and as the owning session detail's `active_turn` (`null` when that session has none).
 
 `POST /api/turns/{id}/cancel` → `204` (the same cancellation as Ctrl+C). The turn always ends with exactly one `turn_ended` frame (`status: "aborted"`, `exit_code: 130`) followed by `stream_closed`, whatever it was doing at the time (model call, tool, pending question); the pending question is released and a later answer to it returns `400`. `404` is returned for an unknown turn id.
 
