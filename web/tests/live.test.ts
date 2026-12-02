@@ -734,7 +734,7 @@ function activeTurnJSON(overrides: Record<string, unknown> = {}): Record<string,
   return {
     turn_id: "turn-1",
     session_id: "session-1",
-    workspace: "/home/u/shop",
+    workspace: "/tmp/u/shop",
     status: "running",
     started_at: "2026-12-02T09:59:50Z",
     intent: "build",
@@ -751,7 +751,7 @@ function activeTurnJSON(overrides: Record<string, unknown> = {}): Record<string,
 test("readActiveTurns accepts the v0.8 list, the idle list and the old shapes", () => {
   const list = readActiveTurns({ turns: [activeTurnJSON(), activeTurnJSON({ turn_id: "turn-2", session_id: "session-2" })] });
   assert.equal(list.length, 2);
-  assert.equal(list[0]?.workspace, "/home/u/shop");
+  assert.equal(list[0]?.workspace, "/tmp/u/shop");
   assert.deepEqual(list[0]?.model_state, { phase: "streaming", tokens: 42, elapsed_ms: 2500 });
   assert.equal(list[0]?.running_tools?.length, 1);
   assert.equal(list[0]?.running_tools?.[0]?.waiting_for_answer, false);
