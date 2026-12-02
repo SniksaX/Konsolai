@@ -6,6 +6,10 @@ import assert from "node:assert/strict";
 import type { ProjectGroup } from "../src/types.ts";
 import {
   clearSummaryText,
+  mergeOptimisticSession,
+  OPTIMISTIC_SESSION_ID,
+  optimisticSessionTitle,
+  replaceOptimisticSessionId,
   countSessions,
   findProjectOfSession,
   findSession,
@@ -166,4 +170,45 @@ test("readRenamedTitle prefers the server echo", () => {
   assert.equal(readRenamedTitle({ id: "a" }, "draft"), "draft");
   assert.equal(readRenamedTitle(null, "draft"), "draft");
   assert.equal(readRenamedTitle("no", "draft"), "draft");
+});
+
+test("F6 the optimistic session row appears immediately and is replaced, not duplicated", () => {
+  const projects = [
+    {
+      id: "/home/u/shop",
+      name: "shop",
+      workspace: "/home/u/shop",
+      sessions: [{ id: "s1", title: "Old", status: "finished" as const, age_ms: 1000, updated_at: null }],
+    },
+  ];
+  const optimistic = { id: OPTIMISTIC_SESSION_ID, title: "Fix the retry", workspace: "/home/u/shop" };
+  const merged = mergeOptimisticSession(projects, optimistic);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.sessions.length, 2);
+  assert.equal(merged[0]?.sessions[0]?.title, "Fix the retry");
+  assert.equal(merged[0]?.sessions[0]?.status, "active");
+  // The server row with the optimistic id replaces it without duplicating.
+  const withServerRow = [
+    {
+      id: "/home/u/shop",
+      name: "shop",
+      workspace: "/home/u/shop",
+      sessions: [
+        { id: OPTIMISTIC_SESSION_ID, title: "Fix the retry", status: "active" as const, age_ms: 0, updated_at: null },
+        ...(merged[0]?.sessions ?? []),
+      ],
+    },
+  ];
+  assert.equal(mergeOptimisticSession(withServerRow, optimistic), withServerRow);
+  // After the real id is known the optimistic state carries that id.
+  const replaced = replaceOptimisticSessionId(optimistic, "s2", "Fix the retry");
+  assert.equal(replaced?.id, "s2");
+  assert.equal(mergeOptimisticSession(projects, replaced)[0]?.sessions[0]?.id, "s2");
+  // No project yet: a placeholder workspace group is created.
+  const emptyMerge = mergeOptimisticSession([], optimistic);
+  assert.equal(emptyMerge[0]?.workspace, "/home/u/shop");
+  assert.equal(mergeOptimisticSession(projects, null), projects);
+  assert.equal(optimisticSessionTitle("  Fix the retry  "), "Fix the retry");
+  assert.equal(optimisticSessionTitle("   "), "New session");
+  assert.equal([...optimisticSessionTitle("x".repeat(120))].length, 80);
 });
