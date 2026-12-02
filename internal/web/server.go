@@ -152,8 +152,6 @@ type Server struct {
 	handlers  http.Handler
 
 	turnMu sync.Mutex
-	active *liveTurn
-	last   *liveTurn
 	// turns is the active turn per session id: one turn per session, at most
 	// maxTurns at once. recent keeps the last finished turns, bounded, so a
 	// reattaching page can still replay the turn it had open.
@@ -336,7 +334,7 @@ func (s *Server) routes() http.Handler {
 	// History management and the page command API. The history routes are
 	// method specific, so they never shadow the legacy GET /api/sessions/{id}.
 	s.historyRoutes(mux)
-	commandRoutes(mux, s.opts.Commands, func() bool { return s.activeTurnView() != nil })
+	commandRoutes(mux, s.opts.Commands, func() bool { return s.activeTurnCount() > 0 })
 	for _, register := range extraRoutes {
 		register(s, mux)
 	}
@@ -450,12 +448,12 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
 		"capabilities": map[string]bool{"web": true, "trajectory": true, "commands": true, "files": true},
-		// active_turn lets a page that just opened attach to a turn it did not
-		// start; null means the process is idle.
-		"active_turn": s.activeTurnView(),
+		// active_turns lets a page that just opened attach to the turns it did
+		// not start; an empty list means the process is idle.
+		"active_turns": s.activeTurnViews(),
 	}
-	// Themes, appearance and the approval mode come from the settings feature
-	// files (R9/R11) without editing the bootstrap shape here.
+	// Themes, appearance, the approval mode and other settings come from the
+	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
 		payload[k] = v
 	}
@@ -708,17 +706,16 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
-// Shutdown cancels the active turn (if any) and releases its pending
-// questions. The server stops listening; a second signal is the caller's
-// decision.
+// Shutdown cancels every active turn and releases their pending questions.
+// The server stops listening; a second signal is the caller's decision.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
 	}
 	s.turnMu.Lock()
-	lt := s.active
+	turns := s.activeTurnsLocked()
 	s.turnMu.Unlock()
-	if lt != nil {
+	for _, lt := range turns {
 		lt.cancel()
 	}
 }
