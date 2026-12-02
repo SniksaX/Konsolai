@@ -32,6 +32,8 @@ export interface LiveActivity {
   readonly durationNs: number | null;
   readonly reason: string | null;
   readonly inPlan: boolean;
+  /** Wall-clock start of a running tool, for the elapsing label. */
+  readonly startedAtMs?: number | null;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -1263,6 +1265,7 @@ function applyFrame(
       if (activity === null) {
         return state;
       }
+      const started = { ...activity, startedAtMs: now };
       const toolEvent = trajectoryEvent(
         `live-tool-${activity.id}`,
         "TOOL",
@@ -1273,7 +1276,7 @@ function applyFrame(
       );
       return {
         ...state,
-        activity: upsertActivity(state.activity, activity),
+        activity: upsertActivity(state.activity, started),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
         liveActions: state.liveActions + 1,
       };
@@ -1300,6 +1303,7 @@ function applyFrame(
         durationNs,
         reason: null,
         inPlan: existing?.inPlan ?? false,
+        startedAtMs: existing?.startedAtMs ?? null,
       };
       const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
       const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
