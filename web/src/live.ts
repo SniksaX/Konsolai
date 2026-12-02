@@ -920,6 +920,25 @@ export function clearActiveTurn(state: LiveState, reason: string | null = null):
   return withNotice(next, { level: "warn", text: reason });
 }
 
+/**
+ * F4: a send that fails before the server started a turn keeps no phantom
+ * prompt: the optimistic user bubble and the pending turn are removed.
+ */
+export function abandonTurn(state: LiveState): LiveState {
+  return createLiveState(state.nowMs);
+}
+
+/**
+ * F10: once the stored conversation is reloaded after a turn, the per-session
+ * live activity/trajectory/outcome is cleared so the stored messages cannot be
+ * shown twice. The plan and answered questions are kept because the approved
+ * plan still collapses in place (R4).
+ */
+export function settleStoredTurn(state: LiveState): LiveState {
+  const fresh = createLiveState(state.nowMs);
+  return { ...fresh, plan: state.plan, answered: state.answered };
+}
+
 export function setStopping(state: LiveState, value: boolean): LiveState {
   return { ...state, stopping: value };
 }
@@ -1154,7 +1173,17 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
   const data: Record<string, unknown> | null = isRecord(frame["data"]) ? frame["data"] : null;
   const rawId = str(frame["id"]).trim();
   const frameId = /^\d+$/.test(rawId) ? Number(rawId) : null;
-  const next = applyFrame(state, type as StreamEventType, data, at, frameId);
+  // F6c: a frame means the stream is delivering again; drop the stale
+  // "reconnecting" notice instead of leaving it in the conversation.
+  const base =
+    state.reconnecting && type !== "stream_closed"
+      ? {
+          ...state,
+          reconnecting: false,
+          notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
+        }
+      : state;
+  const next = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (next === state) {
     return state;
   }
