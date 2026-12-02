@@ -172,9 +172,24 @@ type DiffStat struct {
 	Files []string `json:"files"`
 }
 
-// FileChanged reports one changed file.
+// FileChanged reports one changed file. The v0.8 live contract carries the
+// path relative to the session cwd, whether the file is new or deleted, the
+// line deltas, and the server-capped unified diff with the truncation flags, so
+// a page can show the change the moment it happens.
+//
+// Kind/Additions/Deletions are the historical fields; they stay for existing
+// constructors and are never emitted (both are empty on the frames the core
+// publishes), so a page sees only the contract keys.
 type FileChanged struct {
-	Path      string `json:"path"`
+	Path          string `json:"path"`
+	IsNew         bool   `json:"is_new"`
+	IsDeleted     bool   `json:"is_deleted"`
+	LinesAdded    int    `json:"lines_added"`
+	LinesRemoved  int    `json:"lines_removed"`
+	Diff          string `json:"diff"`
+	Truncated     bool   `json:"truncated"`
+	OriginalBytes int    `json:"original_bytes"`
+	// Historical fields, kept for existing constructors; never set by the core.
 	Kind      string `json:"kind,omitempty"`
 	Additions int    `json:"additions,omitempty"`
 	Deletions int    `json:"deletions,omitempty"`
