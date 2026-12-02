@@ -10,6 +10,8 @@ import { renderToString } from "react-dom/server";
 import { ChatView, Composer } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { ChangesView } from "../src/components/ChangesView";
+import { RunningIndicator, RunningList } from "../src/components/RunningIndicator";
+import { RightPanel } from "../src/components/RightPanel";
 import { MarkdownBlock } from "../src/components/CodeBlock";
 import { CollapsibleText } from "../src/components/CollapsibleText";
 import { CommandResultView, ResultItemCard } from "../src/components/CommandResultView";
@@ -31,6 +33,7 @@ import type {
   SessionDetail,
   TrajectoryEvent,
 } from "../src/types";
+import type { RunningTurnView } from "../src/turns";
 
 const NOW = 1_700_000_000_000;
 const NOW_ISO = new Date(NOW).toISOString();
@@ -425,30 +428,84 @@ test("TrajectoryView shows a running duration for a live event", () => {
 // TopBar / Sidebar (C3 and C6)
 // ---------------------------------------------------------------------------
 
-test("TopBar shows the model name when the model id is empty, never ONLINE ONLINE", () => {
-  const bootstrapWithEmptyId = {
-    ...BOOTSTRAP,
-    models: [
-      { name: "main", model: "", remote: false, status: "online" },
-      { name: "ONLINE", model: "", remote: false, status: "online" },
-    ],
-  } as unknown as Bootstrap;
+test("R7 TopBar shows one title, one status and no model/connection duplicates", () => {
+  const views: readonly RunningTurnView[] = [runningView(), runningView({ turnId: "turn-2", sessionId: "session-2" })];
   const html = renderToString(
     React.createElement(TopBar, {
-      bootstrap: bootstrapWithEmptyId,
+      bootstrap: BOOTSTRAP,
       session: SESSION,
       tab: "chat",
-      turnActive: false,
+      turnActive: true,
+      waitingForAnswer: true,
+      runningViews: views,
+      connection: null,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      onStop: () => undefined,
+      onFocusTurn: () => undefined,
+      onStopTurn: () => undefined,
+      onTogglePanel: () => undefined,
+    }),
+  );
+  assert.match(html, /Fix the retry/);
+  assert.match(html, /waiting for you/);
+  assert.equal(html.includes("running</span>") && html.includes('data-status="running"'), false);
+  // The models live only in the composer (R7): no chip/pill in the top bar.
+  assert.equal(html.includes("model-chip"), false);
+  assert.equal(html.includes("qwen3-coder-30b"), false);
+  assert.equal(html.includes("history saved"), false);
+  assert.match(html, /2(<!-- -->)?\s*running/);
+  // The dropdown is collapsed in SSR; the rows are covered by the RunningList test.
+  assert.match(html, /running-indicator__toggle/);
+  // Idle connection state is hidden; reconnecting/offline is shown.
+  assert.equal(html.includes(">live<"), false);
+  const reconnecting = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: true,
+      connection: "reconnecting",
       onTab: () => undefined,
       onToggleSidebar: () => undefined,
       onNewSession: () => undefined,
     }),
   );
-  assert.match(html, /model-chip__name">main</);
-  assert.match(html, /model-chip__name">ONLINE</);
-  // The role chip is omitted when it would repeat the label, so a bare
-  // "ONLINE ONLINE" pair is impossible.
-  assert.equal(html.includes('<span class="model-chip__name">ONLINE</span><span class="model-chip__role">ONLINE</span>'), false);
+  assert.match(reconnecting, /reconnecting/);
+});
+
+test("R13 RunningIndicator and RunningList show phases, live output and stops", () => {
+  const views: readonly RunningTurnView[] = [
+    runningView({
+      phase: "streaming",
+      tokens: 42,
+      tools: [
+        {
+          id: "call-1",
+          tool: "run_shell",
+          summary: "go test ./...",
+          elapsedMs: 1500,
+          waitingForAnswer: false,
+          output: "ok   pkg\t0.2s",
+          truncated: false,
+        },
+      ],
+    }),
+    runningView({ turnId: "turn-2", sessionId: "session-2", waitingForAnswer: true, phase: "thinking" }),
+  ];
+  const indicator = renderToString(
+    React.createElement(RunningIndicator, { views, onFocus: () => undefined, onStop: () => undefined }),
+  );
+  assert.match(indicator, /2(<!-- -->)?\s*running/);
+  assert.match(indicator, /aria-expanded="false"/);
+
+  const list = renderToString(React.createElement(RunningList, { views, onFocus: () => undefined, onStop: () => undefined }));
+  assert.match(list, /run_shell/);
+  assert.match(list, /ok   pkg/);
+  assert.match(list, /waiting for your answer/);
+  assert.match(list, /aria-label="Show the running turn in shop"/);
+  assert.match(list, /aria-label="Stop the turn in shop"/);
 });
 
 test("TopBar renders Stop whenever a turn is active, with stopping state", () => {
@@ -502,37 +559,106 @@ test("TopBar renders malformed bootstrap and models without throwing", () => {
   assert.ok(html.length > 0);
 });
 
-test("Sidebar pluralizes the session count and falls back to the model name", () => {
-  const one = renderToString(
-    React.createElement(Sidebar, {
-      bootstrap: { ...BOOTSTRAP, models: [{ name: "main", model: "", remote: false, status: "online" }] } as unknown as Bootstrap,
-      projects: [{ id: "p", name: "demo", sessions: [{ id: "s", title: "Only", status: "finished", age_ms: 0, updated_at: NOW_ISO }] }],
-      selectedId: "s",
-      search: "",
-      onSearch: () => undefined,
-      onSelect: () => undefined,
-      onNewSession: () => undefined,
-      onClose: () => undefined,
-    }),
-  );
-  assert.match(one, /1 session/);
-  assert.match(one, /model-pill/);
-  assert.match(one, />main</);
-  assert.equal(one.includes(">ONLINE<"), false);
-
-  const none = renderToString(
+test("R7/R8 Sidebar marks running sessions, stops them and drops duplicate footer facts", () => {
+  const project = {
+    id: "p1",
+    name: "shop",
+    sessions: [{ id: "s1", title: "Fix the retry", status: "active", age_ms: 0, updated_at: NOW_ISO }],
+  };
+  const html = renderToString(
     React.createElement(Sidebar, {
       bootstrap: BOOTSTRAP,
-      projects: [],
-      selectedId: null,
+      projects: [project],
+      selectedId: "s1",
       search: "",
       onSearch: () => undefined,
       onSelect: () => undefined,
       onNewSession: () => undefined,
       onClose: () => undefined,
+      onRenameSession: () => undefined,
+      onDeleteSession: () => undefined,
+      onClearHistory: () => undefined,
+      runningSessions: new Set(["s1"]),
+      runningViews: [runningView({ sessionId: "s1" })],
+      onFocusSession: () => undefined,
+      onStopTurn: () => undefined,
+    } as never),
+  );
+  assert.match(html, /running/);
+  assert.match(html, /aria-label="Stop the turn in Fix the retry"/);
+  assert.match(html, /Running/);
+  assert.match(html, /Clear history…/);
+  // R7: no model pills, no history/version/session-count duplicates.
+  assert.equal(html.includes("model-pill"), false);
+  assert.equal(html.includes("history saved"), false);
+  assert.equal(html.includes("history not saved"), false);
+  assert.equal(html.includes("v0.7.0"), false);
+  assert.equal(html.includes(" sessions</span>"), false);
+});
+
+test("R4/R13 RightPanel shows the plan progress and the Running section", () => {
+  const live = {
+    ...sessionLive(),
+    plan: { summary: "Fix the retry", files: ["internal/upload/worker.go", "docs/guide.md"], commands: ["go build ./..."] },
+    liveFileChanges: [
+      {
+        path: "internal/upload/worker.go",
+        isNew: false,
+        isDeleted: false,
+        linesAdded: 3,
+        linesRemoved: 1,
+        diff: "+x",
+        truncated: false,
+        originalBytes: 10,
+      },
+    ],
+  };
+  const views = [
+    runningView({
+      tools: [
+        {
+          id: "call-1",
+          tool: "run_shell",
+          summary: "go test ./...",
+          elapsedMs: 1200,
+          waitingForAnswer: false,
+          output: "ok",
+          truncated: false,
+        },
+      ],
+    }),
+  ];
+  const open = renderToString(
+    React.createElement(RightPanel, {
+      open: true,
+      plan: { summary: "Fix the retry", files: ["internal/upload/worker.go", "docs/guide.md"], commands: ["go build ./..."] },
+      live,
+      views,
+      onFocus: () => undefined,
+      onStop: () => undefined,
+      onClose: () => undefined,
+    } as never),
+  );
+  assert.match(open, /Details/);
+  assert.match(open, /internal\/upload\/worker\.go/);
+  assert.match(open, /plan-progress__item--done/);
+  assert.match(open, /plan-progress__item--current/);
+  assert.match(open, /Running/);
+  assert.match(open, /run_shell/);
+  assert.match(open, /aria-label="Close details"/);
+  const empty = renderToString(
+    React.createElement(RightPanel, {
+      open: true,
+      plan: null,
+      live: undefined,
+      views: [],
+      onFocus: () => undefined,
+      onStop: () => undefined,
+      onClose: () => undefined,
     }),
   );
-  assert.match(none, /0 sessions/);
+  assert.match(empty, /Nothing is running/);
+  assert.equal(renderToString(React.createElement(RightPanel, { open: false, plan: null, live: undefined, views: [], onFocus: () => undefined, onStop: () => undefined, onClose: () => undefined })), "");
 });
 
 // ---------------------------------------------------------------------------
@@ -1610,3 +1736,51 @@ test("R1 the regenerate controls use the rotate icon, not a check mark", () => {
   }
   assert.equal(html.includes("regenerate-icon"), true);
 });
+
+test("R13 a running tool line in the chat opens the running details", () => {
+  const html = renderChat({
+    activity: [
+      { id: "call-1", tool: "read_file", summary: "read internal/upload/worker.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: NOW },
+    ],
+    onFocusRunning: () => undefined,
+  });
+  assert.match(html, /tool-line__focus/);
+  assert.match(html, /aria-label="Show the running read_file"/);
+  const without = renderChat({
+    activity: [
+      { id: "call-1", tool: "read_file", summary: "read internal/upload/worker.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: NOW },
+    ],
+  });
+  assert.equal(without.includes("tool-line__focus"), false);
+});
+
+test("R7 the composer model selector carries the status and remote marker", () => {
+  const html = renderChat({
+    models: [
+      { name: "main", model: "qwen3-coder-30b", remote: false, status: "online" },
+      { name: "cloud", model: "remote-model", remote: true, status: "degraded" },
+    ] as never,
+  });
+  assert.match(html, /composer__model-status/);
+});
+
+function runningView(overrides: Partial<RunningTurnView> = {}): RunningTurnView {
+  return {
+    turnId: "turn-1",
+    sessionId: "session-1",
+    workspace: "/home/u/shop",
+    model: "main",
+    phase: "thinking",
+    tokens: 0,
+    elapsedMs: 2500,
+    waitingForAnswer: false,
+    pendingQuestion: null,
+    stopping: false,
+    tools: [],
+    ...overrides,
+  };
+}
+
+function sessionLive(): ReturnType<typeof createLiveState> {
+  return createLiveState(NOW);
+}
