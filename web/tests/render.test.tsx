@@ -22,6 +22,8 @@ import { WorkspacePicker } from "../src/components/WorkspacePicker";
 import { SettingsPage } from "../src/components/SettingsPage";
 import { assertWebClientContract } from "../src/api";
 import { mergeOptimisticSession } from "../src/history";
+import { buildTurnSummary } from "../src/turnSummary";
+import { displayMessagesFor } from "../src/App";
 import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
@@ -2736,4 +2738,237 @@ test("WEB-24 F10 Settings is discoverable in the sidebar and the top-bar menu", 
   assert.match(open, /(<!-- -->)?Settings<\/button>/);
   assert.match(open, /aria-expanded="true"/);
   assert.match(open, /aria-haspopup="menu"/);
+});
+
+// ---------------------------------------------------------------------------
+// WEB-24 F12: finish summary and the stored Turn summary card.
+// ---------------------------------------------------------------------------
+
+const FINISH_CALL = {
+  id: "call-finish",
+  type: "function" as const,
+  function: { name: "finish", arguments: "{}" },
+};
+
+/** The Track F shape: user … assistant(tool_calls finish) → finish tool reply → final assistant answer. */
+function completedTurnSession(summaryText: string, html: string | null = null): SessionDetail {
+  return {
+    ...SESSION,
+    messages: [
+      ...SESSION.messages,
+      {
+        seq: 90,
+        role: "assistant",
+        content: "",
+        html: null,
+        tool_calls: [FINISH_CALL],
+        tool_call_id: null,
+        cwd: null,
+      },
+      { seq: 91, role: "tool", content: summaryText, html: null, tool_calls: null, tool_call_id: "call-finish", cwd: null },
+      {
+        seq: 92,
+        role: "assistant",
+        content: summaryText,
+        html: html ?? `<p>${summaryText}</p>`,
+        tool_calls: null,
+        tool_call_id: null,
+        cwd: null,
+      },
+    ],
+  } as SessionDetail;
+}
+
+function interruptedTurnSession(): SessionDetail {
+  return {
+    ...SESSION,
+    status: "failed" as never,
+    messages: [
+      ...SESSION.messages,
+      {
+        seq: 90,
+        role: "assistant",
+        content: "",
+        html: null,
+        tool_calls: [FINISH_CALL],
+        tool_call_id: null,
+        cwd: null,
+      },
+      {
+        seq: 91,
+        role: "tool",
+        content: "turn ended before the finish call was executed",
+        html: null,
+        tool_calls: null,
+        tool_call_id: "call-finish",
+        cwd: null,
+      },
+    ],
+  } as SessionDetail;
+}
+
+test("F12 the completed turn shows the finish summary exactly once and never the synthetic marker", () => {
+  const summary = "# Done\n\nAll **good**: `go test ./...` passes.";
+  const messages = displayMessagesFor(completedTurnSession(summary), null);
+  // The finish tool reply is the pairing copy: it is not a visible row.
+  assert.equal(messages.some((message) => message.role === "summary"), false);
+  assert.equal(messages.some((message) => message.content === summary && message.role === "tool"), false);
+  // The final stored assistant message carries the summary.
+  const final = messages.find((message) => message.content === summary);
+  assert.equal(final?.role, "assistant");
+  const html = renderChat({ messages });
+  assert.equal(html.split(summary).length - 1, 1, "the answer appears exactly once");
+  assert.equal(html.includes("not executed: turn ended"), false);
+  // The finish tool line stays, collapsed and labelled summary.
+  assert.match(html, /tool-line__tool">summary</);
+  // No Show-more collapse is appended for the final assistant answer.
+  assert.equal(html.includes("Show more"), false);
+});
+
+test("F12 the interrupted turn suppresses the interrupted reply row but keeps the reason", () => {
+  const session = interruptedTurnSession();
+  const messages = displayMessagesFor(session, null);
+  assert.equal(messages.some((message) => message.content.includes("turn ended before the finish call was executed")), false);
+  const html = renderChat({
+    messages,
+    outcome: { status: "failed", exitCode: 1, reason: "the provider stopped" },
+  });
+  assert.equal(html.includes("turn ended before the finish call was executed"), false);
+  assert.match(html, /failed/);
+  assert.match(html, /the provider stopped/);
+});
+
+test("F12 an 8 KiB+ finish summary is rendered in full, never truncated", () => {
+  const body = Array.from({ length: 400 }, (_, index) => `- item ${index} with **bold** and \`code\``).join("\n");
+  const summary = `# Turn summary\n\n${body}`;
+  assert.ok(summary.length > 8192, `summary is ${summary.length} bytes`);
+  const messages = displayMessagesFor(completedTurnSession(summary, `<div class="markdown"><p>${summary.slice(0, 50)}…</p></div>`), null);
+  // The store has the whole content even if the fake html is a preview.
+  const final = messages.filter((message) => message.role === "assistant").pop();
+  assert.equal(final?.content, summary);
+  assert.ok(final !== undefined && final.content.length > 8192);
+  const html = renderChat({ messages });
+  assert.equal(html.includes("Show more"), false);
+});
+
+test("F12 the stored Turn summary card shows files, commands, tests and totals", () => {
+  const summary = buildTurnSummary({
+    fileChanges: [
+      { path: "internal/upload/worker.go", existed: true, before_hash: "a", after_hash: "b", diff: "--- a\n+++ b\n+new\n-old" },
+      { path: "new.go", existed: false, before_hash: null, after_hash: "c", diff: "+x" },
+    ],
+    actions: [
+      {
+        seq: 3,
+        tool: "run_shell",
+        kind: "command",
+        decision: "allow",
+        is_error: false,
+        duration_ms: 120,
+        output: "go test ./...\nok pkg\nexit code 0",
+      },
+    ],
+    events: [
+      {
+        id: "e1",
+        kind: "tool" as const,
+        lane: "tools" as const,
+        summary: "go test ./...",
+        detail: "pkg",
+        start: null,
+        duration_ms: 120,
+        tokens: null,
+        result: "PASS",
+      },
+    ],
+    stats: {
+      steps: 1,
+      rejects: 0,
+      outside_plan: 0,
+      max_step_ns: 1,
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      model_time_ns: 1_000_000_000,
+      tool_time_ns: 500_000_000,
+      serving: { model: "main", name: "main", remote: false },
+      pricing: { in: 0, out: 0 },
+    } as never,
+  });
+  assert.equal(summary.hasData, true);
+  const html = renderChat({ turnSummary: summary, onOpenChanges: () => undefined });
+  assert.match(html, /Turn summary/);
+  assert.match(html, /internal\/upload\/worker\.go/);
+  assert.match(html, /\+<!-- -->1/);
+  assert.match(html, /−<!-- -->1/);
+  assert.match(html, /exit (<!-- -->)?0/);
+  assert.match(html, /PASS|passed/);
+  assert.match(html, /1\.5 s/);
+  assert.match(html, /120 tokens/);
+  assert.match(html, /aria-label="Open the Changes tab for internal\/upload\/worker\.go"/);
+  // The card sits after the stored conversation, so answered cards/plan keep
+  // their chronological place above it.
+  const conversationIndex = html.indexOf("The timer is armed before the outcome is recorded.");
+  assert.ok(conversationIndex >= 0);
+  assert.ok(html.indexOf("Turn summary") > conversationIndex);
+  assert.equal(renderChat({ turnSummary: null }).includes("Turn summary"), false);
+});
+
+test("WEB-24 F11 the ding switch is in Settings and the logo reflects attention", () => {
+  const settingsProps = {
+    bootstrap: BOOTSTRAP,
+    themes: [],
+    appearanceOptions: ["auto"],
+    themeName: "amber",
+    appearance: "auto",
+    config: null,
+    configLoading: false,
+    configError: null,
+    savingKey: null,
+    models: null,
+    modelBusy: null,
+    modelProbe: {},
+    secrets: null,
+    profiles: null,
+    about: null,
+    section: "config",
+    onSection: () => undefined,
+    onClose: () => undefined,
+    onSaveConfig: () => undefined,
+    onApplyTheme: () => undefined,
+    onApplyAppearance: () => undefined,
+    onSaveSecret: () => undefined,
+    onSwitchProfile: () => undefined,
+    onProbeModel: () => undefined,
+    onDeleteModel: () => undefined,
+    onSaveModel: () => undefined,
+    onAddModel: () => undefined,
+    dingEnabled: true,
+    onToggleDing: () => undefined,
+  };
+  const settingsHtml = renderToString(React.createElement(SettingsPage, settingsProps as never));
+  assert.match(settingsHtml, /Notifications/);
+  assert.match(settingsHtml, /Play a short sound when a question needs you/);
+  assert.match(settingsHtml, /stored in this browser only/);
+  assert.equal((settingsHtml.match(/type="checkbox"/g) ?? []).length >= 1, true);
+  const forcedOff = renderToString(
+    React.createElement(SettingsPage, { ...settingsProps, dingEnabled: false } as never),
+  );
+  assert.match(forcedOff, /type="checkbox"(?! checked)/);
+  for (const tone of ["question", "error", "working"] as const) {
+    const sidebarHtml = renderToString(
+      React.createElement(Sidebar, {
+        bootstrap: BOOTSTRAP,
+        projects: [],
+        selectedId: null,
+        search: "",
+        onSearch: () => undefined,
+        onSelect: () => undefined,
+        onNewSession: () => undefined,
+        onClose: () => undefined,
+        attentionTone: tone,
+      } as never),
+    );
+    assert.match(sidebarHtml, new RegExp(`brand-mark--${tone}`));
+    assert.match(sidebarHtml, new RegExp(`data-attention="${tone}"`));
+  }
 });
