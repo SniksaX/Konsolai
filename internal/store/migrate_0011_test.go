@@ -30,13 +30,13 @@ func TestMigration0011AddsSessionOwner(t *testing.T) {
 	if err := s.migrate(ctx); err != nil {
 		t.Fatalf("migrate to 11: %v", err)
 	}
-	ver, err := s.SchemaVersion(ctx)
-	if err != nil || ver != 13 {
-		t.Fatalf("schema after upgrade %d err=%v, want 13", ver, err)
-	}
 	latest, err := LatestVersion()
-	if err != nil || latest != 13 {
-		t.Fatalf("latest %d err=%v, want 13", latest, err)
+	if err != nil || latest < 11 {
+		t.Fatalf("latest %d err=%v", latest, err)
+	}
+	ver, err := s.SchemaVersion(ctx)
+	if err != nil || ver != latest {
+		t.Fatalf("schema after upgrade %d err=%v, want latest %d", ver, err, latest)
 	}
 
 	sess, err := s.SessionByID(ctx, id)
