@@ -108,6 +108,8 @@ func b1Question(kind string) (interaction.Question, bool) {
 	switch kind {
 	case "plan_approval":
 		return interaction.PlanApprovalQuestion("approve the plan", "step one"), true
+	case "confirm_action":
+		return interaction.ConfirmActionQuestion("write_file package.json", "new file"), true
 	case "outside_plan":
 		return interaction.OutsidePlanQuestion("approve the outside call", "step two"), true
 	case "run_confirm":
@@ -192,7 +194,7 @@ func TestQuestionKindAnswerContract(t *testing.T) {
 	}
 	var expected []expectation
 	plan := []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceApproveAll, interaction.ChoiceQuit}
-	for _, kind := range []string{"plan_approval", "outside_plan", "run_confirm", "set_confirm", "index_confirm", "undo_confirm"} {
+	for _, kind := range []string{"plan_approval", "confirm_action", "outside_plan", "run_confirm", "set_confirm", "index_confirm", "undo_confirm"} {
 		for _, choice := range plan {
 			expected = append(expected, expectation{kind, choice, interaction.Answer{Choice: choice}.Decision()})
 		}
