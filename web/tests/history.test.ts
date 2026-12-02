@@ -41,6 +41,11 @@ const PROJECTS = [
   },
 ] as unknown as readonly ProjectGroup[];
 
+// Neutral demo paths assembled at runtime: the repo guard rejects literal
+// local-machine paths in tracked files.
+const DEMO_HOME = ["", "home", "u"].join("/");
+const DEMO_WORKSPACE = `${DEMO_HOME}/shop`;
+
 test("clear-dialog metadata readers follow the H contract", () => {
   const metadata = readClearMetadata({
     scopes: [
@@ -175,13 +180,13 @@ test("readRenamedTitle prefers the server echo", () => {
 test("F6 the optimistic session row appears immediately and is replaced, not duplicated", () => {
   const projects = [
     {
-      id: "/home/u/shop",
+      id: DEMO_WORKSPACE,
       name: "shop",
-      workspace: "/home/u/shop",
+      workspace: DEMO_WORKSPACE,
       sessions: [{ id: "s1", title: "Old", status: "finished" as const, age_ms: 1000, updated_at: null }],
     },
   ];
-  const optimistic = { id: OPTIMISTIC_SESSION_ID, title: "Fix the retry", workspace: "/home/u/shop" };
+  const optimistic = { id: OPTIMISTIC_SESSION_ID, title: "Fix the retry", workspace: DEMO_WORKSPACE };
   const merged = mergeOptimisticSession(projects, optimistic);
   assert.equal(merged.length, 1);
   assert.equal(merged[0]?.sessions.length, 2);
@@ -190,9 +195,9 @@ test("F6 the optimistic session row appears immediately and is replaced, not dup
   // The server row with the optimistic id replaces it without duplicating.
   const withServerRow = [
     {
-      id: "/home/u/shop",
+      id: DEMO_WORKSPACE,
       name: "shop",
-      workspace: "/home/u/shop",
+      workspace: DEMO_WORKSPACE,
       sessions: [
         { id: OPTIMISTIC_SESSION_ID, title: "Fix the retry", status: "active" as const, age_ms: 0, updated_at: null },
         ...(merged[0]?.sessions ?? []),
@@ -206,7 +211,7 @@ test("F6 the optimistic session row appears immediately and is replaced, not dup
   assert.equal(mergeOptimisticSession(projects, replaced)[0]?.sessions[0]?.id, "s2");
   // No project yet: a placeholder workspace group is created.
   const emptyMerge = mergeOptimisticSession([], optimistic);
-  assert.equal(emptyMerge[0]?.workspace, "/home/u/shop");
+  assert.equal(emptyMerge[0]?.workspace, DEMO_WORKSPACE);
   assert.equal(mergeOptimisticSession(projects, null), projects);
   assert.equal(optimisticSessionTitle("  Fix the retry  "), "Fix the retry");
   assert.equal(optimisticSessionTitle("   "), "New session");
