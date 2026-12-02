@@ -72,12 +72,28 @@ func init() {
 	}
 }
 
+// kvMarker reports whether one kv prefix is a bare status marker rather than
+// a credential key: `go test -v` prints "--- PASS: TestHealth", where PASS
+// followed by a colon is a result word. The assignment form (PASS=…) stays a
+// credential-shaped key and is still redacted.
+func kvMarker(prefix string) bool {
+	p := strings.TrimSpace(prefix)
+	if !strings.HasSuffix(p, ":") {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(p, ":"))) {
+	case "PASS", "FAIL", "SKIP":
+		return true
+	}
+	return false
+}
+
 func String(s string) string {
 	for _, r := range rules {
 		if r.name == "kv" {
 			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 				sub := r.re.FindStringSubmatch(m)
-				if len(sub) == 3 && strings.HasPrefix(sub[2], "[REDACTED:") {
+				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:")) {
 					return m
 				}
 				return r.re.ReplaceAllString(m, r.repl)
