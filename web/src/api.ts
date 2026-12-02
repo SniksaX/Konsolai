@@ -91,6 +91,19 @@ export interface WebClient {
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
   workspaces?(): Promise<unknown>;
+  /** v0.8 R9/R11: settings, secrets, profiles, models, about. */
+  getConfig?(): Promise<unknown>;
+  setConfig?(input: { readonly key: string; readonly value: unknown }): Promise<unknown>;
+  getSecrets?(): Promise<unknown>;
+  setSecret?(input: { readonly name: string; readonly value: string }): Promise<void>;
+  getProfiles?(): Promise<unknown>;
+  setProfile?(input: { readonly name: string }): Promise<unknown>;
+  getModels?(): Promise<unknown>;
+  addModel?(input: { readonly name: string; readonly model: string; readonly endpoint: string }): Promise<unknown>;
+  updateModel?(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown>;
+  deleteModel?(name: string): Promise<void>;
+  probeModel?(name: string): Promise<unknown>;
+  getAbout?(): Promise<unknown>;
   fsList?(query?: FsListQuery): Promise<unknown>;
   fsMkdir?(request: FsMkdirRequest): Promise<unknown>;
   /** Optional WEB-18 history API. */
@@ -361,6 +374,66 @@ export class ApiClient implements WebClient {
       method: "POST",
       body: JSON.stringify({ path: request.path, name: request.name }),
     });
+  }
+
+  async config(): Promise<unknown> {
+    return this.request<unknown>("/api/config");
+  }
+
+  async saveConfig(key: string, value: unknown): Promise<unknown> {
+    return this.request<unknown>("/api/config", {
+      method: "POST",
+      body: JSON.stringify({ key, value }),
+    });
+  }
+
+  async configSecrets(): Promise<unknown> {
+    return this.request<unknown>("/api/config/secrets");
+  }
+
+  async saveSecret(name: string, value: string): Promise<void> {
+    await this.requestEmpty("/api/config/secrets", {
+      method: "POST",
+      body: JSON.stringify({ name, value }),
+    });
+  }
+
+  async configProfiles(): Promise<unknown> {
+    return this.request<unknown>("/api/config/profiles");
+  }
+
+  async switchProfile(name: string): Promise<unknown> {
+    return this.request<unknown>("/api/config/profiles", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  async configModels(): Promise<unknown> {
+    return this.request<unknown>("/api/config/models");
+  }
+
+  async addConfigModel(input: { readonly name: string; readonly model: string; readonly endpoint: string }): Promise<unknown> {
+    return this.request<unknown>("/api/config/models", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  async patchConfigModel(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown> {
+    return this.request<unknown>(`/api/config/models/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async deleteConfigModel(name: string): Promise<void> {
+    await this.requestEmpty(`/api/config/models/${encodeURIComponent(name)}`, { method: "DELETE" });
+  }
+
+  async probeModel(name: string): Promise<unknown> {
+    return this.request<unknown>(`/api/config/models/${encodeURIComponent(name)}/probe`, { method: "POST" });
+  }
+
+  async about(): Promise<unknown> {
+    return this.request<unknown>("/api/about");
   }
 
   async cancelActiveTurn(): Promise<void> {
