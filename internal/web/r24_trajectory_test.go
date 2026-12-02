@@ -60,10 +60,10 @@ func r24DriveBuildTurn(t *testing.T, server *approvalServer) string {
 	return sessionID
 }
 
-// TestR24TrajectoryDetailSkip pins the extended trajectory fields once Track D
-// merges. Legacy events keep their value fields; the extension may be null for
-// fields that were not recorded but may never invent a tool name or timing.
-func TestR24TrajectoryDetailSkip(t *testing.T) {
+// TestR24TrajectoryDetail pins the extended trajectory fields: legacy events
+// keep their value fields; the extension may be null for fields that were not
+// recorded but may never invent a tool name or timing.
+func TestR24TrajectoryDetail(t *testing.T) {
 	server := startB7Web(t, buildDecision,
 		approvalPlan("write a file", []string{"a.txt"}, nil),
 		approvalToolCall("w1", "write_file", map[string]any{"path": "a.txt", "content": "hello\n"}),
@@ -73,9 +73,6 @@ func TestR24TrajectoryDetailSkip(t *testing.T) {
 	events := r24GetTrajectory(t, server, sessionID)
 	if len(events) == 0 {
 		t.Fatal("trajectory has no events after a build turn")
-	}
-	if _, extended := events[0]["turn"]; !extended {
-		t.Skip("trajectory events do not carry the WEB-24 fields yet (Track D has not merged llm_calls)")
 	}
 	r24AssertExtendedTrajectory(t, events)
 
@@ -99,9 +96,9 @@ func TestR24TrajectoryDetailSkip(t *testing.T) {
 	}
 }
 
-// TestR24PostgresTrajectoryDetailSkip is the Postgres variant of the extended
+// TestR24PostgresTrajectoryDetail is the Postgres variant of the extended
 // trajectory check: the additive migration must fill the same fields.
-func TestR24PostgresTrajectoryDetailSkip(t *testing.T) {
+func TestR24PostgresTrajectoryDetail(t *testing.T) {
 	server := startPostgresWeb(t, buildDecision,
 		approvalPlan("write a file", []string{"a.txt"}, nil),
 		approvalToolCall("w1", "write_file", map[string]any{"path": "a.txt", "content": "hello\n"}),
@@ -112,16 +109,13 @@ func TestR24PostgresTrajectoryDetailSkip(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatal("trajectory has no events after a build turn")
 	}
-	if _, extended := events[0]["turn"]; !extended {
-		t.Skip("trajectory events do not carry the WEB-24 fields yet (Track D has not merged llm_calls)")
-	}
 	r24AssertExtendedTrajectory(t, events)
 }
 
-// TestR24ModelCallFrameSkip pins the live model_call frame shape once Track D
-// emits it: the page stream carries it, all keys are present and typed as the
-// contract says, and no other frame kind is added to the historical set.
-func TestR24ModelCallFrameSkip(t *testing.T) {
+// TestR24ModelCallFrame pins the live model_call frame shape: the page stream
+// carries it, all keys are present and typed as the contract says, and the
+// payload carries no prompt text.
+func TestR24ModelCallFrame(t *testing.T) {
 	server := startB7Web(t, approvalAnswerDecision, testsupport.ContentMessage("the answer"))
 	_, _ = server.postTurnIDs("hello", "")
 	stream := server.openEvents()
@@ -154,7 +148,7 @@ func TestR24ModelCallFrameSkip(t *testing.T) {
 		}
 	}
 	if len(modelCalls) == 0 {
-		t.Skip("no model_call frame yet (Track D's versioned event has not merged)")
+		t.Fatal("the page stream carries no model_call frame for a model turn")
 	}
 	for _, data := range modelCalls {
 		r24AssertModelCall(t, data)
