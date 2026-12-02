@@ -18,6 +18,7 @@ import type {
   RunningTool,
   StreamEventType,
   TrajectoryEvent,
+  TrajectoryToolCall,
   TurnOutcome,
   TurnStats,
 } from "./types";
@@ -144,6 +145,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "turn_ended",
   "model_status",
   "tool_output",
+  "model_call",
   "question",
   "context_reset",
   "stream_closed",
@@ -1506,6 +1508,54 @@ function applyFrame(
       }
       const modelState = readModelState(data);
       return modelState === null ? state : { ...state, modelState };
+    }
+    case "model_call": {
+      if (data === null) {
+        return state;
+      }
+      const model = str(data["model"]).trim() || "model";
+      const startedAt = str(data["started_at"]).trim();
+      const duration = num(data["duration_ms"]);
+      const firstToken = num(data["first_token_ms"]);
+      const generation = num(data["generation_ms"]);
+      const promptTokens = num(data["prompt_tokens"]);
+      const completionTokens = num(data["completion_tokens"]);
+      const reasoningTokens = num(data["reasoning_tokens"]);
+      const reasoning = str(data["reasoning"]);
+      const rawCalls = data["tool_calls"];
+      const toolCalls: TrajectoryToolCall[] = [];
+      if (Array.isArray(rawCalls)) {
+        for (const raw of rawCalls) {
+          if (!isRecord(raw)) {
+            continue;
+          }
+          const callId = str(raw["id"]).trim();
+          const name = str(raw["name"]).trim();
+          if (callId.length === 0 && name.length === 0) {
+            continue;
+          }
+          toolCalls.push({ id: callId, name: name.length > 0 ? name : "tool", arguments: str(raw["arguments"]) });
+        }
+      }
+      const existing = state.trajectory.filter((event) => event.id.startsWith("live-model-call-")).length;
+      const eventId = `live-model-call-${existing + 1}`;
+      const started = startedAt.length > 0 ? startedAt : iso(now);
+      const callEvent: TrajectoryEvent = {
+        ...trajectoryEvent(eventId, "ASSISTANT", "model", `${model} call`, "", started),
+        start: started,
+        duration_ms: duration,
+        tokens: { prompt: promptTokens, completion: completionTokens, reasoning: reasoningTokens },
+        timing: {
+          started_at: started,
+          duration_ms: duration,
+          first_token_ms: firstToken,
+          generation_ms: generation,
+          throughput_tps: null,
+        },
+        reasoning: reasoning.length > 0 ? reasoning : null,
+        tool_calls: toolCalls.length > 0 ? toolCalls : null,
+      };
+      return { ...state, trajectory: upsertTrajectory(state.trajectory, callEvent) };
     }
     case "tool_output": {
       if (data === null) {
