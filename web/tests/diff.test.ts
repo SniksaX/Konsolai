@@ -3,7 +3,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { changeSummary, diffLinePrefix, parseUnifiedDiff, readFileChange, readFileChanges } from "../src/diff.ts";
+import {
+  changeSummary,
+  diffLinePrefix,
+  mergeLiveFileChanges,
+  parseUnifiedDiff,
+  readFileChange,
+  readFileChanges,
+} from "../src/diff.ts";
 
 const DIFF = [
   "diff --git a/worker.go b/worker.go",
@@ -110,4 +117,42 @@ test("diffLinePrefix marks gutter signs", () => {
   assert.equal(diffLinePrefix("context"), " ");
   assert.equal(diffLinePrefix("hunk"), " ");
   assert.equal(diffLinePrefix("meta"), " ");
+});
+
+test("R6 mergeLiveFileChanges overlays live rows on the stored changes", () => {
+  const stored = readFileChanges([
+    { path: "a.go", existed: true, diff: "--- a\n+++ b\n+old" },
+    { path: "b.go", existed: true, diff: "+b" },
+  ]);
+  const live = [
+    {
+      path: "a.go",
+      isNew: false,
+      isDeleted: false,
+      linesAdded: 3,
+      linesRemoved: 1,
+      diff: "--- a\n+++ b\n+new",
+      truncated: false,
+      originalBytes: 12,
+    },
+    {
+      path: "c.go",
+      isNew: true,
+      isDeleted: false,
+      linesAdded: 2,
+      linesRemoved: 0,
+      diff: "+c\n+c",
+      truncated: false,
+      originalBytes: 4,
+    },
+  ];
+  const merged = mergeLiveFileChanges(stored, live);
+  assert.deepEqual(
+    merged.map((change) => change.path),
+    ["a.go", "b.go", "c.go"],
+  );
+  assert.equal(merged[0]?.parsed.added, 3, "the live diff wins and its declared line count wins");
+  assert.equal(merged[2]?.existed, false, "a live new file is marked new");
+  assert.deepEqual(mergeLiveFileChanges(stored, []), stored);
+  assert.equal(mergeLiveFileChanges([], live).length, 2);
 });
