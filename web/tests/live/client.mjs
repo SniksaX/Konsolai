@@ -71,11 +71,20 @@ async function exchangeToken() {
   return cookies[0].split(";")[0];
 }
 
-async function pollForActive(client) {
+// activeTurnList reads the documented v0.8 multi-turn list:
+// GET /api/turns/active always answers 200 {"turns":[...]} (idle: []).
+async function activeTurnList(client) {
+  const body = await client.activeTurns();
+  const turns = body !== null && typeof body === "object" && Array.isArray(body.turns) ? body.turns : [];
+  return turns.filter((turn) => turn !== null && typeof turn === "object");
+}
+
+async function pollForActive(client, turnID) {
   for (let attempt = 0; attempt < 1000; attempt++) {
     deadline();
-    const active = await client.activeTurn();
-    if (active !== null) {
+    const turns = await activeTurnList(client);
+    const active = turnID === undefined ? turns[0] : turns.find((turn) => turn.turn_id === turnID);
+    if (active !== undefined) {
       return active;
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -197,7 +206,7 @@ async function main() {
   check(arm.status === 204, `arming the silent reply returned ${arm.status}`);
   const turn2 = await tab.createTurn({ text: "hold the model", intent: "build" });
   const pending2 = openStream(tab, { turn: turn2.turn_id });
-  const active2 = await pollForActive(observer);
+  const active2 = await pollForActive(observer, turn2.turn_id);
   check(active2.turn_id === turn2.turn_id, "the second client discovered a different turn");
   mark(`turn2-active-discovered turn=${active2.turn_id === turn2.turn_id}`);
   await observer.cancelActiveTurn();
@@ -217,7 +226,7 @@ async function main() {
     "turn 3 never asked the plan question before the drop",
   );
   mark("turn3-stream-dropped");
-  const active3 = await pollForActive(observer);
+  const active3 = await pollForActive(observer, turn3.turn_id);
   check(active3.pending_question !== null, "the active-turn snapshot carried no pending question");
   check(
     active3.pending_question.kind === "plan_approval",
@@ -250,8 +259,8 @@ async function main() {
   check(answerText(frames3).length > 0, "turn 3 delivered no final answer");
   mark(`turn3-finished status=${end3.data.status} exit=${end3.data.exit_code} text=${answerText(frames3)}`);
 
-  const idle = await observer.activeTurn();
-  check(idle === null, "the active turn is still reported after the turn finished");
+  const idleTurns = await activeTurnList(observer);
+  check(idleTurns.length === 0, "an active turn is still reported after the turn finished");
   mark("idle-after-finish");
   console.log("LIVE-CLIENT-OK");
 }
