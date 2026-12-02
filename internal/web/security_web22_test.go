@@ -50,6 +50,7 @@ var w22DocumentedPaths = []string{
 	"/api/commands",
 	"/api/commands/run",
 	"/api/fs/list",
+	"/api/fs/workspace",
 	"/api/fs/mkdir",
 	"/api/workspaces",
 	"/api/config",
@@ -165,6 +166,8 @@ func TestW22NewRoutesStayBehindCookieOriginAndHost(t *testing.T) {
 	t.Run("foreign origin is refused", func(t *testing.T) {
 		resp, raw := w22Do(t, site, http.MethodGet, "/api/fs/list", nil, "http://evil.example", "")
 		w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
+		resp, raw = w22Do(t, site, http.MethodGet, "/api/fs/workspace?path="+url.QueryEscape(home), nil, "http://evil.example", "")
+		w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
 		resp, raw = w22Do(t, site, http.MethodGet, "/api/workspaces", nil, "https://"+strings.TrimPrefix(site.base, "http://"), "")
 		w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
 		body, _ := json.Marshal(map[string]string{"path": parent, "name": "cross-site"})
@@ -196,6 +199,10 @@ func TestW22NewRoutesStayBehindCookieOriginAndHost(t *testing.T) {
 		resp, raw := w22Do(t, site, http.MethodGet, "/api/fs/list", nil, "", "")
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /api/fs/list: %d %s", resp.StatusCode, raw)
+		}
+		resp, raw = w22Do(t, site, http.MethodGet, "/api/fs/workspace?path="+url.QueryEscape(home), nil, "", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/fs/workspace: %d %s", resp.StatusCode, raw)
 		}
 		resp, raw = w22Do(t, site, http.MethodGet, "/api/workspaces", nil, "", "")
 		if resp.StatusCode != http.StatusOK {
@@ -245,6 +252,9 @@ func TestW22ReadRoutesNeverCreateAnything(t *testing.T) {
 	if resp, raw := w22Do(t, site, http.MethodGet, "/api/workspaces", nil, "", ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/workspaces: %d %s", resp.StatusCode, raw)
 	}
+	if resp, raw := w22Do(t, site, http.MethodGet, "/api/fs/workspace?path="+url.QueryEscape(work), nil, "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/fs/workspace: %d %s", resp.StatusCode, raw)
+	}
 	after, err := os.ReadDir(home)
 	if err != nil {
 		t.Fatal(err)
@@ -266,12 +276,13 @@ func TestW22FSErrorsNeverNameAPathAndRefuseSensitiveTrees(t *testing.T) {
 	home := r5Home(t)
 	sensitive := r5MustMkdir(t, filepath.Join(home, ".ssh"))
 	child := r5MustMkdir(t, filepath.Join(sensitive, "child"))
-	// /etc is outside both confinement roots ($HOME and /tmp); the refusal has
-	// to happen before the directory is read.
+	// /etc is now a normal browsable location (open browsing); the sensitive
+	// trees stay refused and the refusal has to happen before the directory is
+	// read.
 	outside := "/etc"
 	site := r5Start(t, Options{})
 
-	for _, path := range []string{sensitive, child, outside} {
+	for _, path := range []string{sensitive, child} {
 		resp, raw := w22Do(t, site, http.MethodGet, "/api/fs/list?path="+url.QueryEscape(path), nil, "", "")
 		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("listing %q: %d %s, want a refusal", path, resp.StatusCode, raw)
