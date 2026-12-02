@@ -173,18 +173,33 @@ func TestTrajectoryTraceRecordsCalls(t *testing.T) {
 	}
 }
 
-// TestTrajectoryTraceWithoutServiceIsSilent keeps memory-off turns free of
-// recording and live frames.
+// TestTrajectoryTraceWithoutServiceIsSilent keeps a headless memory-off turn
+// free of recording and live frames; a live page sink still gets the frames.
 func TestTrajectoryTraceWithoutServiceIsSilent(t *testing.T) {
 	r := &Runner{}
 	if tr := r.beginTrajectory("session"); tr != nil {
-		t.Fatal("recorder armed without a session service")
+		t.Fatal("recorder armed without a session service or a live sink")
+	}
+	live := &traceSink{}
+	r = &Runner{Sink: live}
+	tr := r.beginTrajectory("session")
+	if tr == nil {
+		t.Fatal("recorder not armed for a live sink")
+	}
+	tr.onCall(llm.CallTrace{Model: "live-only", StartedAt: time.Now().UTC()})
+	tr.onAssistantMessage(context.Background())
+	frames := live.snapshot()
+	if len(frames) != 1 {
+		t.Fatalf("%d live frames, want 1", len(frames))
+	}
+	if call, ok := frames[0].(event.ModelCall); !ok || call.Model != "live-only" {
+		t.Fatalf("frame %#v", frames[0])
 	}
 	// Nil-safe calls are part of the integration: a disabled recorder never
 	// panics and emits nothing.
-	var tr *trajectoryTrace
-	tr.onCall(llm.CallTrace{})
-	tr.onAssistantMessage(context.Background())
+	var nilTrace *trajectoryTrace
+	nilTrace.onCall(llm.CallTrace{})
+	nilTrace.onAssistantMessage(context.Background())
 	tr = &trajectoryTrace{}
 	tr.onAssistantMessage(context.Background())
 }
