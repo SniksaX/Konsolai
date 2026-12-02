@@ -309,6 +309,9 @@ type Config struct {
 	JSONMaxLines int
 	// Sink is the typed frontend stream. Nil keeps the legacy writer path.
 	Sink event.Sink
+	// Now is the injectable clock of the live-visibility coalescers; nil means
+	// time.Now. Tests advance it instead of sleeping.
+	Now func() time.Time
 }
 
 // Pricing is the serving model's location and its prices per million tokens.
@@ -595,7 +598,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		}
 		t0 := time.Now()
 		applyThinkBudget(&opts, cfg.thinkingBudget())
-		msg, usage, err := cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
+		msg, usage, err := cfg.completeWithModelStatus(ctx, msgs, stepSpecs, opts)
 		modelElapsed := time.Since(t0)
 		busy.Stop()
 		if cfg.Trace && cfg.Client != nil && cfg.Client.LastReasoningFallback() != "" {
@@ -617,7 +620,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			t0 = time.Now()
 			applyThinkBudget(&opts, cfg.thinkingBudget())
-			msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
+			msg, usage, err = cfg.completeWithModelStatus(ctx, msgs, stepSpecs, opts)
 			modelElapsed += time.Since(t0)
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
@@ -696,7 +699,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			t0 := time.Now()
 			applyThinkBudget(&opts, cfg.thinkingBudget())
-			msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
+			msg, usage, err = cfg.completeWithModelStatus(ctx, msgs, stepSpecs, opts)
 			modelElapsed = time.Since(t0)
 			busy.Stop()
 			if errors.Is(err, llm.ErrTruncated) {
@@ -715,7 +718,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				t0 = time.Now()
 				applyThinkBudget(&opts, cfg.thinkingBudget())
-				msg, usage, err = cfg.Client.Complete(ctx, msgs, stepSpecs, opts)
+				msg, usage, err = cfg.completeWithModelStatus(ctx, msgs, stepSpecs, opts)
 				modelElapsed += time.Since(t0)
 				busy.Stop()
 				if errors.Is(err, llm.ErrTruncated) {
@@ -1117,6 +1120,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				st.MCPCalls++
 			}
 			var result tools.Result
+			var liveChange *tools.FileChange
 			codeRunning := false
 			if sensitive, ok := action.(interface{ SensitiveReason() string }); ok && kind == tools.Mutating && strings.TrimSpace(sensitive.SensitiveReason()) != "" {
 				reason := sensitive.SensitiveReason()
@@ -1182,7 +1186,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 			}
 			if !codeRunning {
-				result, err = action.Run(ctx)
+				liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
+				result, err = action.Run(liveCtx)
+				if flushLive != nil {
+					flushLive()
+				}
 			}
 			elapsed := time.Since(start)
 			if err == nil && !result.IsError {
@@ -1214,6 +1222,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			})
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
+				liveChange = result.Change
 				if !result.IsError {
 					recordWrittenFile(cfg.Guard, state, result.Change.Path)
 				}
@@ -1279,6 +1288,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			// The frontend owns the hidden-line notice; nothing is written here.
 			meta := displayMeta(result)
 			emit(cfg, event.ToolFinished{ID: call.ID, OK: !result.IsError, Meta: meta, Duration: elapsed})
+			if liveChange != nil {
+				// The file change follows the tool line that produced it, so a live
+				// page renders the change after the call it belongs to.
+				cfg.emitFileChanged(*liveChange)
+			}
 			hadLiveOut = toolPrintedOutput(call.Function.Name, result)
 			content := result.Output
 			if cfg.Task == "analysis" && analysisSourceRead(call.Function.Name, call.Function.Arguments) && !result.IsError {
@@ -1390,7 +1404,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	}
 	busy := startBusy(cfg, "agent-summary", "thinking")
 	t0 := time.Now()
-	msg, usage, err := cfg.Client.Complete(ctx, msgs, nil, llm.ChatOptions{
+	msg, usage, err := cfg.completeWithModelStatus(ctx, msgs, nil, llm.ChatOptions{
 		Thinking: false, Temperature: temp, MaxTokens: maxTok,
 		OnProgress: func(p llm.Progress) { busy.SetLabel(ProgressLabel("thinking", p)) },
 	})
