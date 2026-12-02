@@ -46,7 +46,8 @@ func TestProjectPrefsSchema(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*) FROM pg_constraint c
 		JOIN pg_class t ON t.oid = c.conrelid
-		WHERE t.relname = 'project_prefs' AND c.contype = 'p'`).Scan(&pk); err != nil {
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE n.nspname = current_schema() AND t.relname = 'project_prefs' AND c.contype = 'p'`).Scan(&pk); err != nil {
 		t.Fatal(err)
 	}
 	if pk != 1 {
