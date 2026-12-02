@@ -1458,8 +1458,8 @@ test("ApiClient sends the v0.8 running, regenerate, approval and fs requests", a
     await client.regenerate("s1", { undo_files: true });
     await client.patchSession("s1", { approval_mode: "all_safe" });
     await client.workspaces();
-    await client.fsList({ path: "/home/u/shop", hidden: true });
-    await client.fsMkdir({ path: "/home/u/shop", name: "new-folder" });
+    await client.fsList({ path: "/tmp/u/shop", hidden: true });
+    await client.fsMkdir({ path: "/tmp/u/shop", name: "new-folder" });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1471,13 +1471,13 @@ test("ApiClient sends the v0.8 running, regenerate, approval and fs requests", a
       "POST /api/sessions/s1/regenerate",
       "PATCH /api/sessions/s1",
       "GET /api/workspaces",
-      "GET /api/fs/list?path=%2Fhome%2Fu%2Fshop&hidden=1",
+      "GET /api/fs/list?path=%2Ftmp%2Fu%2Fshop&hidden=1",
       "POST /api/fs/mkdir",
     ],
   );
   assert.deepEqual(JSON.parse(calls[2]?.body ?? "{}"), { undo_files: true });
   assert.deepEqual(JSON.parse(calls[3]?.body ?? "{}"), { approval_mode: "all_safe" });
-  assert.deepEqual(JSON.parse(calls[6]?.body ?? "{}"), { path: "/home/u/shop", name: "new-folder" });
+  assert.deepEqual(JSON.parse(calls[6]?.body ?? "{}"), { path: "/tmp/u/shop", name: "new-folder" });
 });
 
 test("ApiClient surfaces the history error bodies as readable ApiError", async () => {
@@ -1774,7 +1774,7 @@ function runningView(overrides: Partial<RunningTurnView> = {}): RunningTurnView 
   return {
     turnId: "turn-1",
     sessionId: "session-1",
-    workspace: "/home/u/shop",
+    workspace: "/tmp/u/shop",
     model: "main",
     phase: "thinking",
     tokens: 0,
@@ -1962,15 +1962,15 @@ test("S4 frames model_status, tool_output and enriched file_changed reach the re
 test("R5 WorkspacePicker renders breadcrumb, Miller columns, hidden toggle and new folder", () => {
   const html = renderToString(
     React.createElement(WorkspacePicker, {
-      initialHome: "/home/u",
-      initialColumns: ["/home/u/shop"],
+      initialHome: "/tmp/u",
+      initialColumns: ["/tmp/u/shop"],
       initialEntries: [
-        { name: "src", path: "/home/u/shop/src" },
-        { name: "docs", path: "/home/u/shop/docs" },
+        { name: "src", path: "/tmp/u/shop/src" },
+        { name: "docs", path: "/tmp/u/shop/docs" },
       ],
-      initialPath: "/home/u/shop",
-      fsList: async () => ({ path: "/home/u/shop", entries: [] }),
-      fsMkdir: async () => ({ path: "/home/u/shop/new" }),
+      initialPath: "/tmp/u/shop",
+      fsList: async () => ({ path: "/tmp/u/shop", entries: [] }),
+      fsMkdir: async () => ({ path: "/tmp/u/shop/new" }),
       onCancel: () => undefined,
       onOpen: () => undefined,
     } as never),
