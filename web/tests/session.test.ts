@@ -11,6 +11,7 @@ import {
   messageServerTruncated,
   prependOlderPage,
   readMessage,
+  truncateAfterLastUserPrompt,
   readMessageList,
   readNextCursor,
 } from "../src/session.ts";
@@ -102,4 +103,24 @@ test("canLoadOlder needs has_more and a cursor", () => {
   assert.equal(canLoadOlder({ ...DETAIL, next_cursor: null } as unknown as SessionDetail), false);
   assert.equal(canLoadOlder({ ...DETAIL, has_more: false } as unknown as SessionDetail), false);
   assert.equal(canLoadOlder(null), false);
+});
+
+test("truncateAfterLastUserPrompt keeps the last user prompt and drops the answer", () => {
+  const messages = [
+    { ...message(1), role: "user" as const, content: "first" },
+    { ...message(2), content: "first answer" },
+    { ...message(3), role: "user" as const, content: "second" },
+    { ...message(4), content: "second answer" },
+    { ...message(5), role: "tool" as const, content: "tool row" },
+    { ...message(6), content: "tail" },
+  ];
+  const kept = truncateAfterLastUserPrompt(messages);
+  assert.deepEqual(
+    kept.map((row) => row.seq),
+    [1, 2, 3],
+  );
+  assert.equal(kept[kept.length - 1]?.role, "user");
+  // No user prompt at all: nothing is removed.
+  assert.equal(truncateAfterLastUserPrompt([message(1)]).length, 1);
+  assert.deepEqual(truncateAfterLastUserPrompt([]), []);
 });
