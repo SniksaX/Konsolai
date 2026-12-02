@@ -17,6 +17,7 @@ import { CollapsibleText } from "../src/components/CollapsibleText";
 import { CommandResultView, ResultItemCard } from "../src/components/CommandResultView";
 import { Dialog } from "../src/components/Dialog";
 import { ClearHistoryDialog, DeleteSessionDialog } from "../src/components/HistoryDialogs";
+import { RegenerateDialog } from "../src/components/RegenerateDialog";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
@@ -1784,3 +1785,167 @@ function runningView(overrides: Partial<RunningTurnView> = {}): RunningTurnView 
 function sessionLive(): ReturnType<typeof createLiveState> {
   return createLiveState(NOW);
 }
+
+// ---------------------------------------------------------------------------
+// WEB-22 R2 / R3 / R4 / R6.
+// ---------------------------------------------------------------------------
+
+const PLAN_DATA = {
+  summary: "Fix the retry",
+  steps: ["read", "write"],
+  files: ["internal/upload/worker.go", "docs/guide.md"],
+  commands: ["go build ./..."],
+} as const;
+
+test("R2 RegenerateDialog offers undo, keep and cancel with the file count", () => {
+  const html = renderToString(
+    React.createElement(RegenerateDialog, {
+      filesChanged: 2,
+      busy: false,
+      onUndoAndRegenerate: () => undefined,
+      onKeepFilesAndRegenerate: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(html, /Regenerate the last answer/);
+  assert.match(html, /changed 2 files/);
+  assert.match(html, /Undo them and regenerate/);
+  assert.match(html, /Regenerate and keep the files/);
+  assert.match(html, />Cancel</);
+  assert.equal(html.includes("Regenerating…"), false);
+  const busy = renderToString(
+    React.createElement(RegenerateDialog, {
+      filesChanged: 1,
+      busy: true,
+      onUndoAndRegenerate: () => undefined,
+      onKeepFilesAndRegenerate: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(busy, /changed 1 file/);
+  assert.match(busy, /Regenerating…/);
+  assert.match(busy, /disabled=""/);
+});
+
+test("R2 regenerate is disabled while running or regenerating", () => {
+  // While the session streams there is no answer footer; the composer shows
+  // Stop and no Regenerate action is offered anywhere.
+  const streaming = renderChat({ turnActive: true, streamText: "The old answer." });
+  assert.match(streaming, /answer--streaming/);
+  assert.equal(streaming.includes("Regenerate"), false);
+  // A regenerate request in flight disables the footer control and says so.
+  const regenerating = renderChat({ regenerating: true });
+  const buttons = regenerating.split("<button").filter((part) => part.includes("Regenerating…"));
+  assert.ok(buttons.length >= 1, "no regenerating button rendered");
+  for (const button of buttons) {
+    assert.match(button.slice(0, 900), /disabled=""/);
+  }
+});
+
+test("R3 the composer approval selector is per session and explains never-auto", () => {
+  const ask = renderChat({ approvalMode: "ask" });
+  assert.match(ask, /<option value="ask" selected="">Ask<\/option>/);
+  assert.match(ask, /<option value="all_safe">Don&#x27;t ask<\/option>/);
+  assert.match(ask, /never covers code-running writes, written-file runs or remote confirmations/);
+  const allSafe = renderChat({ approvalMode: "all_safe" });
+  assert.match(allSafe, /<option value="all_safe" selected="">Don&#x27;t ask<\/option>/);
+  // The never-auto question kinds still render their cards (no auto answer).
+  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm"]) {
+    const card = renderChat({ question: { ...QUESTION, kind, choices: [{ label: "Approve", decision: "approve" }, { label: "Reject", decision: "reject" }] } as never });
+    assert.match(card, /card--question/, kind);
+  }
+});
+
+test("R4 an approved plan collapses in place and expands on Show", () => {
+  const collapsed = renderChat({ plan: PLAN_DATA as never, planApproved: true, question: null });
+  assert.match(collapsed, /plan approved/);
+  assert.match(collapsed, /2 files/);
+  assert.match(collapsed, /1 command/);
+  assert.match(collapsed, /2 steps/);
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.equal(collapsed.includes("plan-grid"), false, "the full plan grid is collapsed away");
+  assert.equal(collapsed.includes(">Show<"), true);
+  const unapproved = renderChat({ plan: PLAN_DATA as never, planApproved: false, question: null });
+  assert.match(unapproved, /plan-grid/);
+  assert.equal(unapproved.includes("Plan approved"), false);
+});
+
+test("R6 ChangesView shows live file changes immediately with the live marker", () => {
+  const liveChange = {
+    path: "internal/upload/worker.go",
+    isNew: false,
+    isDeleted: false,
+    linesAdded: 4,
+    linesRemoved: 2,
+    diff: "--- a\n+++ b\n+live",
+    truncated: false,
+    originalBytes: 20,
+  };
+  const streaming = renderToString(
+    React.createElement(ChangesView, {
+      session: SESSION,
+      liveChanges: [liveChange],
+      streaming: true,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    } as never),
+  );
+  assert.match(streaming, /internal\/upload\/worker\.go/);
+  assert.match(streaming, /tag--live/);
+  assert.match(streaming, /\+4 −2/);
+  const settled = renderToString(
+    React.createElement(ChangesView, {
+      session: SESSION,
+      liveChanges: [liveChange],
+      streaming: false,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    } as never),
+  );
+  assert.equal(settled.includes("/upload/worker.go"), false, "live-only rows disappear once the turn settles");
+});
+
+test("S4 frames model_status, tool_output and enriched file_changed reach the reducer", async () => {
+  const environment = installFakeStreamEnvironment();
+  try {
+    const encoder = new TextEncoder();
+    const frames = [
+      'id: 1\nevent: model_status\ndata: {"version":1,"type":"model_status","data":{"phase":"thinking","tokens":0,"elapsed_ms":15}}\n\n',
+      'id: 2\nevent: tool_output\ndata: {"version":1,"type":"tool_output","data":{"id":"call-1","delta":"live out","truncated":false}}\n\n',
+      'id: 3\nevent: file_changed\ndata: {"version":1,"type":"file_changed","data":{"path":"a.go","is_new":false,"is_deleted":false,"lines_added":3,"lines_removed":1,"diff":"+a","truncated":false,"original_bytes":9}}\n\n',
+      'id: 4\nevent: turn_ended\ndata: {"version":1,"type":"turn_ended","data":{"status":"finished","exit_code":0}}\n\n',
+    ].join("");
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(frames));
+        controller.close();
+      },
+    });
+    globalThis.fetch = (async () => ({ status: 200, ok: true, body })) as unknown as typeof fetch;
+    const client = new ApiClient();
+    const received: { type: string; data: unknown }[] = [];
+    let closed = false;
+    client.openEvents(
+      { turn: "turn-1" },
+      {
+        onEvent: (frame) => {
+          received.push({ type: frame.type, data: frame.data });
+        },
+        onError: () => undefined,
+        onClosed: () => {
+          closed = true;
+        },
+      },
+    );
+    await waitFor(() => closed, "terminal frame close");
+    assert.deepEqual(
+      received.map((frame) => frame.type),
+      ["model_status", "tool_output", "file_changed", "turn_ended"],
+    );
+    assert.deepEqual((received[0]?.data as Record<string, unknown>)["phase"], "thinking");
+    assert.equal((received[1]?.data as Record<string, unknown>)["delta"], "live out");
+    assert.equal((received[2]?.data as Record<string, unknown>)["lines_added"], 3);
+  } finally {
+    environment.restore();
+  }
+});
