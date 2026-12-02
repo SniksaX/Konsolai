@@ -19,8 +19,8 @@
       "body": {
         "projects": [
           {
-            "id": "all",
-            "name": "all",
+            "id": "other",
+            "name": "Other",
             "sessions": [
               {
                 "age_ms": 0,
