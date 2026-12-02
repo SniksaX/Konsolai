@@ -179,7 +179,7 @@ func TestR24OneShotRemoteGateIgnoresAssumeYes(t *testing.T) {
 // "Don't ask" policy auto-answers the ordinary questions but asks every consent.
 func TestR24PageModeNeverAnswersRemoteConsent(t *testing.T) {
 	transport := &r24Transport{}
-	policy := interaction.NewApprovalModePolicy(func() bool { return true }, transport)
+	policy := interaction.NewApprovalModePolicy(true, transport)
 	for _, question := range []interaction.Question{
 		interaction.RemoteConfirmQuestion("api.example.test"),
 		interaction.MCPPrivateQuestion("private-server"),
