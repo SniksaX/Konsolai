@@ -185,6 +185,26 @@ func TestModelStatusPhasesAndCoalescing(t *testing.T) {
 	}
 }
 
+// liveOptInSink is a recorder that opts into the live stream.
+type liveOptInSink struct{ Recorder }
+
+func (s *liveOptInSink) WantsLiveEvents() bool { return true }
+
+// TestWantsLiveEventsRequiresOptIn pins the capability gate: the terminal-style
+// sink (no method) is not sent the live kinds, the page-style sink is, and a nil
+// sink is never live.
+func TestWantsLiveEventsRequiresOptIn(t *testing.T) {
+	if WantsLiveEvents(nil) {
+		t.Fatal("nil sink wants live events")
+	}
+	if WantsLiveEvents(&Recorder{}) {
+		t.Fatal("a plain recorder wants live events")
+	}
+	if !WantsLiveEvents(&liveOptInSink{}) {
+		t.Fatal("an opted-in sink does not want live events")
+	}
+}
+
 // TestLiveEventWireShapes pins the contract JSON of the three live-visibility
 // events and the round trip: the frames a page receives are version-stamped and
 // carry exactly the documented keys; the terminal-sink predicate recognizes
