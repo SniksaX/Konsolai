@@ -3,7 +3,7 @@
 // the client. The mapping below only names which page role each server color
 // key paints.
 
-import type { AppearanceInfo, ThemeInfo } from "./types.ts";
+import type { AppearanceInfo, ThemeInfo, ThemePreference } from "./types.ts";
 import { isRecord, readArray, readTrimmed } from "./read.ts";
 
 /** The default theme name; the server exports amber first. */
@@ -94,6 +94,42 @@ export function readAppearance(value: unknown): AppearanceInfo | null {
     current: current.length > 0 ? current : (options[0] ?? "auto"),
     options: options.length > 0 ? options : ["auto", "dark", "light"],
   };
+}
+
+/** readThemePreference normalizes bootstrap.theme (WEB-24 F13). */
+export function readThemePreference(value: unknown): ThemePreference | null {
+  const record = isRecord(value) ? value : null;
+  if (record === null) {
+    return null;
+  }
+  const current = readTrimmed(record["current"]);
+  const options: string[] = [];
+  for (const option of readArray(record["options"])) {
+    if (typeof option === "string" && option.length > 0) {
+      options.push(option);
+    }
+  }
+  if (current.length === 0 && options.length === 0) {
+    return null;
+  }
+  return { current: current.length > 0 ? current : DEFAULT_THEME_NAME, options };
+}
+
+/**
+ * effectiveThemeName picks the configured theme, then bootstrap's effective
+ * theme, then the hard default amber (WEB-24 F13) so an unset config never
+ * leaves the old green stylesheet in charge.
+ */
+export function effectiveThemeName(
+  configured: string | null | undefined,
+  bootstrapCurrent: string | null | undefined,
+): string {
+  const wanted = readTrimmed(configured);
+  if (wanted.length > 0) {
+    return wanted;
+  }
+  const fromBootstrap = readTrimmed(bootstrapCurrent);
+  return fromBootstrap.length > 0 ? fromBootstrap : DEFAULT_THEME_NAME;
 }
 
 /** resolveTheme picks the requested theme, else amber, else the first. */
