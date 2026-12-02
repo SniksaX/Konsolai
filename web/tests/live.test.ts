@@ -32,6 +32,8 @@ import {
   turnEndedNotice,
   visibleTrajectory,
   turnOutcomeLabel,
+  liveTurnCounts,
+  planPreviewAddsDetail,
 } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 
@@ -549,4 +551,62 @@ test("mergeTrajectoryEvents appends live events and skips duplicate ids", () => 
     merged.map((event) => event.id),
     ["s1", "l1"],
   );
+});
+
+// --- WEB-19 B3: the live counters the running session header/footer shows ----
+test("liveTurnCounts starts with the prompt and counts answer endings and tools", () => {
+  let state = beginTurn("s1", NOW);
+  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 0 });
+  state = reduceLive(state, frame("tool_started", { id: "t1", summary: "read a file", kind: "read" }), { now: NOW });
+  state = reduceLive(state, frame("tool_started", { id: "t2", summary: "write a file", kind: "write" }), { now: NOW });
+  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 2 });
+  state = reduceLive(state, frame("answer_ended", { kind: "stream", text: "done" }), { now: NOW });
+  assert.deepEqual(liveTurnCounts(state), { messages: 2, actions: 2 });
+  assert.equal(liveTurnCounts(createLiveState(NOW)), null);
+});
+
+test("liveTurnCounts survives a reattach and counts the replayed frames once", () => {
+  const active = {
+    turn_id: "t1",
+    session_id: "s1",
+    status: "running",
+    started_at: new Date(NOW).toISOString(),
+    intent: "build",
+    model: "qwen",
+    pending_question: null,
+    last_event_id: 7,
+  };
+  let state = attachActiveTurn(active, NOW);
+  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 0 });
+  state = reduceLive(state, frame("tool_started", { id: "t1", summary: "read a file", kind: "read" }), { now: NOW });
+  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 1 });
+});
+
+// --- WEB-19 B4: the plan card shows its preview only when it adds something ---
+test("planPreviewAddsDetail hides a preview fully covered by the plan grid", () => {
+  const plan = readPlan({
+    summary: "create the shop module",
+    steps: ["add main.go"],
+    files: ["main.go"],
+    commands: ["go build ./..."],
+    mcp_tools: [],
+  });
+  assert.notEqual(plan, null);
+  const covered = "1. add main.go\nfiles: main.go\ncommands: go build ./...";
+  assert.equal(planPreviewAddsDetail(covered, plan), false);
+  assert.equal(planPreviewAddsDetail("create the shop module", plan), false);
+  assert.equal(planPreviewAddsDetail("", plan), false);
+});
+
+test("planPreviewAddsDetail keeps free text the grid does not show", () => {
+  const plan = readPlan({
+    summary: "create the shop module",
+    steps: ["add main.go"],
+    files: ["main.go"],
+    commands: [],
+    mcp_tools: [],
+  });
+  assert.notEqual(plan, null);
+  assert.equal(planPreviewAddsDetail("1. add main.go\nthe test is optional", plan), true);
+  assert.equal(planPreviewAddsDetail("write a second helper file", plan), true);
 });
