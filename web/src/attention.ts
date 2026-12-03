@@ -51,14 +51,91 @@ export interface AttentionPalette {
 export type CssVariableReader = (name: string) => string | null | undefined;
 
 /**
+ * ColorResolver resolves one CSS custom property name to a RESOLVED sRGB
+ * colour string (e.g. "#ffd166"). getComputedStyle returns the raw custom
+ * property text, i.e. the theme's color-mix()/var() formula, which is invalid
+ * as an SVG fill; canvasColorResolver resolves it through the browser's own
+ * colour pipeline. A resolver may return "" when the colour cannot be read.
+ */
+export type ColorResolver = (name: string) => string;
+
+/** Unresolved CSS text that must never reach an SVG fill attribute. */
+const UNRESOLVED_COLOR = /color-mix\(|var\(/i;
+
+/** rgbToHex maps one sRGB pixel to "#rrggbb" (clamped, rounded). */
+export function rgbToHex(r: number, g: number, b: number): string {
+  const channel = (value: number): string => {
+    const clamped = Math.max(0, Math.min(255, Math.round(value)));
+    return clamped.toString(16).padStart(2, "0");
+  };
+  return `#${channel(r)}${channel(g)}${channel(b)}`;
+}
+
+/**
+ * canvasColorResolver builds a ColorResolver from a 1x1 canvas: the variable is
+ * painted as the probe element's colour, getComputedStyle returns the browser's
+ * resolved colour, and the canvas paints it so the exact sRGB pixel can be read
+ * back as "#rrggbb". A transparent pixel (unset/invalid variable) resolves to
+ * "" so the caller's currentColor fallback applies. The probe is a hidden
+ * element, so the palette never has to be re-parsed by hand.
+ */
+export function canvasColorResolver(doc: Document): ColorResolver {
+  const view = doc.defaultView;
+  const canvas = doc.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+  const probe = doc.createElement("div");
+  if (doc.body !== null) {
+    doc.body.appendChild(probe);
+  }
+  return (name: string): string => {
+    if (
+      context === null ||
+      view === null ||
+      typeof name !== "string" ||
+      !name.startsWith("--")
+    ) {
+      return "";
+    }
+    try {
+      probe.style.setProperty("color", `var(${name})`);
+      const computed = view.getComputedStyle(probe).color;
+      if (typeof computed !== "string" || computed.trim().length === 0) {
+        return "";
+      }
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = computed;
+      context.fillRect(0, 0, 1, 1);
+      const pixel = context.getImageData(0, 0, 1, 1).data;
+      if (pixel[3] === 0) {
+        return "";
+      }
+      return rgbToHex(pixel[0] ?? 0, pixel[1] ?? 0, pixel[2] ?? 0);
+    } catch {
+      return "";
+    }
+  };
+}
+
+/**
  * resolveAttentionPalette maps the theme contract variables to the attention
- * palette. Empty/missing variables fall back to currentColor so the badge
- * remains visible and no literal colour enters the client code.
+ * palette. Empty, missing or UNRESOLVED (color-mix()/var() text) values fall
+ * back to currentColor so the badge remains visible, no literal colour enters
+ * the client code, and the SVG data URI never carries invalid CSS text. Pass
+ * `canvasColorResolver(document)` for real sRGB hex values.
  */
 export function resolveAttentionPalette(read: CssVariableReader): AttentionPalette {
   const pick = (name: string, fallback: string): string => {
     const value = read(name);
-    return typeof value === "string" && value.trim().length > 0 ? value.trim() : fallback;
+    if (typeof value !== "string") {
+      return fallback;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || UNRESOLVED_COLOR.test(trimmed)) {
+      return fallback;
+    }
+    return trimmed;
   };
   return {
     question: pick("--warn", "currentColor"),
