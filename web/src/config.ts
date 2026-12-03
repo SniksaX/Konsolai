@@ -291,3 +291,41 @@ export function patchModelLocally(
     models: models.models.map((model) => (model.name === name ? { ...model, ...patch } : model)),
   };
 }
+
+// ---- WEB-28 Q18: model writes reload the fresh list/roles -----------------
+
+/** The subset of the web client the model admin helpers need. */
+export interface ModelAdminClient {
+  readonly updateModel?: (name: string, patch: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  readonly getModels?: () => Promise<unknown>;
+}
+
+/** reloadModels reads the authoritative model list/roles from the server. */
+export async function reloadModels(client: ModelAdminClient): Promise<ConfigModelsResponse> {
+  const loader = client.getModels;
+  if (loader === undefined) {
+    throw new Error("This server does not expose the model list.");
+  }
+  const models = readConfigModels(await loader.call(client));
+  if (models === null) {
+    throw new Error("The model list could not be read.");
+  }
+  return models;
+}
+
+/**
+ * saveModelAndReload writes one model and then returns the FRESH model list, so
+ * the Main role and the previously-main model's roles update together instead
+ * of only patching the edited local row.
+ */
+export async function saveModelAndReload(
+  client: ModelAdminClient,
+  model: ConfigModel,
+): Promise<ConfigModelsResponse> {
+  const updater = client.updateModel;
+  if (updater === undefined) {
+    throw new Error("This server does not expose model edits.");
+  }
+  await updater.call(client, model.name, { roles: model.roles, model: model.model, endpoint: model.endpoint });
+  return reloadModels(client);
+}
