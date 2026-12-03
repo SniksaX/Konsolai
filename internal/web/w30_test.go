@@ -1,0 +1,173 @@
+package web_test
+
+// WEB-30: a failed turn keeps its user message and one reason, the bootstrap
+// carries the runtime store-disabled banner, and --trace records the provider
+// failure without leaking secrets.
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/testsupport"
+	"github.com/SniksaX/Konsolai/internal/trace"
+	"github.com/SniksaX/Konsolai/internal/web"
+)
+
+func startW30BadProvider(t *testing.T) *postgresWeb {
+	t.Helper()
+	client := llm.New("http://127.0.0.1:1/v1", "bad-model")
+	client.SetRetry(0, 0)
+	_, provider, _ := testsupport.NewProvider(t, approvalAnswerDecision)
+	return startPostgresWebClient(t, client, "http://127.0.0.1:1/v1", provider)
+}
+
+func TestW30FailedTurnKeepsUserMessageAndReason(t *testing.T) {
+	server := startW30BadProvider(t)
+	turnID, sessionID := e2eBrowserTurn(t, server.approvalServer, "say hello", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	frames := stream.collectUntilClosed()
+	var reason string
+	for _, frame := range frames {
+		if frame.Type != "turn_ended" {
+			continue
+		}
+		var envelope struct {
+			Data struct {
+				Status string `json:"status"`
+				Reason string `json:"reason"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(frame.Data, &envelope); err == nil {
+			if envelope.Data.Status != "failed" {
+				t.Fatalf("turn_ended status %q, want failed", envelope.Data.Status)
+			}
+			reason = strings.TrimSpace(envelope.Data.Reason)
+		}
+	}
+	if reason == "" {
+		t.Fatal("failed turn has no reason")
+	}
+	_, raw := server.getRaw("/api/sessions/" + sessionID)
+	var detail struct {
+		Status     string `json:"status"`
+		LastReason string `json:"last_reason"`
+		Messages   []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Status != "failed" || detail.LastReason != reason {
+		t.Fatalf("detail status=%q last_reason=%q, want failed and the turn_ended reason", detail.Status, detail.LastReason)
+	}
+	if len(detail.Messages) != 1 || detail.Messages[0].Role != "user" || detail.Messages[0].Content != "say hello" {
+		t.Fatalf("messages %+v, want the stored user message (no empty failed session)", detail.Messages)
+	}
+	_, sessionsRaw := server.getRaw("/api/sessions")
+	if !strings.Contains(string(sessionsRaw), `"last_reason":"`) {
+		t.Fatalf("failed session row has no last_reason for the sidebar tooltip: %s", sessionsRaw)
+	}
+}
+
+func TestW30ModelResolveFailureKeepsUserMessage(t *testing.T) {
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		http.Error(w, "no model", http.StatusInternalServerError)
+	}))
+	t.Cleanup(endpoint.Close)
+	client := llm.New(endpoint.URL, "missing")
+	client.SetRetry(0, 0)
+	_, provider, _ := testsupport.NewProvider(t, approvalAnswerDecision)
+	server := startPostgresWebClient(t, client, endpoint.URL, provider)
+	turnID, sessionID := e2eBrowserTurn(t, server.approvalServer, "hello model", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	stream.collectUntilClosed()
+	_, raw := server.getRaw("/api/sessions/" + sessionID)
+	var detail struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Messages) == 0 || detail.Messages[0].Role != "user" || detail.Messages[0].Content != "hello model" {
+		t.Fatalf("messages %+v, want the user message even when the model fails first", detail.Messages)
+	}
+}
+
+func TestW30BootstrapCarriesTheStoreWarning(t *testing.T) {
+	srv, err := web.New(web.Options{
+		Sessions: session.NewMemory(session.MemoryOptions{}), CWD: "/tmp/w30", Profile: "w30",
+		Version: "test", History: "not-saved", Approval: "ask", Token: "exchange-token",
+		StoreWarning: func() string { return "memory disabled after a store error: disk is full" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httptest.NewServer(srv.Handler())
+	t.Cleanup(h.Close)
+	browser := approvalExchange(t, srv, h.URL)
+	resp, err := browser.Get(h.URL + "/api/bootstrap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := new(bytes.Buffer)
+	_, _ = body.ReadFrom(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bootstrap status %d", resp.StatusCode)
+	}
+	if !strings.Contains(body.String(), `"store_warning":"memory disabled after a store error: disk is full"`) {
+		t.Fatalf("bootstrap misses the store warning: %s", body.String())
+	}
+}
+
+func TestW30TraceRecordsProviderFailureWithoutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	logger, err := trace.Open(dir, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Install(logger)
+	t.Cleanup(func() {
+		logger.Close()
+		trace.Install(nil)
+	})
+	trace.AddSecret("web-token-1234")
+	server := startW30BadProvider(t)
+	status, _ := server.getRaw("/api/bootstrap")
+	if status != http.StatusOK {
+		t.Fatalf("bootstrap status %d", status)
+	}
+	turnID, _ := e2eBrowserTurn(t, server.approvalServer, "say hello", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	stream.collectUntilClosed()
+	out := buf.String()
+	for _, want := range []string{" info http request ", " info turn create ", " info provider call start ", " info provider call end ", "error="} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("trace misses %q:\n%s", want, out)
+		}
+	}
+	for _, secret := range []string{"web-token-1234", "Bearer "} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("trace leaked %q:\n%s", secret, out)
+		}
+	}
+}
