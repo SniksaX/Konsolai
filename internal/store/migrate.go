@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 //go:embed migrations/*.sql
@@ -81,6 +83,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("store: check migration %d: %w", version, err)
 		}
+		appliedAt := time.Now()
 		body, err := migrationFS.ReadFile("migrations/" + name)
 		if err != nil {
 			return fmt.Errorf("store: read %s: %w", name, err)
@@ -99,6 +102,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		if _, err := tx.Exec(qctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
 			return fmt.Errorf("store: record %s: %w", name, err)
 		}
+		trace.Info("store", "migration applied", "version", version, "file", name, "ms", time.Since(appliedAt).Milliseconds())
 	}
 	if err := tx.Commit(qctx); err != nil {
 		return fmt.Errorf("store: commit migrate: %w", err)
