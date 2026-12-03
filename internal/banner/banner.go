@@ -29,6 +29,15 @@ const (
 	wordmrk = "KONSOLAI"
 )
 
+// Glyph returns one wordmark glyph's 5x7 cell rows ("1" = painted) and whether
+// the rune is part of the font. The page and the favicon build their brand mark
+// from the SAME K rows as the terminal wordmark, so the logo can never drift
+// from the banner; adding this accessor changes no banner output.
+func Glyph(r rune) ([7]string, bool) {
+	rows, ok := font[r]
+	return rows, ok
+}
+
 var font = map[rune][glyphH]string{
 	'>': {"10000", "01000", "00100", "00010", "00100", "01000", "10000"},
 	'K': {"10001", "10010", "10100", "11000", "10100", "10010", "10001"},
