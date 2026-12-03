@@ -42,7 +42,7 @@ test("F4 readProjectPrefs normalizes rows and tolerant bare lists", () => {
   assert.equal(readProjectPref({ path: "" }), null);
 });
 
-test("F4 merge applies label, hidden and position order", () => {
+test("P6 merge applies label and position order and ignores the stored hidden flag", () => {
   const projects = [project(B, "beta"), project(A, "alpha"), project(C, "gamma")];
   const prefs = readProjectPrefs({
     projects: [
@@ -51,13 +51,11 @@ test("F4 merge applies label, hidden and position order", () => {
       { path: C, label: "", hidden: false, position: 2, parent: "" },
     ],
   });
-  const merged = applyProjectPrefs(projects, prefs, false);
-  assert.deepEqual(merged.map((row) => row.workspace), [A, C]);
+  const merged = applyProjectPrefs(projects, prefs);
+  assert.deepEqual(merged.map((row) => row.workspace), [A, B, C], "a stored hidden row is still listed");
   assert.equal(merged[0]?.label, "Alpha shop");
-  const withHidden = applyProjectPrefs(projects, prefs, true);
-  assert.deepEqual(withHidden.map((row) => row.workspace), [A, B, C]);
   assert.equal(projectLabel({ id: B, name: "beta", sessions: [] }, prefs), "beta");
-  const bare = applyProjectPrefs(projects, null, false);
+  const bare = applyProjectPrefs(projects, null);
   assert.deepEqual(bare.map((row) => row.workspace), [A, B, C]);
 });
 
@@ -76,7 +74,7 @@ test("F4 one-level nesting places children after their parent and enforces cycle
       { path: C, label: "", hidden: false, position: 2, parent: "" },
     ],
   });
-  const merged = applyProjectPrefs([project(A, "alpha"), project(B, "beta"), project(C, "gamma")], prefs, false);
+  const merged = applyProjectPrefs([project(A, "alpha"), project(B, "beta"), project(C, "gamma")], prefs);
   assert.deepEqual(
     merged.map((row) => [row.workspace, row.depth]),
     [
