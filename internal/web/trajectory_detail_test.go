@@ -117,10 +117,10 @@ func TestTrajectoryDetailShape(t *testing.T) {
 	for _, ev := range body.Events {
 		kinds = append(kinds, ev.ID+":"+ev.Kind)
 	}
-	if len(body.Events) != 5 {
-		t.Fatalf("%d events %v, want 5", len(body.Events), kinds)
+	if len(body.Events) != 4 {
+		t.Fatalf("%d events %v, want 4 (one tool event for the one tool call)", len(body.Events), kinds)
 	}
-	user, writer, toolReply, answer, action := body.Events[0], body.Events[1], body.Events[2], body.Events[3], body.Events[4]
+	user, writer, answer, action := body.Events[0], body.Events[1], body.Events[2], body.Events[3]
 	if user.Kind != "USER" || user.Turn != 1 || user.Step != 0 || user.Schema != "" {
 		t.Fatalf("user event %+v", user)
 	}
@@ -140,6 +140,9 @@ func TestTrajectoryDetailShape(t *testing.T) {
 		writer.Timing["generation_ms"] != float64(800) {
 		t.Fatalf("timing %+v", writer.Timing)
 	}
+	if writer.Start == nil || *writer.Start != "2026-12-02T12:00:00Z" || writer.DurationMS == nil || *writer.DurationMS != 1200 {
+		t.Fatalf("top-level model timing start=%v duration=%v", writer.Start, writer.DurationMS)
+	}
 	if writer.Tokens == nil || writer.Tokens["prompt"] == nil || *writer.Tokens["prompt"] != 100 ||
 		writer.Tokens["completion"] == nil || *writer.Tokens["completion"] != 40 ||
 		writer.Tokens["reasoning"] == nil || *writer.Tokens["reasoning"] != 7 {
@@ -154,14 +157,6 @@ func TestTrajectoryDetailShape(t *testing.T) {
 	if writer.ResultPreview != "I will write it" {
 		t.Fatalf("assistant preview %q", writer.ResultPreview)
 	}
-	// The tool reply joins the same step and resolves the tool name from the
-	// assistant tool call id.
-	if toolReply.Kind != "TOOL" || toolReply.Turn != 1 || toolReply.Step != 1 || toolReply.Schema != "write_file" {
-		t.Fatalf("tool reply %+v", toolReply)
-	}
-	if toolReply.Timing != nil || toolReply.Tokens != nil || toolReply.Reasoning != nil {
-		t.Fatalf("tool reply invented model data: %+v", toolReply)
-	}
 	// The second assistant message has no recorded call: its F9 fields are null.
 	if answer.Kind != "ASSISTANT" || answer.Step != 2 || answer.Timing != nil || answer.Tokens != nil || answer.Reasoning != nil {
 		t.Fatalf("uncalled assistant %+v", answer)
@@ -169,16 +164,22 @@ func TestTrajectoryDetailShape(t *testing.T) {
 	if answer.ToolCalls != nil {
 		t.Fatalf("uncalled assistant tool calls %+v", answer.ToolCalls)
 	}
-	// The action keeps the old result field and gains the tool block and the
-	// one-line preview.
+	// The stored tool reply is merged into its action: one TOOL event carries
+	// the tool name/args, the action result and the one-line preview.
 	if action.Kind != "TOOL" || action.Schema != "write_file" || action.Result == nil || *action.Result != "wrote a.txt\nsecond line" {
 		t.Fatalf("action event %+v", action)
 	}
 	if action.ResultPreview != "wrote a.txt" {
 		t.Fatalf("action preview %q", action.ResultPreview)
 	}
-	if len(action.ToolCalls) != 1 || action.ToolCalls[0].Name != "write_file" || action.ToolCalls[0].Arguments != `{"path":"a.txt"}` {
+	if action.Summary != "write_file {\"path\":\"a.txt\"}" {
+		t.Fatalf("action summary %q, want the tool name and its short args", action.Summary)
+	}
+	if len(action.ToolCalls) != 1 || action.ToolCalls[0].Name != "write_file" || action.ToolCalls[0].ID != "call-1" {
 		t.Fatalf("action tool block %+v", action.ToolCalls)
+	}
+	if action.Start != nil || action.DurationMS != nil {
+		t.Fatalf("old action rows without started_at must keep null timing: %+v", action)
 	}
 	for _, ev := range body.Events {
 		if ev.Turn < 0 || ev.Step < 0 {
