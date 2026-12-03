@@ -1,6 +1,7 @@
 import * as React from "react";
-import { dialogKeyAction, FOCUSABLE_SELECTOR, tabIndex } from "../focus";
 import { IconClose } from "../icons";
+import { createDialogController } from "./dialogController.ts";
+import type { DialogContainer, DialogFocusTarget } from "./dialogController.ts";
 
 export interface DialogProps {
   readonly title: string;
@@ -11,46 +12,39 @@ export interface DialogProps {
 }
 
 /**
- * Dialog is the accessible modal used by the history confirmations. It renders
- * a labelled role=dialog with aria-modal, closes on Esc and on the Close
- * button, traps Tab inside, and restores focus to the opener on unmount.
+ * Dialog is the accessible modal used by the history confirmations and the
+ * folder picker. It renders a labelled role=dialog with aria-modal, closes on
+ * Esc and on the Close button, traps Tab inside, and restores focus to the
+ * opener on unmount.
+ *
+ * WEB-28 Q8: the focus side effects are mounted once and read the close
+ * callback through a ref, so a page re-render (with a fresh inline onClose) can
+ * never restore/steal focus again — typing in the New folder field keeps its
+ * caret. createDialogController owns the behaviour; this component only wires
+ * the DOM seams and the window keydown listener.
  */
 export function Dialog({ title, description, children, footer, onClose }: DialogProps): React.ReactElement {
   const container = React.useRef<HTMLDivElement | null>(null);
-  const returnFocus = React.useRef<{ focus?: () => void } | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
   React.useEffect(() => {
-    returnFocus.current = (typeof document !== "undefined" ? document.activeElement : null) as { focus?: () => void } | null;
-    const node = container.current;
-    const first = node?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    first?.focus?.();
+    const controller = createDialogController({
+      getContainer: (): DialogContainer | null => container.current as unknown as DialogContainer | null,
+      getActive: (): DialogFocusTarget | null =>
+        typeof document !== "undefined" ? (document.activeElement as unknown as DialogFocusTarget | null) : null,
+      getOnClose: (): (() => void) => onCloseRef.current,
+    });
+    controller.mount();
     const onKeyDown = (event: KeyboardEvent): void => {
-      const action = dialogKeyAction(event.key);
-      if (action === "close") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (action !== "tab") {
-        return;
-      }
-      const elements = Array.from(node?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []);
-      if (elements.length === 0) {
-        event.preventDefault();
-        return;
-      }
-      const active = (typeof document !== "undefined" ? document.activeElement : null) as HTMLElement | null;
-      const current = active === null ? -1 : elements.indexOf(active);
-      const target = tabIndex(current < 0 ? 0 : current, elements.length, event.shiftKey);
-      event.preventDefault();
-      elements[target]?.focus?.();
+      controller.onKeyDown(event);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
-      returnFocus.current?.focus?.();
+      controller.unmount();
     };
-  }, [onClose]);
+    // Mount once per dialog: the close callback is read through onCloseRef.
+  }, []);
   return (
     <div
       className="overlay"
