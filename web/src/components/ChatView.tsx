@@ -23,6 +23,7 @@ import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLab
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { isSuppressedFinishReplyText } from "../turnSummary";
+import { shouldStickToBottom } from "../layout";
 import type { TurnSummary } from "../turnSummary";
 import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
@@ -1281,13 +1282,16 @@ export function ChatView({
   onLoadOlder,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
+  // WEB-28 Q17: only follow new deltas while the user was already at the
+  // bottom; sending always re-sticks.
+  const stickToBottom = React.useRef(true);
   const rows = safeArray(messages);
   const activityItems = safeArray(activity);
   const lastCount = rows.length;
   const commandRunCount = safeArray(commandRuns).length;
   React.useEffect(() => {
     const node = scroller.current;
-    if (node !== null) {
+    if (node !== null && stickToBottom.current) {
       node.scrollTop = node.scrollHeight;
     }
   }, [lastCount, streamText, activityItems.length, question, commandRunCount]);
@@ -1334,7 +1338,17 @@ export function ChatView({
 
   return (
     <div className="chat-column">
-      <div className="chat" ref={scroller} role="log" aria-live="polite" aria-label="Conversation">
+      <div
+        className="chat"
+        ref={scroller}
+        role="log"
+        aria-live="polite"
+        aria-label="Conversation"
+        onScroll={(event: { readonly currentTarget: HTMLDivElement }) => {
+          const node = event.currentTarget;
+          stickToBottom.current = shouldStickToBottom(node.scrollTop, node.clientHeight, node.scrollHeight);
+        }}
+      >
         {hasOlder && onLoadOlder !== undefined ? (
           <div className="chat__older">
             <button
@@ -1494,7 +1508,14 @@ export function ChatView({
         stopping={stopping}
         approvalMode={approvalMode}
         onApprovalChange={onApprovalChange ?? (() => undefined)}
-        onSend={onSend}
+        onSend={(text: string, model: string) => {
+          stickToBottom.current = true;
+          const node = scroller.current;
+          if (node !== null) {
+            node.scrollTop = node.scrollHeight;
+          }
+          onSend(text, model);
+        }}
         onStop={onStop}
         {...(commands !== undefined ? { commands } : {})}
         {...(onRunCommand !== undefined ? { onRunCommand } : {})}
