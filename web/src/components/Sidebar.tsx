@@ -55,6 +55,8 @@ export interface SidebarProps {
   /** WEB-24 F4: project display preferences (display-only label/order/nest). */
   readonly onRenameProject?: (path: string, label: string) => void;
   readonly onMoveProject?: (fromPath: string, toPath: string, nest: boolean) => void;
+  /** SSR/test seam: open the inline project rename form for this path. */
+  readonly initialProjectRenamePath?: string;
   /** WEB-27 P6: collapsed project set (page-local; default expanded). */
   readonly collapsedProjects?: ReadonlySet<string>;
   readonly onToggleProject?: (path: string) => void;
@@ -98,6 +100,7 @@ export function Sidebar({
   attentionTone = "idle",
   onRenameProject,
   onMoveProject,
+  initialProjectRenamePath,
   collapsedProjects = new Set<string>(),
   onToggleProject,
   onCollapseAll,
@@ -106,7 +109,7 @@ export function Sidebar({
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
   const runningBySession = new Map(runningViews.map((view) => [view.sessionId, view]));
-  const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(null);
+  const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(initialProjectRenamePath ?? null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
   const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
   return (
@@ -167,7 +170,7 @@ export function Sidebar({
             >
               {projectRenamePath === projectPath ? (
                 <form
-                  className="project__rename"
+                  className="project__rename-form"
                   onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
                     event.preventDefault();
                     if (projectRenameValue.trim().length > 0) {
@@ -262,7 +265,7 @@ export function Sidebar({
                   {onRenameProject !== undefined ? (
                     <button
                       type="button"
-                      className="icon-button project__action project__rename"
+                      className="icon-button project__action project__rename-button"
                       aria-label={`Rename project ${projectDisplay}`}
                       onClick={() => {
                         setProjectRenamePath(projectPath);
