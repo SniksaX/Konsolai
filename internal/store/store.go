@@ -257,6 +257,31 @@ func (s *Store) Close() {
 	}
 }
 
+// storeWriteError traces one failed database write with the table, the
+// operation and the error class, through the single redaction function.
+func storeWriteError(table, op string, err error) {
+	if err == nil {
+		return
+	}
+	class := "store"
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "closed"):
+		class = "closed"
+	case strings.Contains(msg, "context canceled"), strings.Contains(msg, "deadline"), strings.Contains(msg, "timeout"):
+		class = "timeout"
+	case strings.Contains(msg, "23505"), strings.Contains(msg, "unique"):
+		class = "unique"
+	case strings.Contains(msg, "23503"), strings.Contains(msg, "foreign key"):
+		class = "foreign-key"
+	case strings.Contains(msg, "23514"), strings.Contains(msg, "check constraint"):
+		class = "constraint"
+	case strings.Contains(msg, "json"):
+		class = "json"
+	}
+	trace.Error("store", "write error", "table", table, "op", op, "error_class", class, "error", err)
+}
+
 // RequiredColumns maps each table to the columns this code reads. The startup
 // schema check verifies them after migrations so a partially upgraded database
 // fails loudly instead of disabling the store at runtime.
@@ -353,6 +378,7 @@ func (s *Store) UpsertProject(ctx context.Context, root string, kinds, commands 
 		SET kinds = EXCLUDED.kinds, commands = EXCLUDED.commands, last_seen = now()
 		RETURNING id`, root, kinds, commands).Scan(&id)
 	if err != nil {
+		storeWriteError("projects", "upsert", err)
 		return 0, fmt.Errorf("store: upsert project: %w", err)
 	}
 	return id, nil
@@ -466,6 +492,7 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 		RETURNING id::text`,
 		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode)).Scan(&id)
 	if err != nil {
+		storeWriteError("sessions", "create", err)
 		return "", fmt.Errorf("store: create session: %w", err)
 	}
 	return id, nil
@@ -505,6 +532,8 @@ func (s *Store) UpdateSessionRoute(ctx context.Context, id, mode, model string, 
 		WHERE id = $1::uuid`,
 		id, mode, model, projectID)
 	if err != nil {
+		storeWriteError("sessions", "route", err)
+		storeWriteError("sessions", "route", err)
 		return fmt.Errorf("store: update session route: %w", err)
 	}
 	return nil
@@ -515,6 +544,8 @@ func (s *Store) TouchSession(ctx context.Context, id string) error {
 	defer cancel()
 	_, err := s.pool.Exec(ctx, `UPDATE sessions SET last_activity_at = now() WHERE id = $1::uuid`, id)
 	if err != nil {
+		storeWriteError("sessions", "touch", err)
+		storeWriteError("sessions", "touch", err)
 		return fmt.Errorf("store: touch session: %w", err)
 	}
 	return nil
@@ -527,6 +558,7 @@ func (s *Store) EndSession(ctx context.Context, id, status string) error {
 		UPDATE sessions SET status = $2, ended_at = now(), last_activity_at = now()
 		WHERE id = $1::uuid`, id, status)
 	if err != nil {
+		storeWriteError("sessions", "end", err)
 		return fmt.Errorf("store: end session: %w", err)
 	}
 	return nil
@@ -569,6 +601,7 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID string, seq int, m 
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
 		sessionID, seq, m.Role, content, nullableJSON(calls), toolCallID, tok, m.CWD)
 	if err != nil {
+		storeWriteError("messages", "append", err)
 		return fmt.Errorf("store: append message: %w", err)
 	}
 	return nil
@@ -599,6 +632,7 @@ func (s *Store) SetCompact(ctx context.Context, id string, upto int, summary str
 		UPDATE sessions SET compacted_upto = $2, compact_summary = $3, last_activity_at = now()
 		WHERE id = $1::uuid`, id, upto, summary)
 	if err != nil {
+		storeWriteError("sessions", "compact", err)
 		return fmt.Errorf("store: set compact: %w", err)
 	}
 	return nil
@@ -770,6 +804,7 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		// invalid JSON (22P02), so store the redacted text as a JSON string.
 		quoted, err := json.Marshal(redact.String(string(a.Args)))
 		if err != nil {
+			storeWriteError("actions", "insert", err)
 			return fmt.Errorf("store: record action args: %w", err)
 		}
 		args = quoted
@@ -801,6 +836,7 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID)
 	if err != nil {
+		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
 	}
 	return nil
@@ -835,6 +871,7 @@ func (s *Store) RecordFileChange(ctx context.Context, c FileChangeIn) error {
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		c.SessionID, c.Seq, c.Path, c.ExistedBefore, before, beforeHash, c.AfterHash, diffText, blocked)
 	if err != nil {
+		storeWriteError("file_changes", "insert", err)
 		return fmt.Errorf("store: record file change: %w", err)
 	}
 	return nil
@@ -925,6 +962,7 @@ func (s *Store) AddUserFact(ctx context.Context, profile, fact, source string) (
 		ON CONFLICT (profile, fact) DO UPDATE SET source = EXCLUDED.source
 		RETURNING id`, profile, redact.String(fact), source).Scan(&id)
 	if err != nil {
+		storeWriteError("facts", "add_user", err)
 		return 0, fmt.Errorf("store: add user fact: %w", err)
 	}
 	return id, nil
@@ -940,6 +978,7 @@ func (s *Store) AddProjectFact(ctx context.Context, projectID int64, fact string
 		ON CONFLICT (project_id, fact) DO UPDATE SET fact = EXCLUDED.fact
 		RETURNING id`, projectID, redact.String(fact), sourceSession).Scan(&id)
 	if err != nil {
+		storeWriteError("facts", "add_project", err)
 		return 0, fmt.Errorf("store: add project fact: %w", err)
 	}
 	return id, nil
@@ -1000,6 +1039,7 @@ func (s *Store) DeleteFact(ctx context.Context, scope string, id int64) error {
 	}
 	tag, err := s.pool.Exec(ctx, q, id)
 	if err != nil {
+		storeWriteError("facts", "delete", err)
 		return fmt.Errorf("store: delete fact: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
@@ -1042,6 +1082,7 @@ func (s *Store) PutWebCache(ctx context.Context, url, title, text string, ttl ti
 			fetched_at = EXCLUDED.fetched_at,
 			expires_at = EXCLUDED.expires_at`, url, title, text, sum, secs)
 	if err != nil {
+		storeWriteError("web_cache", "put", err)
 		return fmt.Errorf("store: put web cache: %w", err)
 	}
 	return nil
@@ -1187,6 +1228,7 @@ func (s *Store) CloseSessions(ctx context.Context, profile string, projectID *in
 		    OR ($2::bigint IS NULL AND cwd = $3)
 		  )`, profile, projectID, cwd)
 	if err != nil {
+		storeWriteError("sessions", "close", err)
 		return 0, fmt.Errorf("store: close sessions: %w", err)
 	}
 	return tag.RowsAffected(), nil
