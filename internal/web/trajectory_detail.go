@@ -94,82 +94,283 @@ func (s *Server) trajectoryDetail(w http.ResponseWriter, r *http.Request) {
 	msgs, _ := svc.LoadMessages(r.Context(), id)
 	acts, _ := svc.ListActions(r.Context(), id)
 	calls, _ := svc.ListLLMCalls(r.Context(), id)
-	writeJSON(w, http.StatusOK, map[string]any{"events": buildTrajectory(msgs, acts, calls)})
+	events := buildTrajectory(msgs, acts, calls)
+	// No event cap exists in this adapter: every stored model/tool event is
+	// returned and total_count states the real size, so the page can never
+	// present a cut-off list as complete.
+	writeJSON(w, http.StatusOK, map[string]any{"events": events, "total_count": len(events)})
 }
 
-// buildTrajectory merges the stored messages and actions by sequence and
-// attaches the model-call data of each step. It is pure so the shape tests do
-// not need a server.
+// maxToolArgsRunes keeps the tool summary's arguments to one short line.
+const maxToolArgsRunes = 80
+
+// buildTrajectory merges the stored messages, actions and model calls into the
+// extended trajectory. One provider call is one ASSISTANT event and one tool
+// call is exactly one TOOL event: a stored tool message is the result of the
+// action next to it, never a second event. Ids are the stable prefixes m (a
+// message), a (an action) and c (a recorded call without a stored assistant
+// message), unique within the session. Old rows without timing keep the
+// start/duration fields null, so the page can say "not recorded".
 func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store.LLMCall) []trajectoryDetailEvent {
-	byStep := make(map[[2]int]store.LLMCall, len(calls))
+	byStep := make(map[[2]int][]store.LLMCall, len(calls))
+	callUsed := make(map[int]bool, len(calls))
 	for _, call := range calls {
-		byStep[[2]int{call.Turn, call.Step}] = call
+		key := [2]int{call.Turn, call.Step}
+		byStep[key] = append(byStep[key], call)
 	}
-	items := make([]trajectoryItem, 0, len(msgs)+len(acts))
+
+	// Pair each stored tool-role message with the action row that produced it,
+	// so a result never becomes its own event whichever way the rows are
+	// ordered. The action output is authoritative when both exist.
+	pendingNames := map[string]string{}
 	for i := range msgs {
-		items = append(items, trajectoryItem{seq: msgs[i].Seq, message: &msgs[i]})
+		for _, block := range messageToolBlocks(msgs[i].ToolCalls) {
+			if block.ID != "" && block.Name != "" {
+				pendingNames[block.ID] = block.Name
+			}
+		}
+	}
+	// One assistant tool-call block belongs to exactly one action row: match by
+	// tool name and nearest sequence, so a tool message/action ordering quirk
+	// never duplicates or empties the call id.
+	type assistantBlock struct {
+		msgSeq int
+		block  event.ToolCallBlock
+	}
+	var assistantBlocks []assistantBlock
+	blockByID := map[string]event.ToolCallBlock{}
+	for i := range msgs {
+		for _, block := range messageToolBlocks(msgs[i].ToolCalls) {
+			assistantBlocks = append(assistantBlocks, assistantBlock{msgSeq: msgs[i].Seq, block: block})
+			if block.ID != "" {
+				blockByID[block.ID] = block
+			}
+		}
+	}
+	assistantUsed := make([]bool, len(assistantBlocks))
+	actionBlock := make([]event.ToolCallBlock, len(acts))
+	for ai := range acts {
+		best, bestDist := -1, 0
+		for bi := range assistantBlocks {
+			if assistantUsed[bi] || assistantBlocks[bi].block.Name != acts[ai].Tool {
+				continue
+			}
+			dist := assistantBlocks[bi].msgSeq - acts[ai].Seq
+			if dist < 0 {
+				dist = -dist
+			}
+			if best < 0 || dist < bestDist {
+				best, bestDist = bi, dist
+			}
+		}
+		if best >= 0 {
+			assistantUsed[best] = true
+			actionBlock[ai] = assistantBlocks[best].block
+		}
+	}
+	actionPaired := make([]bool, len(acts))
+	toolMsgPaired := make(map[int]bool, len(msgs))
+	for mi := range msgs {
+		m := msgs[mi]
+		if m.Role != "tool" {
+			continue
+		}
+		name := pendingNames[strings.TrimSpace(m.ToolCallID)]
+		best, bestDist := -1, 0
+		for ai := range acts {
+			if actionPaired[ai] {
+				continue
+			}
+			if name != "" && acts[ai].Tool != name {
+				continue
+			}
+			dist := acts[ai].Seq - m.Seq
+			if dist < 0 {
+				dist = -dist
+			}
+			if best < 0 || dist < bestDist {
+				best, bestDist = ai, dist
+			}
+		}
+		if best >= 0 {
+			actionPaired[best] = true
+			toolMsgPaired[mi] = true
+		}
+	}
+
+	type item struct {
+		seq    int
+		msg    int
+		action int
+	}
+	items := make([]item, 0, len(msgs)+len(acts))
+	for i := range msgs {
+		items = append(items, item{seq: msgs[i].Seq, msg: i, action: -1})
 	}
 	for i := range acts {
-		items = append(items, trajectoryItem{seq: acts[i].Seq, action: &acts[i]})
+		items = append(items, item{seq: acts[i].Seq, msg: -1, action: i})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].seq < items[j].seq })
 
-	out := make([]trajectoryDetailEvent, 0, len(items))
-	toolNames := map[string]string{}
+	out := make([]trajectoryDetailEvent, 0, len(items)+len(calls))
 	turn, step := 0, 0
-	for _, item := range items {
-		if item.message != nil {
-			m := *item.message
+
+	appendEvent := func(ev trajectoryDetailEvent) int {
+		out = append(out, ev)
+		return len(out) - 1
+	}
+
+	for _, it := range items {
+		if it.msg >= 0 {
+			m := msgs[it.msg]
+			if m.Role == "tool" {
+				if toolMsgPaired[it.msg] {
+					// The action event carries the output; the stored tool result
+					// is not a second row.
+					continue
+				}
+				ev := trajectoryDetailEvent{
+					ID: "m" + strconv.Itoa(m.Seq), Kind: "TOOL", Lane: "tools",
+					Detail: m.Content, Turn: turn, Step: step, ResultPreview: previewLine(m.Content),
+				}
+				if name := pendingNames[strings.TrimSpace(m.ToolCallID)]; name != "" {
+					ev.Schema = name
+					ev.Summary = name
+				} else {
+					ev.Summary = previewLine(m.Content)
+				}
+				if strings.TrimSpace(m.Content) != "" {
+					text := m.Content
+					ev.Result = &text
+				}
+				if block, ok := blockByID[strings.TrimSpace(m.ToolCallID)]; ok {
+					ev.ToolCalls = []event.ToolCallBlock{block}
+					if ev.Schema == "" {
+						ev.Schema = block.Name
+					}
+				}
+				appendEvent(ev)
+				continue
+			}
 			ev := trajectoryDetailEvent{ID: "m" + strconv.Itoa(m.Seq), Summary: m.Content, Detail: m.Content}
+			ev.Turn, ev.Step = turn, step
 			switch m.Role {
 			case "user":
 				turn++
 				step = 0
 				ev.Kind, ev.Lane = "USER", "input"
+				ev.Turn, ev.Step = turn, 0
 			case "assistant":
 				step++
+				ev.Turn, ev.Step = turn, step
 				ev.Kind, ev.Lane = "ASSISTANT", "model"
-				if call, ok := byStep[[2]int{turn, step}]; ok {
+				key := [2]int{turn, step}
+				if list := byStep[key]; len(list) > 0 {
+					call := list[0]
+					byStep[key] = list[1:]
+					callUsed[call.Seq] = true
 					attachCall(&ev, call)
-				} else if blocks := messageToolBlocks(m.ToolCalls); len(blocks) > 0 {
-					ev.ToolCalls = blocks
 				}
-				for _, block := range ev.ToolCalls {
-					if block.ID != "" {
-						toolNames[block.ID] = block.Name
+				if len(ev.ToolCalls) == 0 {
+					ev.ToolCalls = messageToolBlocks(m.ToolCalls)
+				}
+				ev.ResultPreview = previewLine(m.Content)
+				appendEvent(ev)
+				// A retried/second provider call in the same step is its own event.
+				for _, call := range byStep[key] {
+					if callUsed[call.Seq] {
+						continue
 					}
+					callUsed[call.Seq] = true
+					extra := trajectoryDetailEvent{
+						ID: "c" + strconv.Itoa(call.Seq), Kind: "ASSISTANT", Lane: "model",
+						Turn: turn, Step: step, Summary: call.Model,
+					}
+					attachCall(&extra, call)
+					appendEvent(extra)
 				}
-			case "tool":
-				ev.Kind, ev.Lane = "TOOL", "tools"
-				ev.Schema = toolNames[m.ToolCallID]
+				continue
 			default:
 				ev.Kind, ev.Lane = "CONTEXT", "input"
+				ev.ResultPreview = previewLine(m.Content)
 			}
-			ev.Turn, ev.Step = turn, step
-			ev.ResultPreview = previewLine(m.Content)
-			out = append(out, ev)
+			appendEvent(ev)
 			continue
 		}
-		a := *item.action
+
+		a := acts[it.action]
 		ev := trajectoryDetailEvent{
 			ID: "a" + strconv.Itoa(a.Seq), Kind: "TOOL", Lane: "tools",
-			Summary: a.Tool, Detail: a.Output, Turn: turn, Step: step, Schema: a.Tool,
-			ResultPreview: previewLine(a.Output),
+			Summary: toolSummary(a.Tool, string(a.Args)), Detail: a.Output,
+			Turn: turn, Step: step, Schema: a.Tool, ResultPreview: previewLine(a.Output),
 		}
-		if outputText := a.Output; outputText != "" {
-			ev.Result = &outputText
+		if strings.TrimSpace(a.Output) != "" {
+			text := a.Output
+			ev.Result = &text
 		}
-		// The stored action carries the tool name and its raw arguments; the
-		// page's tool detail tab reads them from this block.
-		ev.ToolCalls = []event.ToolCallBlock{{Name: a.Tool, Arguments: string(a.Args)}}
-		out = append(out, ev)
+		if block := actionBlock[it.action]; block.Name != "" {
+			ev.ToolCalls = []event.ToolCallBlock{block}
+		}
+		if len(ev.ToolCalls) == 0 {
+			ev.ToolCalls = []event.ToolCallBlock{{Name: a.Tool, Arguments: string(a.Args)}}
+		}
+		if a.StartedAt != nil {
+			started := a.StartedAt.UTC().Format(time.RFC3339)
+			ev.Start = &started
+			duration := a.DurationMS
+			ev.DurationMS = &duration
+		}
+		appendEvent(ev)
+	}
+
+	// A recorded provider call with no matching stored assistant message (an
+	// older or partially stored session) is still one ASSISTANT event.
+	for _, call := range calls {
+		if callUsed[call.Seq] {
+			continue
+		}
+		callUsed[call.Seq] = true
+		ev := trajectoryDetailEvent{
+			ID: "c" + strconv.Itoa(call.Seq), Kind: "ASSISTANT", Lane: "model",
+			Turn: call.Turn, Step: call.Step, Summary: call.Model,
+		}
+		attachCall(&ev, call)
+		appendEvent(ev)
 	}
 	return out
+}
+
+// toolSummary is the one-line tool name plus its short arguments.
+func toolSummary(tool, args string) string {
+	args = strings.TrimSpace(args)
+	if args == "" || args == "{}" || args == "null" {
+		return tool
+	}
+	var compact strings.Builder
+	for _, r := range args {
+		if r == '\n' || r == '\r' || r == '\t' {
+			compact.WriteByte(' ')
+			continue
+		}
+		compact.WriteRune(r)
+	}
+	text := strings.Join(strings.Fields(compact.String()), " ")
+	runes := []rune(text)
+	if len(runes) > maxToolArgsRunes {
+		text = string(runes[:maxToolArgsRunes-1]) + "…"
+	}
+	return tool + " " + text
 }
 
 // attachCall copies one joined llm_calls row into the event.
 func attachCall(ev *trajectoryDetailEvent, call store.LLMCall) {
 	started := call.StartedAt.UTC().Format(time.RFC3339)
+	if !call.StartedAt.IsZero() {
+		start := started
+		ev.Start = &start
+		duration := call.DurationMS
+		ev.DurationMS = &duration
+	}
 	timing := &trajectoryTiming{
 		StartedAt:    started,
 		DurationMS:   call.DurationMS,
