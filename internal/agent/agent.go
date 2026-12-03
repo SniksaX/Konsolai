@@ -36,6 +36,7 @@ type ActionRecord struct {
 	IsError      bool
 	Meta         string
 	Duration     time.Duration
+	StartedAt    time.Time
 	Output       string
 }
 
@@ -1221,7 +1222,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			_ = rec.Action(ctx, ActionRecord{
 				Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision,
-				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, Output: result.Output,
+				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, Output: result.Output,
 			})
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
