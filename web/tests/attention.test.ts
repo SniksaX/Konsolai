@@ -70,8 +70,8 @@ test("F11 the favicon is the served icon when idle, a palette-coloured badge oth
     assert.match(decoded, new RegExp(`fill="${PALETTE.ink}"`));
   }
   // WEB-27 P5: the badge carries the shared Konsolai pixel prompt mark.
-  assert.match(decodeURIComponent(faviconHref(question, PALETTE)), /id="konsolai-prompt"/);
-  assert.match(decodeURIComponent(faviconHref(error, PALETTE)), /data-mark="konsolai-prompt"/);
+  assert.match(decodeURIComponent(faviconHref(question, PALETTE)), /id="konsolai-k"/);
+  assert.match(decodeURIComponent(faviconHref(error, PALETTE)), /data-mark="konsolai-k"/);
   assert.equal((decodeURIComponent(faviconHref(question, PALETTE)).match(/<rect/g) ?? []).length >= 8, true);
 });
 
@@ -96,8 +96,8 @@ test("WEB-27 P5 resolveAttentionPalette is CSS-variable driven and changes badge
   assert.match(after, /fill="other-warn"/);
   assert.match(after, /fill="other-ink"/);
   assert.notEqual(before, after);
-  assert.match(before, /id="konsolai-prompt"/);
-  assert.match(after, /id="konsolai-prompt"/);
+  assert.match(before, /id="konsolai-k"/);
+  assert.match(after, /id="konsolai-k"/);
 });
 
 test("F11 the ding plays once per question id and respects the saved switch", () => {
