@@ -53,6 +53,10 @@ import {
   restartBadge,
   roleSelection,
   searchConfigSections,
+  secretFormsReducer,
+  INITIAL_SECRET_FORMS,
+  type SecretFormsAction,
+  type SecretFormsState,
   settingsEscAction,
   sourceBadge,
   themeSwatchStyle,
@@ -783,9 +787,17 @@ function IconPlusish(): React.ReactElement {
 
 function SecretsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
   const rows = props.secrets?.secrets ?? [];
-  const [revealed, setRevealed] = React.useState<string | null>(props.initialRevealSecret ?? null);
-  const [entryName, setEntryName] = React.useState("");
-  const [entryValue, setEntryValue] = React.useState("");
+  // Q10: one reducer keeps the Replace form and the Add-key form independent.
+  // The local React shim has no useReducer, so the pure reducer is applied over
+  // one state object through setState (the reducer itself is unit-tested).
+  const [forms, setForms] = React.useState<SecretFormsState>(() => ({
+    ...INITIAL_SECRET_FORMS,
+    revealed: props.initialRevealSecret ?? null,
+  }));
+  const dispatch = (action: SecretFormsAction): void => {
+    setForms((previous) => secretFormsReducer(previous, action));
+  };
+  const revealed = forms.revealed;
   return (
     <div className="sx-view sx-view--secrets">
       <p className="sx-note sx-note--muted">Key values are write-only: the server never returns them, and they are never shown again.</p>
@@ -807,8 +819,7 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
                   className="sx-button sx-button--ghost"
                   aria-label={`Replace key ${secret.name}`}
                   onClick={() => {
-                    setRevealed(secret.name);
-                    setEntryValue("");
+                    dispatch({ type: "reveal", name: secret.name });
                   }}
                 >
                   Replace key
@@ -819,15 +830,16 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
               <SecretForm
                 name={secret.name}
                 label={`New API key for ${secret.name}`}
-                value={entryValue}
-                onValue={setEntryValue}
+                value={forms.replaceValue}
+                onValue={(value) => {
+                  dispatch({ type: "replace-value", value });
+                }}
                 onCancel={() => {
-                  setRevealed(null);
+                  dispatch({ type: "hide" });
                 }}
                 onSubmit={() => {
-                  props.onSaveSecret(secret.name, entryValue);
-                  setEntryValue("");
-                  setRevealed(null);
+                  props.onSaveSecret(secret.name, forms.replaceValue);
+                  dispatch({ type: "submit-replace" });
                 }}
               />
             ) : null}
@@ -839,9 +851,8 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
         aria-label="Add a provider key"
         onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
           event.preventDefault();
-          props.onSaveSecret(entryName.trim(), entryValue);
-          setEntryName("");
-          setEntryValue("");
+          props.onSaveSecret(forms.addName.trim(), forms.addValue);
+          dispatch({ type: "submit-add" });
         }}
       >
         <h3 className="sx-add-card__title">Add a provider key</h3>
@@ -850,10 +861,10 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
           <input
             type="text"
             className="sx-input"
-            value={entryName}
+            value={forms.addName}
             aria-label="Provider name for the new key"
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              setEntryName(event.target.value);
+              dispatch({ type: "add-name", value: event.target.value });
             }}
           />
         </label>
@@ -862,15 +873,15 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
           <input
             type="password"
             className="sx-input"
-            value={entryValue}
+            value={forms.addValue}
             autoComplete="new-password"
             aria-label="API key value"
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              setEntryValue(event.target.value);
+              dispatch({ type: "add-value", value: event.target.value });
             }}
           />
         </label>
-        <button type="submit" className="sx-button sx-button--primary" disabled={!validProviderName(entryName) || entryValue.length === 0}>
+        <button type="submit" className="sx-button sx-button--primary" disabled={!validProviderName(forms.addName) || forms.addValue.length === 0}>
           Add key
         </button>
       </form>
