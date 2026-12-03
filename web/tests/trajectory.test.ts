@@ -298,3 +298,29 @@ test("W29 readTrajectoryResponse carries total_count when the server sends it", 
   const response = readTrajectoryResponse({ events: [{ id: "x1", kind: "USER", lane: "input" }], total_count: 60 });
   assert.equal((response as unknown as { total_count?: number }).total_count, 60);
 });
+
+
+test("W29 readTrajectoryResponse keeps a provider call with no text content", () => {
+  // A tool-call-only assistant message has an empty summary/detail on the wire;
+  // WEB-29 T1 requires it to still be one ASSISTANT model event.
+  const response = readTrajectoryResponse({
+    events: [
+      {
+        id: "m2",
+        kind: "ASSISTANT",
+        lane: "model",
+        summary: "",
+        detail: "",
+        turn: 1,
+        step: 1,
+        start: "2026-01-01T00:00:00Z",
+        duration_ms: 40,
+        tokens: { prompt: 4, completion: 2, reasoning: null },
+        tool_calls: [{ id: "l1", name: "list_dir", arguments: "{}" }],
+      },
+    ],
+  });
+  assert.equal(response.events.length, 1, "an empty assistant event with a recorded call must not be dropped");
+  assert.equal(response.events[0]?.kind, "ASSISTANT");
+  assert.equal(response.events[0]?.lane, "model");
+});
