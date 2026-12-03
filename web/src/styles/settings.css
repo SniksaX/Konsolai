@@ -606,6 +606,7 @@
 /* ---- switch -------------------------------------------------------------- */
 
 .sx-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -617,10 +618,15 @@
 }
 
 .sx-switch__input {
+  /* Q7: the real checkbox covers the whole label, so a click anywhere on the
+     track or its text toggles it and keyboard focus/Space reach the control. */
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
+  cursor: pointer;
 }
 
 .sx-switch__track {
