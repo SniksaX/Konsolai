@@ -321,7 +321,9 @@ export function TrajectoryView({
   initialFilters,
   initialZoom = 1,
 }: TrajectoryViewProps): React.ReactElement {
-  const events = readTrajectoryResponse(trajectory).events;
+  const response = readTrajectoryResponse(trajectory);
+  const events = response.events;
+  const totalCount = response.total_count !== undefined && response.total_count >= events.length ? response.total_count : events.length;
   const nowMs = typeof now === "number" && Number.isFinite(now) ? now : null;
   const [selectedId, setSelectedId] = React.useState<string | null>(initialSelectedId);
   const [filters, setFilters] = React.useState<TrajectoryFilters>(initialFilters ?? DEFAULT_TRAJECTORY_FILTERS);
@@ -347,6 +349,7 @@ export function TrajectoryView({
     );
   }
   const window = timelineWindow(filtered, zoom);
+  const sequenceMode = window.mode === "sequence";
   const lanes = laneRows(window.bars);
   return (
     <div className="trajectory">
@@ -357,7 +360,10 @@ export function TrajectoryView({
               Trajectory {live ? <span className="tag tag--live">live</span> : null}
             </h2>
             <p className="muted">
-              {title} · {filtered.length} of {events.length} events{live ? " · updating from the event stream" : ""}
+              {title} · {filtered.length} of {totalCount} events
+              {events.length < totalCount ? ` · ${events.length} loaded` : ""}
+              {live ? " · updating from the event stream" : ""}
+              {sequenceMode ? " · no timing recorded · ordered by sequence" : ""}
             </p>
           </div>
           <div className="trajectory__actions">
@@ -367,6 +373,7 @@ export function TrajectoryView({
                   key={level}
                   type="button"
                   className={cx("button", "button--ghost", "button--small", zoom === level && "button--primary")}
+                  disabled={sequenceMode}
                   aria-pressed={zoom === level}
                   onClick={() => setZoom(level)}
                 >
