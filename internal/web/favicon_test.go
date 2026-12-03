@@ -73,6 +73,21 @@ func TestFavicon(t *testing.T) {
 	if background := palettes[0].Colors[theme.PageBackground]; !strings.Contains(signature, background) {
 		t.Fatalf("favicon does not use the amber background %s: %q", background, signature)
 	}
+	// WEB-27 P5: the icon carries the REAL Konsolai mark (the banner font's
+	// pixel '>' prompt glyph), not the old generic hexagon+plus placeholder.
+	for _, want := range []string{`id="konsolai-prompt"`, `data-mark="konsolai-prompt"`, `transform="translate(17 11) scale(3)"`} {
+		if !strings.Contains(signature, want) {
+			t.Fatalf("favicon misses the brand mark identifier %q: %q", want, signature)
+		}
+	}
+	if got := strings.Count(signature, "<rect"); got < 8 {
+		t.Fatalf("favicon mark has %d rects, want at least 8 total", got)
+	}
+	for _, placeholder := range []string{"M18 30l10 8", "<circle", "hexagon"} {
+		if strings.Contains(signature, placeholder) {
+			t.Fatalf("favicon still carries the generic placeholder %q", placeholder)
+		}
+	}
 
 	// No cookie: the same 401 contract as every API path.
 	noCookie := &http.Client{}
