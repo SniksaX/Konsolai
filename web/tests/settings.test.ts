@@ -59,6 +59,52 @@ function readSource(name: string): string {
   return readFileSync(join(SRC_DIR, name), "utf8");
 }
 
+
+/** zIndexRules scans naively but correctly for the ladder guard: it tracks the
+ * enclosing selector chain (media blocks are dropped) and returns every
+ * z-index declaration with its innermost selector. */
+function zIndexRules(css: string): readonly { readonly selector: string; readonly value: number }[] {
+  const rules: { selector: string; value: number }[] = [];
+  const stack: string[] = [];
+  // Comments carry prose with braces-like text; strip them before the scan.
+  css = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let buffer = "";
+  for (const ch of css) {
+    if (ch === "{") {
+      stack.push(buffer.trim());
+      buffer = "";
+    } else if (ch === "}") {
+      buffer = "";
+      stack.pop();
+    } else if (ch === ";") {
+      const match = /^z-index:\s*(-?\d+)/.exec(buffer.trim());
+      if (match !== null) {
+        const chain = stack
+          .filter((part) => part.length > 0 && !part.startsWith("@"))
+          .map((part) => part.trim())
+          .filter((part) => part.length > 0);
+        rules.push({ selector: chain.join(" "), value: Number.parseInt(match[1] ?? "0", 10) });
+      }
+      buffer = "";
+    } else {
+      buffer += ch;
+    }
+  }
+  return rules;
+}
+
+/** zIndexOf returns the last z-index declared for a selector in any stylesheet. */
+function zIndexOf(rules: readonly { readonly selector: string; readonly value: number }[], selector: string): number | null {
+  let found: number | null = null;
+  for (const rule of rules) {
+    const parts = rule.selector.split(",").map((part) => part.trim());
+    if (parts.includes(selector) || rule.selector.trim() === selector) {
+      found = rule.value;
+    }
+  }
+  return found;
+}
+
 const STYLES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "styles");
 
 /** readStyle reads one web/src/styles/*.css file. */
@@ -479,4 +525,31 @@ test("Q10 the replace and add secret forms keep separate state", () => {
   assert.equal(cancelState.revealed, null);
   assert.equal(cancelState.replaceValue, "");
   assert.equal(cancelState.addValue, "sk-add");
+});
+
+test("Z the settings z-index ladder sits above the right panel and below menus/dialogs", () => {
+  // One guard reads every stylesheet: B owns the app.css values for the sidebar,
+  // right panel and menus/dialogs; C owns .sx-settings in settings.css.
+  const rules: { selector: string; value: number }[] = [];
+  for (const name of ["app.css", "sidebar.css", "picker.css", "settings.css"]) {
+    try {
+      rules.push(...zIndexRules(readStyle(name)));
+    } catch {
+      continue;
+    }
+  }
+  const sidebar = zIndexOf(rules, ".sidebar");
+  const rightPanel = zIndexOf(rules, ".right-panel");
+  const settings = zIndexOf(rules, ".sx-settings");
+  const dialogOverlay = zIndexOf(rules, ".overlay");
+  const menuPanel = zIndexOf(rules, ".topbar__menu-panel");
+  assert.equal(sidebar, 30, "sidebar overlay must sit at 30");
+  assert.equal(rightPanel, 50, "the right panel must sit at 50");
+  assert.equal(settings, 55, "settings must sit at 55");
+  assert.equal(dialogOverlay, 60, "dialogs must sit at 60");
+  assert.equal(menuPanel, 60, "menus must sit at 60");
+  // The whole ladder must be ordered, not just the individual values.
+  assert.ok((sidebar ?? 0) < (rightPanel ?? 0));
+  assert.ok((rightPanel ?? 0) < (settings ?? 0));
+  assert.ok((settings ?? 0) < (dialogOverlay ?? 0));
 });
