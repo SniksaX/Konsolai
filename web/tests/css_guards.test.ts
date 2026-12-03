@@ -710,6 +710,113 @@ test("Q4(c): the built app.css keeps the default block before the component rule
   }
 });
 
+/** gridTemplate extracts one grid-template-* declaration from a rule. */
+function gridTemplate(rule: Rule | undefined, property: string): string {
+  assert.ok(rule !== undefined, `missing rule for ${property}`);
+  return (rule.declarations[property] ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** findTop finds a top-level rule whose selector list contains exactly the selector. */
+function findTop(rules: Rule[], selector: string): Rule | undefined {
+  return rules.find((rule) => rule.media === null && splitSelectors(rule.selector).includes(selector));
+}
+
+test("Q3: the shell grid templates cover all four sidebar/panel combinations", () => {
+  const top = topLevelRules(parseCss(appCss()));
+  const shell = findTop(top, ".shell");
+  assert.ok(shell, "app.css has no .shell rule");
+  assert.equal(shell.declarations["display"], "grid");
+  assert.equal(gridTemplate(shell, "grid-template-rows"), "minmax(0, 1fr)");
+  const openColumns = gridTemplate(shell, "grid-template-columns");
+  assert.match(openColumns, /^292px minmax\(0, 1fr\)$/, `open shell columns: ${openColumns}`);
+  assert.match(gridTemplate(shell, "grid-template-areas"), /"sidebar main"/);
+
+  const openPanel = findTop(top, ".shell--panel-open");
+  assert.ok(openPanel, "app.css has no .shell--panel-open rule");
+  assert.match(
+    gridTemplate(openPanel, "grid-template-columns"),
+    /^292px minmax\(0, 1fr\) 320px$/,
+    "open+panel shell columns",
+  );
+  assert.match(gridTemplate(openPanel, "grid-template-areas"), /"sidebar main panel"/);
+
+  const collapsed = findTop(top, ".shell--sidebar-collapsed");
+  assert.ok(collapsed, "app.css has no .shell--sidebar-collapsed rule");
+  assert.match(gridTemplate(collapsed, "grid-template-columns"), /^minmax\(0, 1fr\)$/, "collapsed shell columns");
+  assert.match(gridTemplate(collapsed, "grid-template-areas"), /"main"/);
+
+  const collapsedPanel = findTop(top, ".shell--sidebar-collapsed.shell--panel-open");
+  assert.ok(collapsedPanel, "app.css has no collapsed+panel shell rule");
+  assert.match(
+    gridTemplate(collapsedPanel, "grid-template-columns"),
+    /^minmax\(0, 1fr\) 320px$/,
+    "collapsed+panel shell columns",
+  );
+  assert.match(gridTemplate(collapsedPanel, "grid-template-areas"), /"main panel"/);
+  // The right panel is the third grid area; sidebar/main/panel map to areas.
+  assert.equal(findTop(top, ".sidebar")?.declarations["grid-area"], "sidebar");
+  assert.equal(findTop(top, ".main")?.declarations["grid-area"], "main");
+  assert.equal(findTop(top, ".right-panel")?.declarations["grid-area"], "panel");
+});
+
+test("Q3: the right panel stays a fixed overlay at the narrow breakpoint", () => {
+  const rules = parseCss(appCss());
+  const narrow = rules.filter((rule) => rule.media !== null && rule.media.includes("max-width: 900px"));
+  const panel = narrow.find((rule) => splitSelectors(rule.selector).includes(".right-panel"));
+  assert.ok(panel, "the narrow-window right panel has no rule");
+  assert.equal(panel.declarations["position"], "fixed");
+  assert.equal(panel.declarations["z-index"], "50");
+  // The narrow shell itself is one column (the panel is out of the grid).
+  const shell = narrow.find(
+    (rule) =>
+      splitSelectors(rule.selector).includes(".shell") && rule.declarations["grid-template-areas"] !== undefined,
+  );
+  assert.ok(shell, "the narrow shell has no grid-template-areas rule");
+  assert.match(gridTemplate(shell, "grid-template-areas"), /"main"/);
+  const columns = narrow.find(
+    (rule) => splitSelectors(rule.selector).includes(".shell") && rule.declarations["grid-template-columns"] !== undefined,
+  );
+  assert.match(gridTemplate(columns, "grid-template-columns"), /^minmax\(0, 1fr\)$/);
+});
+
+test("Q3: every .shell child is a grid item or positioned out of the grid", () => {
+  const top = topLevelRules(parseCss(appCss()));
+  const rules = parseCss(appCss());
+  // Direct children that are not grid areas MUST be removed from the grid.
+  assert.equal(findTop(top, ".skip-link")?.declarations["position"], "absolute");
+  assert.equal(findTop(top, ".shell__backdrop")?.declarations["display"], "none");
+  const backdropNarrow = rules.find(
+    (rule) =>
+      rule.media !== null &&
+      rule.media.includes("max-width: 900px") &&
+      splitSelectors(rule.selector).includes(".shell--sidebar-open .shell__backdrop"),
+  );
+  assert.equal(backdropNarrow?.declarations["position"], "fixed");
+  // The grid templates name exactly the children that are grid items, so no
+  // other direct child can overflow unplaced.
+  const areaOwners = new Set<string>();
+  for (const selector of [".sidebar", ".main", ".right-panel"]) {
+    const area = findTop(top, selector)?.declarations["grid-area"];
+    assert.ok(typeof area === "string" && area.length > 0, `${selector} is not placed in a grid area`);
+    areaOwners.add(area);
+  }
+  assert.deepEqual([...areaOwners].sort(), ["main", "panel", "sidebar"]);
+});
+
+test("Q3: the z-index contract for the surfaces track B owns", () => {
+  const rules = parseCss(appCss());
+  const narrow = rules.filter((rule) => rule.media !== null && rule.media.includes("max-width: 900px"));
+  const sidebar = narrow.find((rule) => splitSelectors(rule.selector).includes(".sidebar"));
+  assert.equal(sidebar?.declarations["z-index"], "30", "the narrow sidebar overlay must be z-index 30");
+  const panel = narrow.find((rule) => splitSelectors(rule.selector).includes(".right-panel"));
+  assert.equal(panel?.declarations["z-index"], "50", "the narrow right panel must be z-index 50");
+  for (const selector of [".overlay", ".topbar__menu-panel", ".slash-palette", ".running-indicator__menu"]) {
+    const rule = findTop(topLevelRules(rules), selector);
+    assert.ok(rule, `no rule for menu/dialog surface ${selector}`);
+    assert.equal(rule.declarations["z-index"], "60", `${selector} must sit above panels (z-index 60)`);
+  }
+});
+
 test("styles: every styles/*.css file is discovered by the guards", () => {
   const files = readdirSync(stylesDir).filter((file) => file.endsWith(".css"));
   assert.ok(files.includes("app.css"), "app.css is missing");
