@@ -135,6 +135,7 @@ type ActionIn struct {
 	Meta         string
 	Duration     time.Duration
 	StartedAt    time.Time
+	ToolCallID   string
 	Output       string
 	FullOutput   string
 }
@@ -606,7 +607,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms
+		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, '')
 		FROM actions WHERE session_id = $1::uuid
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
@@ -618,10 +619,14 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	for rows.Next() {
 		var a ActionRow
 		var meta string
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS); err != nil {
+		var started *time.Time
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
-		a.StartedAt = startedAtFromMeta(meta)
+		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
+		if started != nil {
+			a.StartedAt = started
+		}
 		desc = append(desc, a)
 	}
 	if err := rows.Err(); err != nil {
@@ -708,16 +713,20 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		reason = &r
 	}
 	meta := redact.String(a.Meta)
+	var startedAt *time.Time
 	if !a.StartedAt.IsZero() {
-		// WEB-29 T1: the v0.5.1 freeze check pins the migration set, so the tool
-		// start time rides in the existing free-text meta column instead of a new
-		// column. Rows without the marker (older sessions) stay "not recorded".
-		meta = appendActionStarted(meta, a.StartedAt)
+		started := a.StartedAt.UTC()
+		startedAt = &started
+	}
+	var toolCallID *string
+	if a.ToolCallID != "" {
+		id := a.ToolCallID
+		toolCallID = &id
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full)
+		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID)
 	if err != nil {
 		return fmt.Errorf("store: record action: %w", err)
 	}
@@ -1129,38 +1138,46 @@ type ActionRow struct {
 	Output     string
 	StartedAt  *time.Time
 	DurationMS int64
+	ToolCallID string
+	// Meta is the stored metadata with the legacy WEB-29 start marker removed;
+	// no API payload exposes it (it exists for audits and tests).
+	Meta string
 }
 
-// actionStartedMarker carries the WEB-29 T1 tool start time in the existing
-// actions.meta text (the schema is frozen at migration 0015).
-const actionStartedMarker = "\n__konsolai_started_at="
+// actionStartedMarker is the legacy WEB-29 marker. It is READ-ONLY now: the
+// column is authoritative, and this parser exists only for rows written during
+// WEB-29 (dev/test data). It strips the marker before Meta is exposed.
+const actionStartedMarker = "__konsolai_started_at="
 
-func appendActionStarted(meta string, started time.Time) string {
-	return meta + actionStartedMarker + started.UTC().Format(time.RFC3339Nano)
-}
-
-// startedAtFromMeta reads the WEB-29 marker; rows without it keep nil.
-func startedAtFromMeta(meta string) *time.Time {
-	index := strings.LastIndex(meta, "__konsolai_started_at=")
+// splitLegacyActionStarted removes the WEB-29 marker from meta and returns the
+// time it carried. The marker was written as "\n__konsolai_started_at=<RFC3339Nano>".
+func splitLegacyActionStarted(meta string) (string, *time.Time) {
+	index := strings.LastIndex(meta, actionStartedMarker)
 	if index < 0 {
-		return nil
+		return meta, nil
 	}
-	raw := strings.TrimSpace(meta[index+len("__konsolai_started_at="):])
-	if newline := strings.IndexByte(raw, '\n'); newline >= 0 {
-		raw = raw[:newline]
+	start := index
+	if start > 0 && meta[start-1] == '\n' {
+		start--
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	valueStart := index + len(actionStartedMarker)
+	valueEnd := len(meta)
+	if newline := strings.IndexByte(meta[valueStart:], '\n'); newline >= 0 {
+		valueEnd = valueStart + newline
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(meta[valueStart:valueEnd]))
+	cleaned := meta[:start] + meta[valueEnd:]
 	if err != nil {
-		return nil
+		return cleaned, nil
 	}
-	return &parsed
+	return cleaned, &parsed
 }
 
 func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow, error) {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms FROM actions
+		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, '') FROM actions
 		WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list actions: %w", err)
@@ -1170,10 +1187,14 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 	for rows.Next() {
 		var a ActionRow
 		var meta string
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS); err != nil {
+		var started *time.Time
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
-		a.StartedAt = startedAtFromMeta(meta)
+		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
+		if started != nil {
+			a.StartedAt = started
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
