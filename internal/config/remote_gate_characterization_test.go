@@ -88,10 +88,10 @@ func TestIntegratorRemoteGateNonInteractiveRefuses(t *testing.T) {
 	SetRemotePrompt(func(string) (bool, error) { prompts++; return true, nil })
 	c := remoteProfile()
 	err := c.remoteCallError("main", "api", false)
-	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
+	if err == nil || !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 		t.Fatalf("non-interactive error %v", err)
 	}
-	if err := c.remoteCallError("main", "api", false); err == nil || !strings.Contains(err.Error(), "non-interactive") {
+	if err := c.remoteCallError("main", "api", false); err == nil || !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 		t.Fatalf("second non-interactive error %v", err)
 	}
 	if prompts != 0 {
