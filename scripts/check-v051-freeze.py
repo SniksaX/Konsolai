@@ -130,6 +130,10 @@ def main() -> int:
             "internal/store/migrations/0013_session_approval_mode.sql",
             "internal/store/migrations/0014_trajectory_detail.sql",
             "internal/store/migrations/0015_project_prefs.sql",
+            # WEB-29b: one additive, nullable migration is explicitly pinned
+            # here. It only adds actions.started_at and actions.tool_call_id;
+            # the v0.5.1 files stay byte-identical.
+            "internal/store/migrations/0016_action_started_at.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
