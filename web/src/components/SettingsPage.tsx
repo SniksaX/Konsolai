@@ -1,19 +1,66 @@
+// P4 settings redesign: one full-page presentation-only surface over the
+// existing R9/R11 contracts. No new routes or config keys: every read/write
+// still goes through the props the page already receives from App.tsx, and the
+// write-only secret values are never rendered. Every class is namespaced "sx-"
+// and every rule lives in ../styles/settings.css using the CSS variable
+// contract (Track B); this file only sets palette colours from server data as
+// inline CSSOM properties on the appearance swatches.
+
 import * as React from "react";
+import "../styles/settings.css";
 import type {
   AboutResponse,
   Bootstrap,
   ConfigKey,
   ConfigModelsResponse,
   ConfigResponse,
+  ConfigSection,
   ProfileInfo,
   SecretsResponse,
   ThemeInfo,
 } from "../types";
 import { themeOptionLabel } from "../theme";
 import { cx } from "../format";
-import { IconCloud, IconRefresh, IconTrash } from "../icons";
+import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconRefresh, IconSearch, IconTrash } from "../icons";
+import {
+  ABOUT_WARNING,
+  aboutDatabaseLabel,
+  aboutPathDisplay,
+  aboutPaths,
+  activeConfigSection,
+  addListItem,
+  addModelProblem,
+  configSectionLabel,
+  configSectionOptions,
+  configuredModelName,
+  defaultDisplay,
+  draftFromDefault,
+  fieldDraftFromKey,
+  fieldPayload,
+  isFieldDirty,
+  isReadOnly,
+  matchCount,
+  modelFieldDraft,
+  modelRolesSummary,
+  modelsFromResponse,
+  normalizeDrafts,
+  numberDraftProblem,
+  probeChip,
+  readErrorMessage,
+  readModelProbe,
+  readOnlyReason,
+  removeListItem,
+  restartBadge,
+  roleSelection,
+  searchConfigSections,
+  sourceBadge,
+  themeSwatchStyle,
+  validProviderName,
+  type FieldDraft,
+  type SettingsSection,
+} from "../settings";
 
-export type SettingsSection = "config" | "models" | "secrets" | "profiles" | "about";
+export type { SettingsSection } from "../settings";
 
 export interface SettingsPageProps {
   readonly bootstrap: Bootstrap;
@@ -46,6 +93,18 @@ export interface SettingsPageProps {
   readonly onDeleteModel: (name: string) => void;
   readonly onSaveModel: (model: ConfigModelsResponse["models"][number]) => void;
   readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }) => void;
+
+  // Optional presentation/testing seams (App.tsx does not need to pass them;
+  // defaults keep the production behaviour). They let the SSR tests render
+  // states that need interaction in a browser: a dirty draft map, a saved chip,
+  // an inline row error, a revealed key field or an open delete confirmation.
+  readonly initialSearch?: string;
+  readonly initialConfigSection?: string;
+  readonly drafts?: Readonly<Record<string, unknown>>;
+  readonly savedKeys?: readonly string[];
+  readonly rowErrors?: Readonly<Record<string, string>>;
+  readonly initialDeleteModel?: string | null;
+  readonly initialRevealSecret?: string | null;
 }
 
 const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string }[] = [
@@ -53,472 +112,1345 @@ const SECTIONS: readonly { readonly id: SettingsSection; readonly label: string 
   { id: "models", label: "Models" },
   { id: "secrets", label: "API keys" },
   { id: "profiles", label: "Profiles" },
+  { id: "appearance", label: "Appearance" },
+  { id: "notifications", label: "Notifications" },
   { id: "about", label: "About" },
 ];
 
-function inputValue(key: ConfigKey): string {
-  const value = key.value;
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return value.filter((entry) => typeof entry === "string").join(", ");
-  }
-  return "";
+const VIEW_LABELS: Readonly<Record<SettingsSection, string>> = {
+  config: "Configuration",
+  models: "Models",
+  secrets: "API keys",
+  profiles: "Profiles",
+  appearance: "Appearance",
+  notifications: "Notifications",
+  about: "About",
+};
+
+/** domId turns a config key into a stable, safe element id fragment. */
+function domId(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]+/g, "-");
 }
 
-function sectionName(name: string): string {
-  const trimmed = typeof name === "string" ? name.trim() : "";
-  return trimmed.length === 0 ? "Other" : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+function classForDraft(dirty: boolean, readOnly: boolean, saved: boolean): string {
+  return cx("sx-key-row", dirty && "sx-key-row--dirty", readOnly && "sx-key-row--readonly", saved && "sx-key-row--saved");
 }
 
-function ConfigRow({
+function StatusChip({ children, tone }: { readonly children: React.ReactNode; readonly tone: string }): React.ReactElement {
+  return <span className={cx("sx-chip", `sx-chip--${tone}`)}>{children}</span>;
+}
+
+function SourceBadges({ configKey }: { readonly configKey: ConfigKey }): React.ReactElement {
+  const badge = sourceBadge(configKey);
+  const readOnly = isReadOnly(configKey);
+  const reason = readOnly ? readOnlyReason(configKey) : "";
+  return (
+    <span className="sx-badges">
+      <StatusChip tone={badge.tone}>
+        {badge.label === "environment" ? "env" : badge.label === "flag" ? "flag" : badge.label}
+      </StatusChip>
+      {badge.label === "environment" || badge.label === "flag" ? (
+        <span className="sx-note sx-note--muted">set by {badge.label === "environment" ? "the environment" : "a flag"}</span>
+      ) : null}
+      {restartBadge(configKey) ? <StatusChip tone="warn">restart needed</StatusChip> : null}
+      {readOnly ? (
+        <StatusChip tone="warn">
+          read-only
+          {reason.length > 0 ? <span className="sx-note sx-note--muted"> · {reason}</span> : null}
+        </StatusChip>
+      ) : null}
+      {configKey.note !== undefined && configKey.note.length > 0 && !badge.readOnly ? (
+        <span className="sx-note sx-note--muted">{configKey.note}</span>
+      ) : null}
+    </span>
+  );
+}
+
+function DefaultLine({ configKey }: { readonly configKey: ConfigKey }): React.ReactElement {
+  const display = defaultDisplay(configKey.default);
+  return (
+    <p className="sx-default" title={display}>
+      <span className="sx-note sx-note--muted">Default:</span> <span className="sx-default__value">{display}</span>
+    </p>
+  );
+}
+
+function ListEditor({
   configKey,
+  draft,
+  disabled,
+  onChange,
+}: {
+  readonly configKey: ConfigKey;
+  readonly draft: readonly string[];
+  readonly disabled: boolean;
+  readonly onChange: (next: readonly string[]) => void;
+}): React.ReactElement {
+  const [entry, setEntry] = React.useState("");
+  const listId = `sx-list-${domId(configKey.key)}`;
+  const add = (): void => {
+    const next = addListItem(draft, entry);
+    if (next !== draft) {
+      onChange(next);
+      setEntry("");
+    }
+  };
+  return (
+    <div className="sx-list" aria-labelledby={`${listId}-label`}>
+      <span id={`${listId}-label`} className="sx-sr-only">
+        {configKey.key} list
+      </span>
+      {draft.length === 0 ? (
+        <p className="sx-note sx-note--muted">No entries.</p>
+      ) : (
+        <ul className="sx-list__chips" aria-label={`${configKey.key} entries`}>
+          {draft.map((item, index) => (
+            <li key={`${item}-${index}`} className="sx-chip sx-chip--item">
+              <span className="sx-chip__text">{item}</span>
+              <button
+                type="button"
+                className="sx-chip__remove"
+                aria-label={`Remove ${item}`}
+                disabled={disabled}
+                onClick={() => {
+                  onChange(removeListItem(draft, index));
+                }}
+              >
+                <IconClose size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="sx-list__add">
+        <input
+          type="text"
+          id={listId}
+          className="sx-input"
+          value={entry}
+          placeholder="Add an entry"
+          aria-label={`Add an entry to ${configKey.key}`}
+          disabled={disabled}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+            setEntry(event.target.value);
+          }}
+          onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="sx-button sx-button--ghost" disabled={disabled || entry.trim().length === 0} onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function KeyControl({
+  configKey,
+  draft,
+  readOnly,
   saving,
+  onDraft,
   onSave,
 }: {
   readonly configKey: ConfigKey;
+  readonly draft: FieldDraft;
+  readonly readOnly: boolean;
   readonly saving: boolean;
-  readonly onSave: (key: string, value: unknown) => void;
+  readonly onDraft: (next: FieldDraft) => void;
+  readonly onSave: (value: unknown) => void;
 }): React.ReactElement {
-  const key = typeof configKey.key === "string" ? configKey.key : "";
-  const type = typeof configKey.type === "string" ? configKey.type : "text";
-  const editable = configKey.editable !== false;
-  const [draft, setDraft] = React.useState<string>(() => inputValue(configKey));
-  React.useEffect(() => {
-    setDraft(inputValue(configKey));
-  }, [configKey.value, configKey.key]);
-  const commit = (): void => {
-    if (type === "switch") {
-      onSave(key, draft === "true");
-      return;
-    }
-    if (type === "number") {
-      const parsed = Number(draft);
-      if (Number.isFinite(parsed)) {
-        onSave(key, parsed);
-      }
-      return;
-    }
-    if (type === "list") {
-      onSave(
-        key,
-        draft
-          .split(/[,\n]/)
-          .map((entry) => entry.trim())
-          .filter((entry) => entry.length > 0),
-      );
-      return;
-    }
-    onSave(key, draft);
-  };
-  const source = typeof configKey.source === "string" ? configKey.source : "";
-  const readOnly = !editable || saving;
-  return (
-    <li className="settings-key">
-      <div className="settings-key__head">
-        <code className="settings-key__name">{key}</code>
-        <span className="badge badge--muted">{type}</span>
-        {source === "environment" || source === "flag" ? <span className="badge badge--warn">set by {source}</span> : null}
-        {source === "default" ? <span className="muted settings-key__source">default</span> : null}
-        {configKey.restart_needed === true ? <span className="tag tag--warn">restart needed</span> : null}
-        {configKey.source === undefined && configKey.note !== undefined ? <span className="muted">{configKey.note}</span> : null}
-      </div>
-      <p className="muted settings-key__desc">{typeof configKey.description === "string" ? configKey.description : ""}</p>
-      {type === "switch" ? (
-        <label className="settings-check">
+  const id = `sx-key-${domId(configKey.key)}`;
+  const disabled = readOnly || saving;
+  switch (configKey.type) {
+    case "switch":
+      return (
+        <span className="sx-switch">
           <input
             type="checkbox"
-            checked={draft === "true"}
-            disabled={readOnly}
+            id={id}
+            role="switch"
+            className="sx-switch__input"
+            checked={draft === true}
+            disabled={disabled}
+            aria-label={`${configKey.key} toggle`}
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-              setDraft(event.target.checked ? "true" : "false");
-              onSave(key, event.target.checked);
+              onDraft(event.target.checked);
+              onSave(event.target.checked);
             }}
           />
-          <span>{draft === "true" ? "on" : "off"}</span>
-        </label>
-      ) : type === "secret" ? (
-        <span className="muted">
-          {configKey.set === true ? "set" : "not set"} · write through the API keys page
+          <span className="sx-switch__track" aria-hidden="true" />
+          <span className="sx-switch__label">{draft === true ? "on" : "off"}</span>
         </span>
-      ) : type === "select" ? (
-        <select value={draft} disabled={readOnly} onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDraft(event.target.value)}>
+      );
+    case "select":
+      return (
+        <select
+          id={id}
+          className="sx-select"
+          value={typeof draft === "string" ? draft : ""}
+          disabled={disabled}
+          aria-label={`${configKey.key} choice`}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+            onDraft(event.target.value);
+            onSave(event.target.value);
+          }}
+        >
           {(configKey.options ?? []).map((option) => (
             <option key={option} value={option}>
               {option}
             </option>
           ))}
-          {draft.length > 0 && (configKey.options ?? []).includes(draft) === false ? <option value={draft}>{draft}</option> : null}
+          {typeof draft === "string" && draft.length > 0 && (configKey.options ?? []).includes(draft) === false ? (
+            <option value={draft}>{draft}</option>
+          ) : null}
         </select>
-      ) : type === "number" ? (
+      );
+    case "number":
+      return (
         <input
+          id={id}
           type="number"
-          value={draft}
+          className="sx-input sx-input--number"
+          value={typeof draft === "string" ? draft : ""}
           min={configKey.limits?.min}
           max={configKey.limits?.max}
-          disabled={readOnly}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDraft(event.target.value)}
+          step="any"
+          disabled={disabled}
+          aria-label={`${configKey.key} value`}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+            onDraft(event.target.value);
+          }}
+          onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onSave(fieldPayload(configKey, draft));
+            }
+          }}
         />
-      ) : (
-        <input type="text" value={draft} disabled={readOnly} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDraft(event.target.value)} />
-      )}
-      <div className="settings-key__actions">
-        <span className="muted settings-key__default">default: {String(configKey.default ?? "—")}</span>
-        {readOnly ? <span className="muted">{editable ? "saving…" : "read-only"}</span> : null}
-        <button type="button" className="button button--ghost button--small" onClick={commit} disabled={readOnly}>
-          {saving ? "Saving…" : "Save"}
-        </button>
+      );
+    case "list":
+      return (
+        <ListEditor
+          configKey={configKey}
+          draft={Array.isArray(draft) ? draft : []}
+          disabled={disabled}
+          onChange={(next) => {
+            onDraft(next);
+          }}
+        />
+      );
+    case "secret":
+      return (
+        <p className="sx-note sx-note--muted">
+          {configKey.set === true ? "set" : "not set"} · write this value through the API keys page
+        </p>
+      );
+    default:
+      return (
+        <input
+          id={id}
+          type="text"
+          className="sx-input"
+          value={typeof draft === "string" ? draft : ""}
+          disabled={disabled}
+          aria-label={`${configKey.key} value`}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+            onDraft(event.target.value);
+          }}
+          onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onSave(fieldPayload(configKey, draft));
+            }
+          }}
+        />
+      );
+  }
+}
+
+function ConfigRow({
+  configKey,
+  draft,
+  saving,
+  saved,
+  error,
+  onDraft,
+  onSave,
+  onReset,
+}: {
+  readonly configKey: ConfigKey;
+  readonly draft: FieldDraft;
+  readonly saving: boolean;
+  readonly saved: boolean;
+  readonly error: string | null;
+  readonly onDraft: (next: FieldDraft) => void;
+  readonly onSave: (value: unknown) => void;
+  readonly onReset: () => void;
+}): React.ReactElement {
+  const readOnly = isReadOnly(configKey);
+  const dirty = !readOnly && isFieldDirty(configKey, draft);
+  const problem = configKey.type === "number" ? numberDraftProblem(configKey, draft) : null;
+  const autoSave = configKey.type === "switch" || configKey.type === "select";
+  const id = `sx-key-${domId(configKey.key)}`;
+  return (
+    <li className={classForDraft(dirty, readOnly, saved)} data-key={configKey.key}>
+      <div className="sx-key-row__main">
+        <code className="sx-key-name" title={configKey.key}>
+          {configKey.key}
+        </code>
+        <p className="sx-key-desc">{configKey.description}</p>
+        <SourceBadges configKey={configKey} />
+      </div>
+      <div className="sx-key-row__control">
+        <label className="sx-sr-only" htmlFor={id}>
+          {configKey.key}
+        </label>
+        <KeyControl configKey={configKey} draft={draft} readOnly={readOnly} saving={saving} onDraft={onDraft} onSave={onSave} />
+        <DefaultLine configKey={configKey} />
+        {problem !== null ? null : error !== null ? (
+          <p className="sx-row-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {saved && !dirty ? (
+          <p className="sx-row-status sx-row-status--ok" role="status">
+            <IconCheck size={12} /> Saved{restartBadge(configKey) ? " · restart needed" : ""}
+          </p>
+        ) : null}
+        {saving ? (
+          <p className="sx-row-status" role="status">
+            Saving…
+          </p>
+        ) : null}
+        {problem !== null ? <p className="sx-row-error">{problem}</p> : null}
+        {!autoSave && dirty ? (
+          <div className="sx-row-actions">
+            <button
+              type="button"
+              className="sx-button sx-button--primary"
+              disabled={saving || problem !== null}
+              onClick={() => {
+                onSave(fieldPayload(configKey, draft));
+              }}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="sx-button sx-button--ghost"
+              disabled={saving}
+              onClick={() => {
+                onDraft(fieldDraftFromKey({ ...configKey, value: configKey.value }));
+              }}
+            >
+              Revert
+            </button>
+            <button type="button" className="sx-button sx-button--ghost" disabled={saving} onClick={onReset}>
+              Reset to default
+            </button>
+          </div>
+        ) : null}
+        {autoSave && !readOnly && isFieldDirty(configKey, draftFromDefault(configKey)) === true && !saved ? (
+          <button type="button" className="sx-button sx-button--ghost" disabled={saving} onClick={onReset}>
+            Reset to default
+          </button>
+        ) : null}
       </div>
     </li>
   );
 }
 
-function ModelsSection({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
-  const models = props.models?.models ?? [];
-  const roles = props.models?.roles ?? { main: "", fast: null };
-  const [newName, setNewName] = React.useState("");
-  const [newModel, setNewModel] = React.useState("");
-  const [newEndpoint, setNewEndpoint] = React.useState("");
-  const [drafts, setDrafts] = React.useState<Readonly<Record<string, { readonly model: string; readonly endpoint: string }>>>({});
+function ConfigRows({
+  section,
+  drafts,
+  savedKeys,
+  rowErrors,
+  savingKey,
+  lastAttemptKey,
+  configError,
+  onDraft,
+  onSave,
+  onReset,
+}: {
+  readonly section: ConfigSection;
+  readonly drafts: Readonly<Record<string, FieldDraft>>;
+  readonly savedKeys: readonly string[];
+  readonly rowErrors: Readonly<Record<string, string>>;
+  readonly savingKey: string | null;
+  readonly lastAttemptKey: string | null;
+  readonly configError: string | null;
+  readonly onDraft: (key: string, value: FieldDraft) => void;
+  readonly onSave: (key: string, value: unknown) => void;
+  readonly onReset: (configKey: ConfigKey) => void;
+}): React.ReactElement {
   return (
-    <div className="settings-models">
-      <p className="muted">
-        Roles: main <code>{roles.main.length > 0 ? roles.main : "not set"}</code> · fast <code>{roles.fast ?? "not set"}</code>
+    <ul className="sx-key-rows" aria-label={`${configSectionLabel(section.name)} configuration keys`}>
+      {section.keys.map((configKey) => {
+        const draft = drafts[configKey.key] ?? fieldDraftFromKey(configKey);
+        const rowError =
+          rowErrors[configKey.key] ??
+          (lastAttemptKey === configKey.key && configError !== null ? readErrorMessage(configError) : null);
+        return (
+          <ConfigRow
+            key={configKey.key}
+            configKey={configKey}
+            draft={draft}
+            saving={savingKey === configKey.key}
+            saved={savedKeys.includes(configKey.key)}
+            error={rowError}
+            onDraft={(next) => {
+              onDraft(configKey.key, next);
+            }}
+            onSave={(value) => {
+              onSave(configKey.key, value);
+            }}
+            onReset={() => {
+              onReset(configKey);
+            }}
+          />
+        );
+      })}
+    </ul>
+  );
+}
+
+function ModelCard({
+  model,
+  busy,
+  probe,
+  error,
+  deleting,
+  onProbe,
+  onDelete,
+  onDeleteCancel,
+  onSave,
+  onDeleteConfirmed,
+}: {
+  readonly model: ConfigModelsResponse["models"][number];
+  readonly busy: boolean;
+  readonly probe: string | undefined;
+  readonly error: string | null;
+  readonly deleting: boolean;
+  readonly onProbe: () => void;
+  readonly onDelete: () => void;
+  readonly onDeleteCancel: () => void;
+  readonly onDeleteConfirmed: () => void;
+  readonly onSave: (model: ConfigModelsResponse["models"][number]) => void;
+}): React.ReactElement {
+  const name = configuredModelName(model.name);
+  const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
+  const role = roleSelection(model.roles);
+  const chip = probeChip(probe);
+  return (
+    <li className="sx-model-card" data-model={name}>
+      <div className="sx-model-card__head">
+        <h3 className="sx-model-name" title={name}>
+          {name}
+        </h3>
+        <span className="sx-note sx-note--muted">{model.model.length > 0 ? model.model : "no model id"}</span>
+        {model.remote ? (
+          <StatusChip tone="muted">
+            <IconCloud size={12} /> remote
+          </StatusChip>
+        ) : null}
+        <StatusChip tone={model.key_set ? "ok" : "warn"}>{model.key_set ? "key set" : "no key"}</StatusChip>
+        <StatusChip tone="muted">{modelRolesSummary(model)}</StatusChip>
+        {chip !== null ? (
+          <StatusChip tone={chip.tone}>
+            <span className="sx-probe">
+              {chip.status}
+              {chip.latency !== null ? <span className="sx-note sx-note--muted"> · {chip.latency}</span> : null}
+            </span>
+          </StatusChip>
+        ) : null}
+      </div>
+      <div className="sx-model-card__grid">
+        <label className="sx-field">
+          <span>Model id</span>
+          <input
+            type="text"
+            className="sx-input"
+            value={draft.model}
+            aria-label={`Model id of ${name}`}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              const value = event.target.value;
+              setDraft((previous) => ({ ...previous, model: value }));
+            }}
+          />
+        </label>
+        <label className="sx-field">
+          <span>Endpoint</span>
+          <input
+            type="text"
+            className="sx-input"
+            value={draft.endpoint}
+            aria-label={`Endpoint of ${name}`}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              const value = event.target.value;
+              setDraft((previous) => ({ ...previous, endpoint: value }));
+            }}
+          />
+        </label>
+      </div>
+      <div className="sx-model-card__role" role="group" aria-label={`Role of ${name}`}>
+        <span className="sx-note sx-note--muted">Role</span>
+        {(["main", "fast"] as const).map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            className={cx("sx-segment", role === choice && "sx-segment--active")}
+            aria-pressed={role === choice}
+            disabled={busy}
+            onClick={() => {
+              onSave({ ...model, roles: [choice], model: draft.model, endpoint: draft.endpoint });
+            }}
+          >
+            {choice === "main" ? "Main" : "Fast"}
+          </button>
+        ))}
+      </div>
+      {error !== null ? (
+        <p className="sx-row-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="sx-model-card__actions">
+        <button type="button" className="sx-button sx-button--ghost" disabled={busy} onClick={onProbe}>
+          Test connection
+        </button>
+        <button
+          type="button"
+          className="sx-button sx-button--primary"
+          disabled={busy}
+          onClick={() => {
+            onSave({ ...model, model: draft.model, endpoint: draft.endpoint });
+          }}
+        >
+          Save
+        </button>
+        {deleting ? (
+          <>
+            <span className="sx-note sx-note--muted" role="alert">
+              Delete {name}?
+            </span>
+            <button type="button" className="sx-button sx-button--danger" disabled={busy} onClick={onDeleteConfirmed}>
+              Confirm delete
+            </button>
+            <button type="button" className="sx-button sx-button--ghost" onClick={onDeleteCancel}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button type="button" className="sx-button sx-button--ghost" aria-label={`Delete model ${name}`} disabled={busy} onClick={onDelete}>
+            <IconTrash size={14} /> Delete
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ModelsView({
+  props,
+  lastModelAttempt,
+}: {
+  readonly props: SettingsPageProps;
+  readonly lastModelAttempt: string | null;
+}): React.ReactElement {
+  const models = modelsFromResponse(props.models);
+  const roles = props.models?.roles ?? { main: "", fast: null };
+  const probe = readModelProbe(props.modelProbe);
+  const [deleting, setDeleting] = React.useState<string | null>(props.initialDeleteModel ?? null);
+  const [name, setName] = React.useState("");
+  const [model, setModel] = React.useState("");
+  const [endpoint, setEndpoint] = React.useState("");
+  const addProblem = addModelProblem({ name, model, endpoint });
+  return (
+    <div className="sx-view sx-view--models">
+      <p className="sx-note sx-note--muted">
+        Main role: <code>{roles.main.length > 0 ? roles.main : "not set"}</code> · Fast role: <code>{roles.fast ?? "not set"}</code>
       </p>
-      {models.length === 0 ? <p className="muted">No models configured.</p> : null}
-      <ul className="model-list-editor">
-        {models.map((model) => {
-          const name = typeof model.name === "string" ? model.name : "";
-          return (
-            <li key={name} className="model-row">
-              <div className="model-row__head">
-                <strong>{name}</strong>
-                <span className="muted">{model.model}</span>
-                {model.remote === true ? (
-                  <span className="tag tag--remote">
-                    <IconCloud size={12} /> remote
-                  </span>
-                ) : null}
-                <span className={cx("badge", model.key_set ? "badge--ok" : "badge--warn")}>{model.key_set ? "key set" : "no key"}</span>
-                <span className="badge badge--muted">roles: {(model.roles ?? []).join(", ") || "none"}</span>
-                {props.modelProbe[name] !== undefined ? <span className="badge badge--muted">{props.modelProbe[name]}</span> : null}
-              </div>
-              <div className="model-row__fields">
-                <label className="field">
-                  <span>Model id</span>
-                  <input
-                    type="text"
-                    value={drafts[name]?.model ?? model.model}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                      const value = event.target.value;
-                      setDrafts((previous) => ({
-                        ...previous,
-                        [name]: { model: value, endpoint: previous[name]?.endpoint ?? model.endpoint },
-                      }));
-                    }}
-                  />
-                </label>
-                <label className="field">
-                  <span>Endpoint</span>
-                  <input
-                    type="text"
-                    value={drafts[name]?.endpoint ?? model.endpoint}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                      const value = event.target.value;
-                      setDrafts((previous) => ({
-                        ...previous,
-                        [name]: { model: previous[name]?.model ?? model.model, endpoint: value },
-                      }));
-                    }}
-                  />
-                </label>
-              </div>
-              <div className="model-row__actions">
+      {props.configError !== null && lastModelAttempt === null ? (
+        <p className="sx-view-error" role="alert">
+          {readErrorMessage(props.configError)}
+        </p>
+      ) : null}
+      {models.length === 0 ? <p className="sx-empty">No models configured.</p> : null}
+      <ul className="sx-model-cards">
+        {models.map((entry) => (
+          <ModelCard
+            key={entry.name}
+            model={entry}
+            busy={props.modelBusy === entry.name}
+            probe={probe[entry.name]}
+            error={lastModelAttempt === entry.name ? readErrorMessage(props.configError) : null}
+            deleting={deleting === entry.name}
+            onProbe={() => {
+              props.onProbeModel(entry.name);
+            }}
+            onDelete={() => {
+              setDeleting(entry.name);
+            }}
+            onDeleteCancel={() => {
+              setDeleting(null);
+            }}
+            onDeleteConfirmed={() => {
+              setDeleting(null);
+              props.onDeleteModel(entry.name);
+            }}
+            onSave={(next) => {
+              props.onSaveModel(next);
+            }}
+          />
+        ))}
+      </ul>
+      <details className="sx-add-card" aria-label="Add a model">
+        <summary className="sx-add-card__summary">
+          <IconPlusish /> Add a model
+        </summary>
+        <div className="sx-add-card__body">
+          <label className="sx-field">
+            <span>Name</span>
+            <input
+              type="text"
+              className="sx-input"
+              value={name}
+              aria-label="New model name"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setName(event.target.value);
+              }}
+            />
+          </label>
+          <label className="sx-field">
+            <span>Model id</span>
+            <input
+              type="text"
+              className="sx-input"
+              value={model}
+              aria-label="New model id"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setModel(event.target.value);
+              }}
+            />
+          </label>
+          <label className="sx-field">
+            <span>Endpoint</span>
+            <input
+              type="text"
+              className="sx-input"
+              value={endpoint}
+              aria-label="New model endpoint"
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setEndpoint(event.target.value);
+              }}
+            />
+          </label>
+          {addProblem !== null && (name.length > 0 || model.length > 0 || endpoint.length > 0) ? (
+            <p className="sx-row-error">{addProblem}</p>
+          ) : null}
+          <button
+            type="button"
+            className="sx-button sx-button--primary"
+            disabled={addProblem !== null}
+            onClick={() => {
+              props.onAddModel({ name: name.trim(), model: model.trim(), endpoint: endpoint.trim() });
+            }}
+          >
+            Add model
+          </button>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** IconPlusish keeps the add affordance without importing an unused icon name. */
+function IconPlusish(): React.ReactElement {
+  return (
+    <span className="sx-add-card__plus" aria-hidden="true">
+      +
+    </span>
+  );
+}
+
+function SecretsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
+  const rows = props.secrets?.secrets ?? [];
+  const [revealed, setRevealed] = React.useState<string | null>(props.initialRevealSecret ?? null);
+  const [entryName, setEntryName] = React.useState("");
+  const [entryValue, setEntryValue] = React.useState("");
+  return (
+    <div className="sx-view sx-view--secrets">
+      <p className="sx-note sx-note--muted">Key values are write-only: the server never returns them, and they are never shown again.</p>
+      {props.configError !== null ? (
+        <p className="sx-view-error" role="alert">
+          {readErrorMessage(props.configError)}
+        </p>
+      ) : null}
+      {rows.length === 0 ? <p className="sx-empty">No API-key providers configured.</p> : null}
+      <ul className="sx-secret-rows">
+        {rows.map((secret) => (
+          <li key={secret.name} className="sx-secret-row" data-secret={secret.name}>
+            <div className="sx-secret-row__head">
+              <code className="sx-secret-name">{secret.name}</code>
+              <StatusChip tone={secret.set ? "ok" : "warn"}>{secret.set ? "set" : "not set"}</StatusChip>
+              {revealed !== secret.name ? (
                 <button
                   type="button"
-                  className="button button--ghost button--small"
-                  disabled={props.modelBusy === name}
+                  className="sx-button sx-button--ghost"
+                  aria-label={`Replace key ${secret.name}`}
                   onClick={() => {
-                    props.onProbeModel(name);
+                    setRevealed(secret.name);
+                    setEntryValue("");
                   }}
                 >
-                  Test connection
+                  Replace key
                 </button>
-                <button
-                  type="button"
-                  className="button button--ghost button--small"
-                  disabled={props.modelBusy === name}
-                  onClick={() => {
-                    props.onSaveModel({
-                      ...model,
-                      model: drafts[name]?.model ?? model.model,
-                      endpoint: drafts[name]?.endpoint ?? model.endpoint,
-                    });
-                  }}
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  className="button button--ghost button--small"
-                  disabled={props.modelBusy === name}
-                  onClick={() => {
-                    props.onDeleteModel(name);
-                  }}
-                  aria-label={`Delete model ${name}`}
-                >
-                  <IconTrash /> Delete
-                </button>
-              </div>
-            </li>
-          );
-        })}
+              ) : null}
+            </div>
+            {revealed === secret.name ? (
+              <SecretForm
+                name={secret.name}
+                label={`New API key for ${secret.name}`}
+                value={entryValue}
+                onValue={setEntryValue}
+                onCancel={() => {
+                  setRevealed(null);
+                }}
+                onSubmit={() => {
+                  props.onSaveSecret(secret.name, entryValue);
+                  setEntryValue("");
+                  setRevealed(null);
+                }}
+              />
+            ) : null}
+          </li>
+        ))}
       </ul>
       <form
-        className="settings-add-model"
+        className="sx-add-card sx-add-card--secret"
+        aria-label="Add a provider key"
         onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
           event.preventDefault();
-          props.onAddModel({ name: newName.trim(), model: newModel.trim(), endpoint: newEndpoint.trim() });
+          props.onSaveSecret(entryName.trim(), entryValue);
+          setEntryName("");
+          setEntryValue("");
         }}
       >
-        <h4>Add a model</h4>
-        <label className="field">
-          <span>Name</span>
-          <input type="text" value={newName} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setNewName(event.target.value)} />
+        <h3 className="sx-add-card__title">Add a provider key</h3>
+        <label className="sx-field">
+          <span>Provider</span>
+          <input
+            type="text"
+            className="sx-input"
+            value={entryName}
+            aria-label="Provider name for the new key"
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setEntryName(event.target.value);
+            }}
+          />
         </label>
-        <label className="field">
-          <span>Model id</span>
-          <input type="text" value={newModel} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setNewModel(event.target.value)} />
+        <label className="sx-field">
+          <span>API key</span>
+          <input
+            type="password"
+            className="sx-input"
+            value={entryValue}
+            autoComplete="new-password"
+            aria-label="API key value"
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setEntryValue(event.target.value);
+            }}
+          />
         </label>
-        <label className="field">
-          <span>Endpoint</span>
-          <input type="text" value={newEndpoint} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setNewEndpoint(event.target.value)} />
-        </label>
-        <button type="submit" className="button button--primary button--small" disabled={newName.length === 0 || newModel.length === 0}>
-          Add model
+        <button type="submit" className="sx-button sx-button--primary" disabled={!validProviderName(entryName) || entryValue.length === 0}>
+          Add key
         </button>
       </form>
     </div>
   );
 }
 
-/**
- * SettingsPage is the R9 settings surface (gear in the sidebar): every config
- * key grouped by section with type-aware controls, models, write-only secrets,
- * profiles, About, and the R11 theme/appearance controls. Secrets are never
- * rendered: only set/not-set.
- */
-export function SettingsPage(props: SettingsPageProps): React.ReactElement {
-  const [secretName, setSecretName] = React.useState("");
-  const [secretValue, setSecretValue] = React.useState("");
-  const bootstrap = props.bootstrap;
-  const version = props.about?.version ?? (typeof bootstrap?.app === "string" ? bootstrap.app : "");
+function SecretForm({
+  name,
+  label,
+  value,
+  onValue,
+  onCancel,
+  onSubmit,
+}: {
+  readonly name: string;
+  readonly label: string;
+  readonly value: string;
+  readonly onValue: (value: string) => void;
+  readonly onCancel: () => void;
+  readonly onSubmit: () => void;
+}): React.ReactElement {
   return (
-    <div className="settings" aria-label="Settings">
-      <aside className="settings__nav" aria-label="Settings sections">
-        <button type="button" className="icon-button settings__close" onClick={props.onClose} aria-label="Close settings">
-          ×
-        </button>
-        {SECTIONS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={cx("settings__nav-item", props.section === item.id && "settings__nav-item--active")}
-            aria-current={props.section === item.id ? "page" : undefined}
-            onClick={() => {
-              props.onSection(item.id);
-            }}
-          >
-            {item.label}
-          </button>
+    <div className="sx-secret-form">
+      <label className="sx-field">
+        <span>{label}</span>
+        <input
+          type="password"
+          className="sx-input"
+          value={value}
+          autoComplete="new-password"
+          aria-label={label}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+            onValue(event.target.value);
+          }}
+        />
+      </label>
+      <button type="button" className="sx-button sx-button--primary" disabled={value.length === 0} onClick={onSubmit}>
+        Save key
+      </button>
+      <button type="button" className="sx-button sx-button--ghost" onClick={onCancel}>
+        Cancel
+      </button>
+      <span className="sx-sr-only">{`${name} key`}</span>
+    </div>
+  );
+}
+
+function ProfilesView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
+  const profiles = props.profiles?.profiles ?? [];
+  const current = props.profiles?.current ?? "default";
+  return (
+    <div className="sx-view sx-view--profiles">
+      <p className="sx-note sx-note--muted">
+        Current profile: <code>{current}</code>. Switching writes the default profile and needs a restart.
+      </p>
+      {props.configError !== null ? (
+        <p className="sx-view-error" role="alert">
+          {readErrorMessage(props.configError)}
+        </p>
+      ) : null}
+      {profiles.length === 0 ? <p className="sx-empty">No profiles configured.</p> : null}
+      <ul className="sx-profile-cards">
+        {profiles.map((profile) => (
+          <li key={profile} className={cx("sx-profile-card", profile === current && "sx-profile-card--current")}>
+            <span className="sx-profile-name">{profile}</span>
+            {profile === current ? (
+              <StatusChip tone="ok">current</StatusChip>
+            ) : (
+              <button
+                type="button"
+                className="sx-button sx-button--ghost"
+                aria-label={`Use profile ${profile}`}
+                onClick={() => {
+                  props.onSwitchProfile(profile);
+                }}
+              >
+                Use profile
+              </button>
+            )}
+          </li>
         ))}
-      </aside>
-      <section className="settings__body">
-        <header className="settings__header">
-          <h2>{SECTIONS.find((item) => item.id === props.section)?.label ?? "Settings"}</h2>
-          <span className="muted">Konsolai {version.length > 0 ? version : "dev"}</span>
-        </header>
+      </ul>
+    </div>
+  );
+}
 
-        {props.section === "config" ? (
-          <>
-            <section className="settings-block" aria-label="Appearance">
-              <h3>Appearance</h3>
-              <label className="field">
-                <span>Theme</span>
-                <select
-                  value={props.themeName}
-                  onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
-                    props.onApplyTheme(event.target.value);
-                  }}
-                >
-                  {props.themes.map((theme) => (
-                    <option key={theme.name} value={theme.name}>
-                      {themeOptionLabel(theme)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Appearance</span>
-                <select
-                  value={props.appearance}
-                  onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
-                    props.onApplyAppearance(event.target.value);
-                  }}
-                >
-                  {props.appearanceOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </section>
-            <section className="settings-block" aria-label="Notifications">
-              <h3>Notifications</h3>
-              <label className="settings-check">
-                <input
-                  type="checkbox"
-                  checked={props.dingEnabled !== false}
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                    props.onToggleDing?.(event.target.checked);
-                  }}
-                />
-                <span>Play a short sound when a question needs you</span>
-              </label>
-              <p className="muted">This preference is stored in this browser only; there is no config key.</p>
-            </section>
-            {props.configLoading ? <p className="muted">Loading configuration…</p> : null}
-            {props.configError !== null ? (
-              <p className="error-line" role="alert">
-                {props.configError}
-              </p>
-            ) : null}
-            {props.config?.sections.map((section) => (
-              <section key={section.name} className="settings-block" aria-label={sectionName(section.name)}>
-                <h3>{sectionName(section.name)}</h3>
-                <ul className="settings-keys">
-                  {section.keys.map((configKey) => (
-                    <ConfigRow
-                      key={configKey.key}
-                      configKey={configKey}
-                      saving={props.savingKey === configKey.key}
-                      onSave={props.onSaveConfig}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </>
-        ) : null}
-
-        {props.section === "models" ? <ModelsSection props={props} /> : null}
-
-        {props.section === "secrets" ? (
-          <section className="settings-block" aria-label="API keys">
-            <h3>API keys</h3>
-            <p className="muted">Values are write-only: the server never returns them.</p>
-            {(props.secrets?.secrets ?? []).map((secret) => (
-              <div key={secret.name} className="settings-secret">
-                <strong>{secret.name}</strong>
-                <span className={cx("badge", secret.set ? "badge--ok" : "badge--warn")}>{secret.set ? "set" : "not set"}</span>
-              </div>
-            ))}
-            <form
-              className="settings-secret-form"
-              onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-                event.preventDefault();
-                if (secretName.trim().length > 0) {
-                  props.onSaveSecret(secretName.trim(), secretValue);
-                  setSecretValue("");
-                }
+function AppearanceView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
+  const themes = props.themes;
+  const options = props.appearanceOptions.length > 0 ? props.appearanceOptions : ["auto", "dark", "light"];
+  return (
+    <div className="sx-view sx-view--appearance">
+      <section className="sx-block" aria-label="Theme">
+        <h3 className="sx-block__title">Theme</h3>
+        {themes.length === 0 ? <p className="sx-empty">No themes exported by this server.</p> : null}
+        <div className="sx-swatches" role="radiogroup" aria-label="Theme">
+          {themes.map((theme) => {
+            const selected = theme.name === props.themeName;
+            return (
+              <button
+                key={theme.name}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={themeOptionLabel(theme)}
+                className={cx("sx-swatch", selected && "sx-swatch--active")}
+                style={themeSwatchStyle(theme)}
+                onClick={() => {
+                  props.onApplyTheme(theme.name);
+                }}
+              >
+                <span className="sx-swatch__preview" aria-hidden="true">
+                  <span className="sx-swatch__bar sx-swatch__bar--bg" />
+                  <span className="sx-swatch__bar sx-swatch__bar--panel" />
+                  <span className="sx-swatch__bar sx-swatch__bar--accent" />
+                  <span className="sx-swatch__bar sx-swatch__bar--text" />
+                </span>
+                <span className="sx-swatch__label">{themeOptionLabel(theme)}</span>
+                {selected ? <StatusChip tone="ok">current</StatusChip> : null}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+      <section className="sx-block" aria-label="Appearance">
+        <h3 className="sx-block__title">Appearance</h3>
+        <div className="sx-segmented" role="radiogroup" aria-label="Appearance">
+          {options.map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={props.appearance === option}
+              className={cx("sx-segment", props.appearance === option && "sx-segment--active")}
+              onClick={() => {
+                props.onApplyAppearance(option);
               }}
             >
-              <label className="field">
-                <span>Provider</span>
-                <input type="text" value={secretName} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSecretName(event.target.value)} />
-              </label>
-              <label className="field">
-                <span>API key</span>
-                <input
-                  type="password"
-                  value={secretValue}
-                  autoComplete="new-password"
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => setSecretValue(event.target.value)}
-                />
-              </label>
-              <button type="submit" className="button button--primary button--small">
-                Save key
-              </button>
-            </form>
-          </section>
-        ) : null}
-
-        {props.section === "profiles" ? (
-          <section className="settings-block" aria-label="Profiles">
-            <h3>Profiles</h3>
-            <p className="muted">
-              current profile: <code>{props.profiles?.current ?? "default"}</code>; switching needs a restart.
-            </p>
-            <ul className="settings-profiles">
-              {(props.profiles?.profiles ?? []).map((profile) => (
-                <li key={profile}>
-                  <button
-                    type="button"
-                    className={cx("button button--ghost button--small", props.profiles?.current === profile && "button--primary")}
-                    onClick={() => {
-                      props.onSwitchProfile(profile);
-                    }}
-                  >
-                    {profile}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
-        {props.section === "about" ? (
-          <section className="settings-block" aria-label="About">
-            <h3>About</h3>
-            <dl className="settings-about">
-              <div>
-                <dt>Version</dt>
-                <dd>{version.length > 0 ? version : "dev"}</dd>
-              </div>
-              <div>
-                <dt>Config</dt>
-                <dd>
-                  <code>{props.about?.config_path ?? "not available"}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>State</dt>
-                <dd>
-                  <code>{props.about?.state_path ?? "not available"}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Secrets</dt>
-                <dd>
-                  <code>{props.about?.secrets_path ?? "not available"}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>Database</dt>
-                <dd>{props.about?.database_url_set === true ? "configured" : "not configured"}</dd>
-              </div>
-            </dl>
-            <button type="button" className="button button--ghost button--small" onClick={props.onClose}>
-              <IconRefresh /> Back to the session
+              {option.charAt(0).toUpperCase() + option.slice(1)}
             </button>
-          </section>
-        ) : null}
+          ))}
+        </div>
+        <p className="sx-note sx-note--muted">Theme and appearance apply immediately through the config route.</p>
       </section>
     </div>
   );
 }
+
+function NotificationsView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
+  const enabled = props.dingEnabled !== false;
+  return (
+    <div className="sx-view sx-view--notifications">
+      <section className="sx-block" aria-label="Notifications">
+        <h3 className="sx-block__title">Question sound</h3>
+        <label className="sx-switch sx-switch--labelled">
+          <input
+            type="checkbox"
+            role="switch"
+            className="sx-switch__input"
+            checked={enabled}
+            aria-label="Play a short sound when a question needs you"
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              props.onToggleDing?.(event.target.checked);
+            }}
+          />
+          <span className="sx-switch__track" aria-hidden="true" />
+          <span className="sx-switch__label">Play a short sound when a question needs you</span>
+        </label>
+        <p className="sx-note sx-note--muted">This preference is stored in this browser only; there is no config key.</p>
+      </section>
+    </div>
+  );
+}
+
+function AboutView({ props }: { readonly props: SettingsPageProps }): React.ReactElement {
+  const about = props.about;
+  const version = about?.version ?? (typeof props.bootstrap?.app === "string" ? props.bootstrap.app : "");
+  const [copied, setCopied] = React.useState<string | null>(null);
+  const copy = (label: string, value: string): void => {
+    if (value.length === 0) {
+      return;
+    }
+    try {
+      const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+      void clipboard?.writeText(value);
+      setCopied(label);
+    } catch {
+      setCopied(null);
+    }
+  };
+  return (
+    <div className="sx-view sx-view--about">
+      <p className="sx-about-version">
+        Konsolai <strong>{version.length > 0 ? version : "dev"}</strong>
+      </p>
+      <dl className="sx-about-list">
+        {aboutPaths(about).map(({ label, value }) => (
+          <div key={label} className="sx-about-row">
+            <dt>{label}</dt>
+            <dd>
+              <code className="sx-about-path">{aboutPathDisplay(value)}</code>
+              <button
+                type="button"
+                className="sx-button sx-button--ghost"
+                aria-label={`Copy ${label} path`}
+                disabled={value.length === 0}
+                onClick={() => {
+                  copy(label, value);
+                }}
+              >
+                {copied === label ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                {copied === label ? "Copied" : "Copy"}
+              </button>
+            </dd>
+          </div>
+        ))}
+        <div className="sx-about-row">
+          <dt>Database</dt>
+          <dd>{aboutDatabaseLabel(about)}</dd>
+        </div>
+      </dl>
+      <p className="sx-warning" role="note">
+        {ABOUT_WARNING}
+      </p>
+      <button type="button" className="sx-button sx-button--primary" onClick={props.onClose}>
+        <IconRefresh size={14} /> Back to chat
+      </button>
+    </div>
+  );
+}
+
+function LoadingView(): React.ReactElement {
+  return (
+    <div className="sx-view sx-view--loading" role="status" aria-label="Loading configuration">
+      <span className="sx-skeleton sx-skeleton--title" />
+      <span className="sx-skeleton" />
+      <span className="sx-skeleton" />
+      <span className="sx-skeleton sx-skeleton--short" />
+      <p className="sx-note sx-note--muted">Loading configuration…</p>
+    </div>
+  );
+}
+
+function ErrorBanner({ message }: { readonly message: string }): React.ReactElement {
+  return (
+    <p className="sx-view-error" role="alert">
+      {readErrorMessage(message)}
+    </p>
+  );
+}
+
+function SearchResults({
+  config,
+  query,
+  drafts,
+  savedKeys,
+  rowErrors,
+  savingKey,
+  lastAttemptKey,
+  configError,
+  onDraft,
+  onSave,
+  onReset,
+}: {
+  readonly config: ConfigResponse | null;
+  readonly query: string;
+  readonly drafts: Readonly<Record<string, FieldDraft>>;
+  readonly savedKeys: readonly string[];
+  readonly rowErrors: Readonly<Record<string, string>>;
+  readonly savingKey: string | null;
+  readonly lastAttemptKey: string | null;
+  readonly configError: string | null;
+  readonly onDraft: (key: string, value: FieldDraft) => void;
+  readonly onSave: (key: string, value: unknown) => void;
+  readonly onReset: (configKey: ConfigKey) => void;
+}): React.ReactElement {
+  const matches = searchConfigSections(config, query);
+  const count = matchCount(matches);
+  return (
+    <div className="sx-view sx-view--search">
+      <p className="sx-search-count" role="status">
+        {count === 0 ? `No keys match “${query}”` : `${count} ${count === 1 ? "key" : "keys"} match “${query}”`}
+      </p>
+      {matches.map((match) => (
+        <section key={match.section} className="sx-block" aria-label={`${match.label} matches`}>
+          <h3 className="sx-block__title">
+            {match.label} <span className="sx-note sx-note--muted">{match.keys.length}</span>
+          </h3>
+          <ConfigRows
+            section={{ name: match.section, keys: match.keys }}
+            drafts={drafts}
+            savedKeys={savedKeys}
+            rowErrors={rowErrors}
+            savingKey={savingKey}
+            lastAttemptKey={lastAttemptKey}
+            configError={configError}
+            onDraft={onDraft}
+            onSave={onSave}
+            onReset={onReset}
+          />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function ConfigurationView({
+  props,
+  drafts,
+  savedKeys,
+  rowErrors,
+  savingKey,
+  lastAttemptKey,
+  configSection,
+  onConfigSection,
+  onDraft,
+  onSave,
+  onReset,
+}: {
+  readonly props: SettingsPageProps;
+  readonly drafts: Readonly<Record<string, FieldDraft>>;
+  readonly savedKeys: readonly string[];
+  readonly rowErrors: Readonly<Record<string, string>>;
+  readonly savingKey: string | null;
+  readonly lastAttemptKey: string | null;
+  readonly configSection: string | null;
+  readonly onConfigSection: (name: string) => void;
+  readonly onDraft: (key: string, value: FieldDraft) => void;
+  readonly onSave: (key: string, value: unknown) => void;
+  readonly onReset: (configKey: ConfigKey) => void;
+}): React.ReactElement {
+  const options = configSectionOptions(props.config);
+  const active = activeConfigSection(props.config, configSection);
+  if (props.configLoading && props.config === null) {
+    return <LoadingView />;
+  }
+  return (
+    <div className="sx-config">
+      {options.length > 0 ? (
+        <nav className="sx-subnav" aria-label="Configuration sections">
+          {options.map((option) => (
+            <button
+              key={option.name}
+              type="button"
+              className={cx("sx-subnav__item", active?.name === option.name && "sx-subnav__item--active")}
+              aria-current={active?.name === option.name ? "true" : undefined}
+              onClick={() => {
+                onConfigSection(option.name);
+              }}
+            >
+              <span>{option.label}</span>
+              <span className="sx-subnav__count">{option.count}</span>
+            </button>
+          ))}
+        </nav>
+      ) : null}
+      <div className="sx-config__body">
+        {props.configError !== null ? <ErrorBanner message={props.configError} /> : null}
+        {active !== null ? (
+          <section className="sx-block" aria-label={configSectionLabel(active.name)}>
+            <h3 className="sx-block__title">
+              {configSectionLabel(active.name)} <span className="sx-note sx-note--muted">{active.keys.length} keys</span>
+            </h3>
+            <ConfigRows
+              section={active}
+              drafts={drafts}
+              savedKeys={savedKeys}
+              rowErrors={rowErrors}
+              savingKey={savingKey}
+              lastAttemptKey={lastAttemptKey}
+              configError={props.configError}
+              onDraft={onDraft}
+              onSave={onSave}
+              onReset={onReset}
+            />
+          </section>
+        ) : props.configLoading ? (
+          <LoadingView />
+        ) : (
+          <p className="sx-empty">No configuration keys were returned by this server.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * SettingsPage is the P4 settings surface: one full page with a header, a
+ * search across every key, a top-level navigation, a Configuration sub-nav and
+ * one section shown at a time. Props stay backward compatible with App.tsx;
+ * the extra optional props are presentation/testing seams only.
+ */
+export function SettingsPage(props: SettingsPageProps): React.ReactElement {
+  const [search, setSearch] = React.useState<string>(props.initialSearch ?? "");
+  const [configSection, setConfigSection] = React.useState<string | null>(props.initialConfigSection ?? null);
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => normalizeDrafts(props.drafts));
+  const [localSaved, setLocalSaved] = React.useState<readonly string[]>([]);
+  const [attemptKey, setAttemptKey] = React.useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const savedKeys = props.savedKeys ?? localSaved;
+  const lastAttemptKey = attemptKey;
+  const title = VIEW_LABELS[props.section] ?? "Settings";
+  const searching = search.trim().length > 0;
+
+  // Esc closes the page. The listener is registered in the capture phase so it
+  // runs before App's global bubble handler (which would otherwise read the
+  // same Escape as "stop the running turn") — the page owns its own dismissal
+  // without an App.tsx edit.
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        props.onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [props.onClose]);
+
+  const updateDraft = (key: string, value: FieldDraft): void => {
+    setDrafts((previous) => ({ ...previous, [key]: value }));
+    setLocalSaved((previous) => previous.filter((saved) => saved !== key));
+  };
+  const saveKey = (key: string, value: unknown): void => {
+    setAttemptKey(key);
+    props.onSaveConfig(key, value);
+  };
+  const resetKey = (configKey: ConfigKey): void => {
+    const next = draftFromDefault(configKey);
+    updateDraft(configKey.key, next);
+    if (configKey.type === "switch" || configKey.type === "select") {
+      saveKey(configKey.key, fieldPayload(configKey, next));
+    }
+  };
+
+  // A saved chip appears when the in-flight write of the last attempt finished
+  // without an error. It is presentational; the effective value comes from the
+  // config response (or the draft while it is dirty).
+  const savingKeyRef = React.useRef<string | null>(props.savingKey);
+  React.useEffect(() => {
+    const previous = savingKeyRef.current;
+    savingKeyRef.current = props.savingKey;
+    if (previous !== null && props.savingKey === null && attemptKey === previous && props.configError === null) {
+      setLocalSaved((current) => (current.includes(previous) ? current : [...current, previous]));
+    }
+  }, [props.savingKey, attemptKey, props.configError]);
+
+  const onConfigSection = (name: string): void => {
+    setConfigSection(name);
+    setMenuOpen(false);
+  };
+
+  return (
+    <div className={cx("sx-settings", menuOpen && "sx-settings--menu")} role="dialog" aria-modal="true" aria-label="Settings">
+      <header className="sx-header">
+        <div className="sx-header__title">
+          <button
+            type="button"
+            className="sx-icon-button sx-header__menu"
+            aria-label="Open settings navigation"
+            aria-expanded={menuOpen}
+            onClick={() => {
+              setMenuOpen((open) => !open);
+            }}
+          >
+            <IconMenuish />
+          </button>
+          <h1 className="sx-title">Settings</h1>
+          <span className="sx-header__view sx-note sx-note--muted">{title}</span>
+        </div>
+        <label className="sx-search">
+          <IconSearch size={15} className="sx-search__icon" />
+          <input
+            type="search"
+            className="sx-input sx-search__input"
+            value={search}
+            placeholder="Search keys and descriptions"
+            aria-label="Search settings"
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setSearch(event.target.value);
+            }}
+            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setSearch("");
+              }
+            }}
+          />
+        </label>
+        <div className="sx-header__actions">
+          <kbd className="sx-kbd" aria-hidden="true">
+            Esc
+          </kbd>
+          <button type="button" className="sx-button sx-button--primary" onClick={props.onClose}>
+            Back to chat
+          </button>
+          <button type="button" className="sx-icon-button" aria-label="Close settings" onClick={props.onClose}>
+            <IconClose size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className="sx-body">
+        <nav className="sx-nav" aria-label="Settings sections">
+          <ul className="sx-nav__list">
+            {SECTIONS.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className={cx("sx-nav__item", props.section === item.id && "sx-nav__item--active")}
+                  aria-current={props.section === item.id ? "page" : undefined}
+                  onClick={() => {
+                    props.onSection(item.id);
+                    setMenuOpen(false);
+                  }}
+                >
+                  {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <main className="sx-main">
+          {props.configLoading && props.section !== "config" ? <LoadingView /> : null}
+          {searching && props.section === "config" ? (
+            <>
+              {props.configError !== null ? <ErrorBanner message={props.configError} /> : null}
+              <SearchResults
+                config={props.config}
+                query={search}
+                drafts={drafts}
+                savedKeys={savedKeys}
+                rowErrors={props.rowErrors ?? {}}
+                savingKey={props.savingKey}
+                lastAttemptKey={lastAttemptKey}
+                configError={props.configError}
+                onDraft={updateDraft}
+                onSave={saveKey}
+                onReset={resetKey}
+              />
+            </>
+          ) : null}
+          {!searching && props.section === "config" ? (
+            <ConfigurationView
+              props={props}
+              drafts={drafts}
+              savedKeys={savedKeys}
+              rowErrors={props.rowErrors ?? {}}
+              savingKey={props.savingKey}
+              lastAttemptKey={lastAttemptKey}
+              configSection={configSection}
+              onConfigSection={onConfigSection}
+              onDraft={updateDraft}
+              onSave={saveKey}
+              onReset={resetKey}
+            />
+          ) : null}
+          {!searching && props.section === "models" ? <ModelsView props={props} lastModelAttempt={lastAttemptKey} /> : null}
+          {!searching && props.section === "secrets" ? <SecretsView props={props} /> : null}
+          {!searching && props.section === "profiles" ? <ProfilesView props={props} /> : null}
+          {!searching && props.section === "appearance" ? <AppearanceView props={props} /> : null}
+          {!searching && props.section === "notifications" ? <NotificationsView props={props} /> : null}
+          {!searching && props.section === "about" ? <AboutView props={props} /> : null}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+/** IconMenuish is the compact navigation glyph of the header. */
+function IconMenuish(): React.ReactElement {
+  return (
+    <span className="sx-menu-glyph" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
+export type { FieldDraft } from "../settings";
