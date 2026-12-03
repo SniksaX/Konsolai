@@ -13,7 +13,6 @@ import { BrandMark } from "../src/brand";
 import { BootError } from "../src/components/StateViews";
 import { App } from "../src/App";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 const BOOTSTRAP = { version: "test", capabilities: { trajectory: true, files: true } } as never;
 
@@ -135,7 +134,7 @@ test("Q15 the boot and error screens carry the mark inside their own root", () =
   assert.match(failed, /data-mark="konsolai-k"/);
   assert.match(failed, /Konsolai web is unavailable/);
   // Q15: App must render only LoadingApp/BootError (no BootBrand wrapper/import).
-  const appSource = readFileSync(fileURLToPath(new URL("../src/App.tsx", import.meta.url)), "utf8");
+  const appSource = readFileSync("src/App.tsx", "utf8");
   assert.equal(appSource.includes("BootBrand"), false, "App still imports/renders the old BootBrand wrapper");
 });
 
