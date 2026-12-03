@@ -3,6 +3,7 @@ import type { FsEntry, FsListResponse } from "../types";
 import {
   cleanPickerPath,
   fsWorkspaceRefusalText,
+  listingKeys,
   mkdirErrorText,
   pickerCrumbs,
   pickerKeyReducer,
@@ -147,16 +148,29 @@ export function WorkspacePicker({
   };
 
   const loadPath = React.useCallback(
-    async (path: string, withHidden: boolean): Promise<FsListResponse | null> => {
+    async (requestedPath: string, withHidden: boolean): Promise<FsListResponse | null> => {
       try {
-        const raw = await fsList({ path, hidden: withHidden });
+        const raw = await fsList({ path: requestedPath, hidden: withHidden });
         const listing = readFsListing(raw);
         if (listing === null) {
           setError("The listing could not be read.");
           return null;
         }
-        setEntries((previous) => ({ ...previous, [listing.path]: listing.entries }));
-        setTruncated((previous) => ({ ...previous, [listing.path]: listing.truncated === true }));
+        // Q16: the pane reads the requested path (possibly a symlink name or a
+        // trailing-slash form) while the server echoes the resolved path; store
+        // the listing under both keys so the pane always finds it.
+        const keys = listingKeys(requestedPath, listing.path);
+        const truncatedFlag = listing.truncated === true;
+        setEntries((previous) => ({
+          ...previous,
+          [keys.requestedKey]: listing.entries,
+          [keys.resolvedKey]: listing.entries,
+        }));
+        setTruncated((previous) => ({
+          ...previous,
+          [keys.requestedKey]: truncatedFlag,
+          [keys.resolvedKey]: truncatedFlag,
+        }));
         return listing;
       } catch (loadError) {
         setError(fsErrorText(loadError));
@@ -210,8 +224,21 @@ export function WorkspacePicker({
           setHome(loadedPath);
         }
         setSelected(loadedPath);
-        setEntries((previous) => ({ ...previous, [loadedPath]: listing.entries }));
-        setTruncated((previous) => ({ ...previous, [loadedPath]: listing.truncated === true }));
+        const keys =
+          initialPath.length > 0
+            ? listingKeys(initialPath, listing.path)
+            : { requestedKey: loadedPath, resolvedKey: loadedPath };
+        const truncatedFlag = listing.truncated === true;
+        setEntries((previous) => ({
+          ...previous,
+          [keys.requestedKey]: listing.entries,
+          [keys.resolvedKey]: listing.entries,
+        }));
+        setTruncated((previous) => ({
+          ...previous,
+          [keys.requestedKey]: truncatedFlag,
+          [keys.resolvedKey]: truncatedFlag,
+        }));
         const parent = pickerPanes(loadedPath).left;
         if (parent !== loadedPath) {
           await loadPath(parent, false);
@@ -455,12 +482,29 @@ export function WorkspacePicker({
             data-pane="left"
             aria-label={`Folders in ${panes.left}`}
           >
-            <header className={cx("ws-pane__head", rootSelected && "ws-pane__head--current")} aria-current={rootSelected ? "location" : undefined}>
+            <header className={cx("ws-pane__head", rootSelected && "ws-pane__head--current")}>
               <IconFolder />
               <span className="ws-pane__path">{panes.left}</span>
             </header>
             <div className="ws-pane__list" role="list">
-              {renderEntries(leftEntries, "left")}
+              {rootSelected ? (
+                <button
+                  type="button"
+                  className="ws-entry ws-entry--selected"
+                  data-side="left"
+                  data-path="/"
+                  aria-label="/"
+                  aria-current="true"
+                  onClick={() => {
+                    selectFolder("/");
+                  }}
+                >
+                  <IconFolder />
+                  <span className="ws-entry__name">/</span>
+                </button>
+              ) : (
+                renderEntries(leftEntries, "left")
+              )}
             </div>
           </section>
           <section
