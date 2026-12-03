@@ -267,6 +267,25 @@ export function cleanPickerPath(raw: string): string {
   return cleaned.length === 0 ? "/" : cleaned;
 }
 
+export interface ListingKeys {
+  /** The cleaned requested path: the key the pane reads. */
+  readonly requestedKey: string;
+  /** The cleaned path the server resolved and echoed back. */
+  readonly resolvedKey: string;
+}
+
+/**
+ * listingKeys gives the two map keys one listing must be stored under. The
+ * panes read the cleaned path they requested (which may be a symlink name or a
+ * path with a trailing slash), while the server answers with the resolved path
+ * it actually read; storing the same listing under both keys means a pane
+ * always finds its own listing, and a folder that resolves to itself has one
+ * shared key instead of two copies.
+ */
+export function listingKeys(requested: string, resolved: string): ListingKeys {
+  return { requestedKey: cleanPickerPath(requested), resolvedKey: cleanPickerPath(resolved) };
+}
+
 export interface PickerPanes {
   readonly left: string;
   readonly right: string;
