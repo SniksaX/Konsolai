@@ -186,3 +186,35 @@ test("WEB-27 P7 a server refusal keeps the dialog open with the plain reason", (
     assert.equal(paneCount(html), 2);
   }
 });
+
+test("Q16 the root pane shows one selected / row and no duplicate folder rows", () => {
+  const html = renderToString(
+    React.createElement(
+      WorkspacePicker,
+      pickerProps({
+        initialPath: "/",
+        initialEntries: [
+          { name: "etc", path: "/etc" },
+          { name: "home", path: "/home" },
+          { name: "tmp", path: "/tmp" },
+        ],
+      }),
+    ),
+  );
+  // The left pane is the root itself: exactly one selected "/" row.
+  assert.equal((html.match(/data-side="left"/g) ?? []).length, 1, "one selected row on the left");
+  assert.match(html, /data-side="left"[^>]*data-path="\/"[^>]*aria-current="true"/);
+  // The right pane lists the root's subfolders.
+  for (const name of ["etc", "home", "tmp"]) {
+    assert.match(html, new RegExp(`data-side="right"[^>]*data-path="/${name}"`));
+  }
+  // No folder row exists in both panes, and "/" is that one selected row only.
+  for (const path of ["/", "/etc", "/home", "/tmp"]) {
+    assert.equal(
+      (html.match(new RegExp(`data-path="${path}"`, "g")) ?? []).length,
+      1,
+      `${path} must render exactly once across the two panes`,
+    );
+  }
+  assert.equal(paneCount(html), 2);
+});
