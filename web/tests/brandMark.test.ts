@@ -40,13 +40,28 @@ test("P5 the mark is the banner font's 5x7 '>' prompt glyph", () => {
   assert.match(group, /fill="currentColor"/);
 });
 
-test("P5 tab badges reuse the same mark with the state colour", () => {
-  for (const color of ["#f59e0b", "#ef4444", "#22c55e"]) {
-    const href = brandMarkDataUri(color);
+test("P5 tab badges reuse the same mark with the palette state colour and ink", () => {
+  for (const color of ["palette-question", "palette-error", "palette-working"]) {
+    const href = brandMarkDataUri(color, "palette-ink");
     assert.match(href, /^data:image\/svg\+xml,/);
     const decoded = decodeURIComponent(href);
     assert.match(decoded, /id="konsolai-prompt"/);
     assert.match(decoded, new RegExp(`fill="${color}"`));
+    assert.match(decoded, /fill="palette-ink"/);
     assert.equal((decoded.match(/<rect/g) ?? []).length >= 8, true);
   }
+});
+
+test("P5 changing the palette colours changes the badge without changing the mark", () => {
+  const first = decodeURIComponent(brandMarkDataUri("warn-one", "ink-one"));
+  const second = decodeURIComponent(brandMarkDataUri("warn-two", "ink-two"));
+  assert.notEqual(first, second);
+  assert.match(first, /fill="warn-one"/);
+  assert.match(first, /fill="ink-one"/);
+  assert.match(second, /fill="warn-two"/);
+  assert.match(second, /fill="ink-two"/);
+  assert.match(first, /data-mark="konsolai-prompt"/);
+  assert.match(second, /data-mark="konsolai-prompt"/);
+  // The shared mark geometry is identical in both.
+  assert.equal((first.match(/<rect/g) ?? []).length, (second.match(/<rect/g) ?? []).length);
 });
