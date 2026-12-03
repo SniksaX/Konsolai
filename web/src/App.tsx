@@ -62,13 +62,14 @@ import {
   removeSessionFromProjects,
   readRenamedTitle,
   renameSessionInProjects,
+  sidebarProjectsFor,
   sessionIdAfterDelete,
   sessionTitleOf,
   validateTitle,
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
-import { readWorkspaces, workspacesToProjects } from "./workspace";
+import { readWorkspaces } from "./workspace";
 import {
   configKeyValue,
   patchModelLocally,
@@ -589,8 +590,11 @@ export function App(): React.ReactElement {
   const currentWorkspace = workspaceData?.current ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
   const currentWorkspaceRef = React.useRef(currentWorkspace);
   currentWorkspaceRef.current = currentWorkspace;
-  const sidebarProjects: readonly ProjectGroup[] =
-    workspaceData !== null ? workspacesToProjects(workspaceData) : boot.phase === "ready" ? boot.projects : [];
+  const sidebarProjects: readonly ProjectGroup[] = sidebarProjectsFor({
+    readyProjects: boot.phase === "ready" ? boot.projects : null,
+    workspaceData,
+    optimistic: null,
+  });
   const refreshWorkspaces = React.useCallback((): void => {
     if (client === null || client.workspaces === undefined) {
       return;
@@ -607,6 +611,43 @@ export function App(): React.ReactElement {
   }, [client]);
   const refreshWorkspacesRef = React.useRef(refreshWorkspaces);
   refreshWorkspacesRef.current = refreshWorkspaces;
+
+  /**
+   * WEB-28 Q1: the ONE path that applies a session-level update to both project
+   * sources the sidebar can read (boot.projects AND workspaceData), then
+   * reconciles both from the server. Used by rename, delete, clear and approval.
+   */
+  const applyToProjectSources = React.useCallback(
+    (update?: (projects: readonly ProjectGroup[]) => readonly ProjectGroup[]): void => {
+      const transform = update ?? ((projects: readonly ProjectGroup[]) => projects);
+      setBoot((previous) =>
+        previous.phase === "ready"
+          ? { phase: "ready", bootstrap: previous.bootstrap, projects: transform(previous.projects) }
+          : previous,
+      );
+      setWorkspaceData((previous) => {
+        if (previous === null) {
+          return previous;
+        }
+        return {
+          ...previous,
+          workspaces: previous.workspaces.map((workspace) => {
+            const project: ProjectGroup = {
+              id: workspace.path,
+              name: workspace.name,
+              workspace: workspace.path,
+              sessions: workspace.sessions,
+            };
+            const next = transform([project])[0];
+            return { ...workspace, sessions: next !== undefined ? next.sessions : [] };
+          }),
+        };
+      });
+      refreshSessionsRef.current();
+      refreshWorkspacesRef.current();
+    },
+    [],
+  );
 
   React.useEffect(() => {
     if (client === null || boot.phase !== "ready") {
@@ -1656,21 +1697,14 @@ export function App(): React.ReactElement {
         return;
       }
       setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, approval_mode: mode } : previous));
-      setBoot((previous) => {
-        if (previous.phase !== "ready") {
-          return previous;
-        }
-        return {
-          phase: "ready",
-          bootstrap: previous.bootstrap,
-          projects: previous.projects.map((project) => ({
-            ...project,
-            sessions: project.sessions.map((summary) =>
-              summary.id === sessionId ? { ...summary, approval_mode: mode } : summary,
-            ),
-          })),
-        };
-      });
+      applyToProjectSources((projects) =>
+        projects.map((project) => ({
+          ...project,
+          sessions: project.sessions.map((summary) =>
+            summary.id === sessionId ? { ...summary, approval_mode: mode } : summary,
+          ),
+        })),
+      );
       const patch = client?.patchSession;
       if (client === null || patch === undefined) {
         return;
@@ -2122,11 +2156,7 @@ export function App(): React.ReactElement {
         .call(client, sessionId, checked.value)
         .then((raw) => {
           const stored = readRenamedTitle(raw, checked.value);
-          setBoot((previous) =>
-            previous.phase === "ready"
-              ? { phase: "ready", bootstrap: previous.bootstrap, projects: renameSessionInProjects(previous.projects, sessionId, stored) }
-              : previous,
-          );
+          applyToProjectSources((projects) => renameSessionInProjects(projects, sessionId, stored));
           setSession((previous) => (previous !== null && previous.id === sessionId ? { ...previous, title: stored } : previous));
           setRenameId(null);
           setRenameValue("");
@@ -2137,7 +2167,7 @@ export function App(): React.ReactElement {
           setBanner({ message: `Could not rename the session: ${describeError(error)}`, actions: [] });
         });
     },
-    [client, renameValue],
+    [client, renameValue, applyToProjectSources],
   );
 
   const requestDeleteSession = React.useCallback((target: SessionSummary): void => {
@@ -2175,12 +2205,12 @@ export function App(): React.ReactElement {
       .then(() => {
         setDeleteTarget(null);
         setDeleteBusy(false);
-        const known = projectsRef.current;
-        setBoot((previous) =>
-          previous.phase === "ready"
-            ? { phase: "ready", bootstrap: previous.bootstrap, projects: removeSessionFromProjects(previous.projects, deletedId) }
-            : previous,
-        );
+        const known = sidebarProjectsFor({
+          readyProjects: boot.phase === "ready" ? boot.projects : null,
+          workspaceData,
+          optimistic: null,
+        });
+        applyToProjectSources((projects) => removeSessionFromProjects(projects, deletedId));
         if (selectedIdRef.current === deletedId) {
           const next = sessionIdAfterDelete(known, deletedId, selectedIdRef.current);
           if (next !== null) {
@@ -2194,14 +2224,13 @@ export function App(): React.ReactElement {
           }
         }
         setBanner({ message: `Deleted “${deletedTitle}”. Remembered facts were kept.`, actions: [] });
-        refreshSessionsRef.current();
       })
       .catch((error: unknown) => {
         setDeleteTarget(null);
         setDeleteBusy(false);
         setBanner({ message: `Could not delete the session: ${describeError(error)}`, actions: [] });
       });
-  }, [client, deleteTarget]);
+  }, [client, deleteTarget, boot, workspaceData, applyToProjectSources]);
 
   // P4: the clear dialog asks GET /api/sessions/clear for the exact scopes and
   // confirmation phrases, then POSTs the phrase the user typed.
@@ -2281,15 +2310,13 @@ export function App(): React.ReactElement {
         setClearBusy(false);
         setClearOpen(false);
         setBanner({ message: clearSummaryText(clearScope, counts), actions: [] });
-        // The cleared rows may include the selection: refresh and fall back to
-        // the first remaining session only when the selected one is gone.
+        // The cleared rows may include the selection: reconcile BOTH project
+        // sources, then fall back only when the selection is gone.
+        applyToProjectSources();
         void client
           .sessions()
           .then((sessions) => {
             const projects: readonly ProjectGroup[] = Array.isArray(sessions.projects) ? sessions.projects : [];
-            setBoot((previous) =>
-              previous.phase === "ready" ? { phase: "ready", bootstrap: previous.bootstrap, projects } : previous,
-            );
             const known = selectedIdRef.current;
             if (known !== null && findSession(projects, known) === null) {
               const next = firstSessionId(projects);
@@ -2310,7 +2337,7 @@ export function App(): React.ReactElement {
         setClearBusy(false);
         setClearError(describeError(error));
       });
-  }, [client, clearMetadata, clearScope, clearTyped, clearIncludeFacts]);
+  }, [client, clearMetadata, clearScope, clearTyped, clearIncludeFacts, applyToProjectSources]);
 
   // Opening the trajectory tab loads it when the selection pass could not.
   React.useEffect(() => {
