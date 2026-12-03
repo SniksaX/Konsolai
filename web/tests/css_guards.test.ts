@@ -147,13 +147,31 @@ function splitSelectors(selector: string): string[] {
 
 /** expandedParts returns a selector list plus the parts of any :where(...) wrapper. */
 function expandedParts(selector: string): string[] {
-  const parts = splitSelectors(selector);
   const expanded: string[] = [];
-  for (const part of parts) {
+  for (const part of splitSelectors(selector)) {
     expanded.push(part);
-    const match = /^:where\(([\s\S]*)\)$/.exec(part.trim());
-    if (match !== null) {
-      expanded.push(...splitSelectors(match[1] as string));
+    if (!part.startsWith(":where(")) {
+      continue;
+    }
+    let depth = 0;
+    let close = -1;
+    for (let i = ":where(".length - 1; i < part.length; i += 1) {
+      if (part[i] === "(") {
+        depth += 1;
+      } else if (part[i] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          close = i;
+          break;
+        }
+      }
+    }
+    if (close < 0) {
+      continue;
+    }
+    const suffix = part.slice(close + 1);
+    for (const inner of splitSelectors(part.slice(":where(".length, close))) {
+      expanded.push(`${inner}${suffix}`);
     }
   }
   return expanded;
