@@ -14,6 +14,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // Backend is the recorder subset of the session service. It stays an alias so
@@ -157,6 +158,7 @@ func (g *Guard) disable(err error) {
 	}
 	g.disabled = true
 	if g.store != nil {
+		trace.Error("store", "guard disabled the store", "error", err)
 		g.store.Close()
 		g.store = nil
 	}
