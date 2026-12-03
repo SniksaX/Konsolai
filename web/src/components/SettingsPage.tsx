@@ -1163,7 +1163,7 @@ function SearchResults({
   return (
     <div className="sx-view sx-view--search">
       <p className="sx-search-count" role="status">
-        {count === 0 ? `No keys match “${query}”` : `${count} ${count === 1 ? "key" : "keys"} match “${query}”`}
+        {count === 0 ? `No keys match “${query}”` : `${count} ${count === 1 ? "key matches" : "keys match"} “${query}”`}
       </p>
       {matches.map((match) => (
         <section key={match.section} className="sx-block" aria-label={`${match.label} matches`}>
@@ -1282,8 +1282,8 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const [attemptKey, setAttemptKey] = React.useState<string | null>(null);
   const savedKeys = props.savedKeys ?? localSaved;
   const lastAttemptKey = attemptKey;
-  const title = VIEW_LABELS[props.section] ?? "Settings";
   const searching = search.trim().length > 0;
+  const title = searching ? "Search results" : (VIEW_LABELS[props.section] ?? "Settings");
 
   // Q9b: Esc is one pure decision (settingsEscAction): a non-empty search
   // field clears first, another field only blurs, and otherwise the page
@@ -1406,8 +1406,8 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
               <li key={item.id}>
                 <button
                   type="button"
-                  className={cx("sx-nav__item", props.section === item.id && "sx-nav__item--active")}
-                  aria-current={props.section === item.id ? "page" : undefined}
+                  className={cx("sx-nav__item", !searching && props.section === item.id && "sx-nav__item--active")}
+                  aria-current={!searching && props.section === item.id ? "page" : undefined}
                   onClick={() => {
                     props.onSection(item.id);
                   }}
@@ -1421,8 +1421,8 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         </nav>
 
         <main className="sx-main">
-          {props.configLoading && props.section !== "config" ? <LoadingView /> : null}
-          {searching && props.section === "config" ? (
+          {props.configLoading && !searching && props.section !== "config" ? <LoadingView /> : null}
+          {searching ? (
             <>
               {props.configError !== null ? <ErrorBanner message={props.configError} /> : null}
               <SearchResults
