@@ -346,7 +346,7 @@ test("P4 loading and error states", () => {
 
 test("P4 search filters every key across sections and shows section names", () => {
   const html = render({ initialSearch: "theme" });
-  assert.match(html, /keys? match “theme”/);
+  assert.match(html, /keys? match(?:es)? “theme”/);
   // A match from the ui section is listed with its section heading.
   assert.match(html, /ui\.theme/);
   assert.match(html, /aria-label="UI matches"/);
