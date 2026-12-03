@@ -102,7 +102,18 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
   const summary = text(record["summary"]);
   const detail = text(record["detail"]);
   if (summary.length === 0 && detail.length === 0) {
-    return null;
+    // WEB-29 T1: a tool-call-only provider message has no text content but is
+    // still one ASSISTANT event; keep it when the wire carries recorded call
+    // evidence (timing, tokens, tool calls or a start time).
+    const calls = Array.isArray(record["tool_calls"]) ? record["tool_calls"].length : 0;
+    const hasCallEvidence =
+      record["timing"] !== null && record["timing"] !== undefined ||
+      record["tokens"] !== null && record["tokens"] !== undefined ||
+      record["start"] !== null && record["start"] !== undefined ||
+      calls > 0;
+    if (!hasCallEvidence) {
+      return null;
+    }
   }
   const rawKind = text(record["kind"]);
   const rawLane = text(record["lane"]);
