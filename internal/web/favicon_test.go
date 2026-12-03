@@ -3,6 +3,7 @@ package web_test
 import (
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -238,6 +239,76 @@ func TestFaviconCarriesTheKWordmark(t *testing.T) {
 		}
 		if same {
 			t.Fatal("favicon still carries the old '>' prompt geometry")
+		}
+	}
+}
+
+// TestFaviconSVGMarkGeometry is the WEB-29 T4 contract: the crisp 64x64 mark —
+// rounded plate x2 y2 w60 h60 rx14 and 8x8 K cells at (12+x*8, 4+y*8) built
+// from banner.Glyph('K') — is served for both /favicon.ico and /favicon.svg.
+func TestFaviconSVGMarkGeometry(t *testing.T) {
+	server := startApprovalServer(t)
+	rows, ok := banner.Glyph('K')
+	if !ok {
+		t.Fatal("banner.Glyph('K') is missing")
+	}
+	for _, path := range []string{"/favicon.ico", "/favicon.svg"} {
+		resp, err := server.browser.Get(server.base + path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("%s: read: %v", path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d, want 200", path, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Content-Type"); got != "image/svg+xml" {
+			t.Fatalf("%s: content type %q, want image/svg+xml", path, got)
+		}
+		svg := string(body)
+		for _, want := range []string{
+			`viewBox="0 0 64 64"`,
+			`id="konsolai-k"`,
+			`data-mark="konsolai-k"`,
+			`<rect x="2" y="2" width="60" height="60" rx="14"`,
+			`rotate(140 `,
+			`stroke-opacity="0.18"`,
+		} {
+			if !strings.Contains(svg, want) {
+				t.Fatalf("%s: icon misses %q:\n%s", path, want, svg)
+			}
+		}
+		cells := regexp.MustCompile(`<rect x="(\d+)" y="(\d+)" width="8" height="8" shape-rendering="crispEdges"/>`).FindAllStringSubmatch(svg, -1)
+		wantCells := 0
+		for y, row := range rows {
+			for x, cell := range row {
+				if cell != '1' {
+					continue
+				}
+				wantCells++
+				offsetX, offsetY := 12+x*8, 4+y*8
+				found := false
+				for _, match := range cells {
+					if match[1] == strconv.Itoa(offsetX) && match[2] == strconv.Itoa(offsetY) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("%s: K cell (%d,%d) missing at offset (%d,%d):\n%s", path, x, y, offsetX, offsetY, svg)
+				}
+			}
+		}
+		if len(cells) != wantCells {
+			t.Fatalf("%s: %d cells, want %d", path, len(cells), wantCells)
+		}
+		for _, dead := range []string{"translate(17 11) scale(3)", `width="2" height="2"`} {
+			if strings.Contains(svg, dead) {
+				t.Fatalf("%s: old mark geometry %q is still present", path, dead)
+			}
 		}
 	}
 }
