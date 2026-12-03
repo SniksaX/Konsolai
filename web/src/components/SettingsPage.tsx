@@ -53,6 +53,7 @@ import {
   restartBadge,
   roleSelection,
   searchConfigSections,
+  settingsEscAction,
   sourceBadge,
   themeSwatchStyle,
   validProviderName,
@@ -1273,23 +1274,53 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const title = VIEW_LABELS[props.section] ?? "Settings";
   const searching = search.trim().length > 0;
 
-  // Esc closes the page. The listener is registered in the capture phase so it
-  // runs before App's global bubble handler (which would otherwise read the
-  // same Escape as "stop the running turn") — the page owns its own dismissal
-  // without an App.tsx edit.
+  // Q9b: Esc is one pure decision (settingsEscAction): a non-empty search
+  // field clears first, another field only blurs, and otherwise the page
+  // closes. The capture-phase listener is registered exactly once and reads the
+  // current state/onClose through refs, so App re-renders cannot re-register it
+  // (and the capture phase keeps App's bubble Esc from stopping the turn).
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const searchRef = React.useRef(search);
+  const onCloseRef = React.useRef(props.onClose);
+  React.useEffect(() => {
+    searchRef.current = search;
+  }, [search]);
+  React.useEffect(() => {
+    onCloseRef.current = props.onClose;
+  }, [props.onClose]);
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        event.stopPropagation();
-        props.onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const targetIsField =
+        target !== null &&
+        (target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement ||
+          target.isContentEditable);
+      const action = settingsEscAction({
+        targetIsField,
+        searchValue: searchRef.current,
+        fieldDirty: target?.getAttribute("data-dirty") === "true",
+        isSearchField: target !== null && target === searchInputRef.current,
+      });
+      event.preventDefault();
+      event.stopPropagation();
+      if (action === "clear-search") {
+        setSearch("");
+      } else if (action === "blur-field") {
+        target?.blur();
+      } else {
+        onCloseRef.current();
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [props.onClose]);
+  }, []);
 
   const updateDraft = (key: string, value: FieldDraft): void => {
     setDrafts((previous) => ({ ...previous, [key]: value }));
@@ -1333,6 +1364,7 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
         <label className="sx-search">
           <IconSearch size={15} className="sx-search__icon" />
           <input
+            ref={searchInputRef}
             type="search"
             className="sx-input sx-search__input"
             value={search}
@@ -1340,12 +1372,6 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
             aria-label="Search settings"
             onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
               setSearch(event.target.value);
-            }}
-            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                setSearch("");
-              }
             }}
           />
         </label>
