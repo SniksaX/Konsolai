@@ -102,7 +102,7 @@ The rules are re-read for every request: a `/set mcp trust`, `allow`, `deny`, `e
 
 ## Privacy
 
-An MCP result is part of the conversation, so it leaves the machine when the main model is remote. `private` marks a server whose results you do not want a remote model to see. When the main model is remote, a private server is hidden unless it is confirmed: the CLI asks once per process ("this sends MCP results from <server> to the remote model"), `--yes` accepts it without asking, and a non-interactive run without `--yes` leaves it hidden. A local main model needs no confirmation. The MCP session itself is always between Konsolai and the server; the server may itself be remote.
+An MCP result is part of the conversation, so it leaves the machine when the main model is remote. `private` marks a server whose results you do not want a remote model to see. When the main model is remote, a private server is hidden unless it is confirmed: the CLI asks once per process ("this sends MCP results from <server> to the remote model"), the answer must be explicit (an interactive y/N), and a non-interactive run refuses it — `--yes`, `/yes` and the page's "Don't ask" approval mode never answer this consent. A local main model needs no confirmation. A local main model needs no confirmation. The MCP session itself is always between Konsolai and the server; the server may itself be remote.
 
 ## Status and diagnostics
 
