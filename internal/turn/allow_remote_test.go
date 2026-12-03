@@ -82,7 +82,7 @@ func TestTurnAllowRemoteNonInteractiveRefusesBeforeAnyRequest(t *testing.T) {
 		t.Fatalf("a non-interactive run without --allow-remote finished the turn (exit 0)")
 	}
 	stderr := r.Err.(interface{ String() string }).String()
-	for _, want := range []string{"--allow-remote", "non-interactive"} {
+	for _, want := range []string{"--allow-remote", "this run cannot read an answer (stdin is not a terminal)"} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("refusal %q misses %q", stderr, want)
 		}
