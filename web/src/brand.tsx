@@ -1,11 +1,5 @@
 import * as React from "react";
-import {
-  BRAND_MARK_CELLS,
-  BRAND_MARK_HEIGHT,
-  BRAND_MARK_ID,
-  BRAND_MARK_VIEWBOX,
-  BRAND_MARK_WIDTH,
-} from "./brandMark";
+import { BRAND_MARK_CELLS, BRAND_MARK_ID, BRAND_MARK_VIEWBOX } from "./brandMark";
 
 export interface BrandMarkProps {
   readonly size?: number;
@@ -15,8 +9,9 @@ export interface BrandMarkProps {
 }
 
 /**
- * BrandMark is the real Konsolai pixel prompt ">" mark (banner font + header
- * SVG glyph), rendered inline with currentColor.
+ * BrandMark is the real Konsolai mark: the K of the terminal KONSOLAI wordmark
+ * (banner font), rendered inline with currentColor as 2x2 cells on a 10x14
+ * grid.
  */
 export function BrandMark({ size = 22, className, title }: BrandMarkProps): React.ReactElement {
   return (
@@ -32,7 +27,7 @@ export function BrandMark({ size = 22, className, title }: BrandMarkProps): Reac
     >
       <g id={BRAND_MARK_ID} data-mark={BRAND_MARK_ID} fill="currentColor" className="brand-mark__prompt">
         {BRAND_MARK_CELLS.map((cell) => (
-          <rect key={`${cell.x}-${cell.y}`} x={cell.x * 2} y={cell.y * 2} width={(BRAND_MARK_WIDTH / 5) * 2} height={(BRAND_MARK_HEIGHT / 7) * 2} />
+          <rect key={`${cell.x}-${cell.y}`} x={cell.x * 2} y={cell.y * 2} width="2" height="2" />
         ))}
       </g>
     </svg>
