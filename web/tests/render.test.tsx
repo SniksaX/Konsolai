@@ -387,6 +387,19 @@ function renderTrajectory(overrides: Record<string, unknown> = {}): string {
   );
 }
 
+test("WEB-29 T2/T1 the sequence timeline disables zoom and the total_count is shown", () => {
+  const untimed = [
+    { id: "u1", kind: "USER", lane: "input", summary: "hello", start: null, duration_ms: null },
+    { id: "m1", kind: "ASSISTANT", lane: "model", summary: "hi", start: null, duration_ms: null },
+  ] as unknown as readonly TrajectoryEvent[];
+  const sequence = renderTrajectory({ trajectory: { events: untimed } });
+  assert.match(sequence, /no timing recorded · ordered by sequence/);
+  assert.match(sequence, /disabled=""/, "the zoom buttons must be disabled without timing");
+  const counted = renderTrajectory({ trajectory: { events: TRAJECTORY_EVENTS, total_count: 60 } });
+  assert.match(counted, /2(<!-- -->)? of (<!-- -->)?60(<!-- -->)? events/);
+  assert.match(counted, /2 loaded/);
+});
+
 test("TrajectoryView renders stored events and the live badge", () => {
   const html = renderTrajectory();
   assert.match(html, /Trajectory/);
