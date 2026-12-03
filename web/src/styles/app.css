@@ -1516,7 +1516,7 @@ kbd.kbd {
 
 .trajectory {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
   height: 100%;
   min-height: 0;
 }
@@ -1525,6 +1525,7 @@ kbd.kbd {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 20px 22px;
 }
@@ -1566,58 +1567,22 @@ kbd.kbd {
   border-radius: var(--radius);
 }
 
-.timeline svg {
-  display: block;
-  overflow: visible;
-}
-
-.timeline__lane-line {
-  stroke: var(--border);
-  stroke-dasharray: 3 5;
-}
-
-.timeline__lane-label {
-  fill: var(--faint);
-  font-family: var(--sans);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.timeline__bar {
-  cursor: pointer;
-  fill: var(--border-strong);
-  transition: opacity 100ms ease;
-}
-
-.timeline__bar:hover {
-  opacity: 0.82;
-}
-
-.timeline__bar--user {
-  fill: var(--accent-blue);
-}
-
-.timeline__bar--assistant {
-  fill: var(--accent);
-}
-
-.timeline__bar--tool {
-  fill: var(--warn);
-}
-
-.timeline__bar--context {
-  fill: var(--muted);
-}
-
-.timeline__bar--selected {
-  stroke: var(--text);
-  stroke-width: 1.5;
+.timeline {
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .event-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
+}
+
+.event-list > li {
+  min-width: 0;
 }
 
 .event-row {
@@ -1644,6 +1609,7 @@ kbd.kbd {
 
 .event-row__body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -1698,10 +1664,16 @@ kbd.kbd {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 20px 18px;
   background: var(--bg-raised);
   border-left: 1px solid var(--border);
+}
+
+.inspector .tabs {
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .inspector__header {
@@ -1738,7 +1710,7 @@ kbd.kbd {
 }
 
 .inspector__body {
-  overflow-x: auto;
+  overflow-x: hidden;
   padding: 12px;
   color: var(--text-soft);
   background: var(--well);
@@ -4232,6 +4204,8 @@ kbd.kbd {
 
 .event-row__tokens {
   flex: none;
+  text-align: right;
+  white-space: nowrap;
   font-size: 11px;
 }
 
@@ -4263,7 +4237,7 @@ kbd.kbd {
 
 .inspector__meta--rows > div {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
+  grid-template-columns: 110px minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -4307,7 +4281,7 @@ kbd.kbd {
   flex-direction: column;
   min-height: 0;
   overflow: auto;
-  padding: 10px 14px 16px;
+  padding: 10px 0 16px;
 }
 
 /* WEB-28 Q3: below the overlay breakpoint the sidebar and the right panel are
