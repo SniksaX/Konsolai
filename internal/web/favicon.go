@@ -3,7 +3,9 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/banner"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
@@ -28,29 +30,37 @@ func init() {
 	})
 }
 
-// faviconMarkCells is the real Konsolai pixel ">" prompt glyph, the same 5x7
-// cell grid used by the terminal banner font (internal/banner/banner.go for '>')
-// and the left glyph of docs/assets/konsolai-header.svg. The tab badge in the
-// page carries the same data-mark identifier.
-const faviconMarkCells = `<rect x="0" y="0" width="2" height="2"/>` +
-	`<rect x="2" y="2" width="2" height="2"/>` +
-	`<rect x="4" y="4" width="2" height="2"/>` +
-	`<rect x="6" y="6" width="2" height="2"/>` +
-	`<rect x="4" y="8" width="2" height="2"/>` +
-	`<rect x="2" y="10" width="2" height="2"/>` +
-	`<rect x="0" y="12" width="2" height="2"/>`
+// faviconMarkCells renders the real Konsolai brand mark as 2x2 SVG cells: it is
+// the K of the terminal KONSOLAI wordmark (banner.Glyph('K')), the same 5x7 grid
+// the React BrandMark and the tab badge use. Never a hand-copied shape: the
+// favicon cannot drift from the wordmark because its geometry IS the banner
+// font's K rows.
+func faviconMarkCells() string {
+	rows, ok := banner.Glyph('K')
+	if !ok {
+		return ""
+	}
+	var cells strings.Builder
+	for y, row := range rows {
+		for x, cell := range row {
+			if cell == '1' {
+				fmt.Fprintf(&cells, `<rect x="%d" y="%d" width="2" height="2"/>`, x*2, y*2)
+			}
+		}
+	}
+	return cells.String()
+}
 
 // faviconSVG is the icon template: a rounded terminal plate drawn from the
-// exported palette, carrying the real pixel-prompt Konsolai mark (never the old
-// generic hexagon+plus placeholder). The 64x64 viewBox keeps the bytes small
-// for the browser's automatic request and renders crisply at 16/32 px.
+// exported palette, carrying the K wordmark mark (never the old generic
+// hexagon+plus placeholder or the old '>' prompt). The 64x64 viewBox keeps the
+// bytes small for the browser's automatic request and renders crisply at
+// 16/32 px; the 10x14 mark grid is scaled uniformly by 3.
 const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Konsolai">` +
 	`<rect x="2" y="2" width="60" height="60" rx="14" fill="%s"/>` +
 	`<rect x="2" y="2" width="60" height="16" rx="14" fill="%s"/>` +
 	`<rect x="2" y="10" width="60" height="8" fill="%s"/>` +
-	`<g id="konsolai-prompt" data-mark="konsolai-prompt" transform="translate(17 11) scale(3)" fill="%s">` +
-	faviconMarkCells +
-	`</g>` +
+	`<g id="konsolai-k" data-mark="konsolai-k" transform="translate(17 11) scale(3)" fill="%s">%s</g>` +
 	`<rect x="6" y="54" width="52" height="4" rx="2" fill="%s"/>` +
 	`</svg>`
 
@@ -58,7 +68,7 @@ const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" 
 // brand colours are the amber palette's, not a copy of them.
 func brandFaviconSVG() []byte {
 	palettes := theme.ExportPalettes()
-	background, banner, accent, foreground := "#111111", "#333333", "#f59e0b", "#f5f5f5"
+	background, plate, accent, foreground := "#111111", "#333333", "#f59e0b", "#f5f5f5"
 	if len(palettes) > 0 {
 		amber := palettes[0] // amber first is the palette contract
 		pick := func(name, fallback string) string {
@@ -68,11 +78,11 @@ func brandFaviconSVG() []byte {
 			return fallback
 		}
 		background = pick(theme.PageBackground, background)
-		banner = pick(theme.PageBannerTop, banner)
+		plate = pick(theme.PageBannerTop, plate)
 		accent = pick(theme.PageAccent, accent)
 		foreground = pick(theme.PageForeground, foreground)
 	}
-	return []byte(fmt.Sprintf(faviconSVG, background, banner, banner, accent, foreground))
+	return []byte(fmt.Sprintf(faviconSVG, background, plate, plate, accent, faviconMarkCells(), foreground))
 }
 
 // brandFavicon answers GET /favicon.ico with the embedded SVG.
