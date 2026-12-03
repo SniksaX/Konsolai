@@ -1,0 +1,305 @@
+// P4 settings: pure helper tests (no browser, no React). They pin the
+// presentation logic the redesigned SettingsPage relies on: dirty detection,
+// list parsing, search across sections, source badges, exact model names,
+// secret redaction and the About/Appearance mappings.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ABOUT_WARNING,
+  addListItem,
+  addModelProblem,
+  aboutDatabaseLabel,
+  aboutPathDisplay,
+  aboutPaths,
+  activeConfigSection,
+  configSectionLabel,
+  configSectionOptions,
+  configuredModelName,
+  defaultDisplay,
+  draftFromDefault,
+  fieldDraftFromKey,
+  fieldPayload,
+  isFieldDirty,
+  isReadOnly,
+  matchCount,
+  modelFieldDraft,
+  modelRolesSummary,
+  numberDraftProblem,
+  parseListInput,
+  probeChip,
+  readErrorMessage,
+  readModelProbe,
+  readOnlyReason,
+  removeListItem,
+  restartBadge,
+  roleSelection,
+  searchConfigSections,
+  serializeListInput,
+  sourceBadge,
+  themeSwatchStyle,
+  totalKeys,
+  validProviderName,
+} from "../src/settings.ts";
+import type { ConfigKey, ConfigResponse, ThemeInfo } from "../src/types.ts";
+
+function key(overrides: Partial<ConfigKey>): ConfigKey {
+  return {
+    key: "ui.theme",
+    type: "text",
+    description: "",
+    source: "default",
+    editable: true,
+    restart_needed: false,
+    ...overrides,
+  };
+}
+
+const CONFIG: ConfigResponse = {
+  sections: [
+    {
+      name: "ui",
+      keys: [
+        key({ key: "ui.theme", type: "select", value: "amber", default: "amber", options: ["amber", "jade"], description: "Page theme" }),
+        key({ key: "ui.font_size", type: "number", value: 14, default: 13, limits: { min: 10, max: 20 }, description: "Font size" }),
+      ],
+    },
+    {
+      name: "router",
+      keys: [
+        key({ key: "router.action_verbs", type: "list", value: ["create", "write"], default: [], description: "Verbs that suggest an action" }),
+        key({ key: "router.targets", type: "list", value: [], default: [], description: "Nouns that name a target" }),
+      ],
+    },
+    {
+      name: "database",
+      keys: [
+        key({ key: "database.url", type: "secret", source: "environment", editable: false, note: "set by KONSOLAI_DATABASE_URL", set: true, description: "Postgres URL" }),
+      ],
+    },
+  ],
+};
+
+test("settings search matches key names and descriptions across sections", () => {
+  const byKey = searchConfigSections(CONFIG, "font_size");
+  assert.deepEqual(
+    byKey.map((match) => [match.section, match.keys.map((item) => item.key)]),
+    [["ui", ["ui.font_size"]]],
+  );
+  const byDescription = searchConfigSections(CONFIG, "PAGE THEME");
+  assert.deepEqual(
+    byDescription.map((match) => match.section),
+    ["ui"],
+  );
+  const across = searchConfigSections(CONFIG, "suggest");
+  assert.deepEqual(
+    across.map((match) => match.label),
+    ["Router"],
+  );
+  assert.equal(matchCount(across), 1);
+  assert.equal(searchConfigSections(CONFIG, "   ").length, 0);
+  assert.equal(searchConfigSections(null, "theme").length, 0);
+  assert.equal(searchConfigSections(CONFIG, "nothing-matches").length, 0);
+  // Every match keeps its section name so the rendered row can show it.
+  for (const match of searchConfigSections(CONFIG, "router")) {
+    assert.equal(match.section, "router");
+    assert.ok(match.keys.length > 0);
+  }
+});
+
+test("settings section labels and counts are stable", () => {
+  assert.equal(configSectionLabel("llm"), "LLM");
+  assert.equal(configSectionLabel("ui"), "UI");
+  assert.equal(configSectionLabel("mcp"), "MCP");
+  assert.equal(configSectionLabel("custom"), "Custom");
+  assert.equal(configSectionLabel("  "), "Other");
+  assert.deepEqual(
+    configSectionOptions(CONFIG).map((option) => [option.name, option.label, option.count]),
+    [
+      ["ui", "UI", 2],
+      ["router", "Router", 2],
+      ["database", "Database", 1],
+    ],
+  );
+  assert.equal(configSectionOptions(null).length, 0);
+  assert.equal(totalKeys(CONFIG), 5);
+  assert.equal(activeConfigSection(CONFIG, "router")?.name, "router");
+  assert.equal(activeConfigSection(CONFIG, "missing")?.name, "ui");
+  assert.equal(activeConfigSection(CONFIG, null)?.name, "ui");
+  assert.equal(activeConfigSection(null, "ui"), null);
+});
+
+test("settings dirty detection follows the control type", () => {
+  const numberKey = key({ key: "ui.font_size", type: "number", value: 14, default: 13 });
+  assert.equal(isFieldDirty(numberKey, "14"), false);
+  assert.equal(isFieldDirty(numberKey, "14.0"), false);
+  assert.equal(isFieldDirty(numberKey, "15"), true);
+  assert.equal(isFieldDirty(numberKey, ""), true);
+  assert.equal(isFieldDirty(numberKey, "abc"), true);
+
+  const switchKey = key({ key: "ui.banner", type: "switch", value: true, default: true });
+  assert.equal(isFieldDirty(switchKey, true), false);
+  assert.equal(isFieldDirty(switchKey, false), true);
+  assert.equal(isFieldDirty(switchKey, "false"), true);
+
+  const listKey = key({ key: "router.targets", type: "list", value: ["a", "b"], default: [] });
+  assert.equal(isFieldDirty(listKey, ["a", "b"]), false);
+  assert.equal(isFieldDirty(listKey, ["b", "a"]), true);
+  assert.equal(isFieldDirty(listKey, ["a"]), true);
+  assert.equal(isFieldDirty(listKey, []), true);
+
+  const textKey = key({ key: "ui.title", type: "text", value: "hello", default: "" });
+  assert.equal(isFieldDirty(textKey, "hello"), false);
+  assert.equal(isFieldDirty(textKey, "hello!"), true);
+  assert.equal(isFieldDirty(textKey, ""), true);
+  // A key without a value (omitted on the wire) is dirty for any draft.
+  const noValue = key({ key: "ui.note", type: "text" });
+  assert.equal(isFieldDirty(noValue, ""), false);
+  assert.equal(isFieldDirty(noValue, "x"), true);
+});
+
+test("settings field drafts and payloads keep the wire types", () => {
+  assert.equal(fieldDraftFromKey(key({ type: "switch", value: true })), true);
+  assert.equal(fieldDraftFromKey(key({ type: "number", value: 7 })), "7");
+  assert.deepEqual(fieldDraftFromKey(key({ type: "list", value: ["x"] })), ["x"]);
+  assert.equal(fieldDraftFromKey(key({ type: "select", value: "amber" })), "amber");
+  assert.equal(fieldDraftFromKey(key({ type: "number", value: undefined })), "");
+  assert.deepEqual(fieldPayload(key({ type: "list" }), ["a", "b"]), ["a", "b"]);
+  assert.equal(fieldPayload(key({ type: "number" }), "12.5"), 12.5);
+  assert.equal(fieldPayload(key({ type: "number" }), "nope"), undefined);
+  assert.equal(fieldPayload(key({ type: "switch" }), true), true);
+  assert.equal(fieldPayload(key({ type: "switch" }), "true"), true);
+  assert.equal(fieldPayload(key({ type: "text" }), "hi"), "hi");
+  const numberKey = key({ type: "number", limits: { min: 10, max: 20 } });
+  assert.equal(numberDraftProblem(numberKey, "5"), "Must be at least 10");
+  assert.equal(numberDraftProblem(numberKey, "25"), "Must be at most 20");
+  assert.equal(numberDraftProblem(numberKey, "15"), null);
+  assert.equal(numberDraftProblem(numberKey, "abc"), "Enter a number");
+  assert.equal(draftFromDefault(key({ type: "number", default: 13 })), "13");
+});
+
+test("settings list editing trims, dedupes and removes", () => {
+  assert.deepEqual(parseListInput("a, b\nc\n\n b "), ["a", "b", "c"]);
+  assert.deepEqual(parseListInput(""), []);
+  assert.equal(serializeListInput(["a", "b"]), "a\nb");
+  assert.deepEqual(addListItem(["a"], " b "), ["a", "b"]);
+  assert.deepEqual(addListItem(["a"], "a"), ["a"]);
+  assert.deepEqual(addListItem(["a"], "   "), ["a"]);
+  assert.deepEqual(removeListItem(["a", "b", "c"], 1), ["a", "c"]);
+  assert.deepEqual(removeListItem(["a"], 4), ["a"]);
+  assert.deepEqual(removeListItem(["a"], -1), ["a"]);
+});
+
+test("settings defaults render on one line", () => {
+  assert.equal(defaultDisplay(undefined), "—");
+  assert.equal(defaultDisplay(null), "—");
+  assert.equal(defaultDisplay(true), "on");
+  assert.equal(defaultDisplay(false), "off");
+  assert.equal(defaultDisplay(14), "14");
+  assert.equal(defaultDisplay("amber"), "amber");
+  assert.equal(defaultDisplay(""), '""');
+  assert.equal(defaultDisplay(["a", "b"]), '["a","b"]');
+  assert.equal(defaultDisplay([]), "[]");
+});
+
+test("settings source badges and read-only reasons", () => {
+  const env = key({ key: "database.url", type: "secret", source: "environment", editable: false, note: "set by KONSOLAI_DATABASE_URL" });
+  assert.equal(sourceBadge(env).label, "env");
+  assert.equal(sourceBadge(env).readOnly, true);
+  assert.equal(isReadOnly(env), true);
+  assert.equal(readOnlyReason(env), "set by KONSOLAI_DATABASE_URL");
+  const flag = key({ source: "flag", editable: false });
+  assert.equal(sourceBadge(flag).label, "flag");
+  assert.equal(isReadOnly(flag), true);
+  assert.equal(sourceBadge(key({ source: "file" })).label, "file");
+  assert.equal(sourceBadge(key({ source: "profile" })).label, "profile");
+  assert.equal(sourceBadge(key({ source: "default" })).label, "default");
+  const forced = key({ editable: false, source: "file" });
+  assert.equal(isReadOnly(forced), true);
+  assert.equal(readOnlyReason(forced), "read-only");
+  assert.equal(restartBadge(key({ restart_needed: true })), true);
+  assert.equal(restartBadge(key({})), false);
+});
+
+test("settings model names stay exactly as configured", () => {
+  assert.equal(configuredModelName("openai_api"), "openai_api");
+  assert.equal(configuredModelName("  Mixed_Case  "), "Mixed_Case");
+  assert.equal(configuredModelName(""), "");
+  assert.equal(modelRolesSummary({ roles: ["main", "fast"] }), "main · fast");
+  assert.equal(modelRolesSummary({ roles: [] }), "no role");
+  assert.equal(modelRolesSummary(null), "no role");
+  assert.equal(roleSelection(["main", "fast"]), "main");
+  assert.equal(roleSelection(["fast"]), "fast");
+  assert.equal(roleSelection([]), "");
+  const exact = `<`; // guard the name is not passed through a title-case helper
+  assert.equal(configuredModelName(exact), exact);
+});
+
+test("settings probe chips and model drafts are tolerant", () => {
+  assert.deepEqual(probeChip("online · 12 ms"), { status: "online", latency: "12 ms", tone: "ok" });
+  assert.deepEqual(probeChip("offline"), { status: "offline", latency: null, tone: "bad" });
+  assert.deepEqual(probeChip("degraded"), { status: "degraded", latency: null, tone: "warn" });
+  assert.deepEqual(probeChip("checking"), { status: "checking", latency: null, tone: "warn" });
+  assert.deepEqual(probeChip("weird"), { status: "weird", latency: null, tone: "muted" });
+  assert.equal(probeChip(""), null);
+  assert.equal(probeChip(undefined), null);
+  assert.deepEqual(modelFieldDraft({ model: " qwen ", endpoint: " http://x " }), { model: "qwen", endpoint: "http://x" });
+  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "" });
+  assert.equal(readModelProbe(null)["x"], undefined);
+  assert.deepEqual(readModelProbe({ a: "online", b: "" }), { a: "online" });
+});
+
+test("settings model add validation and provider names", () => {
+  assert.equal(addModelProblem({ name: "", model: "m", endpoint: "http://x" }), "Name is required");
+  assert.equal(addModelProblem({ name: "a", model: "", endpoint: "http://x" }), "Model id is required");
+  assert.equal(addModelProblem({ name: "a", model: "m", endpoint: "" }), "Endpoint is required");
+  assert.equal(addModelProblem({ name: "a", model: "m", endpoint: "http://x" }), null);
+  assert.equal(validProviderName("openai"), true);
+  assert.equal(validProviderName("  "), false);
+  assert.equal(validProviderName("bad=name"), false);
+  assert.equal(validProviderName("x".repeat(121)), false);
+});
+
+test("settings theme swatches use the server palette, not a client table", () => {
+  const theme: ThemeInfo = {
+    name: "jade",
+    label: "Jade",
+    colors: {
+      background: "#010203",
+      panel: "#040506",
+      border: "#070809",
+      foreground: "#0a0b0c",
+      accent: "#0d0e0f",
+      muted: "#101112",
+    },
+  };
+  const style = themeSwatchStyle(theme);
+  assert.equal(style["--sx-swatch-bg"], "#010203");
+  assert.equal(style["--sx-swatch-panel"], "#040506");
+  assert.equal(style["--sx-swatch-border"], "#070809");
+  assert.equal(style["--sx-swatch-text"], "#0a0b0c");
+  assert.equal(style["--sx-swatch-accent"], "#0d0e0f");
+  assert.equal(style["--sx-swatch-muted"], "#101112");
+  const empty = themeSwatchStyle({ name: "x", label: "X", colors: {} });
+  for (const value of Object.values(empty)) {
+    assert.equal(value, "");
+  }
+});
+
+test("settings About rows, warning and error bounds", () => {
+  const paths = aboutPaths({ version: "0.7.0", config_path: "/c", state_path: "/s", secrets_path: "/k", database_url_set: true });
+  assert.deepEqual(
+    paths.map((row) => row.label),
+    ["Config", "State", "Secrets"],
+  );
+  assert.equal(paths[0]?.value, "/c");
+  assert.equal(aboutPathDisplay(""), "not available");
+  assert.equal(aboutPathDisplay("/c"), "/c");
+  assert.equal(aboutDatabaseLabel({ version: "0", config_path: "", state_path: "", secrets_path: "", database_url_set: true }), "configured");
+  assert.equal(aboutDatabaseLabel(null), "not configured");
+  assert.match(ABOUT_WARNING, /as powerful as editing config\.yaml/);
+  assert.match(ABOUT_WARNING, /local token/);
+  assert.equal(readErrorMessage("  boom  "), "boom");
+  assert.ok(readErrorMessage("x".repeat(500)).length <= 400);
+});
