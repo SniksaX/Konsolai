@@ -116,6 +116,9 @@ func TestW29StoredToolTurnTrajectory(t *testing.T) {
 		t.Fatalf("model events %d, recorded provider calls %d (one event per call)", len(modelEvents), len(calls))
 	}
 	for i, ev := range modelEvents {
+		if strings.TrimSpace(ev.Summary) == "" {
+			t.Fatalf("model event %d (%s) has an empty summary; the page drops empty events", i, ev.ID)
+		}
 		if ev.Start == nil || ev.DurationMS == nil {
 			t.Fatalf("model event %d (%s) start/duration null, want recorded: %+v", i, ev.ID, ev)
 		}
