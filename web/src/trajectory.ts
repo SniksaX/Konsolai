@@ -129,7 +129,7 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
   return event;
 }
 
-/** readTrajectoryResponse normalizes {"events":[...]}. */
+/** readTrajectoryResponse normalizes {"events":[...], "total_count":N}. */
 export function readTrajectoryResponse(value: unknown): TrajectoryResponse {
   const record = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   const raw = record !== null && Array.isArray(record["events"]) ? record["events"] : Array.isArray(value) ? value : [];
@@ -140,6 +140,12 @@ export function readTrajectoryResponse(value: unknown): TrajectoryResponse {
       events.push(event);
     }
   });
+  // WEB-29 T1: the server states the real count. When it exceeds what the page
+  // holds, the header must not claim the short list is everything.
+  const totalRaw = record?.["total_count"];
+  if (typeof totalRaw === "number" && Number.isFinite(totalRaw) && totalRaw >= events.length) {
+    return { events, total_count: Math.trunc(totalRaw) };
+  }
   return { events };
 }
 
@@ -391,11 +397,22 @@ export interface TimelineBar {
   readonly width: number;
 }
 
+/** TimelineMode tells the view whether zoom means anything for these events. */
+export type TimelineMode = "time" | "sequence";
+
 export interface TimelineWindow {
   readonly start: number;
   readonly end: number;
   readonly bars: readonly TimelineBar[];
+  /** WEB-29 T2: sequence means no event recorded a start time. */
+  readonly mode: TimelineMode;
 }
+
+/** SEQUENCE_BAR_GAP is the 2px gap of a full-width chart, as a fraction. */
+const SEQUENCE_BAR_GAP = 0.002;
+
+/** MIN_BAR_WIDTH is the smallest bar the mixed/untimed layouts draw. */
+const MIN_BAR_WIDTH = 0.02;
 
 function startMs(event: TrajectoryEvent): number | null {
   const raw = event.start;
@@ -413,12 +430,21 @@ function startMs(event: TrajectoryEvent): number | null {
  */
 export function timelineWindow(events: readonly TrajectoryEvent[], zoom: 1 | 2 | 4 = 1): TimelineWindow {
   if (events.length === 0) {
-    return { start: 0, end: 1, bars: [] };
+    return { start: 0, end: 1, bars: [], mode: "time" };
   }
   const times = events.map((event) => startMs(event));
   const timed = times.filter((value): value is number => value !== null);
   if (timed.length === 0) {
-    return { start: 0, end: 1, bars: events.map((event) => ({ event, left: 0, width: 0.02 })) };
+    // WEB-29 T2: no timing recorded anywhere, so lay the bars out by arrival
+    // order. Every bar starts at i/n and leaves the documented 2px gap.
+    const count = events.length;
+    const width = Math.max(0.001, 1 / count - SEQUENCE_BAR_GAP);
+    return {
+      start: 0,
+      end: 1,
+      mode: "sequence",
+      bars: events.map((event, index) => ({ event, left: index / count, width })),
+    };
   }
   const first = Math.min(...timed);
   let last = first;
@@ -436,14 +462,25 @@ export function timelineWindow(events: readonly TrajectoryEvent[], zoom: 1 | 2 |
   const windowSize = total / zoom;
   const windowStart = zoom === 1 ? first : last - windowSize;
   const clamp = (value: number): number => Math.max(0, Math.min(1, (value - windowStart) / windowSize));
-  const bars = events.map((event, index) => {
+  const bars: TimelineBar[] = [];
+  events.forEach((event, index) => {
     const start = times[index] ?? null;
-    const duration = durationOf(event) ?? 0;
-    const left = start === null ? index / Math.max(1, events.length) : clamp(start);
-    const width = start === null ? 0.02 : Math.max(0.01, Math.min(1 - left, duration / windowSize));
-    return { event, left, width };
+    if (start !== null) {
+      const duration = durationOf(event) ?? 0;
+      const left = clamp(start);
+      const width = Math.max(0.01, Math.min(1 - left, duration / windowSize));
+      bars.push({ event, left, width });
+      return;
+    }
+    // WEB-29 T2: a timed-less event sits right after the previous bar instead
+    // of being pinned at left 0; never overlap the next timed bar and keep the
+    // minimum width visible.
+    const previous = bars[bars.length - 1];
+    let left = previous === undefined ? Math.max(MIN_BAR_WIDTH, index / Math.max(1, events.length)) : previous.left + previous.width;
+    left = Math.min(1 - MIN_BAR_WIDTH, Math.max(MIN_BAR_WIDTH, left));
+    bars.push({ event, left, width: MIN_BAR_WIDTH });
   });
-  return { start: windowStart, end: windowStart + windowSize, bars };
+  return { start: windowStart, end: windowStart + windowSize, bars, mode: "time" };
 }
 
 /** laneRows groups bars by lane for the three-lane chart. */
