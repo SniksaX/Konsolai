@@ -28,16 +28,30 @@ func init() {
 	})
 }
 
-// faviconSVG is the icon template: a rounded terminal plate with the amber
-// accent prompt, filled from the exported palette. The 64x64 viewBox keeps the
-// bytes small for the browser's automatic request and renders crisply at the
-// 16/32 px tab sizes.
+// faviconMarkCells is the real Konsolai pixel ">" prompt glyph, the same 5x7
+// cell grid used by the terminal banner font (internal/banner/banner.go for '>')
+// and the left glyph of docs/assets/konsolai-header.svg. The tab badge in the
+// page carries the same data-mark identifier.
+const faviconMarkCells = `<rect x="0" y="0" width="2" height="2"/>` +
+	`<rect x="2" y="2" width="2" height="2"/>` +
+	`<rect x="4" y="4" width="2" height="2"/>` +
+	`<rect x="6" y="6" width="2" height="2"/>` +
+	`<rect x="4" y="8" width="2" height="2"/>` +
+	`<rect x="2" y="10" width="2" height="2"/>` +
+	`<rect x="0" y="12" width="2" height="2"/>`
+
+// faviconSVG is the icon template: a rounded terminal plate drawn from the
+// exported palette, carrying the real pixel-prompt Konsolai mark (never the old
+// generic hexagon+plus placeholder). The 64x64 viewBox keeps the bytes small
+// for the browser's automatic request and renders crisply at 16/32 px.
 const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Konsolai">` +
 	`<rect x="2" y="2" width="60" height="60" rx="14" fill="%s"/>` +
 	`<rect x="2" y="2" width="60" height="16" rx="14" fill="%s"/>` +
 	`<rect x="2" y="10" width="60" height="8" fill="%s"/>` +
-	`<path d="M18 30l10 8-10 8" fill="none" stroke="%s" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>` +
-	`<circle cx="42" cy="47" r="4" fill="%s"/>` +
+	`<g id="konsolai-prompt" data-mark="konsolai-prompt" transform="translate(17 11) scale(3)" fill="%s">` +
+	faviconMarkCells +
+	`</g>` +
+	`<rect x="6" y="54" width="52" height="4" rx="2" fill="%s"/>` +
 	`</svg>`
 
 // brandFaviconSVG renders the icon from the terminal palette definitions so the
