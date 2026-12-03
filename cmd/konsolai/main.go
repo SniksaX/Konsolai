@@ -31,6 +31,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -259,7 +260,9 @@ func run() int {
 		}
 	}
 	mem := memory.NewGuard(st, func(err error) {
-		fmt.Fprintln(os.Stderr, ui.Dim(config.DisableLine(prof.Database.URL, err)))
+		line := storeDisabledStatusLine(config.DisableLine(prof.Database.URL, err))
+		trace.Error("store", "guard disabled the store", "line", line, "error", err)
+		fmt.Fprintln(os.Stderr, ui.Dim(line))
 	})
 	mem.SetIsolatedTimeout(prof.IsolatedTimeout())
 	if s := mem.Store(); s != nil {
@@ -582,4 +585,14 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetModelName(name)
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
+}
+
+// storeDisabledStatusLine is the one TUI status-bar line shown when the store
+// guard disables persistence at runtime: the reason plus where the trace lives.
+func storeDisabledStatusLine(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "store error"
+	}
+	return "store disabled: " + reason + " · see trace log"
 }
