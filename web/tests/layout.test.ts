@@ -3,7 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { menuKeyAction, nextDetailsPanelOpen, SETTINGS_MENU_LABEL, shellClass } from "../src/layout.ts";
+import {
+  isOverlayLayout,
+  menuKeyAction,
+  nextDetailsPanelOpen,
+  SETTINGS_MENU_LABEL,
+  shellClass,
+  sidebarNavigatesClose,
+  sidebarTogglePersists,
+} from "../src/layout.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -50,4 +58,58 @@ test("Q2 no CSS opacity rule may hide the project rename form; only the pencil f
     }
   }
   assert.equal(sawPencilOpacity, true, "the rename pencil button should still fade in on hover/focus");
+});
+
+test("Q3 the shell class carries the panel-open state for the grid area contract", () => {
+  assert.equal(shellClass(true, false), "shell shell--sidebar-open");
+  assert.equal(shellClass(false, false), "shell shell--sidebar-collapsed");
+  assert.equal(shellClass(true, true), "shell shell--sidebar-open shell--panel-open");
+  assert.equal(shellClass(false, true), "shell shell--sidebar-collapsed shell--panel-open");
+});
+
+test("Q3 the shell div only has the documented direct children", () => {
+  const appPath = fileURLToPath(new URL("../src/App.tsx", import.meta.url));
+  const source = readFileSync(appPath, "utf8");
+  const start = source.indexOf("<div className={shellClass(");
+  assert.notEqual(start, -1, "the shell div with shellClass is missing");
+  const end = source.indexOf("    </div>", start);
+  assert.notEqual(end, -1, "could not find the shell div close");
+  const region = source.slice(start, end);
+  const allowedTags = new Set(["a", "Sidebar", "button", "main", "RightPanel"]);
+  const allowedConditionals = new Set([
+    "settingsOpen",
+    "pickerOpen",
+    "regenFilesChanged",
+    "deleteTarget",
+    "clearOpen",
+    "showShortcuts",
+  ]);
+  const childLines = region.split("\n").filter((line) => /^      (<[A-Za-z]|\{)/.test(line));
+  assert.equal(childLines.length >= 4, true, "no direct shell children found");
+  for (const line of childLines) {
+    const tag = /^      <([A-Za-z]+)/.exec(line);
+    if (tag !== null) {
+      assert.equal(allowedTags.has(tag[1] as string), true, `undeclared direct shell child <${tag[1]}>`);
+      continue;
+    }
+    const condition = /^      \{\s*([A-Za-z]+)/.exec(line);
+    assert.notEqual(condition, null, `unparsed direct shell child: ${line.trim()}`);
+    assert.equal(allowedConditionals.has(condition?.[1] as string), true, `undeclared conditional shell child ${condition?.[1]}`);
+  }
+});
+
+test("Q6 navigation closes the sidebar only in overlay layout", () => {
+  // select/new session/settings/focus at 1400px keep the sidebar open and write nothing.
+  for (const width of [1400, 1200, 901]) {
+    assert.equal(isOverlayLayout(width), false, String(width));
+    assert.equal(sidebarNavigatesClose(width), false, `navigation must not close at ${width}`);
+    assert.equal(sidebarTogglePersists(width), true, `explicit toggles persist at ${width}`);
+  }
+  // At/below the breakpoint navigation closes the overlay, and nothing is persisted.
+  for (const width of [900, 800, 320]) {
+    assert.equal(isOverlayLayout(width), true, String(width));
+    assert.equal(sidebarNavigatesClose(width), true, `navigation should close at ${width}`);
+    assert.equal(sidebarTogglePersists(width), false, `auto close must not persist at ${width}`);
+  }
+  assert.equal(sidebarNavigatesClose(Number.NaN), true);
 });
