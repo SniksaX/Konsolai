@@ -4,12 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  escAction,
   isOverlayLayout,
   menuKeyAction,
   nextDetailsPanelOpen,
   SETTINGS_MENU_LABEL,
   shellClass,
   sidebarNavigatesClose,
+  shouldStickToBottom,
   sidebarTogglePersists,
 } from "../src/layout.ts";
 import { readdirSync, readFileSync } from "node:fs";
@@ -112,4 +114,45 @@ test("Q6 navigation closes the sidebar only in overlay layout", () => {
     assert.equal(sidebarTogglePersists(width), false, `auto close must not persist at ${width}`);
   }
   assert.equal(sidebarNavigatesClose(Number.NaN), true);
+});
+
+test("Q9a Esc closes the menu, ignores modals/fields, and stops a running turn only at body/composer", () => {
+  const base = {
+    menuOpen: false,
+    settingsOpen: false,
+    pickerOpen: false,
+    shortcutsOpen: false,
+    dialogOpen: false,
+    focusInField: false,
+    focusIsComposer: false,
+    turnActive: true,
+  };
+  assert.equal(escAction({ ...base, menuOpen: true }), "close-menu");
+  assert.equal(escAction({ ...base, settingsOpen: true }), "none");
+  assert.equal(escAction({ ...base, pickerOpen: true }), "none");
+  assert.equal(escAction({ ...base, dialogOpen: true }), "none");
+  assert.equal(escAction({ ...base, shortcutsOpen: true }), "close-shortcuts");
+  assert.equal(escAction({ ...base, focusInField: true }), "none");
+  assert.equal(escAction({ ...base, focusInField: true, focusIsComposer: true }), "stop-turn");
+  assert.equal(escAction(base), "stop-turn");
+  assert.equal(escAction({ ...base, turnActive: false }), "none");
+  // The menu wins even when a modal-looking state is also set.
+  assert.equal(escAction({ ...base, menuOpen: true, settingsOpen: true }), "close-menu");
+  // Settings/picker/dialog win over a focused composer.
+  assert.equal(escAction({ ...base, settingsOpen: true, focusInField: true, focusIsComposer: true }), "none");
+});
+
+test("Q17 shouldStickToBottom only when the view is within the threshold of the bottom", () => {
+  // scrollHeight 1000, clientHeight 400 -> max scrollTop 600.
+  assert.equal(shouldStickToBottom(600, 400, 1000), true);
+  assert.equal(shouldStickToBottom(520, 400, 1000), true); // exactly 80 above
+  assert.equal(shouldStickToBottom(519, 400, 1000), false);
+  assert.equal(shouldStickToBottom(0, 400, 1000), false);
+  assert.equal(shouldStickToBottom(0, 400, 300), true, "shorter content cannot scroll");
+  assert.equal(shouldStickToBottom(0, 400, 400), true);
+  assert.equal(shouldStickToBottom(100, 400, 1000, 20), false);
+  assert.equal(shouldStickToBottom(590, 400, 1000, 20), true);
+  // Defensive non-finite input never traps the page at the bottom.
+  assert.equal(shouldStickToBottom(Number.NaN, 400, 1000), false);
+  assert.equal(shouldStickToBottom(0, Number.NaN, 1000), false);
 });
