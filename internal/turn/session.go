@@ -182,6 +182,10 @@ func SessionStatus(code int) string {
 		return "finished"
 	case 3, 130:
 		return "aborted"
+	case 6:
+		// The event/API status for a refusal (a refused code-running action or a
+		// refused remote model). It is not a database status.
+		return "refused"
 	default:
 		return "failed"
 	}
@@ -534,4 +538,13 @@ func startSessionHeartbeat(ctx context.Context, mem *memory.Guard, sessionID str
 		}
 	}()
 	return func() { close(done) }
+}
+
+// sessionStoreStatus maps the event status to the sessions table vocabulary
+// (active|finished|aborted|failed): a refusal is stored as failed.
+func sessionStoreStatus(code int) string {
+	if SessionStatus(code) == "refused" {
+		return "failed"
+	}
+	return SessionStatus(code)
 }
