@@ -31,15 +31,33 @@
   line-height: 1;
 }
 
-.project__rename {
+/* WEB-28 Q2: only the pencil button fades on hover/focus; the inline rename
+   FORM must never be hidden by an opacity rule. */
+.project__rename-button {
   opacity: 0;
   transition: opacity 100ms ease;
 }
 
-.project__title:hover .project__rename,
-.project__title:focus-within .project__rename,
-.project__rename:focus-visible {
+.project__title:hover .project__rename-button,
+.project__title:focus-within .project__rename-button,
+.project__rename-button:focus-visible {
   opacity: 1;
+}
+
+.project__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.project__rename-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--input-text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
 }
 
 .sidebar__projects-actions {
