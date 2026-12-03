@@ -2,8 +2,10 @@ import * as React from "react";
 import type { Bootstrap, ProjectGroup, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx, formatAge, statusLabel } from "../format";
+import "../styles/sidebar.css";
 import {
   IconCheck,
+  IconChevron,
   IconClose,
   IconEdit,
   IconFolder,
@@ -50,12 +52,14 @@ export interface SidebarProps {
   readonly onToggleRunningPanel?: () => void;
   /** WEB-24 F11: the logo reflects the page attention state. */
   readonly attentionTone?: "question" | "error" | "working" | "idle";
-  /** WEB-24 F4: project display preferences (display-only label/hidden/order/nest). */
-  readonly showHiddenProjects?: boolean;
-  readonly onToggleShowHidden?: () => void;
+  /** WEB-24 F4: project display preferences (display-only label/order/nest). */
   readonly onRenameProject?: (path: string, label: string) => void;
-  readonly onHideProject?: (path: string, hidden: boolean) => void;
   readonly onMoveProject?: (fromPath: string, toPath: string, nest: boolean) => void;
+  /** WEB-27 P6: collapsed project set (page-local; default expanded). */
+  readonly collapsedProjects?: ReadonlySet<string>;
+  readonly onToggleProject?: (path: string) => void;
+  readonly onCollapseAll?: () => void;
+  readonly onExpandAll?: () => void;
 }
 
 function sessionTitle(session: SessionSummary): string {
@@ -92,18 +96,19 @@ export function Sidebar({
   runningPanelOpen = false,
   onToggleRunningPanel,
   attentionTone = "idle",
-  showHiddenProjects = false,
-  onToggleShowHidden,
   onRenameProject,
-  onHideProject,
   onMoveProject,
+  collapsedProjects = new Set<string>(),
+  onToggleProject,
+  onCollapseAll,
+  onExpandAll,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
   const runningBySession = new Map(runningViews.map((view) => [view.sessionId, view]));
   const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
-  const hiddenProjectCount = projectList.filter((project) => project.hidden === true).length;
+  const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
@@ -146,8 +151,10 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar__sessions" aria-label="Projects and sessions">
-        {filtered.length === 0 ? (
-          <p className="sidebar__empty">No sessions match “{search}”.</p>
+        {totalSessions === 0 && search.trim().length === 0 ? (
+          <p className="sidebar__empty">No sessions yet</p>
+        ) : filtered.length === 0 ? (
+          <p className="sidebar__empty">No sessions match {search}</p>
         ) : (
           filtered.map((project) => {
             const projectPath = project.workspace ?? project.id;
@@ -195,6 +202,13 @@ export function Sidebar({
               ) : (
                 <h2
                   className="project__title"
+                  onClick={(event: React.MouseEvent<HTMLHeadingElement>) => {
+                    const target = event.target as HTMLElement;
+                    if (target.closest("button") !== null || onToggleProject === undefined) {
+                      return;
+                    }
+                    onToggleProject(projectPath);
+                  }}
                   draggable={onMoveProject !== undefined}
                   onDragStart={(event: DragEvent) => {
                     const transfer = event.dataTransfer;
@@ -219,13 +233,36 @@ export function Sidebar({
                   }}
                   title={onMoveProject !== undefined ? "Drag to reorder; Alt+drop to nest one level" : undefined}
                 >
+                  <button
+                    type="button"
+                    className="icon-button project__collapse"
+                    aria-expanded={!collapsedProjects.has(projectPath)}
+                    aria-controls={`project-sessions-${projectPath}`}
+                    aria-label={`${collapsedProjects.has(projectPath) ? "Expand" : "Collapse"} project ${projectDisplay}`}
+                    onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+                      event.stopPropagation();
+                      onToggleProject?.(projectPath);
+                    }}
+                  >
+                    <IconChevron className={cx("chevron", !collapsedProjects.has(projectPath) && "chevron--open")} />
+                  </button>
                   <IconFolder className="project__icon" />
                   <span>{projectDisplay}</span>
                   <span className="project__count">{sessionsOf(project).length}</span>
+                  {collapsedProjects.has(projectPath) &&
+                  sessionsOf(project).some((session) => session.id === selectedId) ? (
+                    <span
+                      className="project__selected-marker"
+                      title="Contains the selected session"
+                      aria-label="Contains the selected session"
+                    >
+                      ●
+                    </span>
+                  ) : null}
                   {onRenameProject !== undefined ? (
                     <button
                       type="button"
-                      className="icon-button project__action"
+                      className="icon-button project__action project__rename"
                       aria-label={`Rename project ${projectDisplay}`}
                       onClick={() => {
                         setProjectRenamePath(projectPath);
@@ -235,24 +272,12 @@ export function Sidebar({
                       <IconEdit />
                     </button>
                   ) : null}
-                  {onHideProject !== undefined ? (
-                    <button
-                      type="button"
-                      className="icon-button project__action"
-                      aria-label={project.hidden === true ? `Unhide project ${projectDisplay}` : `Hide project ${projectDisplay}`}
-                      onClick={() => {
-                        onHideProject(projectPath, project.hidden !== true);
-                      }}
-                    >
-                      {project.hidden === true ? "Show" : "Hide"}
-                    </button>
-                  ) : null}
                 </h2>
               )}
-              {sessionsOf(project).length === 0 ? (
+              {collapsedProjects.has(projectPath) ? null : sessionsOf(project).length === 0 ? (
                 <p className="project__empty">No sessions in this project yet.</p>
               ) : (
-                <ul className="session-list">
+                <ul className="session-list" id={`project-sessions-${projectPath}`}>
                   {sessionsOf(project).map((session) => {
                     const title = sessionTitle(session);
                     const runningView = runningBySession.get(session.id);
@@ -393,11 +418,19 @@ export function Sidebar({
             </button>
           </section>
         ) : null}
-        {onToggleShowHidden !== undefined ? (
-          <label className="settings-check sidebar__show-hidden">
-            <input type="checkbox" checked={showHiddenProjects} onChange={onToggleShowHidden} />
-            <span>Show hidden projects{hiddenProjectCount > 0 ? ` (${hiddenProjectCount})` : ""}</span>
-          </label>
+        {onCollapseAll !== undefined || onExpandAll !== undefined ? (
+          <div className="sidebar__projects-actions" aria-label="Project list actions">
+            {onCollapseAll !== undefined ? (
+              <button type="button" className="button button--ghost button--small" onClick={onCollapseAll}>
+                Collapse all
+              </button>
+            ) : null}
+            {onExpandAll !== undefined ? (
+              <button type="button" className="button button--ghost button--small" onClick={onExpandAll}>
+                Expand all
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <div className="sidebar__footer-actions">
           {onOpenFolder !== undefined ? (
