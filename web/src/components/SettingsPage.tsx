@@ -268,8 +268,10 @@ function KeyControl({
   const disabled = readOnly || saving;
   switch (configKey.type) {
     case "switch":
+      // Q7: the wrapper is a real <label for=...>: clicking the track or the
+      // on/off text toggles the checkbox, and Space works while it is focused.
       return (
-        <span className="sx-switch">
+        <label className="sx-switch" htmlFor={id}>
           <input
             type="checkbox"
             id={id}
@@ -285,7 +287,7 @@ function KeyControl({
           />
           <span className="sx-switch__track" aria-hidden="true" />
           <span className="sx-switch__label">{draft === true ? "on" : "off"}</span>
-        </span>
+        </label>
       );
     case "select":
       return (
