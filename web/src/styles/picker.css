@@ -1,0 +1,196 @@
+/* WEB-27 P7: the two-pane folder picker.
+   Colours come only from the shared variable contract (Track B derives them
+   from the bootstrap palette); this file has no raw colour values. Layout only:
+   the New folder field and the buttons keep their global control styling. */
+
+.ws-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ws-picker--fit {
+  flex: 1 1 auto;
+}
+
+/* The dialog keeps its header and sticky footer: only the body scrolls, and the
+   pane lists scroll inside it, so Cancel/Open always stay visible. */
+.dialog:has(.ws-picker) {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 96vw);
+  max-height: min(92vh, 820px);
+}
+
+.dialog:has(.ws-picker) .dialog__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Two panes instead of the old N-column Miller trail. */
+.ws-miller.ws-miller--two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1px;
+  min-height: 220px;
+  max-height: min(52vh, 380px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--border);
+}
+
+.ws-miller--two .ws-column.ws-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: var(--bg-raised);
+}
+
+.ws-pane__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: calc(var(--control-h) - 8px);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-pane__head--current {
+  color: var(--accent);
+  border-bottom-color: var(--accent-dim);
+}
+
+.ws-pane__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.ws-pane__empty {
+  margin: 0;
+  padding: 8px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ws-miller--two .ws-entry {
+  flex: none;
+  min-height: var(--control-h);
+  padding: 5px 8px;
+}
+
+.ws-miller--two .ws-entry--selected {
+  color: var(--text);
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.ws-miller--two .ws-entry--active {
+  border: 1px solid var(--border-soft);
+  color: var(--text);
+}
+
+.ws-miller--two .ws-entry:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ws-picker__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ws-picker .ws-new {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ws-picker .ws-new .field {
+  min-width: 0;
+}
+
+/* One step of the panes on a selection: entering a child slides the content in
+   from the right, going back slides it in from the left. */
+@keyframes ws-pane-slide-left {
+  from {
+    opacity: 0.55;
+    transform: translateX(14%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ws-pane-slide-right {
+  from {
+    opacity: 0.55;
+    transform: translateX(-14%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ws-miller--slide-left .ws-pane {
+  animation: ws-pane-slide-left 180ms ease-out both;
+}
+
+.ws-miller--slide-right .ws-pane {
+  animation: ws-pane-slide-right 180ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-miller--slide-left .ws-pane,
+  .ws-miller--slide-right .ws-pane {
+    animation: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .dialog:has(.ws-picker) {
+    width: 96vw;
+    max-height: 94vh;
+  }
+
+  .ws-miller.ws-miller--two {
+    min-height: 180px;
+    max-height: 44vh;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .ws-pane__head {
+    padding: 5px 8px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ws-picker .ws-new {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
