@@ -235,3 +235,66 @@ test("G3 the timeline window zooms and places bars relatively per lane", () => {
   assert.equal(zoomed.bars.length, EVENTS.length);
   assert.deepEqual(timelineWindow([], 1), { start: 0, end: 1, bars: [] });
 });
+
+// WEB-29 T2: timelines without timing are laid out by sequence, and mixed
+// timelines place an untimed event right after the previous timed one.
+type WindowMode = "time" | "sequence";
+
+function windowMode(window: ReturnType<typeof timelineWindow>): WindowMode | undefined {
+  return (window as unknown as { mode?: WindowMode }).mode;
+}
+
+function untimed(id: string, overrides: Partial<TrajectoryEvent> = {}): TrajectoryEvent {
+  return event({ id, start: null, duration_ms: null, turn: 1, step: 1, ...overrides });
+}
+
+test("W29 timelineWindow lays all-untimed events out by sequence", () => {
+  const events = [untimed("a"), untimed("b"), untimed("c"), untimed("d")];
+  const window = timelineWindow(events, 1);
+  assert.equal(windowMode(window), "sequence", "all-untimed timelines must report sequence mode");
+  assert.equal(window.bars.length, events.length);
+  const n = events.length;
+  window.bars.forEach((bar, index) => {
+    assert.ok(Math.abs(bar.left - index / n) < 1e-9, `bar ${index} left ${bar.left}, want ${index}/${n}`);
+    assert.ok(bar.width > 0, `bar ${index} width ${bar.width}`);
+    assert.ok(bar.width < 1 / n, `bar ${index} width ${bar.width} leaves a gap`);
+    if (index > 0) {
+      const previous = window.bars[index - 1];
+      assert.ok(previous !== undefined && previous.left + previous.width <= bar.left + 1e-9, `bars ${index - 1}/${index} overlap`);
+    }
+  });
+  // Zoom buttons cannot rescale an untimed sequence; the window is the same.
+  for (const zoom of [1, 2, 4] as const) {
+    assert.equal(windowMode(timelineWindow(events, zoom)), "sequence");
+  }
+});
+
+test("W29 timelineWindow places an untimed event right after the previous timed one", () => {
+  const events = [
+    event({ id: "t1", start: "2026-01-01T00:00:00Z", duration_ms: 1000 }),
+    untimed("u1"),
+    untimed("u2"),
+    event({ id: "t2", start: "2026-01-01T00:00:05Z", duration_ms: 1000 }),
+  ];
+  const window = timelineWindow(events, 1);
+  assert.equal(windowMode(window), "time", "a mixed timeline stays in time mode");
+  const [t1, u1, u2] = window.bars;
+  assert.ok(t1 !== undefined && u1 !== undefined && u2 !== undefined);
+  assert.ok(u1.left >= t1.left + t1.width - 1e-9, `u1 ${u1.left} not after t1 end ${t1.left + t1.width}`);
+  assert.ok(u1.width > 0 && u1.width <= 0.0301, `u1 width ${u1.width}, want the minimum width`);
+  assert.ok(u1.left > 0, "an untimed event must never be pinned at left 0");
+  assert.ok(u2.left > u1.left, "consecutive untimed events advance by sequence");
+});
+
+test("W29 timelineWindow keeps all-timed events in time mode unchanged", () => {
+  const window = timelineWindow(EVENTS, 1);
+  assert.equal(windowMode(window), "time");
+  assert.equal(window.bars.length, EVENTS.length);
+  const first = window.bars[0];
+  assert.ok(first !== undefined && first.left === 0, "the first timed event starts the window");
+});
+
+test("W29 readTrajectoryResponse carries total_count when the server sends it", () => {
+  const response = readTrajectoryResponse({ events: [{ id: "x1", kind: "USER", lane: "input" }], total_count: 60 });
+  assert.equal((response as unknown as { total_count?: number }).total_count, 60);
+});
