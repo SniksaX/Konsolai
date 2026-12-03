@@ -75,14 +75,14 @@ export function canNestProject(child: string, parent: string): boolean {
 
 /**
  * applyProjectPrefs merges the session-derived groups with the display prefs:
- * labels/hidden replace the group's fields, top-level order comes from
- * position, and a nested group (parent pref) is placed directly after its
- * parent with depth 1. Hidden groups are filtered unless showHidden.
+ * labels replace the group's fields, top-level order comes from position, and a
+ * nested group (parent pref) is placed directly after its parent with depth 1.
+ * WEB-27 P6: the legacy hidden flag is IGNORED — every project is always listed
+ * (projects collapse instead of hiding), so nothing is filtered here.
  */
 export function applyProjectPrefs(
   projects: readonly ProjectGroup[],
   prefs: ProjectPrefsResponse | null,
-  showHidden: boolean,
 ): readonly ProjectGroup[] {
   const map = prefMap(prefs);
   const keyOf = (project: ProjectGroup): string => project.workspace ?? project.id;
@@ -91,7 +91,6 @@ export function applyProjectPrefs(
     return {
       ...project,
       ...(pref !== undefined && pref.label.length > 0 ? { label: pref.label } : {}),
-      ...(pref !== undefined && pref.hidden ? { hidden: true } : {}),
     };
   });
   const rank = (project: ProjectGroup): number => map.get(keyOf(project))?.position ?? Number.MAX_SAFE_INTEGER;
@@ -106,19 +105,13 @@ export function applyProjectPrefs(
     .sort((a, b) => rank(a) - rank(b) || keyOf(a).localeCompare(keyOf(b)));
   const out: ProjectGroup[] = [];
   for (const project of top) {
-    if (project.hidden === true && !showHidden) {
-      continue;
-    }
     out.push({ ...project, depth: 0 });
     const children = merged
       .filter((child) => parentOf(child) === keyOf(project) && keyOf(child) !== keyOf(project))
       .slice()
       .sort((a, b) => rank(a) - rank(b) || keyOf(a).localeCompare(keyOf(b)));
     for (const child of children) {
-      if (child.hidden === true && !showHidden) {
-        continue;
-      }
-      out.push({ ...child, depth: 1, hidden: child.hidden === true });
+      out.push({ ...child, depth: 1 });
     }
   }
   return out;
@@ -127,7 +120,7 @@ export function applyProjectPrefs(
 /** topLevelOrder returns the draggable top-level path order (prefs order). */
 export function topLevelOrder(projects: readonly ProjectGroup[], prefs: ProjectPrefsResponse | null): readonly string[] {
   const map = prefMap(prefs);
-  const visible = applyProjectPrefs(projects, prefs, true).filter((project) => project.depth !== 1);
+  const visible = applyProjectPrefs(projects, prefs).filter((project) => project.depth !== 1);
   return visible
     .slice()
     .sort(
@@ -206,4 +199,81 @@ export function withProjectOrder(
     }
   });
   return next;
+}
+
+// ---- WEB-27 P6: collapsed projects (page-local, default expanded) ---------
+
+/** Page-local storage key for the collapsed project set. */
+export const COLLAPSED_PROJECTS_STORAGE_KEY = "konsolai.web.collapsedProjects";
+
+export interface PreferencesStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/** readCollapsedProjects reads the stored JSON list; never throws. */
+export function readCollapsedProjects(storage: PreferencesStorageLike | null | undefined): ReadonlySet<string> {
+  if (storage === null || storage === undefined) {
+    return new Set<string>();
+  }
+  try {
+    const raw = storage.getItem(COLLAPSED_PROJECTS_STORAGE_KEY);
+    if (raw === null || raw.trim().length === 0) {
+      return new Set<string>();
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return new Set<string>();
+    }
+    const paths = new Set<string>();
+    for (const value of parsed) {
+      if (typeof value === "string" && value.length > 0) {
+        paths.add(value);
+      }
+    }
+    return paths;
+  } catch {
+    return new Set<string>();
+  }
+}
+
+/** writeCollapsedProjects persists the set as a JSON array; never throws. */
+export function writeCollapsedProjects(
+  storage: PreferencesStorageLike | null | undefined,
+  collapsed: ReadonlySet<string>,
+): void {
+  if (storage === null || storage === undefined) {
+    return;
+  }
+  try {
+    storage.setItem(COLLAPSED_PROJECTS_STORAGE_KEY, JSON.stringify([...collapsed].sort()));
+  } catch {
+    // Private mode/quota: the UI still collapses, the choice is just unsaved.
+  }
+}
+
+/** toggleCollapsed returns a new set with one project collapsed/expanded. */
+export function toggleCollapsed(collapsed: ReadonlySet<string>, path: string): ReadonlySet<string> {
+  const next = new Set(collapsed);
+  if (next.has(path)) {
+    next.delete(path);
+  } else if (path.length > 0) {
+    next.add(path);
+  }
+  return next;
+}
+
+/** collapseAllProjects collapses every given project path. */
+export function collapseAllProjects(paths: readonly string[]): ReadonlySet<string> {
+  return new Set(paths.filter((path) => path.length > 0));
+}
+
+/** expandAllProjects is the empty collapsed set (everything expanded). */
+export function expandAllProjects(): ReadonlySet<string> {
+  return new Set<string>();
+}
+
+/** isProjectCollapsed is true only for a path in the set. */
+export function isProjectCollapsed(collapsed: ReadonlySet<string>, path: string): boolean {
+  return path.length > 0 && collapsed.has(path);
 }
