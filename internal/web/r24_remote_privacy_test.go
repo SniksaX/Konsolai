@@ -135,8 +135,11 @@ func TestR24OneShotRemoteGateIgnoresAssumeYes(t *testing.T) {
 	if err == nil {
 		t.Skip("C1 pending: the one-shot remote gate still approves under --yes without an explicit answer (Track C has not merged the fix)")
 	}
-	if !strings.Contains(strings.ToLower(err.Error()), "remote confirmation") {
-		t.Fatalf("remote refusal %q, want the plain remote-confirmation reason", err)
+	if !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
+		t.Fatalf("remote refusal %q, want the unanswerable-run reason", err)
+	}
+	if !config.IsRemoteRefusal(err) {
+		t.Fatalf("remote refusal %q is not classified for exit code 6", err)
 	}
 	asked, agreed, _ := config.Runtime().Remote().Snapshot()
 	if asked || agreed {
