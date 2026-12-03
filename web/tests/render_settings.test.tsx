@@ -533,3 +533,33 @@ test("Q12 the header has no navigation menu toggle", () => {
   assert.match(html, /aria-label="Settings sections"/);
   assert.match(html, /class="sx-nav"/);
 });
+
+test("Q11 a non-empty search shows cross-section results whatever nav item is active", () => {
+  // The active nav item is Models, but a search must search every key.
+  const html = render({ section: "models" as SettingsSection, initialSearch: "theme" });
+  assert.match(html, /1<!-- --> key matches “theme”|1 key matches “theme”/);
+  assert.match(html, /ui\.theme/);
+  assert.match(html, /aria-label="UI matches"/);
+  // The Models view is replaced by the results while searching.
+  assert.equal(html.includes("Add a model"), false);
+  // No nav item is current while searching.
+  assert.equal(html.includes('aria-current="page"'), false);
+  assert.equal(html.includes("sx-nav__item--active"), false);
+  // The header names the search view.
+  assert.match(html, /Search results/);
+});
+
+test("Q11 clearing the search restores the active section", () => {
+  // Whitespace is an empty search: the section (and its active nav item) is back.
+  const html = render({ section: "models" as SettingsSection, initialSearch: "   " });
+  assert.match(html, /Add a model/);
+  assert.match(html, /aria-current="page"/);
+  assert.match(html, /sx-nav__item--active/);
+});
+
+test("Q11 no-match search keeps the page on the results view", () => {
+  const html = render({ section: "about" as SettingsSection, initialSearch: "nothing-matches" });
+  assert.match(html, /No keys match “nothing-matches”/);
+  assert.equal(html.includes("as powerful as editing config.yaml"), false);
+  assert.equal(html.includes('aria-current="page"'), false);
+});
