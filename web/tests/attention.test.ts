@@ -6,16 +6,18 @@ import assert from "node:assert/strict";
 import {
   attentionVisual,
   BASE_FAVICON_HREF,
+  canvasColorResolver,
   createDingPlayer,
   DING_STORAGE_KEY,
   faviconHref,
   readDingEnabled,
   resolveAttentionPalette,
+  rgbToHex,
   shouldDing,
   titleWithPrefix,
   writeDingEnabled,
 } from "../src/attention.ts";
-import type { AttentionInput, AttentionPalette } from "../src/attention.ts";
+import type { AttentionInput, AttentionPalette, ColorResolver } from "../src/attention.ts";
 
 // WEB-27 P5: colours are supplied by the theme palette, never hard-coded.
 const PALETTE: AttentionPalette = {
@@ -75,29 +77,81 @@ test("F11 the favicon is the served icon when idle, a palette-coloured badge oth
   assert.equal((decodeURIComponent(faviconHref(question, PALETTE)).match(/<rect/g) ?? []).length >= 8, true);
 });
 
-test("WEB-27 P5 resolveAttentionPalette is CSS-variable driven and changes badge colours", () => {
-  const variables: Record<string, string> = {
-    "--warn": " css-warn ",
-    "--bad": "css-bad",
-    "--ok": "css-ok",
-    "--bg": "css-ink",
+// ---- WEB-28 Q14: resolved colours only (no color-mix()/var() in the badge) ----
+
+/** fakePaintDocument is a 1x1 canvas + probe element document for the resolver. */
+function fakePaintDocument(pixel: readonly [number, number, number, number], computed: string): Document {
+  const context = {
+    fillStyle: "",
+    clearRect() {},
+    fillRect() {},
+    getImageData() {
+      return { data: new Uint8ClampedArray([...pixel]) };
+    },
   };
-  const palette = resolveAttentionPalette((name) => variables[name]);
-  assert.deepEqual(palette, { question: "css-warn", error: "css-bad", working: "css-ok", ink: "css-ink" });
-  // Missing variables fall back to currentColor (never a literal colour).
-  const empty = resolveAttentionPalette(() => "");
-  assert.deepEqual(empty, { question: "currentColor", error: "currentColor", working: "currentColor", ink: "currentColor" });
-  // A different palette changes the badge colour and the ink.
-  const other = resolveAttentionPalette((name) => ({ "--warn": "other-warn", "--bad": "other-bad", "--ok": "other-ok", "--bg": "other-ink" })[name]);
-  const before = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, palette), palette));
-  const after = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, other), other));
-  assert.match(before, /fill="css-warn"/);
-  assert.match(before, /fill="css-ink"/);
-  assert.match(after, /fill="other-warn"/);
-  assert.match(after, /fill="other-ink"/);
-  assert.notEqual(before, after);
-  assert.match(before, /id="konsolai-k"/);
-  assert.match(after, /id="konsolai-k"/);
+  const canvas = { width: 0, height: 0, getContext: (kind: string) => (kind === "2d" ? context : null) };
+  const probe = { style: { setProperty() {} } };
+  return {
+    createElement: (tag: string) => (tag === "canvas" ? canvas : probe),
+    body: { appendChild() {} },
+    defaultView: { getComputedStyle: () => ({ color: computed }) },
+  } as unknown as Document;
+}
+
+test("Q14: rgbToHex normalizes the canvas pixel to #rrggbb", () => {
+  assert.equal(rgbToHex(255, 160, 51), "#ffa033");
+  assert.equal(rgbToHex(0, 0, 0), "#000000");
+  assert.equal(rgbToHex(255, 255, 255), "#ffffff");
+  // Canvas bytes are already 0-255, but round/clamp defensively.
+  assert.equal(rgbToHex(255.4, -3, 300), "#ff00ff");
+});
+
+test("Q14: canvasColorResolver paints the variable and reads the sRGB pixel", () => {
+  const resolver: ColorResolver = canvasColorResolver(fakePaintDocument([255, 160, 51, 255], "rgb(255, 160, 51)"));
+  assert.equal(resolver("--warn"), "#ffa033");
+  // A transparent pixel (unset variable / inherited colour) is "unresolved".
+  const transparent = canvasColorResolver(fakePaintDocument([0, 0, 0, 0], "rgba(0, 0, 0, 0)"));
+  assert.equal(transparent("--warn"), "");
+  // Only custom-property names are probed.
+  assert.equal(resolver("color"), "");
+});
+
+test("Q14: resolveAttentionPalette uses the resolver and keeps currentColor as fallback", () => {
+  const hexes: Record<string, string> = {
+    "--warn": "#ffd166",
+    "--bad": "#ff6b6b",
+    "--ok": "#7bd88f",
+    "--bg": "#1a1005",
+  };
+  const palette = resolveAttentionPalette((name) => hexes[name] ?? "");
+  assert.deepEqual(palette, { question: "#ffd166", error: "#ff6b6b", working: "#7bd88f", ink: "#1a1005" });
+  const missing = resolveAttentionPalette(() => "");
+  assert.deepEqual(missing, { question: "currentColor", error: "currentColor", working: "currentColor", ink: "currentColor" });
+});
+
+test("Q14: unresolved CSS text never reaches the tab badge data URI", () => {
+  const unresolved = resolveAttentionPalette((name) =>
+    name === "--warn"
+      ? "color-mix(in srgb, #FFA033 84%, #FFFAF0)"
+      : name === "--bad"
+        ? "var(--bad)"
+        : name === "--ok"
+          ? "rgb(123, 216, 143)"
+          : "",
+  );
+  assert.equal(unresolved.question, "currentColor", "a color-mix() string leaked into the palette");
+  assert.equal(unresolved.error, "currentColor", "a var() string leaked into the palette");
+  // rgb() is already resolved and stays.
+  assert.equal(unresolved.working, "rgb(123, 216, 143)");
+  assert.equal(unresolved.ink, "currentColor");
+  const question = attentionVisual({ ...INPUT, questionWaiting: true }, unresolved);
+  const decoded = decodeURIComponent(faviconHref(question, unresolved));
+  assert.doesNotMatch(decoded, /color-mix|var\(/, "the badge data URI still carries unresolved CSS text");
+  const resolved = resolveAttentionPalette((name) => ({ "--warn": "#ffd166", "--bg": "#1a1005" })[name] ?? "");
+  const resolvedBadge = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, resolved), resolved));
+  assert.match(resolvedBadge, /fill="#ffd166"/);
+  assert.match(resolvedBadge, /fill="#1a1005"/);
+  assert.match(resolvedBadge, /id="konsolai-k"/);
 });
 
 test("F11 the ding plays once per question id and respects the saved switch", () => {
