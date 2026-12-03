@@ -146,7 +146,13 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
 	s.noteTurnReason(lt.session, end.status, end.reason)
-	trace.Info("turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
+	endLevel := trace.LevelInfo
+	if end.status == "failed" {
+		endLevel = trace.LevelError
+	} else if end.status == "aborted" || end.status == "refused" {
+		endLevel = trace.LevelWarn
+	}
+	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
 	lt.publishEnded(end)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
@@ -681,7 +687,11 @@ func (w *webSink) Emit(e event.Event) {
 			})
 		})
 	case event.ToolFinished:
-		trace.Info("tool", "finished", "turn", w.turn.id, "call_id", typed.ID, "ok", typed.OK, "ms", typed.Duration.Milliseconds())
+		toolLevel := trace.LevelInfo
+		if !typed.OK {
+			toolLevel = trace.LevelError
+		}
+		trace.Log(toolLevel, "tool", "finished", "turn", w.turn.id, "call_id", typed.ID, "ok", typed.OK, "ms", typed.Duration.Milliseconds())
 		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(typed.ID) })
 	}
 	data, err := event.Marshal(e)
@@ -934,7 +944,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
-	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD, "model", req.Model)
+	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD, "model", s.traceTurnModel(req.Model))
 	s.registerTurnLocked(lt)
 	s.turnMu.Unlock()
 	go s.runTurn(tctx, req, lt)
