@@ -86,7 +86,7 @@ func TestW25AllowRemoteRefusalNamesFlagAndHostAndPrecedesRequests(t *testing.T) 
 	if code == 0 {
 		t.Fatalf("a non-interactive run without --allow-remote finished: stdout %q stderr %q", stdout, stderr)
 	}
-	for _, want := range []string{"--allow-remote", host, "non-interactive"} {
+	for _, want := range []string{"--allow-remote", host, "this run cannot read an answer (stdin is not a terminal)"} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("refusal misses %q:\n%s", want, stderr)
 		}
