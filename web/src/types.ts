@@ -209,6 +209,8 @@ export interface TrajectoryEvent {
 
 export interface TrajectoryResponse {
   readonly events: readonly TrajectoryEvent[];
+  /** The server's real event count; present on WEB-29+ servers. */
+  readonly total_count?: number;
 }
 
 export interface TurnRequest {
