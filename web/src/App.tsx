@@ -17,6 +17,7 @@ import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
+import { BootBrand } from "./brand";
 import {
   beginCommandRun,
   failCommandRun,
@@ -2468,16 +2469,24 @@ export function App(): React.ReactElement {
   }, [client, session, startRegenerate]);
 
   if (boot.phase === "loading") {
-    return <LoadingApp />;
+    return (
+      <>
+        <BootBrand />
+        <LoadingApp />
+      </>
+    );
   }
   if (boot.phase === "error") {
     return (
-      <BootError
-        message={boot.message}
-        onRetry={() => {
-          setRetryKey((key) => key + 1);
-        }}
-      />
+      <>
+        <BootBrand />
+        <BootError
+          message={boot.message}
+          onRetry={() => {
+            setRetryKey((key) => key + 1);
+          }}
+        />
+      </>
     );
   }
 
