@@ -512,7 +512,7 @@ test("Q7 every boolean configuration row exposes its real checkbox inside a labe
     const label = new RegExp(`<label class="sx-switch"[^>]*for="${id}"[^>]*>`);
     assert.match(html, label, `${keyName} has no label for its switch`);
     // The label wraps the visible track and the input it points at.
-    const wrapped = new RegExp(`<label class="sx-switch"[^>]*for="${id}"[^>]*>[\s\S]*?<input[^>]*id="${id}"[^>]*role="switch"[^>]*>[\s\S]*?sx-switch__track[\s\S]*?</label>`);
+    const wrapped = new RegExp(`<label class="sx-switch"[^>]*for="${id}"[^>]*>[^]*?<input[^>]*id="${id}"[^>]*role="switch"[^>]*>[^]*?sx-switch__track[^]*?</label>`);
     assert.match(html, wrapped, `${keyName} switch is not wrapped by its label`);
   }
   // Every boolean row is labelled: one label-for per switch input with an aria-label.
