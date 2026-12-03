@@ -36,7 +36,8 @@ test("Q15: LoadingApp renders the K mark inside its own root", () => {
   const html = renderToString(React.createElement(LoadingApp));
   assertSingleRoot(html, "LoadingApp");
   assert.equal(countOccurrences(html, MARK), 1, "LoadingApp does not carry exactly one K mark");
-  assert.equal(countOccurrences(html, "konsolai-k"), 2, "LoadingApp mark is missing its id/data-mark pair");
+  assert.equal(countOccurrences(html, 'id="konsolai-k"'), 1, "LoadingApp mark is missing its id");
+  assert.equal(countOccurrences(html, 'data-mark="konsolai-k"'), 1, "LoadingApp mark is missing its data-mark");
   // The mark is inside the boot layout, at the top of the sidebar column.
   const sidebarStart = html.indexOf('class="boot__sidebar"');
   const mainStart = html.indexOf('class="boot__main"');
@@ -55,7 +56,8 @@ test("Q15: BootError renders the K mark inside its own root", () => {
   );
   assertSingleRoot(html, "BootError");
   assert.equal(countOccurrences(html, MARK), 1, "BootError does not carry exactly one K mark");
-  assert.equal(countOccurrences(html, "konsolai-k"), 2, "BootError mark is missing its id/data-mark pair");
+  assert.equal(countOccurrences(html, 'id="konsolai-k"'), 1, "BootError mark is missing its id");
+  assert.equal(countOccurrences(html, 'data-mark="konsolai-k"'), 1, "BootError mark is missing its data-mark");
   // The mark is inside the boot layout, at the top of the error panel.
   const panelStart = html.indexOf('class="boot__panel"');
   const markStart = html.indexOf(MARK);
