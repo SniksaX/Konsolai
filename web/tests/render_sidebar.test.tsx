@@ -9,8 +9,11 @@ import { Sidebar } from "../src/components/Sidebar";
 import { initialSidebarOpen, shellClass } from "../src/layout";
 import { readWorkspaces } from "../src/workspace";
 import { renameSessionInWorkspaces, sidebarProjectsFor } from "../src/history";
-import { BootBrand, BrandMark } from "../src/brand";
+import { BrandMark } from "../src/brand";
+import { BootError } from "../src/components/StateViews";
 import { App } from "../src/App";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const BOOTSTRAP = { version: "test", capabilities: { trajectory: true, files: true } } as never;
 
@@ -107,31 +110,33 @@ test("P6 the empty sidebar text distinguishes no sessions from no search match",
   assert.match(filtered, /No sessions match (<!-- -->)?zzz/);
 });
 
-test("P5 the sidebar logo is the real Konsolai pixel prompt mark", () => {
+test("Q15 the sidebar logo is the shared Konsolai K mark", () => {
   const html = sidebar();
-  assert.match(html, /data-mark="konsolai-prompt"/);
-  assert.match(html, /id="konsolai-prompt"/);
+  assert.match(html, /data-mark="konsolai-k"/);
+  assert.match(html, /id="konsolai-k"/);
   const mark = renderToString(React.createElement(BrandMark, { title: "Konsolai", size: 22 }));
   assert.match(mark, /role="img"/);
   assert.match(mark, /aria-label="Konsolai"/);
-  assert.match(mark, /data-mark="konsolai-prompt"/);
-  // Decorative by default.
+  assert.match(mark, /data-mark="konsolai-k"/);
   const decorative = renderToString(React.createElement(BrandMark, {}));
   assert.match(decorative, /aria-hidden="true"/);
 });
 
-test("P5 the boot screen carries the same brand mark", () => {
-  const html = renderToString(React.createElement(BootBrand));
-  assert.match(html, /brand-screen/);
-  assert.match(html, /data-mark="konsolai-prompt"/);
-  assert.match(html, /local coding agent/);
-  // The shared wrapper is used by both loading and error screens.
-  const errorBrand = renderToString(React.createElement(BootBrand, { label: "Konsolai" }));
-  assert.match(errorBrand, /data-mark="konsolai-prompt"/);
-  // The real App's boot/loading branch renders the branded screen.
+test("Q15 the boot and error screens carry the mark inside their own root", () => {
+  // B moved the boot brand INSIDE StateViews: App no longer renders a wrapper.
   const booting = renderToString(React.createElement(App));
   assert.match(booting, /Loading Konsolai web/);
-  assert.match(booting, /data-mark="konsolai-prompt"/);
+  assert.match(booting, /boot__brand/);
+  assert.match(booting, /data-mark="konsolai-k"/);
+  assert.equal(booting.includes("brand-screen"), false, "App must not render the old BootBrand wrapper");
+  const failed = renderToString(React.createElement(BootError, { message: "offline", onRetry: () => undefined }));
+  assert.match(failed, /role="alert"/);
+  assert.match(failed, /boot__brand/);
+  assert.match(failed, /data-mark="konsolai-k"/);
+  assert.match(failed, /Konsolai web is unavailable/);
+  // Q15: App must render only LoadingApp/BootError (no BootBrand wrapper/import).
+  const appSource = readFileSync(fileURLToPath(new URL("../src/App.tsx", import.meta.url)), "utf8");
+  assert.equal(appSource.includes("BootBrand"), false, "App still imports/renders the old BootBrand wrapper");
 });
 
 test("Q1 a renamed session title appears from the workspace source", () => {
