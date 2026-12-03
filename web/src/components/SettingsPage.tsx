@@ -1268,7 +1268,6 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   const [drafts, setDrafts] = React.useState<Readonly<Record<string, FieldDraft>>>(() => normalizeDrafts(props.drafts));
   const [localSaved, setLocalSaved] = React.useState<readonly string[]>([]);
   const [attemptKey, setAttemptKey] = React.useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = React.useState(false);
   const savedKeys = props.savedKeys ?? localSaved;
   const lastAttemptKey = attemptKey;
   const title = VIEW_LABELS[props.section] ?? "Settings";
@@ -1322,24 +1321,12 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
 
   const onConfigSection = (name: string): void => {
     setConfigSection(name);
-    setMenuOpen(false);
   };
 
   return (
-    <div className={cx("sx-settings", menuOpen && "sx-settings--menu")} role="dialog" aria-modal="true" aria-label="Settings">
+    <div className="sx-settings" role="dialog" aria-modal="true" aria-label="Settings">
       <header className="sx-header">
         <div className="sx-header__title">
-          <button
-            type="button"
-            className="sx-icon-button sx-header__menu"
-            aria-label="Open settings navigation"
-            aria-expanded={menuOpen}
-            onClick={() => {
-              setMenuOpen((open) => !open);
-            }}
-          >
-            <IconMenuish />
-          </button>
           <h1 className="sx-title">Settings</h1>
           <span className="sx-header__view sx-note sx-note--muted">{title}</span>
         </div>
@@ -1386,7 +1373,6 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
                   aria-current={props.section === item.id ? "page" : undefined}
                   onClick={() => {
                     props.onSection(item.id);
-                    setMenuOpen(false);
                   }}
                 >
                   {item.id === "config" ? <IconChevron size={12} className="sx-nav__chevron" /> : null}
@@ -1444,15 +1430,5 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
   );
 }
 
-/** IconMenuish is the compact navigation glyph of the header. */
-function IconMenuish(): React.ReactElement {
-  return (
-    <span className="sx-menu-glyph" aria-hidden="true">
-      <span />
-      <span />
-      <span />
-    </span>
-  );
-}
 
 export type { FieldDraft } from "../settings";
