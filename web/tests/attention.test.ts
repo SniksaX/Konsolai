@@ -25,6 +25,9 @@ const PALETTE: AttentionPalette = {
   error: "palette-bad",
   working: "palette-ok",
   ink: "palette-ink",
+  accent: "palette-accent",
+  brandEnd: "palette-brand-end",
+  brandFg: "palette-brand-fg",
 };
 const INPUT = { questionWaiting: false, failed: false, connectionLost: false, working: false } as const;
 function visual(input: AttentionInput) {
@@ -54,9 +57,24 @@ test("F11 the attention state maps to one palette color and title prefix", () =>
   assert.equal(titleWithPrefix(question.titlePrefix, "   "), "● Konsolai");
 });
 
-test("F11 the favicon is the served icon when idle, a palette-coloured badge otherwise", () => {
+test("T4 the idle favicon is the generated palette-coloured K, not the served file", () => {
   const idle = visual(INPUT);
-  assert.equal(faviconHref(idle, PALETTE), BASE_FAVICON_HREF);
+  const href = faviconHref(idle, PALETTE);
+  assert.match(href, /^data:image\/svg\+xml,/, "idle must follow the theme palette");
+  const decoded = decodeURIComponent(href);
+  assert.match(decoded, /id="konsolai-k"/);
+  assert.match(decoded, /palette-accent/);
+  assert.match(decoded, /palette-brand-end/);
+  assert.match(decoded, /palette-brand-fg/);
+  assert.match(decoded, /<rect x="2" y="2" width="60" height="60" rx="14"/);
+  // Unresolved colours fall back to the served icon instead of inventing one.
+  assert.equal(faviconHref(idle, { ...PALETTE, accent: "currentColor" }), BASE_FAVICON_HREF);
+  assert.equal(faviconHref(idle, { ...PALETTE, brandFg: "" }), BASE_FAVICON_HREF);
+});
+
+test("F11 the favicon is a palette-coloured badge while something needs attention", () => {
+  const idle = visual(INPUT);
+  void idle;
   const question = visual({ ...INPUT, questionWaiting: true });
   const error = visual({ ...INPUT, failed: true });
   const working = visual({ ...INPUT, working: true });
