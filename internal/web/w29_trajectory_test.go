@@ -119,6 +119,17 @@ func TestW29StoredToolTurnTrajectory(t *testing.T) {
 		if strings.TrimSpace(ev.Summary) == "" {
 			t.Fatalf("model event %d (%s) has an empty summary; the page drops empty events", i, ev.ID)
 		}
+		// A tool-call-only assistant event must show the recorded call names,
+		// never invented text.
+		if len(ev.ToolCalls) > 0 {
+			names := make([]string, 0, len(ev.ToolCalls))
+			for _, call := range ev.ToolCalls {
+				names = append(names, call.Name)
+			}
+			if want := "calls " + strings.Join(names, ", "); ev.Summary != want {
+				t.Fatalf("model event %d summary %q, want the recorded call names %q", i, ev.Summary, want)
+			}
+		}
 		if ev.Start == nil || ev.DurationMS == nil {
 			t.Fatalf("model event %d (%s) start/duration null, want recorded: %+v", i, ev.ID, ev)
 		}
