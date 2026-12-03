@@ -35,6 +35,7 @@ import {
   readErrorMessage,
   readModelProbe,
   readOnlyReason,
+  settingsEscAction,
   removeListItem,
   restartBadge,
   roleSelection,
@@ -47,6 +48,14 @@ import {
 } from "../src/settings.ts";
 import type { ConfigKey, ConfigResponse, ThemeInfo } from "../src/types.ts";
 
+
+
+const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+
+/** readSource reads one web/src source file for static structure guards. */
+function readSource(name: string): string {
+  return readFileSync(join(SRC_DIR, name), "utf8");
+}
 
 const STYLES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "styles");
 
@@ -383,4 +392,36 @@ test("Q12 narrow navigation is always the top tab row and is never hidden", () =
   // The menu-toggle component rule is gone for good.
   assert.equal(declarationsFor(css, ".sx-header__menu").trim(), "");
   assert.doesNotMatch(css, /\.sx-settings--menu/);
+});
+
+test("Q9b Escape runs one pure action so the search field no longer closes Settings", () => {
+  const cases: readonly [{ readonly targetIsField: boolean; readonly searchValue: string; readonly fieldDirty?: boolean; readonly isSearchField?: boolean }, string][] = [
+    // In a non-empty search field: clear the search, never close the page.
+    [{ targetIsField: true, isSearchField: true, searchValue: "theme", fieldDirty: false }, "clear-search"],
+    // An empty search field closes.
+    [{ targetIsField: true, isSearchField: true, searchValue: "", fieldDirty: false }, "close"],
+    // Another (non-search) field blurs; the page and the draft stay.
+    [{ targetIsField: true, isSearchField: false, searchValue: "", fieldDirty: false }, "blur-field"],
+    // A dirty field also only blurs: Esc never reverts an edit silently.
+    [{ targetIsField: true, isSearchField: false, searchValue: "", fieldDirty: true }, "blur-field"],
+    // A dirty field with a non-empty search still clears the search first.
+    [{ targetIsField: true, isSearchField: false, searchValue: "theme", fieldDirty: true }, "clear-search"],
+    // Focus outside any field closes the page.
+    [{ targetIsField: false, searchValue: "", fieldDirty: false }, "close"],
+    [{ targetIsField: false, searchValue: "theme", fieldDirty: false }, "close"],
+    // Whitespace is an empty search.
+    [{ targetIsField: true, isSearchField: true, searchValue: "   ", fieldDirty: false }, "close"],
+  ];
+  for (const [input, want] of cases) {
+    assert.equal(settingsEscAction(input), want, JSON.stringify(input));
+  }
+});
+
+test("Q9b the document key listener is registered once and reads onClose through a ref", () => {
+  const source = readSource("components/SettingsPage.tsx");
+  // One document listener, not one per App render.
+  assert.equal((source.match(/document\.addEventListener\("keydown"/g) ?? []).length, 1);
+  // The listener effect has no props/setter dependencies: it reads refs.
+  assert.doesNotMatch(source, /\[\s*props\.onClose\s*\]/);
+  assert.match(source, /onCloseRef/);
 });
