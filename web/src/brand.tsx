@@ -34,17 +34,12 @@ export function BrandMark({ size = 22, className, title }: BrandMarkProps): Reac
   );
 }
 
-/** BootBrand is the mark shown on the boot/loading and boot/error screens. */
-export function BootBrand({ label = "Konsolai" }: { readonly label?: string }): React.ReactElement {
-  return (
-    <div className="brand-screen brand-screen--floating">
-      <span className="brand-mark" aria-hidden="true">
-        <BrandMark size={30} />
-      </span>
-      <span className="brand-text">
-        <strong>{label}</strong>
-        <small>local coding agent</small>
-      </span>
-    </div>
-  );
+/**
+ * BootBrand is the OLD boot wrapper: WEB-28 Q15 moved the mark inside
+ * LoadingApp/BootError (top of the boot layout), so the sibling wrapper above
+ * the 100dvh grid no longer renders anything. Kept for the merge window until
+ * Track A removes the App-level caller; it will be deleted afterwards.
+ */
+export function BootBrand(_props: { readonly label?: string } = {}): React.ReactElement | null {
+  return null;
 }
