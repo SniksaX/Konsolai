@@ -281,15 +281,13 @@ button:disabled {
   padding: 2px 4px;
 }
 
+/* WEB-29 T4: the SVG mark draws the plate/gradient/ring itself. */
 .brand-mark {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  color: var(--brand-fg);
-  background: linear-gradient(140deg, var(--accent), var(--brand-end));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px var(--shadow);
 }
 
 .brand-text {
