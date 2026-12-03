@@ -37,7 +37,7 @@ func TestRemoteGatePolicyChecks(t *testing.T) {
 	// TTY the gate refuses instead of silently allowing the remote call.
 	c = remoteProfile()
 	err = c.remoteCallError("main", "api", true)
-	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
+	if err == nil || !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 		t.Fatalf("--yes without a TTY should refuse: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestRemoteGateDeclinedIsRemembered(t *testing.T) {
 	c.Privacy.AllowRemote = true
 	// Non-interactive test process: without --yes the call must be refused.
 	err := c.remoteCallError("main", "api", false)
-	if err == nil || !strings.Contains(err.Error(), "non-interactive") {
+	if err == nil || !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 		t.Fatalf("non-interactive error: %v", err)
 	}
 }
