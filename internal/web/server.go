@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -147,6 +149,11 @@ type Options struct {
 	// inject a deterministic answer.
 	OtherKonsolaiLive func() bool
 
+	// StoreWarning returns a non-empty human line when the store guard has
+	// disabled the store at runtime; the bootstrap carries it so the page can
+	// show a visible banner instead of silently running without persistence.
+	StoreWarning func() string
+
 	// AnswerBarrier is a test seam that holds the answer POST's 204 until the
 	// returned channel closes. It lets a test force the next question's SSE
 	// frame to reach the page before the answer response, the order that used to
@@ -170,6 +177,13 @@ type Server struct {
 	turns    map[string]*liveTurn
 	recent   []*liveTurn
 	maxTurns int
+
+	// reasonMu guards lastReasons: the sanitized failure reason of the last
+	// finished turn per session, shown as the failed row's tooltip while this
+	// process lives. It is never persisted (no schema change) and is cleared by
+	// the next successful turn of the same session.
+	reasonMu    sync.Mutex
+	lastReasons map[string]string
 
 	// cookieMu guards cookies, the values this process issued at the token
 	// exchange. A request is authenticated only with one of them, so a local
@@ -208,7 +222,7 @@ func New(opts Options) (*Server, error) {
 		opts.MaxTurns = DefaultMaxTurns
 	}
 	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
-		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns}
+		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns, lastReasons: map[string]string{}}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
@@ -218,7 +232,54 @@ func New(opts Options) (*Server, error) {
 func (s *Server) Token() string { return s.token }
 
 // Handler is the full middleware/handler chain.
-func (s *Server) Handler() http.Handler { return s.handlers }
+func (s *Server) Handler() http.Handler { return s.traceHTTP(s.handlers) }
+
+// traceHTTP logs one line per HTTP request: method, path (query stripped),
+// status and duration. It never logs headers or the query string, so the
+// ?token= exchange value cannot enter the trace.
+func (s *Server) traceHTTP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !trace.Enabled() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		started := time.Now()
+		recorder := &traceStatusWriter{ResponseWriter: w, status: http.StatusOK}
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					stack := make([]byte, 64<<10)
+					stack = stack[:runtime.Stack(stack, false)]
+					trace.Error("http", "panic recovered", "method", r.Method, "path", r.URL.Path, "panic", recovered, "stack", string(stack))
+					panic(recovered)
+				}
+			}()
+			next.ServeHTTP(recorder, r)
+		}()
+		trace.Info("http", "request", "method", r.Method, "path", r.URL.Path, "status", recorder.status, "ms", time.Since(started).Milliseconds())
+	})
+}
+
+// traceStatusWriter records the response status for the HTTP trace line.
+type traceStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *traceStatusWriter) WriteHeader(status int) {
+	if status > 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *traceStatusWriter) Write(p []byte) (int, error) { return w.ResponseWriter.Write(p) }
+
+func (w *traceStatusWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
 
 func (s *Server) allowedHost(r *http.Request) bool {
 	host := r.Host
@@ -447,6 +508,41 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+// noteTurnReason remembers or clears one session's last failure reason.
+func (s *Server) noteTurnReason(sessionID, status, reason string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.reasonMu.Lock()
+	defer s.reasonMu.Unlock()
+	if s.lastReasons == nil {
+		s.lastReasons = map[string]string{}
+	}
+	if status == event.StatusFailed && strings.TrimSpace(reason) != "" {
+		s.lastReasons[sessionID] = sanitizeReason(reason)
+		return
+	}
+	delete(s.lastReasons, sessionID)
+}
+
+// lastReason is the sanitized last failure reason for a session, or "".
+func (s *Server) lastReason(sessionID string) string {
+	if s == nil {
+		return ""
+	}
+	s.reasonMu.Lock()
+	defer s.reasonMu.Unlock()
+	return s.lastReasons[sessionID]
+}
+
+// storeWarning is the runtime store-disabled banner line ("" when healthy).
+func (s *Server) storeWarning() string {
+	if s == nil || s.opts.StoreWarning == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.opts.StoreWarning())
+}
+
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
@@ -463,6 +559,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		// active_turns lets a page that just opened attach to the turns it did
 		// not start; an empty list means the process is idle.
 		"active_turns": s.activeTurnViews(),
+	}
+	if warning := s.storeWarning(); warning != "" {
+		payload["store_warning"] = warning
 	}
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
@@ -485,6 +584,9 @@ type sessionRow struct {
 	AgeMS        int64  `json:"age_ms"`
 	UpdatedAt    string `json:"updated_at"`
 	ApprovalMode string `json:"approval_mode"`
+	// LastReason is the sanitized reason of the last failed turn in this
+	// process (WEB-30 T2); omitted when unknown or successful.
+	LastReason string `json:"last_reason,omitempty"`
 }
 
 type projectRow struct {
@@ -554,7 +656,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
 			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
-			ApprovalMode: row.ApprovalMode})
+			ApprovalMode: row.ApprovalMode, LastReason: s.lastReason(row.ID)})
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -655,14 +757,18 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		cursor := encodeMessageCursor(msgs[0].Seq)
 		nextCursor = &cursor
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
+	detail := map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
 		"approval_mode": sess.ApprovalMode,
 		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
 		"actions": pageActionRows(acts), "file_changes": pageFileChangeRows(changes),
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
-		"active_turn": s.activeTurnForSession(sess.ID)})
+		"active_turn": s.activeTurnForSession(sess.ID)}
+	if reason := s.lastReason(sess.ID); reason != "" {
+		detail["last_reason"] = reason
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) { s.serveEvents(w, r) }
