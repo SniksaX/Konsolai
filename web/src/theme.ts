@@ -1,7 +1,12 @@
 // R11 themes/appearance: the page derives its CSS variables from the server's
-// exported terminal palettes (bootstrap.themes); there is no palette table in
-// the client. The mapping below only names which page role each server color
-// key paints.
+// exported palettes (bootstrap.themes); there is no palette table in the client.
+//
+// WEB-27: the stylesheet uses ONE variable contract. Every variable is derived
+// here from the exported page roles with color-mix() formulas, so a theme
+// change repaints the whole page (nothing may stay amber) and every derived
+// pair the page needs is contrast-checked by web/tests/theme_contrast.test.ts
+// against the real bootstrap palettes. The pre-bootstrap default in app.css and
+// index.html is the amber palette; a guard keeps the two in sync.
 
 import type { AppearanceInfo, ThemeInfo, ThemePreference } from "./types.ts";
 import { isRecord, readArray, readTrimmed } from "./read.ts";
@@ -9,7 +14,104 @@ import { isRecord, readArray, readTrimmed } from "./read.ts";
 /** The default theme name; the server exports amber first. */
 export const DEFAULT_THEME_NAME = "amber";
 
-/** Server palette role -> page CSS custom property. */
+/**
+ * THEME_VARIABLE_CONTRACT is the variable list every track may use. The guard
+ * tests require app.css (and every other styles/*.css) to stay inside it, and
+ * themeVariables returns a value for every entry.
+ */
+export const THEME_VARIABLE_CONTRACT: readonly string[] = [
+  "--bg",
+  "--bg-raised",
+  "--panel",
+  "--panel-2",
+  "--panel-3",
+  "--border",
+  "--border-soft",
+  "--text",
+  "--text-soft",
+  "--muted",
+  "--faint",
+  "--accent",
+  "--accent-dim",
+  "--accent-contrast",
+  "--accent-blue",
+  "--heading",
+  "--meta",
+  "--ok",
+  "--warn",
+  "--bad",
+  "--link",
+  "--brand-fg",
+  "--brand-end",
+  "--sidebar-top",
+  "--sidebar-bottom",
+  "--input-bg",
+  "--input-border",
+  "--input-text",
+  "--focus-ring",
+  "--overlay",
+  "--shadow",
+  "--control-h",
+  "--radius",
+  "--radius-sm",
+  "--mono",
+];
+
+/**
+ * DERIVED_THEME_VARS is every CSS custom property this module derives: the
+ * contract above plus the internal role variables and the shared helper
+ * variables the stylesheet uses (soft tints, wells, shadows, fonts). The
+ * undefined-variable guard requires every var(--x) in styles/*.css to be here.
+ */
+export const DERIVED_THEME_VARS: readonly string[] = [
+  ...THEME_VARIABLE_CONTRACT,
+  // Shared helpers used by the stylesheet (soft tints, lines, wells, shadows).
+  "--border-strong",
+  "--well",
+  "--accent-hover",
+  "--on-strong",
+  "--overlay-ink",
+  "--shadow-ink",
+  "--shadow-soft",
+  "--shadow-strong",
+  "--ok-soft",
+  "--ok-line",
+  "--warn-soft",
+  "--warn-line",
+  "--bad-soft",
+  "--bad-line",
+  "--info-soft",
+  "--info-line",
+  "--sans",
+];
+
+/** Server palette role -> the CSS variable that historically named it. The
+ * derivation below embeds the palette colours directly instead, so the map is
+ * export-only documentation of the wire roles. */
+export const PALETTE_ROLE_VARS: Readonly<Record<string, string>> = {
+  background: "--role-background",
+  panel: "--role-panel",
+  border: "--role-border",
+  foreground: "--role-foreground",
+  muted: "--role-muted",
+  subtle: "--role-subtle",
+  accent: "--role-accent",
+  accent_dim: "--role-accent-dim",
+  heading: "--role-heading",
+  meta: "--role-meta",
+  banner_top: "--role-banner-top",
+  banner_bottom: "--role-banner-bottom",
+  success: "--role-success",
+  warning: "--role-warning",
+  danger: "--role-danger",
+  link: "--role-link",
+};
+
+/**
+ * THEME_ROLE_VARS is the historical role -> contract-variable name map kept for
+ * callers that only need the direct roles; themeVariables now derives the full
+ * contract (see deriveThemeVariables).
+ */
 export const THEME_ROLE_VARS: Readonly<Record<string, string>> = {
   background: "--bg",
   panel: "--panel",
@@ -19,13 +121,43 @@ export const THEME_ROLE_VARS: Readonly<Record<string, string>> = {
   subtle: "--faint",
   accent: "--accent",
   accent_dim: "--accent-dim",
-  heading: "--accent-blue",
-  meta: "--accent-blue",
+  heading: "--heading",
+  meta: "--meta",
   success: "--ok",
   warning: "--warn",
   danger: "--bad",
-  link: "--accent-blue",
+  link: "--link",
 };
+
+/** Role used when a palette omits a key. */
+const ROLE_FALLBACKS: Readonly<Record<string, string>> = {
+  background: "background",
+  panel: "background",
+  border: "background",
+  foreground: "background",
+  muted: "foreground",
+  subtle: "muted",
+  accent: "foreground",
+  accent_dim: "accent",
+  heading: "accent",
+  meta: "muted",
+  banner_top: "accent",
+  banner_bottom: "accent",
+  success: "accent",
+  warning: "accent",
+  danger: "accent",
+  link: "accent",
+};
+
+/** Formula helpers: color-mix(in srgb, ...) keeps the exported roles as the
+ * only source of colour; weight is the share of the second colour. */
+function mix(first: string, second: string, weight: number): string {
+  return `color-mix(in srgb, ${first} ${100 - weight}%, ${second})`;
+}
+
+function tint(color: string, weight: number): string {
+  return `color-mix(in srgb, ${color} ${weight}%, transparent)`;
+}
 
 function readColorMap(value: unknown): Readonly<Record<string, string>> | null {
   if (!isRecord(value)) {
@@ -159,27 +291,119 @@ export function isLightAppearance(appearance: string | null | undefined, prefers
   return prefersLight;
 }
 
+/** paletteRoleColors normalizes one exported palette into roles with fallbacks. */
+function paletteRoleColors(theme: ThemeInfo, light: boolean): Record<string, string> {
+  const source = light && theme.light !== undefined ? theme.light : theme.colors;
+  const resolved: Record<string, string> = {};
+  const role = (name: string, seen: ReadonlySet<string> = new Set()): string => {
+    const color = source[name];
+    if (typeof color === "string" && color.length > 0) {
+      return color;
+    }
+    if (seen.has(name)) {
+      return source["accent"] ?? source["background"] ?? "currentColor";
+    }
+    const fallback = ROLE_FALLBACKS[name] ?? "background";
+    return role(fallback, new Set([...seen, name]));
+  };
+  for (const name of Object.keys(PALETTE_ROLE_VARS)) {
+    resolved[name] = role(name);
+  }
+  return resolved;
+}
+
 /**
- * themeVariables maps a palette into the CSS custom properties the page uses.
- * Only roles the CSS actually defines are returned; unknown keys are ignored.
+ * deriveThemeVariables maps one palette and appearance into the full CSS
+ * variable contract. Every value is a color-mix() formula over the internal
+ * role variables (raw palette colours) or a fixed layout token, so no colour is
+ * repeated in the client and switching a theme repaints every part of the page.
+ * The formulas below are the single source of truth; app.css's :root default
+ * and index.html's pre-bootstrap style carry the same variables for amber.
  */
-export function themeVariables(theme: ThemeInfo | null, light: boolean): Readonly<Record<string, string>> {
+export function deriveThemeVariables(theme: ThemeInfo | null, light: boolean): Readonly<Record<string, string>> {
   if (theme === null) {
     return {};
   }
-  const source = light && theme.light !== undefined ? theme.light : theme.colors;
+  const colors = paletteRoleColors(theme, light);
+  const role = (name: string): string => colors[name] as string;
   const variables: Record<string, string> = {};
-  for (const [role, cssVar] of Object.entries(THEME_ROLE_VARS)) {
-    const color = source[role];
-    if (typeof color === "string" && color.length > 0) {
-      variables[cssVar] = color;
-    }
-  }
-  if (Object.keys(variables).length === 0) {
-    return {};
-  }
+  const bg = role("background");
+  const panel = role("panel");
+  const fg = role("foreground");
+  const mutedRole = role("muted");
+  const border = role("border");
+  const accentRole = role("accent");
+  const successRole = role("success");
+  const warningRole = role("warning");
+  const dangerRole = role("danger");
+  const linkRole = role("link");
+  // The ink for shadows/scrims is the dark end of each palette: the background
+  // in a dark palette, the foreground in a light palette.
+  const ink = light ? fg : bg;
+
+  variables["--bg"] = bg;
+  variables["--bg-raised"] = mix(bg, panel, 35);
+  variables["--panel"] = panel;
+  variables["--panel-2"] = mix(panel, fg, 13);
+  variables["--panel-3"] = mix(panel, fg, 26);
+  variables["--border"] = border;
+  variables["--border-soft"] = tint(border, 55);
+  variables["--border-strong"] = mix(border, mutedRole, 35);
+  variables["--text"] = fg;
+  variables["--text-soft"] = mix(fg, bg, 18);
+  variables["--muted"] = mix(mutedRole, fg, 18);
+  variables["--faint"] = mix(mutedRole, fg, 4);
+  variables["--accent"] = mix(accentRole, fg, 16);
+  variables["--accent-dim"] = tint(variables["--accent"] as string, 14);
+  variables["--accent-hover"] = mix(variables["--accent"] as string, fg, 12);
+  variables["--accent-contrast"] = bg;
+  variables["--accent-blue"] = mix(linkRole, fg, 12);
+  variables["--heading"] = role("heading");
+  variables["--meta"] = role("meta");
+  variables["--ok"] = mix(successRole, fg, 20);
+  variables["--warn"] = mix(warningRole, fg, 30);
+  variables["--bad"] = mix(dangerRole, fg, 16);
+  variables["--link"] = mix(linkRole, fg, 12);
+  variables["--brand-fg"] = variables["--accent-contrast"] as string;
+  variables["--brand-end"] = role("banner_bottom");
+  variables["--sidebar-top"] = mix(panel, bg, 35);
+  variables["--sidebar-bottom"] = bg;
+  variables["--input-bg"] = mix(panel, bg, 45);
+  variables["--input-border"] = mix(border, mutedRole, 30);
+  variables["--input-text"] = fg;
+  variables["--focus-ring"] = tint(variables["--accent"] as string, 45);
+  variables["--overlay"] = tint(ink, 68);
+  variables["--overlay-ink"] = ink;
+  variables["--shadow"] = tint(ink, 45);
+  variables["--shadow-ink"] = ink;
+  variables["--shadow-soft"] = tint(ink, 28);
+  variables["--shadow-strong"] = tint(ink, 60);
+  variables["--well"] = mix(bg, panel, 30);
+  variables["--ok-soft"] = tint(variables["--ok"] as string, 12);
+  variables["--ok-line"] = tint(variables["--ok"] as string, 32);
+  variables["--warn-soft"] = tint(variables["--warn"] as string, 12);
+  variables["--warn-line"] = tint(variables["--warn"] as string, 32);
+  variables["--bad-soft"] = tint(variables["--bad"] as string, 10);
+  variables["--bad-line"] = tint(variables["--bad"] as string, 30);
+  variables["--info-soft"] = tint(variables["--link"] as string, 10);
+  variables["--info-line"] = tint(variables["--link"] as string, 30);
+  variables["--on-strong"] = bg;
+  variables["--control-h"] = "36px";
+  variables["--radius"] = "12px";
+  variables["--radius-sm"] = "8px";
+  variables["--mono"] = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
+  variables["--sans"] = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   variables["color-scheme"] = light ? "light" : "dark";
   return variables;
+}
+
+/**
+ * themeVariables is the App-facing entry: every CSS custom property the
+ * stylesheet needs for this palette and appearance. Kept as the old name so
+ * the entry point only applies the returned map.
+ */
+export function themeVariables(theme: ThemeInfo | null, light: boolean): Readonly<Record<string, string>> {
+  return deriveThemeVariables(theme, light);
 }
 
 /** readThemePreference reads a theme/appearance preference row's set state. */
