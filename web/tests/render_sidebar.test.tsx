@@ -154,3 +154,17 @@ test("Q1 a renamed session title appears from the workspace source", () => {
   assert.match(html, /Renamed live/);
   assert.equal(html.includes("Old title"), false);
 });
+
+test("Q2 the project rename form renders when opened and the new label shows after submit", () => {
+  const opened = sidebar({ projects: PROJECTS, initialProjectRenamePath: ALPHA });
+  assert.match(opened, /project__rename-form/);
+  assert.match(opened, /aria-label="Save project name"/);
+  assert.match(opened, /aria-label="Cancel project rename"/);
+  assert.equal(opened.includes("project__rename-button"), false);
+  // After the rename the (prefs-driven) label is what the project title shows.
+  const renamed = sidebar({
+    projects: [{ ...(PROJECTS[0] as Record<string, unknown>), label: "Renamed shop" }],
+  });
+  assert.match(renamed, /Renamed shop/);
+  assert.equal(renamed.includes("Alpha shop"), false);
+});
