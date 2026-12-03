@@ -23,6 +23,10 @@ import {
   sessionIdAfterDelete,
   sessionTitleOf,
   validateTitle,
+
+  renameSessionInWorkspaces,
+  removeSessionFromWorkspaces,
+  sidebarProjectsFor,
 } from "../src/history.ts";
 
 const PROJECTS = [
@@ -216,4 +220,90 @@ test("F6 the optimistic session row appears immediately and is replaced, not dup
   assert.equal(optimisticSessionTitle("  Fix the retry  "), "Fix the retry");
   assert.equal(optimisticSessionTitle("   "), "New session");
   assert.equal([...optimisticSessionTitle("x".repeat(120))].length, 80);
+});
+
+test("Q1 renaming a session in the workspaces source keeps order and only that title", () => {
+  const HOME = ["", "home", "demo"].join("/");
+  const workspaces = {
+    current: `${HOME}/alpha`,
+    workspaces: [
+      {
+        path: `${HOME}/alpha`,
+        name: "alpha",
+        last_activity: "",
+        current: true,
+        sessions: [
+          { id: "s1", title: "Old one", status: "finished" as const, age_ms: 1, updated_at: null },
+          { id: "s2", title: "Keep me", status: "finished" as const, age_ms: 2, updated_at: null },
+        ],
+      },
+      {
+        path: `${HOME}/beta`,
+        name: "beta",
+        last_activity: "",
+        current: false,
+        sessions: [{ id: "s3", title: "Other", status: "finished" as const, age_ms: 3, updated_at: null }],
+      },
+    ],
+  };
+  const renamed = renameSessionInWorkspaces(workspaces, "s1", "New one");
+  assert.equal(renamed?.workspaces[0]?.sessions[0]?.title, "New one");
+  assert.equal(renamed?.workspaces[0]?.sessions[1]?.title, "Keep me");
+  assert.equal(renamed?.workspaces[1]?.sessions[0]?.title, "Other");
+  assert.deepEqual(renamed?.workspaces[0]?.sessions.map((item) => item.id), ["s1", "s2"]);
+  assert.equal(renameSessionInWorkspaces(null, "s1", "New"), null);
+});
+
+test("Q1 removing a session from the workspaces source drops only that id and keeps empty folders", () => {
+  const HOME = ["", "home", "demo"].join("/");
+  const workspaces = {
+    current: `${HOME}/alpha`,
+    workspaces: [
+      {
+        path: `${HOME}/alpha`,
+        name: "alpha",
+        last_activity: "",
+        current: true,
+        sessions: [{ id: "s1", title: "Only", status: "finished" as const, age_ms: 1, updated_at: null }],
+      },
+      {
+        path: `${HOME}/beta`,
+        name: "beta",
+        last_activity: "",
+        current: false,
+        sessions: [{ id: "s2", title: "Other", status: "finished" as const, age_ms: 2, updated_at: null }],
+      },
+    ],
+  };
+  const removed = removeSessionFromWorkspaces(workspaces, "s1");
+  assert.equal(removed?.workspaces.length, 2, "the folder row stays for the server list to decide");
+  assert.deepEqual(removed?.workspaces[0]?.sessions, []);
+  assert.equal(removed?.workspaces[1]?.sessions[0]?.id, "s2");
+  assert.equal(removeSessionFromWorkspaces(null, "s1"), null);
+});
+
+test("Q1 sidebarProjectsFor prefers the workspaces source and merges the optimistic row", () => {
+  const HOME = ["", "home", "demo"].join("/");
+  const bootProjects = [{ id: "boot", name: "boot", sessions: [{ id: "s9", title: "From boot", status: "finished" as const, age_ms: 1, updated_at: null }] }];
+  const workspaceData = {
+    current: `${HOME}/alpha`,
+    workspaces: [
+      {
+        path: `${HOME}/alpha`,
+        name: "alpha",
+        last_activity: "",
+        current: true,
+        sessions: [{ id: "s1", title: "From workspaces", status: "finished" as const, age_ms: 1, updated_at: null }],
+      },
+    ],
+  };
+  const fromWorkspaces = sidebarProjectsFor({ readyProjects: bootProjects, workspaceData, optimistic: null });
+  assert.equal(fromWorkspaces[0]?.name, "alpha");
+  assert.equal(fromWorkspaces[0]?.sessions[0]?.title, "From workspaces");
+  const fromBoot = sidebarProjectsFor({ readyProjects: bootProjects, workspaceData: null, optimistic: null });
+  assert.equal(fromBoot[0]?.name, "boot");
+  const optimistic = { id: "optimistic:new-session", title: "Pending first message", workspace: `${HOME}/alpha` };
+  const merged = sidebarProjectsFor({ readyProjects: null, workspaceData, optimistic });
+  assert.equal(merged[0]?.sessions[0]?.title, "Pending first message");
+  assert.deepEqual(sidebarProjectsFor({ readyProjects: null, workspaceData: null, optimistic: null }), []);
 });
