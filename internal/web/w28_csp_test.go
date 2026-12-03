@@ -43,10 +43,9 @@ func TestServedCSPHasNoUnsafeInline(t *testing.T) {
 		if strings.Contains(value, "unsafe-eval") {
 			t.Fatalf("%s allows 'unsafe-eval': %q", name, value)
 		}
+		// img-src is the only directive that ships data:; the code directives
+		// must not allow remote origins, a wildcard or inline data.
 		for _, source := range []string{"http:", "https:", "*", "data:"} {
-			if name == "style-src" && source == "data:" {
-				// img-src is the only directive that ships data:; style-src must not.
-			}
 			if strings.Contains(value, source) {
 				t.Fatalf("%s allows %q: %q", name, source, value)
 			}
