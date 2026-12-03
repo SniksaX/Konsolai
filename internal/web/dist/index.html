@@ -3,9 +3,79 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- WEB-27: the committed pre-bootstrap default is the AMBER palette (dark),
+         with the same derived variables as the :root block in
+         web/src/styles/app.css (a guard keeps them equal). Inlining them paints
+         the right colours before the CSS/JS bundle loads, so switching palette or
+         appearance does not flash the old stylesheet; App.tsx replaces every
+         variable from bootstrap.themes as soon as bootstrap arrives. The raw
+         palette values live only in a default block like this one. -->
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#1A1005" />
     <meta name="referrer" content="no-referrer" />
     <title>Konsolai</title>
+    <style>
+      :root {
+  color-scheme: dark;
+  --bg: #1A1005;
+  --bg-raised: color-mix(in srgb, #1A1005 65%, #2B1B09);
+  --panel: #2B1B09;
+  --panel-2: color-mix(in srgb, #2B1B09 87%, #FFFAF0);
+  --panel-3: color-mix(in srgb, #2B1B09 74%, #FFFAF0);
+  --border: #523310;
+  --border-soft: color-mix(in srgb, #523310 55%, transparent);
+  --text: #FFFAF0;
+  --text-soft: color-mix(in srgb, #FFFAF0 82%, #1A1005);
+  --muted: color-mix(in srgb, #B8966A 82%, #FFFAF0);
+  --faint: color-mix(in srgb, #B8966A 96%, #FFFAF0);
+  --accent: color-mix(in srgb, #FFA033 84%, #FFFAF0);
+  --accent-dim: color-mix(in srgb, color-mix(in srgb, #FFA033 84%, #FFFAF0) 14%, transparent);
+  --accent-contrast: #1A1005;
+  --accent-blue: color-mix(in srgb, #6CB6FF 88%, #FFFAF0);
+  --heading: #FFE0A3;
+  --meta: #EBC27E;
+  --ok: color-mix(in srgb, #7BD88F 80%, #FFFAF0);
+  --warn: color-mix(in srgb, #FFD166 70%, #FFFAF0);
+  --bad: color-mix(in srgb, #FF6B6B 84%, #FFFAF0);
+  --link: color-mix(in srgb, #6CB6FF 88%, #FFFAF0);
+  --brand-fg: #1A1005;
+  --brand-end: #FF8A1F;
+  --sidebar-top: color-mix(in srgb, #2B1B09 65%, #1A1005);
+  --sidebar-bottom: #1A1005;
+  --input-bg: color-mix(in srgb, #2B1B09 55%, #1A1005);
+  --input-border: color-mix(in srgb, #523310 70%, #B8966A);
+  --input-text: #FFFAF0;
+  --focus-ring: color-mix(in srgb, color-mix(in srgb, #FFA033 84%, #FFFAF0) 45%, transparent);
+  --overlay: color-mix(in srgb, #1A1005 68%, transparent);
+  --shadow: color-mix(in srgb, #1A1005 45%, transparent);
+  --control-h: 36px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --border-strong: color-mix(in srgb, #523310 65%, #B8966A);
+  --well: color-mix(in srgb, #1A1005 70%, #2B1B09);
+  --accent-hover: color-mix(in srgb, color-mix(in srgb, #FFA033 84%, #FFFAF0) 88%, #FFFAF0);
+  --on-strong: #1A1005;
+  --overlay-ink: #1A1005;
+  --shadow-ink: #1A1005;
+  --shadow-soft: color-mix(in srgb, #1A1005 28%, transparent);
+  --shadow-strong: color-mix(in srgb, #1A1005 60%, transparent);
+  --ok-soft: color-mix(in srgb, color-mix(in srgb, #7BD88F 80%, #FFFAF0) 12%, transparent);
+  --ok-line: color-mix(in srgb, color-mix(in srgb, #7BD88F 80%, #FFFAF0) 32%, transparent);
+  --warn-soft: color-mix(in srgb, color-mix(in srgb, #FFD166 70%, #FFFAF0) 12%, transparent);
+  --warn-line: color-mix(in srgb, color-mix(in srgb, #FFD166 70%, #FFFAF0) 32%, transparent);
+  --bad-soft: color-mix(in srgb, color-mix(in srgb, #FF6B6B 84%, #FFFAF0) 10%, transparent);
+  --bad-line: color-mix(in srgb, color-mix(in srgb, #FF6B6B 84%, #FFFAF0) 30%, transparent);
+  --info-soft: color-mix(in srgb, color-mix(in srgb, #6CB6FF 88%, #FFFAF0) 10%, transparent);
+  --info-line: color-mix(in srgb, color-mix(in srgb, #6CB6FF 88%, #FFFAF0) 30%, transparent);
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      html,
+      body {
+        background-color: var(--bg);
+        color: var(--text);
+      }
+    </style>
     <script type="module" crossorigin src="/assets/app.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/app.css">
   </head>
