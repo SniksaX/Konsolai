@@ -64,24 +64,6 @@
   margin-left: auto;
 }
 
-.sx-header__menu {
-  display: none;
-}
-
-.sx-menu-glyph {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 14px;
-}
-
-.sx-menu-glyph > span {
-  display: block;
-  height: 2px;
-  background: var(--text);
-  border-radius: 1px;
-}
-
 .sx-kbd {
   padding: 2px 6px;
   border: 1px solid var(--border);
@@ -1028,10 +1010,6 @@
 /* ---- narrow windows: navigation becomes top tabs ------------------------- */
 
 @media (max-width: 980px) {
-  .sx-header__menu {
-    display: inline-flex;
-  }
-
   .sx-body {
     flex-direction: column;
   }
@@ -1053,10 +1031,6 @@
   .sx-nav__item {
     width: auto;
     padding: 7px 10px;
-  }
-
-  .sx-settings--menu .sx-nav {
-    display: none;
   }
 
   .sx-config {
