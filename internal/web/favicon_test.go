@@ -73,13 +73,16 @@ func TestFavicon(t *testing.T) {
 	if accent := palettes[0].Colors[theme.PageAccent]; !strings.Contains(signature, accent) {
 		t.Fatalf("favicon does not use the amber accent %s: %q", accent, signature)
 	}
-	if background := palettes[0].Colors[theme.PageBackground]; !strings.Contains(signature, background) {
-		t.Fatalf("favicon does not use the amber background %s: %q", background, signature)
+	if brandEnd := palettes[0].Colors[theme.PageBannerBottom]; !strings.Contains(signature, brandEnd) {
+		t.Fatalf("favicon does not use the amber brand end %s: %q", brandEnd, signature)
+	}
+	if foreground := palettes[0].Colors[theme.PageForeground]; !strings.Contains(signature, foreground) {
+		t.Fatalf("favicon does not use the amber foreground %s: %q", foreground, signature)
 	}
 	// WEB-28 Q5: the icon carries the K of the terminal KONSOLAI wordmark
 	// (banner font K rows), not the old '>' prompt glyph or the old generic
 	// hexagon+plus placeholder.
-	for _, want := range []string{`id="konsolai-k"`, `data-mark="konsolai-k"`, `transform="translate(17 11) scale(3)"`} {
+	for _, want := range []string{`id="konsolai-k"`, `data-mark="konsolai-k"`, `viewBox="0 0 64 64"`} {
 		if !strings.Contains(signature, want) {
 			t.Fatalf("favicon misses the brand mark identifier %q: %q", want, signature)
 		}
@@ -183,9 +186,9 @@ func attribute(tag, name string) string {
 	return rest[:end]
 }
 
-// TestFaviconCarriesTheKWordmark is the WEB-28 Q5 contract: the favicon mark is
-// exactly banner.Glyph('K'), one uniform 2x2 cell pitch inside the 10x14 grid
-// (scaled 3x into the 64x64 plate), and none of the old '>' prompt geometry.
+// TestFaviconCarriesTheKWordmark is the WEB-28 Q5 contract kept by WEB-29 T4:
+// the favicon mark is exactly banner.Glyph('K') on the crisp 64x64 plate, one
+// uniform 8x8 cell at (12+x*8, 4+y*8), and none of the old '>' prompt geometry.
 func TestFaviconCarriesTheKWordmark(t *testing.T) {
 	rows, ok := banner.Glyph('K')
 	if !ok {
@@ -195,7 +198,7 @@ func TestFaviconCarriesTheKWordmark(t *testing.T) {
 	for y, row := range rows {
 		for x, cell := range row {
 			if cell == '1' {
-				want = append(want, faviconMarkRect{x: x * 2, y: y * 2, width: 2, height: 2})
+				want = append(want, faviconMarkRect{x: 12 + x*8, y: 4 + y*8, width: 8, height: 8})
 			}
 		}
 	}
@@ -222,10 +225,10 @@ func TestFaviconCarriesTheKWordmark(t *testing.T) {
 			t.Fatalf("favicon cell %d is %+v, want the banner K cell %+v", index, cells[index], want[index])
 		}
 	}
-	// Uniform scale: the mark group is scaled by 3 on both axes, so every cell
-	// is 6x6 in the 64x64 plate and the pitch is 6.
-	if !strings.Contains(svg, `transform="translate(17 11) scale(3)"`) {
-		t.Fatalf("favicon mark is not uniformly scaled into the plate: %q", svg)
+	// The cells are drawn at their final 8x8 size (no transform): exactly 2px
+	// at 16px and 8px at 64px, so the mark stays crisp.
+	if strings.Contains(svg, "translate(17 11)") {
+		t.Fatalf("favicon still uses the old scaled mark: %q", svg)
 	}
 	// The old '>' prompt geometry (a 7-cell diagonal) must be rejected.
 	oldPrompt := []faviconMarkRect{{0, 0, 2, 2}, {2, 2, 2, 2}, {4, 4, 2, 2}, {6, 6, 2, 2}, {4, 8, 2, 2}, {2, 10, 2, 2}, {0, 12, 2, 2}}
