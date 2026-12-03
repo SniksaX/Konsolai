@@ -20,6 +20,7 @@ type RemoteDecision struct {
 
 	prompt      func(host string) (bool, error)
 	interactive func() bool
+	commandHint bool
 	before      func()
 	after       func()
 }
@@ -38,6 +39,27 @@ func (d *RemoteDecision) SetPrompt(fn func(host string) (bool, error)) {
 	d.mu.Lock()
 	d.prompt = fn
 	d.mu.Unlock()
+}
+
+// SetCommandHint records whether a decline message may suggest the REPL
+// "/remote allow" command. One-shot runs leave it false.
+func (d *RemoteDecision) SetCommandHint(on bool) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.commandHint = on
+	d.mu.Unlock()
+}
+
+// CommandHint reports whether the REPL slash-command recovery hint applies.
+func (d *RemoteDecision) CommandHint() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.commandHint
 }
 
 // SetInteractive replaces the terminal check; nil clears it.
