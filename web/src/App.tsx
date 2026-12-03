@@ -26,7 +26,16 @@ import {
 } from "./commands";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
-import { nextDetailsPanelOpen, shellClass } from "./layout";
+import {
+  initialSidebarOpen,
+  nextDetailsPanelOpen,
+  readSidebarPreference,
+  shellClass,
+  sidebarOpenForResize,
+  SIDEBAR_BREAKPOINT,
+  writeSidebarPreference,
+} from "./layout";
+import type { SidebarStorageLike } from "./layout";
 import {
   attentionVisual,
   createDingPlayer,
@@ -257,6 +266,18 @@ function readConfigValueSafely(value: unknown): string | number | boolean | read
   return undefined;
 }
 
+/** sidebarStorage is the page-local storage used only for UI preferences. */
+function sidebarStorage(): SidebarStorageLike | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
   const [client, setClient] = React.useState<WebClient | null>(null);
@@ -285,7 +306,14 @@ export function App(): React.ReactElement {
   const [trajectoryLoading, setTrajectoryLoading] = React.useState(false);
   const [trajectoryError, setTrajectoryError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>("chat");
-  const [sidebarOpen, setSidebarOpen] = React.useState(false);
+  // WEB-27 P1: above the breakpoint the in-flow sidebar starts open unless the
+  // user explicitly closed it; at/below it starts closed as the overlay.
+  const [sidebarOpen, setSidebarOpen] = React.useState(() =>
+    initialSidebarOpen(
+      typeof window !== "undefined" ? window.innerWidth : SIDEBAR_BREAKPOINT + 1,
+      readSidebarPreference(sidebarStorage()),
+    ),
+  );
   // R8: one live state per session; each running turn has its own stream and
   // only ever reduces into its own session's state.
   const [liveBySession, setLiveBySession] = React.useState<SessionLiveMap>({});
@@ -387,6 +415,28 @@ export function App(): React.ReactElement {
       }
     });
   }
+  // WEB-27 P1: persist every user choice and follow breakpoint crossings.
+  React.useEffect(() => {
+    writeSidebarPreference(sidebarStorage(), sidebarOpen);
+  }, [sidebarOpen]);
+  React.useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    let previousWidth = window.innerWidth;
+    const onResize = (): void => {
+      const width = window.innerWidth;
+      const next = sidebarOpenForResize(width, previousWidth, readSidebarPreference(sidebarStorage()));
+      previousWidth = width;
+      if (next !== null) {
+        setSidebarOpen(next);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
   selectedIdRef.current = selectedId;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen;
