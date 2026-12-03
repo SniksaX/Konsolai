@@ -86,7 +86,7 @@ test("F11 the favicon is a palette-coloured badge while something needs attentio
     const href = faviconHref(state, PALETTE);
     assert.match(href, /^data:image\/svg\+xml,/);
     const decoded = decodeURIComponent(href);
-    assert.match(decoded, new RegExp(`fill="${color}"`));
+    assert.match(decoded, new RegExp(`stop-color="${color}"`));
     assert.match(decoded, new RegExp(`fill="${PALETTE.ink}"`));
   }
   // WEB-27 P5: the badge carries the shared Konsolai pixel prompt mark.
@@ -167,7 +167,7 @@ test("Q14: unresolved CSS text never reaches the tab badge data URI", () => {
   assert.doesNotMatch(decoded, /color-mix|var\(/, "the badge data URI still carries unresolved CSS text");
   const resolved = resolveAttentionPalette((name) => ({ "--warn": "#ffd166", "--bg": "#1a1005" })[name] ?? "");
   const resolvedBadge = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, resolved), resolved));
-  assert.match(resolvedBadge, /fill="#ffd166"/);
+  assert.match(resolvedBadge, /stop-color="#ffd166"/);
   assert.match(resolvedBadge, /fill="#1a1005"/);
   assert.match(resolvedBadge, /id="konsolai-k"/);
 });
