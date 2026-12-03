@@ -133,6 +133,7 @@ type ActionIn struct {
 	IsError      bool
 	Meta         string
 	Duration     time.Duration
+	StartedAt    time.Time
 	Output       string
 	FullOutput   string
 }
@@ -604,7 +605,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output
+		SELECT seq, tool, args, kind, output, started_at, duration_ms
 		FROM actions WHERE session_id = $1::uuid
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
@@ -615,7 +616,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	var desc []ActionRow
 	for rows.Next() {
 		var a ActionRow
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output); err != nil {
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &a.StartedAt, &a.DurationMS); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
 		desc = append(desc, a)
@@ -704,10 +705,14 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		reason = &r
 	}
 	meta := redact.String(a.Meta)
+	var startedAt any
+	if !a.StartedAt.IsZero() {
+		startedAt = a.StartedAt
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full)
+		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt)
 	if err != nil {
 		return fmt.Errorf("store: record action: %w", err)
 	}
@@ -1112,18 +1117,20 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 }
 
 type ActionRow struct {
-	Seq    int
-	Tool   string
-	Args   []byte
-	Kind   string
-	Output string
+	Seq        int
+	Tool       string
+	Args       []byte
+	Kind       string
+	Output     string
+	StartedAt  *time.Time
+	DurationMS int64
 }
 
 func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow, error) {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output FROM actions
+		SELECT seq, tool, args, kind, output, started_at, duration_ms FROM actions
 		WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list actions: %w", err)
@@ -1132,7 +1139,7 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 	var out []ActionRow
 	for rows.Next() {
 		var a ActionRow
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output); err != nil {
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &a.StartedAt, &a.DurationMS); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
 		out = append(out, a)
