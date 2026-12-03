@@ -39,6 +39,7 @@ import {
 import type { SidebarStorageLike } from "./layout";
 import {
   attentionVisual,
+  resolveAttentionPalette,
   createDingPlayer,
   faviconHref,
   readDingEnabled,
@@ -378,6 +379,7 @@ export function App(): React.ReactElement {
   const [aboutData, setAboutData] = React.useState<AboutResponse | null>(null);
   const [themeName, setThemeName] = React.useState("");
   const [appearanceMode, setAppearanceMode] = React.useState("");
+  const [paletteEpoch, setPaletteEpoch] = React.useState(0);
   // F3: remember that this server has no regenerate routes (404/405/501).
   const [regenerateUnavailable, setRegenerateUnavailable] = React.useState(false);
 
@@ -474,6 +476,18 @@ export function App(): React.ReactElement {
   const selectedStopping = selectedTurnId !== null && stoppingIds.has(selectedTurnId);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
 
+  // WEB-24 F11 / WEB-27 P5: the attention palette comes from the theme's CSS
+  // variables (palette-driven, no hard-coded colours in the client code).
+  const attentionPalette = React.useMemo(
+    () =>
+      resolveAttentionPalette((name) => {
+        if (typeof window === "undefined" || typeof document === "undefined") {
+          return null;
+        }
+        return getComputedStyle(document.documentElement).getPropertyValue(name);
+      }),
+    [paletteEpoch],
+  );
   // ---- WEB-24 F11: one attention state drives logo, tab, title and ding ----
   const attention = attentionVisual({
     questionWaiting: waitingForAnswer,
@@ -482,7 +496,7 @@ export function App(): React.ReactElement {
       (live.outcome.status === "failed" || live.outcome.status === "refused" || live.outcome.status === "aborted"),
     connectionLost: selectedStreamState === "offline",
     working: turnActive || totalRunning > 0,
-  });
+  }, attentionPalette);
   const questionId = live.question?.question_id ?? selectedServerTurn?.pending_question?.question_id ?? null;
 
   // ---- R5/R9/R11: workspaces, settings and themes -------------------------
@@ -516,6 +530,7 @@ export function App(): React.ReactElement {
       }
     };
     apply();
+    setPaletteEpoch((value) => value + 1);
     if (effectiveAppearance === "auto" && media !== null) {
       media.addEventListener("change", apply);
       return () => {
@@ -537,8 +552,8 @@ export function App(): React.ReactElement {
       link.rel = "icon";
       document.head.appendChild(link);
     }
-    link.href = faviconHref(attention);
-  }, [attention, session]);
+    link.href = faviconHref(attention, attentionPalette);
+  }, [attention, attentionPalette, session]);
 
   React.useEffect(() => {
     if (!shouldDing(questionId, lastDingedQuestionRef.current, dingEnabled)) {
