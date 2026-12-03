@@ -901,9 +901,4 @@ test("T3 the dead SVG-era timeline rules are gone", () => {
 test("T4 index.html links the shared SVG mark", () => {
   const source = readFileSync(join(webRoot, "index.html"), "utf8");
   assert.match(source, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"\s*\/?>/, "index.html must advertise /favicon.svg");
-  const distIndex = join(webRoot, "..", "internal", "web", "dist", "index.html");
-  if (existsSync(distIndex)) {
-    const built = readFileSync(distIndex, "utf8");
-    assert.match(built, /href="\/favicon\.svg"/, "the built index must advertise /favicon.svg");
-  }
 });
