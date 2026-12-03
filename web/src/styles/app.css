@@ -243,9 +243,20 @@ button:disabled {
 
 .shell {
   display: grid;
+  /* WEB-28 Q3: the layout contract. One row; the columns and named areas are
+     selected by the sidebar/panel state classes. Every direct child is either a
+     named grid item (sidebar/main/panel) or positioned out of the grid (skip
+     link, backdrop, overlays), so nothing can overflow as an unplaced grid row. */
   grid-template-columns: 292px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "sidebar main";
   height: 100dvh;
   overflow: hidden;
+}
+
+.shell--panel-open {
+  grid-template-columns: 292px minmax(0, 1fr) 320px;
+  grid-template-areas: "sidebar main panel";
 }
 
 .shell__backdrop {
@@ -255,6 +266,7 @@ button:disabled {
 .sidebar {
   display: flex;
   flex-direction: column;
+  grid-area: sidebar;
   min-height: 0;
   gap: 14px;
   padding: 18px 14px 12px;
@@ -557,6 +569,7 @@ kbd.kbd {
 .main {
   display: flex;
   flex-direction: column;
+  grid-area: main;
   min-width: 0;
   min-height: 0;
   background: radial-gradient(1200px 500px at 70% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 70%), var(--bg);
@@ -2123,7 +2136,7 @@ kbd.kbd {
   left: 26px;
   right: 26px;
   bottom: calc(100% + 8px);
-  z-index: 25;
+  z-index: 60;
   max-height: 280px;
   overflow-y: auto;
   padding: 6px;
@@ -3158,7 +3171,7 @@ kbd.kbd {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 40;
+  z-index: 60;
   width: 380px;
   max-height: 60vh;
   overflow: auto;
@@ -3286,6 +3299,7 @@ kbd.kbd {
 .right-panel {
   display: flex;
   flex-direction: column;
+  grid-area: panel;
   gap: 4px;
   width: 320px;
   flex: none;
@@ -3939,13 +3953,19 @@ kbd.kbd {
    the always-visible menu button reopens it. Below it the same class drives the
    existing off-canvas overlay. */
 .shell--sidebar-collapsed {
-  /* WEB-27 P1: one full-width column. The old `0 minmax(0, 1fr)` left the
-     <main> element to auto-place into the zero-width first column. */
+  /* WEB-27 P1 / WEB-28 Q3: one full-width column with a single named area. The
+     old `0 minmax(0, 1fr)` left <main> to auto-place into a zero-width column. */
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "main";
 }
 
 .shell--sidebar-collapsed > .sidebar {
   display: none;
+}
+
+.shell--sidebar-collapsed.shell--panel-open {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-areas: "main panel";
 }
 
 .sidebar__close {
@@ -4288,4 +4308,18 @@ kbd.kbd {
   min-height: 0;
   overflow: auto;
   padding: 10px 14px 16px;
+}
+
+/* WEB-28 Q3: below the overlay breakpoint the sidebar and the right panel are
+   FIXED overlays; the shell keeps exactly one grid row/column for <main>, even
+   when the panel-open or collapsed classes are present. Declared last so it
+   wins over the width-independent state templates above. */
+@media (max-width: 900px) {
+  .shell,
+  .shell--panel-open,
+  .shell--sidebar-collapsed,
+  .shell--sidebar-collapsed.shell--panel-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "main";
+  }
 }
