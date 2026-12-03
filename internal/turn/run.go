@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -125,6 +126,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if !r.Profile.ModelRemote(r.Profile.Roles.Main) {
 		if _, err := client.ResolveModel(ctx); err != nil {
 			fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
+			if config.IsRemoteRefusal(err) {
+				return Result{ExitCode: 6}
+			}
 			return Result{ExitCode: 1}
 		}
 	}
@@ -318,7 +322,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		if svc := mem.Service(); svc != nil {
 			endCtx, cancel := mem.Isolated(ctx)
 			defer cancel()
-			if err := svc.EndSession(endCtx, sessionID, SessionStatus(code)); err != nil {
+			if err := svc.EndSession(endCtx, sessionID, sessionStoreStatus(code)); err != nil {
 				mem.Fail(err)
 			}
 		}
@@ -688,6 +692,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			return 1, "", tok, true
 		}
 		fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
+		if config.IsRemoteRefusal(err) {
+			return 6, "", tok, true
+		}
 		return 1, "", tok, true
 	}
 	return 1, "", 0, true
@@ -832,6 +839,9 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			return 1, out, ptok, usedMain, ""
 		}
 		fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), streamErr, req.Trace))
+		if config.IsRemoteRefusal(streamErr) {
+			return 6, out, ptok, usedMain, ""
+		}
 		return 1, out, ptok, usedMain, ""
 	}
 	if esc := parseEscalate(calls); esc != "" && !r.escalated {
