@@ -508,6 +508,20 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+// traceTurnModel is the trace value of the turn's model: the page-selected name,
+// or "(default) -> <resolved>" for the configured main id, never empty.
+func (s *Server) traceTurnModel(requested string) string {
+	requested = strings.TrimSpace(requested)
+	if requested != "" {
+		return requested
+	}
+	resolved := strings.TrimSpace(s.mainModelID())
+	if resolved != "" {
+		return "(default) -> " + resolved
+	}
+	return "(default) -> provider-resolved"
+}
+
 // noteTurnReason remembers or clears one session's last failure reason.
 func (s *Server) noteTurnReason(sessionID, status, reason string) {
 	if s == nil || sessionID == "" {
