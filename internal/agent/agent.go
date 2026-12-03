@@ -37,6 +37,7 @@ type ActionRecord struct {
 	Meta         string
 	Duration     time.Duration
 	StartedAt    time.Time
+	ToolCallID   string
 	Output       string
 }
 
@@ -818,7 +819,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: "invalid", IsError: true, Output: tm.Content})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: "invalid", IsError: true, Output: tm.Content, ToolCallID: call.ID})
 				continue
 			}
 			action, err := tool.Prepare(call.Function.Arguments)
@@ -874,7 +875,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Output: tm.Content})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Decision: decision, IsError: true, Output: tm.Content, ToolCallID: call.ID})
 				if state.prepRejects >= identicalRejectLimit(cfg) {
 					return fmt.Errorf("%w: %s, %d times", ErrRejected, call.Function.Name, state.prepRejects)
 				}
@@ -894,7 +895,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "gate_blocked", IsError: true, Output: tm.Content})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "gate_blocked", IsError: true, Output: tm.Content, ToolCallID: call.ID})
 				// A gate reject is not an state.explore step. Only the first one forces propose_plan.
 				if !state.sawGateReject {
 					state.sawGateReject = true
@@ -960,7 +961,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
 				msgs = append(msgs, tm)
 				_ = rec.Message(ctx, tm)
-				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", IsError: true, Output: tm.Content})
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", IsError: true, Output: tm.Content, ToolCallID: call.ID})
 				continue
 			}
 			if !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
@@ -1029,7 +1030,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						}
 						msgs = append(msgs, tm)
 						_ = rec.Message(ctx, tm)
-						_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", RejectReason: reason, IsError: true, Output: tm.Content})
+						_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", RejectReason: reason, IsError: true, Output: tm.Content, ToolCallID: call.ID})
 						rejectKey := call.Function.Name + "\x00" + call.Function.Arguments
 						if rejectKey == state.userRejectKey {
 							state.userRejects++
@@ -1222,7 +1223,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			_ = rec.Action(ctx, ActionRecord{
 				Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision,
-				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, Output: result.Output,
+				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID, Output: result.Output,
 			})
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
