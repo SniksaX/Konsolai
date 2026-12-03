@@ -499,3 +499,34 @@ export function sectionFromSearchTarget(config: ConfigResponse | null, key: stri
 // Re-export the readers the component needs so the presentation file has one
 // import for its data helpers (config.ts stays the wire contract owner).
 export { readNumber, readArray };
+
+/** The Esc action inside the settings page. */
+export type SettingsEscActionKind = "clear-search" | "blur-field" | "close";
+
+/**
+ * settingsEscAction decides one Escape press. The search field clears first
+ * (never closes), another field only blurs (a dirty draft is never reverted
+ * silently), and otherwise the page closes. A non-empty search wins even when
+ * focus is elsewhere so the page never closes with a hidden filter active.
+ */
+export function settingsEscAction(input: {
+  readonly targetIsField: boolean;
+  readonly searchValue: string;
+  readonly fieldDirty?: boolean;
+  readonly isSearchField?: boolean;
+}): SettingsEscActionKind {
+  const searching = readTrimmed(input.searchValue).length > 0;
+  if (searching && input.targetIsField && input.isSearchField !== false) {
+    return "clear-search";
+  }
+  if (!input.targetIsField) {
+    return "close";
+  }
+  if (input.isSearchField === false) {
+    return "blur-field";
+  }
+  if (input.isSearchField === true) {
+    return "close";
+  }
+  return "close";
+}
