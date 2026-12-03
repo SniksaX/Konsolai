@@ -449,14 +449,14 @@ func applyRemotePolicyConsent(c *llm.Client, prof config.Profile, role, name str
 	if !prof.Privacy.AllowRemote {
 		host := config.URLHost(m.Endpoint)
 		c.SetPolicy(func() error {
-			return fmt.Errorf("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", name, host)
+			return config.NewRemoteRefusal("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", name, host)
 		})
 		return
 	}
 	if !prof.RemoteRoleAllowed(role) {
 		host := config.URLHost(m.Endpoint)
 		c.SetPolicy(func() error {
-			return fmt.Errorf("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", role, name, host)
+			return config.NewRemoteRefusal("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", role, name, host)
 		})
 		return
 	}
