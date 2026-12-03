@@ -530,3 +530,53 @@ export function settingsEscAction(input: {
   }
   return "close";
 }
+
+/** Q10: the two write-only secret forms, kept in one reducer. */
+export interface SecretFormsState {
+  readonly revealed: string | null;
+  readonly replaceValue: string;
+  readonly addName: string;
+  readonly addValue: string;
+}
+
+export const INITIAL_SECRET_FORMS: SecretFormsState = {
+  revealed: null,
+  replaceValue: "",
+  addName: "",
+  addValue: "",
+};
+
+export type SecretFormsAction =
+  | { readonly type: "reveal"; readonly name: string }
+  | { readonly type: "hide" }
+  | { readonly type: "replace-value"; readonly value: string }
+  | { readonly type: "add-name"; readonly value: string }
+  | { readonly type: "add-value"; readonly value: string }
+  | { readonly type: "submit-replace" }
+  | { readonly type: "submit-add" };
+
+/**
+ * secretFormsReducer keeps the Replace form and the Add-key form independent:
+ * typing in one never changes (or enables) the other, submitting Add never
+ * clears an open Replace, and cancelling Replace resets only its own value.
+ */
+export function secretFormsReducer(state: SecretFormsState, action: SecretFormsAction): SecretFormsState {
+  switch (action.type) {
+    case "reveal":
+      return { ...state, revealed: action.name, replaceValue: "" };
+    case "hide":
+      return { ...state, revealed: null, replaceValue: "" };
+    case "replace-value":
+      return { ...state, replaceValue: action.value };
+    case "add-name":
+      return { ...state, addName: action.value };
+    case "add-value":
+      return { ...state, addValue: action.value };
+    case "submit-replace":
+      return { ...state, revealed: null, replaceValue: "" };
+    case "submit-add":
+      return { ...state, addName: "", addValue: "" };
+    default:
+      return state;
+  }
+}
