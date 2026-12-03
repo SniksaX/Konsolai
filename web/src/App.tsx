@@ -17,7 +17,6 @@ import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { BootError, LoadingApp } from "./components/StateViews";
-import { BootBrand } from "./brand";
 import {
   beginCommandRun,
   failCommandRun,
@@ -41,6 +40,7 @@ import {
 import type { SidebarStorageLike } from "./layout";
 import {
   attentionVisual,
+  canvasColorResolver,
   resolveAttentionPalette,
   createDingPlayer,
   faviconHref,
@@ -505,16 +505,14 @@ export function App(): React.ReactElement {
 
   // WEB-24 F11 / WEB-27 P5: the attention palette comes from the theme's CSS
   // variables (palette-driven, no hard-coded colours in the client code).
-  const attentionPalette = React.useMemo(
-    () =>
-      resolveAttentionPalette((name) => {
-        if (typeof window === "undefined" || typeof document === "undefined") {
-          return null;
-        }
-        return getComputedStyle(document.documentElement).getPropertyValue(name);
-      }),
-    [paletteEpoch],
-  );
+  const attentionPalette = React.useMemo(() => {
+    // WEB-28 Q14: resolve the theme variables through B's canvas colour
+    // resolver (hex), with a safe server-side fallback.
+    if (typeof document === "undefined") {
+      return resolveAttentionPalette(() => null);
+    }
+    return resolveAttentionPalette(canvasColorResolver(document));
+  }, [paletteEpoch]);
   // ---- WEB-24 F11: one attention state drives logo, tab, title and ding ----
   const attention = attentionVisual({
     questionWaiting: waitingForAnswer,
@@ -2562,24 +2560,17 @@ export function App(): React.ReactElement {
   }, [client, session, startRegenerate]);
 
   if (boot.phase === "loading") {
-    return (
-      <>
-        <BootBrand />
-        <LoadingApp />
-      </>
-    );
+    // WEB-28 Q15: the boot brand lives inside StateViews now.
+    return <LoadingApp />;
   }
   if (boot.phase === "error") {
     return (
-      <>
-        <BootBrand />
-        <BootError
-          message={boot.message}
-          onRetry={() => {
-            setRetryKey((key) => key + 1);
-          }}
-        />
-      </>
+      <BootError
+        message={boot.message}
+        onRetry={() => {
+          setRetryKey((key) => key + 1);
+        }}
+      />
     );
   }
 
