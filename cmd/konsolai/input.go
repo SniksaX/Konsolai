@@ -1,6 +1,8 @@
 package main
 
 import (
+	"golang.org/x/term"
+
 	"fmt"
 	"io"
 	"os"
@@ -20,20 +22,23 @@ var (
 	readStdinN = defaultReadStdin
 )
 
+// defaultStdinTTY reports a real terminal on stdin. A character device is not
+// enough: /dev/null is one, and a prompt that reads stdin cannot be answered
+// from it (WEB-26).
 func defaultStdinTTY() bool {
-	fi, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 func stdoutIsTTY() bool {
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+// promptAnswerable reports whether a line prompt can actually be answered:
+// the frontend's editor is installed, or stdin is a real terminal (the
+// historical one-shot prompt reads stdin). stdout/stderr being terminals is
+// not enough.
+func promptAnswerable(editorInstalled, stdinTTY bool) bool {
+	return editorInstalled || stdinTTY
 }
 
 func defaultReadTTY() (string, error) {
