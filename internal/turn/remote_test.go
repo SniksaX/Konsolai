@@ -51,7 +51,7 @@ func TestRemoteTokenCapTripsThroughRunTurn(t *testing.T) {
 	}
 	errB.Reset()
 	res = r.RunTurn(context.Background(), Request{Text: "again", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true})
-	if res.ExitCode != 1 || !strings.Contains(errB.String(), "privacy.session_token_cap") {
+	if res.ExitCode != 6 || !strings.Contains(errB.String(), "privacy.session_token_cap") {
 		t.Fatalf("cap turn exit %d stderr %q", res.ExitCode, errB.String())
 	}
 }
