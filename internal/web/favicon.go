@@ -26,7 +26,10 @@ import (
 // keeps the middleware's nosniff/referrer headers.
 func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, mux *http.ServeMux) {
+		// WEB-29 T4: the same crisp mark is served at both the historical
+		// /favicon.ico and the advertised /favicon.svg.
 		mux.HandleFunc("GET /favicon.ico", s.brandFavicon)
+		mux.HandleFunc("GET /favicon.svg", s.brandFavicon)
 	})
 }
 
@@ -44,7 +47,7 @@ func faviconMarkCells() string {
 	for y, row := range rows {
 		for x, cell := range row {
 			if cell == '1' {
-				fmt.Fprintf(&cells, `<rect x="%d" y="%d" width="2" height="2"/>`, x*2, y*2)
+				fmt.Fprintf(&cells, `<rect x="%d" y="%d" width="8" height="8" shape-rendering="crispEdges"/>`, 12+x*8, 4+y*8)
 			}
 		}
 	}
@@ -57,18 +60,20 @@ func faviconMarkCells() string {
 // bytes small for the browser's automatic request and renders crisply at
 // 16/32 px; the 10x14 mark grid is scaled uniformly by 3.
 const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Konsolai">` +
-	`<rect x="2" y="2" width="60" height="60" rx="14" fill="%s"/>` +
-	`<rect x="2" y="2" width="60" height="16" rx="14" fill="%s"/>` +
-	`<rect x="2" y="10" width="60" height="8" fill="%s"/>` +
-	`<g id="konsolai-k" data-mark="konsolai-k" transform="translate(17 11) scale(3)" fill="%s">%s</g>` +
-	`<rect x="6" y="54" width="52" height="4" rx="2" fill="%s"/>` +
+	`<defs><linearGradient id="konsolai-k-gradient" x1="0" y1="0" x2="0" y2="1" gradientTransform="rotate(140 0.5 0.5)">` +
+	`<stop offset="0" stop-color="%s"/>` +
+	`<stop offset="1" stop-color="%s"/>` +
+	`</linearGradient></defs>` +
+	`<rect x="2" y="2" width="60" height="60" rx="14" fill="url(#konsolai-k-gradient)"/>` +
+	`<rect x="3" y="3" width="58" height="58" rx="12" fill="none" stroke="%s" stroke-width="1" stroke-opacity="0.18"/>` +
+	`<g id="konsolai-k" data-mark="konsolai-k" fill="%s" shape-rendering="crispEdges">%s</g>` +
 	`</svg>`
 
 // brandFaviconSVG renders the icon from the terminal palette definitions so the
 // brand colours are the amber palette's, not a copy of them.
 func brandFaviconSVG() []byte {
 	palettes := theme.ExportPalettes()
-	background, plate, accent, foreground := "#111111", "#333333", "#f59e0b", "#f5f5f5"
+	plate, plateEnd, ink := "#f59e0b", "#d97706", "#f5f5f5"
 	if len(palettes) > 0 {
 		amber := palettes[0] // amber first is the palette contract
 		pick := func(name, fallback string) string {
@@ -77,12 +82,11 @@ func brandFaviconSVG() []byte {
 			}
 			return fallback
 		}
-		background = pick(theme.PageBackground, background)
-		plate = pick(theme.PageBannerTop, plate)
-		accent = pick(theme.PageAccent, accent)
-		foreground = pick(theme.PageForeground, foreground)
+		plate = pick(theme.PageAccent, plate)
+		plateEnd = pick(theme.PageBannerBottom, plateEnd)
+		ink = pick(theme.PageForeground, ink)
 	}
-	return []byte(fmt.Sprintf(faviconSVG, background, plate, plate, accent, faviconMarkCells(), foreground))
+	return []byte(fmt.Sprintf(faviconSVG, plate, plateEnd, ink, ink, faviconMarkCells()))
 }
 
 // brandFavicon answers GET /favicon.ico with the embedded SVG.
