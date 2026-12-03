@@ -8,11 +8,15 @@ import (
 	"strings"
 )
 
+// mcpPrivatePromptOut receives the private-server question (tests capture it).
+var mcpPrivatePromptOut io.Writer = os.Stderr
+
 // mcpPrivatePrompt asks once per process before a private MCP server's results
 // reach a remote main model. The runtime remembers the answer; --yes skips the
-// hook entirely, and a non-interactive run refuses it.
+// hook entirely, and a run that cannot read an answer refuses it without
+// printing an unanswerable question.
 func mcpPrivatePrompt(server string) (bool, error) {
-	return confirmMCPPrivate(server, stdinIsTTY(), os.Stdin, os.Stderr)
+	return confirmMCPPrivate(server, stdinIsTTY(), os.Stdin, mcpPrivatePromptOut)
 }
 
 // confirmMCPPrivate reads the y/n answer for one private MCP server. The prompt
