@@ -66,22 +66,29 @@
   flex-wrap: wrap;
 }
 
-/* WEB-27 P5: the real Konsolai pixel-prompt brand mark. */
+/* WEB-29 T4: the real Konsolai K mark. The SVG draws the plate, gradient and
+   ring; this wrapper only sizes it, and the attention tone retints the plate
+   through inherited custom properties so the K/ring ink stays brand-fg. */
 .brand-mark {
   display: grid;
   place-items: center;
-  color: var(--brand-fg);
-  background: linear-gradient(140deg, var(--accent), var(--brand-end));
   border-radius: var(--radius-sm);
-  box-shadow: 0 0 0 1px var(--border), 0 6px 18px var(--shadow);
 }
 
 .brand-mark svg {
   display: block;
 }
 
-.brand-mark__prompt {
-  fill: currentColor;
+.brand-mark--question {
+  --brand-plate: var(--warn);
+}
+
+.brand-mark--error {
+  --brand-plate: var(--bad);
+}
+
+.brand-mark--working {
+  --brand-plate: var(--ok);
 }
 
 .brand-screen {
