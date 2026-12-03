@@ -89,21 +89,30 @@ select {
   font: inherit;
 }
 
-/* ---- form controls (WEB-27 P2) -------------------------------------------
+/* ---- form controls (WEB-27 P2, WEB-28 Q4) --------------------------------
    ONE global control style: every text-like input, textarea and select is
    readable on its own surface, with a visible border, focus ring and disabled
    state. Labels and descriptions use .field and never tint the control text.
-   Settings (track C) and the folder picker (track D) inherit these rules. */
-input[type="text"],
-input[type="number"],
-input[type="search"],
-input[type="password"],
-input[type="email"],
-input[type="url"],
-input[type="tel"],
-input:not([type]),
-textarea,
-select {
+   Settings (track C) and the folder picker (track D) inherit these rules.
+
+   Q4: every selector here is wrapped in :where() so the rules carry ZERO
+   specificity. The component styles (.sx-input, .sx-select, .sx-search__input,
+   .ws-*, ...) win at equal-or-lower specificity instead of being overridden by
+   this stylesheet when it lands before them in the bundle. The behaviour
+   (:focus-visible, ::placeholder, :disabled, hover, checkbox accent) is kept,
+   but a component may deliberately override it. */
+:where(
+  input[type="text"],
+  input[type="number"],
+  input[type="search"],
+  input[type="password"],
+  input[type="email"],
+  input[type="url"],
+  input[type="tel"],
+  input:not([type]),
+  textarea,
+  select
+) {
   min-height: var(--control-h);
   padding: 0 10px;
   color: var(--input-text);
@@ -116,41 +125,34 @@ select {
   transition: border-color 110ms ease, box-shadow 110ms ease;
 }
 
-textarea {
+:where(textarea) {
   min-height: calc(var(--control-h) * 2);
   padding: 8px 10px;
   line-height: 1.5;
   resize: vertical;
 }
 
-select {
+:where(select) {
   padding-right: 26px;
 }
 
-input::placeholder,
-textarea::placeholder {
+:where(input, textarea)::placeholder {
   color: var(--muted);
   opacity: 1;
 }
 
-input:hover:not(:disabled),
-textarea:hover:not(:disabled),
-select:hover:not(:disabled) {
+:where(input, textarea, select):hover:not(:disabled) {
   border-color: var(--accent-dim);
 }
 
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
+:where(input, textarea, select):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
-input:disabled,
-textarea:disabled,
-select:disabled {
+:where(input, textarea, select):disabled {
   color: var(--faint);
   background: var(--panel-2);
   border-color: var(--border);
@@ -158,8 +160,7 @@ select:disabled {
   cursor: not-allowed;
 }
 
-input[type="checkbox"],
-input[type="radio"] {
+:where(input[type="checkbox"], input[type="radio"]) {
   accent-color: var(--accent);
 }
 
