@@ -827,3 +827,70 @@ test("styles: every styles/*.css file is discovered by the guards", () => {
     assert.ok(existsSync(join(stylesDir, file)), `stylesheet ${file} is not readable`);
   }
 });
+
+// WEB-29 T3: the trajectory never scrolls horizontally, the event body keeps
+// the token column from shrinking the summary, and the inspector tabs/padding
+// fit their column. Structural proof only (no Chromium in this tree).
+function selectorRules(rules: readonly Rule[], selector: string): Rule[] {
+  return rules.filter((rule) => rule.selector.split(",").map((part) => part.trim()).includes(selector));
+}
+
+function mergedDeclarations(rules: readonly Rule[], selector: string): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const rule of selectorRules(rules, selector)) {
+    Object.assign(merged, rule.declarations);
+  }
+  return merged;
+}
+
+test("T3 the event row body and tokens keep the summary inside the list", () => {
+  const rules = topLevelRules(parseCss(appCss()));
+  const body = mergedDeclarations(rules, ".event-row__body");
+  assert.match(body["flex"] ?? "", /^1\s+1\s+auto$/, ".event-row__body flex must be 1 1 auto");
+  assert.equal(body["min-width"], "0", ".event-row__body needs min-width: 0");
+  const list = mergedDeclarations(rules, ".event-list");
+  assert.equal(list["grid-template-columns"], "minmax(0, 1fr)");
+  const item = mergedDeclarations(rules, ".event-list > li");
+  assert.equal(item["min-width"], "0", ".event-list > li needs min-width: 0");
+  const tokens = mergedDeclarations(rules, ".event-row__tokens");
+  assert.equal(tokens["flex"], "none", "tokens must not shrink/grow the body");
+  assert.equal(tokens["text-align"], "right", "tokens are aligned right");
+  assert.equal(tokens["white-space"], "nowrap", "tokens stay on one line");
+});
+
+test("T3 the trajectory and inspector columns never scroll horizontally", () => {
+  const rules = topLevelRules(parseCss(appCss()));
+  const main = mergedDeclarations(rules, ".trajectory__main");
+  assert.equal(main["overflow-x"], "hidden", ".trajectory__main must hide horizontal overflow");
+  const columns = mergedDeclarations(rules, ".trajectory");
+  assert.equal(columns["grid-template-columns"], "minmax(0, 1fr) minmax(320px, 380px)");
+  const inspector = mergedDeclarations(rules, ".inspector");
+  assert.equal(inspector["overflow-x"], "hidden", ".inspector must hide horizontal overflow");
+  const inspectorBody = mergedDeclarations(rules, ".inspector__body");
+  assert.equal(inspectorBody["overflow-x"], "hidden", "inspector bodies wrap instead of scrolling sideways");
+  // The tab row wraps or scrolls without a visible scrollbar: no tab is cut.
+  const tabs = mergedDeclarations(rules, ".inspector .tabs");
+  const wraps = tabs["flex-wrap"] === "wrap";
+  const scrollsHidden = tabs["overflow-x"] === "auto" && tabs["scrollbar-width"] === "none";
+  assert.ok(wraps || scrollsHidden, ".inspector .tabs must wrap or scroll with a hidden scrollbar");
+  // Padding comes from .inspector only; the tab panel adds no side padding.
+  const panel = mergedDeclarations(rules, ".inspector__panel");
+  const padding = panel["padding"] ?? "";
+  const parts = padding.split(/\s+/).filter(Boolean);
+  const leftRightZero = parts.length >= 2 && (parts[1] === "0" || parts[1] === "0px");
+  assert.ok(parts.length === 1 && (parts[0] === "0" || parts[0] === "0px") || leftRightZero || (panel["padding-left"] ?? "").startsWith("0") && (panel["padding-right"] ?? "").startsWith("0"),
+    `.inspector__panel must not add horizontal padding: ${padding || "(none)"}`);
+  const metaRows = mergedDeclarations(rules, ".inspector__meta--rows > div");
+  assert.equal(metaRows["grid-template-columns"], "110px minmax(0, 1fr)", "inspector meta label column is 110px");
+});
+
+test("T3 the dead SVG-era timeline rules are gone", () => {
+  const rules = parseCss(appCss());
+  for (const rule of rules) {
+    assert.ok(!/\.timeline\s+svg/.test(rule.selector), `dead SVG rule: ${rule.selector}`);
+    assert.ok(!rule.selector.includes("timeline__lane-line"), `dead lane-line rule: ${rule.selector}`);
+    if (rule.selector.startsWith(".timeline__bar")) {
+      assert.equal(rule.declarations["fill"], undefined, `dead fill rule on ${rule.selector}`);
+    }
+  }
+});
