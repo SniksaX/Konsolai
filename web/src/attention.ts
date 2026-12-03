@@ -45,6 +45,12 @@ export interface AttentionPalette {
   readonly error: string;
   readonly working: string;
   readonly ink: string;
+  /** Idle plate start (--accent); absent on old fixtures. */
+  readonly accent?: string;
+  /** Idle plate end (--brand-end). */
+  readonly brandEnd?: string;
+  /** Idle K/ring ink (--brand-fg). */
+  readonly brandFg?: string;
 }
 
 /** CssVariableReader reads one CSS custom property (e.g. getComputedStyle). */
@@ -171,13 +177,30 @@ export function titleWithPrefix(prefix: string, title: string): string {
  * badge (data: URI SVG, allowed by the CSP img-src 'self' data:) with the
  * state color while something needs attention.
  */
+function resolvedColor(value: string | undefined): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed !== "currentColor" && !UNRESOLVED_COLOR.test(trimmed);
+}
+
 export function faviconHref(visual: AttentionVisual, palette: AttentionPalette): string {
+  // WEB-29 T4: idle follows the theme palette too: the generated icon is the
+  // same crisp K plate (accent → brand-end gradient, brand-fg ink). Fall back
+  // to the served file only when the colours cannot be resolved.
   if (visual.tone === "idle" || visual.color === null) {
+    const plate = palette.accent;
+    const end = palette.brandEnd;
+    const ink = palette.brandFg;
+    if (resolvedColor(plate) && resolvedColor(end) && resolvedColor(ink)) {
+      return brandMarkDataUri(plate, ink, end);
+    }
     return BASE_FAVICON_HREF;
   }
-  // WEB-27 P5: the generated badge carries the SAME Konsolai pixel prompt mark
-  // as the sidebar/boot logo and the Go favicon (one shared identifier); both
-  // colours come from the theme palette.
+  // WEB-27 P5: the generated badge carries the SAME Konsolai K mark as the
+  // sidebar/boot logo and the Go favicon (one shared identifier); both colours
+  // come from the theme palette.
   return brandMarkDataUri(visual.color, palette.ink);
 }
 
