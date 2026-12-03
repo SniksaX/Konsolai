@@ -58,6 +58,8 @@ export interface Bootstrap {
   readonly appearance?: AppearanceInfo;
   /** v0.8 R3: the process default approval mode. */
   readonly approval_mode?: ApprovalPolicy;
+  /** WEB-30 T2: the runtime store-disabled banner line; absent when healthy. */
+  readonly store_warning?: string;
 }
 
 export interface SessionSummary {
@@ -70,6 +72,8 @@ export interface SessionSummary {
   readonly approval_mode?: ApprovalPolicy;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
+  /** WEB-30 T2: sanitized reason of the session's last failed turn. */
+  readonly last_reason?: string;
 }
 
 export interface ProjectGroup {
@@ -161,6 +165,8 @@ export interface SessionDetail {
   readonly approval_mode?: ApprovalPolicy;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
+  /** WEB-30 T2: sanitized reason of the session's last failed turn. */
+  readonly last_reason?: string;
 }
 
 /** WEB-25 G3: request timing for one model call / tool call. */
