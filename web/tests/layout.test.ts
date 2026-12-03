@@ -156,3 +156,11 @@ test("Q17 shouldStickToBottom only when the view is within the threshold of the 
   assert.equal(shouldStickToBottom(Number.NaN, 400, 1000), false);
   assert.equal(shouldStickToBottom(0, Number.NaN, 1000), false);
 });
+
+test("Q14 the App attention palette uses B's canvas colour resolver", () => {
+  const source = readFileSync(fileURLToPath(new URL("../src/App.tsx", import.meta.url)), "utf8");
+  assert.match(source, /canvasColorResolver\(document\)/, "App must build the resolver from the document canvas");
+  assert.match(source, /resolveAttentionPalette\(\s*canvasColorResolver\(document\)\s*\)/);
+  assert.match(source, /typeof document !== "undefined"/, "keep the SSR guard");
+  assert.equal(source.includes("getComputedStyle"), false, "no raw getComputedStyle colour reader");
+});
