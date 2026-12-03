@@ -19,6 +19,31 @@ import (
 	"github.com/creack/pty"
 )
 
+// w26Buffer is a goroutine-safe capture target for the PTY readers and the
+// prompt poller.
+type w26Buffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *w26Buffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *w26Buffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *w26Buffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
 type w26IO struct {
 	stdinTTY  bool
 	stdoutTTY bool
@@ -42,7 +67,7 @@ func w26Run(t *testing.T, bin, endpoint string, allowRemoteConfig bool, params w
 	cmd.Dir = t.TempDir()
 	cmd.Env = allowRemoteChildEnv(t, endpoint, allowRemoteConfig)
 
-	var outBuf, errBuf bytes.Buffer
+	var outBuf, errBuf w26Buffer
 	var ptyFiles []*os.File
 	openPTY := func() (*os.File, *os.File) {
 		m, s, err := pty.Open()
@@ -81,7 +106,7 @@ func w26Run(t *testing.T, bin, endpoint string, allowRemoteConfig bool, params w
 		cmd.Stderr = &errBuf
 	}
 	var readers sync.WaitGroup
-	readPTY := func(m *os.File, dst *bytes.Buffer) {
+	readPTY := func(m *os.File, dst *w26Buffer) {
 		readers.Add(1)
 		go func() {
 			defer readers.Done()
