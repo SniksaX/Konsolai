@@ -156,7 +156,7 @@ The first remote call in a process asks once on the terminal:
 this sends your prompts and file contents to api.openai.com [y/N]:
 ```
 
-In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. A one-shot run reads the answer from stdin. The remote-model confirmation is never skipped by `--yes` or `/yes`: a non-interactive run refuses the remote model before sending anything (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and an interactive run asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for the rest of the process: an agreed remote model is not asked again, and a decline refuses every remote model until the process exits. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
+In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for the rest of the process: an agreed remote model is not asked again, and a decline refuses every remote model until the process exits. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
 
 A non-interactive run (cron, CI, a script) cannot answer that question, so it refuses the remote model before sending anything. To opt in explicitly for that process, pass the root flag `--allow-remote`; it is a command-line flag, not a config key:
 
@@ -164,7 +164,16 @@ A non-interactive run (cron, CI, a script) cannot answer that question, so it re
 konsolai --allow-remote "review this diff"
 ```
 
-The flag is the user's explicit consent for that process only, remembered like a yes. It answers no other question (plans and the never-auto write questions keep their own rules), a TTY still asks the explicit question even with the flag, `privacy.allow_remote: false` still refuses before anything is sent, and an explicit decline already given in the same process is not overridden. `konsolai web` always asks in the page, so the flag is not needed there.
+The flag is the user's explicit consent for that process only, remembered like a yes. It answers no other question (plans and the never-auto write questions keep their own rules), a run that can read an answer (a terminal on stdin) still asks the explicit question even with the flag, `privacy.allow_remote: false` still refuses before anything is sent, and an explicit decline already given in the same process is not overridden. `konsolai web` always asks in the page, so the flag is not needed there.
+
+A refused remote model stops the run before any provider request with the documented refusal exit code **6** (the same code a refused code-running write uses). In a pipeline the shell reports the exit code of the last command; ask for Konsolai's own code with `${PIPESTATUS[0]}` in bash:
+
+```sh
+konsolai "review this diff" </dev/null | cat
+echo "${PIPESTATUS[0]}"   # 6 when the remote consent refused the run
+konsolai --allow-remote "review this diff" </dev/null | cat
+```
+
 
 What leaves the machine is the prompts and the file contents a turn attaches, plus the model's replies. `config.yaml` stays local, and the key goes only into the `Authorization` header for that host. A key over plain HTTP to a non-local host is refused; use HTTPS.
 
