@@ -1,9 +1,11 @@
-// WEB-24 F11: attention signals — the sidebar logo marker, the browser tab
+// WEB-24 F11 / WEB-27 P5: attention signals — the sidebar logo marker, the browser tab
 // favicon/title, and the short ding with an on/off preference stored only in
 // the page's own settings storage. Pure helpers + an injectable player keep the
 // tests free of real audio.
 
 /** The real icon Track E serves at GET /favicon.ico (same-origin). */
+import { brandMarkDataUri } from "./brandMark.ts";
+
 export const BASE_FAVICON_HREF = "/favicon.ico";
 
 /** Page-setting storage key for the ding preference (no config key). */
@@ -62,9 +64,9 @@ export function faviconHref(visual: AttentionVisual): string {
   if (visual.tone === "idle" || visual.color === null) {
     return BASE_FAVICON_HREF;
   }
-  const glyph = visual.tone === "question" ? "?" : visual.tone === "error" ? "!" : "•";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="${visual.color}"/><text x="32" y="43" font-family="system-ui,sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b0a07">${glyph}</text></svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  // WEB-27 P5: the generated badge carries the SAME Konsolai pixel prompt mark
+  // as the sidebar/boot logo and the Go favicon (one shared identifier).
+  return brandMarkDataUri(visual.color);
 }
 
 /** shouldDing plays at most once per question id. */
