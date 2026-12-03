@@ -3,6 +3,7 @@ import type { Bootstrap, ProjectGroup, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx, formatAge, statusLabel } from "../format";
 import "../styles/sidebar.css";
+import { BrandMark } from "../brand";
 import {
   IconCheck,
   IconChevron,
@@ -10,7 +11,6 @@ import {
   IconEdit,
   IconFolder,
   IconGear,
-  IconLogo,
   IconPlus,
   IconSearch,
   IconStop,
@@ -118,7 +118,7 @@ export function Sidebar({
           title={attentionTone === "idle" ? "Konsolai" : attentionTone === "question" ? "waiting for your answer" : attentionTone === "error" ? "attention needed" : "working"}
           aria-hidden="true"
         >
-          <IconLogo size={22} />
+          <BrandMark size={22} />
         </span>
         <span className="brand-text">
           <strong>Konsolai</strong>
