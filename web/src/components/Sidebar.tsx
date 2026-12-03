@@ -332,7 +332,6 @@ export function Sidebar({
                             className={cx("session-item", session.id === selectedId && "session-item--active")}
                             onClick={() => {
                               onSelect(session.id);
-                              onClose();
                             }}
                             aria-current={session.id === selectedId ? "page" : undefined}
                           >
