@@ -118,7 +118,7 @@ test("Q5: changing the palette colours changes the badge without changing the ma
   const second = decodeURIComponent(brandMarkDataUri("warn-two", "ink-two"));
   assert.notEqual(first, second);
   assert.match(first, /fill="warn-one"/);
-  assert.match(first, /fill="warn-two"/);
+  assert.match(second, /fill="warn-two"/);
   assert.match(first, /data-mark="konsolai-k"/);
   assert.match(second, /data-mark="konsolai-k"/);
   assert.equal((first.match(/<rect/g) ?? []).length, (second.match(/<rect/g) ?? []).length);
