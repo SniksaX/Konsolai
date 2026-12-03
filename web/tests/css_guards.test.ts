@@ -6,8 +6,13 @@
 //   - P2: every text-like input, textarea and select has ONE global readable
 //     style (input variables, visible focus ring, placeholder, disabled state),
 //     and .field label styling never tints the control text.
+//   - Q4: the global control rules are zero-specificity (:where) so the
+//     component styles (e.g. .sx-search__input) win; app.css is imported
+//     before App so the component stylesheets land after it; and the built
+//     internal/web/dist/assets/app.css keeps the app.css default block before
+//     the component rules.
 //   - Default: the committed pre-bootstrap default in app.css is the amber
-//     palette; index.html carries the same inline :root so nothing flashes.
+//     palette (index.html carries no inline style: the strict CSP forbids it).
 //
 // The raw-colour and undefined-variable guards are in css_theme_guards.test.ts
 // (they also cover the other tracks' stylesheets at merge time).
@@ -140,6 +145,20 @@ function splitSelectors(selector: string): string[] {
   return parts;
 }
 
+/** expandedParts returns a selector list plus the parts of any :where(...) wrapper. */
+function expandedParts(selector: string): string[] {
+  const parts = splitSelectors(selector);
+  const expanded: string[] = [];
+  for (const part of parts) {
+    expanded.push(part);
+    const match = /^:where\(([\s\S]*)\)$/.exec(part.trim());
+    if (match !== null) {
+      expanded.push(...splitSelectors(match[1] as string));
+    }
+  }
+  return expanded;
+}
+
 function appCss(): string {
   return readFileSync(join(stylesDir, "app.css"), "utf8");
 }
@@ -249,10 +268,11 @@ test("P2: ONE global readable control style covers every text-like control", () 
   ];
   for (const selector of wanted) {
     // The base "font: inherit" rule names the controls too; find the ONE
-    // global control rule (the one that paints the input background).
+    // global control rule (the one that paints the input background). Its
+    // selectors are zero-specificity :where(...) lists, so expand them.
     const rule = rules.find(
       (candidate) =>
-        splitSelectors(candidate.selector).includes(selector) &&
+        expandedParts(candidate.selector).includes(selector) &&
         (candidate.declarations["background"] ?? candidate.declarations["background-color"] ?? "").includes(
           "var(--input-bg)",
         ),
@@ -282,15 +302,15 @@ test("P2: ONE global readable control style covers every text-like control", () 
 
   const focus = rules.find(
     (candidate) =>
-      splitSelectors(candidate.selector).some((part) => part.endsWith(":focus-visible")) &&
-      splitSelectors(candidate.selector).some((part) => part.startsWith("input")) &&
+      expandedParts(candidate.selector).some((part) => part.endsWith(":focus-visible")) &&
+      expandedParts(candidate.selector).some((part) => part.startsWith("input")) &&
       (candidate.declarations["outline"] ?? "").includes("var(--focus-ring)"),
   );
   assert.ok(focus, "controls have no :focus-visible ring using var(--focus-ring)");
   assert.ok(
     rules.some(
       (candidate) =>
-        splitSelectors(candidate.selector).some((part) => part.includes("::placeholder")) &&
+        expandedParts(candidate.selector).some((part) => part.includes("::placeholder")) &&
         (candidate.declarations["color"] ?? "").length > 0 &&
         candidate.declarations["opacity"] === "1",
     ),
@@ -299,7 +319,7 @@ test("P2: ONE global readable control style covers every text-like control", () 
   assert.ok(
     rules.some(
       (candidate) =>
-        splitSelectors(candidate.selector).some((part) => part.endsWith(":disabled")) &&
+        expandedParts(candidate.selector).some((part) => part.endsWith(":disabled")) &&
         (candidate.declarations["color"] ?? "").includes("var(--faint)") &&
         (candidate.declarations["background"] ?? "").includes("var(--panel-2)"),
     ),
@@ -369,6 +389,282 @@ test("default: index.html carries the same inline pre-bootstrap variables", () =
     assert.equal(inlineRoot[name], value, `index.html inline ${name} differs from app.css :root`);
   }
   assert.ok(inlineRoot["--bg"] !== undefined, "index.html inline block has no --bg");
+});
+
+/** specificity computes a selector's (ids, classes, elements) specificity. */
+function specificity(selector: string): readonly [number, number, number] {
+  let ids = 0;
+  let classes = 0;
+  let elements = 0;
+  const text = selector.trim();
+  let index = 0;
+  const readBalanced = (openIndex: number): string => {
+    let depth = 1;
+    let cursor = openIndex + 1;
+    while (cursor < text.length && depth > 0) {
+      if (text[cursor] === "(") {
+        depth += 1;
+      } else if (text[cursor] === ")") {
+        depth -= 1;
+      }
+      cursor += 1;
+    }
+    return text.slice(openIndex + 1, cursor - 1);
+  };
+  const addMax = (inner: string): void => {
+    const parts = splitSelectors(inner);
+    if (parts.length === 0) {
+      return;
+    }
+    const specs = parts.map((part) => specificity(part));
+    const best = specs.reduce((a, b) => (compareSpecificity(a, b) >= 0 ? a : b));
+    ids += best[0];
+    classes += best[1];
+    elements += best[2];
+  };
+  while (index < text.length) {
+    const ch = text[index] as string;
+    if (ch === "#") {
+      ids += 1;
+      index += 1;
+      while (index < text.length && /[-_a-zA-Z0-9]/.test(text[index] as string)) {
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === ".") {
+      classes += 1;
+      index += 1;
+      while (index < text.length && /[-_a-zA-Z0-9]/.test(text[index] as string)) {
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      classes += 1;
+      let depth = 1;
+      index += 1;
+      while (index < text.length && depth > 0) {
+        if (text[index] === "[") {
+          depth += 1;
+        } else if (text[index] === "]") {
+          depth -= 1;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === ":") {
+      const isElement = text[index + 1] === ":";
+      const start = index + (isElement ? 2 : 1);
+      let cursor = start;
+      while (cursor < text.length && /[-_a-zA-Z0-9]/.test(text[cursor] as string)) {
+        cursor += 1;
+      }
+      const name = text.slice(start, cursor);
+      if (text[cursor] === "(") {
+        const inner = readBalanced(cursor);
+        cursor += inner.length + 2;
+        if (name === "where") {
+          // :where() always contributes zero specificity.
+        } else if (name === "not" || name === "is" || name === "has" || name === "matches") {
+          addMax(inner);
+        } else {
+          classes += 1;
+        }
+      } else {
+        if (isElement) {
+          elements += 1;
+        } else {
+          classes += 1;
+        }
+      }
+      index = cursor;
+      continue;
+    }
+    if (/[a-zA-Z]/.test(ch)) {
+      let cursor = index;
+      while (cursor < text.length && /[-_a-zA-Z0-9]/.test(text[cursor] as string)) {
+        cursor += 1;
+      }
+      const name = text.slice(index, cursor);
+      if (name.length > 0 && text[cursor] !== "(") {
+        elements += 1;
+      }
+      index = cursor;
+      continue;
+    }
+    index += 1;
+  }
+  return [ids, classes, elements];
+}
+
+function compareSpecificity(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  for (let i = 0; i < 3; i += 1) {
+    const left = a[i] as number;
+    const right = b[i] as number;
+    if (left !== right) {
+      return left - right;
+    }
+  }
+  return 0;
+}
+
+function specificityScore(selector: string): number {
+  const [ids, classes, elements] = specificity(selector);
+  return ids * 10000 + classes * 100 + elements;
+}
+
+/** controlSelectors returns the selector parts of the ONE global control rule. */
+function globalControlRules(rules: Rule[]): Rule[] {
+  return rules.filter(
+    (rule) =>
+      (rule.declarations["background"] ?? rule.declarations["background-color"] ?? "").includes("var(--input-bg)") ||
+      rule.declarations["min-height"]?.includes("var(--control-h)") === true,
+  );
+}
+
+/** matchesASearchInput reports whether a simple selector can hit input[type=search]. */
+function matchesASearchInput(selector: string): boolean {
+  const text = selector.trim();
+  if (text.startsWith(":where(")) {
+    const inner = text.slice(":where(".length, -1);
+    return splitSelectors(inner).some((part) => matchesASearchInput(part));
+  }
+  if (findMatchingBracket(text, "]") >= 0) {
+    return /^\s*input\b/.test(text) && /type\s*=\s*["']?search/.test(text) && !/::|:hover|:focus|:disabled|:not\(\[type/.test(text);
+  }
+  return false;
+}
+
+function findMatchingBracket(text: string, close: string): number {
+  let depth = 0;
+  const open = close === "]" ? "[" : "(";
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === open) {
+      depth += 1;
+    } else if (text[i] === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+test("Q4(a): every global control selector is wrapped in :where()", () => {
+  const app = parseCss(appCss());
+  const controlRules = globalControlRules(app);
+  assert.ok(controlRules.length > 0, "no global control rule found in app.css");
+  for (const rule of controlRules) {
+    for (const part of splitSelectors(rule.selector)) {
+      assert.match(part, /^:where\(/, `global control selector is not zero-specificity: ${part}`);
+    }
+  }
+  // The focus/placeholder/disabled behaviour is preserved as zero-specificity
+  // global rules too (a component can still override them deliberately).
+  for (const rule of app) {
+    for (const part of splitSelectors(rule.selector)) {
+      if (!/^:where\(|^\s*(input|textarea|select)\b/.test(part)) {
+        continue;
+      }
+      const mentionsControl = /(input|textarea|select)/.test(part);
+      const declaresGlobalControl = Object.keys(rule.declarations).some((property) =>
+        ["outline", "box-shadow", "min-height", "caret-color", "accent-color", "resize"].includes(property) ||
+        (property === "color" && (rule.declarations["color"] ?? "").includes("var(--faint)")) ||
+        (property === "opacity" && (rule.declarations["opacity"] ?? "") === "1"),
+      );
+      if (mentionsControl && declaresGlobalControl) {
+        assert.match(part, /^:where\(/, `control behaviour selector is not zero-specificity: ${part}`);
+      }
+    }
+  }
+  // A bare component class must be able to win: .sx-search__input is (0,1,0).
+  assert.ok(specificityScore(".sx-search__input") > 0);
+});
+
+test("Q4(a): the global control rules compute to zero specificity", () => {
+  const app = parseCss(appCss());
+  for (const rule of globalControlRules(app)) {
+    for (const part of splitSelectors(rule.selector)) {
+      assert.equal(specificityScore(part), 0, `global control selector keeps specificity: ${part}`);
+    }
+  }
+});
+
+test("Q4(b): main.tsx imports app.css BEFORE App", () => {
+  const main = readFileSync(join(webRoot, "src", "main.tsx"), "utf8");
+  const cssImport = main.indexOf('import "./styles/app.css"');
+  const appImport = main.indexOf('import { App } from "./App"');
+  assert.ok(cssImport >= 0, "main.tsx does not import app.css");
+  assert.ok(appImport >= 0, "main.tsx does not import App");
+  assert.ok(cssImport < appImport, "app.css is imported after App, so it lands LAST in the bundle and overrides the component stylesheets");
+});
+
+test("Q4(b): .sx-search__input padding-left wins the bundle cascade", () => {
+  // Bundle order after the main.tsx fix: app.css (imported by main first), then
+  // the component stylesheets pulled in by App's import graph.
+  const order = ["app.css", "settings.css", "picker.css", "sidebar.css"];
+  const rules: Array<{ order: number; specificity: number; value: string }> = [];
+  for (const [index, file] of order.entries()) {
+    const text = readFileSync(join(stylesDir, file), "utf8");
+    for (const rule of parseCss(text)) {
+      const parts = splitSelectors(rule.selector);
+      let value: string | undefined;
+      if (rule.declarations["padding-left"] !== undefined) {
+        value = rule.declarations["padding-left"];
+      } else if (rule.declarations["padding"] !== undefined) {
+        const partsOfPadding = (rule.declarations["padding"] as string).trim().split(/\s+/);
+        value = partsOfPadding.length >= 3 ? (partsOfPadding[3] as string) : partsOfPadding[0];
+        if (partsOfPadding.length === 2) {
+          value = partsOfPadding[0];
+        }
+        if (value === "0") {
+          value = partsOfPadding[0];
+        }
+      }
+      if (value === undefined) {
+        continue;
+      }
+      const selector = parts.find((part) => part === ".sx-search__input" || matchesASearchInput(part));
+      if (selector === undefined) {
+        continue;
+      }
+      rules.push({ order: index, specificity: specificityScore(selector), value });
+    }
+  }
+  let winner: { order: number; specificity: number; value: string } | null = null;
+  for (const candidate of rules) {
+    if (
+      winner === null ||
+      candidate.specificity > winner.specificity ||
+      (candidate.specificity === winner.specificity && candidate.order >= winner.order)
+    ) {
+      winner = candidate;
+    }
+  }
+  assert.ok(winner !== null, "no rule sets the search input padding");
+  assert.equal(winner.value, "32px", `.sx-search__input padding-left lost the cascade (winner ${JSON.stringify(winner)})`);
+});
+
+test("Q4(c): the built app.css keeps the default block before the component rules", () => {
+  const distCss = join(webRoot, "..", "internal", "web", "dist", "assets", "app.css");
+  assert.ok(existsSync(distCss), "the built internal/web/dist/assets/app.css is missing");
+  const text = readFileSync(distCss, "utf8");
+  const root = text.search(/:root\s*\{/);
+  assert.ok(root >= 0, "the built app.css has no :root default block");
+  for (const marker of [".sx-", ".ws-pane", ".project__collapse"]) {
+    const index = text.indexOf(marker);
+    assert.ok(index >= 0, `the built app.css has no ${marker} rule`);
+    assert.ok(
+      root < index,
+      `the app.css :root default comes AFTER the first ${marker} rule; the Lead must rebuild internal/web/dist after merging track B`,
+    );
+  }
 });
 
 test("styles: every styles/*.css file is discovered by the guards", () => {
