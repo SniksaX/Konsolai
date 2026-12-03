@@ -358,7 +358,10 @@ func run() int {
 	// One corestate runtime per process: the remote decision, the MCP private
 	// answers and the llm policy memory live here and are passed down. The REPL
 	// installs its own prompt hook on top of it while it runs.
-	rtOpts := corestate.Options{RemoteInteractive: stdinIsTTY}
+	rtOpts := corestate.Options{
+		RemoteInteractive: func() bool { return promptAnswerable(ui.PromptLineFromEditor() != nil, stdinIsTTY()) },
+		RemoteCommandHint: isRepl,
+	}
 	if !isRepl {
 		rtOpts.RemotePrompt = func(host string) (bool, error) { return interactor.AskRemote(ctx, host) }
 	}
@@ -373,7 +376,7 @@ func run() int {
 	if mcpRT != nil {
 		mcpRT.SetRuntime(rt)
 	}
-	if !isRepl && stdinIsTTY() {
+	if !isRepl && promptAnswerable(ui.PromptLineFromEditor() != nil, stdinIsTTY()) {
 		runner.MCPPrivateConfirm = func(server string) (bool, error) {
 			return interactor.AskMCPPrivate(ctx, server)
 		}
