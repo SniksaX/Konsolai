@@ -127,3 +127,64 @@ export function sidebarNavigatesClose(windowWidth: number): boolean {
 export function sidebarTogglePersists(windowWidth: number): boolean {
   return !isOverlayLayout(windowWidth);
 }
+
+// ---- WEB-28 Q9a: Escape key policy ---------------------------------------
+
+export interface EscState {
+  readonly menuOpen: boolean;
+  readonly settingsOpen: boolean;
+  readonly pickerOpen: boolean;
+  readonly shortcutsOpen: boolean;
+  readonly dialogOpen: boolean;
+  /** Focus is in an input/textarea/select (or contenteditable). */
+  readonly focusInField: boolean;
+  /** That focused field is the composer textarea. */
+  readonly focusIsComposer: boolean;
+  readonly turnActive: boolean;
+}
+
+export type EscAction = "close-menu" | "close-shortcuts" | "stop-turn" | "none";
+
+/**
+ * WEB-28 Q9a: Esc never stops a running turn while a menu/dialog/panel is open
+ * or another field is focused. The menu closes first, then shortcuts, then any
+ * open modal/field swallows Esc, and only the composer/body can stop the turn.
+ */
+export function escAction(state: EscState): EscAction {
+  if (state.menuOpen) {
+    return "close-menu";
+  }
+  if (state.shortcutsOpen) {
+    return "close-shortcuts";
+  }
+  if (state.settingsOpen || state.pickerOpen || state.dialogOpen) {
+    return "none";
+  }
+  if (state.focusInField && !state.focusIsComposer) {
+    return "none";
+  }
+  if (state.turnActive) {
+    return "stop-turn";
+  }
+  return "none";
+}
+
+// ---- WEB-28 Q17: chat auto-scroll stickiness ------------------------------
+
+/**
+ * shouldStickToBottom is true when the view is within `threshold` px of the
+ * real bottom (or cannot scroll at all). ChatView only auto-scrolls on new
+ * deltas when this was true before the update; sending always re-sticks.
+ */
+export function shouldStickToBottom(
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+  threshold = 80,
+): boolean {
+  if (![scrollTop, clientHeight, scrollHeight, threshold].every((value) => Number.isFinite(value))) {
+    return false;
+  }
+  const max = Math.max(0, scrollHeight - clientHeight);
+  return max - scrollTop <= threshold;
+}
