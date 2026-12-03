@@ -42,6 +42,7 @@ func (s *Store) RecordLLMCall(ctx context.Context, sessionID string, call LLMCal
 	defer cancel()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
+		storeWriteError("llm_calls", "insert", err)
 		return 0, fmt.Errorf("store: record llm call: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
@@ -67,9 +68,11 @@ func (s *Store) RecordLLMCall(ctx context.Context, sessionID string, call LLMCal
 		call.FirstTokenMS, call.GenerationMS, call.PromptTokens, call.CompletionTokens,
 		call.ReasoningTokens, call.ReasoningText, nullableJSON(call.ToolCalls))
 	if err != nil {
+		storeWriteError("llm_calls", "insert", err)
 		return 0, fmt.Errorf("store: record llm call: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
+		storeWriteError("llm_calls", "insert_commit", err)
 		return 0, fmt.Errorf("store: record llm call: commit: %w", err)
 	}
 	return seq, nil
