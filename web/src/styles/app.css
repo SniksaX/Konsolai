@@ -1822,6 +1822,18 @@ kbd.kbd {
   border-radius: var(--radius);
 }
 
+.boot__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.boot__brand .brand-mark {
+  width: 34px;
+  height: 34px;
+}
+
 .boot__mark {
   display: grid;
   place-items: center;
