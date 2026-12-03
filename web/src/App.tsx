@@ -29,6 +29,7 @@ import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import {
   initialSidebarOpen,
+  isOverlayLayout,
   nextDetailsPanelOpen,
   readSidebarPreference,
   shellClass,
@@ -427,10 +428,23 @@ export function App(): React.ReactElement {
       }
     });
   }
-  // WEB-27 P1: persist every user choice and follow breakpoint crossings.
-  React.useEffect(() => {
-    writeSidebarPreference(sidebarStorage(), sidebarOpen);
-  }, [sidebarOpen]);
+  // WEB-28 Q6: only explicit user toggles (wide layout) are persisted; mount,
+  // resize and navigation never write the preference.
+  const toggleSidebar = React.useCallback((next: boolean | null): void => {
+    setSidebarOpen((previous) => {
+      const value = next === null ? !previous : next;
+      if (typeof window !== "undefined" && !isOverlayLayout(window.innerWidth)) {
+        writeSidebarPreference(sidebarStorage(), value);
+      }
+      return value;
+    });
+  }, []);
+  const closeSidebarForNavigation = React.useCallback((): void => {
+    if (typeof window !== "undefined" && isOverlayLayout(window.innerWidth)) {
+      setSidebarOpen(false);
+    }
+  }, []);
+  // WEB-27 P1: follow breakpoint crossings (never persists).
   React.useEffect(() => {
     writeCollapsedProjects(sidebarStorage(), collapsedProjects);
   }, [collapsedProjects]);
@@ -1925,15 +1939,15 @@ export function App(): React.ReactElement {
     selectedIdRef.current = sessionId;
     setSelectedId(sessionId);
     setTab("chat");
-    setSidebarOpen(false);
+    closeSidebarForNavigation();
     setPanelOpen(true);
-  }, []);
+  }, [closeSidebarForNavigation]);
 
   const selectSession = React.useCallback((id: string): void => {
     setSelectedId(id);
-    setSidebarOpen(false);
+    closeSidebarForNavigation();
     setTab("chat");
-  }, []);
+  }, [closeSidebarForNavigation]);
 
   // New session stays available while other sessions run (R8): it only clears
   // the selection and prepares a fresh draft live state.
@@ -1944,9 +1958,9 @@ export function App(): React.ReactElement {
     setTrajectoryError(null);
     setAnswering(false);
     setTab("chat");
-    setSidebarOpen(false);
+    closeSidebarForNavigation();
     setLiveBySession((previous) => withState(previous, DRAFT_SESSION_KEY, () => createLiveState(), () => createLiveState()));
-  }, []);
+  }, [closeSidebarForNavigation]);
 
   // R5: "Open folder…" and the picker switch the current workspace; the next
   // "New session" starts there (POST /api/turns carries its workspace).
@@ -1982,10 +1996,10 @@ export function App(): React.ReactElement {
 
   const openSettings = React.useCallback((): void => {
     setSettingsOpen(true);
-    setSidebarOpen(false);
+    closeSidebarForNavigation();
     setMenuOpen(false);
     loadSettings();
-  }, [loadSettings]);
+  }, [loadSettings, closeSidebarForNavigation]);
 
   // WEB-24 F1: both running controls drive the one right-hand Details panel.
   const requestDetailsPanel = React.useCallback((request: "toggle" | "open" | "close"): void => {
@@ -2579,7 +2593,7 @@ export function App(): React.ReactElement {
 
 
   return (
-    <div className={shellClass(sidebarOpen)}>
+    <div className={shellClass(sidebarOpen, panelOpen)}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -2592,7 +2606,7 @@ export function App(): React.ReactElement {
         onSelect={selectSession}
         onNewSession={newSession}
         onClose={() => {
-          setSidebarOpen(false);
+          toggleSidebar(false);
         }}
         onRenameSession={beginRename}
         onDeleteSession={requestDeleteSession}
@@ -2657,7 +2671,7 @@ export function App(): React.ReactElement {
           onOpenSettings={openSettings}
           onTab={setTab}
           onToggleSidebar={() => {
-            setSidebarOpen((open) => !open);
+            toggleSidebar(null);
           }}
           onNewSession={newSession}
           onStop={stopTurn}
