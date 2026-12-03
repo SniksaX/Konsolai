@@ -471,3 +471,54 @@ test("P4 narrow windows: navigation markup is CSS-only tabs", () => {
   assert.match(html, /aria-current="true"/);
   assert.match(html, /aria-label="Open settings navigation"/);
 });
+
+test("Q7 every boolean configuration row exposes its real checkbox inside a label", () => {
+  const config = {
+    sections: [
+      {
+        name: "ui",
+        keys: [
+          {
+            key: "ui.banner",
+            value: true,
+            default: true,
+            type: "switch",
+            description: "Draw the wordmark",
+            source: "file",
+            editable: true,
+            restart_needed: false,
+          },
+          {
+            key: "ui.stats",
+            value: false,
+            default: true,
+            type: "switch",
+            description: "Print the stats line",
+            source: "file",
+            editable: true,
+            restart_needed: false,
+          },
+        ],
+      },
+    ],
+  } as unknown as ConfigResponse;
+  const html = render({ config });
+  // The wrapper is a real <label for=...>, not a span with an invisible probe.
+  assert.equal(html.includes('<span class="sx-switch"'), false);
+  for (const [keyName, id] of [
+    ["ui.banner", "sx-key-ui-banner"],
+    ["ui.stats", "sx-key-ui-stats"],
+  ]) {
+    const label = new RegExp(`<label class="sx-switch"[^>]*for="${id}"[^>]*>`);
+    assert.match(html, label, `${keyName} has no label for its switch`);
+    // The label wraps the visible track and the input it points at.
+    const wrapped = new RegExp(`<label class="sx-switch"[^>]*for="${id}"[^>]*>[\s\S]*?<input[^>]*id="${id}"[^>]*role="switch"[^>]*>[\s\S]*?sx-switch__track[\s\S]*?</label>`);
+    assert.match(html, wrapped, `${keyName} switch is not wrapped by its label`);
+  }
+  // Every boolean row is labelled: one label-for per switch input with an aria-label.
+  const switches = html.match(/<input[^>]*role="switch"[^>]*>/g) ?? [];
+  assert.equal(switches.length, 2);
+  for (const input of switches) {
+    assert.match(input, /aria-label="ui\.(banner|stats) toggle"/);
+  }
+});
