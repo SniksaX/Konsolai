@@ -73,7 +73,7 @@ func TestRemoteCallPolicyWithoutAllowRemoteRefusesNonInteractive(t *testing.T) {
 		t.Fatal("a non-interactive run without --allow-remote approved the remote call")
 	}
 	msg := err.Error()
-	for _, want := range []string{"--allow-remote", allowRemoteHost, "non-interactive"} {
+	for _, want := range []string{"--allow-remote", allowRemoteHost, "this run cannot read an answer (stdin is not a terminal)"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("refusal %q misses %q", msg, want)
 		}
