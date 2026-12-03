@@ -28,6 +28,7 @@ import {
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import {
+  escAction,
   initialSidebarOpen,
   isOverlayLayout,
   nextDetailsPanelOpen,
@@ -73,13 +74,14 @@ import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePrefer
 import { readWorkspaces } from "./workspace";
 import {
   configKeyValue,
-  patchModelLocally,
   probeStatusText,
   readAbout,
   readConfigModels,
   readConfigResponse,
   readProfiles,
   readSecrets,
+  reloadModels,
+  saveModelAndReload,
   updateConfigValue,
 } from "./config";
 import {
@@ -399,6 +401,11 @@ export function App(): React.ReactElement {
   const activeApiMissingRef = React.useRef(false);
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
   const dialogOpenRef = React.useRef(false);
+  const menuOpenRef = React.useRef(false);
+  const settingsOpenRef = React.useRef(false);
+  const pickerOpenRef = React.useRef(false);
+  const shortcutsOpenRef = React.useRef(false);
+  const turnActiveRef = React.useRef(false);
   const commandIdRef = React.useRef(0);
   const lastFrameAtRef = React.useRef(Date.now());
   const healBusyRef = React.useRef(false);
@@ -468,7 +475,11 @@ export function App(): React.ReactElement {
   }, []);
   selectedIdRef.current = selectedId;
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
-  dialogOpenRef.current = deleteTarget !== null || clearOpen;
+  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null;
+  menuOpenRef.current = menuOpen;
+  settingsOpenRef.current = settingsOpen;
+  pickerOpenRef.current = pickerOpen;
+  shortcutsOpenRef.current = showShortcuts;
   liveBySessionRef.current = liveBySession;
   activeTurnsRef.current = activeTurns;
   stoppingRef.current = stoppingIds;
@@ -482,6 +493,7 @@ export function App(): React.ReactElement {
   const selectedKey = sessionKey(selectedId);
   const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
+  turnActiveRef.current = turnActive;
   const waitingForAnswer = live.question !== null || (turnForSession(activeTurns, selectedId)?.pending_question ?? null) !== null;
   const totalRunning = runningCount(activeTurns, liveBySession);
   const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
@@ -895,10 +907,9 @@ export function App(): React.ReactElement {
       setModelBusy(name);
       void client
         .deleteModel(name)
-        .then(() => {
-          setModelsData((previous) =>
-            previous === null ? previous : { ...previous, models: previous.models.filter((model) => model.name !== name) },
-          );
+        .then(() => reloadModels(client))
+        .then((fresh) => {
+          setModelsData(fresh);
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -917,10 +928,9 @@ export function App(): React.ReactElement {
         return;
       }
       setModelBusy(model.name);
-      void client
-        .updateModel(model.name, { roles: model.roles, model: model.model, endpoint: model.endpoint })
-        .then(() => {
-          setModelsData((previous) => patchModelLocally(previous, model.name, { roles: model.roles }));
+      void saveModelAndReload(client, model)
+        .then((fresh) => {
+          setModelsData(fresh);
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -2370,11 +2380,6 @@ export function App(): React.ReactElement {
         return;
       }
       const command = event.metaKey || event.ctrlKey;
-      if (event.key === "Escape" && showShortcuts) {
-        event.preventDefault();
-        setShowShortcuts(false);
-        return;
-      }
       if (event.key === "?" && !isTypingTarget(event.target) && !command) {
         event.preventDefault();
         setShowShortcuts(true);
@@ -2391,14 +2396,33 @@ export function App(): React.ReactElement {
         return;
       }
       if (event.key === "Escape") {
-        if (menuOpen) {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        const tag = target !== null ? target.tagName.toLowerCase() : "";
+        const focusInField =
+          tag === "input" || tag === "textarea" || tag === "select" || (target !== null && target.isContentEditable);
+        const focusIsComposer = target !== null && target.id === "composer-text";
+        const action = escAction({
+          menuOpen: menuOpenRef.current,
+          settingsOpen: settingsOpenRef.current,
+          pickerOpen: pickerOpenRef.current,
+          shortcutsOpen: shortcutsOpenRef.current,
+          dialogOpen: dialogOpenRef.current,
+          focusInField,
+          focusIsComposer,
+          turnActive: turnActiveRef.current,
+        });
+        if (action === "close-menu") {
+          event.preventDefault();
           setMenuOpen(false);
           return;
         }
-        if (turnActive) {
+        if (action === "close-shortcuts") {
+          event.preventDefault();
+          setShowShortcuts(false);
+          return;
+        }
+        if (action === "stop-turn") {
           stopTurn();
-        } else if (sidebarOpen) {
-          setSidebarOpen(false);
         }
       }
     };
@@ -2406,7 +2430,7 @@ export function App(): React.ReactElement {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [sidebarOpen, stopTurn, newSession, showShortcuts, turnActive]);
+  }, [stopTurn, newSession, sidebarOpen]);
 
   const restoreRegenSnapshot = React.useCallback((): void => {
     const snapshot = regenSnapshotRef.current;
@@ -2461,6 +2485,19 @@ export function App(): React.ReactElement {
     [client, restoreRegenSnapshot],
   );
 
+  const closePicker = React.useCallback((): void => {
+    setPickerOpen(false);
+  }, []);
+  const closeSettings = React.useCallback((): void => {
+    setSettingsOpen(false);
+  }, []);
+  const closeShortcuts = React.useCallback((): void => {
+    setShowShortcuts(false);
+  }, []);
+  const cancelRegenerateDialog = React.useCallback((): void => {
+    setRegenFilesChanged(null);
+    restoreRegenSnapshot();
+  }, [restoreRegenSnapshot]);
   const regenerate = React.useCallback((): void => {
     if (client === null) {
       return;
@@ -2831,9 +2868,7 @@ export function App(): React.ReactElement {
           about={aboutData}
           section={settingsSection}
           onSection={setSettingsSection}
-          onClose={() => {
-            setSettingsOpen(false);
-          }}
+          onClose={closeSettings}
           onSaveConfig={saveConfigKey}
           onApplyTheme={applyTheme}
           onApplyAppearance={applyAppearance}
@@ -2867,9 +2902,7 @@ export function App(): React.ReactElement {
                 fsWorkspace: (path: string) => client.fsWorkspace?.(path) ?? Promise.resolve(null),
               }
             : {})}
-          onCancel={() => {
-            setPickerOpen(false);
-          }}
+          onCancel={closePicker}
           onOpen={chooseWorkspace}
         />
       ) : null}
@@ -2900,10 +2933,7 @@ export function App(): React.ReactElement {
               startRegenerate(snapshot.sessionId, false);
             }
           }}
-          onCancel={() => {
-            setRegenFilesChanged(null);
-            restoreRegenSnapshot();
-          }}
+          onCancel={cancelRegenerateDialog}
         />
       ) : null}
       {deleteTarget !== null ? (
@@ -2931,11 +2961,7 @@ export function App(): React.ReactElement {
         />
       ) : null}
       {showShortcuts ? (
-        <ShortcutsOverlay
-          onClose={() => {
-            setShowShortcuts(false);
-          }}
-        />
+        <ShortcutsOverlay onClose={closeShortcuts} />
       ) : null}
     </div>
   );
