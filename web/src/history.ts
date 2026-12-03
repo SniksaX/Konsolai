@@ -5,6 +5,7 @@
 
 import type {
   ClearCounts,
+  WorkspacesResponse,
   ClearMetadata,
   ClearScope,
   ClearScopeInfo,
@@ -12,6 +13,7 @@ import type {
   SessionSummary,
 } from "./types.ts";
 import { readArray, readBool, readNumber, readRecord, readTrimmed, readText } from "./read.ts";
+import { workspacesToProjects } from "./workspace.ts";
 
 function normalizeScope(value: unknown): ClearScope | null {
   const scope = readTrimmed(value).toLowerCase();
@@ -352,4 +354,72 @@ export function replaceOptimisticSessionId(
     return optimistic;
   }
   return { ...optimistic, id: sessionId, ...(title !== undefined && title.length > 0 ? { title } : {}) };
+}
+
+// ---- WEB-28 Q1: keep every project source in sync -------------------------
+
+/**
+ * renameSessionInWorkspaces renames one session title in the workspaces source
+ * (the sidebar's preferred source), keeping group and session order; every
+ * other workspace/session is untouched.
+ */
+export function renameSessionInWorkspaces(
+  workspaces: WorkspacesResponse | null,
+  sessionId: string,
+  title: string,
+): WorkspacesResponse | null {
+  if (workspaces === null) {
+    return null;
+  }
+  const trimmed = readTrimmed(title);
+  if (trimmed.length === 0) {
+    return workspaces;
+  }
+  return {
+    ...workspaces,
+    workspaces: workspaces.workspaces.map((workspace) => ({
+      ...workspace,
+      sessions: workspace.sessions.map((session) => (session.id === sessionId ? { ...session, title: trimmed } : session)),
+    })),
+  };
+}
+
+/**
+ * removeSessionFromWorkspaces removes only that session id from its workspace.
+ * A workspace left with no sessions keeps its folder row: whether the folder is
+ * still listed is the server's list to decide after refreshWorkspaces.
+ */
+export function removeSessionFromWorkspaces(
+  workspaces: WorkspacesResponse | null,
+  sessionId: string,
+): WorkspacesResponse | null {
+  if (workspaces === null) {
+    return null;
+  }
+  return {
+    ...workspaces,
+    workspaces: workspaces.workspaces.map((workspace) => ({
+      ...workspace,
+      sessions: workspace.sessions.filter((session) => session.id !== sessionId),
+    })),
+  };
+}
+
+export interface SidebarProjectSources {
+  /** boot.projects when the boot is ready, else null. */
+  readonly readyProjects: readonly ProjectGroup[] | null;
+  readonly workspaceData: WorkspacesResponse | null;
+  readonly optimistic: OptimisticSession | null;
+}
+
+/**
+ * sidebarProjectsFor is the single source of truth for the sidebar groups:
+ * the workspaces response wins when present (so live rename/delete/clear and
+ * approval updates must update it), otherwise boot.projects; the optimistic
+ * first-message row is merged last.
+ */
+export function sidebarProjectsFor(sources: SidebarProjectSources): readonly ProjectGroup[] {
+  const base =
+    sources.workspaceData !== null ? workspacesToProjects(sources.workspaceData) : sources.readyProjects ?? [];
+  return mergeOptimisticSession(base, sources.optimistic);
 }
