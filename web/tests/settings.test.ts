@@ -365,3 +365,22 @@ test("Q7 the switch input covers the positioned track instead of a 1px probe", (
   assert.doesNotMatch(input, /width:\s*1px/);
   assert.doesNotMatch(input, /height:\s*1px/);
 });
+
+test("Q12 narrow navigation is always the top tab row and is never hidden", () => {
+  // Every stylesheet is scanned, not just settings.css: no rule may hide the
+  // settings navigation on narrow windows (the old inverted menu did).
+  for (const name of ["app.css", "settings.css", "sidebar.css", "picker.css"]) {
+    let css = "";
+    try {
+      css = readStyle(name);
+    } catch {
+      continue; // a track may not ship every stylesheet yet
+    }
+    const nav = declarationsFor(css, ".sx-nav");
+    assert.doesNotMatch(nav, /display:\s*none/, `${name} hides .sx-nav`);
+  }
+  const css = readStyle("settings.css");
+  // The menu-toggle component rule is gone for good.
+  assert.equal(declarationsFor(css, ".sx-header__menu").trim(), "");
+  assert.doesNotMatch(css, /\.sx-settings--menu/);
+});
