@@ -48,3 +48,57 @@ test("P1 the shell starts collapsed at/below the breakpoint", () => {
   assert.match(html, /shell--sidebar-collapsed/);
   assert.equal(html.includes("shell--sidebar-open"), false);
 });
+
+const HOME = ["", "home", "demo"].join("/");
+const ALPHA = `${HOME}/alpha`;
+const BETA = `${HOME}/beta`;
+const SESSIONS = [{ id: "s1", title: "Fix the retry", status: "finished" as const, age_ms: 10, updated_at: null }];
+const PROJECTS = [
+  {
+    id: ALPHA,
+    name: "alpha",
+    workspace: ALPHA,
+    label: "Alpha shop",
+    hidden: true,
+    sessions: SESSIONS,
+  },
+  { id: BETA, name: "beta", workspace: BETA, hidden: true, sessions: [] },
+];
+
+test("P6 a stored hidden project is always listed and never filtered", () => {
+  const html = sidebar({ projects: PROJECTS });
+  assert.match(html, /Alpha shop/);
+  assert.match(html, /beta/);
+  assert.match(html, /Fix the retry/);
+});
+
+test("P6 the project chevron collapses with aria state and keeps a selected marker", () => {
+  const expanded = sidebar({ projects: PROJECTS, selectedId: "s1" });
+  assert.match(expanded, /aria-expanded="true"/);
+  assert.match(expanded, /aria-label="Collapse project Alpha shop"/);
+  assert.match(expanded, /Fix the retry/);
+  const collapsed = sidebar({ projects: PROJECTS, selectedId: "s1", collapsedProjects: new Set([ALPHA]) });
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.match(collapsed, /aria-label="Expand project Alpha shop"/);
+  assert.equal(collapsed.includes("Fix the retry"), false);
+  assert.match(collapsed, /project__selected-marker/);
+  assert.match(collapsed, /Contains the selected session/);
+  // Collapsed without the selected session shows no marker.
+  const collapsedOther = sidebar({ projects: PROJECTS, selectedId: "s2", collapsedProjects: new Set([ALPHA]) });
+  assert.equal(collapsedOther.includes("project__selected-marker"), false);
+});
+
+test("P6 Collapse all and Expand all actions are available", () => {
+  const html = sidebar({ projects: PROJECTS, onCollapseAll: () => undefined, onExpandAll: () => undefined });
+  assert.match(html, /Collapse all/);
+  assert.match(html, /Expand all/);
+});
+
+test("P6 the empty sidebar text distinguishes no sessions from no search match", () => {
+  assert.match(sidebar(), /No sessions yet/);
+  const searched = sidebar({ search: "nothing-matches" });
+  assert.match(searched, /No sessions match (<!-- -->)?nothing-matches/);
+  // A search over the filtered (App-level) list keeps the query in the text.
+  const filtered = sidebar({ projects: [], search: "zzz" });
+  assert.match(filtered, /No sessions match (<!-- -->)?zzz/);
+});
