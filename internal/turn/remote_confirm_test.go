@@ -113,7 +113,7 @@ func TestRemoteMainDeclineSendsNothing(t *testing.T) {
 	var prompts atomic.Int32
 	config.SetRemotePrompt(func(string) (bool, error) { prompts.Add(1); return false, nil })
 	res := r.RunTurn(context.Background(), Request{Text: "explain this error in the log", Intent: "answer", Cwd: t.TempDir(), New: true})
-	if res.ExitCode != 1 {
+	if res.ExitCode != 6 {
 		t.Fatalf("exit %d", res.ExitCode)
 	}
 	if prompts.Load() != 1 {
