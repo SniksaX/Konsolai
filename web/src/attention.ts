@@ -34,16 +34,50 @@ export interface AttentionVisual {
   readonly label: string;
 }
 
+/**
+ * AttentionPalette is the subset of the exported theme palette the page needs
+ * for the logo/tab-badge state colours. The App resolves it from the CSS
+ * variables (--warn/--bad/--ok and the background for the badge ink); node tests
+ * inject a fake palette, so no colour is ever hard-coded in this module.
+ */
+export interface AttentionPalette {
+  readonly question: string;
+  readonly error: string;
+  readonly working: string;
+  readonly ink: string;
+}
+
+/** CssVariableReader reads one CSS custom property (e.g. getComputedStyle). */
+export type CssVariableReader = (name: string) => string | null | undefined;
+
+/**
+ * resolveAttentionPalette maps the theme contract variables to the attention
+ * palette. Empty/missing variables fall back to currentColor so the badge
+ * remains visible and no literal colour enters the client code.
+ */
+export function resolveAttentionPalette(read: CssVariableReader): AttentionPalette {
+  const pick = (name: string, fallback: string): string => {
+    const value = read(name);
+    return typeof value === "string" && value.trim().length > 0 ? value.trim() : fallback;
+  };
+  return {
+    question: pick("--warn", "currentColor"),
+    error: pick("--bad", "currentColor"),
+    working: pick("--ok", "currentColor"),
+    ink: pick("--bg", "currentColor"),
+  };
+}
+
 /** attentionVisual is the one state→(icon color, title prefix) decision. */
-export function attentionVisual(input: AttentionInput): AttentionVisual {
+export function attentionVisual(input: AttentionInput, palette: AttentionPalette): AttentionVisual {
   if (input.failed || input.connectionLost) {
-    return { tone: "error", color: "#ef4444", titlePrefix: "● ", label: "attention needed" };
+    return { tone: "error", color: palette.error, titlePrefix: "● ", label: "attention needed" };
   }
   if (input.questionWaiting) {
-    return { tone: "question", color: "#f59e0b", titlePrefix: "● ", label: "waiting for your answer" };
+    return { tone: "question", color: palette.question, titlePrefix: "● ", label: "waiting for your answer" };
   }
   if (input.working) {
-    return { tone: "working", color: "#22c55e", titlePrefix: "● ", label: "working" };
+    return { tone: "working", color: palette.working, titlePrefix: "● ", label: "working" };
   }
   return { tone: "idle", color: null, titlePrefix: "", label: "idle" };
 }
@@ -60,13 +94,14 @@ export function titleWithPrefix(prefix: string, title: string): string {
  * badge (data: URI SVG, allowed by the CSP img-src 'self' data:) with the
  * state color while something needs attention.
  */
-export function faviconHref(visual: AttentionVisual): string {
+export function faviconHref(visual: AttentionVisual, palette: AttentionPalette): string {
   if (visual.tone === "idle" || visual.color === null) {
     return BASE_FAVICON_HREF;
   }
   // WEB-27 P5: the generated badge carries the SAME Konsolai pixel prompt mark
-  // as the sidebar/boot logo and the Go favicon (one shared identifier).
-  return brandMarkDataUri(visual.color);
+  // as the sidebar/boot logo and the Go favicon (one shared identifier); both
+  // colours come from the theme palette.
+  return brandMarkDataUri(visual.color, palette.ink);
 }
 
 /** shouldDing plays at most once per question id. */
