@@ -77,6 +77,24 @@ test("P7 pickerCrumbs outside HOME start at the root", () => {
   assert.deepEqual(pickerCrumbs("/", HOME), [{ label: "/", path: "/" }]);
 });
 
+test("P7 clicking any breadcrumb re-centres the panes on that folder", () => {
+  for (const crumb of pickerCrumbs(SHOP, HOME)) {
+    const panes = pickerPanes(crumb.path);
+    assert.equal(panes.right, crumb.path === "/" ? "/" : crumb.path);
+    assert.ok(panes.left.length > 0);
+  }
+  // The root crumb shows the root's subfolders in the right pane.
+  assert.deepEqual(pickerPanes(pickerCrumbs("/", HOME)[0]?.path ?? ""), { left: "/", right: "/" });
+});
+
+test("P7 a left-pane sibling selection keeps the same parent pane", () => {
+  const sibling = pickerCrumbs(`${HOME}/beta`, HOME).pop();
+  assert.ok(sibling);
+  const panes = pickerPanes(sibling.path);
+  assert.equal(panes.left, HOME);
+  assert.equal(pickerSlideDirection(SHOP, sibling.path), "none");
+});
+
 test("P7 pickerSlideDirection names the pane transition", () => {
   assert.equal(pickerSlideDirection("/a", "/a/b"), "left");
   assert.equal(pickerSlideDirection("/", "/etc"), "left");
