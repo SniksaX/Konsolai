@@ -233,7 +233,7 @@ test("G3 the timeline window zooms and places bars relatively per lane", () => {
   const zoomed = timelineWindow(EVENTS, 2);
   assert.ok(zoomed.end > zoomed.start);
   assert.equal(zoomed.bars.length, EVENTS.length);
-  assert.deepEqual(timelineWindow([], 1), { start: 0, end: 1, bars: [] });
+  assert.deepEqual(timelineWindow([], 1), { start: 0, end: 1, bars: [], mode: "time" });
 });
 
 // WEB-29 T2: timelines without timing are laid out by sequence, and mixed
