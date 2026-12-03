@@ -6,16 +6,24 @@ package web_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"github.com/SniksaX/Konsolai/internal/trace"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
@@ -110,6 +118,84 @@ func TestW30ModelResolveFailureKeepsUserMessage(t *testing.T) {
 	}
 }
 
+func TestW30DeadHostFailsFast(t *testing.T) {
+	server := startW30BadProvider(t)
+	started := time.Now()
+	turnID, _ := e2eBrowserTurn(t, server.approvalServer, "fail fast", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	stream.collectUntilClosed()
+	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
+		t.Fatalf("dead host took %s, want under 1.5s", elapsed)
+	}
+}
+
+type failingAppendService struct {
+	session.Service
+	fail    bool
+	deleted []string
+}
+
+func (f *failingAppendService) AppendMessage(ctx context.Context, id string, seq int, m store.Message) error {
+	if f.fail {
+		f.fail = false
+		return errors.New("forced store write failure")
+	}
+	return f.Service.AppendMessage(ctx, id, seq, m)
+}
+
+func (f *failingAppendService) DeleteSession(ctx context.Context, profile, id string) (session.HistoryCounts, error) {
+	f.deleted = append(f.deleted, id)
+	return f.Service.DeleteSession(ctx, profile, id)
+}
+
+func TestW30UserMessageWriteFailureAnswersTheComposer(t *testing.T) {
+	st, _ := openIsolatedStore(t)
+	base := session.NewPostgres(st)
+	svc := &failingAppendService{Service: base, fail: true}
+	srv, err := web.New(web.Options{
+		Sessions: svc, CWD: "/tmp/w30", Profile: "w30b", Version: "test", History: "saved",
+		Approval: "ask", Token: "exchange-token",
+		StartTurn: func(context.Context, web.TurnRequest, event.Sink, interaction.Interactor) turn.Result {
+			return turn.Result{ExitCode: 1}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := httptest.NewServer(srv.Handler())
+	t.Cleanup(h.Close)
+	browser := approvalExchange(t, srv, h.URL)
+	req, err := http.NewRequest(http.MethodPost, h.URL+"/api/turns", strings.NewReader(`{"text":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", h.URL)
+	resp, err := browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status %d body %s, want 500", resp.StatusCode, raw)
+	}
+	if !strings.Contains(strings.ToLower(string(raw)), "could not store the user message") {
+		t.Fatalf("composer error misses the reason: %s", raw)
+	}
+	if len(svc.deleted) != 1 {
+		t.Fatalf("empty session rows deleted %d, want 1", len(svc.deleted))
+	}
+	rows, err := base.NumberedSessions(context.Background(), "w30b", nil, "/tmp/w30", 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("an empty session row remained after the failed start: %+v", rows)
+	}
+}
+
 func TestW30BootstrapCarriesTheStoreWarning(t *testing.T) {
 	srv, err := web.New(web.Options{
 		Sessions: session.NewMemory(session.MemoryOptions{}), CWD: "/tmp/w30", Profile: "w30",
@@ -160,10 +246,24 @@ func TestW30TraceRecordsProviderFailureWithoutSecrets(t *testing.T) {
 	defer stream.close()
 	stream.collectUntilClosed()
 	out := buf.String()
-	for _, want := range []string{" info http request ", " info turn create ", " info provider call start ", " info provider call end ", "error="} {
+	for _, want := range []string{" info http request ", " info turn create ", " info provider call start ", " provider call end "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("trace misses %q:\n%s", want, out)
 		}
+	}
+	if !strings.Contains(out, " error provider call end ") {
+		t.Fatalf("the final provider failure is not level error:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, " info ") && strings.Contains(line, "error=") {
+			t.Fatalf("an info line carries an error: %s", line)
+		}
+		if strings.Contains(line, " info turn create ") && (strings.Contains(line, "model= ") || strings.HasSuffix(strings.TrimSpace(line), "model=")) {
+			t.Fatalf("turn create has an empty model: %s", line)
+		}
+	}
+	if !strings.Contains(out, "model=(default) -> ") {
+		t.Fatalf("turn create does not name the configured default model:\n%s", out)
 	}
 	for _, secret := range []string{"web-token-1234", "Bearer "} {
 		if strings.Contains(out, secret) {
