@@ -7,6 +7,8 @@ import { renderToString } from "react-dom/server";
 
 import { Sidebar } from "../src/components/Sidebar";
 import { initialSidebarOpen, shellClass } from "../src/layout";
+import { BootBrand, BrandMark } from "../src/brand";
+import { App } from "../src/App";
 
 const BOOTSTRAP = { version: "test", capabilities: { trajectory: true, files: true } } as never;
 
@@ -101,4 +103,31 @@ test("P6 the empty sidebar text distinguishes no sessions from no search match",
   // A search over the filtered (App-level) list keeps the query in the text.
   const filtered = sidebar({ projects: [], search: "zzz" });
   assert.match(filtered, /No sessions match (<!-- -->)?zzz/);
+});
+
+test("P5 the sidebar logo is the real Konsolai pixel prompt mark", () => {
+  const html = sidebar();
+  assert.match(html, /data-mark="konsolai-prompt"/);
+  assert.match(html, /id="konsolai-prompt"/);
+  const mark = renderToString(React.createElement(BrandMark, { title: "Konsolai", size: 22 }));
+  assert.match(mark, /role="img"/);
+  assert.match(mark, /aria-label="Konsolai"/);
+  assert.match(mark, /data-mark="konsolai-prompt"/);
+  // Decorative by default.
+  const decorative = renderToString(React.createElement(BrandMark, {}));
+  assert.match(decorative, /aria-hidden="true"/);
+});
+
+test("P5 the boot screen carries the same brand mark", () => {
+  const html = renderToString(React.createElement(BootBrand));
+  assert.match(html, /brand-screen/);
+  assert.match(html, /data-mark="konsolai-prompt"/);
+  assert.match(html, /local coding agent/);
+  // The shared wrapper is used by both loading and error screens.
+  const errorBrand = renderToString(React.createElement(BootBrand, { label: "Konsolai" }));
+  assert.match(errorBrand, /data-mark="konsolai-prompt"/);
+  // The real App's boot/loading branch renders the branded screen.
+  const booting = renderToString(React.createElement(App));
+  assert.match(booting, /Loading Konsolai web/);
+  assert.match(booting, /data-mark="konsolai-prompt"/);
 });
