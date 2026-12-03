@@ -404,8 +404,8 @@ test("Q9b Escape runs one pure action so the search field no longer closes Setti
     [{ targetIsField: true, isSearchField: false, searchValue: "", fieldDirty: false }, "blur-field"],
     // A dirty field also only blurs: Esc never reverts an edit silently.
     [{ targetIsField: true, isSearchField: false, searchValue: "", fieldDirty: true }, "blur-field"],
-    // A dirty field with a non-empty search still clears the search first.
-    [{ targetIsField: true, isSearchField: false, searchValue: "theme", fieldDirty: true }, "clear-search"],
+    // Another field only blurs even while a search is active (the search stays).
+    [{ targetIsField: true, isSearchField: false, searchValue: "theme", fieldDirty: true }, "blur-field"],
     // Focus outside any field closes the page.
     [{ targetIsField: false, searchValue: "", fieldDirty: false }, "close"],
     [{ targetIsField: false, searchValue: "theme", fieldDirty: false }, "close"],
@@ -421,7 +421,10 @@ test("Q9b the document key listener is registered once and reads onClose through
   const source = readSource("components/SettingsPage.tsx");
   // One document listener, not one per App render.
   assert.equal((source.match(/document\.addEventListener\("keydown"/g) ?? []).length, 1);
-  // The listener effect has no props/setter dependencies: it reads refs.
-  assert.doesNotMatch(source, /\[\s*props\.onClose\s*\]/);
-  assert.match(source, /onCloseRef/);
+  // The listener effect reads its state through refs and is never re-armed.
+  assert.match(source, /onCloseRef\.current = props\.onClose/);
+  assert.match(source, /searchRef\.current = search/);
+  const listenerAt = source.indexOf('document.addEventListener("keydown"');
+  assert.ok(listenerAt > 0);
+  assert.match(source.slice(listenerAt, listenerAt + 600), /\}, \[\]\);/);
 });
