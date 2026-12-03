@@ -124,6 +124,13 @@ test("raw colours: the root default block only carries palette defaults", () => 
 
 // ---- undefined variable guard ----
 
+// PAGE_LOCAL_VARS are set in the page itself, not derived from the theme: the
+// Appearance swatches write their palette preview through inline CSS custom
+// properties from the server's bootstrap.themes (CSP allows CSSOM assignment).
+function isPageLocalVariable(name: string): boolean {
+  return name.startsWith("--sx-swatch-");
+}
+
 test("variables: every var(--x) in every stylesheet is derived by theme.ts", () => {
   const derived = new Set(DERIVED_THEME_VARS);
   const used = new Map<string, string[]>();
@@ -137,12 +144,15 @@ test("variables: every var(--x) in every stylesheet is derived by theme.ts", () 
     }
   }
   assert.ok(used.size > 0, "no variables were found in styles/*.css");
-  const missing = [...used.keys()].filter((name) => !derived.has(name));
+  const missing = [...used.keys()].filter((name) => !derived.has(name) && !isPageLocalVariable(name));
   assert.deepEqual(missing, [], `stylesheets use variables theme.ts does not derive: ${missing.join(", ")}`);
   // The guards rely on this: every stylesheet variable is part of the contract
   // surface the SSR tests render.
   for (const name of used.keys()) {
-    assert.ok(DERIVED_THEME_VARS.includes(name), `${name} is not exported by theme.ts`);
+    assert.ok(
+      DERIVED_THEME_VARS.includes(name) || isPageLocalVariable(name),
+      `${name} is not exported by theme.ts`,
+    );
   }
 });
 
