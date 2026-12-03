@@ -1,6 +1,8 @@
 ## v0.7.0
 
 ### Added
+- The Trajectory tab is a deep timeline: Input/Model/Tools lanes, Duration/Turns/Calls/Subcalls filters and search, one row per event with its payload and result preview, "Turn N · Step M", and detail tabs (tool: Summary/Payload/Result/Schema/Timing; model: Summary/Preview/Raw with the provider-returned thinking block, tool-call blocks and request timing/tokens); live `model_call` frames update it while a turn runs, missing data reads "not recorded".
+- A non-interactive run that intentionally uses a remote model can pass the new root `--allow-remote` flag as explicit consent for that process (a flag, not a config key; `privacy.allow_remote: false` still wins; it never approves any other question).
 - The sidebar can group sessions under projects you arrange: rename a project (display label only, the folder is untouched), hide and unhide projects with "Show hidden projects", drag to reorder, and drag a project onto another to nest it one level; the layout is stored per profile, so every tab and reload agrees.
 - Open folder… browses any directory the server can read (Home starts the picker; `/` and other readable folders are reachable), with a breadcrumb that always matches the columns and a dialog that fits the window; opening a system location (`/`, `/etc`, `/usr`, …) or a sensitive directory as a workspace is refused with a plain reason, and the dialog stays open. The file browser still lists names only and never contents.
 - The Trajectory tab is a deep timeline: Input/Model/Tools lanes, filters for Duration, Turns, Calls and Subcalls plus search, one row per event with its payload and result preview, and a detail panel with tool tabs (Summary, Payload, Result, Schema, Timing) and model-step tabs (Summary, Preview, Raw) including the provider-returned thinking block, tool-call blocks and request timing (start, total, time to first token, generation, throughput, tokens) with "Turn N · Step M" everywhere; unknown data reads "not recorded".
@@ -27,6 +29,8 @@
 - Session detail paging: the page loads the newest 200 messages first (up to 500 per page) and fetches older pages with a Load older messages button; a stored tool output is capped at 8 KiB, a file diff at 64 KiB, and both are marked as truncated with their full size.
 
 ### Changed
+- Changing a session's approval mode — answering "Yes for all" on a plan/action/outside-plan question or switching the selector — also switches that session's RUNNING turn from its next question on; switching back to Ask makes the next question ask again, other sessions' turns are unaffected, and the four never-auto questions always ask.
+- The private-MCP consent is never auto-answered by `--yes`, `/yes`, approve-all or "Don't ask": an interactive run asks explicitly, a non-interactive run refuses.
 - "Don't ask" now auto-answers every question kind (plan approvals, per-action confirmations, outside-plan actions and command questions) except code-running writes, runs of a written file, remote-model confirmations and private-MCP-server consents, which always ask.
 
 ### Security
@@ -35,6 +39,9 @@
 - History deletion, renaming and clearing are `DELETE`/`POST` routes only and no model tool can reach them; the page's command palette runs only the read-only Data-class commands, never a shell command, a tool or a model request.
 
 ### Fixed
+- A turn started in "Ask" kept asking after "Yes for all" switched the session to Don't ask: the running turn now follows the session's mode from its next question on.
+- Non-interactive scripts/cron/CI using a remote model were refused with no way to consent; the explicit `--allow-remote` flag now provides that consent for one process (never via `--yes`).
+- The private-MCP server consent could be auto-answered by `--yes`/approve-all; it now always needs an explicit answer (or is refused when non-interactive).
 - The page could crash with "Minified React error #310" on every load: three App hooks were called after the loading/error early returns; a static rules-of-hooks check now guards every component and hook.
 - The selected session could jump to another session when that session's running turn produced frames: only a user action changes the selection now.
 - A new session did not appear in the sidebar or the top bar until a refresh: it now appears immediately with the typed message as its title, replaced by the server row without duplication.
