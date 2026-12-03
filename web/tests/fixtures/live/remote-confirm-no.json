@@ -70,9 +70,8 @@
       "event": "turn_ended",
       "data": {
         "data": {
-          "exit_code": 1,
-          "reason": "the remote model was declined",
-          "status": "failed"
+          "exit_code": 6,
+          "status": "refused"
         },
         "type": "turn_ended",
         "version": 1
@@ -82,16 +81,15 @@
       "id": "6",
       "event": "stream_closed",
       "data": {
-        "exit_code": 1,
-        "status": "failed"
+        "exit_code": 6,
+        "status": "refused"
       }
     }
   ],
   "expect": {
     "final": {
-      "status": "failed",
-      "exit_code": 1,
-      "reason": "the remote model was declined"
+      "status": "refused",
+      "exit_code": 6
     },
     "cards": [
       "question:remote_confirm"
