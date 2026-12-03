@@ -1,32 +1,54 @@
-// Builds the TSX render tests with Vite's SSR build into a temporary
-// directory (Node cannot load TSX directly) and runs them with node --test.
+// Builds the TSX render tests with Vite's SSR build into a temporary directory
+// (Node cannot load TSX directly) and runs each entry with node --test.
 // Called by `npm test` after the pure node:test files; no dependency is added.
-
+//
+// WEB-27: the render tests are split into one entry per UI area so parallel
+// tracks can own disjoint files. Missing entries are skipped, so the list is a
+// forward contract.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = mkdtempSync(join(tmpdir(), "konsolai-web-render-"));
-process.env.KONSOLAI_TEST_OUT = outDir;
+const entries = [
+  ["render.test.tsx", "tests/render.test.tsx", "render.test.mjs"],
+  ["render_sidebar.test.tsx", "tests/render_sidebar.test.tsx", "render_sidebar.test.mjs"],
+  ["render_theme.test.tsx", "tests/render_theme.test.tsx", "render_theme.test.mjs"],
+  ["render_settings.test.tsx", "tests/render_settings.test.tsx", "render_settings.test.mjs"],
+  ["render_picker.test.tsx", "tests/render_picker.test.tsx", "render_picker.test.mjs"],
+];
 
-let exitCode = 1;
-try {
-  // Imported after KONSOLAI_TEST_OUT is set: the config reads it on load.
-  const { build } = await import("vite");
-  await build({ configFile: join(here, "..", "vite.test.config.ts"), logLevel: "warn" });
-  const bundle = join(outDir, "render.test.mjs");
-  const result = spawnSync(process.execPath, ["--test", bundle], { stdio: "inherit" });
-  if (result.error) {
-    console.error("web render tests: could not run node --test:", result.error.message);
-  } else {
-    exitCode = result.status ?? 1;
+let exitCode = 0;
+for (const [file, entry, output] of entries) {
+  if (!existsSync(join(here, file))) {
+    if (file === "render.test.tsx") {
+      console.error("web render tests: the base render.test.tsx entry is missing");
+      exitCode = 1;
+    }
+    continue;
   }
-} catch (error) {
-  console.error("web render tests: the Vite SSR build failed:", error instanceof Error ? error.message : error);
-} finally {
-  rmSync(outDir, { recursive: true, force: true });
+  const outDir = mkdtempSync(join(tmpdir(), "konsolai-web-render-"));
+  process.env.KONSOLAI_TEST_OUT = outDir;
+  process.env.KONSOLAI_RENDER_ENTRY = entry;
+  process.env.KONSOLAI_RENDER_OUTPUT = output;
+  try {
+    // Imported after the env is set: the config reads it on load.
+    const { build } = await import("vite");
+    await build({ configFile: join(here, "..", "vite.test.config.ts"), logLevel: "warn" });
+    const result = spawnSync(process.execPath, ["--test", join(outDir, output)], { stdio: "inherit" });
+    if (result.error) {
+      console.error(`web render tests: could not run node --test for ${entry}:`, result.error.message);
+      exitCode = 1;
+    } else if ((result.status ?? 1) !== 0) {
+      exitCode = result.status ?? 1;
+    }
+  } catch (error) {
+    console.error(`web render tests: the Vite SSR build failed for ${entry}:`, error instanceof Error ? error.message : String(error));
+    exitCode = 1;
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
 }
 process.exit(exitCode);
