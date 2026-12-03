@@ -164,9 +164,9 @@ test("Q16 listingKeys stores a listing under the requested and resolved paths", 
     resolvedKey: "/tmp/real",
   });
   // An empty request is the default HOME listing: the resolved key differs.
-  assert.deepEqual(listingKeys("", "/tmp/home/u"), {
+  assert.deepEqual(listingKeys("", "/tmp/demo/u"), {
     requestedKey: "/",
-    resolvedKey: "/tmp/home/u",
+    resolvedKey: "/tmp/demo/u",
   });
   // A relative request is normalized to its absolute form.
   assert.deepEqual(listingKeys("tmp/shop", "/tmp/shop"), {
