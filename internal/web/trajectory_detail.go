@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -119,82 +120,58 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		byStep[key] = append(byStep[key], call)
 	}
 
-	// Pair each stored tool-role message with the action row that produced it,
-	// so a result never becomes its own event whichever way the rows are
-	// ordered. The action output is authoritative when both exist.
-	pendingNames := map[string]string{}
-	for i := range msgs {
-		for _, block := range messageToolBlocks(msgs[i].ToolCalls) {
-			if block.ID != "" && block.Name != "" {
-				pendingNames[block.ID] = block.Name
-			}
-		}
-	}
-	// One assistant tool-call block belongs to exactly one action row: match by
-	// tool name and nearest sequence, so a tool message/action ordering quirk
-	// never duplicates or empties the call id.
-	type assistantBlock struct {
-		msgSeq int
-		block  event.ToolCallBlock
-	}
-	var assistantBlocks []assistantBlock
+	// Recorded tool-call blocks by id. Actions and stored tool results are
+	// paired strictly by tool_call_id, never by tool name or row order.
 	blockByID := map[string]event.ToolCallBlock{}
+	var assistantBlocks []event.ToolCallBlock
 	for i := range msgs {
 		for _, block := range messageToolBlocks(msgs[i].ToolCalls) {
-			assistantBlocks = append(assistantBlocks, assistantBlock{msgSeq: msgs[i].Seq, block: block})
+			assistantBlocks = append(assistantBlocks, block)
 			if block.ID != "" {
 				blockByID[block.ID] = block
 			}
 		}
 	}
-	assistantUsed := make([]bool, len(assistantBlocks))
-	actionBlock := make([]event.ToolCallBlock, len(acts))
-	for ai := range acts {
-		best, bestDist := -1, 0
-		for bi := range assistantBlocks {
-			if assistantUsed[bi] || assistantBlocks[bi].block.Name != acts[ai].Tool {
+	for i := range calls {
+		for _, block := range decodedToolCalls(calls[i].ToolCalls) {
+			if block.ID == "" {
 				continue
 			}
-			dist := assistantBlocks[bi].msgSeq - acts[ai].Seq
-			if dist < 0 {
-				dist = -dist
+			if _, ok := blockByID[block.ID]; !ok {
+				blockByID[block.ID] = block
 			}
-			if best < 0 || dist < bestDist {
-				best, bestDist = bi, dist
-			}
-		}
-		if best >= 0 {
-			assistantUsed[best] = true
-			actionBlock[ai] = assistantBlocks[best].block
 		}
 	}
-	actionPaired := make([]bool, len(acts))
-	toolMsgPaired := make(map[int]bool, len(msgs))
-	for mi := range msgs {
-		m := msgs[mi]
-		if m.Role != "tool" {
+	// actionBlock gives an action its recorded call block. The action row's
+	// tool_call_id is authoritative (WEB-29b); a row written before the column
+	// (WEB-29 dev data) falls back to the recorded block with the exact same
+	// tool and arguments, never a name/order guess.
+	actionBlock := make([]event.ToolCallBlock, len(acts))
+	actionOwnsCall := make(map[string]bool, len(acts))
+	usedBlocks := make(map[string]bool, len(assistantBlocks))
+	for ai := range acts {
+		id := strings.TrimSpace(acts[ai].ToolCallID)
+		if id != "" {
+			if block, ok := blockByID[id]; ok {
+				actionBlock[ai] = block
+				usedBlocks[id] = true
+			}
+			actionOwnsCall[id] = true
 			continue
 		}
-		name := pendingNames[strings.TrimSpace(m.ToolCallID)]
-		best, bestDist := -1, 0
-		for ai := range acts {
-			if actionPaired[ai] {
+		for _, block := range assistantBlocks {
+			if usedBlocks[block.ID] || block.Name != acts[ai].Tool {
 				continue
 			}
-			if name != "" && acts[ai].Tool != name {
+			if !sameToolArguments(block.Arguments, string(acts[ai].Args)) {
 				continue
 			}
-			dist := acts[ai].Seq - m.Seq
-			if dist < 0 {
-				dist = -dist
+			actionBlock[ai] = block
+			if block.ID != "" {
+				usedBlocks[block.ID] = true
+				actionOwnsCall[block.ID] = true
 			}
-			if best < 0 || dist < bestDist {
-				best, bestDist = ai, dist
-			}
-		}
-		if best >= 0 {
-			actionPaired[best] = true
-			toolMsgPaired[mi] = true
+			break
 		}
 	}
 
@@ -213,6 +190,9 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 	sort.SliceStable(items, func(i, j int) bool { return items[i].seq < items[j].seq })
 
 	out := make([]trajectoryDetailEvent, 0, len(items)+len(calls))
+	actionEventByCall := make(map[string]int, len(acts))
+	actionOwnedPendingResult := make(map[string]string, len(msgs))
+	emittedToolResult := make(map[string]bool, len(msgs))
 	turn, step := 0, 0
 
 	appendEvent := func(ev trajectoryDetailEvent) int {
@@ -224,30 +204,44 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		if it.msg >= 0 {
 			m := msgs[it.msg]
 			if m.Role == "tool" {
-				if toolMsgPaired[it.msg] {
-					// The action event carries the output; the stored tool result
-					// is not a second row.
+				id := strings.TrimSpace(m.ToolCallID)
+				if actionOwnsCall[id] && id != "" {
+					// The action event for this tool_call_id carries the output; the
+					// stored result is never a second row, and it may arrive before
+					// or after the action row. Keep the text for the action when the
+					// action stored no output.
+					if index, ok := actionEventByCall[id]; ok {
+						if out[index].Result == nil && strings.TrimSpace(m.Content) != "" {
+							text := m.Content
+							out[index].Result = &text
+							out[index].Detail = m.Content
+							out[index].ResultPreview = previewLine(m.Content)
+						}
+					} else if strings.TrimSpace(m.Content) != "" {
+						actionOwnedPendingResult[id] = m.Content
+					}
+					continue
+				}
+				if emittedToolResult[id] && id != "" {
 					continue
 				}
 				ev := trajectoryDetailEvent{
 					ID: "m" + strconv.Itoa(m.Seq), Kind: "TOOL", Lane: "tools",
 					Detail: m.Content, Turn: turn, Step: step, ResultPreview: previewLine(m.Content),
 				}
-				if name := pendingNames[strings.TrimSpace(m.ToolCallID)]; name != "" {
-					ev.Schema = name
-					ev.Summary = name
+				if block, ok := blockByID[id]; ok {
+					ev.Schema = block.Name
+					ev.Summary = toolSummary(block.Name, block.Arguments)
+					ev.ToolCalls = []event.ToolCallBlock{block}
 				} else {
-					ev.Summary = previewLine(m.Content)
+					ev.Summary = "tool result"
 				}
 				if strings.TrimSpace(m.Content) != "" {
 					text := m.Content
 					ev.Result = &text
 				}
-				if block, ok := blockByID[strings.TrimSpace(m.ToolCallID)]; ok {
-					ev.ToolCalls = []event.ToolCallBlock{block}
-					if ev.Schema == "" {
-						ev.Schema = block.Name
-					}
+				if id != "" {
+					emittedToolResult[id] = true
 				}
 				appendEvent(ev)
 				continue
@@ -288,7 +282,7 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 					}
 					switch {
 					case len(names) > 0:
-						ev.Summary = "tool call: " + strings.Join(names, ", ")
+						ev.Summary = "calls " + strings.Join(names, ", ")
 					case call != nil && strings.TrimSpace(call.Model) != "":
 						ev.Summary = call.Model
 					default:
@@ -328,9 +322,19 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		if strings.TrimSpace(a.Output) != "" {
 			text := a.Output
 			ev.Result = &text
+		} else if block := actionBlock[it.action]; block.ID != "" {
+			if pending, ok := actionOwnedPendingResult[block.ID]; ok && strings.TrimSpace(pending) != "" {
+				text := pending
+				ev.Result = &text
+				ev.Detail = pending
+				ev.ResultPreview = previewLine(pending)
+			}
 		}
 		if block := actionBlock[it.action]; block.Name != "" {
 			ev.ToolCalls = []event.ToolCallBlock{block}
+		}
+		if len(ev.ToolCalls) > 0 && ev.ToolCalls[0].ID != "" {
+			actionEventByCall[ev.ToolCalls[0].ID] = len(out)
 		}
 		if len(ev.ToolCalls) == 0 {
 			ev.ToolCalls = []event.ToolCallBlock{{Name: a.Tool, Arguments: string(a.Args)}}
@@ -363,6 +367,16 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		appendEvent(ev)
 	}
 	return out
+}
+
+// sameToolArguments compares two JSON argument documents semantically, so the
+// legacy (pre-column) action fallback pairs on recorded data, never order.
+func sameToolArguments(a, b string) bool {
+	var compactA, compactB bytes.Buffer
+	if json.Compact(&compactA, []byte(a)) == nil && json.Compact(&compactB, []byte(b)) == nil {
+		return compactA.String() == compactB.String()
+	}
+	return strings.TrimSpace(a) == strings.TrimSpace(b)
 }
 
 // toolSummary is the one-line tool name plus its short arguments.
