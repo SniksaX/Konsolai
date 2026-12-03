@@ -7,6 +7,8 @@ import { renderToString } from "react-dom/server";
 
 import { Sidebar } from "../src/components/Sidebar";
 import { initialSidebarOpen, shellClass } from "../src/layout";
+import { readWorkspaces } from "../src/workspace";
+import { renameSessionInWorkspaces, sidebarProjectsFor } from "../src/history";
 import { BootBrand, BrandMark } from "../src/brand";
 import { App } from "../src/App";
 
@@ -130,4 +132,25 @@ test("P5 the boot screen carries the same brand mark", () => {
   const booting = renderToString(React.createElement(App));
   assert.match(booting, /Loading Konsolai web/);
   assert.match(booting, /data-mark="konsolai-prompt"/);
+});
+
+test("Q1 a renamed session title appears from the workspace source", () => {
+  const HOME = ["", "home", "demo"].join("/");
+  const workspaceData = readWorkspaces({
+    current: `${HOME}/alpha`,
+    workspaces: [
+      {
+        path: `${HOME}/alpha`,
+        name: "alpha",
+        last_activity: "",
+        current: true,
+        sessions: [{ id: "s1", title: "Old title", status: "finished", age_ms: 1, updated_at: null }],
+      },
+    ],
+  });
+  const renamed = renameSessionInWorkspaces(workspaceData, "s1", "Renamed live");
+  const projects = sidebarProjectsFor({ readyProjects: null, workspaceData: renamed, optimistic: null });
+  const html = sidebar({ projects });
+  assert.match(html, /Renamed live/);
+  assert.equal(html.includes("Old title"), false);
 });
