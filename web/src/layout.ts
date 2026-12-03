@@ -2,9 +2,13 @@
 // collapse, F10 top-bar menu keyboard). Pure functions so the states can be
 // unit tested without a browser.
 
-/** shellClass is the one sidebar-open/closed state both close paths set. */
-export function shellClass(sidebarOpen: boolean): string {
-  return sidebarOpen ? "shell shell--sidebar-open" : "shell shell--sidebar-collapsed";
+/**
+ * shellClass is the one shell state both close paths set. Q3 adds the
+ * panel-open class Track B's app.css grid areas use to place the right panel.
+ */
+export function shellClass(sidebarOpen: boolean, panelOpen = false): string {
+  const base = sidebarOpen ? "shell shell--sidebar-open" : "shell shell--sidebar-collapsed";
+  return panelOpen ? `${base} shell--panel-open` : base;
 }
 
 /**
@@ -105,4 +109,21 @@ export function sidebarOpenForResize(windowWidth: number, previousWidth: number,
     return stored !== "0";
   }
   return false;
+}
+
+// ---- WEB-28 Q6: overlay-only auto-close and explicit-toggle persistence -----
+
+/** isOverlayLayout is true at/below the sidebar breakpoint (off-canvas overlay). */
+export function isOverlayLayout(windowWidth: number): boolean {
+  return !(Number.isFinite(windowWidth) && windowWidth > SIDEBAR_BREAKPOINT);
+}
+
+/** sidebarNavigatesClose: navigation auto-closes the sidebar only in overlay. */
+export function sidebarNavigatesClose(windowWidth: number): boolean {
+  return isOverlayLayout(windowWidth);
+}
+
+/** sidebarTogglePersists: only explicit wide-layout toggles are stored. */
+export function sidebarTogglePersists(windowWidth: number): boolean {
+  return !isOverlayLayout(windowWidth);
 }
