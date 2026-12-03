@@ -2825,7 +2825,7 @@ test("WEB-24 F2/F3 the picker breadcrumb matches the columns and fits the dialog
   assert.match(html, /ws-breadcrumb__crumb/);
 });
 
-test("WEB-24 F4 the sidebar renders project labels, nesting, hidden toggle and drag handles", () => {
+test("WEB-27 P6 the sidebar renders project labels, nesting, collapse and drag handles", () => {
   const home = ["", "home", "demo"].join("/");
   const alpha = `${home}/alpha`;
   const beta = `${home}/beta`;
@@ -2845,6 +2845,7 @@ test("WEB-24 F4 the sidebar renders project labels, nesting, hidden toggle and d
           name: "beta",
           workspace: beta,
           depth: 1,
+          hidden: true,
           sessions: [{ id: "s2", title: "Nested", status: "finished", age_ms: 10, updated_at: null }],
         },
       ],
@@ -2854,20 +2855,26 @@ test("WEB-24 F4 the sidebar renders project labels, nesting, hidden toggle and d
       onSelect: () => undefined,
       onNewSession: () => undefined,
       onClose: () => undefined,
-      showHiddenProjects: true,
-      onToggleShowHidden: () => undefined,
       onRenameProject: () => undefined,
-      onHideProject: () => undefined,
       onMoveProject: () => undefined,
+      collapsedProjects: new Set<string>(),
+      onToggleProject: () => undefined,
+      onCollapseAll: () => undefined,
+      onExpandAll: () => undefined,
     } as never),
   );
   assert.match(html, /Alpha shop/);
   assert.match(html, /project--nested/);
   assert.match(html, /aria-level="2"/);
   assert.match(html, /draggable="true"/);
-  assert.match(html, /Show hidden projects/);
+  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /aria-label="Collapse project Alpha shop"/);
+  assert.match(html, /Collapse all/);
+  assert.match(html, /Expand all/);
+  assert.match(html, /Nested/);
+  assert.equal(html.includes("Show hidden projects"), false);
+  assert.equal(html.includes("Hide project"), false);
   assert.match(html, /aria-label="Rename project Alpha shop"/);
-  assert.match(html, /aria-label="Hide project Alpha shop"/);
   assert.match(html, /title="Drag to reorder; Alt\+drop to nest one level"/);
 });
 
