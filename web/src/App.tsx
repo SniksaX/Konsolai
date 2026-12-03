@@ -2707,6 +2707,11 @@ export function App(): React.ReactElement {
             requestDetailsPanel("toggle");
           }}
         />
+        {boot.phase === "ready" && typeof boot.bootstrap.store_warning === "string" && boot.bootstrap.store_warning.trim().length > 0 ? (
+          <div className="banner banner--error" role="status" aria-label="Memory store disabled">
+            <span className="banner__text">{boot.bootstrap.store_warning.trim()}</span>
+          </div>
+        ) : null}
         {banner !== null ? (
           <div className="banner banner--error" role="alert">
             <span className="banner__text">{banner.message}</span>
