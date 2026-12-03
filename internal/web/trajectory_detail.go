@@ -265,14 +265,35 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 				ev.Turn, ev.Step = turn, step
 				ev.Kind, ev.Lane = "ASSISTANT", "model"
 				key := [2]int{turn, step}
+				var call *store.LLMCall
 				if list := byStep[key]; len(list) > 0 {
-					call := list[0]
+					matched := list[0]
 					byStep[key] = list[1:]
-					callUsed[call.Seq] = true
-					attachCall(&ev, call)
+					callUsed[matched.Seq] = true
+					call = &matched
+					attachCall(&ev, matched)
 				}
 				if len(ev.ToolCalls) == 0 {
 					ev.ToolCalls = messageToolBlocks(m.ToolCalls)
+				}
+				// WEB-29 T1: a tool-call-only provider message has no text content,
+				// but the page must still show one ASSISTANT event per provider
+				// call, so give it a readable summary.
+				if strings.TrimSpace(ev.Summary) == "" {
+					names := make([]string, 0, len(ev.ToolCalls))
+					for _, block := range ev.ToolCalls {
+						if block.Name != "" {
+							names = append(names, block.Name)
+						}
+					}
+					switch {
+					case len(names) > 0:
+						ev.Summary = "tool call: " + strings.Join(names, ", ")
+					case call != nil && strings.TrimSpace(call.Model) != "":
+						ev.Summary = call.Model
+					default:
+						ev.Summary = "model call"
+					}
 				}
 				ev.ResultPreview = previewLine(m.Content)
 				appendEvent(ev)
@@ -330,9 +351,13 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 			continue
 		}
 		callUsed[call.Seq] = true
+		summary := strings.TrimSpace(call.Model)
+		if summary == "" {
+			summary = "model call"
+		}
 		ev := trajectoryDetailEvent{
 			ID: "c" + strconv.Itoa(call.Seq), Kind: "ASSISTANT", Lane: "model",
-			Turn: call.Turn, Step: call.Step, Summary: call.Model,
+			Turn: call.Turn, Step: call.Step, Summary: summary,
 		}
 		attachCall(&ev, call)
 		appendEvent(ev)
