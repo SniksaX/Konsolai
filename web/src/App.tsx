@@ -103,7 +103,11 @@ import { buildTurnSummary } from "./turnSummary";
 import {
   applyProjectPrefs,
   canNestProject,
-  prefPatchForHidden,
+  collapseAllProjects,
+  expandAllProjects,
+  readCollapsedProjects,
+  toggleCollapsed,
+  writeCollapsedProjects,
   prefPatchForParent,
   prefPatchForRename,
   readProjectPrefs,
@@ -292,7 +296,11 @@ export function App(): React.ReactElement {
   const [menuOpen, setMenuOpen] = React.useState(false);
   // WEB-24 F4: project display preferences (tolerant when the route is absent).
   const [projectPrefs, setProjectPrefs] = React.useState<ProjectPrefsResponse | null>(null);
-  const [showHiddenProjects, setShowHiddenProjects] = React.useState(false);
+  // WEB-27 P6: collapsed project set (page-local; default expanded). The
+  // legacy stored hidden flag is ignored, every project stays listed.
+  const [collapsedProjects, setCollapsedProjects] = React.useState<ReadonlySet<string>>(() =>
+    readCollapsedProjects(sidebarStorage()),
+  );
   // WEB-24 F11: the ding preference lives only in page settings storage.
   const [dingEnabled, setDingEnabled] = React.useState<boolean>(() =>
     typeof window !== "undefined" ? readDingEnabled(window.localStorage) : true,
@@ -419,6 +427,9 @@ export function App(): React.ReactElement {
   React.useEffect(() => {
     writeSidebarPreference(sidebarStorage(), sidebarOpen);
   }, [sidebarOpen]);
+  React.useEffect(() => {
+    writeCollapsedProjects(sidebarStorage(), collapsedProjects);
+  }, [collapsedProjects]);
   React.useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -1966,16 +1977,6 @@ export function App(): React.ReactElement {
     },
     [client, projectPrefs, saveProjectPrefs],
   );
-  const hideProject = React.useCallback(
-    (path: string, hidden: boolean): void => {
-      const patch = prefPatchForHidden(path, hidden);
-      saveProjectPrefs(
-        upsertProjectPref(projectPrefs, patch),
-        client?.putProjectPref !== undefined ? () => client.putProjectPref?.(patch) ?? Promise.resolve(null) : null,
-      );
-    },
-    [client, projectPrefs, saveProjectPrefs],
-  );
   const moveProject = React.useCallback(
     (fromPath: string, toPath: string, nest: boolean): void => {
       if (nest) {
@@ -2499,7 +2500,7 @@ export function App(): React.ReactElement {
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
-  const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs, showHiddenProjects)
+  const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs)
     .map((project) => ({
       ...project,
       sessions: (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []).filter(
@@ -2563,13 +2564,21 @@ export function App(): React.ReactElement {
           requestDetailsPanel("toggle");
         }}
         attentionTone={attention.tone}
-        showHiddenProjects={showHiddenProjects}
-        onToggleShowHidden={() => {
-          setShowHiddenProjects((value) => !value);
-        }}
         onRenameProject={renameProject}
-        onHideProject={hideProject}
         onMoveProject={moveProject}
+        collapsedProjects={collapsedProjects}
+        onToggleProject={(path: string) => {
+          setCollapsedProjects((previous) => toggleCollapsed(previous, path));
+        }}
+        onCollapseAll={() => {
+          const paths = applyProjectPrefs(mergeOptimisticSession(sidebarProjects, optimisticSession), projectPrefs).map(
+            (project) => project.workspace ?? project.id,
+          );
+          setCollapsedProjects(collapseAllProjects(paths));
+        }}
+        onExpandAll={() => {
+          setCollapsedProjects(expandAllProjects());
+        }}
       />
       <button
         type="button"
