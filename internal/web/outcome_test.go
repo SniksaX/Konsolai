@@ -310,10 +310,16 @@ func TestTurnEndedRemoteRefusal(t *testing.T) {
 	if ended.Status == "finished" {
 		t.Fatalf("declined remote turn ended %+v", ended)
 	}
-	if ended.Reason == "" {
-		t.Fatalf("declined remote turn has no reason (%+v)", ended)
+	if ended.ExitCode != 6 {
+		t.Fatalf("declined remote turn exit %d, want 6 (%+v)", ended.ExitCode, ended)
 	}
-	assertSanitizedReason(t, ended.Reason)
+	if ended.Status != "refused" {
+		t.Fatalf("declined remote turn status %q, want refused", ended.Status)
+	}
+	// The docs omit the reason for a refusal: the status already says it.
+	if ended.Reason != "" {
+		assertSanitizedReason(t, ended.Reason)
+	}
 	server.requireNoActiveTurns()
 }
 
