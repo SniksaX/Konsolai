@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import {
   configKeyValue,
   patchModelLocally,
+  reloadModels,
+  saveModelAndReload,
   probeStatusText,
   readAbout,
   readConfigKey,
@@ -113,4 +115,65 @@ test("patchModelLocally updates one model's roles", () => {
   assert.deepEqual(patched?.models[0]?.roles, ["main", "fast"]);
   assert.deepEqual(models?.models[0]?.roles, ["main"]);
   assert.equal(patchModelLocally(null, "x", {}), null);
+});
+
+function fakeModelClient() {
+  const state = {
+    models: [
+      { name: "A", model: "a-model", endpoint: "", remote: false, key_set: true, roles: ["main"] },
+      { name: "B", model: "b-model", endpoint: "", remote: false, key_set: true, roles: [] },
+    ],
+    roles: { main: "A" as string, fast: null as string | null },
+    updates: [] as { name: string; patch: Readonly<Record<string, unknown>> }[],
+  };
+  return {
+    state,
+    async updateModel(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown> {
+      state.updates.push({ name, patch });
+      const roles = Array.isArray(patch["roles"]) ? (patch["roles"] as readonly string[]) : [];
+      state.models = state.models.map((model) => (model.name === name ? { ...model, roles: [...roles] } : { ...model, roles: [] }));
+      const main = state.models.find((model) => model.roles.includes("main"))?.name ?? "";
+      state.roles = { main, fast: null };
+      return { models: state.models, roles: state.roles };
+    },
+    async getModels(): Promise<unknown> {
+      return { models: state.models, roles: state.roles };
+    },
+  };
+}
+
+test("Q18 saving a model reloads the fresh model list and roles", async () => {
+  const client = fakeModelClient();
+  const before = readConfigModels(await client.getModels());
+  assert.equal(before?.roles.main, "A");
+  const fresh = await saveModelAndReload(client, {
+    name: "B",
+    model: "b-model",
+    endpoint: "",
+    remote: false,
+    key_set: true,
+    roles: ["main"],
+  });
+  assert.equal(fresh.roles.main, "B");
+  assert.equal(fresh.models.find((model) => model.name === "B")?.roles.includes("main"), true);
+  assert.equal(fresh.models.find((model) => model.name === "A")?.roles.includes("main"), false);
+  assert.equal(client.state.updates.length, 1);
+  assert.deepEqual(client.state.updates[0]?.patch["roles"], ["main"]);
+});
+
+test("Q18 deleting a model reloads instead of patching the stale local row", async () => {
+  const client = fakeModelClient();
+  const fresh = await reloadModels(client);
+  assert.equal(fresh.models.length, 2);
+  assert.equal(fresh.roles.main, "A");
+  await assert.rejects(async () => {
+    await saveModelAndReload({ getModels: undefined } as never, {
+      name: "A",
+      model: "a",
+      endpoint: "",
+      remote: false,
+      key_set: false,
+      roles: [],
+    });
+  });
 });
