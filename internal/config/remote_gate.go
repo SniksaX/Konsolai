@@ -14,6 +14,29 @@ import (
 // decision state lives in a corestate.Runtime. Entry points create one Runtime
 // and install it here; until then a package default keeps the historical
 // non-interactive refusal. The package functions below are delegates.
+// RemoteRefusalError marks a remote-model use refused by the consent gate (the
+// privacy setting, the role rules, the token cap, an earlier decline or the
+// confirmation itself). The turn runner maps it to the documented refusal exit
+// code 6 so a script can tell a refusal from a provider failure.
+type RemoteRefusalError struct{ msg string }
+
+func (e *RemoteRefusalError) Error() string { return e.msg }
+
+func newRemoteRefusal(format string, args ...any) error {
+	return &RemoteRefusalError{msg: fmt.Sprintf(format, args...)}
+}
+
+// NewRemoteRefusal builds a remote-consent refusal error (exit code 6).
+func NewRemoteRefusal(format string, args ...any) error {
+	return newRemoteRefusal(format, args...)
+}
+
+// IsRemoteRefusal reports whether err is a remote-consent refusal.
+func IsRemoteRefusal(err error) bool {
+	var r *RemoteRefusalError
+	return errors.As(err, &r)
+}
+
 var (
 	gateMu sync.Mutex
 	// The default runtime is headless: no prompt hook and no terminal. Entry
@@ -105,22 +128,28 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 	}
 	host := URLHost(m.Endpoint)
 	if !c.Privacy.AllowRemote {
-		return fmt.Errorf("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", model, host)
+		return newRemoteRefusal("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", model, host)
 	}
 	if !c.RemoteRoleAllowed(role) {
-		return fmt.Errorf("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", role, model, host)
+		return newRemoteRefusal("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", role, model, host)
 	}
 
 	decision := remoteDecision()
 	asked, agreed, tokens := decision.Snapshot()
+	declineHint := ""
+	if decision.CommandHint() {
+		declineHint = "; run /remote allow to reset"
+	} else {
+		declineHint = "; restart konsolai to ask again"
+	}
 	if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
-		return fmt.Errorf("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
+		return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
 	}
 	if agreed {
 		return nil
 	}
 	if asked {
-		return fmt.Errorf("config: remote use declined for this process; model %q (%s) is refused; run /remote allow to reset", model, host)
+		return newRemoteRefusal("config: remote use declined for this process; model %q (%s) is refused%s", model, host, declineHint)
 	}
 	// C1 privacy: --yes (approve-all) and the remembered /yes state never
 	// answer the remote confirmation. The consent is explicit: a TTY asks, a
@@ -135,20 +164,26 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 		return nil
 	}
 	if !decision.Interactive() {
-		return fmt.Errorf("config: model %q is remote (%s); a non-interactive run cannot answer the remote confirmation; pass --allow-remote to send prompts to %s, or set privacy.allow_remote to decide", model, host, host)
+		return newRemoteRefusal("config: model %q is remote (%s); this run cannot read an answer (stdin is not a terminal); pass --allow-remote to send prompts to %s, or set privacy.allow_remote", model, host, host)
 	}
 
 	okAsk, err := decision.Ask(host)
 	if err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+			if !decision.Interactive() {
+				// The run could not have been answered where the question reads
+				// its answer; this is the non-interactive refusal, not a remembered
+				// decline.
+				return newRemoteRefusal("config: model %q is remote (%s); this run cannot read an answer (stdin is not a terminal); pass --allow-remote to send prompts to %s, or set privacy.allow_remote", model, host, host)
+			}
 			decision.Remember(false)
-			return fmt.Errorf("config: remote confirmation got no answer; remote use declined for this process; restart konsolai or run /remote allow to reset")
+			return newRemoteRefusal("config: remote confirmation got no answer; remote use declined for this process%s", declineHint)
 		}
 		return fmt.Errorf("config: remote confirmation: %w", err)
 	}
 	decision.Remember(okAsk)
 	if !okAsk {
-		return fmt.Errorf("config: remote use declined; model %q (%s) is refused for this process; restart konsolai or run /remote allow to reset", model, host)
+		return newRemoteRefusal("config: remote use declined; model %q (%s) is refused for this process%s", model, host, declineHint)
 	}
 	return nil
 }
