@@ -469,7 +469,7 @@ test("P4 narrow windows: navigation markup is CSS-only tabs", () => {
   assert.match(html, /sx-nav__item--active/);
   assert.match(html, /sx-subnav__item--active/);
   assert.match(html, /aria-current="true"/);
-  assert.match(html, /aria-label="Open settings navigation"/);
+  assert.equal(html.includes("Open settings navigation"), false);
 });
 
 test("Q7 every boolean configuration row exposes its real checkbox inside a label", () => {
