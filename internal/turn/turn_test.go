@@ -559,7 +559,7 @@ func TestRunTurnRepeatedRejectExit(t *testing.T) {
 }
 
 func TestSessionStatusCodes(t *testing.T) {
-	for code, want := range map[int]string{0: "finished", 1: "failed", 3: "aborted", 4: "failed", 5: "failed", 130: "aborted"} {
+	for code, want := range map[int]string{0: "finished", 1: "failed", 3: "aborted", 4: "failed", 5: "failed", 6: "refused", 130: "aborted"} {
 		if got := SessionStatus(code); got != want {
 			t.Errorf("code %d: %q, want %q", code, got, want)
 		}
@@ -579,7 +579,7 @@ func TestRemoteRefusedBeforeRequest(t *testing.T) {
 	var errB bytes.Buffer
 	r.Err = &errB
 	res := r.RunTurn(context.Background(), Request{Text: "hi", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true})
-	if res.ExitCode != 1 {
+	if res.ExitCode != 6 {
 		t.Fatalf("exit %d", res.ExitCode)
 	}
 	if !strings.Contains(errB.String(), "privacy.allow_remote") {
