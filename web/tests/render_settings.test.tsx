@@ -443,7 +443,7 @@ test("P4 about: paths with copy buttons, database state and the capability warni
   assert.match(html, /aria-label="Copy Config path"/);
   assert.match(html, /aria-label="Copy State path"/);
   assert.match(html, /aria-label="Copy Secrets path"/);
-  assert.match(html, /\/home\/me\/\.config\/konsolai\/config\.yaml/);
+  assert.match(html, /\/tmp\/konsolai-demo\/config\.yaml/);
   assert.match(html, /configured/);
   assert.match(html, /as powerful as editing config\.yaml/);
   assert.match(html, /Only the holder of this local token can use it/);
