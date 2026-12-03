@@ -43,7 +43,15 @@
 - Text fields in Settings and the folder picker were nearly invisible: one global control style now gives text/number/search/password/textarea/select a readable text colour, background, border, focus ring, placeholder and disabled state.
 - Themes looked broken (amber surfaces under Jade/Glacier, dark chips in light appearance): every stylesheet variable is derived from the exported palette with color-mix formulas and every raw colour outside the amber default block is gone, with contrast-checked palettes.
 - The folder picker added a column per click: it is now exactly two panes that slide one step with breadcrumbs, keyboard navigation and "No subfolders".
-- The sidebar logo was a generic hexagon: it is now the real Konsolai pixel prompt mark, shared by the sidebar, boot/error screens, the served favicon and the attention badges.
+- The sidebar logo was a generic hexagon: it is now the real Konsolai K of the wordmark (the terminal banner's K glyph), shared by the sidebar, boot/error screens, the served favicon and the attention badges.
+- Renaming, deleting or clearing a session (and an approval change) now updates the sidebar immediately, and renaming a project shows its edit form instead of hiding it.
+- The right Details panel can no longer render below the sidebar: it is a third grid column to the right of the chat when open, and a fixed overlay under 900px.
+- Clicking a session no longer collapses the desktop sidebar or overwrites the remembered open/closed preference.
+- Esc no longer stops a running turn while a menu, dialog or another text field has focus; the chat no longer jumps to the bottom while the user is reading scrolled up.
+- Saving a model reloads the fresh models/roles (Main role and the previous main stay correct); model deletion reloads the list.
+- Dialogs no longer steal focus on every page re-render (typing in New folder keeps the caret), and the folder picker's two panes find symlink-resolved listings and show one selected "/" row at the root.
+- Settings booleans are real labelled switches, the settings search works from every view and Esc clears it first, the Replace-key and Add-key secret fields are independent, and the narrow settings navigation is always the top tab row.
+- The page logo is the wordmark K (not the prompt glyph), the tab badges use resolved palette colours, and web/index.html contains no inline style under the strict CSP.
 - A turn started in "Ask" kept asking after "Yes for all" switched the session to Don't ask: the running turn now follows the session's mode from its next question on.
 - Non-interactive scripts/cron/CI using a remote model were refused with no way to consent; the explicit `--allow-remote` flag now provides that consent for one process (never via `--yes`).
 - The private-MCP server consent could be auto-answered by `--yes`/approve-all; it now always needs an explicit answer (or is refused when non-interactive).
