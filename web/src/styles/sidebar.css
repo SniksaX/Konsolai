@@ -1,0 +1,80 @@
+/* WEB-27 P6/P5: sidebar-only presentation. Colours come exclusively from the
+   shared CSS variable contract (Track B owns app.css and the palette). */
+
+.project__title {
+  cursor: pointer;
+}
+
+.project__collapse {
+  flex: none;
+  color: var(--muted);
+}
+
+.project__collapse:hover,
+.project__collapse:focus-visible {
+  color: var(--text);
+}
+
+.project__collapse .chevron {
+  transition: transform 120ms ease;
+}
+
+.project__collapse .chevron--open {
+  transform: rotate(90deg);
+}
+
+.project__selected-marker {
+  flex: none;
+  margin-left: 2px;
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.project__rename {
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.project__title:hover .project__rename,
+.project__title:focus-within .project__rename,
+.project__rename:focus-visible {
+  opacity: 1;
+}
+
+.sidebar__projects-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* WEB-27 P5: the real Konsolai pixel-prompt brand mark. */
+.brand-mark {
+  display: grid;
+  place-items: center;
+  color: var(--brand-fg);
+  background: linear-gradient(140deg, var(--accent), var(--brand-end));
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--border), 0 6px 18px var(--shadow);
+}
+
+.brand-mark svg {
+  display: block;
+}
+
+.brand-mark__prompt {
+  fill: currentColor;
+}
+
+.brand-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px;
+}
+
+.brand-screen .brand-mark {
+  width: 44px;
+  height: 44px;
+}
