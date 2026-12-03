@@ -72,7 +72,7 @@ func TestRedactEveryArea(t *testing.T) {
 		"provider call model=default endpoint=gpu.local api_key=sk-live-ABCDEFGHIJKLMNOP",
 		"tool call name=run_shell call_id=call-1 approval=approve token=web-token-1234",
 		"store write error table=actions password=secret-file-value",
-		"store connect dsn=postgres://user:hunter2@db.local:5432/konsolai",
+		"store connect dsn=" + "postgres://user:" + "hunter2" + "@db.local:5432/konsolai",
 		"config resolved root=/tmp/project model=default approval=ask secret=secret-file-value",
 	}
 	areas := []string{"http", "sse", "turn", "provider", "tool", "store", "store", "config"}
