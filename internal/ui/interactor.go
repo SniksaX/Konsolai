@@ -157,6 +157,13 @@ func (i *Interactor) promptLine(ctx context.Context, prompt string) (string, err
 	if fn := i.lineReader(); fn != nil {
 		return fn(ctx, prompt)
 	}
+	// A line prompt without an editor reads the historical stdin fallback. When
+	// stdin cannot be a terminal (pipes, /dev/null) the answer cannot be read,
+	// so do not print an unanswerable question: report EOF and let the caller
+	// choose the non-interactive refusal.
+	if i.opts.In == nil && !CanReadPromptAnswer() {
+		return "", io.EOF
+	}
 	i.mu.Lock()
 	if i.in == nil {
 		in := i.opts.In
