@@ -113,7 +113,7 @@ func TestOneShotRemoteConfirmYesFlagStillNeedsTheAnswer(t *testing.T) {
 		in, prompts := privacyInteractor(t, true)
 		installPrivacyRuntime(t, in, false)
 		err := privacyRemoteProfile().RemoteCallPolicy("main", "rm", true)()
-		if err == nil || !strings.Contains(err.Error(), "non-interactive") {
+		if err == nil || !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 			t.Fatalf("non-interactive --yes err %v, want a refusal", err)
 		}
 		if len(*prompts) != 0 {
