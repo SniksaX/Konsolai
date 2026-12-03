@@ -32,18 +32,17 @@ export function brandMarkGroup(fill: string): string {
   return `<g id="${BRAND_MARK_ID}" data-mark="${BRAND_MARK_ID}" fill="${fill}">${brandMarkRects()}</g>`;
 }
 
-/** Dark ink used on the coloured tab badge plate. */
-export const BRAND_BADGE_INK = "#0b0a07";
-
 /**
  * brandMarkDataUri renders the tab badge: a 64x64 rounded plate in the state
- * colour carrying the SAME pixel prompt mark (ink), encoded for a data: URI.
+ * colour carrying the SAME pixel prompt mark in the palette-provided ink,
+ * encoded for a data: URI. Both colours come from the caller (the page reads
+ * the palette's CSS variables); no colour is hard-coded here.
  */
-export function brandMarkDataUri(color: string): string {
+export function brandMarkDataUri(color: string, ink: string): string {
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
     `<rect x="2" y="2" width="60" height="60" rx="14" fill="${color}"/>` +
-    `<g transform="translate(14 11) scale(3)">${brandMarkGroup(BRAND_BADGE_INK)}</g>` +
+    `<g transform="translate(14 11) scale(3)">${brandMarkGroup(ink)}</g>` +
     `</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
