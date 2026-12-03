@@ -439,7 +439,7 @@ test("P4 notifications: the browser-only ding toggle", () => {
 
 test("P4 about: paths with copy buttons, database state and the capability warning", () => {
   const html = render({ section: "about" as SettingsSection });
-  assert.match(html, /0\.8\.0/);
+  assert.match(html, /0\.7\.0/);
   assert.match(html, /aria-label="Copy Config path"/);
   assert.match(html, /aria-label="Copy State path"/);
   assert.match(html, /aria-label="Copy Secrets path"/);
