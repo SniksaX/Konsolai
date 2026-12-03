@@ -11,8 +11,11 @@
 //     before App so the component stylesheets land after it; and the built
 //     internal/web/dist/assets/app.css keeps the app.css default block before
 //     the component rules.
+//   - Q13: the page relies on the render-blocking app.css link only — no inline
+//     <style> and no inline <script> in index.html or the built index.html, so
+//     the strict CSP (style-src 'self') keeps working without 'unsafe-inline'.
 //   - Default: the committed pre-bootstrap default in app.css is the amber
-//     palette (index.html carries no inline style: the strict CSP forbids it).
+//     palette.
 //
 // The raw-colour and undefined-variable guards are in css_theme_guards.test.ts
 // (they also cover the other tracks' stylesheets at merge time).
@@ -392,21 +395,43 @@ test("default: app.css :root is the amber palette default", () => {
   assert.equal(root["--radius-sm"], "8px");
 });
 
-test("default: index.html carries the same inline pre-bootstrap variables", () => {
+/** assertNoInlineCode enforces the strict-CSP page contract for one index.html. */
+function assertNoInlineCode(html: string, label: string): void {
+  assert.doesNotMatch(html, /<style[\s>]/i, `${label} has an inline <style> block (style-src 'self' forbids it)`);
+  const inlineScripts = [...html.matchAll(/<script\b[^>]*>/gi)].filter((match) => !/\bsrc\s*=/.test(match[0]));
+  assert.deepEqual(inlineScripts.map((match) => match[0]), [], `${label} has an inline <script>`);
+}
+
+/** assertBootMetas keeps the non-colour boot metadata that prevents a flash. */
+function assertBootMetas(html: string, label: string): void {
+  assert.match(html, /<meta name="color-scheme" content="dark" \/>/, `${label} has no dark color-scheme meta`);
+  assert.match(html, /<meta name="theme-color"/, `${label} has no theme-color meta`);
+  assert.match(html, /<meta name="viewport"/, `${label} has no viewport meta`);
+}
+
+test("Q13: web/index.html carries no inline style or script", () => {
   const html = readFileSync(join(webRoot, "index.html"), "utf8");
-  assert.match(html, /<meta name="color-scheme" content="dark" \/>/, "index.html has no dark color-scheme meta");
-  assert.match(html, /<meta name="theme-color"/, "index.html has no theme-color meta");
-  const inline = /<style>([\s\S]*?)<\/style>/.exec(html);
-  assert.ok(inline, "index.html has no inline pre-bootstrap style");
-  const inlineRoot = rootBlock(inline[1] as string);
-  const appRoot = rootBlock(appCss());
-  for (const [name, value] of Object.entries(appRoot)) {
-    if (value.startsWith("color-scheme")) {
-      continue;
-    }
-    assert.equal(inlineRoot[name], value, `index.html inline ${name} differs from app.css :root`);
-  }
-  assert.ok(inlineRoot["--bg"] !== undefined, "index.html inline block has no --bg");
+  assertNoInlineCode(html, "web/index.html");
+  assertBootMetas(html, "web/index.html");
+  // The page stylesheet is the render-blocking link Vite injects from the
+  // app.css import; the source index.html only keeps the module entry script.
+  assert.match(html, /<script type="module" src="\/src\/main\.tsx"><\/script>/);
+});
+
+test("Q13: the built internal/web/dist/index.html carries no inline style or script", () => {
+  const distIndex = join(webRoot, "..", "internal", "web", "dist", "index.html");
+  assert.ok(existsSync(distIndex), "the built internal/web/dist/index.html is missing");
+  const html = readFileSync(distIndex, "utf8");
+  assertNoInlineCode(html, "internal/web/dist/index.html");
+  assertBootMetas(html, "internal/web/dist/index.html");
+  // app.css must be a <link rel="stylesheet"> in the head (render-blocking),
+  // not a script-injected style.
+  assert.match(
+    html,
+    /<link rel="stylesheet"[^>]*href="\/assets\/app\.css"/,
+    "the built index.html has no render-blocking app.css link",
+  );
+  assert.doesNotMatch(html, /app\.css[^<]*\.js/, "app.css is loaded as a script, not a stylesheet link");
 });
 
 /** specificity computes a selector's (ids, classes, elements) specificity. */
