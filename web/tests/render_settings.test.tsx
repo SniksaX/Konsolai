@@ -151,10 +151,10 @@ const MODELS = {
 const SECRETS = { secrets: [{ name: "openai_api", set: true }, { name: "anthropic", set: false }] } as never;
 const PROFILES = { current: "default", profiles: ["default", "work"] } as never;
 const ABOUT = {
-  version: "0.8.0",
-  config_path: "/home/me/.config/konsolai/config.yaml",
-  state_path: "/home/me/.local/state/konsolai",
-  secrets_path: "/home/me/.config/konsolai/secrets",
+  version: "0.7.0",
+  config_path: "/tmp/konsolai-demo/config.yaml",
+  state_path: "/tmp/konsolai-demo/state",
+  secrets_path: "/tmp/konsolai-demo/secrets",
   database_url_set: true,
 } as never;
 
