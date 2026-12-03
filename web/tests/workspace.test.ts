@@ -9,6 +9,7 @@ import {
   fsWorkspaceRefusalText,
   readFsWorkspace,
   breadcrumbFor,
+  listingKeys,
   mkdirErrorText,
   readFsListing,
   readWorkspace,
@@ -143,4 +144,33 @@ test("F3 the workspace-open check reads the server answer and its refusal", () =
   assert.match(fsWorkspaceRefusalText({ status: 403, message: "path is not allowed" }), /path is not allowed/);
   assert.match(fsWorkspaceRefusalText({ status: 400, message: "" }), /cannot be opened/);
   assert.match(fsWorkspaceRefusalText(new Error("boom")), /boom/);
+});
+
+test("Q16 listingKeys stores a listing under the requested and resolved paths", () => {
+  // The same folder: one key, so the two panes share the listing.
+  assert.deepEqual(listingKeys("/tmp/shop", "/tmp/shop"), {
+    requestedKey: "/tmp/shop",
+    resolvedKey: "/tmp/shop",
+  });
+  // A trailing slash on the request is normalized like every picker path.
+  assert.deepEqual(listingKeys("/tmp/shop/", "/tmp/shop"), {
+    requestedKey: "/tmp/shop",
+    resolvedKey: "/tmp/shop",
+  });
+  // A symlink: the server answers with the resolved target, the pane reads the
+  // requested name; both keys exist so the pane finds its listing.
+  assert.deepEqual(listingKeys("/tmp/link", "/tmp/real"), {
+    requestedKey: "/tmp/link",
+    resolvedKey: "/tmp/real",
+  });
+  // An empty request is the default HOME listing: the resolved key differs.
+  assert.deepEqual(listingKeys("", "/tmp/home/u"), {
+    requestedKey: "/",
+    resolvedKey: "/tmp/home/u",
+  });
+  // A relative request is normalized to its absolute form.
+  assert.deepEqual(listingKeys("tmp/shop", "/tmp/shop"), {
+    requestedKey: "/tmp/shop",
+    resolvedKey: "/tmp/shop",
+  });
 });
