@@ -324,6 +324,7 @@ export function Sidebar({
                         </li>
                       );
                     }
+                    const failReason = session.status === "failed" && typeof session.last_reason === "string" ? session.last_reason.trim() : "";
                     return (
                       <li key={session.id}>
                         <div className={cx("session-row", isRunning && "session-row--running")}>
@@ -334,6 +335,7 @@ export function Sidebar({
                               onSelect(session.id);
                             }}
                             aria-current={session.id === selectedId ? "page" : undefined}
+                            title={failReason.length > 0 ? `failed · ${failReason}` : undefined}
                           >
                             <span
                               className={cx("status-dot", isRunning ? "status-dot--running" : `status-dot--${session.status}`)}
