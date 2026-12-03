@@ -522,3 +522,14 @@ test("Q7 every boolean configuration row exposes its real checkbox inside a labe
     assert.match(input, /aria-label="ui\.(banner|stats) toggle"/);
   }
 });
+
+test("Q12 the header has no navigation menu toggle", () => {
+  // Narrow windows show the nav as a top tab row; the inverted menu button that
+  // could hide it is removed entirely.
+  const html = render();
+  assert.equal(html.includes("Open settings navigation"), false);
+  assert.equal(html.includes("sx-menu-glyph"), false);
+  assert.equal(/aria-expanded=/.test(html), false);
+  assert.match(html, /aria-label="Settings sections"/);
+  assert.match(html, /class="sx-nav"/);
+});
