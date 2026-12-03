@@ -5,6 +5,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   ABOUT_WARNING,
@@ -43,6 +46,48 @@ import {
   validProviderName,
 } from "../src/settings.ts";
 import type { ConfigKey, ConfigResponse, ThemeInfo } from "../src/types.ts";
+
+
+const STYLES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "styles");
+
+/** readStyle reads one web/src/styles/*.css file. */
+function readStyle(name: string): string {
+  return readFileSync(join(STYLES_DIR, name), "utf8");
+}
+
+/**
+ * declarationsFor returns the concatenated declaration bodies of every rule
+ * whose selector list contains the given selector. It is a small scan, not a
+ * CSS parser: the stylesheets are hand-written, one selector per rule.
+ */
+function declarationsFor(css: string, selector: string): string {
+  const bodies: string[] = [];
+  let index = 0;
+  while (index < css.length) {
+    const at = css.indexOf(selector, index);
+    if (at < 0) {
+      break;
+    }
+    const before = css[at - 1] ?? "";
+    const after = css[at + selector.length] ?? "";
+    const boundary = /[\s,{}>+~]/.test(before) && /[\s,{>+~]/.test(after);
+    if (!boundary) {
+      index = at + selector.length;
+      continue;
+    }
+    const open = css.indexOf("{", at + selector.length);
+    const close = open < 0 ? -1 : css.indexOf("}", open);
+    if (open < 0 || close < 0) {
+      break;
+    }
+    const head = css.slice(css.lastIndexOf("}", at) + 1, open);
+    if (head.includes(selector)) {
+      bodies.push(css.slice(open + 1, close));
+    }
+    index = close + 1;
+  }
+  return bodies.join("\n");
+}
 
 function key(overrides: Partial<ConfigKey>): ConfigKey {
   return {
@@ -302,4 +347,21 @@ test("settings About rows, warning and error bounds", () => {
   assert.match(ABOUT_WARNING, /local token/);
   assert.equal(readErrorMessage("  boom  "), "boom");
   assert.ok(readErrorMessage("x".repeat(500)).length <= 400);
+});
+
+test("Q7 the switch input covers the positioned track instead of a 1px probe", () => {
+  const css = readStyle("settings.css");
+  const wrapper = declarationsFor(css, ".sx-switch");
+  assert.match(wrapper, /position:\s*relative/, "the switch wrapper must position the track");
+  const input = declarationsFor(css, ".sx-switch__input");
+  assert.match(input, /position:\s*absolute/);
+  assert.match(input, /inset:\s*0/);
+  assert.match(input, /opacity:\s*0/);
+  assert.match(input, /cursor:\s*pointer/);
+  assert.match(input, /width:\s*100%/);
+  assert.match(input, /height:\s*100%/);
+  assert.match(input, /margin:\s*0/);
+  // The old invisible 1px checkbox is what made clicks and keyboard focus miss.
+  assert.doesNotMatch(input, /width:\s*1px/);
+  assert.doesNotMatch(input, /height:\s*1px/);
 });
