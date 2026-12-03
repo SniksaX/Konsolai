@@ -157,7 +157,7 @@ func TestMixedRolesRemoteMainBlockedBeforeAnyRequest(t *testing.T) {
 	res := r.RunTurn(context.Background(), Request{
 		Text: "say ok", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true,
 	})
-	if res.ExitCode != 1 {
+	if res.ExitCode != 6 {
 		t.Fatalf("exit %d stderr %q", res.ExitCode, errB.String())
 	}
 	for _, want := range []string{"privacy.allow_remote", `"cloud"`, "203.0.113.9"} {
@@ -196,7 +196,7 @@ func TestMixedRolesRemoteRoleListBlocksMain(t *testing.T) {
 	res := r.RunTurn(context.Background(), Request{
 		Text: "say ok", Intent: "answer", Yes: true, Cwd: t.TempDir(), New: true,
 	})
-	if res.ExitCode != 1 {
+	if res.ExitCode != 6 {
 		t.Fatalf("exit %d stderr %q", res.ExitCode, errB.String())
 	}
 	for _, want := range []string{"privacy.remote_roles", `"main"`, `"cloud"`} {
