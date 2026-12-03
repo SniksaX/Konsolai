@@ -16,6 +16,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 const (
@@ -221,6 +222,10 @@ func OpenWith(ctx context.Context, databaseURL string, opt OpenOptions) (*Store,
 		pool.Close()
 		return nil, err
 	}
+	if err := s.VerifySchema(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -250,6 +255,74 @@ func (s *Store) Close() {
 		s.pool.Close()
 		s.pool = nil
 	}
+}
+
+// RequiredColumns maps each table to the columns this code reads. The startup
+// schema check verifies them after migrations so a partially upgraded database
+// fails loudly instead of disabling the store at runtime.
+var RequiredColumns = map[string][]string{
+	"actions":    {"started_at", "tool_call_id"},
+	"llm_calls":  {"started_at", "duration_ms"},
+	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode"},
+	"messages":   {"cwd"},
+	"turn_stats": {"reasoning_tokens"},
+}
+
+// SchemaError names one missing column and the migration that adds it.
+type SchemaError struct {
+	Table  string
+	Column string
+	Fix    string
+}
+
+func (e *SchemaError) Error() string {
+	return fmt.Sprintf("store: schema is missing %s.%s; fix: apply internal/store/migrations/%s and restart", e.Table, e.Column, e.Fix)
+}
+
+func schemaFix(table, column string) string {
+	switch {
+	case table == "actions" && (column == "started_at" || column == "tool_call_id"):
+		return "0016_action_started_at.sql"
+	case table == "llm_calls":
+		return "0014_trajectory_detail.sql"
+	case table == "sessions" && strings.HasPrefix(column, "owner_"):
+		return "0011_session_owner.sql"
+	case table == "sessions" && column == "approval_mode":
+		return "0013_session_approval_mode.sql"
+	case table == "messages" && column == "cwd":
+		return "0003_message_cwd.sql"
+	case table == "turn_stats" && column == "reasoning_tokens":
+		return "0009_reasoning_tokens.sql"
+	}
+	return "<the migration that adds " + table + "." + column + ">"
+}
+
+// VerifySchema checks every RequiredColumns entry against the live schema.
+func (s *Store) VerifySchema(ctx context.Context) error {
+	if s == nil || s.pool == nil {
+		return errors.New("store: closed")
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	for table, columns := range RequiredColumns {
+		for _, column := range columns {
+			var present bool
+			if err := s.pool.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM information_schema.columns
+					WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2
+				)`, table, column).Scan(&present); err != nil {
+				trace.Error("store", "schema check failed", "table", table, "column", column, "error", err)
+				return fmt.Errorf("store: schema check %s.%s: %w", table, column, err)
+			}
+			if !present {
+				schemaErr := &SchemaError{Table: table, Column: column, Fix: schemaFix(table, column)}
+				trace.Error("store", "schema check missing column", "table", table, "column", column, "fix", schemaErr.Fix)
+				return schemaErr
+			}
+		}
+	}
+	return nil
 }
 
 // closedError reports why a closed store cannot serve a query.
