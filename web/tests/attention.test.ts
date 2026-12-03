@@ -10,46 +10,94 @@ import {
   DING_STORAGE_KEY,
   faviconHref,
   readDingEnabled,
+  resolveAttentionPalette,
   shouldDing,
   titleWithPrefix,
   writeDingEnabled,
 } from "../src/attention.ts";
+import type { AttentionInput, AttentionPalette } from "../src/attention.ts";
+
+// WEB-27 P5: colours are supplied by the theme palette, never hard-coded.
+const PALETTE: AttentionPalette = {
+  question: "palette-warn",
+  error: "palette-bad",
+  working: "palette-ok",
+  ink: "palette-ink",
+};
+const INPUT = { questionWaiting: false, failed: false, connectionLost: false, working: false } as const;
+function visual(input: AttentionInput) {
+  return attentionVisual(input, PALETTE);
+}
 import type { AudioContextLike } from "../src/attention.ts";
 
-test("F11 the attention state maps to one color and title prefix", () => {
-  assert.deepEqual(attentionVisual({ questionWaiting: false, failed: false, connectionLost: false, working: false }), {
+test("F11 the attention state maps to one palette color and title prefix", () => {
+  assert.deepEqual(visual(INPUT), {
     tone: "idle",
     color: null,
     titlePrefix: "",
     label: "idle",
   });
-  assert.equal(attentionVisual({ questionWaiting: true, failed: false, connectionLost: false, working: true }).tone, "question");
-  assert.equal(attentionVisual({ questionWaiting: true, failed: true, connectionLost: false, working: true }).tone, "error");
-  assert.equal(attentionVisual({ questionWaiting: false, failed: false, connectionLost: true, working: true }).tone, "error");
-  assert.equal(attentionVisual({ questionWaiting: false, failed: false, connectionLost: false, working: true }).tone, "working");
+  assert.equal(visual({ ...INPUT, questionWaiting: true, working: true }).tone, "question");
+  assert.equal(visual({ ...INPUT, questionWaiting: true, failed: true, working: true }).tone, "error");
+  assert.equal(visual({ ...INPUT, connectionLost: true, working: true }).tone, "error");
+  assert.equal(visual({ ...INPUT, working: true }).tone, "working");
+  assert.equal(visual({ ...INPUT, questionWaiting: true }).color, PALETTE.question);
+  assert.equal(visual({ ...INPUT, failed: true }).color, PALETTE.error);
+  assert.equal(visual({ ...INPUT, working: true }).color, PALETTE.working);
   // Title carries the prefix only while something needs attention.
-  const idle = attentionVisual({ questionWaiting: false, failed: false, connectionLost: false, working: false });
-  const question = attentionVisual({ questionWaiting: true, failed: false, connectionLost: false, working: false });
+  const idle = visual(INPUT);
+  const question = visual({ ...INPUT, questionWaiting: true });
   assert.equal(titleWithPrefix(idle.titlePrefix, "Fix the retry"), "Fix the retry");
   assert.equal(titleWithPrefix(question.titlePrefix, "Fix the retry"), "● Fix the retry");
   assert.equal(titleWithPrefix(question.titlePrefix, "   "), "● Konsolai");
 });
 
-test("F11 the favicon is the served icon when idle, a data badge otherwise", () => {
-  const idle = attentionVisual({ questionWaiting: false, failed: false, connectionLost: false, working: false });
-  assert.equal(faviconHref(idle), BASE_FAVICON_HREF);
-  const question = attentionVisual({ questionWaiting: true, failed: false, connectionLost: false, working: false });
-  const error = attentionVisual({ questionWaiting: false, failed: true, connectionLost: false, working: false });
-  const working = attentionVisual({ questionWaiting: false, failed: false, connectionLost: false, working: true });
-  for (const visual of [question, error, working]) {
-    const href = faviconHref(visual);
+test("F11 the favicon is the served icon when idle, a palette-coloured badge otherwise", () => {
+  const idle = visual(INPUT);
+  assert.equal(faviconHref(idle, PALETTE), BASE_FAVICON_HREF);
+  const question = visual({ ...INPUT, questionWaiting: true });
+  const error = visual({ ...INPUT, failed: true });
+  const working = visual({ ...INPUT, working: true });
+  for (const [state, color] of [
+    [question, PALETTE.question],
+    [error, PALETTE.error],
+    [working, PALETTE.working],
+  ] as const) {
+    const href = faviconHref(state, PALETTE);
     assert.match(href, /^data:image\/svg\+xml,/);
-    assert.equal(href.includes("f59e0b") || href.includes("ef4444") || href.includes("22c55e"), true);
+    const decoded = decodeURIComponent(href);
+    assert.match(decoded, new RegExp(`fill="${color}"`));
+    assert.match(decoded, new RegExp(`fill="${PALETTE.ink}"`));
   }
   // WEB-27 P5: the badge carries the shared Konsolai pixel prompt mark.
-  assert.match(decodeURIComponent(faviconHref(question)), /id="konsolai-prompt"/);
-  assert.match(decodeURIComponent(faviconHref(error)), /data-mark="konsolai-prompt"/);
-  assert.equal((decodeURIComponent(faviconHref(question)).match(/<rect/g) ?? []).length >= 8, true);
+  assert.match(decodeURIComponent(faviconHref(question, PALETTE)), /id="konsolai-prompt"/);
+  assert.match(decodeURIComponent(faviconHref(error, PALETTE)), /data-mark="konsolai-prompt"/);
+  assert.equal((decodeURIComponent(faviconHref(question, PALETTE)).match(/<rect/g) ?? []).length >= 8, true);
+});
+
+test("WEB-27 P5 resolveAttentionPalette is CSS-variable driven and changes badge colours", () => {
+  const variables: Record<string, string> = {
+    "--warn": " css-warn ",
+    "--bad": "css-bad",
+    "--ok": "css-ok",
+    "--bg": "css-ink",
+  };
+  const palette = resolveAttentionPalette((name) => variables[name]);
+  assert.deepEqual(palette, { question: "css-warn", error: "css-bad", working: "css-ok", ink: "css-ink" });
+  // Missing variables fall back to currentColor (never a literal colour).
+  const empty = resolveAttentionPalette(() => "");
+  assert.deepEqual(empty, { question: "currentColor", error: "currentColor", working: "currentColor", ink: "currentColor" });
+  // A different palette changes the badge colour and the ink.
+  const other = resolveAttentionPalette((name) => ({ "--warn": "other-warn", "--bad": "other-bad", "--ok": "other-ok", "--bg": "other-ink" })[name]);
+  const before = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, palette), palette));
+  const after = decodeURIComponent(faviconHref(attentionVisual({ ...INPUT, questionWaiting: true }, other), other));
+  assert.match(before, /fill="css-warn"/);
+  assert.match(before, /fill="css-ink"/);
+  assert.match(after, /fill="other-warn"/);
+  assert.match(after, /fill="other-ink"/);
+  assert.notEqual(before, after);
+  assert.match(before, /id="konsolai-prompt"/);
+  assert.match(after, /id="konsolai-prompt"/);
 });
 
 test("F11 the ding plays once per question id and respects the saved switch", () => {
