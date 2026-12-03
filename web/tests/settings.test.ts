@@ -36,6 +36,8 @@ import {
   readModelProbe,
   readOnlyReason,
   settingsEscAction,
+  secretFormsReducer,
+  INITIAL_SECRET_FORMS,
   removeListItem,
   restartBadge,
   roleSelection,
@@ -427,4 +429,54 @@ test("Q9b the document key listener is registered once and reads onClose through
   const listenerAt = source.indexOf('document.addEventListener("keydown"');
   assert.ok(listenerAt > 0);
   assert.match(source.slice(listenerAt, listenerAt + 600), /\}, \[\]\);/);
+});
+
+test("Q10 the replace and add secret forms keep separate state", () => {
+  let state = INITIAL_SECRET_FORMS;
+  assert.deepEqual(state, { revealed: null, replaceValue: "", addName: "", addValue: "" });
+
+  // Opening Replace resets only its own value.
+  state = secretFormsReducer(state, { type: "reveal", name: "openai" });
+  assert.equal(state.revealed, "openai");
+  assert.equal(state.replaceValue, "");
+  state = secretFormsReducer(state, { type: "replace-value", value: "sk-replace" });
+  assert.equal(state.replaceValue, "sk-replace");
+
+  // Typing a provider name/value in Add never touches the open Replace field.
+  state = secretFormsReducer(state, { type: "add-name", value: "anthropic" });
+  state = secretFormsReducer(state, { type: "add-value", value: "sk-add" });
+  assert.equal(state.replaceValue, "sk-replace");
+  assert.equal(state.revealed, "openai");
+  assert.equal(state.addName, "anthropic");
+  assert.equal(state.addValue, "sk-add");
+
+  // The typed replace value never fills the add form (and cannot enable Add key
+  // on its own): this is the original leak.
+  const typedReplace = secretFormsReducer(INITIAL_SECRET_FORMS, { type: "replace-value", value: "sk-leak" });
+  assert.equal(typedReplace.addValue, "");
+  assert.equal(validProviderName(typedReplace.addName), false);
+  assert.equal(validProviderName(typedReplace.addName) && typedReplace.addValue.length > 0, false);
+
+  // Submitting Add keeps the open Replace intact.
+  const afterAdd = secretFormsReducer(state, { type: "submit-add" });
+  assert.equal(afterAdd.revealed, "openai");
+  assert.equal(afterAdd.replaceValue, "sk-replace");
+  assert.equal(afterAdd.addName, "");
+  assert.equal(afterAdd.addValue, "");
+
+  // Submitting Replace clears only the replace form.
+  const afterReplace = secretFormsReducer(afterAdd, { type: "submit-replace" });
+  assert.equal(afterReplace.revealed, null);
+  assert.equal(afterReplace.replaceValue, "");
+  assert.equal(afterReplace.addName, "");
+  assert.equal(afterReplace.addValue, "");
+
+  // Cancelling Replace resets only its own value.
+  let cancelState = secretFormsReducer(INITIAL_SECRET_FORMS, { type: "reveal", name: "openai" });
+  cancelState = secretFormsReducer(cancelState, { type: "replace-value", value: "sk-cancel" });
+  cancelState = secretFormsReducer(cancelState, { type: "add-value", value: "sk-add" });
+  cancelState = secretFormsReducer(cancelState, { type: "hide" });
+  assert.equal(cancelState.revealed, null);
+  assert.equal(cancelState.replaceValue, "");
+  assert.equal(cancelState.addValue, "sk-add");
 });
