@@ -46,8 +46,10 @@ test("F11 the favicon is the served icon when idle, a data badge otherwise", () 
     assert.match(href, /^data:image\/svg\+xml,/);
     assert.equal(href.includes("f59e0b") || href.includes("ef4444") || href.includes("22c55e"), true);
   }
-  assert.equal(decodeURIComponent(faviconHref(question)).includes("?"), true);
-  assert.equal(decodeURIComponent(faviconHref(error)).includes("!"), true);
+  // WEB-27 P5: the badge carries the shared Konsolai pixel prompt mark.
+  assert.match(decodeURIComponent(faviconHref(question)), /id="konsolai-prompt"/);
+  assert.match(decodeURIComponent(faviconHref(error)), /data-mark="konsolai-prompt"/);
+  assert.equal((decodeURIComponent(faviconHref(question)).match(/<rect/g) ?? []).length >= 8, true);
 });
 
 test("F11 the ding plays once per question id and respects the saved switch", () => {
