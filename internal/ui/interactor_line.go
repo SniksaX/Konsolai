@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"sync"
+
+	"golang.org/x/term"
 )
 
 // PromptLineReader reads one prompt line through the frontend's own editor
@@ -52,4 +55,15 @@ func readPromptLine(ctx context.Context, prompt string, in *bufio.Reader, out io
 		return "", err
 	}
 	return line, nil
+}
+
+// CanReadPromptAnswer reports whether a line prompt can be answered: the
+// frontend's editor is installed, or stdin is a real terminal (the historical
+// one-shot fallback reads os.Stdin). A character device such as /dev/null is
+// not a terminal.
+func CanReadPromptAnswer() bool {
+	if PromptLineFromEditor() != nil {
+		return true
+	}
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
