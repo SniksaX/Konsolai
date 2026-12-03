@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -143,6 +145,8 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	if end.reason == "" {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
+	s.noteTurnReason(lt.session, end.status, end.reason)
+	trace.Info("turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
 	lt.publishEnded(end)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
@@ -164,6 +168,9 @@ func (s *Server) callStartTurn(tctx context.Context, req TurnRequest, sink event
 
 // logTurnPanic writes the panic and its stack to the server's (injectable) log.
 func (s *Server) logTurnPanic(lt *liveTurn, value any) {
+	stack := make([]byte, 64<<10)
+	stack = stack[:runtime.Stack(stack, false)]
+	trace.Error("turn", "panic recovered", "turn", lt.id, "session", lt.session, "panic", value, "stack", string(stack))
 	logw := s.opts.LogWriter
 	if logw == nil {
 		logw = os.Stderr
@@ -457,6 +464,7 @@ func (lt *liveTurn) publish(typ string, data []byte) {
 func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 	lt.nextID++
 	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data})
+	trace.Info("sse", "frame", "turn", lt.id, "type", typ, "seq", lt.nextID)
 	if len(lt.frames) > ringMax {
 		lt.frames = lt.frames[len(lt.frames)-ringMax:]
 	}
@@ -661,6 +669,7 @@ func (w *webSink) Emit(e event.Event) {
 		// GET /api/turns/active.
 		w.turn.updateProgress(func(p *activeProgress) { p.setPhase(typed.Phase, typed.Tokens) })
 	case event.ToolStarted:
+		trace.Info("tool", "started", "turn", w.turn.id, "name", typed.Tool, "call_id", typed.ID)
 		w.turn.updateProgress(func(p *activeProgress) {
 			p.startTool(runningToolJSON{ID: typed.ID, Tool: typed.Tool, Summary: typed.Summary,
 				StartedAt: time.Now().UTC().Format(time.RFC3339)})
@@ -672,6 +681,7 @@ func (w *webSink) Emit(e event.Event) {
 			})
 		})
 	case event.ToolFinished:
+		trace.Info("tool", "finished", "turn", w.turn.id, "call_id", typed.ID, "ok", typed.OK, "ms", typed.Duration.Milliseconds())
 		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(typed.ID) })
 	}
 	data, err := event.Marshal(e)
@@ -733,6 +743,8 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	// Subscribe before the first snapshot: a frame published in between only
 	// sets the wake signal, so the pull loop below never misses or repeats one.
 	lastID, _ := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64)
+	trace.Info("sse", "stream open", "turn", lt.id, "session", lt.session, "reattach", lastID > 0, "last_event_id", lastID)
+	defer trace.Info("sse", "stream close", "turn", lt.id, "session", lt.session)
 	signal := make(chan struct{}, 1)
 	lt.mu.Lock()
 	if lastID > 0 && len(lt.frames) > 0 && lastID < lt.frames[0].id-1 {
@@ -885,6 +897,32 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	// The regenerate route's destructive pre-step runs here, under the same lock
 	// as the per-session and cap checks: a busy session or a full cap answered
 	// before anything was deleted, and no other turn can start in between.
+	// WEB-30 T2: store the user message before the turn starts, so a provider
+	// failure before the first token still leaves the conversation readable
+	// (the core is told to reuse this row instead of appending a second one).
+	if !req.ReuseUserMessage && s.opts.Sessions != nil && sessionID != "" {
+		seq, err := s.opts.Sessions.NextSeq(r.Context(), sessionID)
+		if err == nil {
+			err = s.opts.Sessions.AppendMessage(r.Context(), sessionID, seq, store.Message{
+				Role: "user", Content: req.Text,
+			})
+			if err == nil {
+				err = s.opts.Sessions.TouchSession(r.Context(), sessionID)
+			}
+		}
+		if err != nil {
+			s.turnMu.Unlock()
+			trace.Error("store", "user message write failed", "session", sessionID, "error", err)
+			// A brand-new empty row would surface as a failed session with no
+			// conversation; delete it and return the real error to the composer.
+			if req.SessionID == "" {
+				_, _ = s.opts.Sessions.DeleteSession(r.Context(), s.opts.Profile, sessionID)
+			}
+			writeError(w, http.StatusInternalServerError, "internal", "could not store the user message: "+sessionErrorCause(err))
+			return
+		}
+		req.ReuseUserMessage = true
+	}
 	if req.BeforeStart != nil {
 		beforeStatus, beforeCode, beforeMessage := req.BeforeStart(r.Context())
 		if beforeStatus != 0 {
@@ -896,6 +934,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
+	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD, "model", req.Model)
 	s.registerTurnLocked(lt)
 	s.turnMu.Unlock()
 	go s.runTurn(tctx, req, lt)
