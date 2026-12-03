@@ -1029,8 +1029,10 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	var usage Usage
 	var err error
 	var gotBytes bool
+	deadRetries := 0
+	skipWait := false
 	for attempt := 0; attempt <= extra; attempt++ {
-		if attempt > 0 {
+		if attempt > 0 && !skipWait {
 			wait := c.retryWait
 			if wait <= 0 {
 				wait = defaultRetryWait
@@ -1044,13 +1046,39 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				t.Stop()
 			}
 		}
+		skipWait = false
 		t0 := time.Now()
 		trace.Info("provider", "call start", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt)
 		msg, usage, err, gotBytes = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
 		c.observeCall(usage, time.Since(t0))
-		trace.Info("provider", "call end", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt,
+		providerLevel := trace.LevelInfo
+		if err != nil {
+			retryable := false
+			if isDeadHostError(err) {
+				retryable = deadRetries == 0
+			} else if attempt < extra && shouldRetry(err, gotBytes) {
+				retryable = true
+			}
+			if retryable {
+				providerLevel = trace.LevelWarn
+			} else {
+				providerLevel = trace.LevelError
+			}
+		}
+		trace.Log(providerLevel, "provider", "call end", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt,
 			"ms", time.Since(t0).Milliseconds(), "tokens_prompt", usage.PromptTokens, "tokens_completion", usage.CompletionTokens,
 			"error", traceErrorClass(err), "message", traceErrorMessage(err))
+		if err != nil && isDeadHostError(err) {
+			// A dead host (connection refused / no such host) gets at most ONE
+			// immediate retry: a dead endpoint must not cost two 2s waits.
+			if deadRetries >= 1 {
+				c.observePrompt(msgs, usage)
+				return Message{}, Usage{}, err
+			}
+			deadRetries++
+			skipWait = true
+			continue
+		}
 		if err != nil {
 			if n, ok := rateLimitSeconds(err); ok {
 				key := toolChoiceKey(c.baseURL, c.ModelID())
@@ -1099,6 +1127,22 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	}
 	c.observePrompt(msgs, usage)
 	return msg, usage, err
+}
+
+// isDeadHostError reports a connection that cannot work at all (refused host or
+// unknown DNS name), as opposed to a temporary timeout or a 5xx.
+func isDeadHostError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr *net.OpError
+	if errors.As(err, &netErr) {
+		if strings.Contains(strings.ToLower(netErr.Err.Error()), "connection refused") {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host")
 }
 
 // rateLimitSeconds reads the Retry-After value from the error or its message.
