@@ -172,3 +172,15 @@ test("Q2 the project rename form renders when opened and the new label shows aft
   assert.match(renamed, /Renamed shop/);
   assert.equal(renamed.includes("Alpha shop"), false);
 });
+
+test("W30 a failed session row shows its last reason in the tooltip", () => {
+  const project = {
+    id: "1",
+    name: "demo",
+    sessions: [
+      { id: "s1", title: "Failed session", status: "failed", age_ms: 1000, updated_at: null, last_reason: "the model server is unreachable" },
+    ],
+  };
+  const html = sidebar({ projects: [project] });
+  assert.match(html, /title="failed · the model server is unreachable"/);
+});
