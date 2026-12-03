@@ -3,9 +3,11 @@ package web_test
 import (
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/banner"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
@@ -73,9 +75,10 @@ func TestFavicon(t *testing.T) {
 	if background := palettes[0].Colors[theme.PageBackground]; !strings.Contains(signature, background) {
 		t.Fatalf("favicon does not use the amber background %s: %q", background, signature)
 	}
-	// WEB-27 P5: the icon carries the REAL Konsolai mark (the banner font's
-	// pixel '>' prompt glyph), not the old generic hexagon+plus placeholder.
-	for _, want := range []string{`id="konsolai-prompt"`, `data-mark="konsolai-prompt"`, `transform="translate(17 11) scale(3)"`} {
+	// WEB-28 Q5: the icon carries the K of the terminal KONSOLAI wordmark
+	// (banner font K rows), not the old '>' prompt glyph or the old generic
+	// hexagon+plus placeholder.
+	for _, want := range []string{`id="konsolai-k"`, `data-mark="konsolai-k"`, `transform="translate(17 11) scale(3)"`} {
 		if !strings.Contains(signature, want) {
 			t.Fatalf("favicon misses the brand mark identifier %q: %q", want, signature)
 		}
@@ -83,7 +86,7 @@ func TestFavicon(t *testing.T) {
 	if got := strings.Count(signature, "<rect"); got < 8 {
 		t.Fatalf("favicon mark has %d rects, want at least 8 total", got)
 	}
-	for _, placeholder := range []string{"M18 30l10 8", "<circle", "hexagon"} {
+	for _, placeholder := range []string{"M18 30l10 8", "<circle", "hexagon", `data-mark="konsolai-prompt"`} {
 		if strings.Contains(signature, placeholder) {
 			t.Fatalf("favicon still carries the generic placeholder %q", placeholder)
 		}
@@ -126,5 +129,115 @@ func TestFavicon(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("favicon bad host: status %d, want 403", resp.StatusCode)
+	}
+}
+
+// faviconMarkRect is one parsed mark cell from the SVG.
+type faviconMarkRect struct {
+	x, y, width, height int
+}
+
+// parseFaviconMarkCells parses the 2x2 cells inside the favicon's mark group.
+func parseFaviconMarkCells(t *testing.T, svg string) []faviconMarkRect {
+	t.Helper()
+	start := strings.Index(svg, `id="konsolai-k"`)
+	if start < 0 {
+		t.Fatalf("favicon has no konsolai-k mark group: %q", svg)
+	}
+	end := strings.Index(svg[start:], "</g>")
+	if end < 0 {
+		t.Fatalf("favicon mark group is not closed")
+	}
+	group := svg[start : start+end]
+	var cells []faviconMarkRect
+	for _, match := range strings.Split(group, "<rect ")[1:] {
+		cell := faviconMarkRect{}
+		for _, field := range []struct {
+			name string
+			dst  *int
+		}{{"x", &cell.x}, {"y", &cell.y}, {"width", &cell.width}, {"height", &cell.height}} {
+			value := attribute(match, field.name)
+			number, err := strconv.Atoi(value)
+			if err != nil {
+				t.Fatalf("mark rect %s=%q is not a number: %v", field.name, value, err)
+			}
+			*field.dst = number
+		}
+		cells = append(cells, cell)
+	}
+	return cells
+}
+
+func attribute(tag, name string) string {
+	prefix := name + `="`
+	start := strings.Index(tag, prefix)
+	if start < 0 {
+		return ""
+	}
+	rest := tag[start+len(prefix):]
+	end := strings.Index(rest, `"`)
+	if end < 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
+// TestFaviconCarriesTheKWordmark is the WEB-28 Q5 contract: the favicon mark is
+// exactly banner.Glyph('K'), one uniform 2x2 cell pitch inside the 10x14 grid
+// (scaled 3x into the 64x64 plate), and none of the old '>' prompt geometry.
+func TestFaviconCarriesTheKWordmark(t *testing.T) {
+	rows, ok := banner.Glyph('K')
+	if !ok {
+		t.Fatal("banner.Glyph('K') is missing")
+	}
+	var want []faviconMarkRect
+	for y, row := range rows {
+		for x, cell := range row {
+			if cell == '1' {
+				want = append(want, faviconMarkRect{x: x * 2, y: y * 2, width: 2, height: 2})
+			}
+		}
+	}
+	if len(want) != 14 {
+		t.Fatalf("banner K glyph has %d cells, want 14", len(want))
+	}
+	server := startApprovalServer(t)
+	resp, err := server.browser.Get(server.base + "/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg := string(body)
+	cells := parseFaviconMarkCells(t, svg)
+	if len(cells) != len(want) {
+		t.Fatalf("favicon mark has %d cells, want %d (banner K)", len(cells), len(want))
+	}
+	for index := range want {
+		if cells[index] != want[index] {
+			t.Fatalf("favicon cell %d is %+v, want the banner K cell %+v", index, cells[index], want[index])
+		}
+	}
+	// Uniform scale: the mark group is scaled by 3 on both axes, so every cell
+	// is 6x6 in the 64x64 plate and the pitch is 6.
+	if !strings.Contains(svg, `transform="translate(17 11) scale(3)"`) {
+		t.Fatalf("favicon mark is not uniformly scaled into the plate: %q", svg)
+	}
+	// The old '>' prompt geometry (a 7-cell diagonal) must be rejected.
+	oldPrompt := []faviconMarkRect{{0, 0, 2, 2}, {2, 2, 2, 2}, {4, 4, 2, 2}, {6, 6, 2, 2}, {4, 8, 2, 2}, {2, 10, 2, 2}, {0, 12, 2, 2}}
+	if len(cells) == len(oldPrompt) {
+		same := true
+		for index := range oldPrompt {
+			if cells[index] != oldPrompt[index] {
+				same = false
+				break
+			}
+		}
+		if same {
+			t.Fatal("favicon still carries the old '>' prompt geometry")
+		}
 	}
 }
