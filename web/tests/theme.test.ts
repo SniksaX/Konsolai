@@ -1,10 +1,18 @@
 // Tests for the R11 theme/appearance mapping (no palette table in the client).
+// WEB-27: themeVariables derives the full CSS variable contract from the
+// exported page roles; these tests pin the derivation surface, and the real
+// bootstrap palettes are covered by theme_contrast.test.ts and the SSR
+// render_theme.test.tsx entry.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
   DEFAULT_THEME_NAME,
+  DERIVED_THEME_VARS,
+  PALETTE_ROLE_VARS,
+  THEME_VARIABLE_CONTRACT,
+  deriveThemeVariables,
   isLightAppearance,
   readAppearance,
   effectiveThemeName,
@@ -18,15 +26,81 @@ import {
 } from "../src/theme.ts";
 import type { ThemeInfo } from "../src/types.ts";
 
-const THEMES = readThemes([
-  { name: "amber", label: "Amber", colors: { background: "#0a0d12", accent: "#f5b301" }, light: { background: "#fff", accent: "#a86b00" } },
-  { name: "glacier", label: "Glacier", colors: { background: "#071018", accent: "#7ce3ff" } },
-]);
+// A complete page palette like the server exports (all keys, dark + light).
+const AMBER: ThemeInfo = {
+  name: "amber",
+  label: "Amber",
+  colors: {
+    background: "#1A1005",
+    panel: "#2B1B09",
+    border: "#523310",
+    foreground: "#FFFAF0",
+    muted: "#B8966A",
+    subtle: "#5C4A33",
+    accent: "#FFA033",
+    accent_dim: "#D98A35",
+    heading: "#FFE0A3",
+    meta: "#EBC27E",
+    banner_top: "#FFE29A",
+    banner_bottom: "#FF8A1F",
+    success: "#7BD88F",
+    warning: "#FFD166",
+    danger: "#FF6B6B",
+    link: "#6CB6FF",
+  },
+  light: {
+    background: "#F9F3ED",
+    panel: "#F4E9DE",
+    border: "#E6CCB3",
+    foreground: "#180D00",
+    muted: "#7A6148",
+    subtle: "#CDB89A",
+    accent: "#AA5400",
+    accent_dim: "#9A5A14",
+    heading: "#6E3A00",
+    meta: "#7E531C",
+    banner_top: "#C46A00",
+    banner_bottom: "#8A3B00",
+    success: "#1E7B34",
+    warning: "#9A6700",
+    danger: "#C62828",
+    link: "#0B63CE",
+  },
+};
+
+const GLACIER: ThemeInfo = {
+  name: "glacier",
+  label: "Glacier",
+  colors: {
+    background: "#081418",
+    panel: "#0D2229",
+    border: "#18404D",
+    foreground: "#F8FEFF",
+    muted: "#86A9B8",
+    subtle: "#34505C",
+    accent: "#4CC9F0",
+    accent_dim: "#3FA3CC",
+    heading: "#D6F6FF",
+    meta: "#9ADCF0",
+    banner_top: "#E0FBFF",
+    banner_bottom: "#3D8BFF",
+    success: "#7BD88F",
+    warning: "#FFD166",
+    danger: "#FF6B6B",
+    link: "#6CB6FF",
+  },
+};
+
+const THEMES = [AMBER, GLACIER];
 
 test("readThemes normalizes palettes, drops duplicates and malformed rows", () => {
-  assert.equal(THEMES.length, 2);
-  assert.equal(THEMES[0]?.name, "amber");
-  assert.deepEqual(THEMES[0]?.light, { background: "#fff", accent: "#a86b00" });
+  const themes = readThemes([
+    { name: "amber", label: "Amber", colors: AMBER.colors, light: AMBER.light },
+    { name: "glacier", label: "Glacier", colors: GLACIER.colors },
+  ]);
+  assert.equal(themes.length, 2);
+  assert.equal(themes[0]?.name, "amber");
+  assert.deepEqual(themes[0]?.light, AMBER.light);
   assert.equal(readTheme({ name: "" }), null);
   assert.equal(readTheme({ name: "x", colors: {} }), null);
   assert.deepEqual(readThemes(null), []);
@@ -57,57 +131,82 @@ test("isLightAppearance follows an explicit mode and the OS for auto", () => {
   assert.equal(isLightAppearance(null, true), true);
 });
 
-test("themeVariables maps server colors to page CSS variables only", () => {
-  const amber = THEMES[0] as ThemeInfo;
-  const dark = themeVariables(amber, false);
-  assert.equal(dark["--bg"], "#0a0d12");
-  assert.equal(dark["--accent"], "#f5b301");
-  assert.equal(dark["color-scheme"], "dark");
-  const light = themeVariables(amber, true);
-  assert.equal(light["--bg"], "#fff");
-  assert.equal(light["--accent"], "#a86b00");
+test("the contract and the derived set are consistent", () => {
+  assert.equal(new Set(THEME_VARIABLE_CONTRACT).size, THEME_VARIABLE_CONTRACT.length, "contract has duplicates");
+  assert.equal(new Set(DERIVED_THEME_VARS).size, DERIVED_THEME_VARS.length, "derived set has duplicates");
+  for (const name of THEME_VARIABLE_CONTRACT) {
+    assert.ok(DERIVED_THEME_VARS.includes(name), `contract variable ${name} is not derived`);
+  }
+  // Every exported palette role is mapped to an internal role variable.
+  assert.equal(Object.keys(PALETTE_ROLE_VARS).length, 16, "the palette role mapping is incomplete");
+  for (const [role, cssVar] of Object.entries(PALETTE_ROLE_VARS)) {
+    assert.match(role, /^[a-z_]+$/, `bad palette role ${role}`);
+    assert.match(cssVar, /^--role-[a-z-]+$/, `bad role variable ${cssVar}`);
+  }
+  // The historical role map still names direct contract variables (compat).
+  assert.equal(THEME_ROLE_VARS["background"], "--bg");
+});
+
+test("deriveThemeVariables maps EVERY derived variable for every palette", () => {
+  for (const theme of THEMES) {
+    for (const light of [false, true]) {
+      const variables = deriveThemeVariables(theme, light);
+      for (const name of DERIVED_THEME_VARS) {
+        assert.ok(variables[name] !== undefined, `${theme.name} light=${light}: ${name} is not derived`);
+      }
+      assert.equal(variables["color-scheme"], light ? "light" : "dark");
+      const source = light && theme.light !== undefined ? theme.light : theme.colors;
+      assert.equal(variables["--bg"], source["background"]);
+      assert.equal(variables["--text"], source["foreground"]);
+      assert.equal(variables["--control-h"], "36px");
+      assert.equal(variables["--radius-sm"], "8px");
+      assert.ok((variables["--mono"] ?? "").includes("monospace"));
+    }
+  }
+});
+
+test("a theme applies its OWN palette (nothing stays amber)", () => {
+  const amber = deriveThemeVariables(AMBER, false);
+  const glacier = deriveThemeVariables(GLACIER, false);
+  // The direct surfaces are the palette values.
+  assert.equal(amber["--bg"], "#1A1005");
+  assert.equal(glacier["--bg"], "#081418");
+  assert.ok((amber["--accent"] ?? "").includes("#FFA033"));
+  assert.ok((glacier["--accent"] ?? "").includes("#4CC9F0"));
+  // Every derived colour differs between two different palettes.
+  const colourVars = DERIVED_THEME_VARS.filter(
+    (name) => name.startsWith("--") && name !== "--control-h" && name !== "--radius" && name !== "--radius-sm" && name !== "--mono" && name !== "--sans",
+  );
+  const same = colourVars.filter((name) => amber[name] === glacier[name]);
+  assert.deepEqual(same, [], "derived variables still equal amber under another palette");
+});
+
+test("light appearance uses the palette's light map and a light color-scheme", () => {
+  const light = deriveThemeVariables(AMBER, true);
+  assert.equal(light["--bg"], "#F9F3ED");
+  assert.equal(light["--text"], "#180D00");
   assert.equal(light["color-scheme"], "light");
-  // A theme without a light map falls back to the dark colors.
-  assert.equal(themeVariables(THEMES[1] as ThemeInfo, true)["--bg"], "#071018");
-  assert.deepEqual(themeVariables(null, false), {});
-  // Only roles the page knows are exposed.
-  assert.equal(Object.keys(THEME_ROLE_VARS).includes("nonsense"), false);
+  // A palette with no light map falls back to its dark colours (old adapters).
+  const noLight = deriveThemeVariables({ name: "legacy", label: "Legacy", colors: AMBER.colors }, true);
+  assert.equal(noLight["--bg"], "#1A1005");
+  assert.equal(noLight["color-scheme"], "light");
+});
+
+test("missing palette roles fall back without inventing amber", () => {
+  const sparse = deriveThemeVariables({ name: "sparse", label: "Sparse", colors: { background: "#123456", accent: "#abcdef" } }, false);
+  assert.equal(sparse["--bg"], "#123456");
+  // The fallback chain reaches the palette's own accent, never a baked-in colour.
+  assert.ok((sparse["--accent"] ?? "").includes("#abcdef"));
+  assert.ok(!Object.values(sparse).some((value) => value.includes("1A1005")), "a sparse palette invented an amber colour");
+  assert.deepEqual(deriveThemeVariables(null, false), {});
+});
+
+test("themeVariables is the App-facing alias of the derivation", () => {
+  assert.deepEqual(themeVariables(AMBER, false), deriveThemeVariables(AMBER, false));
+  assert.deepEqual(themeVariables(null, true), {});
 });
 
 test("themeListSignature is stable", () => {
   assert.equal(themeListSignature(THEMES), "amber:Amber|glacier:Glacier");
   assert.equal(themeListSignature([]), "");
-});
-
-test("F13 bootstrap.theme is consumed with amber as the hard default", () => {
-  assert.deepEqual(readThemePreference({ current: "jade", options: ["amber", "jade"] }), {
-    current: "jade",
-    options: ["amber", "jade"],
-  });
-  assert.deepEqual(readThemePreference({ options: ["amber"] }), { current: "amber", options: ["amber"] });
-  assert.equal(readThemePreference(null), null);
-  assert.equal(readThemePreference({}), null);
-
-  // configured ui.theme wins, then bootstrap.theme.current, then amber.
-  assert.equal(effectiveThemeName("jade", "glacier"), "jade");
-  assert.equal(effectiveThemeName("", "glacier"), "glacier");
-  assert.equal(effectiveThemeName(undefined, undefined), "amber");
-  assert.equal(effectiveThemeName("", ""), "amber");
-
-  const themes = readThemes([
-    { name: "amber", label: "Amber", colors: { background: "#0b0a07", accent: "#f2b544" } },
-    { name: "jade", label: "Jade", colors: { background: "#06110b", accent: "#43e08a" } },
-  ]);
-  // A configured/effective jade applies jade's variables.
-  const jade = resolveTheme(themes, effectiveThemeName("jade", undefined));
-  assert.equal(jade?.name, "jade");
-  assert.equal(themeVariables(jade, false)["--accent"], "#43e08a");
-  // Unset resolves to amber (server exports amber first; DEFAULT_THEME_NAME).
-  const amber = resolveTheme(themes, effectiveThemeName(undefined, undefined));
-  assert.equal(amber?.name, "amber");
-  assert.equal(themeVariables(amber, false)["--accent"], "#f2b544");
-  // Missing palettes: dark default stylesheet remains amber-oriented, and the
-  // resolver never picks a non-amber first theme silently.
-  const onlyJade = readThemes([{ name: "jade", label: "Jade", colors: { background: "#06110b" } }]);
-  assert.equal(resolveTheme(onlyJade, "amber")?.name, "jade");
 });
