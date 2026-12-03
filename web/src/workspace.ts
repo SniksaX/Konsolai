@@ -255,3 +255,171 @@ export function fsWorkspaceRefusalText(error: unknown): string {
     ? error.message
     : "This folder cannot be opened as a workspace.";
 }
+
+// ---- WEB-27 P7: two-pane folder picker ------------------------------------
+
+/** cleanPickerPath normalizes one picker path: trimmed, absolute, no trailing
+ * slash; an empty or relative value becomes the root. */
+export function cleanPickerPath(raw: string): string {
+  const trimmed = (typeof raw === "string" ? raw : "").trim();
+  const absolute = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const cleaned = absolute.replace(/\/+$/, "");
+  return cleaned.length === 0 ? "/" : cleaned;
+}
+
+export interface PickerPanes {
+  readonly left: string;
+  readonly right: string;
+}
+
+/**
+ * pickerPanes gives the two panes of the selected folder: right is that folder
+ * itself (the right pane lists its subfolders) and left is the folder that
+ * contains the selection (the left pane lists its siblings and highlights the
+ * selection). The filesystem root is the one special case: left and right are
+ * both "/" and the root's subfolders fill the right pane with the root marked
+ * selected. An empty or relative path normalizes to the root, so a picker that
+ * has not loaded yet renders the root panes.
+ */
+export function pickerPanes(selectedPath: string): PickerPanes {
+  const right = cleanPickerPath(selectedPath);
+  if (right === "/") {
+    return { left: "/", right: "/" };
+  }
+  const cut = right.lastIndexOf("/");
+  const left = cut <= 0 ? "/" : right.slice(0, cut);
+  return { left, right };
+}
+
+export interface PickerCrumb {
+  readonly label: string;
+  readonly path: string;
+}
+
+/**
+ * pickerCrumbs lists the two-pane picker's breadcrumb: the filesystem root
+ * first, then Home when the path is under HOME, then one crumb per segment.
+ * Clicking any crumb (including "/") re-centres the panes on that folder. The
+ * root path itself is the single "/" crumb.
+ */
+export function pickerCrumbs(path: string, home: string): readonly PickerCrumb[] {
+  const clean = cleanPickerPath(path);
+  const crumbs: PickerCrumb[] = [{ label: "/", path: "/" }];
+  if (clean === "/") {
+    return crumbs;
+  }
+  const cleanHome = cleanPickerPath(home);
+  if (cleanHome !== "/" && (clean === cleanHome || clean.startsWith(`${cleanHome}/`))) {
+    crumbs.push({ label: "Home", path: cleanHome });
+    let current = cleanHome;
+    const rest = clean === cleanHome ? "" : clean.slice(cleanHome.length + 1);
+    for (const segment of rest.split("/")) {
+      if (segment.length === 0) {
+        continue;
+      }
+      current = `${current}/${segment}`;
+      crumbs.push({ label: segment, path: current });
+    }
+    return crumbs;
+  }
+  let current = "";
+  for (const segment of clean.split("/")) {
+    if (segment.length === 0) {
+      continue;
+    }
+    current = `${current}/${segment}`;
+    crumbs.push({ label: segment, path: current });
+  }
+  return crumbs;
+}
+
+/** PickerSlide names the CSS transition one selection change plays. */
+export type PickerSlide = "left" | "right" | "none";
+
+/**
+ * pickerSlideDirection names the panes' slide for one selection change: selecting
+ * a child slides the panes one step left, selecting an ancestor slides them one
+ * step right, and a sibling selection keeps them in place.
+ */
+export function pickerSlideDirection(fromPath: string, toPath: string): PickerSlide {
+  const from = cleanPickerPath(fromPath);
+  const to = cleanPickerPath(toPath);
+  if (from === to) {
+    return "none";
+  }
+  if (from === "/") {
+    return "left";
+  }
+  if (to === "/") {
+    return "right";
+  }
+  if (to.startsWith(`${from}/`)) {
+    return "left";
+  }
+  if (from.startsWith(`${to}/`)) {
+    return "right";
+  }
+  return "none";
+}
+
+export interface PickerFocus {
+  /** The folder in the right pane (chosen with a click or Enter). */
+  readonly selected: string;
+  /** The highlighted subfolder in the right pane, "" when none. */
+  readonly active: string;
+}
+
+export type PickerKeyAction = "none" | "slide-left" | "slide-right" | "open";
+
+export interface PickerKeyResult {
+  readonly focus: PickerFocus;
+  readonly action: PickerKeyAction;
+}
+
+/**
+ * pickerKeyReducer is the pure keyboard model of the two panes. ArrowDown and
+ * ArrowUp move the highlight through the right pane's entries; ArrowRight
+ * descends into the highlighted subfolder (or the first one), ArrowLeft ascends
+ * to the parent folder and Enter opens the selected folder as the workspace.
+ * The slide action names the CSS transition the page plays.
+ */
+export function pickerKeyReducer(focus: PickerFocus, key: string, rightEntries: readonly FsEntry[]): PickerKeyResult {
+  const selected = cleanPickerPath(focus.selected);
+  const active = focus.active.length > 0 ? cleanPickerPath(focus.active) : "";
+  const unchanged: PickerKeyResult = { focus: { selected, active }, action: "none" };
+  switch (key) {
+    case "ArrowDown": {
+      if (rightEntries.length === 0) {
+        return unchanged;
+      }
+      const index = rightEntries.findIndex((entry) => entry.path === active);
+      const next = index < 0 ? 0 : Math.min(index + 1, rightEntries.length - 1);
+      return { focus: { selected, active: rightEntries[next]?.path ?? "" }, action: "none" };
+    }
+    case "ArrowUp": {
+      if (rightEntries.length === 0) {
+        return unchanged;
+      }
+      const index = rightEntries.findIndex((entry) => entry.path === active);
+      const next = index < 0 ? rightEntries.length - 1 : Math.max(index - 1, 0);
+      return { focus: { selected, active: rightEntries[next]?.path ?? "" }, action: "none" };
+    }
+    case "ArrowRight": {
+      const target = active.length > 0 ? active : (rightEntries[0]?.path ?? "");
+      if (target.length === 0) {
+        return unchanged;
+      }
+      return { focus: { selected: cleanPickerPath(target), active: "" }, action: "slide-left" };
+    }
+    case "ArrowLeft": {
+      if (selected === "/") {
+        return unchanged;
+      }
+      return { focus: { selected: pickerPanes(selected).left, active: "" }, action: "slide-right" };
+    }
+    case "Enter":
+      return { focus: { selected, active }, action: "open" };
+    default:
+      return unchanged;
+  }
+}
