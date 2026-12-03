@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
 )
@@ -34,6 +37,7 @@ func runWebCommand(args []string) int {
 	port := fs.Int("port", 0, "listen port (0 picks a free one)")
 	noOpen := fs.Bool("no-open", false, "do not open a browser")
 	maxTurns := fs.Int("max-turns", web.DefaultMaxTurns, "maximum number of turns running at once in this process")
+	traceFlag := fs.Bool("trace", false, "write structured trace logs to stderr and the state-dir log file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -44,6 +48,16 @@ func runWebCommand(args []string) int {
 	if *maxTurns < 1 {
 		fmt.Fprintln(os.Stderr, "konsolai web: --max-turns must be at least 1")
 		return 2
+	}
+	if *traceFlag || trace.EnabledFromEnv() {
+		logger, traceErr := trace.Open(memory.StateDir(), os.Stderr)
+		if traceErr != nil {
+			fmt.Fprintln(os.Stderr, "konsolai web: trace:", traceErr)
+			return 1
+		}
+		trace.Install(logger)
+		defer logger.Close()
+		fmt.Fprintf(os.Stderr, "konsolai web: trace log %s\n", logger.Path())
 	}
 	configSvc := configsvc.New(configsvc.Options{})
 	profile, err := configSvc.Load()
@@ -74,6 +88,13 @@ func runWebCommand(args []string) int {
 	if strings.TrimSpace(profile.Database.URL) != "" {
 		st, err = store.Open(ctx, profile.Database.URL)
 		if err != nil {
+			var schemaErr *store.SchemaError
+			if errors.As(err, &schemaErr) {
+				trace.Error("store", "schema check refused startup", "error", err)
+				fmt.Fprintln(os.Stderr, "konsolai web:", err)
+				return 1
+			}
+			trace.Error("store", "connect failed", "error", err)
 			fmt.Fprintln(os.Stderr, "konsolai web: memory disabled:", err)
 		} else {
 			defer st.Close()
@@ -84,7 +105,22 @@ func runWebCommand(args []string) int {
 	if svc == nil {
 		svc = session.NewMemory(session.MemoryOptions{})
 	}
-	mem := memory.NewGuard(st, nil)
+	approvalName := strings.TrimSpace(profile.Agent.Approve)
+	if approvalName == "" {
+		approvalName = "ask"
+	}
+	registerConfigSecrets(profile)
+	trace.Info("config", "resolved", "root", filepath.Clean(cwd), "profile", profile.Name,
+		"model", profile.MainModelID(), "approval", approvalName, "history", history)
+	var storeWarningMu sync.Mutex
+	storeWarning := ""
+	mem := memory.NewGuard(st, func(err error) {
+		line := config.DisableLine(profile.Database.URL, err)
+		storeWarningMu.Lock()
+		storeWarning = line
+		storeWarningMu.Unlock()
+		trace.Error("store", "guard disabled the store", "line", line, "error", err)
+	})
 	mem.SetIsolatedTimeout(profile.IsolatedTimeout())
 	client := llm.New(profile.MainEndpoint(), profile.MainModelID())
 	applyModelOptions(client, profile, profile.Roles.Main)
@@ -257,6 +293,11 @@ func runWebCommand(args []string) int {
 			Port:      *port,
 			MaxTurns:  *maxTurns,
 			StartTurn: startTurn,
+			StoreWarning: func() string {
+				storeWarningMu.Lock()
+				defer storeWarningMu.Unlock()
+				return storeWarning
+			},
 		},
 		NoOpen: *noOpen,
 	}, func(url string) { fmt.Println(url) })
@@ -265,4 +306,25 @@ func runWebCommand(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// registerConfigSecrets teaches the trace redactor the DSN password and every
+// configured provider environment key value. Never logs the values.
+func registerConfigSecrets(profile config.Profile) {
+	values := make([]string, 0, len(profile.Models)+1)
+	if strings.TrimSpace(profile.Database.URL) != "" {
+		if parsed, err := url.Parse(profile.Database.URL); err == nil && parsed.User != nil {
+			if password, ok := parsed.User.Password(); ok && password != "" {
+				values = append(values, password)
+			}
+		}
+	}
+	for _, model := range profile.Models {
+		if env := strings.TrimSpace(model.APIKeyEnv); env != "" {
+			if value := strings.TrimSpace(os.Getenv(env)); value != "" {
+				values = append(values, value)
+			}
+		}
+	}
+	trace.AddSecret(values...)
 }
