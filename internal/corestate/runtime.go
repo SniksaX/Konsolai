@@ -34,6 +34,10 @@ type Options struct {
 	// RemoteInteractive reports whether a terminal can answer that question.
 	// Nil means no interactive terminal.
 	RemoteInteractive func() bool
+	// RemoteCommandHint adds the REPL's "/remote allow" recovery hint to a
+	// remote-decline message. One-shot runs leave it false: a one-shot has no
+	// slash commands.
+	RemoteCommandHint bool
 }
 
 // Runtime is the mutable state of one core. Nil accessors return nil so a
@@ -46,11 +50,13 @@ type Runtime struct {
 
 // New creates the mutable state for one core.
 func New(opts Options) *Runtime {
-	return &Runtime{
+	rt := &Runtime{
 		remote: NewRemoteDecision(opts.RemotePrompt, opts.RemoteInteractive),
 		mcp:    NewMCPState(),
 		llm:    NewLLMPolicy(),
 	}
+	rt.remote.SetCommandHint(opts.RemoteCommandHint)
+	return rt
 }
 
 // Remote returns the remote-use decision and prompt hooks.
