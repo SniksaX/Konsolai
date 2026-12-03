@@ -1,7 +1,7 @@
 # Commands
 
 ```
-konsolai [--yes] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
+konsolai [--yes] [--allow-remote] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
 konsolai /<command> [args]
 ```
 
