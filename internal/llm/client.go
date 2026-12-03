@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 type Role string
@@ -495,6 +498,40 @@ func (c *Client) SetCallObserver(fn func(CallInfo)) {
 	c.mu.Lock()
 	c.onCall = fn
 	c.mu.Unlock()
+}
+
+// traceHost is the endpoint host of the provider (never the key/path).
+func traceHost(baseURL string) string {
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Host == "" {
+		return "unknown"
+	}
+	return parsed.Host
+}
+
+// traceErrorClass is the stable class of a provider failure.
+func traceErrorClass(err error) string {
+	if err == nil {
+		return ""
+	}
+	var he *HTTPError
+	if errors.As(err, &he) {
+		return fmt.Sprintf("http-%d", he.Status)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	return "provider"
+}
+
+func traceErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return redact.String(err.Error())
 }
 
 func (c *Client) observeCall(usage Usage, d time.Duration) {
@@ -1008,8 +1045,12 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			}
 		}
 		t0 := time.Now()
+		trace.Info("provider", "call start", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt)
 		msg, usage, err, gotBytes = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
 		c.observeCall(usage, time.Since(t0))
+		trace.Info("provider", "call end", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt,
+			"ms", time.Since(t0).Milliseconds(), "tokens_prompt", usage.PromptTokens, "tokens_completion", usage.CompletionTokens,
+			"error", traceErrorClass(err), "message", traceErrorMessage(err))
 		if err != nil {
 			if n, ok := rateLimitSeconds(err); ok {
 				key := toolChoiceKey(c.baseURL, c.ModelID())
