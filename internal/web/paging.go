@@ -146,12 +146,17 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 }
 
 // pageActionRows builds the bounded, capped JSON view of the newest actions.
-func pageActionRows(acts []store.ActionRow) []actionJSON {
+func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 	window, _ := tailWindow(acts, ActionsMax)
 	out := make([]actionJSON, 0, len(window))
 	for _, a := range window {
 		output, truncated, total := capText("output", a.Output, ActionOutputCap)
+		var exitCode any
+		if a.ExitCode != nil {
+			exitCode = *a.ExitCode
+		}
 		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind, Output: output,
+			ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total})
 	}
 	return out
@@ -168,4 +173,19 @@ func pageFileChangeRows(changes []store.FileChangeRow) []fileChangeJSON {
 			AfterHash: c.AfterHash, Diff: diff, DiffTruncated: truncated, DiffBytes: total})
 	}
 	return out
+}
+
+// actionCommand is the display command of a shell action ("" for other tools):
+// workspace root as ".", home as "~", one line, capped for the page.
+func actionCommand(a store.ActionRow, workspace string) string {
+	if a.Tool != "run_shell" {
+		return ""
+	}
+	var args struct {
+		Cmd string `json:"cmd"`
+	}
+	if err := json.Unmarshal(a.Args, &args); err != nil {
+		return ""
+	}
+	return displayCommand(args.Cmd, workspace)
 }
