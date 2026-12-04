@@ -943,7 +943,8 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
-	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD, "model", s.traceTurnModel(req.Model))
+	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
+		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
 	s.registerTurnLocked(lt)
 	s.turnMu.Unlock()
 	go s.runTurn(tctx, req, lt)
@@ -1019,6 +1020,22 @@ func sameWorkspace(a, b string) bool {
 
 // mainModelID is the configured main model id the bootstrap models list carries
 // (the sessions.model column needs a value; an empty configured id is allowed).
+// turnTraceModelID resolves the model identifier the turn create trace line
+// names. It is the same identifier the turn runner installs on the llm client
+// for the provider lines (B3): the page-selected model's configured id, or the
+// main role's model id when no model was picked.
+func (s *Server) turnTraceModelID(requested string) string {
+	requested = strings.TrimSpace(requested)
+	if requested != "" {
+		for _, m := range s.opts.Models {
+			if m.Name == requested || m.Model == requested {
+				return m.Model
+			}
+		}
+	}
+	return s.mainModelID()
+}
+
 func (s *Server) mainModelID() string {
 	for _, m := range s.opts.Models {
 		if m.Name == "main" {
