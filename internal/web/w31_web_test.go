@@ -163,7 +163,7 @@ func TestW31FailingCheckRunTrace(t *testing.T) {
 	if ended.ExitCode != 5 {
 		t.Fatalf("turn exit %d, want 5 (reason %q); trace:\n%s", ended.ExitCode, ended.Reason, buf.String())
 	}
-	wantReason := "checks failed: go test ./... (exit 1)"
+	wantReason := "stopped after rejected actions · last check failed: go test ./... (exit 1)"
 	if ended.Reason != wantReason {
 		t.Fatalf("turn reason %q, want %q; trace:\n%s", ended.Reason, wantReason, buf.String())
 	}
@@ -177,5 +177,76 @@ func TestW31FailingCheckRunTrace(t *testing.T) {
 	}
 	if !strings.Contains(out, "error turn end") || !strings.Contains(out, "reason="+wantReason) || !strings.Contains(out, "exit_code=5") {
 		t.Fatalf("trace misses the specific turn end:\n%s", out)
+	}
+	// Restart: a brand-new Server/Service over the same store still returns the
+	// persisted last_reason (no in-process cache involved).
+	stored, err := server.store.SessionByID(context.Background(), sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := web.New(web.Options{
+		Sessions: session.NewPostgres(server.store), CWD: server.projectDir, Profile: stored.Profile,
+		Version: "test", History: "saved", Approval: "ask", Token: "restart-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartHTTP := httptest.NewServer(restarted.Handler())
+	t.Cleanup(restartHTTP.Close)
+	restartBrowser := approvalExchange(t, restarted, restartHTTP.URL)
+	restartResp, err := restartBrowser.Get(restartHTTP.URL + "/api/sessions/" + sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restartDetail struct {
+		LastReason string `json:"last_reason"`
+	}
+	_ = json.NewDecoder(restartResp.Body).Decode(&restartDetail)
+	restartResp.Body.Close()
+	if restartDetail.LastReason != wantReason {
+		t.Fatalf("after restart last_reason %q, want %q", restartDetail.LastReason, wantReason)
+	}
+	// A later turn that finishes ok clears the stored reason.
+	okSrv, err := web.New(web.Options{
+		Sessions: session.NewPostgres(server.store), CWD: server.projectDir, Profile: stored.Profile,
+		Version: "test", History: "saved", Approval: "ask", Token: "restart-token-2",
+		StartTurn: func(context.Context, web.TurnRequest, event.Sink, interaction.Interactor) turn.Result {
+			return turn.Result{ExitCode: 0}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	okHTTP := httptest.NewServer(okSrv.Handler())
+	t.Cleanup(okHTTP.Close)
+	okBrowser := approvalExchange(t, okSrv, okHTTP.URL)
+	body, _ := json.Marshal(map[string]string{"text": "try again", "session_id": sessionID})
+	req, _ := http.NewRequest(http.MethodPost, okHTTP.URL+"/api/turns", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", okHTTP.URL)
+	resp, err := okBrowser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var okTurn struct {
+		TurnID string `json:"turn_id"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&okTurn)
+	resp.Body.Close()
+	okServer := &approvalServer{t: t, base: okHTTP.URL, browser: okBrowser, srv: okSrv}
+	okStream := okServer.openEventsForTurn(okTurn.TurnID)
+	okStream.collectUntilClosed()
+	okStream.close()
+	clearedResp, err := okBrowser.Get(okHTTP.URL + "/api/sessions/" + sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cleared struct {
+		LastReason string `json:"last_reason"`
+	}
+	_ = json.NewDecoder(clearedResp.Body).Decode(&cleared)
+	clearedResp.Body.Close()
+	if cleared.LastReason != "" {
+		t.Fatalf("last_reason not cleared after a successful turn: %q", cleared.LastReason)
 	}
 }
