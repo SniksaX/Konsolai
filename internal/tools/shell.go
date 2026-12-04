@@ -422,11 +422,14 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			sec := int(a.timeout.Seconds())
+			code := exitCode(runErr)
 			return Result{
-				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, exitCode(runErr), redact.String(cap.String())),
+				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, code, redact.String(cap.String())),
 				IsError:     true,
 				Meta:        fmt.Sprintf("timed out %ds", sec),
 				HiddenLines: hidden,
+				ExitCode:    &code,
+				ErrorLine:   shellErrorLine(cap.String(), fmt.Sprintf("timed out after %ds", sec)),
 			}, nil
 		}
 		return Result{}, ctx.Err()
@@ -439,6 +442,10 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		}
 		code = ee.ExitCode()
 	}
+	errorLine := ""
+	if code != 0 {
+		errorLine = shellErrorLine(cap.String(), fmt.Sprintf("exit %d", code))
+	}
 	if code == 141 {
 		if cut, ok := pipelineCutBy(a.cmd); ok {
 			return Result{
@@ -446,6 +453,8 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 				IsError:     false,
 				Meta:        fmt.Sprintf("exit 141 (output cut by %s)", cut),
 				HiddenLines: hidden,
+				ExitCode:    &code,
+				ErrorLine:   errorLine,
 			}, nil
 		}
 	}
@@ -454,7 +463,26 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		IsError:     code != 0,
 		Meta:        fmt.Sprintf("exit %d", code),
 		HiddenLines: hidden,
+		ExitCode:    &code,
+		ErrorLine:   errorLine,
 	}, nil
+}
+
+// shellErrorLine is the first non-empty output line of a failed call (or the
+// fallback summary), capped for display; trace redaction happens later.
+func shellErrorLine(output, fallback string) string {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "exit_code:") {
+			continue
+		}
+		runes := []rune(line)
+		if len(runes) > 200 {
+			line = string(runes[:199]) + "…"
+		}
+		return line
+	}
+	return fallback
 }
 
 // CommandHeadline is the first line of cmd, plus "(+N lines)" when multi-line.
