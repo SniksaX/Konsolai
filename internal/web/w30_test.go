@@ -262,8 +262,38 @@ func TestW30TraceRecordsProviderFailureWithoutSecrets(t *testing.T) {
 			t.Fatalf("turn create has an empty model: %s", line)
 		}
 	}
-	if !strings.Contains(out, "model=(default) -> ") {
-		t.Fatalf("turn create does not name the configured default model:\n%s", out)
+	// B3: turn create and the provider lines name the same identifier in the
+	// same profile=<name> model=<id> format.
+	field := func(line, key string) string {
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, key+"=") {
+				return strings.TrimPrefix(f, key+"=")
+			}
+		}
+		return ""
+	}
+	createProfile, createModel := "", ""
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, " info turn create ") {
+			createProfile, createModel = field(line, "profile"), field(line, "model")
+		}
+	}
+	if createProfile == "" || createModel == "" {
+		t.Fatalf("turn create does not carry profile=<name> model=<id>:\n%s", out)
+	}
+	providerLines := 0
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, " provider call ") {
+			continue
+		}
+		providerLines++
+		if profile, model := field(line, "profile"), field(line, "model"); profile != createProfile || model != createModel {
+			t.Fatalf("provider line identifiers profile=%q model=%q do not match turn create profile=%q model=%q: %s",
+				profile, model, createProfile, createModel, line)
+		}
+	}
+	if providerLines == 0 {
+		t.Fatalf("no provider call line in trace:\n%s", out)
 	}
 	for _, secret := range []string{"web-token-1234", "Bearer "} {
 		if strings.Contains(out, secret) {
