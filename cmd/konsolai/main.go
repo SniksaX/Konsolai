@@ -355,7 +355,9 @@ func run() int {
 	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool { return inv.Yes || prof.Agent.Approve == "all_safe" }})
 	// The frontend owns every terminal byte: the runner asks this interactor
 	// for plan answers and the terminal sink for tool progress.
-	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) { return interactor, func() {}, nil }
+	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
+		return withServiceHint(interactor), func() {}, nil
+	}
 	runner.ToolBusy = ui.ToolBusy
 	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
 	// One corestate runtime per process: the remote decision, the MCP private
@@ -453,6 +455,8 @@ func run() int {
 	res := runner.RunTurn(turnCtx, turn.Request{
 		Text: inv.Request, Intent: inv.Intent, Yes: inv.Yes,
 		Trace: inv.Trace, Plain: inv.Plain, New: inv.New, Cwd: cwd,
+		// A piped/redirected stdout is plain text: no intent/status badge.
+		NoBadge: !stdoutIsTTY(),
 	})
 	return res.ExitCode
 }
