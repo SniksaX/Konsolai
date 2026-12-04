@@ -501,20 +501,6 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// traceTurnModel is the trace value of the turn's model: the page-selected name,
-// or "(default) -> <resolved>" for the configured main id, never empty.
-func (s *Server) traceTurnModel(requested string) string {
-	requested = strings.TrimSpace(requested)
-	if requested != "" {
-		return requested
-	}
-	resolved := strings.TrimSpace(s.mainModelID())
-	if resolved != "" {
-		return "(default) -> " + resolved
-	}
-	return "(default) -> provider-resolved"
-}
-
 // storeWarning is the runtime store-disabled banner line ("" when healthy).
 func (s *Server) storeWarning() string {
 	if s == nil || s.opts.StoreWarning == nil {
