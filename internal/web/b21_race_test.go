@@ -87,7 +87,7 @@ func TestB21AnswerRaceRealClient(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(control.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(120*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", filepath.Join(webDir, "tests", "live", "client_race.mjs"), httpSrv.URL, srv.Token(), control.URL)
 	cmd.Dir = webDir
