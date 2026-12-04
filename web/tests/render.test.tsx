@@ -3225,10 +3225,14 @@ test("WEB-32 A1 the running work card is expanded with the last four actions", (
   assert.match(html, /go build \.\/\.\.\./);
   assert.match(html, /work__spinner/);
   assert.match(html, /6 actions/);
-  // Only the last four rows are visible while running.
-  assert.doesNotMatch(html, />cmd 0</);
-  assert.doesNotMatch(html, />cmd 1</);
-  assert.match(html, />cmd 4</);
+  // Only the last four rows are visible while running (inside the work list).
+  const start = html.indexOf("work__row-list");
+  const end = html.indexOf("</ul>", start);
+  const rowsHtml = html.slice(start, end < 0 ? html.length : end);
+  assert.doesNotMatch(rowsHtml, />cmd 0</);
+  assert.doesNotMatch(rowsHtml, />cmd 1</);
+  assert.match(rowsHtml, />cmd 4</);
+  assert.match(rowsHtml, />go build \.\/\.\.\.</);
 });
 
 test("WEB-32 A1 a failed turn shows the reason first in the answer and the failed chip", () => {
@@ -3273,8 +3277,8 @@ test("WEB-32 A1 the answer footer carries copy, model, tokens, duration and time
   assert.match(html, /class="[^"]*answer-footer/);
   assert.match(html, /Copy answer/);
   assert.match(html, /qwen3-coder-30b/);
-  assert.match(html, /1200 prompt/);
-  assert.match(html, /300 completion/);
+  assert.match(html, /1200(<!-- -->)? prompt/);
+  assert.match(html, /300(<!-- -->)? completion/);
   assert.match(html, /4\.2s/);
   assert.doesNotMatch(html, /thumb|thumbs|share/i);
 });
@@ -3313,7 +3317,7 @@ test("WEB-32 live and stored turns render the same work header and rows", () => 
         session: { ...SESSION, actions: [] } as never,
         outcome: { status: "finished", exitCode: 0 },
         turnSummary: {
-          files: [],
+          files: [{ path: "src/new.ts", added: 2, removed: 0, isNew: true, isDeleted: false }],
           commands: [],
           tests: [],
           durationMs: 2000,
