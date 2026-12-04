@@ -70,6 +70,7 @@
       "event": "turn_ended",
       "data": {
         "data": {
+          "duration_ms": 0,
           "exit_code": 6,
           "status": "refused"
         },
