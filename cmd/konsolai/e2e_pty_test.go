@@ -38,6 +38,12 @@ func ptyTimeout() time.Duration {
 	return 3 * time.Second * time.Duration(e2eScale())
 }
 
+// scaledTestWait multiplies one fixed wall-clock test wait by
+// KONSOLAI_TEST_TIMEOUT_SCALE, for the waits longer than the PTY helper's.
+func scaledTestWait(d time.Duration) time.Duration {
+	return d * time.Duration(e2eScale())
+}
+
 func e2eRawTail(b []byte) string {
 	if len(b) > 2048 {
 		b = b[len(b)-2048:]
