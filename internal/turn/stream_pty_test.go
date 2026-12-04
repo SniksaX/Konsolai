@@ -180,7 +180,7 @@ func TestAnswerStreamsBeforeNextLineOnPTY(t *testing.T) {
 			readMu.Unlock()
 			t.Fatalf("child: %v\nscreen:\n%s", err, dump)
 		}
-	case <-time.After(8 * time.Second):
+	case <-time.After(scaledTestWait(8 * time.Second)):
 		readMu.Lock()
 		dump := screen.String()
 		readMu.Unlock()
