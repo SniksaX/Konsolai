@@ -676,12 +676,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		if errors.Is(err, agent.ErrRejected) {
 			checks := lastCheckActions(ctx, mem, sessionID)
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd)
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
 		}
 		if errors.Is(err, agent.ErrNoAnswer) {
-			r.lastReason = failureReasonFor(err, cfg.MaxSteps, nil, cwd)
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, nil, cwd, false)
 		}
 		if errors.Is(err, agent.ErrRefused) {
 			// The answer already states the refusal; the one-shot run exits with
@@ -1270,22 +1270,33 @@ func stepLimitReason(maxSteps int) string {
 	return fmt.Sprintf("step limit reached (%d steps)", maxSteps)
 }
 
-// failureReasonFor is the specific exit-5/exit-4 reason: the last failing check
-// names its command and exit code, otherwise a repeated rejection or a silent
-// model stop says the model stopped without finishing.
-func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd string) string {
-	if errors.Is(err, agent.ErrMaxSteps) {
-		return stepLimitReason(maxSteps)
-	}
-	if errors.Is(err, agent.ErrRejected) {
+// failureReasonFor is the specific turn-end reason with the real cause first:
+// a rejected/outside-plan stop, the step limit, or a silent model stop. A failed
+// check is only the primary reason when the turn ended because of verification;
+// otherwise it is appended as the last-check suffix. The workspace root is shown
+// as "." and no output text decides the class.
+func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd string, verification bool) string {
+	if verification {
 		if cmd, code, ok := lastFailedCheck(checks, cwd); ok {
 			return fmt.Sprintf("checks failed: %s (exit %d)", cmd, code)
 		}
 	}
-	if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrNoAnswer) {
-		return "model stopped without finishing"
+	reason := ""
+	switch {
+	case errors.Is(err, agent.ErrMaxSteps):
+		reason = stepLimitReason(maxSteps)
+	case errors.Is(err, agent.ErrRejected):
+		reason = "stopped after rejected actions"
+	case errors.Is(err, agent.ErrNoAnswer):
+		reason = "model stopped without finishing"
 	}
-	return ""
+	if reason == "" {
+		return ""
+	}
+	if cmd, code, ok := lastFailedCheck(checks, cwd); ok {
+		reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
+	}
+	return reason
 }
 
 // lastCheckActions reads the last stored actions of the turn so its reason can
