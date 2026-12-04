@@ -335,6 +335,21 @@ export function App(): React.ReactElement {
   const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [streamStates, setStreamStates] = React.useState<Readonly<Record<string, StreamState>>>({});
   const [panelOpen, setPanelOpen] = React.useState(false);
+  // WEB-32 A3: the file opened from an answer/narration/action link. It keeps
+  // the right panel in file mode until Back/Close, and is cleared per session.
+  const [openFile, setOpenFile] = React.useState<{
+    readonly path: string;
+    readonly lineStart: number | null;
+    readonly lineEnd: number | null;
+  } | null>(null);
+  const openFileSessionRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const current = session?.id ?? null;
+    if (openFileSessionRef.current !== current) {
+      openFileSessionRef.current = current;
+      setOpenFile(null);
+    }
+  }, [session?.id]);
   const [streamEpoch, setStreamEpoch] = React.useState(0);
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
@@ -2791,6 +2806,14 @@ export function App(): React.ReactElement {
                   onAnswer={answerQuestion}
                   onRegenerate={regenerate}
                   regenerating={regenBusy}
+                  workspaceRoot={session?.cwd ?? bootstrap.cwd}
+                  onOpenFile={(path, lineStart, lineEnd) => {
+                    if (session === null) {
+                      return;
+                    }
+                    setOpenFile({ path, lineStart, lineEnd });
+                    setPanelOpen(true);
+                  }}
                   onOpenTrajectory={() => {
                     setTab("trajectory");
                   }}
@@ -2904,12 +2927,36 @@ export function App(): React.ReactElement {
       ) : null}
       <RightPanel
         open={panelOpen}
+        file={
+          openFile !== null && session !== null
+            ? {
+                sessionId: session.id,
+                path: openFile.path,
+                lineStart: openFile.lineStart ?? undefined,
+                lineEnd: openFile.lineEnd ?? undefined,
+                filesCapability: bootstrap.capabilities.files,
+                onBack: () => {
+                  setOpenFile(null);
+                },
+                onOpenChanges:
+                  session.file_changes.some(
+                    (change) => change.path === openFile.path || change.path.endsWith("/" + openFile.path),
+                  )
+                    ? () => {
+                        setOpenFile(null);
+                        setTab("changes");
+                      }
+                    : undefined,
+              }
+            : null
+        }
         plan={live.plan}
         live={live}
         views={runningViews}
         onFocus={focusSession}
         onStop={stopTurnById}
         onClose={() => {
+          setOpenFile(null);
           setPanelOpen(false);
         }}
       />
