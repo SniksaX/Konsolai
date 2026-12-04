@@ -360,11 +360,11 @@ func TestAnswerFallbackScopesRowsByLastUserSeq(t *testing.T) {
 			t.Fatalf("the same-turn rows are missing %q:\n%s", want, got.Text)
 		}
 	}
-	// No visible user message means the row boundary is unknown: keep only
-	// Result + Notes instead of guessing with unbounded rows.
+	// Without a visible user message the page cannot prove which turn this is
+	// (a truncated newest page): keep the historical no-fallback answer.
 	unknown := answerFallbackForSession(sess, []store.Message{{Seq: 1, Role: "tool", Content: "x"}}, true, actions, changes)
-	if unknown == nil || strings.Contains(unknown.Text, "**Changes**") || strings.Contains(unknown.Text, "**Verification**") {
-		t.Fatalf("unknown boundary should omit the row sections, got %+v", unknown)
+	if unknown != nil {
+		t.Fatalf("a page without the last user message emitted a fallback: %+v", unknown)
 	}
 }
 
