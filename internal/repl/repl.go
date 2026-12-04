@@ -216,7 +216,7 @@ func Run(ctx context.Context, cfg Config) int {
 	env.Interactor = interactor
 	if cfg.Runner != nil && cfg.Runner.OpenConfirm == nil {
 		cfg.Runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
-			return interactor, func() {}, nil
+			return newServiceHintConfirmer(interactor, editorRead), func() {}, nil
 		}
 	}
 	// The REPL only starts on two TTYs, so this run has an interactive
