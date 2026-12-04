@@ -121,6 +121,16 @@ export interface Message {
   readonly content_bytes?: number;
 }
 
+export interface TurnStatsDetail {
+  readonly turn?: string;
+  readonly duration_ms?: number;
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly model_calls?: number;
+  readonly actions?: number;
+  readonly files_changed?: number;
+}
+
 export interface SessionAction {
   readonly seq: number;
   readonly tool: string;
@@ -171,6 +181,8 @@ export interface SessionDetail {
   readonly next_cursor?: string | null;
   /** Present while a turn is running in this session. */
   readonly active_turn?: ActiveTurn | null;
+  /** WEB-33 C: stored per-turn totals for the finished turn footer. */
+  readonly turn_stats?: TurnStatsDetail | null;
   /**
    * WEB-32b: a generated summary of the recorded actions, used as the Answer
    * when the turn produced no final assistant message.
@@ -425,6 +437,10 @@ export interface TurnEndedData {
   /** WEB-32b: server-generated summary when the model produced no final text. */
   readonly fallback_summary?: string;
   readonly generated?: boolean;
+  /** WEB-33 C: turn wall time and the summed provider-call tokens. */
+  readonly duration_ms?: number;
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
 }
 
 /** The final frame of a turn, kept for the footer after the stream ends. */
@@ -433,6 +449,10 @@ export interface TurnOutcome {
   readonly exitCode: number;
   /** Sanitized reason from turn_ended, shown next to the exit badge. */
   readonly reason?: string;
+  /** WEB-33 C: wall time and summed tokens from the live turn_ended frame. */
+  readonly durationMs?: number;
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
 }
 
 /**
