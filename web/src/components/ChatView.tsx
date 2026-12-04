@@ -728,6 +728,8 @@ function WorkRowLine({
     <>
       <span className="work-row__verb">{row.verb}</span>
       <span className="work-row__target">{row.target}</span>
+      {row.added !== undefined ? <span className="work-row__added">+{row.added}</span> : null}
+      {row.removed !== undefined ? <span className="work-row__removed">−{row.removed}</span> : null}
       {row.meta !== undefined ? <span className="work-row__meta">{row.meta}</span> : null}
       {row.chip !== undefined ? (
         <span className={cx("work-row__chip", `work-row__chip--${row.status}`)} title={row.reason}>{row.chip}</span>
@@ -1455,7 +1457,14 @@ export function ChatView({
   }
   // WEB-32b: intermediate assistant text is narration inside Work (faint italic,
   // in order); the final assistant message is the Answer and is excluded.
-  const narrationEntries = narrationEntriesFromMessages(rows, safeArray(session.actions));
+  const sessionActions = safeArray(session.actions);
+  const narrationActionSeqs =
+    sessionActions.length > 0
+      ? sessionActions
+      : activityItems
+          .filter((item): item is LiveActivity => item !== null && typeof item === "object")
+          .map((_item, index) => ({ seq: index + 1 }));
+  const narrationEntries = narrationEntriesFromMessages(rows, narrationActionSeqs);
   const workView = buildAnswerView({
     sessionId: safeText(session.id),
     actions: safeArray(session.actions),
@@ -1498,6 +1507,7 @@ export function ChatView({
         : null,
     answerMarkdown,
     narration: narrationEntries,
+    fileChanges: turnSummary !== null && turnSummary !== undefined ? safeArray(turnSummary.files) : [],
     currentAction: safeText(busyLabel),
     busyLabel,
     durationMs: turnSummary !== null && turnSummary !== undefined ? turnSummary.durationMs : null,
