@@ -45,7 +45,7 @@ func TestLiveClientR22Regenerate(t *testing.T) {
 	undo := server.createSession("undo the files")
 	server.seedConversation(undo)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(180*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, server.base, server.srv.Token(), keep, undo)
 	cmd.Dir = webDir
