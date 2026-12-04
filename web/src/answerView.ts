@@ -120,13 +120,14 @@ export function displayCommandText(raw: unknown): string {
   if (text.length === 0) {
     return "";
   }
-  const brace = text.indexOf("{");
-  const bracket = text.indexOf("[");
-  const starts = [brace, bracket].filter((index) => index >= 0);
-  if (starts.length === 0) {
-    return stripMachineSyntax(text).slice(0, 160);
+  // Only a real JSON/args payload starts a tool-argument blob: quotes, digits,
+  // braces or brackets right after the opener. A shell command may contain
+  // braces/quotes itself (bun -e 'import { x } from "./a.ts"') and stays exact.
+  const jsonMatch = /[{[]\s*(?:"|'|}|]|[{[]|-?\d)/.exec(text);
+  if (jsonMatch === null) {
+    return text.slice(0, 160);
   }
-  const jsonStart = Math.min(...starts);
+  const jsonStart = jsonMatch.index;
   const prefix = stripMachineSyntax(text.slice(0, jsonStart));
   const payload = text.slice(jsonStart);
   let parsed: unknown = null;
@@ -138,12 +139,16 @@ export function displayCommandText(raw: unknown): string {
   const extracted = isRecord(parsed) ? commandFromRecord(parsed) : "";
   // The part before the JSON is the tool label ("run_shell {...}"); the
   // extracted command/path is the whole display line once it exists.
-  const combined = extracted.length > 0 ? extracted : stripMachineSyntax(`${prefix} ${payload}`);
-  return stripMachineSyntax(combined).slice(0, 160);
+  if (extracted.length > 0) {
+    // The extracted command is the exact server display command; only the
+    // machine payload around it is stripped.
+    return extracted.slice(0, 160);
+  }
+  return stripMachineSyntax(`${prefix} ${payload}`).slice(0, 160);
 }
 
 /** WorkRowStatus is the traffic-light of one work row. */
-export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting";
+export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout";
 
 export interface WorkRow {
   readonly id: string;
@@ -156,20 +161,76 @@ export interface WorkRow {
   readonly running: boolean;
   /** Model narration rows are faint italic text inside Work, never the answer. */
   readonly narration?: boolean;
+  /** One meta fragment: exit chip, matches count or duration. */
+  readonly meta?: string;
+  /** blocked / denied / timeout / exit-not-recorded chip, when the row has one. */
+  readonly chip?: string;
+  /** Tooltip reason for a blocked/denied row. */
+  readonly reason?: string;
+  readonly exitCode?: number | null;
   /** A file this row touched, for the click-through file link. */
   readonly filePath?: string;
   readonly lineStart?: number;
   readonly lineEnd?: number;
 }
 
+function outcomeOf(action: SessionAction): { readonly blocked: boolean; readonly denied: boolean; readonly timeout: boolean } {
+  const record = action as unknown as Record<string, unknown>;
+  const blocked = record["blocked"] === true || action.decision === "block";
+  const denied = record["denied"] === true || action.decision === "deny" || action.decision === "reject" || action.decision === "rejected";
+  const timeout = record["timeout"] === true || record["timed_out"] === true;
+  return { blocked, denied, timeout };
+}
+
 function rowStatus(action: SessionAction): WorkRowStatus {
+  const { blocked, denied, timeout } = outcomeOf(action);
+  if (timeout) {
+    return "timeout";
+  }
+  if (blocked) {
+    return "blocked";
+  }
+  if (denied) {
+    return "denied";
+  }
   if (action.is_error === true) {
     return "error";
   }
-  if (action.decision === "reject" || action.decision === "rejected") {
-    return "rejected";
-  }
   return "ok";
+}
+
+const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "summary"]);
+
+function searchMatches(output: unknown): number | null {
+  if (typeof output !== "string" || output.length === 0) {
+    return null;
+  }
+  const matches = output.split("\n").filter((line) => line.trim().length > 0).length;
+  return matches > 0 ? matches : null;
+}
+
+function rowMeta(action: SessionAction, kind: ActionKind, status: WorkRowStatus): { readonly meta: string; readonly chip: string; readonly exitCode: number | null; readonly reason: string } {
+  const reason = typeof action.reason === "string" ? action.reason.trim() : "";
+  const exitCode = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
+  if (status === "blocked") {
+    return { meta: "", chip: "blocked", exitCode: null, reason };
+  }
+  if (status === "denied") {
+    return { meta: "", chip: "denied", exitCode: null, reason };
+  }
+  if (status === "timeout") {
+    return { meta: "", chip: "timeout", exitCode: null, reason };
+  }
+  if (kind === "run") {
+    const meta = typeof action.duration_ms === "number" ? formatDurationShort(action.duration_ms) : "";
+    const chip = exitCode !== null ? `exit ${exitCode}` : reason.length > 0 ? `exit not recorded` : "exit not recorded";
+    return { meta, chip, exitCode, reason };
+  }
+  if (kind === "search") {
+    const matches = searchMatches(action.output);
+    return { meta: matches === null ? "" : `${matches} match${matches === 1 ? "" : "es"}`, chip: "", exitCode: null, reason };
+  }
+  return { meta: "", chip: "", exitCode: null, reason };
 }
 
 function looksLikePath(text: string): boolean {
@@ -187,11 +248,18 @@ function pathLine(text: string): { path: string; lineStart?: number; lineEnd?: n
   return { path, ...(start !== undefined ? { lineStart: start } : {}), ...(end !== undefined ? { lineEnd: end } : {}) };
 }
 
-function rowFromAction(action: SessionAction, index: number): WorkRow {
-  const kind = actionKind(action.tool);
+function rowFromAction(action: SessionAction, index: number): WorkRow | null {
+  const tool = typeof action.tool === "string" ? action.tool.trim() : "";
+  if (SKIP_ROWS.has(tool.toLowerCase())) {
+    // propose_plan renders as the plan card; finish/final are the Answer.
+    return null;
+  }
+  const kind = actionKind(tool);
   const command = displayCommandText(action.command);
-  const target = command.length > 0 ? command : displayCommandText(action.kind) || action.tool.trim() || "action";
+  const toolName = tool.length > 0 ? tool : "action";
+  const target = kind === "other" ? `${toolName}${command.length > 0 ? ` ${command}` : ""}`.trim() : command.length > 0 ? command : toolName;
   const status = rowStatus(action);
+  const meta = rowMeta(action, kind, status);
   const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
   return {
     id: `action-${typeof action.seq === "number" ? action.seq : index}`,
@@ -202,6 +270,10 @@ function rowFromAction(action: SessionAction, index: number): WorkRow {
     status,
     detail: typeof action.output === "string" ? action.output : "",
     running: false,
+    ...(meta.meta.length > 0 ? { meta: meta.meta } : {}),
+    ...(meta.chip.length > 0 ? { chip: meta.chip } : {}),
+    ...(meta.reason.length > 0 ? { reason: meta.reason } : {}),
+    ...(meta.exitCode !== null ? { exitCode: meta.exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
   };
 }
@@ -216,14 +288,19 @@ export interface LiveActivityLike {
   readonly reason: string | null;
 }
 
-function rowFromActivity(item: LiveActivityLike, index: number): WorkRow {
+function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null {
+  if (SKIP_ROWS.has(typeof item.tool === "string" ? item.tool.trim().toLowerCase() : "")) {
+    return null;
+  }
   const kind = actionKind(item.tool);
   const command = displayCommandText(item.summary);
   const target = command.length > 0 ? command : item.tool.trim() || "action";
-  const status: WorkRowStatus =
+  const runStatus: WorkRowStatus =
     item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected" || item.status === "waiting"
       ? item.status
       : "error";
+  const status: WorkRowStatus =
+    item.status === "blocked" || item.status === "denied" || item.status === "timeout" ? item.status : runStatus;
   const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
   return {
     id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
@@ -356,7 +433,9 @@ export interface AnswerFooterFacts {
 
 export interface AnswerFooterInput {
   readonly model: string;
+  /** Provider calls of the turn; tokens are their sum. */
   readonly stats: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
+  /** Turn wall time; may be a summary duration or the elapsed turn clock. */
   readonly durationMs: number | null;
   readonly finishedAt: Date | number | null;
   readonly answerMarkdown: string;
@@ -378,11 +457,16 @@ export function answerFooterFacts(input: AnswerFooterInput): AnswerFooterFacts {
   const prompt = typeof input.stats?.prompt_tokens === "number" && Number.isFinite(input.stats.prompt_tokens) ? input.stats.prompt_tokens : null;
   const completion =
     typeof input.stats?.completion_tokens === "number" && Number.isFinite(input.stats.completion_tokens) ? input.stats.completion_tokens : null;
+  const statsDurationMs =
+    input.stats !== null && typeof (input.stats as { max_step_ns?: unknown }).max_step_ns === "number"
+      ? Math.max(0, Number((input.stats as { max_step_ns: number }).max_step_ns / 1_000_000))
+      : null;
+  const wallMs = typeof input.durationMs === "number" && input.durationMs > 0 ? input.durationMs : statsDurationMs;
   return {
     model: typeof input.model === "string" ? input.model.trim() : "",
     promptTokens: prompt,
     completionTokens: completion,
-    durationLabel: formatDurationShort(input.durationMs),
+    durationLabel: formatDurationShort(wallMs),
     time: isoTime(input.finishedAt),
     markdownSource: typeof input.answerMarkdown === "string" ? input.answerMarkdown : "",
   };
@@ -512,8 +596,12 @@ function fileCountOf(rows: readonly WorkRow[], summary: AnswerTurnSummaryLike | 
 export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
   const stored = Array.isArray(input.actions) && input.actions.length > 0;
   const rowSource: readonly WorkRow[] = stored
-    ? (input.actions ?? []).map((action, index) => rowFromAction(action, index))
-    : (input.liveActivity ?? []).map((item, index) => rowFromActivity(item, index));
+    ? (input.actions ?? [])
+        .map((action, index) => rowFromAction(action, index))
+        .filter((row): row is WorkRow => row !== null)
+    : (input.liveActivity ?? [])
+        .map((item, index) => rowFromActivity(item, index))
+        .filter((row): row is WorkRow => row !== null);
   const narrationEntries: NarrationEntry[] = (input.narration ?? []).map((entry) =>
     typeof entry === "string" ? { text: entry, beforeRow: rowSource.length } : entry,
   );
