@@ -2673,6 +2673,17 @@ test("F12 the interrupted turn suppresses the interrupted reply row but keeps th
   assert.match(html, /the provider stopped/);
 });
 
+test("WEB-31 the specific exit-5 reason is the chat and footer reason", () => {
+  const reason = "checks failed: go test ./... (exit 1)";
+  const html = renderChat({
+    messages: displayMessagesFor(completedTurnSession("done"), null),
+    outcome: { status: "failed", exitCode: 5, reason },
+  });
+  // The same turn_ended reason drives the chat notice/footer badge text.
+  assert.ok(html.includes(reason), "the specific reason is not rendered");
+  assert.match(html, /checks failed: go test \.\/\.\.\. \(exit 1\)/);
+});
+
 test("F12 an 8 KiB+ finish summary is rendered in full, never truncated", () => {
   const body = Array.from({ length: 400 }, (_, index) => `- item ${index} with **bold** and \`code\``).join("\n");
   const summary = `# Turn summary\n\n${body}`;
