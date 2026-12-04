@@ -3545,7 +3545,7 @@ test("WEB-33 a finished turn ends with the one footer after the Answer, with Wor
         session: {
           ...WORK_SESSION,
           actions: [
-            { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "x", command: "src/main.ts" },
+            { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "", command: "src/main.ts" },
             { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "ok", command: 'bun -e \'import { x } from "./a.ts"\'', exit_code: 0 },
           ],
         } as never,
@@ -3588,4 +3588,63 @@ test("WEB-33 a finished turn ends with the one footer after the Answer, with Wor
   for (const text of ["Copy answer", "Regenerate", "View trajectory", "qwen3-coder-30b", "1200", "300", "4.2s"]) {
     assert.ok(chat.includes(text), `footer is missing ${text}`);
   }
+});
+
+
+test("WEB-33 the live and stored paths render the same finished turn", () => {
+  const actions = [
+    { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "", command: "src/main.ts" },
+    { seq: 2, tool: "write_file", kind: "write", decision: "allow", is_error: false, duration_ms: 30, output: "", command: "src/db.ts" },
+    { seq: 3, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "", command: "go test ./..." },
+    { seq: 4, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 90, output: "", command: "bun test" },
+  ];
+  const activity = [
+    { id: "a1", tool: "read_file", summary: "src/main.ts", status: "ok", meta: null, durationNs: 20_000_000, reason: null, inPlan: false },
+    { id: "a2", tool: "write_file", summary: "src/db.ts", status: "ok", meta: null, durationNs: 30_000_000, reason: null, inPlan: false },
+    { id: "a3", tool: "run_shell", summary: "go test ./...", status: "ok", meta: null, durationNs: 120_000_000, reason: null, inPlan: false },
+    { id: "a4", tool: "run_shell", summary: "bun test", status: "ok", meta: null, durationNs: 90_000_000, reason: null, inPlan: false },
+  ];
+  const messages = [
+    { seq: 0, role: "user", content: "do it", html: null, live: false },
+    { seq: 2, role: "assistant", content: "NARRATION_ONE", html: null, live: false },
+    { seq: 5, role: "assistant", content: "FINAL_ANSWER", html: "<p>FINAL_ANSWER</p>", live: false },
+  ];
+  const summary = {
+    files: [{ path: "src/db.ts", added: 22, removed: 0, isNew: true, isDeleted: false }],
+    commands: [{ label: "go test ./...", exitCode: 0, failed: false }],
+    tests: [],
+    durationMs: 4200,
+    promptTokens: 1200,
+    completionTokens: 300,
+    totalTokens: 1500,
+    hasData: true,
+  };
+  const shared = {
+    plan: PLAN_DATA as never,
+    turnSummary: summary as never,
+    outcome: { status: "finished", exitCode: 0 },
+    stats: { steps: 4, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
+    messages,
+  };
+  const stored = renderChat({ ...shared, session: { ...SESSION, actions, file_changes: [] } } as never);
+  const live = renderChat({
+    ...shared,
+    session: { ...SESSION, actions: [], file_changes: [] },
+    activity,
+  } as never);
+  const normalize = (html: string): string => {
+    const chat = html.slice(html.indexOf('class="chat"'), html.indexOf('<div class="composer"'));
+    return chat
+      .replace(/id="[^"]*"/g, "")
+      .replace(/data-[a-z-]+="[^"]*"/g, "")
+      .replace(/<!--.*?-->/g, "")
+      .replace(/<svg[\s\S]*?<\/svg>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+  assert.equal(normalize(live), normalize(stored), "live and stored render the same turn");
+  assert.match(stored, /aria-label="Files changed"/);
+  assert.match(stored, /aria-label="Commands"/);
+  assert.equal((stored.match(/class="answer-footer"/g) ?? []).length, 1);
+  assert.ok(stored.indexOf("FINAL_ANSWER") < stored.indexOf('class="answer-footer"'));
 });
