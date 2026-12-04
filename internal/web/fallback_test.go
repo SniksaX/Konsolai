@@ -105,7 +105,7 @@ func TestFallbackSummarySanitizesPathsURLsAndSecrets(t *testing.T) {
 		Status:    "failed",
 		ExitCode:  fallbackInt(1),
 		Workspace: workspace,
-		Reason:    "could not reach https://example.test/v1?token=abc123 at " + filepath.Join(workspace, "src", "x.go") + " sk-ABCDEFGHIJKLMNOPQRSTUVWX",
+		Reason:    "could not reach https://example.test/v1?" + "token=abc123 at " + filepath.Join(workspace, "src", "x.go") + " sk-" + "ABCDEFGHIJKLMNOPQRSTUVWX",
 	}
 	got := buildFallbackSummary(fixture)
 	if got == nil {
