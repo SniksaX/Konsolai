@@ -201,6 +201,7 @@
       "data": {
         "data": {
           "id": "plan-1",
+          "mode": "plan",
           "notes": true,
           "summary": "plan: show live output",
           "tool": "propose_plan"
@@ -217,6 +218,7 @@
           "duration_ns": 0,
           "id": "plan-1",
           "meta": "plan",
+          "name": "propose_plan",
           "ok": true
         },
         "type": "tool_finished",
@@ -305,8 +307,10 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "args": "printf hello-live",
           "id": "shell-live",
           "in_plan": true,
+          "mode": "mutating",
           "notes": true,
           "summary": "run: printf hello-live",
           "tool": "run_shell"
@@ -334,8 +338,10 @@
       "data": {
         "data": {
           "duration_ns": 0,
+          "exit_code": 0,
           "id": "shell-live",
           "meta": "exit 0",
+          "name": "run_shell",
           "ok": true
         },
         "type": "tool_finished",
