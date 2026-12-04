@@ -110,3 +110,34 @@ func TestDisabledLoggerIsSilent(t *testing.T) {
 		t.Fatalf("buffer %q", buf.String())
 	}
 }
+
+func TestW31NoEmptyTraceKeys(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	logger, err := Open(dir, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logger.Close() })
+	Install(logger)
+	defer Install(nil)
+	nilCode := (*int)(nil)
+	Info("provider", "call end", "model", "m", "error", "", "message", "", "exit_code", nilCode, "args", "")
+	Error("tool", "finished", "name", "run_shell", "error", "", "exit_code", 1)
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		for _, field := range strings.Fields(line) {
+			if strings.Contains(field, "=") {
+				parts := strings.SplitN(field, "=", 2)
+				if len(parts) == 2 && parts[1] == "" {
+					t.Fatalf("trace line has an empty key: %s", line)
+				}
+			}
+		}
+	}
+	if strings.Contains(buf.String(), "error=") || strings.Contains(buf.String(), "message=") || strings.Contains(buf.String(), "args=") {
+		t.Fatalf("trace kept an empty field: %s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "exit_code=1") {
+		t.Fatalf("trace dropped a non-empty exit_code: %s", buf.String())
+	}
+}
