@@ -886,6 +886,29 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			state.prepRejectKey = ""
 			state.prepRejects = 0
 			kind := action.Kind()
+			// WEB-33: a mutating MCP tool must not write outside the session
+			// workspace. A filesystem-like write is refused before the call (blocked
+			// row + recorded blocked action); an unknown writing tool keeps its
+			// approval flow and the card warns instead.
+			writeOutsideDisplay := ""
+			if kind == tools.Mutating {
+				if scope, ok := action.(tools.WriteScope); ok {
+					targets, filesystemLike := scope.WriteTargets()
+					if _, display := outsideProjectTarget(targets, cfg.Guard); display != "" {
+						if filesystemLike {
+							reason := writeOutsideReason(display)
+							emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
+							st.Rejects++
+							tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
+							msgs = append(msgs, tm)
+							_ = rec.Message(ctx, tm)
+							_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "blocked", IsError: true, Output: tm.Content, ToolCallID: call.ID})
+							continue
+						}
+						writeOutsideDisplay = display
+					}
+				}
+			}
 			if kind == tools.Mutating && cfg.RequirePlan && !state.planApproved {
 				reason := call.Function.Name + " is locked until a plan is approved; call propose_plan"
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
@@ -984,6 +1007,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					preview := action.Preview()
 					if forceAsk {
 						preview = namedPreview(preview, cfg.NamedRoots)
+					}
+					if writeOutsideDisplay != "" {
+						preview += "\n\n" + approvalOutsideWarning(writeOutsideDisplay)
 					}
 					if kind == tools.Plan && event.WantsPlanEvents(cfg.Sink) {
 						// The plan is data for a frontend that renders its own prompt:
