@@ -1520,6 +1520,9 @@ export function ChatView({
     durationMs: turnSummary !== null && turnSummary !== undefined ? turnSummary.durationMs : null,
   });
   const storedAnswer = turnActive ? undefined : lastAssistant;
+  // WEB-32b: the server may generate a summary of the recorded actions when the
+  // turn produced no final assistant text; it renders as the Answer with a note.
+  const fallbackText = safeText(session.answer_fallback?.text).trim() || safeText(live?.fallbackSummary).trim();
 
   return (
     <div className="chat-column">
@@ -1686,6 +1689,25 @@ export function ChatView({
               {...(onOpenFile !== undefined ? { onOpenFile } : {})}
               {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
             />
+          ) : null}
+          {storedAnswer === undefined && liveAnswers.length === 0 && safeText(streamText).length === 0 && fallbackText.length > 0 ? (
+            <>
+              <p className="muted answer__generated">Summary generated from the recorded actions</p>
+              <AnswerPanel
+                regenerating={regenerating}
+                regenerateUnavailable={true}
+                turnActive={false}
+                text={fallbackText}
+                html={null}
+                streaming={false}
+                onCopy={copyValue}
+                onRegenerate={onRegenerate}
+                onOpenTrajectory={onOpenTrajectory}
+                workspaceRoot={workspaceRoot}
+                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+              />
+            </>
           ) : null}
           {storedAnswer !== undefined && safeText(storedAnswer.html).length > 0 ? (
             <AnswerPanel
