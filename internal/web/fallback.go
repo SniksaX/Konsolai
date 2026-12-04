@@ -271,13 +271,37 @@ func answerFallbackForSession(
 	if !known || hasFinal {
 		return nil
 	}
+	// Scope the recorded rows to the LAST TURN: messages, actions and file
+	// changes share the session's NextSeq counter, so every row after the last
+	// user message belongs to the turn that failed/ended without an answer. A
+	// two-turn session must never leak turn one's files into turn two's fallback.
+	// If the boundary is unavailable, the row sections are omitted (Result +
+	// Notes only) instead of guessing with unbounded rows.
+	boundary, hasBoundary := lastUserMessageSeq(msgs)
+	if !hasBoundary || boundary <= 0 {
+		return buildFallbackSummary(fallbackInput{
+			Status: status, Reason: sess.LastReason, Workspace: sess.CWD,
+		})
+	}
 	return buildFallbackSummary(fallbackInput{
 		Status:    status,
 		Reason:    sess.LastReason,
 		Workspace: sess.CWD,
-		Actions:   actions,
-		Changes:   changes,
+		Actions:   fallbackActionsAfter(actions, boundary),
+		Changes:   fallbackChangesAfter(changes, boundary),
 	})
+}
+
+// lastUserMessageSeq returns the Seq of the last user message in the page. The
+// session counter is shared by messages/actions/changes, so this is the exact
+// boundary between the previous turns and the current one.
+func lastUserMessageSeq(msgs []store.Message) (int, bool) {
+	for index := len(msgs) - 1; index >= 0; index -= 1 {
+		if msgs[index].Role == "user" {
+			return msgs[index].Seq, true
+		}
+	}
+	return 0, false
 }
 
 // snapshotTurnBaseline records the newest stored action/change Seq before the
