@@ -3472,3 +3472,66 @@ test("WEB-32b the local-service question card offers exactly three choices and c
   assert.match(answered, /Continue without this check/);
   assert.equal(answered.includes("Start it and retry"), false, "the choices are gone once answered");
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32c item 3: the local-service hint reuses the remote_confirm backend
+// kind. It must not wear the remote-model/host-upload wording; a real remote
+// model confirmation keeps that warning.
+// ---------------------------------------------------------------------------
+
+function questionCard(html: string): string {
+  const start = html.indexOf('class="card card--question"');
+  if (start < 0) {
+    return "";
+  }
+  const end = html.indexOf("</section>", start);
+  return html.slice(start, end < 0 ? html.length : end);
+}
+
+const LOCAL_SERVICE_QUESTION = {
+  question_id: "q-local-service",
+  kind: "remote_confirm",
+  title: "bun test needs a service on 127.0.0.1:5432 that isn't reachable.",
+  detail: "Start the local service or continue without this check.",
+  choices: [
+    { label: "Start it and retry", decision: "approve" },
+    { label: "Continue without this check", decision: "approve" },
+    { label: "Stop", decision: "reject" },
+  ],
+} as const;
+
+const REMOTE_MODEL_QUESTION = {
+  question_id: "q-remote",
+  kind: "remote_confirm",
+  title: "Send this prompt to the remote model?",
+  detail: "api.example.com",
+  choices: [
+    { label: "Send anyway", decision: "approve" },
+    { label: "Cancel", decision: "reject" },
+  ],
+} as const;
+
+test("WEB-32c the local-service card says Local service unreachable without remote wording", () => {
+  const html = renderChat({ question: LOCAL_SERVICE_QUESTION } as never);
+  const card = questionCard(html);
+  assert.notEqual(card, "", "the local-service question card is rendered");
+  assert.match(card, /Local service unreachable/);
+  assert.match(card, /Start it and retry/);
+  assert.match(card, /Continue without this check/);
+  assert.match(card, />Stop</);
+  // No remote-model/host-upload framing on this card.
+  assert.doesNotMatch(card, /Remote model/);
+  assert.doesNotMatch(card, /What leaves this machine/);
+  assert.doesNotMatch(card, /go to .*host|answer comes back from that host|remote model/i);
+  // The question id answer path is unchanged: the decisions the core expects.
+  assert.equal((card.match(/<button/g) ?? []).length, 3);
+});
+
+test("WEB-32c a real remote-model confirmation keeps its remote wording", () => {
+  const html = renderChat({ question: REMOTE_MODEL_QUESTION } as never);
+  const card = questionCard(html);
+  assert.match(card, /Remote model/);
+  assert.match(card, /What leaves this machine/);
+  assert.match(card, /go to api\.example\.com/);
+  assert.doesNotMatch(card, /Local service unreachable/);
+});
