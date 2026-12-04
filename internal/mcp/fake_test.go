@@ -209,7 +209,7 @@ func childStderr(t *testing.T) (*os.File, <-chan string) {
 // waitLine waits for one stderr line.
 func waitLine(t *testing.T, lines <-chan string, want string) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(scaledMCPWait(10 * time.Second))
 	for {
 		select {
 		case line, ok := <-lines:
