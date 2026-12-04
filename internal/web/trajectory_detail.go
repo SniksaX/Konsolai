@@ -50,13 +50,15 @@ type trajectoryTiming struct {
 // historical fields keep their exact meaning; the F9 fields are null when the
 // backend recorded nothing for them.
 type trajectoryDetailEvent struct {
-	ID            string                `json:"id"`
-	Kind          string                `json:"kind"`
-	Lane          string                `json:"lane"`
-	Summary       string                `json:"summary"`
-	Detail        string                `json:"detail"`
-	Start         *string               `json:"start"`
-	DurationMS    *int64                `json:"duration_ms"`
+	ID         string  `json:"id"`
+	Kind       string  `json:"kind"`
+	Lane       string  `json:"lane"`
+	Summary    string  `json:"summary"`
+	Detail     string  `json:"detail"`
+	Start      *string `json:"start"`
+	DurationMS *int64  `json:"duration_ms"`
+	// ExitCode is the process exit status of a tool action (nil when unknown).
+	ExitCode      *int                  `json:"exit_code,omitempty"`
 	Tokens        *trajectoryTokens     `json:"tokens"`
 	Result        *string               `json:"result"`
 	Turn          int                   `json:"turn"`
@@ -339,12 +341,16 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		if len(ev.ToolCalls) == 0 {
 			ev.ToolCalls = []event.ToolCallBlock{{Name: a.Tool, Arguments: string(a.Args)}}
 		}
-		if a.StartedAt != nil {
-			started := a.StartedAt.UTC().Format(time.RFC3339)
-			ev.Start = &started
+		// New/recorded rows carry timing; a truly old row keeps both null.
+		if a.StartedAt != nil || a.ExitCode != nil {
 			duration := a.DurationMS
 			ev.DurationMS = &duration
 		}
+		if a.StartedAt != nil {
+			started := a.StartedAt.UTC().Format(time.RFC3339)
+			ev.Start = &started
+		}
+		ev.ExitCode = a.ExitCode
 		appendEvent(ev)
 	}
 
