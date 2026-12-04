@@ -252,7 +252,7 @@ func TestR22ActiveTurnsProcessCap(t *testing.T) {
 	if status, _, raw := r22Do(t, server, http.MethodPost, "/api/turns/active/cancel", nil); status != http.StatusNoContent {
 		t.Fatalf("cancel all after the cap: %d %s", status, raw)
 	}
-	r22WaitIdle(t, server, 10*time.Second)
+	r22WaitIdle(t, server, scaledTestTimeout(10*time.Second))
 	for _, turnID := range turnIDs {
 		if turnID != "" {
 			_ = server.openEventsForTurn(turnID).collectUntilClosed()
