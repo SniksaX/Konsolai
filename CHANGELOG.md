@@ -15,6 +15,7 @@
 - When a check command cannot reach a local service, the agent asks once (in the terminal or on the web page) whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
 
 ### Fixed
+- MCP filesystem tools can no longer write outside the session workspace: a write whose path resolves outside the project is refused before the call, recorded as blocked with the reason, and an MCP server rooted outside the project is flagged once at turn start.
 - Failed turns keep the user message and a stable reason instead of showing an empty failed session; the reason is stored and cleared by the next successful turn.
 - The test suite honours `KONSOLAI_TEST_TIMEOUT_SCALE` in its long wall-clock waits, and piped/redirected stdout is plain text with no status badge or ANSI codes.
 - Tool traces and `turn create` name the same profile and model identifier; the web UI no longer prints raw JSON tool arguments anywhere.
