@@ -735,7 +735,8 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
+		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
+		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
 		FROM actions WHERE session_id = $1::uuid
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
@@ -749,7 +750,8 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 		var meta string
 		var started *time.Time
 		var columnExit *int
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Decision, &a.RejectReason, &a.IsError,
+			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
@@ -857,10 +859,24 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		id := a.ToolCallID
 		toolCallID = &id
 	}
+	// A shell run that timed out or whose command could not start must not look
+	// like "exit not recorded" next to the normal exit codes: record the shell
+	// conventions 124 (timeout) and 127 (command not found / could not execute).
+	exitCode := a.ExitCode
+	if a.Tool == "run_shell" && a.IsError {
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") && (exitCode == nil || *exitCode < 0):
+			code := 124
+			exitCode = &code
+		case exitCode == nil && (a.Decision == "auto" || a.Decision == "approved" || a.Decision == "approved_all"):
+			code := 127
+			exitCode = &code
+		}
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id, exit_code)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID, a.ExitCode)
+		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID, exitCode)
 	if err != nil {
 		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
@@ -1272,10 +1288,18 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 }
 
 type ActionRow struct {
-	Seq        int
-	Tool       string
-	Args       []byte
-	Kind       string
+	Seq  int
+	Tool string
+	Args []byte
+	Kind string
+	// Decision is the stored approval decision: approved, approved_all, auto,
+	// rejected, gate_blocked or invalid. The page derives blocked/denied from it.
+	Decision string
+	// RejectReason is the recorded refusal reason (empty when the action was not
+	// refused by the user).
+	RejectReason string
+	// IsError is the stored failure flag of the action.
+	IsError    bool
 	Output     string
 	StartedAt  *time.Time
 	DurationMS int64
@@ -1365,7 +1389,8 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code FROM actions
+		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
+		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code FROM actions
 		WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list actions: %w", err)
@@ -1377,7 +1402,8 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 		var meta string
 		var started *time.Time
 		var columnExit *int
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Decision, &a.RejectReason, &a.IsError,
+			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
