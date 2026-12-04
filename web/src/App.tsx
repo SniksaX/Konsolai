@@ -11,6 +11,8 @@ import { RightPanel } from "./components/RightPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
+import { fileRefsInText } from "./markdown";
+import type { FileReference, ResolvedFileLink } from "./markdown";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
@@ -147,6 +149,7 @@ import {
   visibleTrajectory,
 } from "./live";
 import type { LiveState } from "./live";
+import { isRecord } from "./live";
 import type {
   ActiveTurn,
   ApprovalPolicy,
@@ -350,6 +353,7 @@ export function App(): React.ReactElement {
       setOpenFile(null);
     }
   }, [session?.id]);
+
   const [streamEpoch, setStreamEpoch] = React.useState(0);
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
@@ -2590,6 +2594,82 @@ export function App(): React.ReactElement {
   }
 
   const bootstrap = boot.bootstrap;
+
+  // A3: resolve every file reference in the stored answer/narration in one
+  // server-side batch, so unresolved paths stay plain text (never clickable).
+  const [resolvedLinks, setResolvedLinks] = React.useState<ReadonlyMap<string, ResolvedFileLink>>(
+    () => new Map<string, ResolvedFileLink>(),
+  );
+  const workspaceRoot = session?.cwd ?? bootstrap.cwd;
+  React.useEffect(() => {
+    if (session === null || !bootstrap.capabilities.files) {
+      setResolvedLinks(new Map<string, ResolvedFileLink>());
+      return;
+    }
+    const refs = new Map<string, FileReference>();
+    for (const message of session.messages) {
+      for (const ref of fileRefsInText(message.content, workspaceRoot)) {
+        const key = `${ref.path}|${ref.lineStart ?? ""}|${ref.lineEnd ?? ""}`;
+        if (!refs.has(key)) {
+          refs.set(key, { path: ref.path, lineStart: ref.lineStart, lineEnd: ref.lineEnd });
+        }
+      }
+    }
+    if (refs.size === 0) {
+      setResolvedLinks(new Map<string, ResolvedFileLink>());
+      return;
+    }
+    let cancelled = false;
+    const inputs = Array.from(refs.values()).map((ref) => {
+      const suffix =
+        ref.lineStart === null
+          ? ""
+          : ref.lineEnd !== null && ref.lineEnd !== ref.lineStart
+            ? `:${ref.lineStart}-${ref.lineEnd}`
+            : `:${ref.lineStart}`;
+      return `${ref.path}${suffix}`;
+    });
+    const load = async (): Promise<void> => {
+      try {
+        const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paths: inputs }),
+        });
+        if (!response.ok) {
+          return;
+        }
+        const payload: unknown = await response.json();
+        const resolved = isRecord(payload) && Array.isArray(payload["resolved"]) ? payload["resolved"] : [];
+        const next = new Map<string, ResolvedFileLink>();
+        for (const raw of resolved) {
+          if (!isRecord(raw)) {
+            continue;
+          }
+          const path = typeof raw["path"] === "string" ? raw["path"] : "";
+          const lineStart = typeof raw["line_start"] === "number" ? raw["line_start"] : 0;
+          const lineEnd = typeof raw["line_end"] === "number" ? raw["line_end"] : 0;
+          if (path.length === 0) {
+            continue;
+          }
+          const start = lineStart > 0 ? lineStart : null;
+          const end = lineEnd > 0 ? lineEnd : start;
+          const display =
+            start === null ? path : end !== null && end !== start ? `${path}:${start}-${end}` : `${path}:${start}`;
+          next.set(`${path}|${start ?? ""}|${end ?? ""}`, { path, lineStart: start, lineEnd: end, display });
+        }
+        if (!cancelled) {
+          setResolvedLinks(next);
+        }
+      } catch {
+        // The page keeps plain text; a failed resolve must never break the answer.
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrap.capabilities.files, session, workspaceRoot]);
   // Without a working /api/status, a bootstrap model still "checking" is shown
   // as unknown (muted) instead of checking forever.
   const configuredModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
@@ -2806,7 +2886,11 @@ export function App(): React.ReactElement {
                   onAnswer={answerQuestion}
                   onRegenerate={regenerate}
                   regenerating={regenBusy}
-                  workspaceRoot={session?.cwd ?? bootstrap.cwd}
+                  workspaceRoot={workspaceRoot}
+                  resolveFileLinks={(reference) => {
+                    const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
+                    return resolvedLinks.get(key) ?? null;
+                  }}
                   onOpenFile={(path, lineStart, lineEnd) => {
                     if (session === null) {
                       return;
