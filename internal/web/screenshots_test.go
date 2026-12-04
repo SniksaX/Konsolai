@@ -68,15 +68,19 @@ const (
 	// shotDeadline bounds the HTTP side of one frame: turn streaming, answer
 	// posts and the idle poll. Like the approval tests, a hung turn must fail
 	// loudly instead of blocking the package.
-	shotDeadline = 20 * time.Second
-	// shotBrowserTimeout bounds one Chrome invocation (a hang is killed).
-	shotBrowserTimeout = 60 * time.Second
 	// shotProfileName is the profile the page bootstrap names.
 	shotProfileName = "web-shots"
 
 	// shotActDecision is the scripted router reply for an act turn, which needs
 	// the plan under the built-in profile.
 	shotActDecision = `{"intent":"act","language":"en","reason":"test","reasoning":true,"effort":"high","task":"other","continues_session":0,"needs_memory":false}`
+)
+
+// shotDeadline bounds the HTTP side of one frame and shotBrowserTimeout one
+// Chrome invocation; both honour KONSOLAI_TEST_TIMEOUT_SCALE.
+var (
+	shotDeadline       = scaledTestTimeout(20 * time.Second)
+	shotBrowserTimeout = scaledTestTimeout(60 * time.Second)
 	// shotAnswerDecision is the scripted router reply for a plain answer turn.
 	shotAnswerDecision = `{"intent":"answer","language":"en","reason":"test","reasoning":false,"effort":"low","task":"other","continues_session":0,"needs_memory":false}`
 
@@ -403,7 +407,7 @@ func findShotBrowser(t *testing.T) (*shotBrowser, error) {
 
 // shotBrowserVersion runs --version and returns its first line.
 func shotBrowserVersion(bin string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(10*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
 	cmd.WaitDelay = 5 * time.Second
@@ -439,7 +443,7 @@ func probeHeadless(t *testing.T, browser *shotBrowser) (string, error) {
 		}
 		out := filepath.Join(dir, "probe.png")
 		runErr := func() error {
-			if _, err := runShotChrome(t, &trial, 20*time.Second, 1000, "--screenshot="+out, "about:blank"); err != nil {
+			if _, err := runShotChrome(t, &trial, scaledTestTimeout(20*time.Second), 1000, "--screenshot="+out, "about:blank"); err != nil {
 				return err
 			}
 			_, _, _, err := shotImageInfo(out)
@@ -497,7 +501,7 @@ func runShotChrome(t *testing.T, browser *shotBrowser, timeout time.Duration, vi
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, browser.bin, args...)
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = scaledTestTimeout(10 * time.Second)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
