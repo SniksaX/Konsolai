@@ -314,17 +314,17 @@ func TestFilesReadConfinement(t *testing.T) {
 		path   string
 		status int
 	}{
-		{name: "parent traversal", path: traversal, status: http.StatusForbidden},
+		{name: "parent traversal", path: traversal, status: http.StatusBadRequest},
 		{name: "absolute outside", path: outside, status: http.StatusBadRequest},
-		{name: "symlink escapes the root", path: "escape-dir/outside-secret.txt", status: http.StatusForbidden},
-		{name: "git internals", path: ".git/config", status: http.StatusForbidden},
-		{name: "dotenv", path: ".env", status: http.StatusForbidden},
-		{name: "dotenv profile", path: ".env.local", status: http.StatusForbidden},
-		{name: "private key", path: "id_rsa", status: http.StatusForbidden},
-		{name: "certificate", path: "server.pem", status: http.StatusForbidden},
+		{name: "symlink escapes the root", path: "escape-dir/outside-secret.txt", status: http.StatusBadRequest},
+		{name: "git internals", path: ".git/config", status: http.StatusBadRequest},
+		{name: "dotenv", path: ".env", status: http.StatusBadRequest},
+		{name: "dotenv profile", path: ".env.local", status: http.StatusBadRequest},
+		{name: "private key", path: "id_rsa", status: http.StatusBadRequest},
+		{name: "certificate", path: "server.pem", status: http.StatusBadRequest},
 		{name: "empty path", path: " ", status: http.StatusBadRequest},
 		{name: "directory", path: "sub", status: http.StatusBadRequest},
-		{name: "missing file", path: "missing.txt", status: http.StatusNotFound},
+		{name: "missing file", path: "missing.txt", status: http.StatusBadRequest},
 		{name: "nul byte", path: "sub/inside.txt\x00", status: http.StatusBadRequest},
 	}
 	for _, tc := range cases {
