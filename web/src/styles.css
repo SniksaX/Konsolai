@@ -314,3 +314,162 @@
     max-width: 100%;
   }
 }
+
+/* WEB-32 A3: the right-panel file preview (styled here because the file view
+   shares the chat's theme variables; no new colours or dependencies). */
+.right-panel--file {
+  padding: 0;
+  overflow: hidden;
+}
+
+.file-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.file-view__header,
+.file-view__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.file-view__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.file-view__kind {
+  font-size: 10.5px;
+  color: var(--faint);
+  text-transform: uppercase;
+}
+
+.file-view__actions,
+.file-view__modes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.file-view__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.file-view__code {
+  padding: 10px 0;
+  font: 12.5px/1.62 var(--mono);
+}
+
+.file-view__line {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  padding: 0 12px;
+}
+
+.file-view__gutter {
+  padding-right: 12px;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.file-view__source {
+  white-space: pre;
+  tab-size: 4;
+}
+
+.file-view__line--highlight {
+  background: var(--accent-dim);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.file-view__language,
+.file-view__note {
+  padding: 0 14px 6px;
+  color: var(--faint);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.file-view__note {
+  color: var(--warn);
+  text-transform: none;
+}
+
+.file-view__modes {
+  margin-left: 0;
+  padding: 8px 14px 0;
+}
+
+.file-view__mode--active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.file-view__markdown {
+  padding: 14px 16px;
+  color: var(--text-soft);
+  line-height: 1.6;
+}
+
+.file-view__markdown h1,
+.file-view__markdown h2,
+.file-view__markdown h3,
+.file-view__markdown h4 {
+  margin: 12px 0 6px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.file-view__markdown p {
+  margin: 6px 0;
+}
+
+.file-view__markdown table {
+  border-collapse: collapse;
+  max-width: 100%;
+}
+
+.file-view__markdown pre {
+  overflow-x: auto;
+  padding: 8px;
+  background: var(--bg-raised);
+  border-radius: var(--radius-sm);
+}
+
+.file-view__image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 180px);
+  margin: 16px auto;
+  object-fit: contain;
+}
+
+.file-view__binary,
+.file-view__loading {
+  padding: 16px;
+  color: var(--muted);
+}
+
+.file-view__error {
+  padding: 16px;
+  color: var(--bad);
+}
+
+.file-view__copied {
+  font-size: 11px;
+  color: var(--ok);
+}
