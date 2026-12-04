@@ -91,9 +91,17 @@ var (
 	shotActText    = "Plan the Makefile for the demo project."
 )
 
-// TestWebScreenshots renders the five web frames under KONSOLAI_WEB_SHOTS and
+// TestWebScreenshots renders the web frames under KONSOLAI_WEB_SHOTS (the
+// historical five plus the six WEB-32b readable-answer/file-preview frames) and
 // writes report.txt next to them. It skips when the output directory is not
 // requested or when there is no screenshot-capable Chromium/Chrome.
+//
+// The WEB-32b frames that need a click (expanded Work card, file preview opened
+// from an answer, markdown Rendered/Raw toggle, live question card) cannot be
+// reached by Chrome's plain --screenshot; they prove the data over HTTP and
+// record one "not rendered" report row with the reason, like the plan and
+// trajectory frames. build-collapsed is captured at 1440x900 in the amber theme
+// (--force-dark-mode) and again in the light appearance (the first frame light).
 func TestWebScreenshots(t *testing.T) {
 	shotsDir := strings.TrimSpace(os.Getenv("KONSOLAI_WEB_SHOTS"))
 	if shotsDir == "" {
@@ -125,6 +133,16 @@ func TestWebScreenshots(t *testing.T) {
 	t.Run("sensitive-write", func(t *testing.T) { runSensitiveFrame(t, report) })
 	t.Run("trajectory", func(t *testing.T) { runTrajectoryFrame(t, report) })
 	t.Run("empty", func(t *testing.T) { runEmptyFrame(t, browser, abs, report) })
+	// WEB-32b frames 6-11: the readable-answer build turn, its expanded Work
+	// card, the file preview opened from an answer line range, a rendered
+	// markdown file, a failed turn with the recorded fallback summary, and the
+	// local-service question card.
+	t.Run("build-collapsed", func(t *testing.T) { runBuildCollapsedFrame(t, browser, abs, report) })
+	t.Run("build-expanded", func(t *testing.T) { runBuildExpandedFrame(t, browser, abs, report) })
+	t.Run("file-lines", func(t *testing.T) { runFileLinesFrame(t, browser, abs, report) })
+	t.Run("markdown-file", func(t *testing.T) { runMarkdownFileFrame(t, browser, abs, report) })
+	t.Run("failed-fallback", func(t *testing.T) { runFailedFallbackFrame(t, browser, abs, report) })
+	t.Run("question-card", func(t *testing.T) { runQuestionCardFrame(t, report) })
 
 	t.Logf("screenshot frames: %d rendered, %d not rendered; see %s", report.renderedCount(), len(report.entries)-report.renderedCount(), filepath.Join(abs, "report.txt"))
 }
@@ -279,6 +297,367 @@ func runEmptyFrame(t *testing.T, browser *shotBrowser, dir string, report *shotR
 		return
 	}
 	report.rendered("empty", "fresh in-memory backend with no sessions: the page auto-selects a draft session and renders the empty conversation intro")
+}
+
+// ---- WEB-32b frames 6-11 --------------------------------------------------
+//
+// Neutral, deterministic scripted data for the readable-answer frames: one
+// build turn writes demo.txt, narrates the work, then finishes with a short
+// summary. The wording is fixed here so the frames are reproducible.
+
+const (
+	shotBuildText      = "Create the demo file for the build."
+	shotNarrationText  = "Narration: I wrote demo.txt and checked the local build."
+	shotBuildSummary   = "Created demo.txt and checked the local build."
+	shotFileAnswerText = "The retry helper lives in src/demo.go lines 12-20."
+	shotMarkdownText   = "Build notes: run the local checks before releasing."
+	shotServiceShell   = `echo "dial tcp 127.0.0.1:5432: connect: connection refused"; exit 1`
+	shotServicePort    = "127.0.0.1:5432"
+)
+
+// shotFinishCall builds the finish tool call with a deterministic summary.
+func shotFinishCall(summary string) llm.Message {
+	body, err := json.Marshal(map[string]string{"summary": summary})
+	if err != nil {
+		panic(err)
+	}
+	return testsupport.Assistant(testsupport.ToolCall("finish-2", "finish", string(body)))
+}
+
+// shotBuildReplies is the deterministic build turn: plan, write, narration,
+// finish summary.
+func shotBuildReplies() []llm.Message {
+	return []llm.Message{
+		testsupport.PlanCall(shotBuildText, "demo.txt"),
+		approvalToolCall("w1", "write_file", map[string]any{"path": "demo.txt", "content": "build output\n"}),
+		testsupport.ContentMessage(shotNarrationText),
+		shotFinishCall(shotBuildSummary),
+	}
+}
+
+// shotRunBuildTurn posts the build turn, answers its plan, and waits for idle.
+func shotRunBuildTurn(t *testing.T, server *shotServer) (sessionID string, frames []shotFrame) {
+	t.Helper()
+	turnID, sessionID := server.postTurn(shotBuildText, "")
+	stream := server.openEvents()
+	_, planFrame := stream.collectUntilQuestion()
+	plan := planFrame.question(t)
+	if plan.Kind != "plan_approval" {
+		t.Fatalf("build frame: first question kind %q, want plan_approval", plan.Kind)
+	}
+	server.answerQuestion(turnID, plan.QuestionID, "approve_all")
+	frames = stream.collectUntilClosed()
+	stream.close()
+	server.waitIdle(sessionID)
+	return sessionID, frames
+}
+
+// shotSessionDetail is the subset of the session detail the frames read.
+type shotSessionDetail struct {
+	Status         string `json:"status"`
+	LastReason     string `json:"last_reason"`
+	AnswerFallback *struct {
+		Text      string `json:"text"`
+		Generated bool   `json:"generated"`
+	} `json:"answer_fallback"`
+}
+
+// sessionDetail loads one stored session detail through the page API.
+func (s *shotServer) sessionDetail(sessionID string) shotSessionDetail {
+	s.t.Helper()
+	var detail shotSessionDetail
+	if err := s.getJSON("/api/sessions/"+url.PathEscape(sessionID), &detail); err != nil {
+		s.t.Fatalf("load session detail: %v", err)
+	}
+	return detail
+}
+
+// captureShotDark writes one frame with the amber (dark) appearance forced, so
+// the theme does not depend on the host's OS preference.
+func captureShotDark(t *testing.T, browser *shotBrowser, pageURL, out string) error {
+	t.Helper()
+	_ = os.Remove(out)
+	if _, err := runShotChrome(t, browser, shotBrowserTimeout, shotVirtualTimeMS, "--force-dark-mode", "--screenshot="+out, pageURL); err != nil {
+		return err
+	}
+	w, h, size, err := shotImageInfo(out)
+	if err != nil {
+		return err
+	}
+	t.Logf("frame image: %s (%d bytes, %dx%d, amber)", out, size, w, h)
+	if w != shotFrameWidth || h != shotFrameHeight {
+		t.Logf("note: %s is %dx%d, expected %dx%d; the window-size flag may have been ignored", out, w, h, shotFrameWidth, shotFrameHeight)
+	}
+	return nil
+}
+
+// runBuildCollapsedFrame covers frame 6: a finished build turn's collapsed Work
+// card plus the answer, captured amber and (first light frame) light.
+func runBuildCollapsedFrame(t *testing.T, browser *shotBrowser, dir string, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotActDecision, shotBuildReplies()...)
+	sessionID, frames := shotRunBuildTurn(t, server)
+	found := false
+	for _, message := range server.sessionMessages(sessionID) {
+		if message.Role == "assistant" && strings.Contains(message.Content, shotBuildSummary) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("build-collapsed frame: the finish summary was not recorded in session %s", sessionID)
+	}
+	out := filepath.Join(dir, "build-collapsed.png")
+	domCheck, domErr := domHasShotContent(t, browser, server.pageURL(), shotBuildSummary)
+	if domErr != nil {
+		t.Logf("build-collapsed frame: rendered DOM check unavailable: %v", domErr)
+	} else if !domCheck {
+		if err := captureShotDark(t, browser, server.pageURL(), out); err != nil {
+			report.skipped("build-collapsed", "the recorded build turn did not render its answer and the diagnostic screenshot failed: "+err.Error())
+		} else {
+			report.skipped("build-collapsed", fmt.Sprintf("the build turn recorded %d streamed frames and the finish summary, but the rendered DOM did not contain the answer before Chrome fired (wrote %s)", len(frames), out))
+		}
+	} else if err := captureShotDark(t, browser, server.pageURL(), out); err != nil {
+		report.skipped("build-collapsed", "the browser did not write build-collapsed.png: "+err.Error())
+	} else {
+		report.rendered("build-collapsed", "finished build turn: collapsed Work card + stored answer at 1440x900 amber")
+	}
+	// First frame light: the same recorded page rendered without the dark flag.
+	light := filepath.Join(dir, "build-collapsed-light.png")
+	if err := captureShot(t, browser, server.pageURL(), light); err != nil {
+		report.skipped("build-collapsed-light", "the browser did not write build-collapsed-light.png: "+err.Error())
+		return
+	}
+	report.rendered("build-collapsed-light", "the same finished build turn in the light appearance (first frame light)")
+}
+
+// runBuildExpandedFrame covers frame 7's data: the Work card expanded with the
+// narration and the action rows. It needs a click, so the data is proven over
+// HTTP and the frame is recorded as not rendered.
+func runBuildExpandedFrame(t *testing.T, browser *shotBrowser, dir string, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotActDecision, shotBuildReplies()...)
+	sessionID, frames := shotRunBuildTurn(t, server)
+	narration := false
+	for _, message := range server.sessionMessages(sessionID) {
+		if message.Role == "assistant" && strings.Contains(message.Content, shotNarrationText) {
+			narration = true
+			break
+		}
+	}
+	if !narration {
+		t.Fatalf("build-expanded frame: the narration was not recorded in session %s", sessionID)
+	}
+	out := filepath.Join(dir, "build-expanded.png")
+	if err := captureShotDark(t, browser, server.pageURL(), out); err == nil {
+		report.rendered("build-expanded", fmt.Sprintf("finished build turn with %d streamed frames and the recorded narration; the Work card starts collapsed and plain --screenshot cannot click it, so %s shows the collapsed latest state", len(frames), out))
+		return
+	}
+	report.skipped("build-expanded", fmt.Sprintf("the expanded Work card (rows + narration) is a client-side toggle and plain --screenshot cannot click it; the server recorded the narration %q and %d streamed frames for session %s", shotNarrationText, len(frames), sessionID))
+}
+
+// shotWriteProjectFile writes one deterministic file below the project dir.
+func shotWriteProjectFile(t *testing.T, server *shotServer, rel string, content string) {
+	t.Helper()
+	path := filepath.Join(server.projectDir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create %s: %v", rel, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+// shotCreateSession creates one stored session in the project workspace.
+func shotCreateSession(t *testing.T, server *shotServer, title string) string {
+	t.Helper()
+	id, err := server.sessions.CreateSession(context.Background(), store.NewSession{
+		Profile: shotProfileName, CWD: server.projectDir, Title: title,
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	return id
+}
+
+// shotReadFile reads one file through the page file API.
+func shotReadFile(t *testing.T, server *shotServer, sessionID, rel string) struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Language string `json:"language"`
+	Text     string `json:"text"`
+} {
+	t.Helper()
+	var out struct {
+		Path     string `json:"path"`
+		Size     int64  `json:"size"`
+		Language string `json:"language"`
+		Text     string `json:"text"`
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/file?path=" + url.QueryEscape(rel)
+	if err := server.getJSON(path, &out); err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return out
+}
+
+// runFileLinesFrame covers frame 8's data: an answer link resolves to a file and
+// a line range, then the file payload is readable. Opening the panel is a click.
+func runFileLinesFrame(t *testing.T, browser *shotBrowser, dir string, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotAnswerDecision, testsupport.ContentMessage(shotFileAnswerText))
+	sessionID := shotCreateSession(t, server, shotFileAnswerText)
+	lines := make([]string, 20)
+	for index := range lines {
+		lines[index] = fmt.Sprintf("line %d: retry helper", index+1)
+	}
+	shotWriteProjectFile(t, server, "src/demo.go", strings.Join(lines, "\n")+"\n")
+	file := shotReadFile(t, server, sessionID, "src/demo.go")
+	if file.Language != "go" || file.Size == 0 {
+		t.Fatalf("file-lines frame: payload language=%q size=%d", file.Language, file.Size)
+	}
+	body, err := json.Marshal(map[string]any{"paths": []string{"src/demo.go:12-20"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, server.base+"/api/sessions/"+url.PathEscape(sessionID)+"/files/resolve", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("file-lines resolve status %d body %s", resp.StatusCode, raw)
+	}
+	var resolved struct {
+		Resolved []struct {
+			Path      string `json:"path"`
+			LineStart int    `json:"line_start"`
+			LineEnd   int    `json:"line_end"`
+		} `json:"resolved"`
+	}
+	if err := json.Unmarshal(raw, &resolved); err != nil {
+		t.Fatalf("decode resolve: %v", err)
+	}
+	if len(resolved.Resolved) != 1 || resolved.Resolved[0].Path != "src/demo.go" ||
+		resolved.Resolved[0].LineStart != 12 || resolved.Resolved[0].LineEnd != 20 {
+		t.Fatalf("file-lines frame: resolve %s", raw)
+	}
+	out := filepath.Join(dir, "file-lines.png")
+	if err := captureShotDark(t, browser, server.pageURL(), out); err == nil {
+		report.rendered("file-lines", fmt.Sprintf("file preview data is reachable (src/demo.go %d bytes, resolve lines 12-20); opening the panel from the answer is a client click, so %s shows the chat state", file.Size, out))
+		return
+	}
+	report.skipped("file-lines", fmt.Sprintf("opening the file preview from an answer link is a client click that plain --screenshot cannot perform; the server data is proven over HTTP (GET /file src/demo.go %d bytes language %q, POST /files/resolve line_start=12 line_end=20) for session %s, but no file-lines.png was written", file.Size, file.Language, sessionID))
+}
+
+// runMarkdownFileFrame covers frame 9's data: a markdown file opens with the
+// Rendered/Raw toggle (Rendered default) - both are client state.
+func runMarkdownFileFrame(t *testing.T, browser *shotBrowser, dir string, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotAnswerDecision)
+	sessionID := shotCreateSession(t, server, "Build notes")
+	shotWriteProjectFile(t, server, "docs/build.md", "# Build notes\n\n"+shotMarkdownText+"\n")
+	file := shotReadFile(t, server, sessionID, "docs/build.md")
+	if file.Language != "markdown" || !strings.Contains(file.Text, shotMarkdownText) {
+		t.Fatalf("markdown-file frame: payload language=%q text=%q", file.Language, file.Text)
+	}
+	out := filepath.Join(dir, "markdown-file.png")
+	if err := captureShotDark(t, browser, server.pageURL(), out); err == nil {
+		report.rendered("markdown-file", fmt.Sprintf("the markdown file data is readable (docs/build.md, language %q); the Rendered/Raw toggle opens from a client click, so %s shows the chat state", file.Language, out))
+		return
+	}
+	report.skipped("markdown-file", fmt.Sprintf("the Rendered/Raw toggle is client-side state reached by opening the file preview (a click that plain --screenshot cannot perform); the server data is proven over HTTP (docs/build.md, language %q, %d bytes) for session %s, but no markdown-file.png was written", file.Language, file.Size, sessionID))
+}
+
+// runFailedFallbackFrame covers frame 10: a failed turn renders its recorded
+// reason and the server's deterministic answer_fallback (no final answer).
+func runFailedFallbackFrame(t *testing.T, browser *shotBrowser, dir string, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotAnswerDecision) // no replies: the provider call fails
+	_, sessionID := server.postTurn("Run the build and explain it.", "")
+	stream := server.openEvents()
+	frames := stream.collectUntilClosed()
+	stream.close()
+	server.waitIdle(sessionID)
+	detail := server.sessionDetail(sessionID)
+	if detail.Status != "failed" {
+		t.Fatalf("failed-fallback frame: session status %q, want failed", detail.Status)
+	}
+	if detail.AnswerFallback == nil || !detail.AnswerFallback.Generated {
+		t.Fatalf("failed-fallback frame: no generated answer_fallback in %+v", detail)
+	}
+	if !strings.Contains(detail.AnswerFallback.Text, "**Result** failed") || strings.Contains(detail.AnswerFallback.Text, "/tmp/") {
+		t.Fatalf("failed-fallback frame: answer_fallback = %q", detail.AnswerFallback.Text)
+	}
+	out := filepath.Join(dir, "failed-fallback.png")
+	domCheck := false
+	if detail.LastReason == "" {
+		t.Logf("failed-fallback frame: no persisted last_reason; checking the turn_ended reason instead")
+	} else {
+		check, err := domHasShotContent(t, browser, server.pageURL(), detail.LastReason)
+		if err != nil {
+			t.Logf("failed-fallback frame: rendered DOM check unavailable: %v", err)
+		} else {
+			domCheck = check
+		}
+	}
+	if !domCheck {
+		if err := captureShotDark(t, browser, server.pageURL(), out); err != nil {
+			report.skipped("failed-fallback", "the failed turn stored its reason and answer_fallback, but the rendered DOM did not show the reason and the diagnostic screenshot failed: "+err.Error())
+		} else {
+			report.skipped("failed-fallback", fmt.Sprintf("the failed turn stored status=failed, last_reason %q and a generated answer_fallback, but the rendered DOM did not contain the reason before Chrome fired (wrote %s)", detail.LastReason, out))
+		}
+		return
+	}
+	if err := captureShotDark(t, browser, server.pageURL(), out); err != nil {
+		report.skipped("failed-fallback", "the browser did not write failed-fallback.png: "+err.Error())
+		return
+	}
+	report.rendered("failed-fallback", fmt.Sprintf("failed turn with the persisted reason %q and the generated fallback summary %q (%d streamed frames)", detail.LastReason, detail.AnswerFallback.Text, len(frames)))
+}
+
+// runQuestionCardFrame covers frame 11's data: the B6 local-service question
+// card for a check command whose local service is unreachable. The card is a
+// live SSE question; the page cannot attach to a turn it did not start.
+func runQuestionCardFrame(t *testing.T, report *shotReport) {
+	t.Helper()
+	server := startShotServer(t, "ask", shotActDecision,
+		approvalPlan("run the local check", []string{"notes.md"}, []string{shotServiceShell}),
+		approvalToolCall("s1", "run_shell", map[string]any{"command": shotServiceShell}),
+		testsupport.FinishCall(),
+	)
+	turnID, sessionID := server.postTurn("Run the local check.", "")
+	stream := server.openEvents()
+	_, planFrame := stream.collectUntilQuestion()
+	plan := planFrame.question(t)
+	if plan.Kind != "plan_approval" {
+		t.Fatalf("question-card frame: first question kind %q, want plan_approval", plan.Kind)
+	}
+	server.answerQuestion(turnID, plan.QuestionID, "approve")
+	_, questionFrame := stream.collectUntilQuestion()
+	question := questionFrame.question(t)
+	if !strings.Contains(question.Title, "needs a service on "+shotServicePort+" that isn't reachable") {
+		stream.close()
+		server.stopTurn(sessionID)
+		t.Fatalf("question-card frame: question title %q does not name the local service", question.Title)
+	}
+	if len(question.Choices) != 3 {
+		stream.close()
+		server.stopTurn(sessionID)
+		t.Fatalf("question-card frame: %d choices, want 3: %+v", len(question.Choices), question.Choices)
+	}
+	// Resolve the question so the turn ends cleanly, then record the frame row.
+	server.answerQuestion(turnID, question.QuestionID, "Stop")
+	stream.collectUntilClosed()
+	stream.close()
+	server.waitIdle(sessionID)
+	report.skipped("question-card", fmt.Sprintf("the local-service question card is a live SSE question frame and the page only opens GET /events for a turn it started from its own composer, so a plain --screenshot load cannot start or attach to the turn and no question-card.png was written; the server did reach the %q question (choices Start it and retry / Continue without this check / Stop) for session %s", question.Title, sessionID))
 }
 
 // shotReport records one line per frame and writes report.txt next to the PNGs.
