@@ -206,7 +206,7 @@ func New(opts Options) (*Server, error) {
 		opts.History = "not-saved"
 	}
 	if opts.Version == "" {
-		opts.Version = "0.7.0"
+		opts.Version = "0.7.1"
 	}
 	if opts.MaxTurns < 0 {
 		return nil, errors.New("web: invalid max turns")
