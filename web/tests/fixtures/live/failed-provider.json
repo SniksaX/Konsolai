@@ -96,6 +96,8 @@
       "data": {
         "data": {
           "exit_code": 1,
+          "fallback_summary": "**Result** failed (exit 1)\n\n**Notes**\n- the model server returned an error",
+          "generated": true,
           "reason": "the model server returned an error",
           "status": "failed"
         },
