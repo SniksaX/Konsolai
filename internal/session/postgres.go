@@ -190,6 +190,16 @@ func (p *Postgres) EndSession(ctx context.Context, id, status string) error {
 	return s.EndSession(ctx, id, status)
 }
 
+// SetSessionLastReason stores the sanitized last failure reason on the session
+// (WEB-31b); an empty reason clears it.
+func (p *Postgres) SetSessionLastReason(ctx context.Context, id, reason string) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.SetSessionLastReason(ctx, id, reason)
+}
+
 // SetSessionApprovalMode writes one stored session's page approval mode (R3).
 func (p *Postgres) SetSessionApprovalMode(ctx context.Context, id, mode string) error {
 	s, err := p.store()
