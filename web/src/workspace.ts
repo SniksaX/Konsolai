@@ -20,6 +20,11 @@ function readSessionSummary(value: unknown): SessionSummary | null {
     status: sessionStatus,
     age_ms: readNumber(record["age_ms"]),
     updated_at: typeof record["updated_at"] === "string" ? (record["updated_at"] as string) : null,
+    // B7: a restarted server sends these persisted fields in the same session
+    // row (GET /api/workspaces); dropping them emptied the failed tooltip.
+    ...(typeof record["approval_mode"] === "string" ? { approval_mode: record["approval_mode"] as SessionSummary["approval_mode"] } : {}),
+    ...(typeof record["cwd"] === "string" ? { cwd: record["cwd"] } : {}),
+    ...(typeof record["last_reason"] === "string" ? { last_reason: record["last_reason"] } : {}),
   };
 }
 
