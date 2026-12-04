@@ -967,3 +967,19 @@ test("WEB-25 G3 model_call frames become live model-lane trajectory events", () 
   state = reduceLive(state, frame("model_call", { model: "fast", duration_ms: 500 }, "3"), { now: NOW + 2000 });
   assert.equal(state.trajectory.filter((item) => item.id.startsWith("live-model-call-")).length, 2);
 });
+
+
+test("WEB-32 B5 tool-call summaries never echo raw JSON or key=value machine text", () => {
+  const lines = toolCallLines([
+    { id: "c1", function: { name: "run_shell", arguments: '{"cmd":"go test ./...","timeout_ms":30000}' } },
+    { id: "c2", function: { name: "read_file", arguments: '{"path":"src/x.ts","line":42}' } },
+    { id: "c3", function: { name: "odd_tool", arguments: '{"nested":{"deep":true},"count":2}' } },
+    { id: "c4", function: { name: "broken_tool", arguments: '{"cmd": "unterminated' } },
+  ]);
+  assert.equal(lines[0]?.summary, "go test ./...");
+  assert.equal(lines[1]?.summary, "src/x.ts");
+  for (const line of lines) {
+    assert.doesNotMatch(line.summary, /[{}"]/, `${line.name} summary must not be raw JSON`);
+    assert.doesNotMatch(line.summary, /timeout_ms=/, "no key=value machine text");
+  }
+});
