@@ -43,11 +43,10 @@ func recordAndLoadAction(t *testing.T, s *Store, in ActionIn) ActionRow {
 func TestActionRowExposesDecisionAndError(t *testing.T) {
 	s := openTest(t)
 	id := newActionsTestSession(t, s)
-	exitOne := 1
 	row := recordAndLoadAction(t, s, ActionIn{
 		SessionID: id, Seq: 1, Tool: "run_shell", Args: []byte(`{"cmd":"bun -e 'x'"}`),
 		Kind: "mutating", Decision: "rejected", RejectReason: "user said no", IsError: true,
-		Meta: "exit 1", Duration: 2 * time.Millisecond, Output: "error: user rejected",
+		Duration: 2 * time.Millisecond, Output: "error: user rejected",
 	})
 	if row.Decision != "rejected" || row.RejectReason != "user said no" || !row.IsError {
 		t.Fatalf("row decision=%q reject_reason=%q is_error=%v", row.Decision, row.RejectReason, row.IsError)
@@ -82,7 +81,6 @@ func TestActionRowExposesDecisionAndError(t *testing.T) {
 	if !found {
 		t.Fatalf("blocked action missing from the page: %+v", page)
 	}
-	_ = exitOne
 }
 
 func TestTimedOutActionRecordsTheTimeoutExitCode(t *testing.T) {
