@@ -29,7 +29,7 @@ import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
 import { plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
-import { buildAnswerView } from "../answerView";
+import { buildAnswerView, narrationEntriesFromMessages } from "../answerView";
 import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
 import "../styles.css";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
@@ -1482,6 +1482,9 @@ export function ChatView({
       liveAnswers.push(item.text);
     }
   }
+  // WEB-32b: intermediate assistant text is narration inside Work (faint italic,
+  // in order); the final assistant message is the Answer and is excluded.
+  const narrationEntries = narrationEntriesFromMessages(rows, safeArray(session.actions));
   const workView = buildAnswerView({
     sessionId: safeText(session.id),
     actions: safeArray(session.actions),
@@ -1514,6 +1517,7 @@ export function ChatView({
         ? new Date(safeText(session.updated_at))
         : null,
     answerMarkdown,
+    narration: narrationEntries,
     currentAction: safeText(busyLabel),
     busyLabel,
     stats,
