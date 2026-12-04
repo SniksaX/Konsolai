@@ -12,7 +12,7 @@
 - The final finish prompt asks for a one-line result plus Changes / Verification / Notes, written as a short report; answer and lookup turns keep free-form replies.
 - Connection-refused and unknown-host failures retry at most once without the long backoff, and a dead router host no longer triggers a second provider call sequence; timeouts and 5xx keep the previous backoff.
 - Tests and Commands statuses are decided only by the recorded exit code, never by words such as "fail" in the output. Commands with absolute paths show the workspace root as `.` and the home directory as `~`.
-- When a check command cannot reach a local service, the agent asks once whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
+- When a check command cannot reach a local service, the agent asks once — in the terminal or on the web page — whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
 
 ### Fixed
 - Failed turns keep the user message and a stable reason instead of showing an empty failed session; the reason is stored and cleared by the next successful turn.
