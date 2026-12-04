@@ -296,7 +296,7 @@ func TestW25PatchIsolatesOtherSessions(t *testing.T) {
 // entry with vite, so the whole run gets a firm deadline.
 func contextWithDeadline(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
-	return context.WithTimeout(context.Background(), 120*time.Second)
+	return context.WithTimeout(context.Background(), scaledTestTimeout(120*time.Second))
 }
 
 // TestW25ApprovalMidturnClient runs the real page client (web/src/api.ts built by
