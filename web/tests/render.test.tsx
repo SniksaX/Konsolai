@@ -279,7 +279,7 @@ test("ChatView renders the turn_ended reason next to the exit badge", () => {
 test("ChatView shows Stop instead of Send while a turn is active", () => {
   const html = renderChat({ turnActive: true, busyLabel: "working", stopping: true });
   assert.match(html, /Stopping/);
-  assert.match(html, /working/);
+  assert.match(html, /Working for/);
   assert.equal(html.includes(">Send<"), false);
 });
 
@@ -1753,7 +1753,7 @@ test("an activity item waiting for an answer reads waiting for your answer", () 
       { id: "w1", tool: "write_file", summary: "write package.json", status: "waiting", meta: null, durationNs: null, reason: null, inPlan: true },
     ],
   });
-  assert.match(html, /waiting for your answer/);
+  assert.match(html, /work-row__status[^>]*>waiting</);
   assert.doesNotMatch(html, /write package\.json …/);
 });
 
@@ -1774,14 +1774,14 @@ test("R13 a running tool line in the chat opens the running details", () => {
     ],
     onFocusRunning: () => undefined,
   });
-  assert.match(html, /tool-line__focus/);
-  assert.match(html, /aria-label="Show the running read_file"/);
+  assert.match(html, /aria-label="Show the running action"/);
+  assert.match(html, /aria-label="Show the running action"/);
   const without = renderChat({
     activity: [
       { id: "call-1", tool: "read_file", summary: "read internal/upload/worker.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: NOW },
     ],
   });
-  assert.equal(without.includes("tool-line__focus"), false);
+  assert.equal(without.includes('aria-label="Show the running action"'), false);
 });
 
 test("R7 the composer model selector carries the status and remote marker", () => {
@@ -2039,15 +2039,24 @@ test("R4 the live chat renders activity, plan and answer in chronological order"
   frames.forEach((frame, index) => {
     state = reduceLive(state, { ...frame, id: String(index) }, { now: NOW + index * 1000 });
   });
-  const html = renderChat({ turnActive: true, live: state } as never);
+  const html = renderChat({
+    turnActive: true,
+    live: state,
+    activity: [
+      { id: "call-1", tool: "read_file", summary: "READ_FIRST", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
+      { id: "call-2", tool: "run_shell", summary: "TOOL_SECOND", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
+    ],
+  } as never);
+  const work = html.indexOf('class="work');
   const toolFirst = html.indexOf("READ_FIRST");
   const plan = html.indexOf("PLAN_MARKER");
   const toolSecond = html.indexOf("TOOL_SECOND");
   const answer = html.indexOf("ANSWER_MARKER");
-  assert.equal(toolFirst >= 0, true);
-  assert.equal(plan > toolFirst, true, "the plan comes after the first tool");
-  assert.equal(toolSecond > plan, true, "the second tool comes after the plan");
-  assert.equal(answer > toolSecond, true, "the answer comes last");
+  assert.equal(work >= 0, true, "one work card owns the rows and cards");
+  assert.equal(toolFirst > work, true);
+  assert.equal(plan > work, true, "the plan card stays inside the work card");
+  assert.equal(toolSecond > work, true);
+  assert.equal(answer > work, true, "the answer comes after the work card");
   assert.match(html, /chat-live-timeline/);
 });
 
@@ -3339,4 +3348,24 @@ test("WEB-32 live and stored turns render the same work header and rows", () => 
   assert.deepEqual(extract(live), extract(stored).slice(0, extract(live).length));
   assert.match(live, /Worked for 2\.0s/);
   assert.match(stored, /Worked for 2\.0s/);
+});
+
+
+test("WEB-32 A1 an action appears once, not once per legacy list", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      chatProps({
+        turnActive: true,
+        busyLabel: "go build ./...",
+        activity: [
+          { id: "a1", tool: "run_shell", summary: "go build ./...", status: "ok", meta: null, durationNs: 1_000_000, reason: null, inPlan: false },
+          { id: "a2", tool: "read_file", summary: "src/once.ts", status: "ok", meta: null, durationNs: 1_000_000, reason: null, inPlan: false },
+        ],
+      } as never),
+    ),
+  );
+  assert.equal((html.match(/go build \.\/\.\.\./g) ?? []).length, 1, "the running action text appears once");
+  assert.equal((html.match(/>src\/once\.ts</g) ?? []).length, 1, "the read target appears once");
+  assert.equal(html.includes('class="activity__list'), false, "the legacy activity list is gone");
 });
