@@ -503,6 +503,22 @@ func (m *Memory) EndSession(_ context.Context, id, status string) error {
 	return nil
 }
 
+// SetSessionLastReason stores the sanitized last failure reason in memory; an
+// empty reason clears it, mirroring the Postgres backend.
+func (m *Memory) SetSessionLastReason(_ context.Context, id, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	s, ok := m.sessions[id]
+	if !ok {
+		return errNoSession
+	}
+	s.LastReason = reason
+	return nil
+}
+
 func (m *Memory) SessionByID(_ context.Context, id string) (store.Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
