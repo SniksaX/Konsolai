@@ -123,7 +123,7 @@ func TestR22ApproveAllPersistsPerSession(t *testing.T) {
 func TestR22ApprovalModePostgres(t *testing.T) {
 	server := startPostgresWeb(t, approvalAnswerDecision, testsupport.ContentMessage("stored answer"))
 	_, sessionID := e2eBrowserTurn(t, server.approvalServer, "hello", "")
-	r22WaitIdle(t, server.approvalServer, 10*time.Second)
+	r22WaitIdle(t, server.approvalServer, scaledTestTimeout(10*time.Second))
 
 	status, raw := r22PATCHApprovalMode(t, server.approvalServer, sessionID, `{"approval_mode":"all_safe"}`)
 	r22SkipWhenModeUnmerged(t, status, raw)
