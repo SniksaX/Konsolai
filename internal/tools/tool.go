@@ -100,6 +100,13 @@ type Result struct {
 	// HiddenLines is how many live output lines the shell line limiter
 	// withheld. The frontend prints the notice; the tool does not format it.
 	HiddenLines int
+	// ExitCode is the process exit status for a completed shell call (nil for
+	// tools with no process and for old/unknown results). A killed process is a
+	// negative code; a timeout carries the last known code.
+	ExitCode *int
+	// ErrorLine is the first meaningful stderr/output line of a failed shell
+	// call (empty for success); the trace shows it truncated and redacted.
+	ErrorLine string
 }
 
 type Options struct {
