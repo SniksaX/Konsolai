@@ -100,6 +100,9 @@ type Session struct {
 	OwnerHost  string
 	OwnerPID   int
 	OwnerStart string
+	// LastReason is the sanitized reason of the last failed turn (migration
+	// 0017); it survives a restart and is cleared when a later turn finishes.
+	LastReason string
 }
 
 type NewSession struct {
@@ -141,6 +144,7 @@ type ActionIn struct {
 	ToolCallID   string
 	Output       string
 	FullOutput   string
+	ExitCode     *int
 }
 
 type FileChangeIn struct {
@@ -288,9 +292,9 @@ func storeWriteError(table, op string, err error) {
 // schema check verifies them after migrations so a partially upgraded database
 // fails loudly instead of disabling the store at runtime.
 var RequiredColumns = map[string][]string{
-	"actions":    {"started_at", "tool_call_id"},
+	"actions":    {"started_at", "tool_call_id", "exit_code"},
 	"llm_calls":  {"started_at", "duration_ms"},
-	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode"},
+	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
 	"messages":   {"cwd"},
 	"turn_stats": {"reasoning_tokens"},
 }
@@ -310,6 +314,8 @@ func schemaFix(table, column string) string {
 	switch {
 	case table == "actions" && (column == "started_at" || column == "tool_call_id"):
 		return "0016_action_started_at.sql"
+	case (table == "actions" && column == "exit_code") || (table == "sessions" && column == "last_reason"):
+		return "0017_action_exit_and_turn_reason.sql"
 	case table == "llm_calls":
 		return "0014_trajectory_detail.sql"
 	case table == "sessions" && strings.HasPrefix(column, "owner_"):
@@ -616,15 +622,28 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
 		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
-		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start
+		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, '')
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
 		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
-		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart)
+		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason)
 	if err != nil {
 		return Session{}, fmt.Errorf("store: session by id: %w", err)
 	}
 	return sess, nil
+}
+
+// SetSessionLastReason stores the sanitized reason of the session's last failed
+// turn (migration 0017); an empty reason clears it.
+func (s *Store) SetSessionLastReason(ctx context.Context, id, reason string) error {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET last_reason = $2 WHERE id = $1::uuid`, id, reason)
+	if err != nil {
+		storeWriteError("sessions", "last_reason", err)
+		return fmt.Errorf("store: set session last reason: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) SetCompact(ctx context.Context, id string, upto int, summary string) error {
@@ -716,7 +735,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, '')
+		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
 		FROM actions WHERE session_id = $1::uuid
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
@@ -729,11 +748,15 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 		var a ActionRow
 		var meta string
 		var started *time.Time
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID); err != nil {
+		var columnExit *int
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
+		if columnExit != nil {
+			a.ExitCode = columnExit
+		}
 		if started != nil {
 			a.StartedAt = started
 		}
@@ -835,9 +858,9 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 		toolCallID = &id
 	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID)
+		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id, exit_code)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID, a.ExitCode)
 	if err != nil {
 		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
@@ -935,7 +958,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask')
+		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask'), COALESCE(last_reason, '')
 		FROM sessions WHERE profile = $1
 		ORDER BY last_activity_at DESC
 		LIMIT $2`, profile, limit)
@@ -947,7 +970,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	for rows.Next() {
 		var sess Session
 		if err := rows.Scan(&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode); err != nil {
+			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode, &sess.LastReason); err != nil {
 			return nil, fmt.Errorf("store: scan session: %w", err)
 		}
 		out = append(out, sess)
@@ -1159,7 +1182,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, s.profile, s.project_id, s.cwd, s.mode, s.model, s.title, s.status,
-		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'),
+		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, ''),
 		       COALESCE((
 		         SELECT m.content FROM messages m
 		         WHERE m.session_id = s.id AND m.role = 'user'
@@ -1196,7 +1219,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	for rows.Next() {
 		var row ListedSession
 		if err := rows.Scan(&row.ID, &row.Profile, &row.ProjectID, &row.CWD, &row.Mode, &row.Model, &row.Title, &row.Status,
-			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.FirstUser, &row.Intent); err != nil {
+			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.Session.LastReason, &row.FirstUser, &row.Intent); err != nil {
 			return nil, fmt.Errorf("store: scan list session: %w", err)
 		}
 		out = append(out, row)
@@ -1268,14 +1291,6 @@ type ActionRow struct {
 // actionExitCodeMarker carries the tool exit code in the existing free-text
 // actions.meta column (the schema is frozen at migration 0016).
 const actionExitCodeMarker = "\n__konsolai_exit_code="
-
-// ActionMetaWithExitCode appends the exit-code marker to an action meta value.
-func ActionMetaWithExitCode(meta string, code *int) string {
-	if code == nil {
-		return meta
-	}
-	return meta + actionExitCodeMarker + strconv.Itoa(*code)
-}
 
 // splitLegacyActionExitCode removes the marker and returns the recorded code;
 // a row without the marker keeps nil (old rows may still parse "exit N").
@@ -1350,7 +1365,7 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, '') FROM actions
+		SELECT seq, tool, args, kind, output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code FROM actions
 		WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list actions: %w", err)
@@ -1361,11 +1376,15 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 		var a ActionRow
 		var meta string
 		var started *time.Time
-		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID); err != nil {
+		var columnExit *int
+		if err := rows.Scan(&a.Seq, &a.Tool, &a.Args, &a.Kind, &a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
+		if columnExit != nil {
+			a.ExitCode = columnExit
+		}
 		if started != nil {
 			a.StartedAt = started
 		}
