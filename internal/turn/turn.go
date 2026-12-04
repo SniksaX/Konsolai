@@ -45,7 +45,8 @@ func ParseThinkMode(s string) (ThinkMode, bool) {
 }
 
 type Runner struct {
-	Profile config.Profile
+	lastReason string
+	Profile    config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -154,9 +155,12 @@ type Request struct {
 }
 
 type Result struct {
-	SessionID    string
-	Intent       string
-	ExitCode     int
+	SessionID string
+	Intent    string
+	ExitCode  int
+	// Reason is the specific, sanitized turn-end reason (checks failed, step
+	// limit, model stopped without finishing); empty for a clean turn.
+	Reason       string
 	Answer       string
 	PromptTokens int
 	Window       int
