@@ -166,6 +166,7 @@ test("WEB-31 test status comes from the exit code, not the output text", () => {
 
 import {
   actionKind,
+  narrationEntriesFromMessages,
   actionVerb,
   answerFooterFacts,
   buildAnswerView,
@@ -392,4 +393,64 @@ test("WEB-32 live and stored turns build the same readable model", () => {
   );
   assert.deepEqual(stored.header.chip, live.header.chip);
   assert.deepEqual(stored.footer, live.footer);
+});
+
+
+test("WEB-32b narration sits between the work rows in order and never repeats the final answer", () => {
+  const actions = [
+    { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "go build" },
+    { seq: 3, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "src/x.ts" },
+  ];
+  const messages = [
+    { seq: 0, role: "user", content: "do it", html: null },
+    { seq: 2, role: "assistant", content: "NARRATION_ONE", html: null },
+    { seq: 4, role: "assistant", content: "FINAL_ANSWER", html: null },
+    { seq: 5, role: "summary", content: "wrote x", html: null },
+  ];
+  const entries = narrationEntriesFromMessages(messages, actions);
+  assert.deepEqual(entries, [{ text: "NARRATION_ONE", beforeRow: 1 }]);
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: actions as never,
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: null,
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "FINAL_ANSWER",
+    narration: entries,
+  });
+  assert.deepEqual(view.rows.map((row) => (row.narration === true ? `N:${row.target}` : `R:${row.verb}`)), [
+    "R:Ran",
+    "N:NARRATION_ONE",
+    "R:Read",
+  ]);
+  assert.equal(view.rows.some((row) => row.target === "FINAL_ANSWER"), false, "the final answer is never narration");
+});
+
+test("WEB-32b live and stored fixtures build the same narration order", () => {
+  const entries = [{ text: "NARR_ONE", beforeRow: 1 }, { text: "NARR_TWO", beforeRow: 2 }];
+  const base = {
+    sessionId: "s",
+    turnActive: false,
+    outcome: { status: "finished" as const, exitCode: 0 },
+    turnSummary: null,
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "ANSWER",
+    narration: entries,
+  };
+  const stored = buildAnswerView({ ...base, actions: [
+    { seq: 1, tool: "run_shell", kind: "run", command: "go build" } as never,
+    { seq: 2, tool: "read_file", kind: "read", command: "src/x.ts" } as never,
+  ], liveActivity: [] });
+  const live = buildAnswerView({ ...base, actions: [], liveActivity: [
+    { id: "a1", tool: "run_shell", summary: "go build", status: "ok", durationNs: 1, reason: null },
+    { id: "a2", tool: "read_file", summary: "src/x.ts", status: "ok", durationNs: 1, reason: null },
+  ] });
+  const order = (rows: readonly { narration?: boolean; target: string }[]): readonly string[] =>
+    rows.map((row) => (row.narration === true ? `N:${row.target}` : `R:${row.target}`));
+  assert.deepEqual(order(stored.rows), order(live.rows));
+  assert.deepEqual(order(live.rows), ["R:go build", "N:NARR_ONE", "R:src/x.ts", "N:NARR_TWO"]);
 });
