@@ -3679,3 +3679,60 @@ test("WEB-33 C the footer prefers the stored turn_stats and the live turn totals
   assert.match(live, /1111(<!-- -->)? prompt/);
   assert.match(live, /222(<!-- -->)? completion/);
 });
+
+
+// ---------------------------------------------------------------------------
+// WEB-33b item 1: the exact command must survive to the REAL rendered text of
+// both the Work row and the Commands row. The assertions decode the SSR HTML
+// text nodes (including &#x27; / &#39; / &quot;) and compare the full string.
+// ---------------------------------------------------------------------------
+
+function renderedText(html: string): string {
+  return html
+    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_match, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function textsAfter(html: string, marker: string, close: string): readonly string[] {
+  const values: string[] = [];
+  let index = html.indexOf(marker);
+  while (index >= 0) {
+    const start = index + marker.length;
+    const end = html.indexOf(close, start);
+    if (end < 0) {
+      break;
+    }
+    values.push(renderedText(html.slice(start, end)));
+    index = html.indexOf(marker, end);
+  }
+  return values;
+}
+
+test("WEB-33b both exact commands survive into the real Work and Commands text", () => {
+  const bun = `bun -e 'import { x } from "./a.ts"'`;
+  const tmp = `TMPROOT="$tmp" bun x`;
+  const actions = [
+    { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: bun, exit_code: 0 },
+    { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 6, output: "", command: tmp, exit_code: 0 },
+  ];
+  const summary = buildTurnSummary({ fileChanges: [], actions: actions as never, events: [], stats: null });
+  const html = renderChat({
+    session: { ...SESSION, actions } as never,
+    turnSummary: summary as never,
+  } as never);
+  // Real rendered DOM text of the Work rows (entity-decoded, not a stripped
+  // tag extractor that would lose quotes): both commands exactly.
+  const targets = textsAfter(html, 'class="work-row__target">', "</span>");
+  assert.deepEqual(targets, [bun, tmp]);
+  // The Commands rows in Work carry the identical verbatim display command.
+  const commandLines = textsAfter(html, 'class="work__command-line">', "</code>");
+  assert.deepEqual(commandLines, [bun, tmp]);
+  // The expected texts kept the outer single quotes and the $var exactly.
+  assert.equal(bun, `bun -e 'import { x } from "./a.ts"'`);
+  assert.equal(tmp, `TMPROOT="$tmp" bun x`);
+});
