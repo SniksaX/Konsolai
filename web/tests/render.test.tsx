@@ -1674,8 +1674,9 @@ test("ChatView labels a finish tool call as the summary, not a failed tool", () 
     },
   ];
   const html = renderChat({ messages: messages as never });
-  assert.match(html, /tool-line__tool">summary</);
-  assert.match(html, /all checks passed/);
+  // WEB-33: the finish call is the Answer, never a ✓ summary row.
+  assert.doesNotMatch(html, /tool-line__tool">summary</);
+  assert.doesNotMatch(html, /tool-call-list[^]*?summary/);
   assert.doesNotMatch(html, /not executed: turn ended/);
 });
 
@@ -2663,8 +2664,8 @@ test("F12 the completed turn shows the finish summary exactly once and never the
   const html = renderChat({ messages });
   assert.equal(html.split(summary).length - 1, 1, "the answer appears exactly once");
   assert.equal(html.includes("not executed: turn ended"), false);
-  // The finish tool line stays, collapsed and labelled summary.
-  assert.match(html, /tool-line__tool">summary</);
+  // WEB-33: there is no ✓ summary row anymore.
+  assert.doesNotMatch(html, /tool-line__tool">summary</);
   // No Show-more collapse is appended for the final assistant answer.
   assert.equal(html.includes("Show more"), false);
 });
@@ -2753,21 +2754,20 @@ test("F12 the stored Turn summary card shows files, commands, tests and totals",
   });
   assert.equal(summary.hasData, true);
   const html = renderChat({ turnSummary: summary, onOpenChanges: () => undefined });
-  assert.match(html, /Turn summary/);
+  // WEB-33: the files/commands facts live INSIDE Work; no Turn summary block.
+  assert.equal(html.includes("Turn summary"), false);
+  assert.match(html, /aria-label="Files changed"/);
+  assert.match(html, /aria-label="Commands"/);
   assert.match(html, /internal\/upload\/worker\.go/);
   assert.match(html, /\+<!-- -->1/);
   assert.match(html, /−<!-- -->1/);
   assert.match(html, /exit (<!-- -->)?0/);
-  assert.match(html, /PASS|passed/);
-  assert.match(html, /1\.5 s/);
-  assert.match(html, /120 tokens/);
-  assert.match(html, /aria-label="Open the Changes tab for internal\/upload\/worker\.go"/);
-  // The card sits after the stored conversation, so answered cards/plan keep
-  // their chronological place above it.
-  const conversationIndex = html.indexOf("The timer is armed before the outcome is recorded.");
-  assert.ok(conversationIndex >= 0);
-  assert.ok(html.indexOf("Turn summary") > conversationIndex);
-  assert.equal(renderChat({ turnSummary: null }).includes("Turn summary"), false);
+  assert.match(html, /1\.5s/);
+  assert.match(html, /100(<!-- -->)? prompt/);
+  assert.match(html, /20(<!-- -->)? completion/);
+  assert.match(html, /View changes/);
+  assert.ok(html.indexOf('class="work') >= 0);
+  assert.ok(html.indexOf("Files changed") > html.indexOf('class="work'));
 });
 
 test("WEB-24 F11 the ding switch is in Settings and the logo reflects attention", () => {
@@ -3534,4 +3534,58 @@ test("WEB-32c a real remote-model confirmation keeps its remote wording", () => 
   assert.match(card, /What leaves this machine/);
   assert.match(card, /go to api\.example\.com/);
   assert.doesNotMatch(card, /Local service unreachable/);
+});
+
+
+test("WEB-33 a finished turn ends with the one footer after the Answer, with Work facts inside", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      workProps({
+        session: {
+          ...WORK_SESSION,
+          actions: [
+            { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "x", command: "src/main.ts" },
+            { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "ok", command: 'bun -e \'import { x } from "./a.ts"\'', exit_code: 0 },
+          ],
+        } as never,
+        turnSummary: {
+          files: [
+            { path: "src/routes.ts", added: 3, removed: 1, isNew: false, isDeleted: false },
+          ],
+          commands: [{ label: 'bun -e \'import { x } from "./a.ts"\'', exitCode: 0, failed: false }],
+          tests: [],
+          durationMs: 4200,
+          promptTokens: 1200,
+          completionTokens: 300,
+          totalTokens: 1500,
+          hasData: true,
+        },
+      } as never),
+    ),
+  );
+  // One footer only, after the Answer; nothing follows it.
+  assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 1);
+  const footer = html.indexOf('class="answer-footer"');
+  const answer = html.indexOf('class="answer-block"');
+  const work = html.indexOf('class="work ');
+  assert.ok(work >= 0 && answer > work && footer > answer, "order: Work, then Answer, then footer");
+  const chat = html.slice(html.indexOf('class="chat-column"'), html.indexOf('<div class="composer"'));
+  const afterFooter = chat.slice(chat.indexOf('class="answer-footer"'));
+  const afterFooterClose = afterFooter.slice(afterFooter.indexOf("</footer>") + "</footer>".length);
+  assert.equal(/class="(?:card|answer|work|action-row)/.test(afterFooterClose), false, "nothing after the footer");
+  assert.equal(chat.includes("Turn summary"), false, "no Turn summary block outside Work");
+  assert.equal(chat.includes("message--summary"), false, "no top summary row");
+  // Files changed and Commands live inside Work and keep the exact command.
+  assert.match(chat, /aria-label="Files changed"/);
+  assert.match(chat, /aria-label="Commands"/);
+  assert.match(chat, /src\/routes\.ts/);
+  assert.match(chat, /\+<!-- -->3/);
+  assert.match(chat, /−<!-- -->1/);
+  assert.match(chat, /bun -e/);
+  assert.match(chat, /a\.ts/);
+  // The footer carries the one action row and the facts.
+  for (const text of ["Copy answer", "Regenerate", "View trajectory", "qwen3-coder-30b", "1200", "300", "4.2s"]) {
+    assert.ok(chat.includes(text), `footer is missing ${text}`);
+  }
 });
