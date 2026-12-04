@@ -431,7 +431,14 @@ test("sanitizeReason collapses control characters and caps the text", () => {
 
 test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
   const end = readTurnEnd({ status: "failed", exit_code: 1, reason: "exit 1: no model reply" });
-  assert.deepEqual(end, { status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
+  assert.deepEqual(end, {
+    status: "failed",
+    exitCode: 1,
+    reason: "exit 1: no model reply",
+    durationMs: null,
+    promptTokens: null,
+    completionTokens: null,
+  });
   const notice = turnEndedNotice(end);
   assert.equal(notice.level, "error");
   assert.match(notice.text, /failed · exit 1 — exit 1: no model reply/);
@@ -1000,4 +1007,24 @@ test("WEB-32b a generated fallback summary from turn_ended reaches the live stat
     data: { status: "finished", exit_code: 0, fallback_summary: "IGNORED" },
   }, { now: NOW + 1000 });
   assert.equal(plain.fallbackSummary, null);
+});
+
+
+test("WEB-33 C turn_ended duration and summed tokens reach the live outcome", () => {
+  const ended = reduceLive(createLiveState(NOW), {
+    type: "turn_ended",
+    id: "1",
+    data: { status: "finished", exit_code: 0, duration_ms: 4200, prompt_tokens: 1200, completion_tokens: 300 },
+  }, { now: NOW + 5000 });
+  assert.equal(ended.outcome?.durationMs, 4200);
+  assert.equal(ended.outcome?.promptTokens, 1200);
+  assert.equal(ended.outcome?.completionTokens, 300);
+  // Old servers omit the fields: the outcome keeps the old shape.
+  const old = reduceLive(createLiveState(NOW), {
+    type: "turn_ended",
+    id: "2",
+    data: { status: "finished", exit_code: 0 },
+  }, { now: NOW + 5000 });
+  assert.equal(old.outcome?.durationMs, undefined);
+  assert.equal(old.outcome?.promptTokens, undefined);
 });
