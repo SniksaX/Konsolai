@@ -552,15 +552,9 @@ function AnswerPanel({
   text,
   html,
   streaming,
-  onCopy,
-  onRegenerate,
-  regenerating = false,
-  turnActive = false,
-  regenerateUnavailable = false,
   workspaceRoot = "",
   onOpenFile,
   resolveFileLinks,
-  onOpenTrajectory,
 }: {
   readonly text: string;
   readonly html: string | null;
@@ -581,7 +575,6 @@ function AnswerPanel({
   const safeHtml = safeText(html);
   const safeAnswerText = safeText(text);
   // Every code block gets its own Copy button; the fallback is the whole answer.
-  const copyValue = safeHtml.length > 0 ? plainText(safeHtml) : safeAnswerText;
   return (
     <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
       <div className="answer__body">
@@ -603,26 +596,7 @@ function AnswerPanel({
         <p className="answer__streaming" role="status">
           streaming…
         </p>
-      ) : (
-        <div className="action-row">
-          <button type="button" className="button button--ghost button--small" onClick={() => onCopy(copyValue)}>
-            <IconCopy /> Copy
-          </button>
-          <button
-            type="button"
-            className="button button--ghost button--small"
-            onClick={onRegenerate}
-            disabled={regenerating || turnActive || regenerateUnavailable}
-            aria-busy={regenerating}
-            title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
-          >
-            <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
-          </button>
-          <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
-            <IconRoute /> View trajectory
-          </button>
-        </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -754,7 +728,12 @@ function WorkRowLine({
     <>
       <span className="work-row__verb">{row.verb}</span>
       <span className="work-row__target">{row.target}</span>
-      {row.status !== "ok" ? <span className="work-row__status">{row.status}</span> : null}
+      {row.meta !== undefined ? <span className="work-row__meta">{row.meta}</span> : null}
+      {row.chip !== undefined ? (
+        <span className={cx("work-row__chip", `work-row__chip--${row.status}`)} title={row.reason}>{row.chip}</span>
+      ) : row.status !== "ok" ? (
+        <span className="work-row__status">{row.status}</span>
+      ) : null}
     </>
   );
   const className = cx("work-row", `work-row--${row.kind}`, `work-row--${row.status}`);
@@ -813,12 +792,14 @@ function WorkCard({
   onOpenFile,
   onFocusRunning,
   onOpenChanges,
+  summary,
   children,
 }: {
   readonly view: TurnAnswerView;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   readonly onFocusRunning?: () => void;
   readonly onOpenChanges?: () => void;
+  readonly summary?: TurnSummary | null;
   readonly children?: React.ReactNode;
 }): React.ReactElement | null {
   // A stored turn is complete when it reaches the page, so its Work starts
@@ -836,7 +817,9 @@ function WorkCard({
     }
     wasRunning.current = view.header.running;
   }, [view.header.running, view.header.chip]);
-  if (view.rows.length === 0 && view.header.actionCount === 0 && !view.header.running) {
+  const hasFacts =
+    summary !== null && summary !== undefined && (summary.files.length > 0 || summary.commands.length > 0);
+  if (view.rows.length === 0 && view.header.actionCount === 0 && !view.header.running && !hasFacts) {
     return <>{children}</>;
   }
   // The current action is also one of the rows: show it in the header only
@@ -879,7 +862,42 @@ function WorkCard({
               ))}
             </ul>
           ) : null}
-          {onOpenChanges !== undefined ? (
+          {summary !== null && summary !== undefined && (summary.files.length > 0 || summary.commands.length > 0) ? (
+            <div className="work__facts">
+              {summary.files.length > 0 ? (
+                <ul className="work__files" aria-label="Files changed">
+                  {summary.files.map((file) => (
+                    <li key={`file-${file.path}`} className="work__file">
+                      <code className="work__path">{file.path}</code>
+                      <span className="work__added">+{file.added}</span>
+                      <span className="work__removed">−{file.removed}</span>
+                      {file.isNew ? <span className="tag tag--plan">new</span> : null}
+                      {file.isDeleted ? <span className="tag tag--warn">deleted</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {summary.commands.length > 0 ? (
+                <ul className="work__commands" aria-label="Commands">
+                  {summary.commands.map((command, index) => (
+                    <li key={`command-${index}-${command.label}`} className="work__command">
+                      <code className="work__command-line">{command.label}</code>
+                      <span className={cx("work__exit", command.failed ? "work__exit--bad" : "work__exit--ok")}>
+                        {command.exitCode === null ? "exit not recorded" : `exit ${command.exitCode}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {onOpenChanges !== undefined ? (
+                <div className="work__actions">
+                  <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
+                    View changes
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : onOpenChanges !== undefined ? (
             <div className="work__actions">
               <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
                 View changes
@@ -895,14 +913,35 @@ function WorkCard({
 function AnswerFooter({
   facts,
   onCopy,
+  onRegenerate,
+  regenerating = false,
+  regenerateUnavailable = false,
+  onOpenTrajectory,
 }: {
   readonly facts: AnswerFooterFacts;
   readonly onCopy: (value: string) => void;
+  readonly onRegenerate: () => void;
+  readonly regenerating?: boolean;
+  readonly regenerateUnavailable?: boolean;
+  readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
   return (
     <footer className="answer-footer" aria-label="Answer details">
       <button type="button" className="button button--ghost button--small" onClick={() => onCopy(facts.markdownSource)}>
         <IconCopy /> Copy answer
+      </button>
+      <button
+        type="button"
+        className="button button--ghost button--small"
+        onClick={onRegenerate}
+        disabled={regenerating || regenerateUnavailable}
+        aria-busy={regenerating}
+        title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
+      >
+        <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
+      </button>
+      <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
+        <IconRoute /> View trajectory
       </button>
       {facts.model.length > 0 ? <span className="answer-footer__model">{facts.model}</span> : null}
       {facts.promptTokens !== null ? <span>{facts.promptTokens} prompt</span> : null}
@@ -910,109 +949,6 @@ function AnswerFooter({
       <span>{facts.durationLabel}</span>
       {facts.time.length > 0 ? <span>{facts.time}</span> : null}
     </footer>
-  );
-}
-
-function turnDurationLabel(durationMs: number | null): string {
-  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) {
-    return "";
-  }
-  if (durationMs < 1000) {
-    return `${Math.round(durationMs)} ms`;
-  }
-  return `${Math.round(durationMs / 100) / 10} s`;
-}
-
-/** WEB-24 F12: the stored turn summary card. Missing values are omitted. */
-function TurnSummaryCard({
-  summary,
-  onOpenChanges,
-}: {
-  readonly summary: TurnSummary;
-  readonly onOpenChanges?: () => void;
-}): React.ReactElement | null {
-  if (!summary.hasData) {
-    return null;
-  }
-  const duration = turnDurationLabel(summary.durationMs);
-  const tokens =
-    summary.totalTokens !== null
-      ? `${formatTokens(summary.totalTokens)} tokens`
-      : summary.completionTokens !== null
-        ? `${formatTokens(summary.completionTokens)} completion tokens`
-        : "";
-  return (
-    <section className="card card--turn-summary" aria-label="Turn summary">
-      <header className="turn-summary__head">
-        <h3>Turn summary</h3>
-        <span className="muted">
-          {[duration, tokens].filter((part) => part.length > 0).join(" · ")}
-        </span>
-      </header>
-      {summary.files.length > 0 ? (
-        <div className="turn-summary__section">
-          <h4>Files</h4>
-          <ul className="turn-summary__files">
-            {summary.files.map((file) => (
-              <li key={file.path}>
-                <code className="turn-summary__path">{file.path}</code>
-                <span className="ok-text">+{file.added}</span>
-                <span className="bad-text">−{file.removed}</span>
-                {file.isNew ? <span className="tag tag--plan">new</span> : null}
-                {file.isDeleted ? <span className="tag tag--warn">deleted</span> : null}
-                {onOpenChanges !== undefined ? (
-                  <button
-                    type="button"
-                    className="button button--ghost button--small"
-                    aria-label={`Open the Changes tab for ${file.path}`}
-                    onClick={onOpenChanges}
-                  >
-                    Changes
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {summary.commands.length > 0 ? (
-        <div className="turn-summary__section">
-          <h4>Commands</h4>
-          <ul className="turn-summary__commands">
-            {summary.commands.map((command, index) => (
-              <li key={`${command.label}-${index}`}>
-                <code>{command.label}</code>
-                {command.exitCode !== null ? (
-                  <span className={cx("badge", command.exitCode === 0 ? "badge--ok" : "badge--failed")}>
-                    exit {command.exitCode}
-                  </span>
-                ) : command.failed ? (
-                  <span className="badge badge--failed">failed</span>
-                ) : (
-                  <span className="badge badge--muted">exit not recorded</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {summary.tests.length > 0 ? (
-        <div className="turn-summary__section">
-          <h4>Tests</h4>
-          <ul className="turn-summary__tests">
-            {summary.tests.map((test) => (
-              <li key={test.label}>
-                <span className={cx("badge", test.status === "passed" ? "badge--ok" : test.status === "failed" ? "badge--failed" : "badge--muted")}>
-                  {test.status}
-                </span>
-                <span>{test.label}</span>
-                {test.detail.length > 0 ? <span className="muted">{test.detail}</span> : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </section>
   );
 }
 
@@ -1106,15 +1042,17 @@ function MessageRow({
         </div>
         <div className="message__body message__body--tools">
           <ul className="tool-call-list" aria-label="Tool calls">
-            {toolLines.map((line) => (
+            {toolLines
+              .filter((line) => line.name !== "finish" && line.name !== "final")
+              .map((line) => (
               <li key={line.id} className="tool-line tool-line--ok">
                 <span className="tool-line__mark tool-line__mark--ok" aria-hidden="true">
                   ✓
                 </span>
-                <span className="tool-line__tool">{line.name === "finish" ? "summary" : line.name}</span>
+                <span className="tool-line__tool">{line.name}</span>
                 {line.summary.length > 0 ? <span className="tool-line__summary">{line.summary}</span> : null}
               </li>
-            ))}
+              ))}
           </ul>
           {live ? <span className="tag tag--live">live</span> : null}
         </div>
@@ -1545,6 +1483,15 @@ export function ChatView({
         ? { files: safeArray(turnSummary.files), durationMs: turnSummary.durationMs }
         : null,
     model: modelName,
+    stats:
+      stats !== null
+        ? stats
+        : turnSummary !== null && (turnSummary.promptTokens !== null || turnSummary.completionTokens !== null)
+          ? {
+              ...(turnSummary.promptTokens !== null ? { prompt_tokens: turnSummary.promptTokens } : {}),
+              ...(turnSummary.completionTokens !== null ? { completion_tokens: turnSummary.completionTokens } : {}),
+            }
+          : null,
     finishedAt:
       safeText(session.updated_at).length > 0 && Number.isFinite(Date.parse(safeText(session.updated_at)))
         ? new Date(safeText(session.updated_at))
@@ -1553,7 +1500,6 @@ export function ChatView({
     narration: narrationEntries,
     currentAction: safeText(busyLabel),
     busyLabel,
-    stats,
     durationMs: turnSummary !== null && turnSummary !== undefined ? turnSummary.durationMs : null,
   });
   const storedAnswer = turnActive ? undefined : lastAssistant;
@@ -1609,6 +1555,7 @@ export function ChatView({
           {...(onOpenFile !== undefined ? { onOpenFile } : {})}
           {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
           {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+          summary={turnSummary}
         >
           {rows
             .filter((message) => safeText(message?.role) === "assistant" && toolCallLines(message?.toolCalls).length > 0)
@@ -1792,36 +1739,18 @@ export function ChatView({
               {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
             />
           ) : null}
-          {!turnActive ? <AnswerFooter facts={workView.footer} onCopy={copyValue} /> : null}
+          {!turnActive ? (
+            <AnswerFooter
+              facts={workView.footer}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              onOpenTrajectory={onOpenTrajectory}
+            />
+          ) : null}
         </section>
-        {!turnActive ? <TurnSummaryCard summary={turnSummary ?? { files: [], commands: [], tests: [], durationMs: null, promptTokens: null, completionTokens: null, totalTokens: null, hasData: false }} onOpenChanges={onOpenChanges} /> : null}
-        {!turnActive && lastAssistant !== undefined ? (
-          <div className="action-row action-row--history">
-            <button
-              type="button"
-              className="button button--ghost button--small"
-              onClick={() => {
-                const stored = safeText(lastAssistant.html);
-                copyValue(stored.length > 0 ? plainText(stored) : safeText(lastAssistant.content));
-              }}
-            >
-              <IconCopy /> Copy answer
-            </button>
-            <button
-              type="button"
-              className="button button--ghost button--small"
-              onClick={onRegenerate}
-              disabled={regenerating || regenerateUnavailable}
-              aria-busy={regenerating}
-              title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
-            >
-              <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
-            </button>
-            <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
-              <IconRoute /> View trajectory
-            </button>
-          </div>
-        ) : null}
+        
         <NoticeList notices={safeArray(notices)} />
       </div>
       <Composer
