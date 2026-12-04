@@ -162,7 +162,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		endLevel = trace.LevelWarn
 	}
 	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
-	fallback := s.turnEndedFallback(tctx, lt, end)
+	fallback := s.turnEndedFallback(tctx, lt, end, sink.sawAnswerText())
 	lt.publishEnded(end, fallback)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
@@ -629,6 +629,10 @@ type webSink struct {
 	mu     sync.Mutex
 	ended  *turnEnd
 	errBuf []byte
+	// answerEmitted records that the turn published non-empty answer text (the
+	// streamed answer or the final answer), so the turn_ended fallback summary
+	// is only built when the turn produced no answer at all.
+	answerEmitted bool
 }
 
 // maxCapturedError bounds the turn's captured error text.
@@ -667,6 +671,13 @@ func (w *webSink) takeEnded() *turnEnd {
 	return end
 }
 
+// sawAnswerText reports whether the turn published non-empty answer text.
+func (w *webSink) sawAnswerText() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.answerEmitted
+}
+
 func (w *webSink) recordEnded(e event.TurnEnded) {
 	w.mu.Lock()
 	if w.ended == nil {
@@ -683,6 +694,15 @@ func (w *webSink) Emit(e event.Event) {
 			// so the opening frame names it for the page.
 			typed.Session = w.turn.session
 			e = typed
+		}
+	case event.AnswerEnded:
+		// Both kinds carry the answer text: the streamed path closes with
+		// AnswerStream and the agent's finish path with AnswerFinal. Any
+		// non-empty text means the turn answered, so no fallback is invented.
+		if strings.TrimSpace(typed.Text) != "" {
+			w.mu.Lock()
+			w.answerEmitted = true
+			w.mu.Unlock()
 		}
 	case event.TurnEnded:
 		w.recordEnded(typed)
