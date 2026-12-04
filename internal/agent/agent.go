@@ -417,6 +417,7 @@ type runState struct {
 	forceMutating     bool
 	forceExport       bool
 	shellFail         bool
+	serviceHintAsked  bool
 	planRejected      bool
 	approvedAll       bool
 	printedBlock      bool
@@ -1308,6 +1309,38 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.
 				cfg.emitFileChanged(*liveChange)
+			}
+			// B6: a failed check command whose output shows a local service is
+			// unreachable gets ONE user question instead of a blind retry loop.
+			// The detection is a hint: the action's recorded exit code is unchanged.
+			if call.Function.Name == "run_shell" && result.IsError && !state.serviceHintAsked {
+				if hostPort, ok := LocalServiceFailure(result.Output); ok {
+					state.serviceHintAsked = true
+					if asker, ok := cfg.Confirmer.(ServiceHintConfirmer); ok {
+						cmd, _ := commandOf(action)
+						decision, herr := asker.ConfirmServiceHint(cmd, hostPort)
+						if herr != nil {
+							return herr
+						}
+						switch decision {
+						case ServiceHintStop:
+							return ErrAborted
+						case ServiceHintRetry:
+							liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
+							retried, retryErr := action.Run(liveCtx)
+							if flushLive != nil {
+								flushLive()
+							}
+							if retryErr != nil && ctx.Err() != nil {
+								return retryErr
+							}
+							result = retried
+							if retryErr != nil {
+								result = tools.Result{Output: retryErr.Error(), IsError: true, Meta: retryErr.Error()}
+							}
+						}
+					}
+				}
 			}
 			hadLiveOut = toolPrintedOutput(call.Function.Name, result)
 			content := result.Output
