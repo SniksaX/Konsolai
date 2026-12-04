@@ -178,13 +178,6 @@ type Server struct {
 	recent   []*liveTurn
 	maxTurns int
 
-	// reasonMu guards lastReasons: the sanitized failure reason of the last
-	// finished turn per session, shown as the failed row's tooltip while this
-	// process lives. It is never persisted (no schema change) and is cleared by
-	// the next successful turn of the same session.
-	reasonMu    sync.Mutex
-	lastReasons map[string]string
-
 	// cookieMu guards cookies, the values this process issued at the token
 	// exchange. A request is authenticated only with one of them, so a local
 	// process cannot forge a long cookie and skip the exchange.
@@ -222,7 +215,7 @@ func New(opts Options) (*Server, error) {
 		opts.MaxTurns = DefaultMaxTurns
 	}
 	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
-		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns, lastReasons: map[string]string{}}
+		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
@@ -522,33 +515,6 @@ func (s *Server) traceTurnModel(requested string) string {
 	return "(default) -> provider-resolved"
 }
 
-// noteTurnReason remembers or clears one session's last failure reason.
-func (s *Server) noteTurnReason(sessionID, status, reason string) {
-	if s == nil || sessionID == "" {
-		return
-	}
-	s.reasonMu.Lock()
-	defer s.reasonMu.Unlock()
-	if s.lastReasons == nil {
-		s.lastReasons = map[string]string{}
-	}
-	if status == event.StatusFailed && strings.TrimSpace(reason) != "" {
-		s.lastReasons[sessionID] = sanitizeReason(reason)
-		return
-	}
-	delete(s.lastReasons, sessionID)
-}
-
-// lastReason is the sanitized last failure reason for a session, or "".
-func (s *Server) lastReason(sessionID string) string {
-	if s == nil {
-		return ""
-	}
-	s.reasonMu.Lock()
-	defer s.reasonMu.Unlock()
-	return s.lastReasons[sessionID]
-}
-
 // storeWarning is the runtime store-disabled banner line ("" when healthy).
 func (s *Server) storeWarning() string {
 	if s == nil || s.opts.StoreWarning == nil {
@@ -598,8 +564,8 @@ type sessionRow struct {
 	AgeMS        int64  `json:"age_ms"`
 	UpdatedAt    string `json:"updated_at"`
 	ApprovalMode string `json:"approval_mode"`
-	// LastReason is the sanitized reason of the last failed turn in this
-	// process (WEB-30 T2); omitted when unknown or successful.
+	// LastReason is the persisted sanitized reason of the last failed turn
+	// (WEB-31b); omitted when unknown or successful.
 	LastReason string `json:"last_reason,omitempty"`
 }
 
@@ -670,7 +636,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
 			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
-			ApprovalMode: row.ApprovalMode, LastReason: s.lastReason(row.ID)})
+			ApprovalMode: row.ApprovalMode, LastReason: row.LastReason})
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -784,7 +750,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
-	if reason := s.lastReason(sess.ID); reason != "" {
+	if reason := strings.TrimSpace(sess.LastReason); reason != "" {
 		detail["last_reason"] = reason
 	}
 	writeJSON(w, http.StatusOK, detail)
