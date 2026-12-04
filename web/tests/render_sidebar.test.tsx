@@ -7,7 +7,7 @@ import { renderToString } from "react-dom/server";
 
 import { Sidebar } from "../src/components/Sidebar";
 import { initialSidebarOpen, shellClass } from "../src/layout";
-import { readWorkspaces } from "../src/workspace";
+import { readWorkspaces, workspacesToProjects } from "../src/workspace";
 import { renameSessionInWorkspaces, sidebarProjectsFor } from "../src/history";
 import { BrandMark } from "../src/brand";
 import { BootError } from "../src/components/StateViews";
@@ -206,4 +206,30 @@ test("WEB-32 B7 a failed session shows its persisted last_reason tooltip after a
   const html = sidebar({ projects: [{ id: "/tmp/shop", name: "shop", sessions: [persistedRow] }] } as never);
   assert.match(html, /title="failed · the model server is unreachable"/);
   assert.match(html, /status-dot--failed/);
+});
+
+
+test("WEB-32 B7 a restarted server's workspaces payload keeps the failed tooltip", () => {
+  // The payload GET /api/workspaces returns after a restart: the session row
+  // carries the persisted last_reason from the store.
+  const persisted = readWorkspaces({
+    current: "/tmp/shop",
+    workspaces: [
+      {
+        path: "/tmp/shop",
+        name: "shop",
+        last_activity: "2026-12-04T08:00:00Z",
+        current: true,
+        sessions: [
+          { id: "s1", title: "Nightly build", status: "failed", age_ms: 60000, updated_at: "2026-12-04T08:00:00Z", last_reason: "the model server is unreachable", approval_mode: "ask", cwd: "/tmp/shop" },
+        ],
+      },
+    ],
+  });
+  assert.equal(persisted?.workspaces[0]?.sessions[0]?.last_reason, "the model server is unreachable");
+  assert.equal(persisted?.workspaces[0]?.sessions[0]?.approval_mode, "ask");
+  assert.equal(persisted?.workspaces[0]?.sessions[0]?.cwd, "/tmp/shop");
+  const projects = workspacesToProjects(persisted);
+  const html = sidebar({ projects } as never);
+  assert.match(html, /title="failed · the model server is unreachable"/);
 });
