@@ -5,6 +5,8 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +113,23 @@ func TestW31ActionExitCodeReachesTrajectoryAndSessionJSON(t *testing.T) {
 	}
 	if action.Command != "cd . && bun test" {
 		t.Fatalf("session action command %q, want the workspace as .", action.Command)
+	}
+}
+
+func TestW31SSEFrameCarriesToolModeAndExitCode(t *testing.T) {
+	code := 1
+	started, err := json.Marshal(event.ToolStarted{ID: "c1", Tool: "run_shell", Mode: "readonly", Args: "go test ./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(started), `"mode":"readonly"`) || !strings.Contains(string(started), `"args":"go test ./..."`) {
+		t.Fatalf("tool_started frame misses mode/args: %s", started)
+	}
+	finished, err := json.Marshal(event.ToolFinished{ID: "c1", Name: "run_shell", OK: false, ExitCode: &code, Error: "FAIL", Duration: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(finished), `"exit_code":1`) || !strings.Contains(string(finished), `"name":"run_shell"`) {
+		t.Fatalf("tool_finished frame misses the exit code: %s", finished)
 	}
 }
