@@ -3097,3 +3097,41 @@ test("G3 partial/null data renders not recorded and live model_call rows appear"
   assert.match(live, /MODEL/);
   assert.match(live, /tag--live/);
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32 A2/A1: readable answer blocks, markdown safety and file links.
+// ---------------------------------------------------------------------------
+
+test("WEB-32 A2 markdown blocks label the language and offer wrap + copy", () => {
+  const html = MarkdownBlock({
+    html: '<p>See <code>src/x.ts:42</code>.</p><pre><code class="language-go">package main</code></pre>',
+    workspaceRoot: "/tmp/work",
+    onOpenFile: () => undefined,
+  } as never);
+  const rendered = renderToString(html as never);
+  assert.match(rendered, /code-block__lang/);
+  assert.match(rendered, />go</);
+  assert.match(rendered, /aria-label="Toggle code wrapping"|>Wrap</);
+  assert.match(rendered, /Copy/);
+  assert.match(rendered, /class="file-link"/);
+  assert.match(rendered, /data-file-path="src\/x\.ts"/);
+  assert.match(rendered, /data-line-start="42"/);
+});
+
+test("WEB-32 A2 hostile answer markup renders safely", () => {
+  const rendered = renderToString(
+    MarkdownBlock({
+      html:
+        '<script>alert(1)</script><h1>Hot</h1><a href="javascript:alert(2)">bad</a>' +
+        '<a href="https://example.com/x">ext</a><table><tr><td>cell</td></tr></table>',
+      workspaceRoot: "/tmp/work",
+    } as never),
+  );
+  assert.doesNotMatch(rendered, /<script/);
+  assert.doesNotMatch(rendered, /javascript:/i);
+  assert.doesNotMatch(rendered, /<h1/);
+  assert.match(rendered, /<h3>Hot<\/h3>/);
+  assert.match(rendered, /target="_blank"/);
+  assert.match(rendered, /rel="noopener noreferrer"/);
+  assert.match(rendered, /table-scroll/);
+});
