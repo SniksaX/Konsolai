@@ -123,11 +123,14 @@ type Request struct {
 	// turn. Empty keeps the profile's configured main role. The frontend owns
 	// building the matching client (see turn.Runner.Client); the core only uses
 	// the name for attribution and the remote gate.
-	Model         string
-	Effort        string
-	Yes           bool
-	Trace         bool
-	Plain         bool
+	Model  string
+	Effort string
+	Yes    bool
+	Trace  bool
+	Plain  bool
+	// NoBadge suppresses the intent/status badge. A frontend whose stdout is
+	// not a TTY sets it so a pipe/redirect sees plain text only (B2).
+	NoBadge       bool
 	New           bool
 	ResumeSession string
 	// SessionID pins the turn to a session the frontend already created or
