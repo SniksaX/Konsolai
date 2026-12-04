@@ -19,7 +19,7 @@ import type { PaletteEntry } from "../commands";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
-import { cx, formatNs, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
+import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, toolCallLines, turnOutcomeLabel } from "../live";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { isSuppressedFinishReplyText } from "../turnSummary";
@@ -152,116 +152,6 @@ export interface ChatViewProps {
   readonly hasOlder?: boolean;
   readonly loadingOlder?: boolean;
   readonly onLoadOlder?: () => void;
-}
-
-function ToolLine({ item, onFocus }: { readonly item: LiveActivity; readonly onFocus?: () => void }): React.ReactElement | null {
-  if (item === null || typeof item !== "object") {
-    return null;
-  }
-  const status =
-    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected" || item.status === "waiting"
-      ? item.status
-      : "error";
-  const tool = safeText(item.tool) || "tool";
-  const summary = safeText(item.summary) || tool;
-  const reason = safeText(item.reason);
-  const meta = safeText(item.meta);
-  const durationNs = typeof item.durationNs === "number" && Number.isFinite(item.durationNs) ? item.durationNs : null;
-  const tone = status === "ok" ? "ok" : status === "running" || status === "waiting" ? "run" : "bad";
-  return (
-    <li className={cx("tool-line", `tool-line--${tone}`)}>
-      <span className={cx("tool-line__mark", `tool-line__mark--${tone}`)} aria-hidden="true">
-        {status === "ok" ? "✓" : status === "waiting" ? "?" : status === "running" ? "…" : "✗"}
-      </span>
-      <span className="tool-line__dot" aria-hidden="true" />
-      {onFocus !== undefined && status === "running" ? (
-        <button type="button" className="tool-line__focus" onClick={onFocus} aria-label={`Show the running ${tool}`}>
-          <span className="tool-line__tool">{tool}</span>
-          <span className="tool-line__summary">{summary}</span>
-        </button>
-      ) : (
-        <>
-          <span className="tool-line__tool">{tool}</span>
-          <span className="tool-line__summary">{summary}</span>
-        </>
-      )}
-      {status === "waiting" ? <span className="tool-line__waiting">waiting for your answer</span> : null}
-      {reason.length > 0 ? <span className="tool-line__reason">{reason}</span> : null}
-      <span className="tool-line__meta">
-        {item.inPlan === true ? <span className="tag tag--plan">in plan</span> : null}
-        {status === "rejected" ? <span className="tag tag--warn">rejected</span> : null}
-        {meta.length > 0 ? <span>{meta}</span> : null}
-        {durationNs !== null ? <span>{formatNs(durationNs)}</span> : null}
-      </span>
-    </li>
-  );
-}
-
-function ActivityGroup({
-  activity,
-  busyLabel,
-  onOpenChanges,
-  onFocusRunning,
-}: {
-  readonly activity: readonly LiveActivity[];
-  readonly busyLabel: string | null;
-  readonly onOpenChanges?: () => void;
-  /** R13: click a running tool line to focus the running details. */
-  readonly onFocusRunning?: () => void;
-}): React.ReactElement | null {
-  const [open, setOpen] = React.useState(true);
-  const items = safeArray(activity).filter((item): item is LiveActivity => item !== null && typeof item === "object");
-  const label = safeText(busyLabel) || null;
-  if (items.length === 0 && label === null) {
-    return null;
-  }
-  const running = items.filter((item) => item.status === "running").length + (label !== null ? 1 : 0);
-  const failed = items.filter((item) => item.status === "error" || item.status === "rejected").length;
-  return (
-    <section className="activity" aria-label="Tool activity">
-      <button
-        type="button"
-        className="activity__header"
-        onClick={() => {
-          setOpen((value) => !value);
-        }}
-        aria-expanded={open}
-      >
-        <IconChevron className={cx("chevron", open && "chevron--open")} />
-        <span className="activity__title">
-          Activity <span className="muted">{items.length}</span>
-        </span>
-        {running > 0 ? (
-          <span className="badge badge--active">
-            <span className="pulse-dot" aria-hidden="true" /> {label ?? "working"}
-          </span>
-        ) : null}
-        {failed > 0 ? <span className="badge badge--failed">{failed} rejected</span> : null}
-      </button>
-      {open ? (
-        items.length > 0 ? (
-          <ul className="activity__list">
-            {items.map((item, index) => (
-              <ToolLine
-                key={safeText(item.id) || `activity-${index}`}
-                item={item}
-                {...(onFocusRunning !== undefined ? { onFocus: onFocusRunning } : {})}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className="activity__empty">{label ?? "working"}</p>
-        )
-      ) : null}
-      {onOpenChanges !== undefined && items.some((item) => item.tool === "file" || item.tool === "diff") ? (
-        <div className="activity__footer">
-          <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
-            View changes
-          </button>
-        </div>
-      ) : null}
-    </section>
-  );
 }
 
 function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
@@ -806,9 +696,11 @@ function chipLabel(chip: TurnAnswerView["header"]["chip"]): string {
 function WorkRowLine({
   row,
   onOpenFile,
+  onFocusRunning,
 }: {
   readonly row: WorkRow;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly onFocusRunning?: () => void;
 }): React.ReactElement {
   const [expanded, setExpanded] = React.useState(false);
   const [showAll, setShowAll] = React.useState(false);
@@ -844,6 +736,10 @@ function WorkRowLine({
             setExpanded((value) => !value);
           }}
         >
+          {content}
+        </button>
+      ) : row.running && onFocusRunning !== undefined ? (
+        <button type="button" className={className} onClick={onFocusRunning} aria-label="Show the running action">
           {content}
         </button>
       ) : row.filePath !== undefined && row.filePath.length > 0 && onOpenFile !== undefined ? (
@@ -882,10 +778,14 @@ function WorkRowLine({
 function WorkCard({
   view,
   onOpenFile,
+  onFocusRunning,
+  onOpenChanges,
   children,
 }: {
   readonly view: TurnAnswerView;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly onFocusRunning?: () => void;
+  readonly onOpenChanges?: () => void;
   readonly children?: React.ReactNode;
 }): React.ReactElement | null {
   // A stored turn is complete when it reaches the page, so its Work starts
@@ -903,9 +803,14 @@ function WorkCard({
     }
     wasRunning.current = view.header.running;
   }, [view.header.running, view.header.chip]);
-  if (view.rows.length === 0 && view.header.actionCount === 0) {
+  if (view.rows.length === 0 && view.header.actionCount === 0 && !view.header.running) {
     return <>{children}</>;
   }
+  // The current action is also one of the rows: show it in the header only
+  // when the rows do not already carry it (no duplicate action text).
+  const currentAction = view.visibleRows.some((row) => row.target === view.header.currentAction)
+    ? ""
+    : view.header.currentAction;
   return (
     <section className={cx("work", `work--${view.header.chip}`)} aria-label="Work">
       <button
@@ -924,7 +829,7 @@ function WorkCard({
         )}
         <span className="work__title">{view.header.title}</span>
         <span className={cx("work-chip", `work-chip--${view.header.chip}`)}>{chipLabel(view.header.chip)}</span>
-        {view.header.currentAction.length > 0 ? <span className="work__current">{view.header.currentAction}</span> : null}
+        {currentAction.length > 0 ? <span className="work__current">{currentAction}</span> : null}
       </button>
       {open ? (
         <div className="work__body">
@@ -932,9 +837,21 @@ function WorkCard({
           {view.rows.length > 0 ? (
             <ul className="work__row-list">
               {view.visibleRows.map((row) => (
-                <WorkRowLine key={row.id} row={row} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
+                <WorkRowLine
+                  key={row.id}
+                  row={row}
+                  {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                  {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
+                />
               ))}
             </ul>
+          ) : null}
+          {onOpenChanges !== undefined ? (
+            <div className="work__actions">
+              <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
+                View changes
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -1647,7 +1564,12 @@ export function ChatView({
               {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
             />
           ))}
-        <WorkCard view={workView} {...(onOpenFile !== undefined ? { onOpenFile } : {})}>
+        <WorkCard
+          view={workView}
+          {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+          {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
+          {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+        >
           {rows
             .filter((message) => safeText(message?.role) === "assistant" && toolCallLines(message?.toolCalls).length > 0)
             .map((message, index) => (
@@ -1659,12 +1581,6 @@ export function ChatView({
                 {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
               />
             ))}
-        <ActivityGroup
-          activity={activityItems}
-          busyLabel={busyLabel}
-          {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
-          {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
-        />
         <CommandResults
           runs={safeArray(commandRuns)}
           {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})}
@@ -1673,11 +1589,8 @@ export function ChatView({
           <div className="chat-live-timeline" aria-label="Chronological activity">
             {orderedLiveItems.map((item, index) => {
               if (item.kind === "tool") {
-                return (
-                  <ul key={`tool-${item.item.id}-${index}`} className="activity__list activity__list--ordered">
-                    <ToolLine item={item.item} {...(onFocusRunning !== undefined ? { onFocus: onFocusRunning } : {})} />
-                  </ul>
-                );
+                // The action already renders once in the Work rows.
+                return null;
               }
               if (item.kind === "plan") {
                 // WEB-24 F8: an all_safe session auto-answers the plan, so no
