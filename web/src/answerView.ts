@@ -120,31 +120,41 @@ export function displayCommandText(raw: unknown): string {
   if (text.length === 0) {
     return "";
   }
-  // Only a real JSON/args payload starts a tool-argument blob: quotes, digits,
-  // braces or brackets right after the opener. A shell command may contain
-  // braces/quotes itself (bun -e 'import { x } from "./a.ts"') and stays exact.
-  const jsonMatch = /[{[]\s*(?:"|'|}|]|[{[]|-?\d)/.exec(text);
-  if (jsonMatch === null) {
+  // Only an args payload at the START (optionally after a single tool label
+  // like "run_shell {...}") is machine data. A shell command may contain
+  // braces/quotes anywhere (bun -e 'import { x } from "./a.ts"'); interior
+  // braces must never turn it into JSON, or the quotes would be stripped.
+  const label = /^\s*[A-Za-z0-9_.:-]+\s+/.exec(text);
+  let jsonStart = -1;
+  if (text.startsWith("{") || text.startsWith("[")) {
+    jsonStart = 0;
+  } else if (label !== null) {
+    const afterLabel = label[0].length;
+    const opener = text.charAt(afterLabel);
+    if (opener === "{" || opener === "[") {
+      jsonStart = afterLabel;
+    }
+  }
+  if (jsonStart < 0) {
     return text.slice(0, 160);
   }
-  const jsonStart = jsonMatch.index;
-  const prefix = stripMachineSyntax(text.slice(0, jsonStart));
   const payload = text.slice(jsonStart);
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(payload);
   } catch {
-    parsed = null;
+    // A malformed args blob at the start is still machine data: strip it so raw
+    // JSON never reaches the page (exact shell text never enters this branch).
+    return stripMachineSyntax(payload).slice(0, 160);
   }
-  const extracted = isRecord(parsed) ? commandFromRecord(parsed) : "";
-  // The part before the JSON is the tool label ("run_shell {...}"); the
-  // extracted command/path is the whole display line once it exists.
-  if (extracted.length > 0) {
-    // The extracted command is the exact server display command; only the
-    // machine payload around it is stripped.
-    return extracted.slice(0, 160);
+  if (isRecord(parsed)) {
+    const extracted = commandFromRecord(parsed);
+    if (extracted.length > 0) {
+      // The extracted value is the exact server display command.
+      return extracted.slice(0, 160);
+    }
   }
-  return stripMachineSyntax(`${prefix} ${payload}`).slice(0, 160);
+  return stripMachineSyntax(payload).slice(0, 160);
 }
 
 /** WorkRowStatus is the traffic-light of one work row. */
