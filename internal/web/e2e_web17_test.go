@@ -429,6 +429,14 @@ func liveNormalize(raw []capturedFrame) ([]liveFrame, error) {
 			// stay exactly as recorded.
 			data = liveZeroModelStatus(data)
 		}
+		if frame.event == "turn_ended" {
+			// WEB-33: the turn_ended footer carries the turn's WALL duration,
+			// which depends on scheduling. Freeze it to zero so the recorded
+			// contract (fields, status, tokens, fallback) stays byte-stable; the
+			// live test TestFooterStatsAreWallTimeAndSummedTokens pins the real
+			// non-zero value.
+			data = livePinTurnEnded(data)
+		}
 		if frame.event == "model_call" {
 			// The model_call frame carries call timings; only the start instant
 			// and the durations depend on scheduling, so they are pinned. The
@@ -453,6 +461,23 @@ func liveNormalizeText(text string) string {
 	text = liveRemoteHost.ReplaceAllString(text, "0.0.0.0:port")
 	text = liveTokenCount.ReplaceAllString(text, "${1}0${2}")
 	return text
+}
+
+// livePinTurnEnded pins the scheduling-dependent wall duration of a finished
+// turn to zero; every other field keeps its recorded value.
+func livePinTurnEnded(value any) any {
+	envelope, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	payload, ok := envelope["data"].(map[string]any)
+	if !ok {
+		return value
+	}
+	if _, ok := payload["duration_ms"]; ok {
+		payload["duration_ms"] = float64(0)
+	}
+	return envelope
 }
 
 // liveZeroModelStatus pins the live model status counters that depend on
