@@ -68,6 +68,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	r.escalated = false
 	r.remoteYes = req.Yes
 	r.lastReason = ""
+	// WEB-33: say once, at turn start, which configured MCP servers are rooted
+	// outside this session's workspace.
+	r.warnMCPRootsOutside(cwd)
 	// One runtime per core: clients and the MCP runtime share this runner's
 	// corestate, so a policy memory never leaks between two cores.
 	r.Client.SetRuntime(r.Runtime)
