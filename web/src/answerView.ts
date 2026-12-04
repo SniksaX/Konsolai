@@ -163,6 +163,9 @@ export interface WorkRow {
   readonly narration?: boolean;
   /** One meta fragment: exit chip, matches count or duration. */
   readonly meta?: string;
+  /** File-change counts matched from the turn's recorded file changes. */
+  readonly added?: number;
+  readonly removed?: number;
   /** blocked / denied / timeout / exit-not-recorded chip, when the row has one. */
   readonly chip?: string;
   /** Tooltip reason for a blocked/denied row. */
@@ -311,6 +314,10 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     status,
     detail: typeof item.reason === "string" ? item.reason : "",
     running: status === "running" || status === "waiting",
+    ...(kind === "run" && typeof item.durationNs === "number" && item.durationNs > 0
+      ? { meta: formatDurationShort(Math.round(item.durationNs / 1_000_000)) }
+      : {}),
+    ...(kind === "run" && status === "ok" ? { chip: "exit not recorded" } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
   };
 }
@@ -472,6 +479,63 @@ export function answerFooterFacts(input: AnswerFooterInput): AnswerFooterFacts {
   };
 }
 
+export interface FileChangeLike {
+  readonly path: string;
+  readonly added?: number;
+  readonly removed?: number;
+  readonly isNew?: boolean;
+  readonly isDeleted?: boolean;
+}
+
+function normaliseChangePath(path: unknown): string {
+  return typeof path === "string" ? path.trim().replace(/^\.\//, "").replace(/^\/+/, "") : "";
+}
+
+function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): ReadonlyMap<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }> {
+  const merged = new Map<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }>();
+  for (const change of changes ?? []) {
+    const path = normaliseChangePath(change.path);
+    if (path.length === 0) {
+      continue;
+    }
+    const added = typeof change.added === "number" && Number.isFinite(change.added) ? change.added : 0;
+    const removed = typeof change.removed === "number" && Number.isFinite(change.removed) ? change.removed : 0;
+    const existing = merged.get(path);
+    merged.set(path, {
+      added: (existing?.added ?? 0) + added,
+      removed: (existing?.removed ?? 0) + removed,
+      isNew: (existing?.isNew ?? true) && change.isNew === true,
+      isDeleted: change.isDeleted === true,
+    });
+  }
+  return merged;
+}
+
+function matchedCounts(
+  row: WorkRow,
+  changes: ReadonlyMap<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }>,
+): { readonly added?: number; readonly removed?: number } {
+  if (row.kind !== "create" && row.kind !== "edit") {
+    return {};
+  }
+  const target = normaliseChangePath(row.filePath ?? row.target);
+  if (target.length === 0) {
+    return {};
+  }
+  const direct = changes.get(target);
+  const entry =
+    direct ??
+    [...changes.entries()].find(([path]) => target.endsWith(`/${path}`) || path.endsWith(`/${target}`))?.[1];
+  if (entry === undefined) {
+    // Old/unrecorded turn: omit counts rather than inventing them.
+    return {};
+  }
+  if (row.kind === "create") {
+    return entry.added > 0 ? { added: entry.added, ...(entry.removed > 0 ? { removed: entry.removed } : {}) } : {};
+  }
+  return entry.removed > 0 ? { removed: entry.removed } : {};
+}
+
 export interface AnswerTurnSummaryLike {
   readonly files?: readonly { readonly path?: string }[];
   readonly durationMs?: number | null;
@@ -492,6 +556,8 @@ export interface AnswerViewInput {
   /** Model narration shown faint italic inside Work, in order. A bare string
    * lands after the last row; NarrationEntry places it before a row index. */
   readonly narration?: readonly (string | NarrationEntry)[];
+  /** The turn's recorded file changes (same-path entries are merged here). */
+  readonly fileChanges?: readonly FileChangeLike[];
   readonly currentAction?: string;
   readonly durationMs?: number | null;
   readonly stats?: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
@@ -565,7 +631,11 @@ function sanitizeReason(reason: unknown): string {
   return text.replace(/[\u0000-\u001f]+/g, " ").slice(0, 400);
 }
 
-function fileCountOf(rows: readonly WorkRow[], summary: AnswerTurnSummaryLike | null): number {
+function fileCountOf(
+  rows: readonly WorkRow[],
+  summary: AnswerTurnSummaryLike | null,
+  changes?: ReadonlyMap<string, unknown>,
+): number {
   // The session's own file changes are the "K files changed" fact when the
   // server has them (WEB-24 F12 summary); only a bare live view falls back to
   // the file paths seen in the work rows.
@@ -578,6 +648,9 @@ function fileCountOf(rows: readonly WorkRow[], summary: AnswerTurnSummaryLike | 
   }
   if (summaryPaths.size > 0) {
     return summaryPaths.size;
+  }
+  if (changes !== undefined && changes.size > 0) {
+    return changes.size;
   }
   const paths = new Set<string>();
   for (const row of rows) {
@@ -602,8 +675,10 @@ export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
     : (input.liveActivity ?? [])
         .map((item, index) => rowFromActivity(item, index))
         .filter((row): row is WorkRow => row !== null);
+  const fileChanges = mergedFileChanges(input.fileChanges);
+  const countedRows: readonly WorkRow[] = rowSource.map((row) => ({ ...row, ...matchedCounts(row, fileChanges) }));
   const narrationEntries: NarrationEntry[] = (input.narration ?? []).map((entry) =>
-    typeof entry === "string" ? { text: entry, beforeRow: rowSource.length } : entry,
+    typeof entry === "string" ? { text: entry, beforeRow: countedRows.length } : entry,
   );
   const narrationByIndex = new Map<number, WorkRow[]>();
   narrationEntries.forEach((entry, index) => {
@@ -611,7 +686,7 @@ export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
     if (row === null) {
       return;
     }
-    const at = Math.max(0, Math.min(rowSource.length, Math.trunc(entry.beforeRow)));
+    const at = Math.max(0, Math.min(countedRows.length, Math.trunc(entry.beforeRow)));
     const bucket = narrationByIndex.get(at) ?? [];
     bucket.push(row);
     narrationByIndex.set(at, bucket);
@@ -619,12 +694,12 @@ export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
   const rows: WorkRow[] = [];
   for (let index = 0; index <= rowSource.length; index += 1) {
     rows.push(...(narrationByIndex.get(index) ?? []));
-    if (index < rowSource.length && rowSource[index] !== undefined) {
-      rows.push(rowSource[index] as WorkRow);
+    if (index < countedRows.length && countedRows[index] !== undefined) {
+      rows.push(countedRows[index] as WorkRow);
     }
   }
-  const actionCount = rowSource.length;
-  const fileCount = fileCountOf(rowSource, input.turnSummary);
+  const actionCount = countedRows.length;
+  const fileCount = fileCountOf(countedRows, input.turnSummary, fileChanges);
   const running = input.turnActive === true;
   const answerMarkdown = typeof input.answerMarkdown === "string" ? input.answerMarkdown : "";
   const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
