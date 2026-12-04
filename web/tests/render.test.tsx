@@ -3648,3 +3648,34 @@ test("WEB-33 the live and stored paths render the same finished turn", () => {
   assert.equal((stored.match(/class="answer-footer"/g) ?? []).length, 1);
   assert.ok(stored.indexOf("FINAL_ANSWER") < stored.indexOf('class="answer-footer"'));
 });
+
+
+test("WEB-33 C the footer prefers the stored turn_stats and the live turn totals", () => {
+  const stored = renderChat({
+    session: {
+      ...SESSION,
+      turn_stats: { turn: "turn-1", duration_ms: 4200, prompt_tokens: 1200, completion_tokens: 300, model_calls: 2, actions: 4, files_changed: 1 },
+    },
+    stats: null,
+    turnSummary: null,
+    outcome: { status: "finished", exitCode: 0 },
+  } as never);
+  assert.match(stored, /4\.2s/);
+  assert.match(stored, /1200(<!-- -->)? prompt/);
+  assert.match(stored, /300(<!-- -->)? completion/);
+  assert.doesNotMatch(stored, /0ms/);
+
+  // The live turn_ended totals win over a stale stored turn_stats.
+  const live = renderChat({
+    session: {
+      ...SESSION,
+      turn_stats: { duration_ms: 1000, prompt_tokens: 10, completion_tokens: 1 },
+    },
+    stats: null,
+    turnSummary: null,
+    outcome: { status: "finished", exitCode: 0, durationMs: 9999, promptTokens: 1111, completionTokens: 222 },
+  } as never);
+  assert.match(live, /10\.0s/);
+  assert.match(live, /1111(<!-- -->)? prompt/);
+  assert.match(live, /222(<!-- -->)? completion/);
+});
