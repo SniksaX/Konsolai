@@ -12,7 +12,7 @@
 - The final finish prompt asks for a one-line result plus Changes / Verification / Notes, written as a short report; answer and lookup turns keep free-form replies.
 - Connection-refused and unknown-host failures retry at most once without the long backoff, and a dead router host no longer triggers a second provider call sequence; timeouts and 5xx keep the previous backoff.
 - Tests and Commands statuses are decided only by the recorded exit code, never by words such as "fail" in the output. Commands with absolute paths show the workspace root as `.` and the home directory as `~`.
-- When a check command cannot reach a local service, the agent asks once — in the terminal or on the web page — whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
+- When a check command cannot reach a local service, the agent asks once (in the terminal or on the web page) whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
 
 ### Fixed
 - Failed turns keep the user message and a stable reason instead of showing an empty failed session; the reason is stored and cleared by the next successful turn.
@@ -50,7 +50,7 @@
 - Session detail paging: the page loads the newest 200 messages first (up to 500 per page) and fetches older pages with a Load older messages button; a stored tool output is capped at 8 KiB, a file diff at 64 KiB, and both are marked as truncated with their full size.
 
 ### Changed
-- Changing a session's approval mode — answering "Yes for all" on a plan/action/outside-plan question or switching the selector — also switches that session's RUNNING turn from its next question on; switching back to Ask makes the next question ask again, other sessions' turns are unaffected, and the four never-auto questions always ask.
+- Changing a session's approval mode (answering "Yes for all" on a plan/action/outside-plan question or switching the selector) also switches that session's RUNNING turn from its next question on; switching back to Ask makes the next question ask again, other sessions' turns are unaffected, and the four never-auto questions always ask.
 - The private-MCP consent is never auto-answered by `--yes`, `/yes`, approve-all or "Don't ask": an interactive run asks explicitly, a non-interactive run refuses.
 - "Don't ask" now auto-answers every question kind (plan approvals, per-action confirmations, outside-plan actions and command questions) except code-running writes, runs of a written file, remote-model confirmations and private-MCP-server consents, which always ask.
 
