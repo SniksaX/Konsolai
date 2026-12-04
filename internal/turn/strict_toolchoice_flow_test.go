@@ -166,6 +166,7 @@ func strictActScript() []llm.Message {
 // returning fails the test instead of hanging the run.
 func runStrictTurn(t *testing.T, r *Runner, budget time.Duration) Result {
 	t.Helper()
+	budget = scaledTestWait(budget)
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	type outcome struct {
