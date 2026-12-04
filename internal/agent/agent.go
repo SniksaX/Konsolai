@@ -38,6 +38,7 @@ type ActionRecord struct {
 	Duration     time.Duration
 	StartedAt    time.Time
 	ToolCallID   string
+	ExitCode     *int
 	Output       string
 }
 
@@ -1098,7 +1099,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							fmt.Fprintln(cfg.Out)
 						}
 						emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
-							InPlan: inPlanHit, OutsidePlan: outside, Notes: true, Skipped: "duplicate"})
+							InPlan: inPlanHit, OutsidePlan: outside, Notes: true, Skipped: "duplicate",
+							Mode: toolModeName(kind), Args: toolTraceArgs(call)})
 						state.printedBlock = true
 					}
 					tm := llm.Message{
@@ -1117,7 +1119,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					fmt.Fprintln(cfg.Out)
 				}
 				emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
-					InPlan: inPlanHit, OutsidePlan: outside, ApprovedAll: approvedAll, Notes: true})
+					InPlan: inPlanHit, OutsidePlan: outside, ApprovedAll: approvedAll, Notes: true,
+					Mode: toolModeName(kind), Args: toolTraceArgs(call)})
 				state.printedBlock = true
 			}
 			start := time.Now()
@@ -1298,7 +1301,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			// The frontend owns the hidden-line notice; nothing is written here.
 			meta := displayMeta(result)
-			emit(cfg, event.ToolFinished{ID: call.ID, OK: !result.IsError, Meta: meta, Duration: elapsed})
+			emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
+				ExitCode: result.ExitCode, Error: result.ErrorLine, Duration: elapsed})
 			if liveChange != nil {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.
@@ -1486,4 +1490,34 @@ func sinkPlainErr(cfg Config, text string) {
 	if s, ok := cfg.Sink.(interface{ PlainErr(string) }); ok {
 		s.PlainErr(text)
 	}
+}
+
+// toolModeName is the trace/frame mode label of one action kind.
+func toolModeName(kind tools.ActionKind) string {
+	switch kind {
+	case tools.ReadOnly:
+		return "readonly"
+	case tools.Mutating:
+		return "mutating"
+	case tools.Plan:
+		return "plan"
+	case tools.Final:
+		return "final"
+	}
+	return "unknown"
+}
+
+// toolTraceArgs is the short argument text the trace shows: for run_shell the
+// command string, empty for non-shell tools.
+func toolTraceArgs(call llm.ToolCall) string {
+	if call.Function.Name != "run_shell" {
+		return ""
+	}
+	var args struct {
+		Cmd string `json:"cmd"`
+	}
+	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+		return ""
+	}
+	return args.Cmd
 }
