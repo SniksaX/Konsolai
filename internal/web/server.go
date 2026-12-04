@@ -753,6 +753,11 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	if reason := strings.TrimSpace(sess.LastReason); reason != "" {
 		detail["last_reason"] = reason
 	}
+	// WEB-32b: when the last turn ended without a final assistant message, the
+	// recorded-data fallback summary keeps the conversation readable.
+	if fallback := answerFallbackForSession(sess, msgs, hasMore, acts, changes); fallback != nil {
+		detail["answer_fallback"] = fallback
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
