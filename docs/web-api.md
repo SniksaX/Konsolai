@@ -144,7 +144,20 @@ The stream keeps a per-turn ring buffer; `Last-Event-ID` resumes after that id (
 event: turn_ended
 data: {"version":1,"type":"turn_ended","data":{"status":"finished|aborted|failed","exit_code":0,"reason":"the model server stopped responding"}}
 ```
-`reason` is omitted for a finished turn (and for `refused`/exit 6, whose status already says it). It never contains a URL, a connection string, SQL, a credential or a file path; unknown failures are flattened to one short line. Examples: `canceled by user`, `aborted`, `the model server is unreachable`, `the model server stopped responding`, `the model call timed out`, `the model returned no answer`, `the model proposed no plan`, `the step limit was reached`, `the remote model was declined`, `the session store failed`, `internal error`.
+`reason` is omitted for a finished turn (and for `refused`/exit 6, whose status already says it). It never contains a URL, a connection string, SQL, a credential or a home path; a workspace root is shown as `.`; unknown failures are flattened to one short line. Examples: `canceled by user`, `aborted`, `the model server is unreachable`, `the model server stopped responding`, `the model call timed out`, `the model returned no answer`, `the model proposed no plan`, `step limit reached (40 steps)`, `checks failed: bun test (exit 1)`, `model stopped without finishing`, `the remote model was declined`, `the session store failed`, `internal error`.
+
+Exit codes (also the process exit of a one-shot turn; a web turn carries the same number in `turn_ended`/`stream_closed`):
+
+| code | meaning |
+|---|---|
+| 0 | finished: the turn completed and the answer was delivered. |
+| 1 | failed: an unrecoverable error (provider/model, configuration, session store) before or during the turn. |
+| 2 | usage: no request text (an empty prompt). |
+| 3 | aborted: the user/interaction aborted the turn. |
+| 4 | step limit reached: the agent stopped after the configured maximum steps (`step limit reached (N steps)`). |
+| 5 | not completed: the model stopped without finishing (the specific reason names a failing check when one exists, e.g. `checks failed: bun test (exit 1)`). |
+| 6 | refused: a safety/policy refusal (remote model consent, a refused action, etc.); no reason is attached because the status says it. |
+
 The final `stream_closed` frame stays a plain object: `data: {"exit_code":0,"status":"finished"}`. The server publishes exactly one `turn_ended` and one `stream_closed` for every turn it accepts, then frees the active slot: `GET /api/turns/active` is `204` as soon as `stream_closed` is visible, and the next `POST /api/turns` is accepted instead of a stale `409`. A dropped client connection does not cancel a turn: it keeps running and stays discoverable through `GET /api/turns/active` until it ends or is cancelled.
 
 ## Errors
