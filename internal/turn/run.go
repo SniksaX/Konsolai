@@ -72,6 +72,15 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// corestate, so a policy memory never leaks between two cores.
 	r.Client.SetRuntime(r.Runtime)
 	r.FastClient.SetRuntime(r.Runtime)
+	// The structured trace names the same profile+model identifier on the turn
+	// create line and on every provider line (B3): turn create reads the page's
+	// model list, the clients carry the profile identity they serve.
+	if r.Client != nil {
+		r.Client.SetTraceIdentity(r.Profile.Name, r.Profile.MainModelID())
+	}
+	if r.FastClient != nil {
+		r.FastClient.SetTraceIdentity(r.Profile.Name, r.Profile.FastModelID())
+	}
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}
@@ -190,7 +199,29 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		prevCtx = strings.TrimSpace(r.lastUser + "\n" + r.lastAssistant)
 	}
 	if !continued {
-		dec = DecideIntentFloor(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+		var routeErr error
+		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+		if routeErr != nil && llm.IsDeadHostError(routeErr) {
+			// The router host is dead: the answer call would hit the same host, so
+			// stop here instead of adding a second provider call sequence (B4).
+			endpoint := r.Profile.MainEndpoint()
+			if routeClient != nil {
+				endpoint = routeClient.Endpoint()
+			}
+			fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, routeErr, req.Trace))
+			// The frontend may have pre-created the session (the web page does), so
+			// close it with the failed status the normal end path would write.
+			if req.SessionID != "" {
+				if svc := mem.Service(); svc != nil {
+					endCtx, cancel := mem.Isolated(ctx)
+					if err := svc.EndSession(endCtx, req.SessionID, sessionStoreStatus(1)); err != nil {
+						mem.Fail(err)
+					}
+					cancel()
+				}
+			}
+			return Result{ExitCode: 1}
+		}
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
 		r.lastPromise = false
@@ -363,7 +394,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 }
 
 func (r *Runner) emitBadge(req Request, name string, escalated bool) {
-	if r == nil || !r.Profile.ShowBadge() {
+	if r == nil || req.NoBadge || !r.Profile.ShowBadge() {
 		return
 	}
 	if b, ok := r.Sink.(interface{ Badge(string, bool, bool) }); ok {
