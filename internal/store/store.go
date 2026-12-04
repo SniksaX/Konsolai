@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -731,6 +733,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
+		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if started != nil {
 			a.StartedAt = started
 		}
@@ -1254,10 +1257,65 @@ type ActionRow struct {
 	StartedAt  *time.Time
 	DurationMS int64
 	ToolCallID string
+	// ExitCode is the shell exit status when the action recorded one (nil for
+	// old rows and non-process tools).
+	ExitCode *int
 	// Meta is the stored metadata with the legacy WEB-29 start marker removed;
 	// no API payload exposes it (it exists for audits and tests).
 	Meta string
 }
+
+// actionExitCodeMarker carries the tool exit code in the existing free-text
+// actions.meta column (the schema is frozen at migration 0016).
+const actionExitCodeMarker = "\n__konsolai_exit_code="
+
+// ActionMetaWithExitCode appends the exit-code marker to an action meta value.
+func ActionMetaWithExitCode(meta string, code *int) string {
+	if code == nil {
+		return meta
+	}
+	return meta + actionExitCodeMarker + strconv.Itoa(*code)
+}
+
+// splitLegacyActionExitCode removes the marker and returns the recorded code;
+// a row without the marker keeps nil (old rows may still parse "exit N").
+func splitLegacyActionExitCode(meta string) (string, *int) {
+	index := strings.LastIndex(meta, actionExitCodeMarker)
+	if index < 0 {
+		return meta, actionExitCodeFromText(meta)
+	}
+	start := index
+	if start > 0 && meta[start-1] == '\n' {
+		start--
+	}
+	valueStart := index + len(actionExitCodeMarker)
+	valueEnd := len(meta)
+	if newline := strings.IndexByte(meta[valueStart:], '\n'); newline >= 0 {
+		valueEnd = valueStart + newline
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(meta[valueStart:valueEnd]))
+	cleaned := meta[:start] + meta[valueEnd:]
+	if err != nil {
+		return cleaned, actionExitCodeFromText(cleaned)
+	}
+	return cleaned, &code
+}
+
+// actionExitCodeFromText reads the historical "exit N" meta text; timeouts and
+// other summaries carry no code.
+func actionExitCodeFromText(meta string) *int {
+	match := exitCodeMetaPattern.FindStringSubmatch(meta)
+	if match == nil || len(match) < 2 {
+		return nil
+	}
+	code, err := strconv.Atoi(match[1])
+	if err != nil {
+		return nil
+	}
+	return &code
+}
+
+var exitCodeMetaPattern = regexp.MustCompile(`(?i)\bexit\s+(-?\d+)`)
 
 // actionStartedMarker is the legacy WEB-29 marker. It is READ-ONLY now: the
 // column is authoritative, and this parser exists only for rows written during
@@ -1307,6 +1365,7 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
+		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if started != nil {
 			a.StartedAt = started
 		}
