@@ -1,0 +1,316 @@
+/* WEB-32 A1/A2/A5: the readable-answer chat layout.
+   Colours come only from the shared theme variables (light and every dark
+   theme define them); nothing here needs a CSP exception or a new dependency. */
+
+.chat,
+.chat-column {
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.answer-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 760px;
+}
+
+.answer-block .markdown,
+.answer-block .markdown__segment {
+  min-width: 0;
+  max-width: 760px;
+  line-height: 1.6;
+}
+
+.markdown {
+  max-width: 760px;
+  line-height: 1.6;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.markdown .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.markdown table {
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* Work card: one collapsible block between the user bubble and the answer. */
+.work {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 8px 0;
+}
+
+.work__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  color: var(--text-soft);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work__header:hover {
+  background: var(--panel-2);
+}
+
+.work__header:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.work__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work__current {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.work__spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: work-spin 900ms linear infinite;
+}
+
+@keyframes work-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--bg-raised);
+  /* 180ms collapse/expand, disabled below for reduced motion. */
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.work__body .activity,
+.work__body .chat-live-timeline {
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.work__row-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.work-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--text-soft);
+  background: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-row:hover {
+  background: var(--panel-2);
+}
+
+.work-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.work-row__verb {
+  flex: none;
+  font-weight: 600;
+}
+
+.work-row__target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row__status {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.work-row--read .work-row__verb { color: var(--accent-blue); }
+.work-row--list .work-row__verb { color: var(--accent-blue); }
+.work-row--search .work-row__verb { color: var(--accent); }
+.work-row--edit .work-row__verb { color: var(--warn); }
+.work-row--create .work-row__verb { color: var(--ok); }
+.work-row--run .work-row__verb { color: var(--text); }
+.work-row--ask .work-row__verb { color: var(--link); }
+.work-row--other .work-row__verb { color: var(--muted); }
+
+.work-row--running { border-color: var(--accent-dim); }
+.work-row--error .work-row__status,
+.work-row--rejected .work-row__status { color: var(--bad); }
+.work-row--ok .work-row__status { color: var(--ok); }
+
+.work-row--narration {
+  color: var(--muted);
+  border-color: var(--border-soft);
+  font-style: italic;
+  cursor: default;
+}
+
+.work-row__detail {
+  margin: 2px 0 4px 62px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre;
+}
+
+.work-chip {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.work-chip--ok { color: var(--ok); border-color: var(--ok); }
+.work-chip--failed { color: var(--bad); border-color: var(--bad); }
+.work-chip--cancelled { color: var(--warn); border-color: var(--warn); }
+.work-chip--running { color: var(--accent); border-color: var(--accent-dim); }
+
+/* Answer block last: failure reason first, then markdown, then one footer. */
+.answer__failure {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--bad);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.answer__failure strong {
+  color: var(--bad);
+  flex: none;
+}
+
+.answer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.answer-footer__sep {
+  color: var(--faint);
+}
+
+.file-link {
+  color: var(--accent-blue);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--border);
+  cursor: pointer;
+}
+
+.file-link:hover {
+  color: var(--text);
+}
+
+.link-plain {
+  color: inherit;
+}
+
+.code-block__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.code-block--wrap .code-block__pre,
+.code-block--wrap .code-block__pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work__spinner {
+    animation: none;
+  }
+
+  .work__body {
+    transition: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .answer-block,
+  .answer-block .markdown,
+  .markdown {
+    max-width: 100%;
+  }
+}
