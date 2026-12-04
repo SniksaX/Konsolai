@@ -1,0 +1,504 @@
+// WEB-32 A1/B5: the readable-answer model. One pure model feeds the live SSE
+// view and the stored session view, so both render through the same path.
+//
+// It also owns the display-command sanitizer: tool arguments are machine data
+// (run_shell {"cmd":"ls -la","timeout_ms":30000}) and must never be printed
+// verbatim in the UI. Rows always show a human command/path instead.
+
+import type { SessionAction, TurnOutcome, TurnStats } from "./types.ts";
+import { isRecord } from "./read.ts";
+
+/** ActionKind is the colour/verb family of one work row. */
+export type ActionKind = "read" | "list" | "search" | "edit" | "create" | "run" | "ask" | "other";
+
+const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
+  read_file: "read",
+  read_files: "read",
+  read: "read",
+  view_file: "read",
+  cat: "read",
+  list_dir: "list",
+  list_files: "list",
+  list: "list",
+  glob: "list",
+  search: "search",
+  grep: "search",
+  ripgrep: "search",
+  find: "search",
+  edit_file: "edit",
+  edit: "edit",
+  apply_patch: "edit",
+  write_file: "create",
+  create_file: "create",
+  mkdir: "create",
+  run_shell: "run",
+  shell: "run",
+  bash: "run",
+  run_command: "run",
+  command: "run",
+  terminal: "run",
+  ask_user: "ask",
+  question: "ask",
+  ask: "ask",
+};
+
+/** actionKind classifies a tool name for the row verb and colour. */
+export function actionKind(tool: unknown): ActionKind {
+  const name = typeof tool === "string" ? tool.trim().toLowerCase() : "";
+  const direct = TOOL_KINDS[name];
+  if (direct !== undefined) {
+    return direct;
+  }
+  if (name.startsWith("mcp_") || name.includes(":")) {
+    return "other";
+  }
+  for (const [prefix, kind] of Object.entries(TOOL_KINDS)) {
+    if (name.startsWith(prefix)) {
+      return kind;
+    }
+  }
+  return "other";
+}
+
+const VERBS: Readonly<Record<ActionKind, string>> = {
+  read: "Read",
+  list: "Listed",
+  search: "Searched",
+  edit: "Edited",
+  create: "Created",
+  run: "Ran",
+  ask: "Asked",
+  other: "Used",
+};
+
+/** actionVerb is the one-line verb shown before the row target. */
+export function actionVerb(kind: ActionKind): string {
+  return VERBS[kind];
+}
+
+function scalarText(value: unknown): string {
+  if (typeof value === "string") {
+    return value.trim();
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+
+function stripMachineSyntax(text: string): string {
+  return text
+    .replace(/[{}[\]"]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function commandFromRecord(record: Record<string, unknown>): string {
+  for (const key of ["command", "cmd", "display", "path", "file", "file_path", "query", "pattern", "url", "name", "summary"]) {
+    const text = scalarText(record[key]);
+    if (text.length > 0) {
+      return text;
+    }
+  }
+  const flat: string[] = [];
+  for (const [key, value] of Object.entries(record)) {
+    const text = scalarText(value);
+    if (text.length > 0) {
+      flat.push(`${key}=${text}`);
+    }
+  }
+  return flat.join(" ");
+}
+
+/**
+ * displayCommandText turns a tool summary/argument string into one display
+ * line: a plain "tool {json}" summary is reduced to its command or path and a
+ * raw JSON payload never reaches the UI (B5). Plain text is kept as-is.
+ */
+export function displayCommandText(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : scalarText(raw);
+  if (text.length === 0) {
+    return "";
+  }
+  const brace = text.indexOf("{");
+  const bracket = text.indexOf("[");
+  const starts = [brace, bracket].filter((index) => index >= 0);
+  if (starts.length === 0) {
+    return stripMachineSyntax(text).slice(0, 160);
+  }
+  const jsonStart = Math.min(...starts);
+  const prefix = stripMachineSyntax(text.slice(0, jsonStart));
+  const payload = text.slice(jsonStart);
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    parsed = null;
+  }
+  const extracted = isRecord(parsed) ? commandFromRecord(parsed) : "";
+  // The part before the JSON is the tool label ("run_shell {...}"); the
+  // extracted command/path is the whole display line once it exists.
+  const combined = extracted.length > 0 ? extracted : stripMachineSyntax(`${prefix} ${payload}`);
+  return stripMachineSyntax(combined).slice(0, 160);
+}
+
+/** WorkRowStatus is the traffic-light of one work row. */
+export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting";
+
+export interface WorkRow {
+  readonly id: string;
+  readonly kind: ActionKind;
+  readonly verb: string;
+  readonly target: string;
+  readonly command: string;
+  readonly status: WorkRowStatus;
+  readonly detail: string;
+  readonly running: boolean;
+  /** Model narration rows are faint italic text inside Work, never the answer. */
+  readonly narration?: boolean;
+  /** A file this row touched, for the click-through file link. */
+  readonly filePath?: string;
+  readonly lineStart?: number;
+  readonly lineEnd?: number;
+}
+
+function rowStatus(action: SessionAction): WorkRowStatus {
+  if (action.is_error === true) {
+    return "error";
+  }
+  if (action.decision === "reject" || action.decision === "rejected") {
+    return "rejected";
+  }
+  return "ok";
+}
+
+function looksLikePath(text: string): boolean {
+  return text.length > 0 && !text.includes("\n") && (/[/.]/.test(text) && !text.startsWith("-"));
+}
+
+function pathLine(text: string): { path: string; lineStart?: number; lineEnd?: number } {
+  if (!looksLikePath(text)) {
+    return { path: "" };
+  }
+  const match = /^(.*?)(?::(\d+)(?:-(\d+))?)?$/.exec(text);
+  const path = (match?.[1] ?? "").trim();
+  const start = match?.[2] !== undefined ? Number(match[2]) : undefined;
+  const end = match?.[3] !== undefined ? Number(match[3]) : undefined;
+  return { path, ...(start !== undefined ? { lineStart: start } : {}), ...(end !== undefined ? { lineEnd: end } : {}) };
+}
+
+function rowFromAction(action: SessionAction, index: number): WorkRow {
+  const kind = actionKind(action.tool);
+  const command = displayCommandText(action.command);
+  const target = command.length > 0 ? command : displayCommandText(action.kind) || action.tool.trim() || "action";
+  const status = rowStatus(action);
+  const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
+  return {
+    id: `action-${typeof action.seq === "number" ? action.seq : index}`,
+    kind,
+    verb: actionVerb(kind),
+    target,
+    command: target,
+    status,
+    detail: typeof action.output === "string" ? action.output : "",
+    running: false,
+    ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
+  };
+}
+
+/** LiveActivityLike is the reducer activity shape (the component's LiveActivity). */
+export interface LiveActivityLike {
+  readonly id: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: string;
+  readonly durationNs: number | null;
+  readonly reason: string | null;
+}
+
+function rowFromActivity(item: LiveActivityLike, index: number): WorkRow {
+  const kind = actionKind(item.tool);
+  const command = displayCommandText(item.summary);
+  const target = command.length > 0 ? command : item.tool.trim() || "action";
+  const status: WorkRowStatus =
+    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected" || item.status === "waiting"
+      ? item.status
+      : "error";
+  const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
+  return {
+    id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
+    kind,
+    verb: actionVerb(kind),
+    target,
+    command: target,
+    status,
+    detail: typeof item.reason === "string" ? item.reason : "",
+    running: status === "running" || status === "waiting",
+    ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
+  };
+}
+
+/** narrationRow wraps model narration for the Work card, never the answer. */
+export function narrationRow(text: unknown, index: number): WorkRow | null {
+  const value = typeof text === "string" ? text.trim() : "";
+  if (value.length === 0) {
+    return null;
+  }
+  return {
+    id: `narration-${index}`,
+    kind: "other",
+    verb: "",
+    target: value.slice(0, 400),
+    command: "",
+    status: "ok",
+    detail: "",
+    running: false,
+    narration: true,
+  };
+}
+
+export interface WorkHeader {
+  readonly title: string;
+  readonly chip: "ok" | "failed" | "cancelled" | "running";
+  readonly currentAction: string;
+  readonly actionCount: number;
+  readonly fileCount: number;
+  readonly running: boolean;
+}
+
+/** formatDurationShort renders a duration for the work header/footer. */
+export function formatDurationShort(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms) || ms < 0) {
+    return "0ms";
+  }
+  if (ms < 1000) {
+    return `${Math.round(ms)}ms`;
+  }
+  if (ms < 60_000) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
+function plural(count: number, singular: string, pluralWord = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralWord}`;
+}
+
+export interface WorkHeaderInput {
+  readonly rows: readonly WorkRow[];
+  readonly actionCount: number;
+  readonly fileCount: number;
+  readonly running: boolean;
+  readonly durationMs: number | null;
+  readonly outcome: Pick<TurnOutcome, "status" | "exitCode"> | null;
+  readonly currentAction: string;
+}
+
+/** buildWorkHeader composes the one header line and its status chip. */
+export function buildWorkHeader(input: WorkHeaderInput): WorkHeader {
+  const duration = formatDurationShort(input.durationMs);
+  const actions = plural(input.actionCount, "action");
+  const files = `${plural(input.fileCount, "file")} changed`;
+  const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
+  const cancelled = input.outcome !== null && input.outcome.status === "aborted";
+  let chip: WorkHeader["chip"] = input.running ? "running" : failed ? "failed" : cancelled ? "cancelled" : "ok";
+  let title: string;
+  if (input.running) {
+    title = `Working for ${duration} · ${actions}`;
+  } else if (input.outcome === null) {
+    title = `${actions} · ${files}`;
+  } else if (failed) {
+    title = `Worked for ${duration} · ${actions} · exit ${input.outcome.exitCode}`;
+    chip = "failed";
+  } else if (cancelled) {
+    title = `Worked for ${duration} · ${actions} · cancelled`;
+    chip = "cancelled";
+  } else {
+    title = `Worked for ${duration} · ${actions} · ${files}`;
+    chip = "ok";
+  }
+  return {
+    title,
+    chip,
+    currentAction: input.running ? displayCommandText(input.currentAction) : "",
+    actionCount: input.actionCount,
+    fileCount: input.fileCount,
+    running: input.running,
+  };
+}
+
+/** visibleWorkRows keeps the running card compact: only the last four rows. */
+export function visibleWorkRows(rows: readonly WorkRow[], running: boolean): readonly WorkRow[] {
+  if (!running || rows.length <= 4) {
+    return rows;
+  }
+  return rows.slice(rows.length - 4);
+}
+
+/** defaultWorkOpen: running and failed work starts expanded, the rest collapsed. */
+export function defaultWorkOpen(running: boolean, outcome: Pick<TurnOutcome, "status"> | null): boolean {
+  if (running) {
+    return true;
+  }
+  return outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
+}
+
+export interface AnswerFooterFacts {
+  readonly model: string;
+  readonly promptTokens: number | null;
+  readonly completionTokens: number | null;
+  readonly durationLabel: string;
+  readonly time: string;
+  readonly markdownSource: string;
+}
+
+export interface AnswerFooterInput {
+  readonly model: string;
+  readonly stats: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
+  readonly durationMs: number | null;
+  readonly finishedAt: Date | number | null;
+  readonly answerMarkdown: string;
+}
+
+function isoTime(value: Date | number | null): string {
+  if (value === null) {
+    return "";
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toISOString().replace("T", " ").slice(0, 16);
+}
+
+/** answerFooterFacts collects the one footer line under the answer. */
+export function answerFooterFacts(input: AnswerFooterInput): AnswerFooterFacts {
+  const prompt = typeof input.stats?.prompt_tokens === "number" && Number.isFinite(input.stats.prompt_tokens) ? input.stats.prompt_tokens : null;
+  const completion =
+    typeof input.stats?.completion_tokens === "number" && Number.isFinite(input.stats.completion_tokens) ? input.stats.completion_tokens : null;
+  return {
+    model: typeof input.model === "string" ? input.model.trim() : "",
+    promptTokens: prompt,
+    completionTokens: completion,
+    durationLabel: formatDurationShort(input.durationMs),
+    time: isoTime(input.finishedAt),
+    markdownSource: typeof input.answerMarkdown === "string" ? input.answerMarkdown : "",
+  };
+}
+
+export interface AnswerTurnSummaryLike {
+  readonly files?: readonly { readonly path?: string }[];
+  readonly durationMs?: number | null;
+}
+
+export interface AnswerViewInput {
+  readonly sessionId: string;
+  /** Stored session actions (authoritative when present). */
+  readonly actions?: readonly SessionAction[];
+  /** Live reducer activity while the turn runs (or after a reattach). */
+  readonly liveActivity?: readonly LiveActivityLike[];
+  readonly turnActive: boolean;
+  readonly outcome: Pick<TurnOutcome, "status" | "exitCode" | "reason"> | null;
+  readonly turnSummary: AnswerTurnSummaryLike | null;
+  readonly model: string;
+  readonly finishedAt: Date | number | null;
+  readonly answerMarkdown?: string;
+  /** Model narration shown faint italic inside Work, in order. */
+  readonly narration?: readonly string[];
+  readonly currentAction?: string;
+  readonly durationMs?: number | null;
+  readonly stats?: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
+  readonly busyLabel?: string | null;
+}
+
+export interface TurnAnswerView {
+  readonly rows: readonly WorkRow[];
+  readonly visibleRows: readonly WorkRow[];
+  readonly header: WorkHeader;
+  readonly open: boolean;
+  readonly answerMarkdown: string;
+  readonly failureReason: string | null;
+  readonly footer: AnswerFooterFacts;
+  readonly actionCount: number;
+  readonly fileCount: number;
+}
+
+function sanitizeReason(reason: unknown): string {
+  const text = typeof reason === "string" ? reason.trim() : "";
+  return text.replace(/[\u0000-\u001f]+/g, " ").slice(0, 400);
+}
+
+function fileCountOf(rows: readonly WorkRow[], summary: AnswerTurnSummaryLike | null): number {
+  const paths = new Set<string>();
+  for (const row of rows) {
+    if (row.filePath !== undefined && row.filePath.length > 0) {
+      paths.add(row.filePath);
+    }
+  }
+  for (const file of summary?.files ?? []) {
+    const path = typeof file.path === "string" ? file.path.trim() : "";
+    if (path.length > 0) {
+      paths.add(path);
+    }
+  }
+  return paths.size;
+}
+
+/**
+ * buildAnswerView builds the one readable model used for both live and stored
+ * turns: work rows (last four while running), the header/status chip, the
+ * answer markdown, the failure reason and the footer facts.
+ */
+export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
+  const stored = Array.isArray(input.actions) && input.actions.length > 0;
+  const rowSource: readonly WorkRow[] = stored
+    ? (input.actions ?? []).map((action, index) => rowFromAction(action, index))
+    : (input.liveActivity ?? []).map((item, index) => rowFromActivity(item, index));
+  const narration = (input.narration ?? [])
+    .map((text, index) => narrationRow(text, index))
+    .filter((row): row is WorkRow => row !== null);
+  const rows = [...rowSource, ...narration];
+  const actionCount = rowSource.length;
+  const fileCount = fileCountOf(rowSource, input.turnSummary);
+  const running = input.turnActive === true;
+  const answerMarkdown = typeof input.answerMarkdown === "string" ? input.answerMarkdown : "";
+  const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
+  const reason = failed ? sanitizeReason(input.outcome?.reason) : "";
+  const durationMs = running
+    ? typeof input.durationMs === "number"
+      ? input.durationMs
+      : null
+    : typeof input.turnSummary?.durationMs === "number"
+      ? input.turnSummary.durationMs
+      : typeof input.durationMs === "number"
+        ? input.durationMs
+        : null;
+  const header = buildWorkHeader({
+    rows,
+    actionCount,
+    fileCount,
+    running,
+    durationMs,
+    outcome: input.outcome !== null && !running ? input.outcome : null,
+    currentAction: input.currentAction ?? input.busyLabel ?? "",
+  });
+  return {
+    rows,
+    visibleRows: visibleWorkRows(rows, running),
+    header,
+    open: defaultWorkOpen(running, input.outcome),
+    answerMarkdown,
+    failureReason: reason.length > 0 ? reason : null,
+    footer: answerFooterFacts({
+      model: input.model,
+      stats: input.stats ?? null,
+      durationMs,
+      finishedAt: input.finishedAt,
+      answerMarkdown,
+    }),
+    actionCount,
+    fileCount,
+  };
+}
