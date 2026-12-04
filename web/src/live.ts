@@ -91,6 +91,8 @@ export interface LiveState {
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
   readonly outcome: TurnOutcome | null;
+  /** WEB-32b: generated fallback summary from turn_ended (null when none). */
+  readonly fallbackSummary: string | null;
   readonly optimisticUser: string | null;
   /**
    * Set while a reattached replay is running: the only question frame the ring
@@ -198,6 +200,7 @@ export function createLiveState(now = Date.now()): LiveState {
     stats: null,
     notices: [],
     outcome: null,
+    fallbackSummary: null,
     optimisticUser: null,
     reattachedPendingId: null,
     reattachLastEventId: null,
@@ -1617,6 +1620,10 @@ function applyFrame(
           reattachedPendingId: null,
           reattachLastEventId: null,
           outcome,
+          fallbackSummary:
+            data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
+              ? str(data["fallback_summary"]).trim().slice(0, 8000)
+              : state.fallbackSummary,
           activity,
           trajectory: upsertTrajectory(finishedTrajectory, endEvent),
         },
