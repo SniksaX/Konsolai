@@ -301,6 +301,30 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
   return [];
 }
 
+const LOCAL_SERVICE_ADDRESS = /(127\.0\.0\.1|localhost|\[::1\])/i;
+
+/**
+ * WEB-32c: the local-service hint reuses the remote_confirm backend kind. It is
+ * told apart by its loopback address or its three continue/start/stop choices,
+ * so it never wears the remote-model/host-upload framing while a real remote
+ * model confirmation keeps it.
+ */
+function isLocalServiceQuestion(question: {
+  readonly kind: string;
+  readonly title: string;
+  readonly detail: string;
+  readonly choices: readonly { readonly label: string }[];
+}): boolean {
+  if (question.kind !== "remote_confirm") {
+    return false;
+  }
+  const labels = question.choices.map((choice) => choice.label.toLowerCase());
+  if (labels.some((label) => label.includes("continue without this check") || label.includes("start it and retry"))) {
+    return true;
+  }
+  return LOCAL_SERVICE_ADDRESS.test(`${question.title}\n${question.detail}`);
+}
+
 // A plan_approval question already renders the plan grid; the standalone plan
 // card would show the same plan twice.
 function questionUsesPlan(question: Question | null, plan: PlanData | null): boolean {
@@ -331,9 +355,13 @@ function QuestionCard({
   const choices = safeArray(safe.choices).filter(
     (choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0,
   );
+  const localService = isLocalServiceQuestion({ kind, title, detail, choices });
   const neverAuto = kind === "sensitive_write" || kind === "run_written_file";
-  const tag = QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question");
-  const leaves = whatLeaves(kind, detail);
+  const tag = localService
+    ? "Local service"
+    : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
+  const leaves = localService ? [] : whatLeaves(kind, detail);
+  const heading = localService ? "Local service unreachable" : title.length > 0 ? title : "Confirmation required";
   const safePlan = readPlan(plan);
   const matchedPlan =
     kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
@@ -342,7 +370,7 @@ function QuestionCard({
     <section className="card card--question" role="group" aria-label={tag} aria-busy={answering}>
       <header className="card__header">
         <span className="tag tag--ask">{tag}</span>
-        <h2>{matchedPlan !== null ? safeText(matchedPlan.summary) : title.length > 0 ? title : "Confirmation required"}</h2>
+        <h2>{matchedPlan !== null ? safeText(matchedPlan.summary) : heading}</h2>
         {safeText(safe.default).length > 0 ? <span className="card__default muted">default: {safeText(safe.default)}</span> : null}
       </header>
       {matchedPlan !== null ? (
@@ -413,6 +441,11 @@ function QuestionCard({
           <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
           <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(detail) : detail}</pre>
         </div>
+      ) : null}
+      {localService ? (
+        <p className="card__note">
+          <IconInfo /> This is a service running on this machine; no project data leaves it.
+        </p>
       ) : null}
       {kind === "outside_plan" ? (
         <p className="card__note">
