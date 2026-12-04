@@ -137,7 +137,7 @@ func TestWebServeReapsAtStartup(t *testing.T) {
 	var rawURL string
 	select {
 	case rawURL = <-urlCh:
-	case <-time.After(10 * time.Second):
+	case <-time.After(scaledTestTimeout(10 * time.Second)):
 		t.Fatal("web.Serve never reported its URL")
 	}
 	pageURL, err := url.Parse(rawURL)
@@ -184,7 +184,7 @@ func TestWebServeReapsAtStartup(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(scaledTestTimeout(10 * time.Second)):
 		t.Fatal("web.Serve did not stop")
 	}
 }
