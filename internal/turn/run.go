@@ -1315,12 +1315,20 @@ func lastFailedCheck(checks []store.ActionRow, cwd string) (string, int, bool) {
 			continue
 		}
 		var args struct {
-			Cmd string `json:"cmd"`
+			Cmd     string `json:"cmd"`
+			Command string `json:"command"`
 		}
-		if err := json.Unmarshal(action.Args, &args); err != nil || strings.TrimSpace(args.Cmd) == "" {
+		if err := json.Unmarshal(action.Args, &args); err != nil {
 			continue
 		}
-		return displayCheckCommand(args.Cmd, cwd), *action.ExitCode, true
+		command := args.Cmd
+		if strings.TrimSpace(command) == "" {
+			command = args.Command
+		}
+		if strings.TrimSpace(command) == "" {
+			continue
+		}
+		return displayCheckCommand(command, cwd), *action.ExitCode, true
 	}
 	return "", 0, false
 }
