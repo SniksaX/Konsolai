@@ -1,6 +1,7 @@
 import * as React from "react";
 import { copyText } from "../clipboard";
-import { splitCodeBlocks } from "../markdown";
+import { hardenMarkdownHtml, linkifyFileRefsInHtml, splitCodeBlocks } from "../markdown";
+import type { FileLinkResolver } from "../markdown";
 import { cx } from "../format";
 import { IconCheck, IconCopy } from "../icons";
 
@@ -52,18 +53,32 @@ export interface CodeBlockProps {
   readonly text: string;
 }
 
-/** CodeBlock is a fenced code block with a language label and a Copy button. */
+/** CodeBlock is a fenced code block with a language label, wrap toggle and Copy. */
 export function CodeBlock({ language = "", html = "", text }: CodeBlockProps): React.ReactElement {
   const safeLanguage = typeof language === "string" ? language : "";
   const safeHtml = typeof html === "string" ? html : "";
   const safeText = typeof text === "string" ? text : "";
+  const [wrap, setWrap] = React.useState(false);
   return (
-    <div className="code-block">
+    <div className={cx("code-block", wrap && "code-block--wrap")}>
       <div className="code-block__bar">
         <span className="code-block__lang">{safeLanguage.length > 0 ? safeLanguage : "code"}</span>
-        <CopyButton text={safeText} label={safeLanguage.length > 0 ? `Copy ${safeLanguage} code` : "Copy code"} />
+        <span className="code-block__tools">
+          <button
+            type="button"
+            className="button button--ghost button--small code-wrap"
+            aria-pressed={wrap}
+            aria-label="Toggle code wrapping"
+            onClick={() => {
+              setWrap((value) => !value);
+            }}
+          >
+            {wrap ? "No wrap" : "Wrap"}
+          </button>
+          <CopyButton text={safeText} label={safeLanguage.length > 0 ? `Copy ${safeLanguage} code` : "Copy code"} />
+        </span>
       </div>
-      <pre className={cx("code-block__pre", safeLanguage.length > 0 && `language-${safeLanguage}`)}>
+      <pre className={cx("code-block__pre", wrap && "code-block__pre--wrap", safeLanguage.length > 0 && `language-${safeLanguage}`)}>
         {safeHtml.length > 0 ? (
           // Server-sanitized code markup: chroma/goldmark classes only.
           <code dangerouslySetInnerHTML={{ __html: safeHtml }} />
@@ -75,19 +90,57 @@ export function CodeBlock({ language = "", html = "", text }: CodeBlockProps): R
   );
 }
 
+export interface MarkdownBlockProps {
+  /** Server-sanitized markdown HTML. */
+  readonly html: string;
+  readonly className?: string;
+  /** Workspace root: file references inside it become clickable. */
+  readonly workspaceRoot?: string;
+  /** Click-through for a resolved file link (App wires this to the editor). */
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  /** Optional server-backed resolver; defaults to the in-workspace rule. */
+  readonly resolveFileLinks?: FileLinkResolver;
+}
+
 /**
- * MarkdownBlock renders the server-sanitized markdown HTML, lifting every
- * <pre><code> fence into a CodeBlock with its own Copy button.
+ * MarkdownBlock renders the server-sanitized markdown HTML, hardens it again on
+ * the client, lifts every <pre><code> fence into a CodeBlock with its own
+ * language label, wrap toggle and Copy button, and turns readable in-workspace
+ * file references into clickable file links.
  */
-export function MarkdownBlock({ html, className }: { readonly html: string; readonly className?: string }): React.ReactElement {
-  const parts = splitCodeBlocks(html);
+export function MarkdownBlock({ html, className, workspaceRoot = "", onOpenFile, resolveFileLinks }: MarkdownBlockProps): React.ReactElement {
+  const safeHtml = typeof html === "string" ? html : "";
+  const parts = splitCodeBlocks(hardenMarkdownHtml(safeHtml));
+  const onFileLinkClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest?.(".file-link") as HTMLElement | null;
+    if (anchor === null || anchor === undefined) {
+      return;
+    }
+    const path = anchor.getAttribute("data-file-path") ?? "";
+    if (path.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    const startText = anchor.getAttribute("data-line-start");
+    const endText = anchor.getAttribute("data-line-end");
+    onOpenFile?.(
+      path,
+      startText === null ? null : Number(startText),
+      endText === null ? null : Number(endText),
+    );
+  };
   return (
-    <div className={cx("markdown", className)}>
+    <div className={cx("markdown", className)} onClick={onFileLinkClick}>
       {parts.map((part, index) =>
         part.kind === "code" ? (
           <CodeBlock key={`code-${index}`} language={part.language} html={part.html} text={part.text} />
         ) : (
-          <div key={`html-${index}`} className="markdown__segment" dangerouslySetInnerHTML={{ __html: part.html }} />
+          <div
+            key={`html-${index}`}
+            className="markdown__segment"
+            dangerouslySetInnerHTML={{ __html: linkifyFileRefsInHtml(part.html, workspaceRoot, resolveFileLinks) }}
+          />
         ),
       )}
     </div>
