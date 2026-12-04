@@ -229,6 +229,29 @@ func (w webConfirmer) ConfirmSensitive(title, preview string) (interaction.Decis
 func (w webConfirmer) ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error) {
 	return w.askQuestion(interaction.RunWrittenFileSummaryQuestion(summary, preview))
 }
+
+// ConfirmServiceHint asks the page's ONE local-service question for a failed
+// check command (B6). The answer is mapped to the core's retry/continue/stop
+// decision; the core itself never starts the missing service and the check's
+// recorded exit code is untouched.
+func (w webConfirmer) ConfirmServiceHint(cmd, hostPort string) (agent.ServiceHintDecision, error) {
+	if w.ask == nil {
+		return agent.ServiceHintContinue, nil
+	}
+	ans, err := w.ask.Ask(w.ctx, ServiceHintQuestion(cmd, hostPort))
+	if err != nil {
+		return agent.ServiceHintContinue, err
+	}
+	switch ans.Choice {
+	case ServiceHintRetryChoice:
+		return agent.ServiceHintRetry, nil
+	case ServiceHintStopChoice:
+		return agent.ServiceHintStop, nil
+	default:
+		return agent.ServiceHintContinue, nil
+	}
+}
+
 func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision, string, error) {
 	if w.ask == nil {
 		return interaction.Reject, "", nil
