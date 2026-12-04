@@ -5,6 +5,7 @@
 // the render tests and the replay tests share.
 
 import { humanKind } from "./format.ts";
+import { displayCommandText } from "./answerView.ts";
 import type {
   ActiveTurn,
   Decision,
@@ -815,28 +816,13 @@ export function toolCallLines(value: unknown): readonly { readonly id: string; r
 }
 
 function summarizeToolArguments(value: unknown): string {
+  // B5: the summary is human text on a tool line. Raw JSON (or a key=value
+  // dump of it) must never reach the page: displayCommandText extracts the
+  // command/path for shell and other tools and strips machine syntax.
   if (typeof value !== "string" || value.trim().length === 0) {
     return "";
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    return truncate(value.replace(/\s+/g, " ").trim(), 90);
-  }
-  if (!isRecord(parsed)) {
-    return truncate(value.replace(/\s+/g, " ").trim(), 90);
-  }
-  for (const key of ["path", "file", "file_path", "command", "cmd", "query", "pattern", "url", "name", "summary"]) {
-    const entry = parsed[key];
-    if (typeof entry === "string" && entry.trim().length > 0) {
-      return truncate(entry.trim(), 90);
-    }
-  }
-  const flattened = Object.entries(parsed)
-    .map(([key, entry]) => `${key}=${typeof entry === "string" ? entry : JSON.stringify(entry)}`)
-    .join(" ");
-  return truncate(flattened, 90);
+  return truncate(displayCommandText(value), 90);
 }
 
 function truncate(text: string, max: number): string {
