@@ -153,7 +153,7 @@ func w26Run(t *testing.T, bin, endpoint string, allowRemoteConfig bool, params w
 	go func() { done <- cmd.Wait() }()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
+	case <-time.After(scaledTestWait(30 * time.Second)):
 		_ = cmd.Process.Kill()
 		t.Fatal("konsolai did not finish within the deadline")
 	}
