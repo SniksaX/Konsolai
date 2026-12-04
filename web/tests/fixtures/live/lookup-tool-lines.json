@@ -123,6 +123,7 @@
       "data": {
         "data": {
           "id": "l1",
+          "mode": "readonly",
           "notes": true,
           "summary": "list .",
           "tool": "list_dir"
@@ -139,6 +140,7 @@
           "duration_ns": 0,
           "id": "l1",
           "meta": "0 entries",
+          "name": "list_dir",
           "ok": true
         },
         "type": "tool_finished",
