@@ -184,3 +184,26 @@ test("W30 a failed session row shows its last reason in the tooltip", () => {
   const html = sidebar({ projects: [project] });
   assert.match(html, /title="failed · the model server is unreachable"/);
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32 B7: the failed-session tooltip keeps the PERSISTED last_reason after
+// a server restart. The render shows the stored field; the row shape below is
+// the one the session store hands back after a restart (not a live error).
+// Root cause note: the client workspaces reader (web/src/workspace.ts
+// readSessionSummary, lines 6-24) does not copy last_reason yet, so sessions
+// rebuilt from GET /api/workspaces lose it before Sidebar can render it.
+// ---------------------------------------------------------------------------
+
+test("WEB-32 B7 a failed session shows its persisted last_reason tooltip after a restart", () => {
+  const persistedRow = {
+    id: "sess-restarted",
+    title: "Nightly build",
+    status: "failed",
+    age_ms: 60_000,
+    updated_at: "2026-12-04T08:00:00Z",
+    last_reason: "the model server is unreachable",
+  };
+  const html = sidebar({ projects: [{ id: "/tmp/shop", name: "shop", sessions: [persistedRow] }] } as never);
+  assert.match(html, /title="failed · the model server is unreachable"/);
+  assert.match(html, /sess-restarted/);
+});
