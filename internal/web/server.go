@@ -660,16 +660,27 @@ type messageJSON struct {
 }
 
 type actionJSON struct {
-	Seq        int    `json:"seq"`
-	Tool       string `json:"tool"`
-	Kind       string `json:"kind"`
-	Decision   any    `json:"decision"`
-	IsError    any    `json:"is_error"`
+	Seq  int    `json:"seq"`
+	Tool string `json:"tool"`
+	Kind string `json:"kind"`
+	// WEB-33: the stored decision/error flags are always present (the page types
+	// require decision string + is_error bool); the outcome flags are additive
+	// and true only for their state.
+	Decision string `json:"decision"`
+	IsError  bool   `json:"is_error"`
+	Blocked  bool   `json:"blocked,omitempty"`
+	Denied   bool   `json:"denied,omitempty"`
+	Timeout  bool   `json:"timeout,omitempty"`
+	TimedOut bool   `json:"timed_out,omitempty"`
+	// Reason names why a blocked/denied/timed-out action did not produce a
+	// process exit code; empty for a normal action.
+	Reason     string `json:"reason,omitempty"`
 	DurationMS any    `json:"duration_ms"`
 	// ExitCode is the process exit status when the action recorded one.
 	ExitCode any `json:"exit_code"`
-	// Command is the display form of a shell action's command: the workspace
-	// root is ".", the home directory "~", one line, capped (display only).
+	// Command is the EXACT display form of a shell action's command: only the
+	// workspace root (".") and home directory ("~") are replaced, then a
+	// 120-rune cap (display only).
 	Command string `json:"command,omitempty"`
 	Output  string `json:"output"`
 	// The output is capped in the API view only; the stored row is untouched.
@@ -743,6 +754,12 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// recorded-data fallback summary keeps the conversation readable.
 	if fallback := answerFallbackForSession(sess, msgs, hasMore, acts, changes); fallback != nil {
 		detail["answer_fallback"] = fallback
+	}
+	// WEB-33: the footer facts of the session's last turn (wall duration and the
+	// token sums over its provider calls) so a reloaded conversation shows the
+	// same footer as the live turn.
+	if stats := s.turnStatsForSession(r.Context(), sess.ID, sess, msgs, hasMore, acts, changes); stats != nil {
+		detail["turn_stats"] = stats
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
