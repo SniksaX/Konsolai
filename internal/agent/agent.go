@@ -1226,7 +1226,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			_ = rec.Action(ctx, ActionRecord{
 				Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision,
-				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID, Output: result.Output,
+				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID,
+				ExitCode: result.ExitCode, Output: result.Output,
 			})
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
@@ -1514,10 +1515,14 @@ func toolTraceArgs(call llm.ToolCall) string {
 		return ""
 	}
 	var args struct {
-		Cmd string `json:"cmd"`
+		Cmd     string `json:"cmd"`
+		Command string `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return ""
 	}
-	return args.Cmd
+	if strings.TrimSpace(args.Cmd) != "" {
+		return args.Cmd
+	}
+	return args.Command
 }
