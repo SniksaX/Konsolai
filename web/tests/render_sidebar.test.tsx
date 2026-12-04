@@ -205,5 +205,5 @@ test("WEB-32 B7 a failed session shows its persisted last_reason tooltip after a
   };
   const html = sidebar({ projects: [{ id: "/tmp/shop", name: "shop", sessions: [persistedRow] }] } as never);
   assert.match(html, /title="failed · the model server is unreachable"/);
-  assert.match(html, /sess-restarted/);
+  assert.match(html, /status-dot--failed/);
 });
