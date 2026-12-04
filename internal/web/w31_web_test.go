@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -103,5 +105,77 @@ func TestW31TurnEndNamesTheFailingCheck(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, " error turn end ") || !strings.Contains(out, "reason="+wantReason) || !strings.Contains(out, "exit_code=5") {
 		t.Fatalf("trace turn end misses the reason:\n%s", out)
+	}
+}
+
+// TestW31FailingCheckRunTrace is the real production-chain run: a tiny Go
+// project with a failing test, the real agent executing `go test ./...` via the
+// real shell tool, a repeated rejected mutating call to reach exit 5, and the
+// trace capturing the tool exit code and the specific turn-end reason.
+func TestW31FailingCheckRunTrace(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	logger, err := trace.Open(dir, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Install(logger)
+	t.Cleanup(func() {
+		logger.Close()
+		trace.Install(nil)
+	})
+	server := startPostgresS1Server(t, buildDecision,
+		approvalPlan("run the failing test", []string{"fail_test.go"}, []string{"go test ./..."}),
+		approvalToolCall("s1", "run_shell", map[string]any{"command": "go test ./..."}),
+		approvalToolCall("m1", "run_shell", map[string]any{"command": "echo hi > blocked.txt"}),
+		approvalToolCall("m2", "run_shell", map[string]any{"command": "echo hi > blocked.txt"}),
+	)
+	if err := os.WriteFile(filepath.Join(server.projectDir, "go.mod"), []byte("module w31demo\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(server.projectDir, "fail_test.go"), []byte("package main\n\nimport \"testing\"\n\nfunc TestFails(t *testing.T) { t.Fatalf(\"expected 2 received 3\") }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	turnID, sessionID := e2eBrowserTurn(t, server.approvalServer, "run the failing test", "")
+	stream := server.openEventsForTurn(turnID)
+	defer stream.close()
+	// The plan is approved once; the two identical outside-plan mutating calls
+	// are rejected by the page, which is the exit-5 ErrRejected class.
+	for _, decision := range []string{"approve", "reject", "reject"} {
+		_, question := stream.collectUntilQuestion()
+		server.answerQuestion(turnID, question.question(t).QuestionID, decision)
+	}
+	frames := stream.collectUntilClosed()
+	var ended struct {
+		ExitCode int    `json:"exit_code"`
+		Reason   string `json:"reason"`
+	}
+	for _, frame := range frames {
+		if frame.Type != "turn_ended" {
+			continue
+		}
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		_ = json.Unmarshal(frame.Data, &envelope)
+		_ = json.Unmarshal(envelope.Data, &ended)
+	}
+	if ended.ExitCode != 5 {
+		t.Fatalf("turn exit %d, want 5 (reason %q); trace:\n%s", ended.ExitCode, ended.Reason, buf.String())
+	}
+	wantReason := "checks failed: go test ./... (exit 1)"
+	if ended.Reason != wantReason {
+		t.Fatalf("turn reason %q, want %q; trace:\n%s", ended.Reason, wantReason, buf.String())
+	}
+	_, detailRaw := server.getRaw("/api/sessions/" + sessionID)
+	if !strings.Contains(string(detailRaw), `"last_reason":"`+wantReason+`"`) {
+		t.Fatalf("last_reason missing %q: %s", wantReason, detailRaw)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "error tool finished") || !strings.Contains(out, "name=run_shell") || !strings.Contains(out, "exit_code=1") {
+		t.Fatalf("trace misses the failing tool line:\n%s", out)
+	}
+	if !strings.Contains(out, "error turn end") || !strings.Contains(out, "reason="+wantReason) || !strings.Contains(out, "exit_code=5") {
+		t.Fatalf("trace misses the specific turn end:\n%s", out)
 	}
 }
