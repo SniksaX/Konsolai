@@ -129,6 +129,10 @@ export interface SessionAction {
   readonly is_error: boolean;
   readonly duration_ms: number | null;
   readonly output: string | null;
+  /** WEB-31: the process exit status when the action recorded one. */
+  readonly exit_code?: number | null;
+  /** WEB-31: display command of a shell action (workspace root as "."). */
+  readonly command?: string;
   /** R2: output is capped server-side and carries the marker. */
   readonly output_truncated?: boolean;
   readonly output_bytes?: number;
