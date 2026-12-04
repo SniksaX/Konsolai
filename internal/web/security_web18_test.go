@@ -59,8 +59,6 @@ import (
 )
 
 const (
-	// securityDeadline bounds every raw request (and SSE open) in this file.
-	securityDeadline = 10 * time.Second
 	// securityBodyCap mirrors the documented 1 MiB request body cap.
 	securityBodyCap = 1 << 20
 	// securityServerHost is the loopback Host used for recorder-level requests.
@@ -70,6 +68,9 @@ const (
 	// securityCookieName is the cookie the exchange issues.
 	securityCookieName = "konsolai_web"
 )
+
+// securityDeadline bounds every raw request (and SSE open) in this file.
+var securityDeadline = scaledTestTimeout(10 * time.Second)
 
 // securityCSPDirectives are every directive the documented CSP promises; a
 // missing one is a security regression.
