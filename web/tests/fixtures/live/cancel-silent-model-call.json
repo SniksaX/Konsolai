@@ -95,6 +95,7 @@
       "event": "turn_ended",
       "data": {
         "data": {
+          "duration_ms": 0,
           "exit_code": 130,
           "reason": "canceled by user",
           "status": "aborted"
