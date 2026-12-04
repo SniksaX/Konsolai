@@ -983,3 +983,21 @@ test("WEB-32 B5 tool-call summaries never echo raw JSON or key=value machine tex
     assert.doesNotMatch(line.summary, /timeout_ms=/, "no key=value machine text");
   }
 });
+
+
+test("WEB-32b a generated fallback summary from turn_ended reaches the live state", () => {
+  const started = createLiveState(NOW);
+  const ended = reduceLive(started, {
+    type: "turn_ended",
+    id: "1",
+    data: { status: "finished", exit_code: 0, fallback_summary: "SUMMARY_OF_ACTIONS", generated: true },
+  }, { now: NOW + 1000 });
+  assert.equal(ended.fallbackSummary, "SUMMARY_OF_ACTIONS");
+  // An ungated/old server (no generated flag) never invents a fallback.
+  const plain = reduceLive(started, {
+    type: "turn_ended",
+    id: "2",
+    data: { status: "finished", exit_code: 0, fallback_summary: "IGNORED" },
+  }, { now: NOW + 1000 });
+  assert.equal(plain.fallbackSummary, null);
+});
