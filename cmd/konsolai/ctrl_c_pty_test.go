@@ -48,7 +48,7 @@ func hangingModelServer(t *testing.T) *httptest.Server {
 		_, _ = io.Copy(io.Discard, r.Body)
 		select {
 		case <-r.Context().Done():
-		case <-time.After(10 * time.Second):
+		case <-time.After(scaledTestWait(10 * time.Second)):
 		}
 	}))
 	t.Cleanup(srv.Close)
