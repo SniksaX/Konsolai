@@ -28,6 +28,10 @@ import type { TurnSummary } from "../turnSummary";
 import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
 import { plainText } from "../markdown";
+import type { FileLinkResolver } from "../markdown";
+import { buildAnswerView } from "../answerView";
+import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
+import "../styles.css";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { CommandResults } from "./CommandResultView";
@@ -106,6 +110,12 @@ export interface ChatViewProps {
   /** WEB-24 F12: the stored turn summary card (null when there is no data). */
   readonly turnSummary?: TurnSummary | null;
   readonly streamText: string;
+  /** WEB-32: workspace root so answer file references become clickable. */
+  readonly workspaceRoot?: string;
+  /** WEB-32: App opens the resolved file position in the editor. */
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  /** WEB-32: optional server-backed resolver for file references. */
+  readonly resolveFileLinks?: FileLinkResolver;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   /** Live message/action counters while the turn runs (null when idle). */
@@ -624,6 +634,9 @@ function AnswerPanel({
   regenerating = false,
   turnActive = false,
   regenerateUnavailable = false,
+  workspaceRoot = "",
+  onOpenFile,
+  resolveFileLinks,
   onOpenTrajectory,
 }: {
   readonly text: string;
@@ -637,6 +650,9 @@ function AnswerPanel({
   readonly turnActive?: boolean;
   /** F3: the server does not offer regenerate. */
   readonly regenerateUnavailable?: boolean;
+  readonly workspaceRoot?: string;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly resolveFileLinks?: FileLinkResolver;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
   const safeHtml = safeText(html);
@@ -650,7 +666,12 @@ function AnswerPanel({
           // The server sanitizes this HTML: goldmark with raw HTML and unsafe
           // links disabled. MarkdownBlock lifts fenced code blocks into
           // CodeBlock components with Copy buttons and language labels.
-          <MarkdownBlock html={safeHtml} />
+          <MarkdownBlock
+            html={safeHtml}
+            {...(workspaceRoot.length > 0 ? { workspaceRoot } : {})}
+            {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+            {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+          />
         ) : (
           renderLiveAnswer(safeAnswerText)
         )}
@@ -778,6 +799,170 @@ function StatsFooter({
 }
 
 
+function chipLabel(chip: TurnAnswerView["header"]["chip"]): string {
+  return chip === "ok" ? "done" : chip;
+}
+
+function WorkRowLine({
+  row,
+  onOpenFile,
+}: {
+  readonly row: WorkRow;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+}): React.ReactElement {
+  const [expanded, setExpanded] = React.useState(false);
+  const [showAll, setShowAll] = React.useState(false);
+  const detailLines = row.detail.length > 0 ? row.detail.split("\n") : [];
+  const openFile = (): void => {
+    if (row.filePath !== undefined && onOpenFile !== undefined) {
+      onOpenFile(row.filePath, row.lineStart ?? null, row.lineEnd ?? null);
+    }
+  };
+  if (row.narration === true) {
+    return (
+      <li>
+        <p className="work-row work-row--narration">{row.target}</p>
+      </li>
+    );
+  }
+  const content = (
+    <>
+      <span className="work-row__verb">{row.verb}</span>
+      <span className="work-row__target">{row.target}</span>
+      {row.status !== "ok" ? <span className="work-row__status">{row.status}</span> : null}
+    </>
+  );
+  const className = cx("work-row", `work-row--${row.kind}`, `work-row--${row.status}`);
+  return (
+    <li>
+      {detailLines.length > 0 ? (
+        <button
+          type="button"
+          className={className}
+          aria-expanded={expanded}
+          onClick={() => {
+            setExpanded((value) => !value);
+          }}
+        >
+          {content}
+        </button>
+      ) : row.filePath !== undefined && row.filePath.length > 0 && onOpenFile !== undefined ? (
+        <button type="button" className={className} onClick={openFile}>
+          {content}
+        </button>
+      ) : (
+        <div className={className}>{content}</div>
+      )}
+      {expanded && detailLines.length > 0 ? (
+        <>
+          <pre className="work-row__detail">{showAll ? detailLines.join("\n") : detailLines.slice(0, 40).join("\n")}</pre>
+          {detailLines.length > 40 ? (
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              onClick={() => {
+                setShowAll((value) => !value);
+              }}
+            >
+              {showAll ? "Show less" : "Show all"}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * WorkCard is the one collapsible Work block: a running header (spinner, elapsed,
+ * actions, current action) or the finished summary line with its status chip.
+ * Running work is expanded with the last four rows; the end collapses it unless
+ * the turn failed, and a user toggle wins for the rest of the session.
+ */
+function WorkCard({
+  view,
+  onOpenFile,
+  children,
+}: {
+  readonly view: TurnAnswerView;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly children?: React.ReactNode;
+}): React.ReactElement | null {
+  // A stored turn is complete when it reaches the page, so its Work starts
+  // expanded (the user can collapse it); a live turn auto-collapses at the end.
+  const [open, setOpen] = React.useState(view.open || view.rows.length === 0 || !view.header.running);
+  const userToggled = React.useRef(false);
+  const wasRunning = React.useRef(view.header.running);
+  React.useEffect(() => {
+    if (wasRunning.current && !view.header.running) {
+      wasRunning.current = false;
+      if (!userToggled.current) {
+        setOpen(view.header.chip === "failed" || view.header.chip === "cancelled");
+      }
+      return;
+    }
+    wasRunning.current = view.header.running;
+  }, [view.header.running, view.header.chip]);
+  if (view.rows.length === 0 && view.header.actionCount === 0) {
+    return <>{children}</>;
+  }
+  return (
+    <section className={cx("work", `work--${view.header.chip}`)} aria-label="Work">
+      <button
+        type="button"
+        className="work__header"
+        aria-expanded={open}
+        onClick={() => {
+          userToggled.current = true;
+          setOpen((value) => !value);
+        }}
+      >
+        {view.header.running ? (
+          <span className="work__spinner" aria-hidden="true" />
+        ) : (
+          <IconChevron className={cx("chevron", open && "chevron--open")} />
+        )}
+        <span className="work__title">{view.header.title}</span>
+        <span className={cx("work-chip", `work-chip--${view.header.chip}`)}>{chipLabel(view.header.chip)}</span>
+        {view.header.currentAction.length > 0 ? <span className="work__current">{view.header.currentAction}</span> : null}
+      </button>
+      {open ? (
+        <div className="work__body">
+          {children}
+          {view.rows.length > 0 ? (
+            <ul className="work__row-list">
+              {view.visibleRows.map((row) => (
+                <WorkRowLine key={row.id} row={row} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function AnswerFooter({
+  facts,
+  onCopy,
+}: {
+  readonly facts: AnswerFooterFacts;
+  readonly onCopy: (value: string) => void;
+}): React.ReactElement {
+  return (
+    <footer className="answer-footer" aria-label="Answer details">
+      <button type="button" className="button button--ghost button--small" onClick={() => onCopy(facts.markdownSource)}>
+        <IconCopy /> Copy answer
+      </button>
+      {facts.model.length > 0 ? <span className="answer-footer__model">{facts.model}</span> : null}
+      {facts.promptTokens !== null ? <span>{facts.promptTokens} prompt</span> : null}
+      {facts.completionTokens !== null ? <span>{facts.completionTokens} completion</span> : null}
+      <span>{facts.durationLabel}</span>
+      {facts.time.length > 0 ? <span>{facts.time}</span> : null}
+    </footer>
+  );
+}
+
 function turnDurationLabel(durationMs: number | null): string {
   if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) {
     return "";
@@ -881,7 +1066,17 @@ function TurnSummaryCard({
   );
 }
 
-function MessageRow({ message }: { readonly message: DisplayMessage }): React.ReactElement | null {
+function MessageRow({
+  message,
+  workspaceRoot = "",
+  onOpenFile,
+  resolveFileLinks,
+}: {
+  readonly message: DisplayMessage;
+  readonly workspaceRoot?: string;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly resolveFileLinks?: FileLinkResolver;
+}): React.ReactElement | null {
   const role = safeText(message?.role);
   const content = safeText(message?.content);
   const html = safeText(message?.html);
@@ -898,7 +1093,16 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
       <article className="message message--summary" aria-label="Finish summary">
         <span className="tag tag--plan">summary</span>
         <div className="message__body message__body--finish">
-          {html.length > 0 ? <MarkdownBlock html={html} /> : renderLiveAnswer(content)}
+          {html.length > 0 ? (
+            <MarkdownBlock
+              html={html}
+              {...(workspaceRoot.length > 0 ? { workspaceRoot } : {})}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ) : (
+            renderLiveAnswer(content)
+          )}
         </div>
       </article>
     );
@@ -975,7 +1179,12 @@ function MessageRow({ message }: { readonly message: DisplayMessage }): React.Re
       <div className="message__body">
         {html.length > 0 ? (
           // Server-sanitized markdown; fenced code becomes copyable CodeBlocks.
-          <MarkdownBlock html={html} />
+          <MarkdownBlock
+            html={html}
+            {...(workspaceRoot.length > 0 ? { workspaceRoot } : {})}
+            {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+            {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+          />
         ) : (
           <p>{content.length > 0 ? content : "(empty message)"}</p>
         )}
@@ -1244,6 +1453,9 @@ export function ChatView({
   loading,
   messages,
   activity,
+  workspaceRoot = "",
+  onOpenFile,
+  resolveFileLinks,
   plan,
   question,
   planApproved = false,
@@ -1336,6 +1548,62 @@ export function ChatView({
     void copyText(value);
   };
 
+  // WEB-32 A1: one pure model feeds the live and the stored render path.
+  const lastAssistantHtml = lastAssistant !== undefined ? safeText(lastAssistant.html) : "";
+  const answerMarkdown =
+    lastAssistant !== undefined
+      ? lastAssistantHtml.length > 0
+        ? plainText(lastAssistantHtml)
+        : safeText(lastAssistant.content)
+      : turnActive
+        ? safeText(streamText)
+        : "";
+  const modelName = safeText(safeArray(models ?? bootstrap.models)[0]?.model);
+  const liveAnswers: string[] = [];
+  for (const item of orderedLiveItems) {
+    if (item.kind === "answer") {
+      liveAnswers.push(item.text);
+    }
+  }
+  const workView = buildAnswerView({
+    sessionId: safeText(session.id),
+    actions: safeArray(session.actions),
+    liveActivity: activityItems
+      .filter((item): item is LiveActivity => item !== null && typeof item === "object")
+      .map((item) => ({
+      id: safeText(item.id),
+      tool: safeText(item.tool),
+      summary: safeText(item.summary),
+      status: safeText(item.status),
+      durationNs: typeof item.durationNs === "number" ? item.durationNs : null,
+      reason: safeText(item.reason),
+    })),
+    turnActive,
+    outcome:
+      outcome !== null && outcome !== undefined
+        ? {
+            status: outcome.status,
+            exitCode: outcome.exitCode,
+            ...(safeText(outcome.reason).length > 0 ? { reason: safeText(outcome.reason) } : {}),
+          }
+        : null,
+    turnSummary:
+      turnSummary !== null && turnSummary !== undefined
+        ? { files: safeArray(turnSummary.files), durationMs: turnSummary.durationMs }
+        : null,
+    model: modelName,
+    finishedAt:
+      safeText(session.updated_at).length > 0 && Number.isFinite(Date.parse(safeText(session.updated_at)))
+        ? new Date(safeText(session.updated_at))
+        : null,
+    answerMarkdown,
+    currentAction: safeText(busyLabel),
+    busyLabel,
+    stats,
+    durationMs: turnSummary !== null && turnSummary !== undefined ? turnSummary.durationMs : null,
+  });
+  const storedAnswer = turnActive ? undefined : lastAssistant;
+
   return (
     <div className="chat-column">
       <div
@@ -1368,9 +1636,29 @@ export function ChatView({
             <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
           </div>
         ) : null}
-        {rows.map((message, index) => (
-          <MessageRow key={`${safeText(message?.seq)}-${safeText(message?.role)}-${index}`} message={message} />
-        ))}
+        {rows
+          .filter((message) => safeText(message?.role) !== "assistant")
+          .map((message, index) => (
+            <MessageRow
+              key={`${safeText(message?.seq)}-${safeText(message?.role)}-${index}`}
+              message={message}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ))}
+        <WorkCard view={workView} {...(onOpenFile !== undefined ? { onOpenFile } : {})}>
+          {rows
+            .filter((message) => safeText(message?.role) === "assistant" && toolCallLines(message?.toolCalls).length > 0)
+            .map((message, index) => (
+              <MessageRow
+                key={`work-${safeText(message?.seq)}-${index}`}
+                message={message}
+                workspaceRoot={workspaceRoot}
+                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+              />
+            ))}
         <ActivityGroup
           activity={activityItems}
           busyLabel={busyLabel}
@@ -1429,20 +1717,8 @@ export function ChatView({
                   <AnsweredQuestionCard key={`answered-${index}`} item={{ question: item.question, label: item.label }} />
                 );
               }
-              return (
-                <AnswerPanel
-                  key={`answer-${index}`}
-                  regenerating={regenerating}
-                  regenerateUnavailable={regenerateUnavailable}
-                  turnActive={turnActive}
-                  text={item.text}
-                  html={null}
-                  streaming={turnActive}
-                  onCopy={copyValue}
-                  onRegenerate={onRegenerate}
-                  onOpenTrajectory={onOpenTrajectory}
-                />
-              );
+              // The answer is rendered after the Work card, never inside it.
+              return null;
             })}
           </div>
         ) : (
@@ -1455,21 +1731,97 @@ export function ChatView({
             ) : answeredQuestion !== null && shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode) ? (
               <AnsweredQuestionCard item={answeredQuestion} />
             ) : null}
-            {safeText(streamText).length > 0 ? (
-              <AnswerPanel
-                regenerating={regenerating}
-                regenerateUnavailable={regenerateUnavailable}
-                turnActive={turnActive}
-                text={safeText(streamText)}
-                html={null}
-                streaming={turnActive}
-                onCopy={copyValue}
-                onRegenerate={onRegenerate}
-                onOpenTrajectory={onOpenTrajectory}
-              />
-            ) : null}
           </>
         )}
+        </WorkCard>
+        <section className="answer-block" aria-label="Answer">
+          {workView.failureReason !== null ? (
+            <div className="answer__failure" role="alert">
+              <strong>Turn failed</strong>
+              <span>{workView.failureReason}</span>
+            </div>
+          ) : null}
+          {liveAnswers.map((text, index) => (
+            <AnswerPanel
+              key={`live-answer-${index}`}
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              turnActive={false}
+              text={text}
+              html={null}
+              streaming={false}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              onOpenTrajectory={onOpenTrajectory}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ))}
+          {turnActive && safeText(streamText).length > 0 ? (
+            <AnswerPanel
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              turnActive={turnActive}
+              text={safeText(streamText)}
+              html={null}
+              streaming={turnActive}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              onOpenTrajectory={onOpenTrajectory}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ) : null}
+          {storedAnswer !== undefined && safeText(storedAnswer.html).length > 0 ? (
+            <AnswerPanel
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              turnActive={turnActive}
+              text={plainText(safeText(storedAnswer.html))}
+              html={safeText(storedAnswer.html)}
+              streaming={false}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              onOpenTrajectory={onOpenTrajectory}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ) : storedAnswer !== undefined && safeText(storedAnswer.content).length > 0 ? (
+            <AnswerPanel
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              turnActive={turnActive}
+              text={safeText(storedAnswer.content)}
+              html={null}
+              streaming={false}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              onOpenTrajectory={onOpenTrajectory}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ) : !turnActive && liveAnswers.length === 0 && safeText(streamText).length > 0 ? (
+            <AnswerPanel
+              regenerating={regenerating}
+              regenerateUnavailable={regenerateUnavailable}
+              turnActive={false}
+              text={safeText(streamText)}
+              html={null}
+              streaming={false}
+              onCopy={copyValue}
+              onRegenerate={onRegenerate}
+              onOpenTrajectory={onOpenTrajectory}
+              workspaceRoot={workspaceRoot}
+              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+            />
+          ) : null}
+          {!turnActive ? <AnswerFooter facts={workView.footer} onCopy={copyValue} /> : null}
+        </section>
         {!turnActive ? <TurnSummaryCard summary={turnSummary ?? { files: [], commands: [], tests: [], durationMs: null, promptTokens: null, completionTokens: null, totalTokens: null, hasData: false }} onOpenChanges={onOpenChanges} /> : null}
         {!turnActive && lastAssistant !== undefined ? (
           <div className="action-row action-row--history">
