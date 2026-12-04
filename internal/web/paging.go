@@ -182,10 +182,15 @@ func actionCommand(a store.ActionRow, workspace string) string {
 		return ""
 	}
 	var args struct {
-		Cmd string `json:"cmd"`
+		Cmd     string `json:"cmd"`
+		Command string `json:"command"`
 	}
 	if err := json.Unmarshal(a.Args, &args); err != nil {
 		return ""
 	}
-	return displayCommand(args.Cmd, workspace)
+	command := args.Cmd
+	if strings.TrimSpace(command) == "" {
+		command = args.Command
+	}
+	return displayCommand(command, workspace)
 }
