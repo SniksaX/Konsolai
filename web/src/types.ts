@@ -165,6 +165,11 @@ export interface SessionDetail {
   readonly next_cursor?: string | null;
   /** Present while a turn is running in this session. */
   readonly active_turn?: ActiveTurn | null;
+  /**
+   * WEB-32b: a generated summary of the recorded actions, used as the Answer
+   * when the turn produced no final assistant message.
+   */
+  readonly answer_fallback?: { readonly text: string; readonly generated: boolean } | null;
   /** v0.8 R3: the session's approval mode, used by the composer selector. */
   readonly approval_mode?: ApprovalPolicy;
   /** v0.8 R5: the session workspace (cwd). */
@@ -411,6 +416,9 @@ export interface TurnEndedData {
   readonly exit_code: number;
   /** Sanitized human reason, sent by the server for failed and aborted turns. */
   readonly reason?: string;
+  /** WEB-32b: server-generated summary when the model produced no final text. */
+  readonly fallback_summary?: string;
+  readonly generated?: boolean;
 }
 
 /** The final frame of a turn, kept for the footer after the stream ends. */
