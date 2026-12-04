@@ -82,6 +82,26 @@ Cleanup is best-effort and bounded by a 5 s timeout: a store error prints `konso
 ```
 Fields that were not stored are `null`.
 
+## Session file preview (v0.7.1)
+Read-only, human-only routes used by the page's file links and right-panel preview. They sit behind the same token cookie, Host/Origin and CSP middleware as every other route, and no model tool exposes them.
+
+`GET /api/sessions/{id}/file?path=<relative-path>` → `200`
+```json
+{"path": "src/todo.ts", "size": 1240, "binary": false, "truncated": false, "language": "typescript", "text": "…file contents…"}
+```
+- `path` is always relative to the session workspace; `size` is the full file size.
+- Text is capped at the first 1 MiB (`truncated: true`, `size` unchanged). A non-image binary answers `binary: true` with empty text. A raster image (png/jpg/jpeg/gif/webp/bmp/ico) answers `binary: true`, `language: "image"`, and `text` is a `data:image/<type>;base64,…` URI for an `<img>` preview; SVG is returned as text (`language: "svg"`), never as an image document. `404` for an unknown session, `400` for a missing/unsafe path.
+- Confinement: the path is cleaned and joined to the session's stored workspace, then `EvalSymlinks` must still resolve inside that root; `..`, absolute paths, symlink escapes, `.git` internals and the existing sensitive read denylist (keys, `.env*`, `.netrc`, the secrets directory, `safety.extra_read_deny`) are refused. Refusals are generic and never echo the target or its contents.
+- Trace records one line with the session, relative path and size only; file contents are never logged.
+
+`POST /api/sessions/{id}/files/resolve` body `{"paths": ["src/todo.ts:42", "./src/todo.ts#L42", "src/todo.ts:42-60", …]}` → `200`
+```json
+{"resolved": [{"input": "src/todo.ts:42", "path": "src/todo.ts", "line_start": 42, "line_end": 42}]}
+```
+One batch per answer (bounded to 200 paths and 64 KiB); an unresolved or out-of-workspace input is omitted instead of failing the batch. `400` for a malformed body or too many paths, `404` for an unknown session.
+
+Action rows in the session detail were extended for WEB-31/31b: each action may carry `exit_code` (real process exit status, `null` when not recorded), `command` (the display form of a shell action with the workspace root shown as `.` and the home directory as `~`), and `duration_ms`; `last_reason` on a session (list/detail) is the persisted sanitized reason of its last failed turn, cleared by the next successful turn.
+
 ## Commands
 
 `GET /api/commands` → `200`
