@@ -68,6 +68,13 @@ func approvalOutsideWarning(display string) string {
 	return "⚠ outside the project: " + display
 }
 
+// previewWarnsOutsideProject reports whether one approval card already carries
+// the outside-project warning, whatever added it: any such approval must use the
+// never-auto question (WEB-33b).
+func previewWarnsOutsideProject(preview string) bool {
+	return strings.Contains(preview, "outside the project")
+}
+
 // pathWithin reports whether target is inside base (base itself counts).
 func pathWithin(base, target string) bool {
 	if base == "" || target == "" {
