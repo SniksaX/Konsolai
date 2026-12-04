@@ -118,7 +118,7 @@ func allowRemoteRun(t *testing.T, endpoint string, allowRemoteConfig bool, args 
 			return exitErr.ExitCode(), outBuf.String(), errBuf.String()
 		}
 		t.Fatalf("run konsolai: %v", err)
-	case <-time.After(30 * time.Second):
+	case <-time.After(scaledTestWait(30 * time.Second)):
 		_ = cmd.Process.Kill()
 		t.Fatal("konsolai did not finish within the deadline")
 	}
