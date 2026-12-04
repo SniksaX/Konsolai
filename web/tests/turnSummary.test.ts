@@ -158,3 +158,238 @@ test("WEB-31 test status comes from the exit code, not the output text", () => {
   assert.equal(failed.tests[0]?.detail, "exit 1");
   assert.equal(failed.commands[0]?.label, "cd . && bun test", "the server display command is shown");
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32 A1: the readable-answer work/answer model (pure; one model feeds the
+// live SSE view and the stored session view).
+// ---------------------------------------------------------------------------
+
+import {
+  actionKind,
+  actionVerb,
+  answerFooterFacts,
+  buildAnswerView,
+  buildWorkHeader,
+  defaultWorkOpen,
+  displayCommandText,
+  visibleWorkRows,
+} from "../src/answerView.ts";
+
+const ACTIONS = [
+  {
+    seq: 1,
+    tool: "read_file",
+    kind: "read",
+    decision: "allow",
+    is_error: false,
+    duration_ms: 20,
+    output: "package x",
+    command: "src/main.ts",
+  },
+  {
+    seq: 2,
+    tool: "run_shell",
+    kind: "run",
+    decision: "allow",
+    is_error: false,
+    duration_ms: 1200,
+    output: "ok",
+    command: "go test ./...",
+    exit_code: 0,
+  },
+  {
+    seq: 3,
+    tool: "write_file",
+    kind: "edit",
+    decision: "allow",
+    is_error: false,
+    duration_ms: 30,
+    output: "",
+    command: "src/new.ts",
+  },
+];
+
+test("WEB-32 A1 action kinds map to the one-line verbs", () => {
+  assert.equal(actionKind("read_file"), "read");
+  assert.equal(actionKind("list_files"), "list");
+  assert.equal(actionKind("grep"), "search");
+  assert.equal(actionKind("edit_file"), "edit");
+  assert.equal(actionKind("write_file"), "create");
+  assert.equal(actionKind("run_shell"), "run");
+  assert.equal(actionKind("ask_user"), "ask");
+  assert.equal(actionKind("mcp_unknown"), "other");
+  assert.equal(actionVerb("read"), "Read");
+  assert.equal(actionVerb("list"), "Listed");
+  assert.equal(actionVerb("search"), "Searched");
+  assert.equal(actionVerb("edit"), "Edited");
+  assert.equal(actionVerb("create"), "Created");
+  assert.equal(actionVerb("run"), "Ran");
+  assert.equal(actionVerb("ask"), "Asked");
+});
+
+test("WEB-32 B5 a raw JSON tool argument never reaches the row text", () => {
+  const raw = 'run_shell {"cmd":"ls -la","timeout_ms":30000}';
+  assert.equal(displayCommandText(raw), "ls -la");
+  assert.equal(displayCommandText('{"path":"src/a.ts","line":42}'), "src/a.ts");
+  assert.equal(displayCommandText("go build ./..."), "go build ./...");
+  assert.doesNotMatch(displayCommandText('{"unknown":{"deep":true}}'), /[{}"]/);
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: [
+      { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: null, command: "" },
+    ],
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: null,
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "",
+  });
+  assert.doesNotMatch(JSON.stringify(view.rows), /\{"cmd"/);
+});
+
+test("WEB-32 A1 the finished header counts actions and files", () => {
+  const header = buildWorkHeader({
+    rows: [],
+    actionCount: 2,
+    fileCount: 1,
+    running: false,
+    durationMs: 2000,
+    outcome: { status: "finished", exitCode: 0 },
+    currentAction: "",
+  });
+  assert.match(header.title, /Worked for 2\.0s/);
+  assert.match(header.title, /2 actions/);
+  assert.match(header.title, /1 file changed/);
+  assert.equal(header.chip, "ok");
+});
+
+test("WEB-32 A1 the running header shows elapsed, actions and the current action", () => {
+  const header = buildWorkHeader({
+    rows: [],
+    actionCount: 3,
+    fileCount: 0,
+    running: true,
+    durationMs: 1200,
+    outcome: null,
+    currentAction: "go test ./...",
+  });
+  assert.match(header.title, /Working for 1\.2s/);
+  assert.match(header.title, /3 actions/);
+  assert.equal(header.currentAction, "go test ./...");
+  assert.equal(header.chip, "running");
+});
+
+test("WEB-32 A1 failed and cancelled turns get their chip", () => {
+  const failed = buildWorkHeader({
+    rows: [],
+    actionCount: 1,
+    fileCount: 0,
+    running: false,
+    durationMs: 500,
+    outcome: { status: "failed", exitCode: 2, reason: "the build failed" },
+    currentAction: "",
+  });
+  assert.equal(failed.chip, "failed");
+  assert.match(failed.title, /exit 2/);
+  const cancelled = buildWorkHeader({
+    rows: [],
+    actionCount: 1,
+    fileCount: 0,
+    running: false,
+    durationMs: 500,
+    outcome: { status: "aborted", exitCode: 130 },
+    currentAction: "",
+  });
+  assert.equal(cancelled.chip, "cancelled");
+});
+
+test("WEB-32 A1 running work shows the last four rows and collapses at the end", () => {
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    id: `r${index}`,
+    kind: "run" as const,
+    verb: "Ran",
+    target: `cmd ${index}`,
+    command: `cmd ${index}`,
+    status: "ok" as const,
+    detail: "",
+    running: false,
+  }));
+  assert.deepEqual(visibleWorkRows(rows, true).map((row) => row.id), ["r3", "r4", "r5", "r6"]);
+  assert.equal(visibleWorkRows(rows, false).length, 7);
+  assert.equal(defaultWorkOpen(true, null), true);
+  assert.equal(defaultWorkOpen(false, { status: "finished", exitCode: 0 }), false);
+  assert.equal(defaultWorkOpen(false, { status: "failed", exitCode: 1 }), true);
+});
+
+test("WEB-32 A1 a failed turn puts its reason first in the answer", () => {
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: ACTIONS,
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "failed", exitCode: 2, reason: "the build failed on main.go" },
+    turnSummary: null,
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "## Result\n\nAll checks failed.",
+  });
+  assert.equal(view.failureReason, "the build failed on main.go");
+  assert.match(view.answerMarkdown, /All checks failed/);
+  assert.equal(view.rows.length, 3);
+});
+
+test("WEB-32 A1 the answer footer carries model, tokens, duration and time", () => {
+  const facts = answerFooterFacts({
+    model: "qwen3-coder",
+    stats: { steps: 2, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
+    durationMs: 4200,
+    finishedAt: new Date("2026-01-02T03:04:05Z"),
+    answerMarkdown: "the answer",
+  });
+  assert.equal(facts.model, "qwen3-coder");
+  assert.equal(facts.promptTokens, 1200);
+  assert.equal(facts.completionTokens, 300);
+  assert.equal(facts.durationLabel, "4.2s");
+  assert.match(facts.time, /2026-01-02/);
+  assert.equal(facts.markdownSource, "the answer");
+});
+
+test("WEB-32 live and stored turns build the same readable model", () => {
+  const stored = buildAnswerView({
+    sessionId: "s",
+    actions: ACTIONS,
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: { files: [{ path: "src/main.ts" }], durationMs: 2000 },
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "done",
+  });
+  const live = buildAnswerView({
+    sessionId: "s",
+    actions: [],
+    liveActivity: ACTIONS.map((action) => ({
+      id: `live-${action.seq}`,
+      tool: action.tool,
+      summary: action.command ?? "",
+      status: action.is_error ? "error" : "ok",
+      durationNs: (action.duration_ms ?? 0) * 1_000_000,
+      reason: null,
+    })),
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: { files: [{ path: "src/main.ts" }], durationMs: 2000 },
+    model: "qwen",
+    finishedAt: null,
+    answerMarkdown: "done",
+  });
+  assert.deepEqual(
+    stored.rows.map((row) => [row.verb, row.target]),
+    live.rows.map((row) => [row.verb, row.target]),
+  );
+  assert.deepEqual(stored.header.chip, live.header.chip);
+  assert.deepEqual(stored.footer, live.footer);
+});
