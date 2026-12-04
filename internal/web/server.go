@@ -714,7 +714,12 @@ type actionJSON struct {
 	Decision   any    `json:"decision"`
 	IsError    any    `json:"is_error"`
 	DurationMS any    `json:"duration_ms"`
-	Output     string `json:"output"`
+	// ExitCode is the process exit status when the action recorded one.
+	ExitCode any `json:"exit_code"`
+	// Command is the display form of a shell action's command: the workspace
+	// root is ".", the home directory "~", one line, capped (display only).
+	Command string `json:"command,omitempty"`
+	Output  string `json:"output"`
 	// The output is capped in the API view only; the stored row is untouched.
 	OutputTruncated bool `json:"output_truncated"`
 	OutputBytes     int  `json:"output_bytes"`
@@ -775,7 +780,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		"approval_mode": sess.ApprovalMode,
 		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
-		"actions": pageActionRows(acts), "file_changes": pageFileChangeRows(changes),
+		"actions": pageActionRows(acts, sess.CWD), "file_changes": pageFileChangeRows(changes),
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
