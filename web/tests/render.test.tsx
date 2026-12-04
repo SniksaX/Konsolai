@@ -3135,3 +3135,204 @@ test("WEB-32 A2 hostile answer markup renders safely", () => {
   assert.match(rendered, /rel="noopener noreferrer"/);
   assert.match(rendered, /table-scroll/);
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32 A1: the readable work card, answer block and footer.
+// ---------------------------------------------------------------------------
+
+const WORK_SESSION = {
+  ...SESSION,
+  actions: [
+    { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "package x", command: "src/main.ts" },
+    { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "ok", command: "go test ./...", exit_code: 0 },
+    { seq: 3, tool: "write_file", kind: "edit", decision: "allow", is_error: false, duration_ms: 30, output: "", command: "src/new.ts" },
+  ],
+} as unknown as SessionDetail;
+
+function workProps(overrides: Partial<ChatViewProps> = {}): ChatViewProps {
+  return chatProps({
+    session: WORK_SESSION,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: {
+      files: [{ path: "src/new.ts", added: 2, removed: 0, isNew: true, isDeleted: false }],
+      commands: [],
+      tests: [],
+      durationMs: 2000,
+      promptTokens: 1200,
+      completionTokens: 300,
+      totalTokens: 1500,
+      hasData: true,
+    },
+    stats: { steps: 3, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
+    ...overrides,
+  } as never);
+}
+
+test("WEB-32 A1 the stored turn renders one work card with verbs and no raw JSON", () => {
+  const html = renderToString(React.createElement(ChatView, workProps()));
+  assert.match(html, /class="[^"]*work[^"]*"/);
+  assert.match(html, /Worked for 2\.0s/);
+  assert.match(html, /3 actions/);
+  assert.match(html, /1 file changed/);
+  assert.match(html, /work-chip--ok/);
+  assert.match(html, /work-row--read/);
+  assert.match(html, /work-row--run/);
+  assert.match(html, />Read</);
+  assert.match(html, />Ran</);
+  assert.match(html, />Created</);
+  assert.match(html, /go test \.\/\.\.\./);
+  // B5: raw tool arguments never reach the page.
+  assert.doesNotMatch(html, /\{"cmd"/);
+});
+
+test("WEB-32 B5 a raw JSON command on an action is shown as its display command", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      workProps({
+        session: {
+          ...WORK_SESSION,
+          actions: [
+            { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: 'run_shell {"cmd":"ls -la","timeout_ms":30000}' },
+          ],
+        } as never,
+      }),
+    ),
+  );
+  assert.match(html, /ls -la/);
+  assert.doesNotMatch(html, /\{"cmd"/);
+  assert.doesNotMatch(html, /timeout_ms/);
+});
+
+test("WEB-32 A1 the running work card is expanded with the last four actions", () => {
+  const activity = Array.from({ length: 6 }, (_, index) => ({
+    id: `a${index}`,
+    tool: index % 2 === 0 ? "run_shell" : "read_file",
+    summary: index === 5 ? "go build ./..." : `cmd ${index}`,
+    status: "ok",
+    meta: null,
+    durationNs: 1_000_000,
+    reason: null,
+    inPlan: false,
+  }));
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      chatProps({ activity, turnActive: true, busyLabel: "go build ./...", outcome: null, liveCounts: { messages: 2, actions: 6 } } as never),
+    ),
+  );
+  assert.match(html, /Working for/);
+  assert.match(html, /go build \.\/\.\.\./);
+  assert.match(html, /work__spinner/);
+  assert.match(html, /6 actions/);
+  // Only the last four rows are visible while running.
+  assert.doesNotMatch(html, />cmd 0</);
+  assert.doesNotMatch(html, />cmd 1</);
+  assert.match(html, />cmd 4</);
+});
+
+test("WEB-32 A1 a failed turn shows the reason first in the answer and the failed chip", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      chatProps({
+        session: WORK_SESSION,
+        outcome: { status: "failed", exitCode: 2, reason: "the build failed on main.go" },
+        turnSummary: null,
+      } as never),
+    ),
+  );
+  assert.match(html, /work-chip--failed/);
+  assert.match(html, /exit 2/);
+  assert.match(html, /answer__failure/);
+  const failure = html.indexOf("answer__failure");
+  const answerBody = html.indexOf("markdown");
+  assert.ok(failure >= 0 && (answerBody < 0 || failure < answerBody), "the failure card comes before the answer body");
+  assert.match(html, /the build failed on main\.go/);
+});
+
+test("WEB-32 A1 the answer footer carries copy, model, tokens, duration and time, with no thumbs", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      workProps({
+        stats: { steps: 3, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
+        turnSummary: {
+          files: [],
+          commands: [],
+          tests: [],
+          durationMs: 4200,
+          promptTokens: 1200,
+          completionTokens: 300,
+          totalTokens: 1500,
+          hasData: true,
+        },
+      } as never),
+    ),
+  );
+  assert.match(html, /class="[^"]*answer-footer/);
+  assert.match(html, /Copy answer/);
+  assert.match(html, /qwen3-coder-30b/);
+  assert.match(html, /1200 prompt/);
+  assert.match(html, /300 completion/);
+  assert.match(html, /4\.2s/);
+  assert.doesNotMatch(html, /thumb|thumbs|share/i);
+});
+
+test("WEB-32 A1 file links in the answer expose the workspace root and click callback", () => {
+  const html = renderToString(
+    React.createElement(
+      ChatView,
+      workProps({
+        workspaceRoot: "/tmp/work",
+        onOpenFile: () => undefined,
+        messages: [
+          { seq: 1, role: "user", content: "look", html: null, live: false },
+          {
+            seq: 2,
+            role: "assistant",
+            content: "see src/main.ts:12",
+            html: "<p>see <code>src/main.ts:12</code></p>",
+            live: false,
+          },
+        ],
+      } as never),
+    ),
+  );
+  assert.match(html, /class="file-link"/);
+  assert.match(html, /data-file-path="src\/main\.ts"/);
+  assert.match(html, /data-line-start="12"/);
+});
+
+test("WEB-32 live and stored turns render the same work header and rows", () => {
+  const stored = renderToString(React.createElement(ChatView, workProps()));
+  const live = renderToString(
+    React.createElement(
+      ChatView,
+      chatProps({
+        session: { ...SESSION, actions: [] } as never,
+        outcome: { status: "finished", exitCode: 0 },
+        turnSummary: {
+          files: [],
+          commands: [],
+          tests: [],
+          durationMs: 2000,
+          promptTokens: null,
+          completionTokens: null,
+          totalTokens: null,
+          hasData: true,
+        },
+        activity: [
+          { id: "a1", tool: "read_file", summary: "src/main.ts", status: "ok", meta: null, durationNs: 20_000_000, reason: null, inPlan: false },
+          { id: "a2", tool: "run_shell", summary: "go test ./...", status: "ok", meta: null, durationNs: 120_000_000, reason: null, inPlan: false },
+          { id: "a3", tool: "write_file", summary: "src/new.ts", status: "ok", meta: null, durationNs: 30_000_000, reason: null, inPlan: false },
+        ],
+      } as never),
+    ),
+  );
+  const extract = (html: string): readonly string[] =>
+    (html.match(/<span class="work-row__verb[^"]*">[^<]*<\/span>/g) ?? []).concat(html.match(/Worked for [^<]*/g) ?? []);
+  assert.deepEqual(extract(live), extract(stored).slice(0, extract(live).length));
+  assert.match(live, /Worked for 2\.0s/);
+  assert.match(stored, /Worked for 2\.0s/);
+});
