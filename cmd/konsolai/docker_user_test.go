@@ -17,7 +17,7 @@ func TestDockerArbitraryUser(t *testing.T) {
 	lockCompose(t)
 	root := moduleRoot(t)
 	ctxDir := trackedContext(t, root)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(20*time.Minute))
 	defer cancel()
 	if out, err := dockerCombined(ctx, "build", "--target", "base", "-t", "konsolai:dev", ctxDir); err != nil {
 		t.Fatalf("build base: %v\n%s", err, out)
