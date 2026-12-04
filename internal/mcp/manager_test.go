@@ -187,7 +187,7 @@ func TestManagerConcurrencyCap(t *testing.T) {
 	}()
 	select {
 	case <-entered:
-	case <-time.After(10 * time.Second):
+	case <-time.After(scaledMCPWait(10 * time.Second)):
 		t.Fatal("the gate tool never ran")
 	}
 
