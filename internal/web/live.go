@@ -161,7 +161,21 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	} else if end.status == "aborted" || end.status == "refused" {
 		endLevel = trace.LevelWarn
 	}
-	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
+	// WEB-33 footer: the wall time of the turn (start of the turn to now), never
+	// the model+tool sum; the token sums come from the core's stats_ready
+	// payload (summed over every provider call of the turn).
+	end.durationMS = time.Since(lt.startedAt).Milliseconds()
+	// The token footer sums the recorded llm_calls of this turn (the same source
+	// the reloaded session detail uses). The stats_ready payload is a fallback
+	// for a turn whose calls are not readable from the store.
+	end.promptTokens, end.completionTokens = s.turnTokenTotals(tctx, lt.session)
+	if end.promptTokens == 0 && end.completionTokens == 0 {
+		if stats := sink.turnStats(); stats != nil {
+			end.promptTokens = stats.PromptTokens
+			end.completionTokens = stats.CompletionTokens
+		}
+	}
+	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", end.durationMS)
 	fallback := s.turnEndedFallback(tctx, lt, end, sink.sawAnswerText())
 	lt.publishEnded(end, fallback)
 	// Free the session's active slot before the final frame is published: once a
@@ -397,6 +411,42 @@ type turnEnd struct {
 	status   string
 	exitCode int
 	reason   string
+	// WEB-33 footer facts: the turn's WALL duration (not model+tool) and the
+	// token sums over every provider call, filled in right before publishing.
+	durationMS       int64
+	promptTokens     int
+	completionTokens int
+}
+
+// turnTokenTotals sums the recorded prompt/completion tokens over the newest
+// turn's provider calls. A store error keeps zero (the footer then shows the
+// stats_ready fallback or no tokens, never an invented value).
+func (s *Server) turnTokenTotals(ctx context.Context, sessionID string) (prompt, completion int) {
+	if s == nil || s.opts.Sessions == nil || sessionID == "" {
+		return 0, 0
+	}
+	calls, err := s.opts.Sessions.ListLLMCalls(ctx, sessionID)
+	if err != nil {
+		return 0, 0
+	}
+	lastTurn := 0
+	for _, call := range calls {
+		if call.Turn > lastTurn {
+			lastTurn = call.Turn
+		}
+	}
+	for _, call := range calls {
+		if call.Turn != lastTurn {
+			continue
+		}
+		if call.PromptTokens != nil {
+			prompt += *call.PromptTokens
+		}
+		if call.CompletionTokens != nil {
+			completion += *call.CompletionTokens
+		}
+	}
+	return prompt, completion
 }
 
 // turnEndedData is the wire payload of a turn_ended frame. The fallback fields
@@ -408,11 +458,17 @@ type turnEndedData struct {
 	Reason          string `json:"reason,omitempty"`
 	FallbackSummary string `json:"fallback_summary,omitempty"`
 	Generated       bool   `json:"generated,omitempty"`
+	// WEB-33: the footer values. duration_ms is the turn WALL time; the token
+	// fields are sums over the turn's provider calls.
+	DurationMS       int64 `json:"duration_ms,omitempty"`
+	PromptTokens     int   `json:"prompt_tokens,omitempty"`
+	CompletionTokens int   `json:"completion_tokens,omitempty"`
 }
 
 // publishEnded publishes the single turn_ended frame of the turn.
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
-	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason}
+	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
+		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
@@ -633,6 +689,10 @@ type webSink struct {
 	// streamed answer or the final answer), so the turn_ended fallback summary
 	// is only built when the turn produced no answer at all.
 	answerEmitted bool
+	// stats is the last stats_ready payload: the core sums the prompt and
+	// completion tokens over EVERY provider call of the turn, so the footer
+	// reads the sums from here (never 0 when the calls reported usage).
+	stats *event.Stats
 }
 
 // maxCapturedError bounds the turn's captured error text.
@@ -678,6 +738,14 @@ func (w *webSink) sawAnswerText() bool {
 	return w.answerEmitted
 }
 
+// turnStats returns the last stats_ready payload of the turn (nil when the
+// turn ended before the core emitted one).
+func (w *webSink) turnStats() *event.Stats {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.stats
+}
+
 func (w *webSink) recordEnded(e event.TurnEnded) {
 	w.mu.Lock()
 	if w.ended == nil {
@@ -704,6 +772,11 @@ func (w *webSink) Emit(e event.Event) {
 			w.answerEmitted = true
 			w.mu.Unlock()
 		}
+	case event.StatsReady:
+		stats := typed.Stats
+		w.mu.Lock()
+		w.stats = &stats
+		w.mu.Unlock()
 	case event.TurnEnded:
 		w.recordEnded(typed)
 		return
@@ -1240,7 +1313,9 @@ func displayCommand(cmd, workspace string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
 		cmd = strings.ReplaceAll(cmd, home, "~")
 	}
-	cmd = strings.Join(strings.Fields(cmd), " ")
+	// WEB-33: the display command is EXACT except the workspace/home prefixes
+	// above and the 120-rune cap: quotes, $vars and interior whitespace are
+	// preserved (no strings.Fields collapsing).
 	return truncateRunes(cmd, 120)
 }
 
