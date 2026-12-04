@@ -201,6 +201,7 @@
       "data": {
         "data": {
           "id": "plan-1",
+          "mode": "plan",
           "notes": true,
           "summary": "plan: write and run a script",
           "tool": "propose_plan"
@@ -217,6 +218,7 @@
           "duration_ns": 0,
           "id": "plan-1",
           "meta": "plan",
+          "name": "propose_plan",
           "ok": true
         },
         "type": "tool_finished",
@@ -307,6 +309,7 @@
         "data": {
           "id": "w1",
           "in_plan": true,
+          "mode": "mutating",
           "notes": true,
           "summary": "write tool.sh (27 B, new)",
           "tool": "write_file"
@@ -323,6 +326,7 @@
           "duration_ns": 0,
           "id": "w1",
           "meta": "27 B",
+          "name": "write_file",
           "ok": true
         },
         "type": "tool_finished",
@@ -429,8 +433,10 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "args": "sh tool.sh run",
           "id": "s1",
           "in_plan": true,
+          "mode": "mutating",
           "notes": true,
           "summary": "run: sh tool.sh run",
           "tool": "run_shell"
@@ -478,8 +484,10 @@
       "data": {
         "data": {
           "duration_ns": 0,
+          "exit_code": 0,
           "id": "s1",
           "meta": "exit 0",
+          "name": "run_shell",
           "ok": true
         },
         "type": "tool_finished",
