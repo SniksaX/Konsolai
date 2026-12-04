@@ -547,3 +547,43 @@ test("WEB-33 the footer uses the wall duration and non-zero summed tokens", () =
   assert.equal(facts.promptTokens, 1200);
   assert.equal(facts.completionTokens, 300);
 });
+
+
+test("WEB-33 Created and Edited rows carry the merged file-change counts", () => {
+  const adds = Array.from({ length: 22 }, (_, index) => `+line ${index}`).join("\n");
+  const summary = buildTurnSummary({
+    fileChanges: [
+      { path: "src/db.ts", existed: false, before_hash: null, after_hash: "a", diff: `--- /dev/null\n+++ b/src/db.ts\n${adds}` },
+      { path: "src/routes.ts", existed: true, before_hash: "a", after_hash: "b", diff: "--- a\n+++ b\n-old1" },
+      { path: "src/routes.ts", existed: true, before_hash: "b", after_hash: "c", diff: "--- a\n+++ b\n-old2" },
+    ] as never,
+    actions: [],
+    events: [],
+    stats: null,
+  });
+  assert.equal(summary.files.find((file) => file.path === "src/routes.ts")?.removed, 2);
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: [
+      { seq: 1, tool: "write_file", kind: "write", decision: "allow", is_error: false, duration_ms: 1, output: "", command: "src/db.ts" },
+      { seq: 2, tool: "edit_file", kind: "edit", decision: "allow", is_error: false, duration_ms: 1, output: "", command: "./src/routes.ts" },
+      { seq: 3, tool: "edit_file", kind: "edit", decision: "allow", is_error: false, duration_ms: 1, output: "", command: "src/other.ts" },
+    ] as never,
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: null,
+    model: "m",
+    finishedAt: null,
+    answerMarkdown: "",
+    fileChanges: summary.files,
+  });
+  const created = view.rows.find((row) => row.verb === "Created");
+  const edited = view.rows.find((row) => row.target.includes("routes"));
+  const unrecorded = view.rows.find((row) => row.target.includes("other"));
+  assert.equal(created?.added, 22);
+  assert.equal(edited?.removed, 2);
+  assert.equal(edited?.added, undefined);
+  assert.equal(unrecorded?.added, undefined);
+  assert.equal(unrecorded?.removed, undefined);
+});
