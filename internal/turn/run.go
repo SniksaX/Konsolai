@@ -3,6 +3,7 @@ package turn
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -65,6 +67,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
+	r.lastReason = ""
 	// One runtime per core: clients and the MCP runtime share this runner's
 	// corestate, so a policy memory never leaks between two cores.
 	r.Client.SetRuntime(r.Runtime)
@@ -354,7 +357,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		})
 	}
 	return Result{
-		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Answer: answer,
+		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Answer: answer,
 		PromptTokens: ptok, Window: r.LastWindow,
 	}
 }
@@ -667,12 +670,18 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			return 3, "", tok, true
 		}
 		if errors.Is(err, agent.ErrMaxSteps) {
+			r.lastReason = stepLimitReason(cfg.MaxSteps)
 			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
 			return 4, "", tok, true
 		}
 		if errors.Is(err, agent.ErrRejected) {
+			checks := lastCheckActions(ctx, mem, sessionID)
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
+		}
+		if errors.Is(err, agent.ErrNoAnswer) {
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, nil, cwd)
 		}
 		if errors.Is(err, agent.ErrRefused) {
 			// The answer already states the refusal; the one-shot run exits with
@@ -1251,4 +1260,88 @@ func LooksLikeGreeting(text string) bool {
 // turnStatsEvent maps the turn's agent stats onto the typed event payload.
 func turnStatsEvent(st agent.Stats, intentName string) event.Stats {
 	return agent.EventStats(st, intentName)
+}
+
+// stepLimitReason names the step-limit class explicitly.
+func stepLimitReason(maxSteps int) string {
+	if maxSteps < 1 {
+		maxSteps = 1
+	}
+	return fmt.Sprintf("step limit reached (%d steps)", maxSteps)
+}
+
+// failureReasonFor is the specific exit-5/exit-4 reason: the last failing check
+// names its command and exit code, otherwise a repeated rejection or a silent
+// model stop says the model stopped without finishing.
+func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd string) string {
+	if errors.Is(err, agent.ErrMaxSteps) {
+		return stepLimitReason(maxSteps)
+	}
+	if errors.Is(err, agent.ErrRejected) {
+		if cmd, code, ok := lastFailedCheck(checks, cwd); ok {
+			return fmt.Sprintf("checks failed: %s (exit %d)", cmd, code)
+		}
+	}
+	if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrNoAnswer) {
+		return "model stopped without finishing"
+	}
+	return ""
+}
+
+// lastCheckActions reads the last stored actions of the turn so its reason can
+// name a failing check; a missing/unavailable store simply yields none.
+func lastCheckActions(ctx context.Context, mem *memory.Guard, sessionID string) []store.ActionRow {
+	if mem == nil || sessionID == "" {
+		return nil
+	}
+	svc := mem.Service()
+	if svc == nil {
+		return nil
+	}
+	acts, _, err := svc.ListActionsPage(ctx, sessionID, 20)
+	if err != nil {
+		return nil
+	}
+	return acts
+}
+
+// lastFailedCheck picks the newest run_shell action with a recorded non-zero
+// exit code and returns its display command (workspace as ".", home as "~",
+// one line) plus the code. Output text is never inspected.
+func lastFailedCheck(checks []store.ActionRow, cwd string) (string, int, bool) {
+	for i := len(checks) - 1; i >= 0; i-- {
+		action := checks[i]
+		if action.Tool != "run_shell" || action.ExitCode == nil || *action.ExitCode == 0 {
+			continue
+		}
+		var args struct {
+			Cmd string `json:"cmd"`
+		}
+		if err := json.Unmarshal(action.Args, &args); err != nil || strings.TrimSpace(args.Cmd) == "" {
+			continue
+		}
+		return displayCheckCommand(args.Cmd, cwd), *action.ExitCode, true
+	}
+	return "", 0, false
+}
+
+// displayCheckCommand shortens a command for the reason: the workspace root is
+// ".", the home directory "~", one line and a short cap (display only).
+func displayCheckCommand(cmd, cwd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cwd != "" {
+		if clean := filepath.Clean(cwd); clean != "" && clean != "/" {
+			cmd = strings.ReplaceAll(cmd, clean, ".")
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
+		cmd = strings.ReplaceAll(cmd, home, "~")
+	}
+	cmd = tools.CommandHeadline(cmd)
+	cmd = strings.Join(strings.Fields(cmd), " ")
+	runes := []rune(cmd)
+	if len(runes) > 80 {
+		cmd = string(runes[:79]) + "…"
+	}
+	return cmd
 }
