@@ -122,9 +122,14 @@ type AnswerEnded struct {
 
 // ToolStarted announces a tool call.
 type ToolStarted struct {
-	ID          string `json:"id"`
-	Tool        string `json:"tool"`
-	Summary     string `json:"summary,omitempty"`
+	ID      string `json:"id"`
+	Tool    string `json:"tool"`
+	Summary string `json:"summary,omitempty"`
+	// Mode is the tool's action mode: readonly, mutating, plan or final.
+	Mode string `json:"mode,omitempty"`
+	// Args is the short argument summary used by the trace (run_shell: the
+	// command); the trace truncates and redacts it.
+	Args        string `json:"args,omitempty"`
 	InPlan      bool   `json:"in_plan,omitempty"`
 	OutsidePlan bool   `json:"outside_plan,omitempty"`
 	// ApprovedAll marks a mutating call outside the plan that approve-all
@@ -140,10 +145,16 @@ type ToolStarted struct {
 
 // ToolFinished reports a completed tool call.
 type ToolFinished struct {
-	ID       string        `json:"id"`
-	OK       bool          `json:"ok"`
-	Summary  string        `json:"summary,omitempty"`
-	Meta     string        `json:"meta,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	OK      bool   `json:"ok"`
+	Summary string `json:"summary,omitempty"`
+	Meta    string `json:"meta,omitempty"`
+	// ExitCode is the process exit status when the tool ran one (nil when the
+	// tool has no process or the code was not recorded).
+	ExitCode *int `json:"exit_code,omitempty"`
+	// Error is the first meaningful failure line (empty on success).
+	Error    string        `json:"error,omitempty"`
 	Duration time.Duration `json:"duration_ns"`
 }
 
