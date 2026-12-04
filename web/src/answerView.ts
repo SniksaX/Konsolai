@@ -431,16 +431,23 @@ function sanitizeReason(reason: unknown): string {
 }
 
 function fileCountOf(rows: readonly WorkRow[], summary: AnswerTurnSummaryLike | null): number {
+  // The session's own file changes are the "K files changed" fact when the
+  // server has them (WEB-24 F12 summary); only a bare live view falls back to
+  // the file paths seen in the work rows.
+  const summaryPaths = new Set<string>();
+  for (const file of summary?.files ?? []) {
+    const path = typeof file.path === "string" ? file.path.trim() : "";
+    if (path.length > 0) {
+      summaryPaths.add(path);
+    }
+  }
+  if (summaryPaths.size > 0) {
+    return summaryPaths.size;
+  }
   const paths = new Set<string>();
   for (const row of rows) {
     if (row.filePath !== undefined && row.filePath.length > 0) {
       paths.add(row.filePath);
-    }
-  }
-  for (const file of summary?.files ?? []) {
-    const path = typeof file.path === "string" ? file.path.trim() : "";
-    if (path.length > 0) {
-      paths.add(path);
     }
   }
   return paths.size;
