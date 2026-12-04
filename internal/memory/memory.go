@@ -223,7 +223,8 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 		if err := s.RecordAction(ctx, store.ActionIn{
 			SessionID: r.sessionID, Seq: seq, Tool: a.Tool, Args: a.Args,
 			Kind: a.Kind.String(), Decision: a.Decision, RejectReason: a.RejectReason,
-			IsError: a.IsError, Meta: a.Meta, Duration: a.Duration, StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, Output: a.Output,
+			IsError: a.IsError, Meta: store.ActionMetaWithExitCode(a.Meta, a.ExitCode), Duration: a.Duration,
+			StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, Output: a.Output,
 		}); err != nil {
 			return err
 		}
