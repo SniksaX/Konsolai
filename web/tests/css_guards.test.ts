@@ -902,3 +902,47 @@ test("T4 index.html links the shared SVG mark", () => {
   const source = readFileSync(join(webRoot, "index.html"), "utf8");
   assert.match(source, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg"\s*\/?>/, "index.html must advertise /favicon.svg");
 });
+
+
+// ---------------------------------------------------------------------------
+// WEB-32b: no horizontal scroll outside tables and code; the readable-answer
+// columns can always shrink (min-width: 0 / minmax(0, 1fr)).
+// ---------------------------------------------------------------------------
+
+function readableCss(): { readonly text: string; readonly css: string } {
+  const readable = readFileSync(join(here, "..", "src", "styles.css"), "utf8");
+  const app = readFileSync(join(stylesDir, "app.css"), "utf8");
+  return { text: readable, css: `${readable}\n${app}` };
+}
+
+function declarationsOf(css: string, selector: string): readonly string[] {
+  const found: string[] = [];
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectorList = (match[1] as string).split(",").map((part) => part.trim());
+    if (selectorList.includes(selector)) {
+      found.push((match[2] as string).replace(/\s+/g, " "));
+    }
+  }
+  return found;
+}
+
+test("WEB-32b layout: chat, work, answer and file view columns can shrink", () => {
+  const { text, css } = readableCss();
+  for (const selector of [".chat", ".chat-column", ".work", ".answer-block", ".file-view", ".file-view__scroll"]) {
+    const escaped = selector.replace(/\./g, "\\.");
+    const rule = new RegExp(`${escaped}[\\s\\S]{0,220}?min-width:\\s*0`).exec(css);
+    assert.ok(rule !== null, `${selector} must allow shrinking (min-width: 0)`);
+  }
+  assert.match(text, /minmax\(0, 1fr\)|minmax\(0,1fr\)/, "the file-view/readable grid uses minmax(0, 1fr)");
+  // Only tables, code and the file-view code region scroll horizontally.
+  const autoSelectors: string[] = [];
+  for (const match of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (/overflow-x\s*:\s*auto/.test(match[2] as string)) {
+      autoSelectors.push((match[1] as string).trim());
+    }
+  }
+  assert.ok(autoSelectors.some((selector) => selector.includes("table-scroll")), "tables scroll in their own scroller");
+  for (const selector of autoSelectors) {
+    assert.match(selector, /table-scroll|\.code-block__pre|pre|code|file-view__scroll/, `unexpected horizontal scroller: ${selector}`);
+  }
+});
