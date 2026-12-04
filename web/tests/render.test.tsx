@@ -3402,3 +3402,73 @@ test("WEB-32b a generated fallback renders as the Answer with its muted note", (
   assert.match(final, /REAL_ANSWER/);
   assert.doesNotMatch(final, /Summary generated from the recorded actions/);
 });
+
+
+// ---------------------------------------------------------------------------
+// WEB-32b: narration order live vs stored, and the local-service question card.
+// ---------------------------------------------------------------------------
+
+test("WEB-32b live and stored turns render the same narration order", () => {
+  const messages = [
+    { seq: 0, role: "user", content: "do it", html: null, live: false },
+    { seq: 2, role: "assistant", content: "INTRO_NARRATION", html: null, live: false },
+    { seq: 4, role: "assistant", content: "FINAL_ANSWER", html: "<p>FINAL_ANSWER</p>", live: false },
+  ];
+  const actions = [
+    { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "go build" },
+    { seq: 3, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "src/x.ts" },
+  ];
+  const activity = [
+    { id: "a1", tool: "run_shell", summary: "go build", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
+    { id: "a2", tool: "read_file", summary: "src/x.ts", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
+  ];
+  const stored = renderChat({ session: { ...SESSION, actions }, messages } as never);
+  // The live path uses the same turn data while the stream is arriving; the
+  // pure model test above additionally covers the activity-only live source.
+  const live = renderChat({ session: { ...SESSION, actions }, messages, activity } as never);
+  const sequence = (html: string): readonly string[] => {
+    const work = html.slice(html.indexOf('class="work'), html.indexOf("</section>", html.indexOf('class="work')));
+    const matches = [...work.matchAll(/<span class="work-row__verb">([^<]*)<\/span>|<p class="work-row work-row--narration">([^<]*)<\/p>/g)];
+    return matches.map((match) => `R:${match[1] ?? ""}`.replace("R:", "") === "" ? `N:${match[2] ?? ""}` : `R:${match[1]}`);
+  };
+  assert.deepEqual(sequence(stored), sequence(live));
+  assert.equal(sequence(stored).includes("N:INTRO_NARRATION"), true);
+  assert.equal(sequence(stored).filter((item) => item === "N:FINAL_ANSWER").length, 0, "the final answer is not narration");
+  // Normalized rendered work markup: strip ids/whitespace and compare the
+  // narration + row lines of both paths.
+  const normalize = (html: string): string =>
+    html
+      .replace(/id="[^"]*"/g, "")
+      .replace(/data-[a-z-]+="[^"]*"/g, "")
+      .replace(/<!--.*?-->/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const lines = (html: string): string =>
+    [...html.matchAll(/<li><(?:div|button|p)[^>]*work-row[^>]*>[\s\S]*?<\/li>/g)]
+      .map((match) => normalize(match[0]).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+      .join("|");
+  assert.equal(lines(stored), lines(live));
+  assert.match(stored, /FINAL_ANSWER/);
+});
+
+test("WEB-32b the local-service question card offers exactly three choices and collapses when answered", () => {
+  const question = {
+    question_id: "q-local",
+    kind: "local_service",
+    title: "Start the local service?",
+    detail: "the model endpoint is not running",
+    choices: [
+      { label: "Start it and retry", decision: "approve" },
+      { label: "Continue without this check", decision: "approve" },
+      { label: "Stop", decision: "reject" },
+    ],
+  };
+  const html = renderChat({ question } as never);
+  for (const label of ["Start it and retry", "Continue without this check", "Stop"]) {
+    assert.equal((html.match(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) ?? []).length, 1, label);
+  }
+  const answered = renderChat({ question: null, answeredQuestion: { question, label: "Continue without this check" } } as never);
+  assert.match(answered, /card--answered/);
+  assert.match(answered, /Continue without this check/);
+  assert.equal(answered.includes("Start it and retry"), false, "the choices are gone once answered");
+});
