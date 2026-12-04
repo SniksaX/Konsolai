@@ -454,3 +454,96 @@ test("WEB-32b live and stored fixtures build the same narration order", () => {
   assert.deepEqual(order(stored.rows), order(live.rows));
   assert.deepEqual(order(live.rows), ["R:go build", "N:NARR_ONE", "R:src/x.ts", "N:NARR_TWO"]);
 });
+
+
+// ---------------------------------------------------------------------------
+// WEB-33: exact commands, real outcomes, merged file lines and the footer.
+// ---------------------------------------------------------------------------
+
+test("WEB-33 the display command is exact: quotes, $vars and spaces stay", () => {
+  const e = 'bun -e \'import { x } from "./a.ts"\'';
+  const tmp = 'TMPROOT="$tmp"';
+  assert.equal(displayCommandText(e), e);
+  assert.equal(displayCommandText(tmp), tmp);
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: [{ seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: e } as never],
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: null,
+    model: "m",
+    finishedAt: null,
+    answerMarkdown: "",
+  });
+  assert.equal(view.rows[0]?.target, e);
+});
+
+test("WEB-33 blocked, denied and timeout rows carry their chip and reason, never exit not recorded", () => {
+  const view = buildAnswerView({
+    sessionId: "s",
+    actions: [
+      { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "x", blocked: true, reason: "needs approval" } as never,
+      { seq: 2, tool: "write_file", kind: "write", decision: "deny", is_error: false, duration_ms: 5, output: "", command: "src/a.ts" } as never,
+      { seq: 3, tool: "run_shell", kind: "run", decision: "allow", is_error: true, duration_ms: 9000, output: "", command: "sleep 9", timed_out: true } as never,
+      { seq: 4, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "old" } as never,
+    ],
+    liveActivity: [],
+    turnActive: false,
+    outcome: { status: "finished", exitCode: 0 },
+    turnSummary: null,
+    model: "m",
+    finishedAt: null,
+    answerMarkdown: "",
+  });
+  assert.deepEqual(view.rows.map((row) => [row.status, row.chip ?? ""]), [
+    ["blocked", "blocked"],
+    ["denied", "denied"],
+    ["timeout", "timeout"],
+    ["ok", "exit not recorded"],
+  ]);
+  assert.equal(view.rows[0]?.reason, "needs approval");
+  assert.notEqual(view.rows[0]?.chip, "exit not recorded");
+});
+
+test("WEB-33 finish and propose_plan are not rows; MCP tools read Used <tool> <arg>", () => {
+  const actions = [
+    { seq: 1, tool: "propose_plan", kind: "plan", decision: "allow", is_error: false, duration_ms: 1, output: "", command: "" },
+    { seq: 2, tool: "mcp_jira_search", kind: "tool", decision: "allow", is_error: false, duration_ms: 1, output: "", command: '{"query":"retry"}' },
+    { seq: 3, tool: "finish", kind: "finish", decision: "allow", is_error: false, duration_ms: 1, output: "", command: "" },
+  ];
+  const view = buildAnswerView({
+    sessionId: "s", actions: actions as never, liveActivity: [], turnActive: false,
+    outcome: { status: "finished", exitCode: 0 }, turnSummary: null, model: "m", finishedAt: null, answerMarkdown: "",
+  });
+  assert.deepEqual(view.rows.map((row) => [row.verb, row.target]), [["Used", "mcp_jira_search retry"]]);
+});
+
+test("WEB-33 two changes to the same path merge into one summed line", () => {
+  const summary = buildTurnSummary({
+    fileChanges: [
+      { path: "src/routes.ts", existed: true, before_hash: "a", after_hash: "b", diff: "--- a\n+++ b\n+1\n-0\n" },
+      { path: "src/routes.ts", existed: true, before_hash: "b", after_hash: "c", diff: "--- a\n+++ b\n+2\n-1\n" },
+    ] as never,
+    actions: [],
+    events: [],
+    stats: null,
+  });
+  assert.equal(summary.files.length, 1);
+  assert.equal(summary.files[0]?.path, "src/routes.ts");
+  assert.equal(summary.files[0]?.added, 2);
+  assert.equal(summary.files[0]?.removed, 2);
+});
+
+test("WEB-33 the footer uses the wall duration and non-zero summed tokens", () => {
+  const facts = answerFooterFacts({
+    model: "qwen",
+    stats: { steps: 2, rejects: 0, outside_plan: 0, max_step_ns: 4_200_000_000, prompt_tokens: 1200, completion_tokens: 300 },
+    durationMs: 0,
+    finishedAt: null,
+    answerMarkdown: "a",
+  });
+  assert.equal(facts.durationLabel, "4.2s");
+  assert.equal(facts.promptTokens, 1200);
+  assert.equal(facts.completionTokens, 300);
+});
