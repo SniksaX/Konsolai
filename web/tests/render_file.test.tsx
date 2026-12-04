@@ -113,7 +113,7 @@ test("A3 markdown renders by default and offers the Rendered/Raw toggle", () => 
     }),
   );
   assert.match(raw, /file-view__line/);
-  assert.match(raw, /# Title/);
+  assert.match(raw, /# (?:<!-- -->)?Title/);
 });
 
 test("A3 an image payload renders an <img> with the data URI, never a script", () => {
