@@ -31,6 +31,10 @@ func TestDeadRouterHostStopsBeforeTheAnswerCall(t *testing.T) {
 
 	const dead = "http://127.0.0.1:1/v1"
 	client := llm.New(dead, "dead-model")
+	// The page's status probe resolves the model/window before a turn, so the
+	// answer client is not stopped by its own model resolution: without the B4
+	// guard the answer call would run a second sequence against the same host.
+	client.PinContext(128000)
 	prof := config.Builtin()
 	prof.Name = "w32-dead"
 	prof.Models["dead"] = config.Model{Endpoint: dead, Model: "dead-model"}
@@ -45,7 +49,7 @@ func TestDeadRouterHostStopsBeforeTheAnswerCall(t *testing.T) {
 	r.Mem = memory.NewGuard(nil, nil)
 	r.Err = &errB
 
-	res := r.RunTurn(context.Background(), Request{Text: "say hello", Intent: "answer", New: true, Cwd: t.TempDir()})
+	res := r.RunTurn(context.Background(), Request{Text: "say hello", New: true, Cwd: t.TempDir()})
 	if res.ExitCode != 1 {
 		t.Fatalf("exit %d, want 1; stderr %q", res.ExitCode, errB.String())
 	}
