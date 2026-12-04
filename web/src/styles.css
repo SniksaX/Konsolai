@@ -473,3 +473,13 @@
   font-size: 11px;
   color: var(--ok);
 }
+
+
+/* Guard hooks (WEB-32b): every readable-answer column can shrink to zero, and
+   only tables, code and the file-view code region scroll horizontally. */
+.work,
+.answer-block,
+.file-view,
+.file-view__scroll {
+  min-width: 0;
+}
