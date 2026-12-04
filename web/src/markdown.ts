@@ -127,3 +127,298 @@ export function markdownLanguages(value: unknown): readonly string[] {
   }
   return languages;
 }
+
+// ---------------------------------------------------------------------------
+// WEB-32 A2: defense-in-depth hardening + client-side file links.
+//
+// The server already sanitizes markdown HTML (goldmark, unsafe links and raw
+// HTML disabled). These transforms are a second, cheap layer for older or
+// misconfigured servers and turn readable file references into link targets
+// for the page's onOpenFile callback.
+
+const UNSAFE_BLOCK = /<(script|style|iframe|object|embed|form|link|meta|base|template)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
+const EVENT_ATTR = /\s+on[a-zA-Z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g;
+const ANCHOR = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+const HREF_ATTR = /href\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const TARGET_ATTR = /\s+target\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+const REL_ATTR = /\s+rel\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+const HEADING = /<(\/?)h([12])\b([^>]*)>/gi;
+const TABLE = /<table\b[\s\S]*?<\/table>/gi;
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function isExternalHref(href: string): boolean {
+  return /^https?:\/\//i.test(href.trim());
+}
+
+/**
+ * hardenMarkdownHtml is the client-side safety net for answer markdown: it
+ * drops raw script/frame/form markup and event handlers, demotes h1/h2 to h3
+ * (the answer never outranks the page), only lets http(s) anchors be clickable
+ * with a safe target/rel, and wraps tables in their own horizontal scroller.
+ */
+export function hardenMarkdownHtml(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    return "";
+  }
+  let html = value.replace(UNSAFE_BLOCK, "").replace(EVENT_ATTR, "");
+  html = html.replace(HEADING, (_match, slash: string, _level: string, attrs: string) => `<${slash}h3${attrs}>`);
+  html = html.replace(ANCHOR, (_match, attrs: string, inner: string) => {
+    const hrefMatch = HREF_ATTR.exec(attrs);
+    const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? "").trim();
+    if (!isExternalHref(href)) {
+      // mailto:, data:, javascript: and relative links are shown as plain text.
+      return `<span class="link-plain">${inner}</span>`;
+    }
+    const cleanAttrs = attrs
+      .replace(HREF_ATTR, "")
+      .replace(TARGET_ATTR, "")
+      .replace(REL_ATTR, "");
+    return `<a${cleanAttrs} href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+  });
+  return html.replace(TABLE, (match) => `<div class="table-scroll" tabindex="0">${match}</div>`);
+}
+
+/** ResolvedFileLink is the one file position a click opens. */
+export interface ResolvedFileLink {
+  /** Path relative to the workspace root (the server resolves it). */
+  readonly path: string;
+  readonly lineStart: number | null;
+  readonly lineEnd: number | null;
+  /** The text the page shows (relative path with its line suffix). */
+  readonly display: string;
+}
+
+/** FileLinkResolver turns one parsed reference into a target, or null. */
+export type FileLinkResolver = (reference: FileReference) => ResolvedFileLink | null;
+
+/** FileReference is a parsed path/line reference before resolution. */
+export interface FileReference {
+  readonly path: string;
+  readonly lineStart: number | null;
+  readonly lineEnd: number | null;
+}
+
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonc", "go", "py", "rs", "java", "kt", "kts",
+  "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "swift", "scala", "sql", "sh", "bash", "zsh",
+  "fish", "yaml", "yml", "toml", "ini", "cfg", "conf", "md", "markdown", "txt", "css", "scss",
+  "sass", "less", "html", "htm", "vue", "svelte", "proto", "mod", "sum", "lock", "env", "mk",
+]);
+
+function normaliseRoot(root: unknown): string {
+  const value = typeof root === "string" ? root.trim() : "";
+  const cleaned = value.replace(/\/+$/, "");
+  if (cleaned.length === 0 || cleaned === "/") {
+    return "";
+  }
+  return cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
+}
+
+interface ParsedToken {
+  readonly path: string;
+  readonly lineStart: number | null;
+  readonly lineEnd: number | null;
+  readonly display: string;
+}
+
+/** parseFileToken validates one candidate token against the workspace root. */
+function parseFileToken(token: unknown, root: string): ParsedToken | null {
+  const raw = typeof token === "string" ? token.trim() : "";
+  if (raw.length === 0 || raw.includes("://") || raw.includes("\\") || raw.length > 240) {
+    return null;
+  }
+  let rest = raw;
+  let lineStart: number | null = null;
+  let lineEnd: number | null = null;
+  const hashLine = /^(.*?)#L(\d+)(?:-L?(\d+))?$/.exec(rest);
+  if (hashLine !== null && hashLine[1] !== undefined) {
+    rest = hashLine[1];
+    lineStart = Number(hashLine[2]);
+    lineEnd = hashLine[3] !== undefined ? Number(hashLine[3]) : null;
+  } else {
+    const colonLine = /^(.*?):(\d+)(?:-(\d+))?$/.exec(rest);
+    if (colonLine !== null && colonLine[1] !== undefined) {
+      rest = colonLine[1];
+      lineStart = Number(colonLine[2]);
+      lineEnd = colonLine[3] !== undefined ? Number(colonLine[3]) : null;
+    }
+  }
+  let relative = rest;
+  if (relative.startsWith("/")) {
+    // An absolute path is readable only inside the workspace root and is shown
+    // relative there; anything outside it is never linkified.
+    if (root.length === 0) {
+      return null;
+    }
+    if (relative === root) {
+      return null;
+    }
+    if (!relative.startsWith(`${root}/`)) {
+      return null;
+    }
+    relative = relative.slice(root.length + 1);
+  } else if (relative.startsWith("./")) {
+    relative = relative.slice(2);
+  } else if (relative.startsWith("../") || relative.includes("/../")) {
+    return null;
+  }
+  if (relative.length === 0 || relative.startsWith("/")) {
+    return null;
+  }
+  const segments = relative.split("/");
+  const base = segments[segments.length - 1] ?? "";
+  const dot = base.lastIndexOf(".");
+  const extension = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+  const hasDirectory = segments.length > 1;
+  if (!FILE_EXTENSIONS.has(extension) && !hasDirectory) {
+    return null;
+  }
+  const suffix =
+    lineStart === null ? "" : lineEnd !== null && lineEnd !== lineStart ? `:${lineStart}-${lineEnd}` : `:${lineStart}`;
+  return { path: relative, lineStart, lineEnd, display: `${relative}${suffix}` };
+}
+
+/**
+ * resolveFileLinks is the default client resolver: it accepts references that
+ * stay inside the workspace root and returns null otherwise. The Lead wires the
+ * page to POST /api/sessions/{id}/files/resolve; the resolver seam keeps that
+ * decision out of the pure linkifier.
+ */
+export function resolveFileLinks(root: string, reference: FileReference): ResolvedFileLink | null {
+  const token = parseFileToken(
+    `${reference.path}${reference.lineStart !== null ? `:${reference.lineStart}` : ""}${reference.lineEnd !== null ? `-${reference.lineEnd}` : ""}`,
+    normaliseRoot(root),
+  );
+  if (token === null) {
+    return null;
+  }
+  return { path: token.path, lineStart: token.lineStart, lineEnd: token.lineEnd, display: token.display };
+}
+
+const CANDIDATE = /\/?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)?/g;
+
+/** fileRefsInText finds the file references in one plain-text run. */
+export function fileRefsInText(text: unknown, root: unknown): readonly ParsedToken[] {
+  const value = typeof text === "string" ? text : "";
+  const base = normaliseRoot(root);
+  const refs: ParsedToken[] = [];
+  CANDIDATE.lastIndex = 0;
+  for (;;) {
+    const match = CANDIDATE.exec(value);
+    if (match === null) {
+      break;
+    }
+    const token = match[0];
+    const start = match.index;
+    const before = start > 0 ? value[start - 1] ?? "" : "";
+    const after = value[start + token.length] ?? "";
+    if (/[\w.@/:-]/.test(before) || /[\w/]/.test(after)) {
+      continue;
+    }
+    const parsed = parseFileToken(token.replace(/^\//, ""), base);
+    if (parsed === null) {
+      continue;
+    }
+    // Absolute paths must have been inside the root: parseFileToken only gets
+    // the relative form, so re-check the raw token when it started with "/".
+    if (token.startsWith("/") && base.length > 0) {
+      const absolute = parseFileToken(token, base);
+      if (absolute === null) {
+        continue;
+      }
+      refs.push(absolute);
+      continue;
+    }
+    refs.push(parsed);
+  }
+  return refs;
+}
+
+function fileLinkAnchor(link: ResolvedFileLink, display: string): string {
+  const lines =
+    link.lineStart === null
+      ? ""
+      : ` data-line-start="${link.lineStart}"${link.lineEnd !== null && link.lineEnd !== link.lineStart ? ` data-line-end="${link.lineEnd}"` : ""}`;
+  return `<a class="file-link" href="#" role="button" data-file-path="${escapeAttr(link.path)}"${lines}>${display}</a>`;
+}
+
+/**
+ * linkifyFileRefsInHtml turns readable file references in sanitized answer
+ * HTML into .file-link anchors (inline code, plain text and relative markdown
+ * links). Paths outside the workspace and unsafe anchors stay plain text.
+ */
+export function linkifyFileRefsInHtml(html: unknown, root: unknown, resolve?: FileLinkResolver): string {
+  if (typeof html !== "string" || html.length === 0) {
+    return "";
+  }
+  const base = normaliseRoot(root);
+  const resolver: FileLinkResolver =
+    resolve ?? ((reference) => resolveFileLinks(base, reference));
+  const linkFor = (reference: FileReference): string | null => {
+    const link = resolver(reference);
+    return link === null ? null : fileLinkAnchor(link, escapeAttr(link.display));
+  };
+
+  // 1. Relative markdown links first: the anchor text is the file reference.
+  let output = html.replace(ANCHOR, (match, attrs: string, inner: string) => {
+    const hrefMatch = HREF_ATTR.exec(attrs);
+    const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? "").trim();
+    if (isExternalHref(href)) {
+      return match;
+    }
+    const parsed = parseFileToken(href, base);
+    const anchor = parsed === null ? null : linkFor({ path: parsed.path, lineStart: parsed.lineStart, lineEnd: parsed.lineEnd });
+    return anchor ?? `<span class="link-plain">${stripTags(inner)}</span>`;
+  });
+
+  // 2. Then plain text and inline code, but never inside an anchor we created.
+  const tokens = output.split(/(<[^>]*>)/);
+  let insideAnchor = false;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const part = tokens[index] ?? "";
+    if (part.startsWith("<")) {
+      const tag = part.toLowerCase();
+      if (tag.startsWith("<a ") || tag === "<a>") {
+        insideAnchor = true;
+      } else if (tag.startsWith("</a")) {
+        insideAnchor = false;
+      }
+      continue;
+    }
+    if (insideAnchor || part.length === 0) {
+      continue;
+    }
+    const references = fileRefsInText(part, base);
+    if (references.length === 0) {
+      continue;
+    }
+    let replaced = "";
+    let last = 0;
+    const used = new Set<string>();
+    for (const reference of references) {
+      const anchor = linkFor({ path: reference.path, lineStart: reference.lineStart, lineEnd: reference.lineEnd });
+      if (anchor === null) {
+        continue;
+      }
+      const found = part.indexOf(reference.display, last);
+      if (found < 0) {
+        continue;
+      }
+      const key = `${found}:${reference.display}`;
+      if (used.has(key)) {
+        continue;
+      }
+      used.add(key);
+      replaced += part.slice(last, found) + anchor;
+      last = found + reference.display.length;
+    }
+    if (last > 0) {
+      tokens[index] = replaced + part.slice(last);
+    }
+  }
+  output = tokens.join("");
+  return output;
+}
