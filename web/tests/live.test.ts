@@ -447,7 +447,14 @@ test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
 
   // The shipped server reports exit 6 as status "refused" with no reason.
   const refused = readTurnEnd({ status: "refused", exit_code: 6 });
-  assert.deepEqual(refused, { status: "refused", exitCode: 6, reason: "" });
+  assert.deepEqual(refused, {
+    status: "refused",
+    exitCode: 6,
+    reason: "",
+    durationMs: null,
+    promptTokens: null,
+    completionTokens: null,
+  });
   const refusedNotice = turnEndedNotice(refused);
   assert.equal(refusedNotice.level, "warn");
   assert.match(refusedNotice.text, /refused · exit 6/);
