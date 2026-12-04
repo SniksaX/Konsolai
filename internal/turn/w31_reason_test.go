@@ -17,21 +17,25 @@ func checkAction(seq int, cmd string, code int) store.ActionRow {
 func TestW31FailureReasons(t *testing.T) {
 	workspace := "/tmp/w31/project"
 	cases := []struct {
-		name   string
-		err    error
-		checks []store.ActionRow
-		want   string
+		name         string
+		err          error
+		checks       []store.ActionRow
+		verification bool
+		want         string
 	}{
-		{"checks failed", agent.ErrRejected, []store.ActionRow{
+		{"rejected with last check", agent.ErrRejected, []store.ActionRow{
 			checkAction(1, "go test ./...", 0),
 			checkAction(2, "cd /tmp/w31/project && bun test", 1),
-		}, "checks failed: cd . && bun test (exit 1)"},
-		{"step limit", agent.ErrMaxSteps, nil, "step limit reached (40 steps)"},
-		{"model stopped", agent.ErrRejected, nil, "model stopped without finishing"},
-		{"silent stop", agent.ErrNoAnswer, nil, "model stopped without finishing"},
+		}, false, "stopped after rejected actions · last check failed: cd . && bun test (exit 1)"},
+		{"rejected", agent.ErrRejected, nil, false, "stopped after rejected actions"},
+		{"step limit with last check", agent.ErrMaxSteps, []store.ActionRow{checkAction(1, "go test ./...", 1)}, false, "step limit reached (40 steps) · last check failed: go test ./... (exit 1)"},
+		{"step limit", agent.ErrMaxSteps, nil, false, "step limit reached (40 steps)"},
+		{"model stopped", agent.ErrRejected, nil, false, "stopped after rejected actions"},
+		{"silent stop with last check", agent.ErrNoAnswer, []store.ActionRow{checkAction(1, "go test ./...", 1)}, false, "model stopped without finishing · last check failed: go test ./... (exit 1)"},
+		{"verification", nil, []store.ActionRow{checkAction(1, "go test ./...", 1)}, true, "checks failed: go test ./... (exit 1)"},
 	}
 	for _, tc := range cases {
-		got := failureReasonFor(tc.err, 40, tc.checks, workspace)
+		got := failureReasonFor(tc.err, 40, tc.checks, workspace, tc.verification)
 		if got != tc.want {
 			t.Fatalf("%s: reason %q, want %q", tc.name, got, tc.want)
 		}
