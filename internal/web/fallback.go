@@ -297,11 +297,17 @@ func (s *Server) snapshotTurnBaseline(ctx context.Context, lt *liveTurn) {
 
 // turnEndedFallback builds the turn_ended fallback_summary from the rows this
 // turn recorded (the baseline Seq snapshot is taken before the turn starts).
-func (s *Server) turnEndedFallback(ctx context.Context, lt *liveTurn, end *turnEnd) *answerFallbackJSON {
+func (s *Server) turnEndedFallback(ctx context.Context, lt *liveTurn, end *turnEnd, sawAnswerText bool) *answerFallbackJSON {
 	if lt == nil || end == nil || s.opts.Sessions == nil || lt.session == "" {
 		return nil
 	}
 	if end.status != "finished" && end.status != "failed" {
+		return nil
+	}
+	if sawAnswerText {
+		// The turn published its answer (streamed or final), so the page already
+		// has the assistant text; no fallback is generated (the frozen live
+		// fixtures must stay identical for every answered turn).
 		return nil
 	}
 	msgs, hasMore, err := s.opts.Sessions.LoadMessagesPage(ctx, lt.session, fallbackMessageWindow, 0)
