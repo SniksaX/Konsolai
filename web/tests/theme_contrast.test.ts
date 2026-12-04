@@ -254,3 +254,58 @@ test("contrast: every real palette meets the page's WCAG thresholds", () => {
   }
   assert.deepEqual(failures, [], `contrast failures:\n${failures.join("\n")}`);
 });
+
+
+// ---------------------------------------------------------------------------
+// WEB-32b: the readable-answer components meet the same WCAG bar in all themes.
+// ---------------------------------------------------------------------------
+
+test("WEB-32b readability: work rows, chips, answer, code header, file view and reason card contrast", () => {
+  // [label, foreground variable, background variable, minimum ratio]
+  const pairs: ReadonlyArray<readonly [string, string, string, number]> = [
+    ["work read/list verb", "--accent-blue", "--panel", 4.5],
+    ["work run verb", "--text", "--panel", 7],
+    ["work edit verb", "--warn", "--panel", 4.5],
+    ["work create verb", "--ok", "--panel", 4.5],
+    ["work ok chip", "--ok", "--panel", 4.5],
+    ["work failed chip", "--bad", "--panel", 4.5],
+    ["work cancelled chip", "--warn", "--panel", 4.5],
+    ["work narration", "--muted", "--bg-raised", 4.5],
+    ["answer text", "--text", "--panel", 7],
+    ["answer footer meta", "--muted", "--panel", 4.5],
+    ["code block header", "--text-soft", "--panel-2", 4.5],
+    ["code block text", "--text-soft", "--bg-raised", 4.5],
+    ["file view header", "--text-soft", "--panel-2", 4.5],
+    ["file view line numbers", "--muted", "--bg-raised", 4.5],
+    ["reason card text", "--bad", "--panel", 4.5],
+  ];
+  assert.ok(THEMES.length >= 5, `expected 5 themes, got ${THEMES.length}`);
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    for (const light of [false, true]) {
+      const appearance = light ? "light" : "dark";
+      const variables = deriveThemeVariables(theme, light);
+      const resolved = new Map<string, RGB>();
+      for (const name of new Set(pairs.flatMap((pair) => [pair[1], pair[2]]))) {
+        const value = variables[name];
+        assert.ok(value !== undefined, `${theme.name} ${appearance}: ${name} is not derived`);
+        resolved.set(name, resolveColor(value));
+      }
+      for (const [label, fgName, bgName, minimum] of pairs) {
+        const ratio = contrast(resolved.get(fgName) as RGB, resolved.get(bgName) as RGB);
+        if (ratio < minimum) {
+          failures.push(`${theme.name} ${appearance}: ${label} ${ratio.toFixed(2)} < ${minimum}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+  // The readable-answer stylesheet actually styles these surfaces.
+  const css = readFileSync(join(here, "..", "src", "styles.css"), "utf8");
+  for (const selector of [".work-row__verb", ".work-chip--ok", ".work-chip--failed", ".answer__failure", ".answer-footer", ".work-row--narration"]) {
+    assert.ok(css.includes(selector), `${selector} is missing from styles.css`);
+  }
+  for (const selector of [".file-view__header", ".file-view__path"]) {
+    assert.ok(css.includes(selector), `${selector} is missing from styles.css`);
+  }
+});
