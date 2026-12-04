@@ -201,6 +201,7 @@
       "data": {
         "data": {
           "id": "plan-1",
+          "mode": "plan",
           "notes": true,
           "summary": "plan: write a Makefile",
           "tool": "propose_plan"
@@ -217,6 +218,7 @@
           "duration_ns": 0,
           "id": "plan-1",
           "meta": "plan",
+          "name": "propose_plan",
           "ok": true
         },
         "type": "tool_finished",
@@ -307,6 +309,7 @@
         "data": {
           "id": "w1",
           "in_plan": true,
+          "mode": "mutating",
           "notes": true,
           "summary": "write Makefile (12 B, new)",
           "tool": "write_file"
@@ -352,6 +355,7 @@
           "duration_ns": 0,
           "id": "w1",
           "meta": "12 B",
+          "name": "write_file",
           "ok": true
         },
         "type": "tool_finished",
