@@ -2578,37 +2578,23 @@ export function App(): React.ReactElement {
       });
   }, [client, session, startRegenerate]);
 
-  if (boot.phase === "loading") {
-    // WEB-28 Q15: the boot brand lives inside StateViews now.
-    return <LoadingApp />;
-  }
-  if (boot.phase === "error") {
-    return (
-      <BootError
-        message={boot.message}
-        onRetry={() => {
-          setRetryKey((key) => key + 1);
-        }}
-      />
-    );
-  }
-
-  const bootstrap = boot.bootstrap;
-
+  // A3 file-link batch resolution must stay above every early return: React
+  // requires the same hook order on the loading, error and ready phases.
+  const filesEnabled = boot.phase === "ready" && boot.bootstrap.capabilities.files;
   // A3: resolve every file reference in the stored answer/narration in one
   // server-side batch, so unresolved paths stay plain text (never clickable).
   const [resolvedLinks, setResolvedLinks] = React.useState<ReadonlyMap<string, ResolvedFileLink>>(
     () => new Map<string, ResolvedFileLink>(),
   );
-  const workspaceRoot = session?.cwd ?? bootstrap.cwd;
+  const linkWorkspaceRoot = session?.cwd ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
   React.useEffect(() => {
-    if (session === null || !bootstrap.capabilities.files) {
+    if (session === null || !filesEnabled) {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
       return;
     }
     const refs = new Map<string, FileReference>();
     for (const message of session.messages) {
-      for (const ref of fileRefsInText(message.content, workspaceRoot)) {
+      for (const ref of fileRefsInText(message.content, linkWorkspaceRoot)) {
         const key = `${ref.path}|${ref.lineStart ?? ""}|${ref.lineEnd ?? ""}`;
         if (!refs.has(key)) {
           refs.set(key, { path: ref.path, lineStart: ref.lineStart, lineEnd: ref.lineEnd });
@@ -2669,7 +2655,25 @@ export function App(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [bootstrap.capabilities.files, session, workspaceRoot]);
+  }, [filesEnabled, session, linkWorkspaceRoot]);
+  if (boot.phase === "loading") {
+    // WEB-28 Q15: the boot brand lives inside StateViews now.
+    return <LoadingApp />;
+  }
+  if (boot.phase === "error") {
+    return (
+      <BootError
+        message={boot.message}
+        onRetry={() => {
+          setRetryKey((key) => key + 1);
+        }}
+      />
+    );
+  }
+
+  const bootstrap = boot.bootstrap;
+
+
   // Without a working /api/status, a bootstrap model still "checking" is shown
   // as unknown (muted) instead of checking forever.
   const configuredModels: readonly ModelInfo[] = Array.isArray(bootstrap.models)
@@ -2886,7 +2890,7 @@ export function App(): React.ReactElement {
                   onAnswer={answerQuestion}
                   onRegenerate={regenerate}
                   regenerating={regenBusy}
-                  workspaceRoot={workspaceRoot}
+                  workspaceRoot={linkWorkspaceRoot}
                   resolveFileLinks={(reference) => {
                     const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
                     return resolvedLinks.get(key) ?? null;
