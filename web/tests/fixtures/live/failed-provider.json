@@ -95,6 +95,7 @@
       "event": "turn_ended",
       "data": {
         "data": {
+          "duration_ms": 0,
           "exit_code": 1,
           "fallback_summary": "**Result** failed (exit 1)\n\n**Notes**\n- the model server returned an error",
           "generated": true,
