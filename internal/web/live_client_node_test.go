@@ -73,7 +73,7 @@ func TestLiveClientNode(t *testing.T) {
 	}))
 	t.Cleanup(control.Close)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(120*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, server.base, server.srv.Token(), control.URL)
 	cmd.Dir = webDir
@@ -153,7 +153,7 @@ func TestLiveClientActionsNode(t *testing.T) {
 	t.Cleanup(srv.Shutdown)
 	browser := approvalExchange(t, srv, httpSrv.URL)
 	_ = browser
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(180*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, httpSrv.URL, srv.Token())
 	cmd.Dir = webDir
