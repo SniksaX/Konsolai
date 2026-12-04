@@ -201,6 +201,7 @@
       "data": {
         "data": {
           "id": "plan-1",
+          "mode": "plan",
           "notes": true,
           "summary": "plan: write a file",
           "tool": "propose_plan"
