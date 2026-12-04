@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -133,6 +134,9 @@ func (l *Logger) line(level Level, area, msg string, kv []any) {
 	b.WriteByte(' ')
 	b.WriteString(msg)
 	for i := 0; i+1 < len(kv); i += 2 {
+		if emptyTraceValue(kv[i+1]) {
+			continue
+		}
 		b.WriteByte(' ')
 		fmt.Fprintf(&b, "%v=%v", kv[i], kv[i+1])
 	}
@@ -145,6 +149,25 @@ func (l *Logger) line(level Level, area, msg string, kv []any) {
 	if l.file != nil {
 		fmt.Fprintln(l.file, text)
 	}
+}
+
+// emptyTraceValue reports values that must not produce an empty key= in a
+// trace line (nil, "", empty byte slices, nil pointers and empty pointer targets).
+func emptyTraceValue(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return true
+	case string:
+		return typed == ""
+	case []byte:
+		return len(typed) == 0
+	}
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return rv.IsNil()
+	}
+	return false
 }
 
 func (l *Logger) secretSnapshot() []string {
