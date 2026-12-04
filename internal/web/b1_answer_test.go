@@ -40,7 +40,7 @@ func b1WebDir(t *testing.T) string {
 // b1RunNode runs one live-client script against a server and returns its output.
 func b1RunNode(t *testing.T, webDir, script string, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(180*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", append([]string{filepath.Join(webDir, "tests", "live", script)}, args...)...)
 	cmd.Dir = webDir
