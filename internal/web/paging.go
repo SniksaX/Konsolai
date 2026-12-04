@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -155,8 +157,11 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 		if a.ExitCode != nil {
 			exitCode = *a.ExitCode
 		}
-		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind, Output: output,
-			ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
+		blocked, denied, timeout, reason := actionOutcome(a)
+		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
+			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied,
+			Timeout: timeout, TimedOut: timeout, Reason: reason,
+			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total})
 	}
 	return out
@@ -193,4 +198,135 @@ func actionCommand(a store.ActionRow, workspace string) string {
 		command = args.Command
 	}
 	return displayCommand(command, workspace)
+}
+
+// actionOutcome derives the page's outcome flags from the stored columns only.
+// A refused action never ran a process, so the page shows blocked/denied (with
+// the recorded reason) instead of "exit not recorded"; a timed-out shell run is
+// shown as a timeout even though the process was killed.
+func actionOutcome(a store.ActionRow) (blocked, denied, timeout bool, reason string) {
+	switch a.Decision {
+	case "gate_blocked":
+		return true, false, false, actionReason(a)
+	case "rejected":
+		return false, true, false, actionReason(a)
+	}
+	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
+		return false, false, true, strings.TrimSpace(a.Meta)
+	}
+	return false, false, false, ""
+}
+
+// actionReason returns the recorded refusal reason, falling back to the first
+// error line of the recorded tool message (gate rejects carry no reject_reason).
+func actionReason(a store.ActionRow) string {
+	if reason := strings.TrimSpace(a.RejectReason); reason != "" {
+		return truncateRunes(reason, 240)
+	}
+	for _, line := range strings.Split(a.Output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "error:"))
+		if line != "" {
+			return truncateRunes(line, 240)
+		}
+	}
+	return ""
+}
+
+// turnStatsJSON is the additive session-detail footer block for the last turn.
+// duration_ms is the turn's WALL time (span of the recorded activities ending at
+// the last recorded activity), and the token fields are sums over the turn's
+// provider calls (never the model+tool duration sum).
+type turnStatsJSON struct {
+	Turn             int   `json:"turn"`
+	DurationMS       int64 `json:"duration_ms"`
+	PromptTokens     int   `json:"prompt_tokens"`
+	CompletionTokens int   `json:"completion_tokens"`
+	ModelCalls       int   `json:"model_calls"`
+	Actions          int   `json:"actions"`
+	FilesChanged     int   `json:"files_changed"`
+}
+
+// turnStatsForSession builds the footer block for the session's last turn from
+// the recorded llm_calls (newest turn number), the last-turn actions/file
+// changes (Seq boundary: the last user message) and the session activity time.
+func (s *Server) turnStatsForSession(ctx context.Context, id string, sess store.Session, msgs []store.Message, hasMore bool, acts []store.ActionRow, changes []store.FileChangeRow) *turnStatsJSON {
+	if s == nil || s.opts.Sessions == nil || id == "" {
+		return nil
+	}
+	calls, err := s.opts.Sessions.ListLLMCalls(ctx, id)
+	if err != nil {
+		calls = nil
+	}
+	lastTurn := 0
+	for _, call := range calls {
+		if call.Turn > lastTurn {
+			lastTurn = call.Turn
+		}
+	}
+	if lastTurn == 0 && !hasMore {
+		for _, message := range msgs {
+			if message.Role == "user" {
+				lastTurn++
+			}
+		}
+	}
+	if lastTurn == 0 {
+		return nil
+	}
+	stats := &turnStatsJSON{Turn: lastTurn}
+	var earliest, latest time.Time
+	updateSpan := func(start time.Time, durationMS int64) {
+		if start.IsZero() {
+			return
+		}
+		if earliest.IsZero() || start.Before(earliest) {
+			earliest = start
+		}
+		end := start.Add(time.Duration(durationMS) * time.Millisecond)
+		if latest.IsZero() || end.After(latest) {
+			latest = end
+		}
+	}
+	for _, call := range calls {
+		if call.Turn != lastTurn {
+			continue
+		}
+		stats.ModelCalls++
+		if call.PromptTokens != nil {
+			stats.PromptTokens += *call.PromptTokens
+		}
+		if call.CompletionTokens != nil {
+			stats.CompletionTokens += *call.CompletionTokens
+		}
+		updateSpan(call.StartedAt, call.DurationMS)
+	}
+	boundary, hasBoundary := lastUserMessageSeq(msgs)
+	turnActs := acts
+	turnChanges := changes
+	if hasBoundary && boundary > 0 {
+		turnActs = fallbackActionsAfter(acts, boundary)
+		turnChanges = fallbackChangesAfter(changes, boundary)
+	}
+	stats.Actions = len(turnActs)
+	stats.FilesChanged = len(turnChanges)
+	for _, action := range turnActs {
+		if action.StartedAt == nil {
+			continue
+		}
+		updateSpan(*action.StartedAt, action.DurationMS)
+	}
+	if !earliest.IsZero() {
+		end := latest
+		if !sess.LastActivity.IsZero() && sess.LastActivity.After(end) {
+			end = sess.LastActivity
+		}
+		if end.After(earliest) {
+			stats.DurationMS = end.Sub(earliest).Milliseconds()
+		}
+	}
+	return stats
 }
