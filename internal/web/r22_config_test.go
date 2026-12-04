@@ -40,7 +40,7 @@ func TestLiveClientR22Config(t *testing.T) {
 	// and passed to the template script, which writes it through the real route.
 	secret := strings.Join([]string{"sk", "r22", "settings", "only", "value"}, "-")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeoutInternal(180*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, ss.base, ss.srv.Token(), secret)
 	cmd.Dir = webDir
