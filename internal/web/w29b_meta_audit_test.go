@@ -34,7 +34,7 @@ func TestW29BActionMetaMarkerNeverAppearsInPayloads(t *testing.T) {
 	marker := "__konsolai_started_at=2026-12-03T12:00:00.123456789Z"
 	row := store.ActionRow{
 		Seq: 5, Tool: "write_file", Args: []byte(`{"path":"a.txt"}`), Kind: "write",
-		Output: "wrote a.txt", Meta: "tool-meta\n" + marker, ToolCallID: "call-1",
+		Output: "wrote a.txt", Meta: "tool-meta\n" + marker + "\n__konsolai_exit_code=1", ToolCallID: "call-1",
 	}
 	svc := markerActionService{Service: baseSvc, acts: []store.ActionRow{row}, page: []store.ActionRow{row}}
 	srv, err := New(Options{Sessions: svc, CWD: "/work/app", Profile: "p", History: "not-saved", Approval: "ask", Port: 0, Token: "exchange-token", Dist: distFS()})
@@ -51,7 +51,7 @@ func TestW29BActionMetaMarkerNeverAppearsInPayloads(t *testing.T) {
 		}
 		resp.Body.Close()
 		text := string(body)
-		if strings.Contains(text, "__konsolai_started_at") || strings.Contains(text, marker) {
+		if strings.Contains(text, "__konsolai_started_at") || strings.Contains(text, "__konsolai_exit_code") || strings.Contains(text, marker) {
 			t.Fatalf("%s leaked the legacy action meta marker: %s", path, text)
 		}
 	}
