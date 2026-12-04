@@ -176,7 +176,7 @@ func TestComposeDatabaseRoundTrip(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(2*time.Minute))
 		defer cancel()
 		out, err := run(ctx, "down", "-v", "--remove-orphans")
 		if err != nil {
@@ -187,7 +187,7 @@ func TestComposeDatabaseRoundTrip(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(8*time.Minute))
 	defer cancel()
 	build := exec.CommandContext(ctx, "docker", "build", "--target", "base", "-t", "konsolai:dev", trackedContext(t, root))
 	build.Dir = root
@@ -400,7 +400,7 @@ func TestComposePublishesDistinctFreePorts(t *testing.T) {
 }
 
 func waitHealthy(ctx context.Context, project, service string) error {
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(scaledTestWait(90 * time.Second))
 	var last string
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
