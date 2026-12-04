@@ -202,6 +202,7 @@
       "data": {
         "data": {
           "id": "plan-1",
+          "mode": "plan",
           "notes": true,
           "summary": "plan: write the guide",
           "tool": "propose_plan"
@@ -218,6 +219,7 @@
           "duration_ns": 0,
           "id": "plan-1",
           "meta": "plan",
+          "name": "propose_plan",
           "ok": true
         },
         "type": "tool_finished",
