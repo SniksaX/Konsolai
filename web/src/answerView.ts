@@ -405,12 +405,63 @@ export interface AnswerViewInput {
   readonly model: string;
   readonly finishedAt: Date | number | null;
   readonly answerMarkdown?: string;
-  /** Model narration shown faint italic inside Work, in order. */
-  readonly narration?: readonly string[];
+  /** Model narration shown faint italic inside Work, in order. A bare string
+   * lands after the last row; NarrationEntry places it before a row index. */
+  readonly narration?: readonly (string | NarrationEntry)[];
   readonly currentAction?: string;
   readonly durationMs?: number | null;
   readonly stats?: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
   readonly busyLabel?: string | null;
+}
+
+/** NarrationEntry places one narration line before a work row index. */
+export interface NarrationEntry {
+  readonly text: string;
+  readonly beforeRow: number;
+}
+
+/** narrationEntriesFromMessages derives intermediate assistant narration. The
+ * final assistant message is the Answer and never narration; finish-summary
+ * roles are suppressed; tool-only messages are not text. beforeRow counts the
+ * session actions recorded before that message, so live and stored turns place
+ * the same lines in the same order. */
+export function narrationEntriesFromMessages(
+  messages: readonly { readonly seq?: unknown; readonly role?: unknown; readonly content?: unknown; readonly html?: unknown; readonly toolCalls?: unknown }[],
+  actions: readonly { readonly seq?: unknown }[],
+): readonly NarrationEntry[] {
+  const finalIndex = (() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (typeof messages[index]?.role === "string" && (messages[index]?.role as string) === "assistant") {
+        return index;
+      }
+    }
+    return -1;
+  })();
+  const actionSeqs = actions
+    .map((action) => (typeof action.seq === "number" && Number.isFinite(action.seq) ? action.seq : null))
+    .filter((seq): seq is number => seq !== null);
+  const entries: NarrationEntry[] = [];
+  messages.forEach((message, index) => {
+    if (message === null || typeof message !== "object") {
+      return;
+    }
+    if (index === finalIndex || typeof message.role !== "string" || message.role !== "assistant") {
+      return;
+    }
+    if (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) {
+      return;
+    }
+    const content = typeof message.content === "string" ? message.content.trim() : "";
+    const html = typeof message.html === "string" ? message.html : "";
+    const text = content.length > 0 ? content : html.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").trim();
+    if (text.length === 0) {
+      return;
+    }
+    const seq = typeof message.seq === "number" && Number.isFinite(message.seq) ? message.seq : null;
+    const before = seq === null ? 0 : actionSeqs.filter((actionSeq) => actionSeq < seq).length;
+    entries.push({ text: text.slice(0, 400), beforeRow: Math.max(0, Math.trunc(before)) });
+  });
+  return entries;
 }
 
 export interface TurnAnswerView {
@@ -463,10 +514,27 @@ export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
   const rowSource: readonly WorkRow[] = stored
     ? (input.actions ?? []).map((action, index) => rowFromAction(action, index))
     : (input.liveActivity ?? []).map((item, index) => rowFromActivity(item, index));
-  const narration = (input.narration ?? [])
-    .map((text, index) => narrationRow(text, index))
-    .filter((row): row is WorkRow => row !== null);
-  const rows = [...rowSource, ...narration];
+  const narrationEntries: NarrationEntry[] = (input.narration ?? []).map((entry) =>
+    typeof entry === "string" ? { text: entry, beforeRow: rowSource.length } : entry,
+  );
+  const narrationByIndex = new Map<number, WorkRow[]>();
+  narrationEntries.forEach((entry, index) => {
+    const row = narrationRow(entry.text, index);
+    if (row === null) {
+      return;
+    }
+    const at = Math.max(0, Math.min(rowSource.length, Math.trunc(entry.beforeRow)));
+    const bucket = narrationByIndex.get(at) ?? [];
+    bucket.push(row);
+    narrationByIndex.set(at, bucket);
+  });
+  const rows: WorkRow[] = [];
+  for (let index = 0; index <= rowSource.length; index += 1) {
+    rows.push(...(narrationByIndex.get(index) ?? []));
+    if (index < rowSource.length && rowSource[index] !== undefined) {
+      rows.push(rowSource[index] as WorkRow);
+    }
+  }
   const actionCount = rowSource.length;
   const fileCount = fileCountOf(rowSource, input.turnSummary);
   const running = input.turnActive === true;
