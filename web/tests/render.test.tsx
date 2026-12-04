@@ -3369,3 +3369,36 @@ test("WEB-32 A1 an action appears once, not once per legacy list", () => {
   assert.equal((html.match(/>src\/once\.ts</g) ?? []).length, 1, "the read target appears once");
   assert.equal(html.includes('class="activity__list'), false, "the legacy activity list is gone");
 });
+
+
+test("WEB-32b a generated fallback renders as the Answer with its muted note", () => {
+  const stored = renderChat({
+    messages: [{ seq: 1, role: "user", content: "do it", html: null, live: false }],
+    session: {
+      ...SESSION,
+      messages: [{ seq: 1, role: "user", content: "do it", html: null, tool_calls: null, tool_call_id: null, cwd: null }],
+      answer_fallback: { text: "FALLBACK_ANSWER", generated: true },
+    },
+  } as never);
+  assert.match(stored, /Summary generated from the recorded actions/);
+  assert.match(stored, /FALLBACK_ANSWER/);
+  const live = renderChat({
+    turnActive: false,
+    session: { ...SESSION, messages: [], answer_fallback: null },
+    messages: [],
+    live: { ...createLiveState(NOW), fallbackSummary: "LIVE_FALLBACK_ANSWER" },
+  } as never);
+  assert.match(live, /LIVE_FALLBACK_ANSWER/);
+  assert.match(live, /Summary generated from the recorded actions/);
+  // A real final answer always wins over the fallback.
+  const final = renderChat({
+    session: {
+      ...SESSION,
+      messages: [{ seq: 1, role: "assistant", content: "REAL_ANSWER", html: "<p>REAL_ANSWER</p>", tool_calls: null, tool_call_id: null, cwd: null }],
+      answer_fallback: { text: "FALLBACK_ANSWER", generated: true },
+    },
+    messages: [{ seq: 1, role: "assistant", content: "REAL_ANSWER", html: "<p>REAL_ANSWER</p>", live: false }],
+  } as never);
+  assert.match(final, /REAL_ANSWER/);
+  assert.doesNotMatch(final, /Summary generated from the recorded actions/);
+});
