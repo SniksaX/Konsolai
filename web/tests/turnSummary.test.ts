@@ -27,6 +27,8 @@ const ACTION = {
   decision: "allow",
   is_error: false,
   duration_ms: 120,
+  command: "go test ./...",
+  exit_code: 0,
   output: "go test ./...\nok  pkg 0.2s\nexit code 0",
 };
 
@@ -74,9 +76,10 @@ test("F12 the summary is built from stored files, actions, events and stats", ()
   assert.equal(summary.commands.length, 1);
   assert.equal(summary.commands[0]?.exitCode, 0);
   assert.equal(summary.commands[0]?.failed, false);
-  // Test-looking events are listed when visible; non-test tools are not.
+  // Test-looking commands are listed from the stored exit code.
   assert.equal(summary.tests.length, 1);
   assert.equal(summary.tests[0]?.status, "passed");
+  assert.equal(summary.tests[0]?.detail, "exit 0");
   assert.equal(summary.durationMs, 2500);
   assert.equal(summary.promptTokens, 100);
   assert.equal(summary.completionTokens, 50);
@@ -92,7 +95,7 @@ test("F12 missing data stays absent instead of invented", () => {
   // An unknown exit code is null, not 0.
   const unknown = buildTurnSummary({
     fileChanges: [],
-    actions: [{ ...ACTION, output: "no code here", is_error: true }],
+    actions: [{ ...ACTION, command: undefined, exit_code: null, output: "no code here", is_error: true }],
     events: [],
     stats: null,
   });
@@ -117,4 +120,41 @@ test("F12 the interrupted-before-finish reply is suppressed, not rendered as a s
   assert.equal(isSuppressedFinishReplyText(FINISH_INTERRUPTED_REPLY), true);
   assert.equal(isSuppressedFinishReplyText(SYNTHETIC_FINISH_MARKER), true);
   assert.equal(isSuppressedFinishReplyText("real summary"), false);
+});
+
+
+test("WEB-31 test status comes from the exit code, not the output text", () => {
+  const chained = buildTurnSummary({
+    fileChanges: [],
+    actions: [
+      {
+        ...ACTION,
+        command: "cd . && bun test",
+        exit_code: 0,
+        output: "exit_code: 0\n5 tests failed, error in output but the command passed",
+      },
+    ],
+    events: [],
+    stats: null,
+  });
+  assert.equal(chained.tests.length, 1);
+  assert.equal(chained.tests[0]?.status, "passed", "exit 0 with fail/error text must pass");
+  assert.equal(chained.tests[0]?.detail, "exit 0");
+
+  const failed = buildTurnSummary({
+    fileChanges: [],
+    actions: [
+      {
+        ...ACTION,
+        command: "cd . && bun test",
+        exit_code: 1,
+        output: "exit_code: 0\nall good",
+      },
+    ],
+    events: [],
+    stats: null,
+  });
+  assert.equal(failed.tests[0]?.status, "failed", "the stored exit code 1 wins over output text");
+  assert.equal(failed.tests[0]?.detail, "exit 1");
+  assert.equal(failed.commands[0]?.label, "cd . && bun test", "the server display command is shown");
 });
