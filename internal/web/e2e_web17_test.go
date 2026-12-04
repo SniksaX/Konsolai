@@ -70,10 +70,11 @@ const (
 	liveFixtureVersion = 1
 	// liveUpdateEnv, set to "1", rewrites every fixture from the current server.
 	liveUpdateEnv = "KONSOLAI_UPDATE_LIVE_FIXTURES"
-	// liveDeadline bounds one ordinary scenario. Every stream read inside it has
-	// the same deadline, so a hung turn fails the test instead of the package.
-	liveDeadline = 30 * time.Second
 )
+
+// liveDeadline bounds one ordinary scenario. Every stream read inside it has the
+// same deadline, so a hung turn fails the test instead of the package.
+var liveDeadline = scaledTestTimeout(30 * time.Second)
 
 // liveFixturesDir is web/tests/fixtures/live from the internal/web package dir.
 var liveFixturesDir = filepath.Join("..", "..", "web", "tests", "fixtures", "live")
