@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,10 +31,30 @@ import (
 	"github.com/SniksaX/Konsolai/internal/web"
 )
 
+// testTimeoutScale is the KONSOLAI_TEST_TIMEOUT_SCALE multiplier for long,
+// fixed wall-clock waits (1 when unset or invalid). A slow machine or the race
+// detector can multiply every deadline without weakening an assertion.
+func testTimeoutScale() int {
+	s := os.Getenv("KONSOLAI_TEST_TIMEOUT_SCALE")
+	if s == "" {
+		return 1
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+// scaledTestTimeout multiplies one fixed wall-clock test timeout.
+func scaledTestTimeout(d time.Duration) time.Duration {
+	return d * time.Duration(testTimeoutScale())
+}
+
 // approvalDeadline bounds one approval test. Every request and every stream
 // read must finish inside it, so a hung or half-wired turn fails loudly
 // instead of blocking the package until the go test timeout.
-const approvalDeadline = 20 * time.Second
+var approvalDeadline = scaledTestTimeout(20 * time.Second)
 
 // approvalActDecision is the scripted router reply: an act turn at high
 // effort, which needs a plan under the built-in profile.
