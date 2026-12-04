@@ -42,7 +42,7 @@ func TestLiveClientR22Approval(t *testing.T) {
 	)
 	other := r22SeedSession(t, server, "another session")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestTimeout(180*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script, server.base, server.srv.Token(), other)
 	cmd.Dir = webDir
