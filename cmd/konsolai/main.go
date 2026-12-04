@@ -39,7 +39,7 @@ import (
 
 var _ agent.Confirmer = (*ui.Interactor)(nil)
 
-var version = "dev"
+var version = "0.7.1"
 
 const (
 	usageText = `usage: konsolai [--yes] [--allow-remote] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
