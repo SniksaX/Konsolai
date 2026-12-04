@@ -148,7 +148,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	if end.reason == "" {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
-	s.noteTurnReason(lt.session, end.status, end.reason)
+	s.persistTurnReason(tctx, lt.session, end.status, end.reason)
 	endLevel := trace.LevelInfo
 	if end.status == "failed" {
 		endLevel = trace.LevelError
@@ -1199,4 +1199,31 @@ func truncateRunes(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit-1]) + "…"
+}
+
+// sessionReasonWriter is the optional persistence path for the last turn reason
+// (migration 0017). A memory or Postgres session service implements it; a test
+// double that does not simply keeps the row unchanged.
+type sessionReasonWriter interface {
+	SetSessionLastReason(ctx context.Context, id, reason string) error
+}
+
+// persistTurnReason stores the sanitized failure reason on the session, or clears
+// it when the turn finished successfully. A write failure is traced but never
+// turns a finished turn into a failure.
+func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reason string) {
+	if s == nil || sessionID == "" || s.opts.Sessions == nil {
+		return
+	}
+	writer, ok := s.opts.Sessions.(sessionReasonWriter)
+	if !ok {
+		return
+	}
+	value := ""
+	if status == event.StatusFailed {
+		value = sanitizeReason(reason)
+	}
+	if err := writer.SetSessionLastReason(ctx, sessionID, value); err != nil {
+		trace.Warn("store", "could not persist the turn reason", "session", sessionID, "error", err)
+	}
 }
