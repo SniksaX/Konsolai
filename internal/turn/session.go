@@ -192,6 +192,15 @@ func SessionStatus(code int) string {
 }
 
 func DecideIntentFloor(ctx context.Context, client *llm.Client, forceIntent, request string, newSession bool, cands []intent.Candidate, inRepo bool, verbs, targets []string, prev string, mcpServers []string) intent.Decision {
+	dec, _ := DecideIntentFloorWithError(ctx, client, forceIntent, request, newSession, cands, inRepo, verbs, targets, prev, mcpServers)
+	return dec
+}
+
+// DecideIntentFloorWithError is DecideIntentFloor plus the router call error.
+// The caller stops the turn when a dead router host failed the classification
+// (B4): the answer call would hit the same host and only add a second provider
+// call sequence. The decision is still the safe fallback.
+func DecideIntentFloorWithError(ctx context.Context, client *llm.Client, forceIntent, request string, newSession bool, cands []intent.Candidate, inRepo bool, verbs, targets []string, prev string, mcpServers []string) (intent.Decision, error) {
 	floor, hasFloor := intent.ActionFloorPrev(request, prev, verbs, targets, inRepo)
 	if forceIntent != "" {
 		n := 0
@@ -201,7 +210,7 @@ func DecideIntentFloor(ctx context.Context, client *llm.Client, forceIntent, req
 		return intent.Decision{
 			Intent: intent.Intent(forceIntent), Language: "en", Reason: "flag",
 			ContinuesSession: n, Effort: intent.EffortLow,
-		}
+		}, nil
 	}
 	// The identity floor answers "what model are you" from the configured
 	// facts without a model call, so no model can guess its own identity.
@@ -209,13 +218,13 @@ func DecideIntentFloor(ctx context.Context, client *llm.Client, forceIntent, req
 		return intent.Decision{
 			Intent: intent.Answer, Language: identityLanguage(nil, request),
 			Reason: "identity floor", Effort: intent.EffortLow, Task: intent.TaskOther,
-		}
+		}, nil
 	}
-	d, _ := intent.ClassifyWithServers(ctx, client, request, cands, inRepo, mcpServers)
+	d, err := intent.ClassifyWithServers(ctx, client, request, cands, inRepo, mcpServers)
 	if hasFloor {
 		d = intent.RaiseTo(d, floor)
 	}
-	return d
+	return d, err
 }
 
 type sessionTap struct {
