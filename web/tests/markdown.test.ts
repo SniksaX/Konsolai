@@ -63,3 +63,91 @@ test("markdownLanguages lists the fenced languages", () => {
   assert.deepEqual(markdownLanguages(ANSWER_HTML), ["go"]);
   assert.deepEqual(markdownLanguages("<p>none</p>"), []);
 });
+
+// ---------------------------------------------------------------------------
+// WEB-32 A2: markdown hardening, table scrolling and client-side file links.
+// ---------------------------------------------------------------------------
+
+import { hardenMarkdownHtml, linkifyFileRefsInHtml } from "../src/markdown.ts";
+
+const ROOT = "/tmp/work";
+
+test("WEB-32 A2 hardening demotes h1/h2 to h3 and keeps h3/h4", () => {
+  const html = hardenMarkdownHtml("<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4>");
+  assert.match(html, /<h3>One<\/h3>/);
+  assert.match(html, /<h3>Two<\/h3>/);
+  assert.match(html, /<h3>Three<\/h3>/);
+  assert.match(html, /<h4>Four<\/h4>/);
+  assert.doesNotMatch(html, /<h1|>One<\/h1>/);
+});
+
+test("WEB-32 A2 only http(s) links are clickable and they leave the page safely", () => {
+  const html = hardenMarkdownHtml(
+    '<a href="https://example.com/doc">doc</a> <a href="http://example.com">http</a> <a href="mailto:a@example.com">mail</a>',
+  );
+  assert.match(html, /href="https:\/\/example\.com\/doc" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /href="http:\/\/example\.com" target="_blank" rel="noopener noreferrer"/);
+  // Non-http schemes are shown as plain text, never navigable.
+  assert.doesNotMatch(html, /href="mailto:/);
+  assert.match(html, /mail/);
+});
+
+test("WEB-32 A2 javascript: and data: links become plain text", () => {
+  const hostile = hardenMarkdownHtml(
+    '<a href="javascript:alert(1)">click</a><a href="JaVaScRiPt:alert(2)">mixed</a><a href="data:text/html,<script>x</script>">data</a>',
+  );
+  assert.doesNotMatch(hostile, /javascript:/i);
+  assert.doesNotMatch(hostile, /href="data:/);
+  assert.match(hostile, /click/);
+  assert.match(hostile, /mixed/);
+  assert.match(hostile, /data/);
+});
+
+test("WEB-32 A2 raw HTML is neutralized: no scripts, frames or event handlers", () => {
+  const html = hardenMarkdownHtml(
+    '<script>alert(1)</script><iframe src="https://x"</iframe><object data="x"></object><p onclick="steal()">ok</p><img src="x" onerror="steal()">',
+  );
+  assert.doesNotMatch(html, /<script|<\/script/);
+  assert.doesNotMatch(html, /<iframe|<object/);
+  assert.doesNotMatch(html, /onclick=|onerror=/i);
+  assert.match(html, /ok/);
+});
+
+test("WEB-32 A2 tables scroll horizontally but nothing else does", () => {
+  const html = hardenMarkdownHtml("<p>before</p><table><tbody><tr><td>cell</td></tr></tbody></table><p>after</p>");
+  assert.match(html, /<div class="table-scroll"[^>]*><table>/);
+  assert.match(html, /<\/table><\/div>/);
+  assert.equal((html.match(/table-scroll/g) ?? []).length, 1);
+});
+
+test("WEB-32 A2 inline paths become file links with line ranges", () => {
+  const html = linkifyFileRefsInHtml("<p>See <code>src/x.ts:42-60</code> and <code>./src/y.ts</code>.</p>", ROOT);
+  assert.match(html, /class="file-link"/);
+  assert.match(html, /data-file-path="src\/x\.ts"/);
+  assert.match(html, /data-line-start="42"/);
+  assert.match(html, /data-line-end="60"/);
+  assert.match(html, /data-file-path="src\/y\.ts"/);
+  // The readable text is unchanged.
+  assert.match(html, />src\/x\.ts:42-60</);
+});
+
+test("WEB-32 A2 plain paths outside code fences and markdown links are linked", () => {
+  const html = linkifyFileRefsInHtml('<p>Then src/main.ts:12 and <a href="./src/other.ts">./src/other.ts</a>.</p>', ROOT);
+  assert.match(html, /data-file-path="src\/main\.ts"/);
+  assert.match(html, /data-line-start="12"/);
+  assert.match(html, /data-file-path="src\/other\.ts"/);
+  assert.match(html, />src\/main\.ts:12</);
+});
+
+test("WEB-32 A2 absolute workspace paths display relative; outside paths stay text", () => {
+  const html = linkifyFileRefsInHtml(`<p>${ROOT}/src/deep.ts and /etc/passwd and /tmp/other/x.ts</p>`, ROOT);
+  assert.match(html, /data-file-path="src\/deep\.ts"/);
+  assert.match(html, />src\/deep\.ts</);
+  assert.doesNotMatch(html, /data-file-path="\/etc\/passwd"/);
+  assert.doesNotMatch(html, /data-file-path="\/tmp\/other\/x\.ts"/);
+});
+
+test("WEB-32 A2 file links never introduce a non-http anchor", () => {
+  const html = linkifyFileRefsInHtml('<p><a href="javascript:alert(1)">src/x.ts</a></p>', ROOT);
+  assert.doesNotMatch(html, /javascript:/i);
+});
