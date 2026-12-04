@@ -1,3 +1,24 @@
+## v0.7.1
+
+### Added
+- Readable answers: every turn ends with the final summary as a Markdown report, after one collapsible Work block that folds away the tool noise; the Work block shows a live current action, compact one-line actions with display commands and exit codes, inline narration, plan/question cards, and an ok/failed/cancelled chip, and expands automatically only when the turn failed. The Answer footer has copy-answer, model, token and duration information.
+- Markdown answers gain tables with a local horizontal scroll, task lists, nested lists, blockquotes, and language-labelled code blocks with wrap and copy controls.
+- File links in answers, narration and action rows open a right-panel file view with line numbers, syntax highlighting, linked-line highlight, Markdown Rendered/Raw, image preview and binary/large-file messages. A new read-only API resolves file links in one batch and refuses paths outside the workspace (including symlinks, `.git` and sensitive files).
+- `konsolai web --trace` (or `KONSOLAI_TRACE=1`): one-line, redacted structured trace for HTTP, SSE, turns, provider calls, tools, store migrations/writes and configuration, written to stderr and a state-directory log whose path is printed once.
+- Every turn exit code is documented (0-6), and failed turns show a specific reason: `checks failed: <command> (exit N)`, `step limit reached (N steps)`, `stopped after rejected actions`, or `model stopped without finishing`. The reason persists on the session and survives a restart.
+- Shell actions record their real exit code, duration and display command, so Commands/Tests rows and the trajectory say `exit 1` instead of "failed" or "exit not recorded", and readonly and mutating runs behave the same.
+
+### Changed
+- The final finish prompt asks for a one-line result plus Changes / Verification / Notes, written as a short report; answer and lookup turns keep free-form replies.
+- Connection-refused and unknown-host failures retry at most once without the long backoff, and a dead router host no longer triggers a second provider call sequence; timeouts and 5xx keep the previous backoff.
+- Tests and Commands statuses are decided only by the recorded exit code, never by words such as "fail" in the output. Commands with absolute paths show the workspace root as `.` and the home directory as `~`.
+- When a check command cannot reach a local service, the agent asks once whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
+
+### Fixed
+- Failed turns keep the user message and a stable reason instead of showing an empty failed session; the reason is stored and cleared by the next successful turn.
+- The test suite honours `KONSOLAI_TEST_TIMEOUT_SCALE` in its long wall-clock waits, and piped/redirected stdout is plain text with no status badge or ANSI codes.
+- Tool traces and `turn create` name the same profile and model identifier; the web UI no longer prints raw JSON tool arguments anywhere.
+
 ## v0.7.0
 
 ### Added
