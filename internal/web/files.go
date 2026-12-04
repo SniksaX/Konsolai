@@ -138,19 +138,12 @@ func fileMethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 }
 
-// fileInvalid, fileRefused, fileNotFound and fileInternal build the bounded
-// refusal set. The messages are deliberately generic: they never name a path,
-// the workspace root or the file's contents.
+// fileInvalid and fileInternal build the bounded refusal set the documented
+// contract uses (404 only for an unknown session; 400 for a missing or unsafe
+// path). The messages are deliberately generic: they never name a path, the
+// workspace root or the file's contents.
 func fileInvalid() *filePathError {
 	return &filePathError{status: http.StatusBadRequest, code: "bad_request", text: "invalid path"}
-}
-
-func fileRefused() *filePathError {
-	return &filePathError{status: http.StatusForbidden, code: "forbidden", text: "path is not allowed"}
-}
-
-func fileNotFound() *filePathError {
-	return &filePathError{status: http.StatusNotFound, code: "not_found", text: "file not found"}
 }
 
 func fileInternal() *filePathError {
@@ -259,38 +252,33 @@ func (s *Server) resolveSessionFile(root, raw string) (string, string, *filePath
 	}
 	clean := filepath.Clean(raw)
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	rel := filepath.ToSlash(clean)
 	if fileHasGitSegment(rel) {
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	target := filepath.Join(root, filepath.FromSlash(rel))
+	// A missing file, a permission error, a symlink loop, an escape or a
+	// refused sensitive target all answer the same generic 400: the page shows
+	// one plain "not available" message and nothing about the filesystem leaks.
 	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", "", fileNotFound()
-		}
-		// A permission error, a symlink loop or an unreadable parent stays a
-		// generic refusal: no path or filesystem detail is echoed.
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	inside, err := filepath.Rel(root, resolved)
 	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) || filepath.IsAbs(inside) {
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	resolvedRel := filepath.ToSlash(inside)
 	if resolvedRel == "." || fileHasGitSegment(resolvedRel) {
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	if s.filePathRefused(resolved) {
-		return "", "", fileRefused()
+		return "", "", fileInvalid()
 	}
 	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", "", fileNotFound()
-	}
-	if !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() {
 		return "", "", fileInvalid()
 	}
 	return resolved, resolvedRel, nil
