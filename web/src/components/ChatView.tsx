@@ -1449,6 +1449,18 @@ export function ChatView({
         ? safeText(streamText)
         : "";
   const modelName = safeText(safeArray(models ?? bootstrap.models)[0]?.model);
+  // WEB-33 C: the finished-turn footer prefers the live turn_ended totals, then
+  // the stored session turn_stats; the old stats/summary remain the fallback.
+  const storedTurnStats = session.turn_stats ?? null;
+  const liveDuration = outcome !== null && typeof outcome.durationMs === "number" ? outcome.durationMs : null;
+  const livePrompt = outcome !== null && typeof outcome.promptTokens === "number" ? outcome.promptTokens : null;
+  const liveCompletion = outcome !== null && typeof outcome.completionTokens === "number" ? outcome.completionTokens : null;
+  const storedDuration = storedTurnStats !== null && typeof storedTurnStats.duration_ms === "number" ? storedTurnStats.duration_ms : null;
+  const storedPrompt = storedTurnStats !== null && typeof storedTurnStats.prompt_tokens === "number" ? storedTurnStats.prompt_tokens : null;
+  const storedCompletion = storedTurnStats !== null && typeof storedTurnStats.completion_tokens === "number" ? storedTurnStats.completion_tokens : null;
+  const preferredDuration = liveDuration ?? storedDuration;
+  const preferredPrompt = livePrompt ?? storedPrompt;
+  const preferredCompletion = liveCompletion ?? storedCompletion;
   const liveAnswers: string[] = [];
   for (const item of orderedLiveItems) {
     if (item.kind === "answer") {
@@ -1493,14 +1505,19 @@ export function ChatView({
         : null,
     model: modelName,
     stats:
-      stats !== null
-        ? stats
-        : turnSummary !== null && (turnSummary.promptTokens !== null || turnSummary.completionTokens !== null)
-          ? {
-              ...(turnSummary.promptTokens !== null ? { prompt_tokens: turnSummary.promptTokens } : {}),
-              ...(turnSummary.completionTokens !== null ? { completion_tokens: turnSummary.completionTokens } : {}),
-            }
-          : null,
+      preferredPrompt !== null || preferredCompletion !== null
+        ? {
+            ...(preferredPrompt !== null ? { prompt_tokens: preferredPrompt } : {}),
+            ...(preferredCompletion !== null ? { completion_tokens: preferredCompletion } : {}),
+          }
+        : stats !== null
+          ? stats
+          : turnSummary !== null && (turnSummary.promptTokens !== null || turnSummary.completionTokens !== null)
+            ? {
+                ...(turnSummary.promptTokens !== null ? { prompt_tokens: turnSummary.promptTokens } : {}),
+                ...(turnSummary.completionTokens !== null ? { completion_tokens: turnSummary.completionTokens } : {}),
+              }
+            : null,
     finishedAt:
       safeText(session.updated_at).length > 0 && Number.isFinite(Date.parse(safeText(session.updated_at)))
         ? new Date(safeText(session.updated_at))
@@ -1510,7 +1527,12 @@ export function ChatView({
     fileChanges: turnSummary !== null && turnSummary !== undefined ? safeArray(turnSummary.files) : [],
     currentAction: safeText(busyLabel),
     busyLabel,
-    durationMs: turnSummary !== null && turnSummary !== undefined ? turnSummary.durationMs : null,
+    durationMs:
+      preferredDuration !== null
+        ? preferredDuration
+        : turnSummary !== null && turnSummary !== undefined
+          ? turnSummary.durationMs
+          : null,
   });
   const storedAnswer = turnActive ? undefined : lastAssistant;
   // WEB-32b: the server may generate a summary of the recorded actions when the
