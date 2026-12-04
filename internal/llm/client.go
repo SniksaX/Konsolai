@@ -129,6 +129,8 @@ type Client struct {
 	// one client across concurrent turns, and each turn installs its own hooks.
 	hookMu            sync.RWMutex
 	lastReasoningNote string
+	traceProfile      string
+	traceModel        string
 	// stateMu guards state and own. A client attached to a core runtime shares
 	// that runtime's llm policy; a client without one keeps its own, so two
 	// clients never share a downgrade without an explicit runtime.
@@ -136,6 +138,41 @@ type Client struct {
 	state   *corestate.LLMPolicy
 	own     *corestate.LLMPolicy
 }
+
+// SetTraceIdentity names the structured trace identity of this client: the
+// profile that owns it and the configured model id it serves. The provider trace
+// lines then log profile=<name> model=<id>, the same identifier the frontend's
+// turn create line logs (B3). Empty values fall back to the client's model.
+func (c *Client) SetTraceIdentity(profile, model string) {
+	if c == nil {
+		return
+	}
+	c.hookMu.Lock()
+	c.traceProfile = strings.TrimSpace(profile)
+	c.traceModel = strings.TrimSpace(model)
+	c.hookMu.Unlock()
+}
+
+// traceIdentity returns the configured trace profile and model identifier,
+// falling back to the client's model when no identity was set.
+func (c *Client) traceIdentity() (string, string) {
+	c.hookMu.RLock()
+	profile, model := c.traceProfile, c.traceModel
+	c.hookMu.RUnlock()
+	if model == "" {
+		model = c.model
+	}
+	return profile, model
+}
+
+// Endpoint returns the configured API base URL of this client. The turn runner
+// uses it to name the host in a routing failure without reading a key.
+func (c *Client) Endpoint() string { return c.baseURL }
+
+// IsDeadHostError reports a connection that cannot work at all (refused host or
+// unknown host), the failures that must not be retried with the long backoff and
+// that must not fall through to a second provider call sequence (B4).
+func IsDeadHostError(err error) bool { return isDeadHostError(err) }
 
 // SetRuntime attaches the core runtime whose llm policy this client shares.
 // A nil runtime detaches it and gives the client its own private policy again.
@@ -1048,7 +1085,8 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		}
 		skipWait = false
 		t0 := time.Now()
-		trace.Info("provider", "call start", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt)
+		profile, model := c.traceIdentity()
+		trace.Info("provider", "call start", "profile", profile, "model", model, "host", traceHost(c.baseURL), "attempt", attempt)
 		msg, usage, err, gotBytes = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
 		c.observeCall(usage, time.Since(t0))
 		providerLevel := trace.LevelInfo
@@ -1065,7 +1103,7 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				providerLevel = trace.LevelError
 			}
 		}
-		trace.Log(providerLevel, "provider", "call end", "model", c.model, "host", traceHost(c.baseURL), "attempt", attempt,
+		trace.Log(providerLevel, "provider", "call end", "profile", profile, "model", model, "host", traceHost(c.baseURL), "attempt", attempt,
 			"ms", time.Since(t0).Milliseconds(), "tokens_prompt", usage.PromptTokens, "tokens_completion", usage.CompletionTokens,
 			"error", traceErrorClass(err), "message", traceErrorMessage(err))
 		if err != nil && isDeadHostError(err) {
