@@ -14,7 +14,7 @@
   <img alt="models" src="https://img.shields.io/badge/models-OpenAI--compatible-orange">
 </p>
 
-**Latest release: [v0.7.0](https://github.com/SniksaX/Konsolai/releases/tag/v0.7.0)** · [Release notes and downloads](https://github.com/SniksaX/Konsolai/releases/latest) · [Changelog](CHANGELOG.md)
+**Latest release: [v0.7.1](https://github.com/SniksaX/Konsolai/releases/tag/v0.7.1)** · [Release notes and downloads](https://github.com/SniksaX/Konsolai/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -23,8 +23,8 @@
 The release binary is the shortest path. Download it with the published SHA256SUMS, verify it, then install it on your PATH. On ARM Linux, use `konsolai-linux-arm64` in place of `konsolai-linux-amd64`.
 
 ```sh
-curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.0/konsolai-linux-amd64
-curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.0/SHA256SUMS
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.1/konsolai-linux-amd64
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.1/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 install -m 0755 konsolai-linux-amd64 ~/.local/bin/konsolai
 export PATH="$HOME/.local/bin:$PATH"
@@ -34,8 +34,8 @@ Other install paths:
 
 | Path | Command | Notes |
 | --- | --- | --- |
-| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:v0.7.0` | Mount a config file before the first run. The `-full` tag adds Chromium for PDF export. |
-| Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@v0.7.0` | Installs into `$(go env GOPATH)/bin`. |
+| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:v0.7.1` | Mount a config file before the first run. The `-full` tag adds Chromium for PDF export. |
+| Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@v0.7.1` | Installs into `$(go env GOPATH)/bin`. |
 | Source build | `git clone https://github.com/SniksaX/Konsolai.git && cd Konsolai && scripts/build.sh` | Needs the Go version in `go.mod`; writes `~/.local/bin/konsolai`. |
 
 ### 2. Point it at a model server
@@ -177,7 +177,11 @@ The REPL and one-shot forms share one registry. Requests fall into four intents 
 
 ## Web UI
 
-`konsolai web [--port N] [--no-open]` serves a local web UI over the same core. It binds only to 127.0.0.1 (a free port unless `--port` is given), prints one URL carrying a random access token, tries to open it in the browser, and serves the build embedded in the binary, so no Node is needed to run it. Opening the URL exchanges the token for an HttpOnly SameSite=Strict cookie. The page has a project/session sidebar, a Chat view with live turn activity, plan and question cards for the same approvals as the terminal, a Trajectory timeline, a composer with model and approval mode, and a stats footer. One turn is active per process; a second start returns 409. The terminal and the web UI run the same Go core and security rules; see [docs/web.md](docs/web.md) for the UI and its security model and [docs/web-api.md](docs/web-api.md) for the API contract.
+`konsolai web [--port N] [--no-open]` serves a local web UI over the same core. It binds only to 127.0.0.1 (a free port unless `--port` is given), prints one URL carrying a random access token, tries to open it in the browser, and serves the build embedded in the binary, so no Node is needed to run it. Opening the URL exchanges the token for an HttpOnly SameSite=Strict cookie. The page has a project/session sidebar, a Chat view with live turn activity, plan and question cards for the same approvals as the terminal, a Trajectory timeline, a composer with model and approval mode, and a stats footer. The terminal and the web UI run the same Go core and security rules; see [docs/web.md](docs/web.md) for the UI and its security model and [docs/web-api.md](docs/web-api.md) for the API contract.
+
+Readable answers (v0.7.1): a finished turn collapses its tool work into one Work card and ends with the model's summary as a Markdown report (Changes, Verification, Notes), with code blocks that wrap and copy, and with file names in the answer opening a read-only file preview panel next to the chat (line numbers, highlighted line range, rendered Markdown, image preview, and a Changes shortcut for files edited in the session). Failed turns show their persisted reason and exit code above the answer. Live turns and reloaded stored turns render the same way.
+
+Troubleshooting with `--trace`: start the page with `konsolai web --trace` (or set `KONSOLAI_TRACE=1`) to write one redacted line per HTTP request, SSE frame, turn, provider call, tool and store migration/write to stderr and to a log under the state directory; the path is printed once at start. Use it to see why a turn failed, then remove it for normal use.
 
 ## Safety
 
