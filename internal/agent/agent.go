@@ -991,7 +991,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			if !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
 				_, isCmd := commandOf(action)
-				if outside && state.approvedAll && isCmd && !cfg.AutoApprove {
+				if outside && state.approvedAll && isCmd && !cfg.AutoApprove && writeOutsideDisplay == "" {
 					approvedAll = true
 					decision = "approved_all"
 				} else {
@@ -1028,7 +1028,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							Choices: []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceApproveAll, interaction.ChoiceQuit},
 						}})
 					}
-					if forceAsk {
+					if writeOutsideDisplay != "" || previewWarnsOutsideProject(preview) {
+						// WEB-33b: an approval whose card warns "outside the project"
+						// must ALWAYS ask: it takes the same never-auto question as a
+						// code-running write / remote confirmation, so all_safe,
+						// "Yes for all" and one-shot --yes cannot answer it.
+						d, reason, err = confirmSensitive(cfg.Confirmer, summary, preview)
+					} else if forceAsk {
 						d, reason, err = cfg.Confirmer.ConfirmForced(summary, preview)
 					} else if kind == tools.Plan {
 						if pc, ok := cfg.Confirmer.(planConfirmer); ok {
