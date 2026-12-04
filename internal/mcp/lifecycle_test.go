@@ -248,7 +248,7 @@ func TestToolListChangedRefreshesTheCache(t *testing.T) {
 		if server != "fake" {
 			t.Fatalf("changed server %q", server)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(scaledMCPWait(10 * time.Second)):
 		t.Fatal("no tool list changed notification arrived")
 	}
 	after, err := m.Tools(ctx, "fake")
