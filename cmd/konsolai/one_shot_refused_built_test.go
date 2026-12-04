@@ -112,7 +112,7 @@ func writeOneShotConfig(t *testing.T, xdg, endpoint, approve string) string {
 
 func runBuiltBinary(t *testing.T, bin, cwd string, env []string, stdin io.Reader, args ...string) (int, string, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), scaledTestWait(120*time.Second))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	// No controlling terminal: a non-TTY run must use its stdin, not /dev/tty.
