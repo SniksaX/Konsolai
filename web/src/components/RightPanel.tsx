@@ -3,8 +3,29 @@ import type { PlanData } from "../types";
 import type { LiveState } from "../live";
 import type { RunningTurnView } from "../turns";
 import { planProgress } from "../plan";
+import { FileView } from "./FileView";
+import type { FetchFile } from "./FileView";
 import { RunningList } from "./RunningIndicator";
 import { IconCheck, IconClose } from "../icons";
+
+/**
+ * RightPanelFile is the file view the page opens in place of the Details
+ * content. The Lead keeps the selected file in App.tsx and passes it here; a
+ * null file keeps the historical Details content untouched.
+ */
+export interface RightPanelFile {
+  readonly sessionId: string;
+  readonly path: string;
+  readonly lineStart?: number;
+  readonly lineEnd?: number;
+  readonly filesCapability?: boolean;
+  /** Back arrow: return to the Details content. */
+  readonly onBack: () => void;
+  /** Present only when this session changed the file (opens the diff view). */
+  readonly onOpenChanges?: (path: string) => void;
+  /** Injected fetch (Lead wires the api client); nil uses same-origin fetch. */
+  readonly fetchFile?: FetchFile;
+}
 
 export interface RightPanelProps {
   readonly open: boolean;
@@ -14,6 +35,8 @@ export interface RightPanelProps {
   readonly onFocus: (sessionId: string) => void;
   readonly onStop: (turnId: string) => void;
   readonly onClose: () => void;
+  /** WEB-32 A3: when set, the panel shows the file view instead of Details. */
+  readonly file?: RightPanelFile | null;
 }
 
 /**
@@ -21,9 +44,26 @@ export interface RightPanelProps {
  * progress and the Running section (R13). On narrow windows CSS turns it into
  * a full overlay with the close button.
  */
-export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose }: RightPanelProps): React.ReactElement | null {
+export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose, file }: RightPanelProps): React.ReactElement | null {
   if (!open) {
     return null;
+  }
+  if (file !== undefined && file !== null) {
+    return (
+      <aside className="right-panel right-panel--file" id="details-panel" aria-label="File">
+        <FileView
+          sessionId={file.sessionId}
+          path={file.path}
+          lineStart={file.lineStart}
+          lineEnd={file.lineEnd}
+          filesCapability={file.filesCapability}
+          onClose={onClose}
+          onBack={file.onBack}
+          onOpenChanges={file.onOpenChanges}
+          fetchFile={file.fetchFile}
+        />
+      </aside>
+    );
   }
   const progress = planProgress(plan, live);
   return (
