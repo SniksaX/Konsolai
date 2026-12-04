@@ -52,6 +52,11 @@ type liveTurn struct {
 	// policy, so the turn still starts in the requested mode.
 	policy          *interaction.Policy
 	modeBeforeStart *bool
+	// baseActionSeq/baseChangeSeq are the newest stored Seq values before this
+	// turn started, so the turn_ended fallback summary reports only the rows
+	// this turn recorded.
+	baseActionSeq int
+	baseChangeSeq int
 
 	mu        sync.Mutex
 	frames    []frame
@@ -96,6 +101,7 @@ func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req T
 		intent:    req.Intent, model: model,
 		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
 	}
+	s.snapshotTurnBaseline(ctx, lt)
 	return lt, tctx
 }
 
@@ -156,7 +162,8 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		endLevel = trace.LevelWarn
 	}
 	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", time.Since(lt.startedAt).Milliseconds())
-	lt.publishEnded(end)
+	fallback := s.turnEndedFallback(tctx, lt, end)
+	lt.publishEnded(end, fallback)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
 	// answer 204 instead of replaying the finished turn.
@@ -392,18 +399,26 @@ type turnEnd struct {
 	reason   string
 }
 
-// turnEndedData is the wire payload of a turn_ended frame.
+// turnEndedData is the wire payload of a turn_ended frame. The fallback fields
+// are set only when the turn ended without a final assistant message; the text
+// is built from recorded data (see fallback.go) and is never a model answer.
 type turnEndedData struct {
-	Status   string `json:"status"`
-	ExitCode int    `json:"exit_code"`
-	Reason   string `json:"reason,omitempty"`
+	Status          string `json:"status"`
+	ExitCode        int    `json:"exit_code"`
+	Reason          string `json:"reason,omitempty"`
+	FallbackSummary string `json:"fallback_summary,omitempty"`
+	Generated       bool   `json:"generated,omitempty"`
 }
 
 // publishEnded publishes the single turn_ended frame of the turn.
-func (lt *liveTurn) publishEnded(end *turnEnd) {
+func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
+	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason}
+	if fallback != nil {
+		data.FallbackSummary = fallback.Text
+		data.Generated = fallback.Generated
+	}
 	payload, err := json.Marshal(map[string]any{
-		"version": event.Version, "type": "turn_ended",
-		"data": turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason},
+		"version": event.Version, "type": "turn_ended", "data": data,
 	})
 	if err != nil {
 		return
