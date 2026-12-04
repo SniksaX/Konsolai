@@ -655,6 +655,10 @@ export interface TurnEnd {
   readonly status: TurnOutcome["status"];
   readonly exitCode: number;
   readonly reason: string;
+  /** WEB-33 C: wall time and summed tokens sent by the turn_ended frame. */
+  readonly durationMs: number | null;
+  readonly promptTokens: number | null;
+  readonly completionTokens: number | null;
 }
 
 export function readTurnEnd(value: unknown): TurnEnd {
@@ -671,7 +675,17 @@ export function readTurnEnd(value: unknown): TurnEnd {
       : data !== null
         ? ""
         : "the server sent no turn detail";
-  return { status, exitCode: exitCode === null ? -1 : Math.trunc(exitCode), reason };
+  const duration = data !== null ? num(data["duration_ms"]) : null;
+  const promptTokens = data !== null ? num(data["prompt_tokens"]) : null;
+  const completionTokens = data !== null ? num(data["completion_tokens"]) : null;
+  return {
+    status,
+    exitCode: exitCode === null ? -1 : Math.trunc(exitCode),
+    reason,
+    durationMs: duration === null ? null : Math.max(0, Math.trunc(duration)),
+    promptTokens: promptTokens === null ? null : Math.max(0, Math.trunc(promptTokens)),
+    completionTokens: completionTokens === null ? null : Math.max(0, Math.trunc(completionTokens)),
+  };
 }
 
 export function turnEndedNotice(end: TurnEnd): NoticeData {
@@ -1586,6 +1600,9 @@ function applyFrame(
         status: end.status,
         exitCode: end.exitCode,
         ...(end.reason.length > 0 ? { reason: end.reason } : {}),
+        ...(end.durationMs !== null ? { durationMs: end.durationMs } : {}),
+        ...(end.promptTokens !== null ? { promptTokens: end.promptTokens } : {}),
+        ...(end.completionTokens !== null ? { completionTokens: end.completionTokens } : {}),
       };
       const activity = state.activity.map((item) =>
         item.status === "running"
