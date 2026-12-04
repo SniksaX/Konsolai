@@ -165,10 +165,26 @@ export function buildTurnSummary(input: {
   readonly events: readonly TrajectoryEvent[];
   readonly stats: TurnStats | null;
 }): TurnSummary {
-  const files: TurnSummaryFile[] = [];
+  // WEB-33: two edits to the same path are one line with summed additions and
+  // deletions; a path is new only when every change created it, deleted when
+  // the last change removed it.
+  const mergedFiles = new Map<string, TurnSummaryFile>();
   for (const change of input.fileChanges) {
-    files.push(countFile(change));
+    const counted = countFile(change);
+    const existing = mergedFiles.get(counted.path);
+    if (existing === undefined) {
+      mergedFiles.set(counted.path, counted);
+      continue;
+    }
+    mergedFiles.set(counted.path, {
+      path: counted.path,
+      added: existing.added + counted.added,
+      removed: existing.removed + counted.removed,
+      isNew: existing.isNew && counted.isNew,
+      isDeleted: counted.isDeleted,
+    });
   }
+  const files: TurnSummaryFile[] = [...mergedFiles.values()];
   const commands: TurnSummaryCommand[] = [];
   for (const action of input.actions) {
     const command = commandOf(action);
