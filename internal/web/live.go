@@ -142,6 +142,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 		end.exitCode = 130
 		end.status = event.StatusAborted
 	}
+	if end.reason == "" && strings.TrimSpace(res.Reason) != "" {
+		end.reason = sanitizeReason(res.Reason)
+	}
 	if end.reason == "" {
 		end.reason = turnReason(end.exitCode, cancelled, sink.errorText())
 	}
@@ -675,7 +678,7 @@ func (w *webSink) Emit(e event.Event) {
 		// GET /api/turns/active.
 		w.turn.updateProgress(func(p *activeProgress) { p.setPhase(typed.Phase, typed.Tokens) })
 	case event.ToolStarted:
-		trace.Info("tool", "started", "turn", w.turn.id, "name", typed.Tool, "call_id", typed.ID)
+		traceToolStarted(w.turn.id, w.turn.workspace, typed)
 		w.turn.updateProgress(func(p *activeProgress) {
 			p.startTool(runningToolJSON{ID: typed.ID, Tool: typed.Tool, Summary: typed.Summary,
 				StartedAt: time.Now().UTC().Format(time.RFC3339)})
@@ -687,11 +690,7 @@ func (w *webSink) Emit(e event.Event) {
 			})
 		})
 	case event.ToolFinished:
-		toolLevel := trace.LevelInfo
-		if !typed.OK {
-			toolLevel = trace.LevelError
-		}
-		trace.Log(toolLevel, "tool", "finished", "turn", w.turn.id, "call_id", typed.ID, "ok", typed.OK, "ms", typed.Duration.Milliseconds())
+		traceToolFinished(w.turn.id, typed)
 		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(typed.ID) })
 	}
 	data, err := event.Marshal(e)
@@ -1147,4 +1146,57 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// traceToolStarted is the tool-start trace line: name, mode, call id and the
+// short redacted argument summary (run_shell: the command only, capped 120).
+func traceToolStarted(turn, workspace string, ev event.ToolStarted) {
+	trace.Info("tool", "started", "turn", turn, "name", ev.Tool, "mode", ev.Mode,
+		"call_id", ev.ID, "args", displayCommand(ev.Args, workspace))
+}
+
+// traceToolFinished is the tool-end trace line; a failed tool is level error and
+// carries the exit code and the first error line (capped 200, redacted).
+func traceToolFinished(turn string, ev event.ToolFinished) {
+	level := trace.LevelInfo
+	if !ev.OK {
+		level = trace.LevelError
+	}
+	exitCode := any("")
+	if ev.ExitCode != nil {
+		exitCode = *ev.ExitCode
+	}
+	trace.Log(level, "tool", "finished", "turn", turn, "name", ev.Name, "call_id", ev.ID,
+		"ok", ev.OK, "exit_code", exitCode, "ms", ev.Duration.Milliseconds(),
+		"error", truncateRunes(ev.Error, 200))
+}
+
+// displayCommand shortens a command for display/trace: the workspace root is
+// shown as "." and the home directory as "~" (display only; the command that
+// runs is never changed), one line, at most 120 runes.
+func displayCommand(cmd, workspace string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return ""
+	}
+	if workspace != "" {
+		clean := filepath.Clean(workspace)
+		if clean != "" && clean != "/" {
+			cmd = strings.ReplaceAll(cmd, clean, ".")
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
+		cmd = strings.ReplaceAll(cmd, home, "~")
+	}
+	cmd = strings.Join(strings.Fields(cmd), " ")
+	return truncateRunes(cmd, 120)
+}
+
+// truncateRunes caps a display string without splitting a rune.
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit-1]) + "…"
 }
