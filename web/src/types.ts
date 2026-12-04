@@ -136,6 +136,12 @@ export interface SessionAction {
   /** R2: output is capped server-side and carries the marker. */
   readonly output_truncated?: boolean;
   readonly output_bytes?: number;
+  /** WEB-33: outcome details the backend records for a refused/timed-out action. */
+  readonly blocked?: boolean;
+  readonly denied?: boolean;
+  readonly timeout?: boolean;
+  readonly timed_out?: boolean;
+  readonly reason?: string | null;
 }
 
 export interface FileChange {
