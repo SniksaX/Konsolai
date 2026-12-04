@@ -95,43 +95,42 @@ function commandOf(action: SessionAction): TurnSummaryCommand | null {
   if (!COMMAND_TOOLS.has(action.tool)) {
     return null;
   }
-  const label = action.kind.length > 0 ? `${action.tool} · ${action.kind}` : action.tool;
-  const output = action.output ?? "";
+  // WEB-31: the stored exit code is authoritative. The output text is only a
+  // fallback for old actions that predate the structured field.
+  const structured = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
+  const label = action.command !== undefined && action.command.length > 0
+    ? action.command
+    : action.kind.length > 0
+      ? `${action.tool} · ${action.kind}`
+      : action.tool;
   return {
     label,
-    exitCode: exitCodeOf(output),
-    failed: action.is_error === true || action.decision === "reject",
+    exitCode: structured ?? exitCodeOf(action.output ?? ""),
+    failed: structured !== null ? structured !== 0 : action.is_error === true || action.decision === "reject",
   };
 }
 
-const TEST_HINT = /(go test|cargo test|pytest|npm test|yarn test|jest|vitest|\bFAIL\b|\bPASS\b|\bok\s+[\w./-]+)/i;
+const TEST_HINT = /(go test|cargo test|pytest|bun test|npm test|pnpm test|yarn test|deno test|jest|vitest|\bFAIL\b|\bPASS\b|\bok\s+[\w./-]+)/i;
 
-function testStatus(text: string): TurnSummaryTest["status"] {
-  if (/\bFAIL(?:ED|URE)?\b|failed?/i.test(text)) {
-    return "failed";
+// testStatusOf is decided from the process exit code only: output text such as
+// "fail" or "error" in a successful command must not mark a test as failed.
+function testStatusOf(command: TurnSummaryCommand): TurnSummaryTest["status"] {
+  if (command.exitCode === null) {
+    return "unknown";
   }
-  if (/\bPASS(?:ED)?\b|\bok\b/i.test(text)) {
-    return "passed";
+  return command.exitCode === 0 ? "passed" : "failed";
+}
+
+function testDetailOf(command: TurnSummaryCommand): string {
+  if (command.exitCode === null) {
+    return "exit not recorded";
   }
-  return "unknown";
+  return `exit ${command.exitCode}`;
 }
 
 function oneLine(text: string, limit = 160): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
-}
-
-function testOf(event: TrajectoryEvent): TurnSummaryTest | null {
-  const text = [event.summary, event.detail ?? "", event.result ?? ""].join(" ");
-  if (!TEST_HINT.test(text)) {
-    return null;
-  }
-  const label = event.summary.length > 0 ? event.summary : event.kind;
-  return {
-    label: oneLine(label, 80),
-    status: testStatus(text),
-    detail: oneLine(event.result ?? event.detail ?? ""),
-  };
 }
 
 function tokensOf(stats: TurnStats | null): {
@@ -179,12 +178,16 @@ export function buildTurnSummary(input: {
   }
   const tests: TurnSummaryTest[] = [];
   const seen = new Set<string>();
-  for (const event of input.events) {
-    const test = testOf(event);
-    if (test !== null && !seen.has(test.label)) {
-      seen.add(test.label);
-      tests.push(test);
+  for (const command of commands) {
+    if (!TEST_HINT.test(command.label)) {
+      continue;
     }
+    const key = command.label;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    tests.push({ label: oneLine(command.label, 80), status: testStatusOf(command), detail: testDetailOf(command) });
   }
   const tokens = tokensOf(input.stats);
   const durationMs = durationOf(input.stats);
