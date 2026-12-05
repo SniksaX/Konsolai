@@ -1,7 +1,9 @@
 // WEB-25 G3: the Trajectory page model — tolerant readers for the WEB-24
 // extended event fields, composed filters, turn/step labels, timeline zoom and
-// the detail-panel rows. Null/absent data always renders as "not recorded";
-// nothing here invents a value.
+// the detail-panel rows. A value that exists is shown; a field that cannot
+// exist for the row type (a tool's first token, a user message's tokens, a
+// non-shell tool's exit code) is hidden; "not recorded" is kept for a value
+// that should exist but is missing. Nothing here invents a value.
 
 import type {
   Lane,
@@ -137,6 +139,10 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
     reasoning: text(record["reasoning"]).trim().length > 0 ? text(record["reasoning"]) : null,
     tool_calls: readTrajectoryToolCalls(record["tool_calls"]),
   };
+  const exitCode = numberOrNull(record["exit_code"]);
+  if (exitCode !== null) {
+    return { ...event, exit_code: Math.trunc(exitCode) };
+  }
   return event;
 }
 
@@ -326,37 +332,115 @@ function timeRow(label: string, ms: number | null | undefined): DetailRow {
   return row(label, typeof ms === "number" ? ms : null, (value) => formatMs(Number(value)));
 }
 
-/** timingRows builds the Timing tab rows (every null is "not recorded"). */
-export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
-  const timing = event.timing;
-  return [
-    row("Started", timing?.started_at ?? event.start, (value) => formatTimestamp(String(value))),
-    timeRow("Total duration", timing?.duration_ms ?? event.duration_ms),
-    timeRow("Time to first token", timing?.first_token_ms ?? null),
-    timeRow("Generation time", timing?.generation_ms ?? null),
-    row(
-      "Throughput",
-      typeof timing?.throughput_tps === "number" ? timing.throughput_tps : null,
-      (value) => `${Number(value).toFixed(Number(value) < 10 ? 1 : 0)} tok/s`,
-    ),
-  ];
+/**
+ * RowClass is what a row can hold. A tool row has a start, a duration and
+ * maybe an exit code but no tokens or first token; a model row with a
+ * recorded provider call has timing and tokens; a model row without a call
+ * (the stored finish summary) has neither; an input row (user or context
+ * message) has only its time and text.
+ */
+export type RowClass = "tool" | "model" | "model_no_call" | "input";
+
+/** hasModelCall tells a model row backed by a provider call from one without. */
+function hasModelCall(event: TrajectoryEvent): boolean {
+  if (event.id.startsWith("live-")) {
+    // A live model row is a call in progress or just reported.
+    return true;
+  }
+  return readTrajectoryTiming(event.timing) !== null || readTrajectoryTokens(event.tokens) !== null;
 }
 
-/** tokenRows builds the token breakdown rows. */
-export function tokenRows(event: TrajectoryEvent): readonly DetailRow[] {
-  const tokens = readTrajectoryTokens(event.tokens);
-  if (tokens === null) {
-    return [
-      row("Prompt tokens", null),
-      row("Completion tokens", null),
-      row("Reasoning tokens", null),
-    ];
+/** rowClass classifies one event for the show/hide rules. */
+export function rowClass(event: TrajectoryEvent): RowClass {
+  const kind = callKind(event);
+  if (kind === "tool") {
+    return "tool";
   }
-  return [
-    row("Prompt tokens", tokens.prompt),
-    row("Completion tokens", tokens.completion),
-    row("Reasoning tokens", tokens.reasoning),
+  if (kind === "model") {
+    return hasModelCall(event) ? "model" : "model_no_call";
+  }
+  return "input";
+}
+
+/** hasDuration tells whether the row type can have a duration at all. */
+export function hasDuration(event: TrajectoryEvent): boolean {
+  const kind = rowClass(event);
+  return kind === "tool" || kind === "model";
+}
+
+/**
+ * timingRows builds the Timing rows a row type can have. A tool keeps Started
+ * and Total duration; a model call adds first token and generation time only
+ * when the call streamed, and throughput only when it could be computed. A
+ * missing Started or Total duration is "not recorded" (it should exist).
+ */
+export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
+  const kind = rowClass(event);
+  if (kind !== "tool" && kind !== "model") {
+    return [];
+  }
+  const timing = event.timing;
+  const rows: DetailRow[] = [
+    row("Started", timing?.started_at ?? event.start, (value) => formatTimestamp(String(value))),
+    timeRow("Total duration", timing?.duration_ms ?? event.duration_ms),
   ];
+  if (kind === "tool") {
+    return rows;
+  }
+  if (typeof timing?.first_token_ms === "number") {
+    rows.push(timeRow("Time to first token", timing.first_token_ms));
+  }
+  if (typeof timing?.generation_ms === "number") {
+    rows.push(timeRow("Generation time", timing.generation_ms));
+  }
+  if (typeof timing?.throughput_tps === "number") {
+    rows.push(row("Throughput", timing.throughput_tps, (value) => `${Number(value).toFixed(Number(value) < 10 ? 1 : 0)} tok/s`));
+  }
+  return rows;
+}
+
+/**
+ * tokenRows builds the token rows of a model call. Prompt and completion
+ * should exist ("not recorded" when the provider sent no usage); reasoning
+ * tokens are shown only when the provider reported them. Other rows spend no
+ * tokens and get none.
+ */
+export function tokenRows(event: TrajectoryEvent): readonly DetailRow[] {
+  if (rowClass(event) !== "model") {
+    return [];
+  }
+  const tokens = readTrajectoryTokens(event.tokens);
+  const rows: DetailRow[] = [row("Prompt tokens", tokens?.prompt ?? null), row("Completion tokens", tokens?.completion ?? null)];
+  if (tokens !== null && tokens.reasoning !== null) {
+    rows.push(row("Reasoning tokens", tokens.reasoning));
+  }
+  return rows;
+}
+
+/** exitCodeRow is the exit status of a process tool; absent for other rows. */
+export function exitCodeRow(event: TrajectoryEvent): DetailRow | null {
+  if (rowClass(event) !== "tool" || typeof event.exit_code !== "number") {
+    return null;
+  }
+  return { label: "Exit code", value: String(event.exit_code), missing: false };
+}
+
+/**
+ * listResultText is the result line of a list row: a tool always has one
+ * ("not recorded" when its output is missing); a model or input row shows its
+ * text only when there is some.
+ */
+export function listResultText(event: TrajectoryEvent): string | null {
+  const value = resultText(event);
+  if (rowClass(event) === "tool") {
+    return value;
+  }
+  return value === NOT_RECORDED ? null : value;
+}
+
+/** hasReasoning tells whether a model row carries provider reasoning. */
+export function hasReasoning(event: TrajectoryEvent): boolean {
+  return rowClass(event) === "model" && typeof event.reasoning === "string" && event.reasoning.length > 0;
 }
 
 /** schemaText is the tool schema name or "not recorded". */
@@ -373,32 +457,45 @@ export function reasoningText(event: TrajectoryEvent): string {
 
 export type DetailTab = "summary" | "preview" | "payload" | "result" | "schema" | "timing" | "raw";
 
-/** detailTabsFor is the per-event-class tab set. */
+/** detailTabsFor is the per-event-class tab set; a tab with nothing to show is absent. */
 export function detailTabsFor(event: TrajectoryEvent | null): readonly { readonly id: DetailTab; readonly label: string }[] {
   if (event === null) {
     return [];
   }
-  if (callKind(event) === "tool") {
-    return [
+  const kind = rowClass(event);
+  if (kind === "tool") {
+    const tabs: { readonly id: DetailTab; readonly label: string }[] = [
       { id: "summary", label: "Summary" },
       { id: "payload", label: "Payload" },
       { id: "result", label: "Result" },
       { id: "schema", label: "Schema" },
-      { id: "timing", label: "Timing" },
     ];
+    if (timingRows(event).length > 0) {
+      tabs.push({ id: "timing", label: "Timing" });
+    }
+    return tabs;
   }
-  if (callKind(event) === "model") {
+  if (kind === "model") {
     return [
       { id: "summary", label: "Summary" },
       { id: "preview", label: "Preview" },
       { id: "raw", label: "Raw" },
     ];
   }
-  return [
+  if (kind === "model_no_call") {
+    return [
+      { id: "summary", label: "Summary" },
+      { id: "preview", label: "Preview" },
+    ];
+  }
+  const tabs: { readonly id: DetailTab; readonly label: string }[] = [
     { id: "summary", label: "Summary" },
     { id: "payload", label: "Payload" },
-    { id: "result", label: "Result" },
   ];
+  if (listResultText(event) !== null) {
+    tabs.push({ id: "result", label: "Result" });
+  }
+  return tabs;
 }
 
 export interface TimelineBar {
