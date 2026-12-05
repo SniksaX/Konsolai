@@ -271,24 +271,29 @@ func actionReason(a store.ActionRow) string {
 	return ""
 }
 
-// turnStatsJSON is the additive session-detail footer block for the last turn.
-// duration_ms is the turn's WALL time (span of the recorded activities ending at
-// the last recorded activity), and the token fields are sums over the turn's
-// provider calls (never the model+tool duration sum).
+// turnStatsJSON is the footer block of one turn. duration_ms is the turn's
+// WALL time, from its user message to the last recorded event of the turn
+// (message, model call or action), and the token fields are sums over the
+// turn's provider calls (never the model+tool duration sum). user_seq keys the
+// turn to its user message (0.7.1 A24); model is the model that served the
+// turn's last provider call (A22).
 type turnStatsJSON struct {
-	Turn             int   `json:"turn"`
-	DurationMS       int64 `json:"duration_ms"`
-	PromptTokens     int   `json:"prompt_tokens"`
-	CompletionTokens int   `json:"completion_tokens"`
-	ModelCalls       int   `json:"model_calls"`
-	Actions          int   `json:"actions"`
-	FilesChanged     int   `json:"files_changed"`
+	Turn             int    `json:"turn"`
+	UserSeq          int    `json:"user_seq"`
+	StartedAt        string `json:"started_at,omitempty"`
+	DurationMS       int64  `json:"duration_ms"`
+	PromptTokens     int    `json:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens"`
+	ModelCalls       int    `json:"model_calls"`
+	Model            string `json:"model,omitempty"`
+	Actions          int    `json:"actions"`
+	FilesChanged     int    `json:"files_changed"`
 }
 
-// turnStatsForSession builds the footer block for the session's last turn from
-// the recorded llm_calls (newest turn number), the last-turn actions/file
-// changes (Seq boundary: the last user message) and the session activity time.
-func (s *Server) turnStatsForSession(ctx context.Context, id string, sess store.Session, msgs []store.Message, hasMore bool, acts []store.ActionRow, changes []store.FileChangeRow) *turnStatsJSON {
+// turnStatsForSession builds the per-turn footer blocks of the loaded message
+// page. firstOrdinal, the turn number of the page's first user message, matches
+// the llm_calls turn numbers (the count of user messages when the call ran).
+func (s *Server) turnStatsForSession(ctx context.Context, id string, msgs []store.Message, hasMore bool, acts []store.ActionRow, changes []store.FileChangeRow) []turnStatsJSON {
 	if s == nil || s.opts.Sessions == nil || id == "" {
 		return nil
 	}
@@ -296,72 +301,104 @@ func (s *Server) turnStatsForSession(ctx context.Context, id string, sess store.
 	if err != nil {
 		calls = nil
 	}
-	lastTurn := 0
-	for _, call := range calls {
-		if call.Turn > lastTurn {
-			lastTurn = call.Turn
-		}
-	}
-	if lastTurn == 0 && !hasMore {
-		for _, message := range msgs {
-			if message.Role == "user" {
-				lastTurn++
+	firstOrdinal := 1
+	if hasMore && len(msgs) > 0 {
+		if all, err := s.opts.Sessions.LoadMessages(ctx, id); err == nil {
+			for _, message := range all {
+				if message.Seq >= msgs[0].Seq {
+					break
+				}
+				if message.Role == "user" {
+					firstOrdinal++
+				}
 			}
 		}
 	}
-	if lastTurn == 0 {
-		return nil
+	return turnStatsList(msgs, firstOrdinal, calls, acts, changes)
+}
+
+// turnStatsList splits the page at each user message: the turn owns the
+// messages, actions and file changes recorded after its user message and
+// before the next one, and the llm_calls rows with its turn number.
+func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall, acts []store.ActionRow, changes []store.FileChangeRow) []turnStatsJSON {
+	type bounds struct {
+		index    int
+		from, to int // seq range (from, to); to 0 means open
 	}
-	stats := &turnStatsJSON{Turn: lastTurn}
-	var earliest, latest time.Time
-	updateSpan := func(start time.Time, durationMS int64) {
-		if start.IsZero() {
-			return
-		}
-		if earliest.IsZero() || start.Before(earliest) {
-			earliest = start
-		}
-		end := start.Add(time.Duration(durationMS) * time.Millisecond)
-		if latest.IsZero() || end.After(latest) {
-			latest = end
-		}
-	}
-	for _, call := range calls {
-		if call.Turn != lastTurn {
+	var users []bounds
+	for index, message := range msgs {
+		if message.Role != "user" {
 			continue
 		}
-		stats.ModelCalls++
-		if call.PromptTokens != nil {
-			stats.PromptTokens += *call.PromptTokens
+		if n := len(users); n > 0 {
+			users[n-1].to = message.Seq
 		}
-		if call.CompletionTokens != nil {
-			stats.CompletionTokens += *call.CompletionTokens
-		}
-		updateSpan(call.StartedAt, call.DurationMS)
+		users = append(users, bounds{index: index, from: message.Seq})
 	}
-	boundary, hasBoundary := lastUserMessageSeq(msgs)
-	turnActs := acts
-	turnChanges := changes
-	if hasBoundary && boundary > 0 {
-		turnActs = fallbackActionsAfter(acts, boundary)
-		turnChanges = fallbackChangesAfter(changes, boundary)
-	}
-	stats.Actions = len(turnActs)
-	stats.FilesChanged = len(turnChanges)
-	for _, action := range turnActs {
-		if action.StartedAt == nil {
-			continue
+	inRange := func(seq int, b bounds) bool { return seq > b.from && (b.to == 0 || seq < b.to) }
+	out := make([]turnStatsJSON, 0, len(users))
+	for i, b := range users {
+		user := msgs[b.index]
+		stats := turnStatsJSON{Turn: firstOrdinal + i, UserSeq: user.Seq}
+		var earliest, latest time.Time
+		span := func(start time.Time, durationMS int64) {
+			if start.IsZero() {
+				return
+			}
+			if earliest.IsZero() || start.Before(earliest) {
+				earliest = start
+			}
+			if end := start.Add(time.Duration(durationMS) * time.Millisecond); latest.IsZero() || end.After(latest) {
+				latest = end
+			}
 		}
-		updateSpan(*action.StartedAt, action.DurationMS)
-	}
-	if !earliest.IsZero() {
-		end := latest
-		if !sess.LastActivity.IsZero() && sess.LastActivity.After(end) {
-			end = sess.LastActivity
+		for _, message := range msgs[b.index+1:] {
+			if b.to != 0 && message.Seq >= b.to {
+				break
+			}
+			span(message.CreatedAt, 0)
 		}
-		if end.After(earliest) {
-			stats.DurationMS = end.Sub(earliest).Milliseconds()
+		for _, call := range calls {
+			if call.Turn != stats.Turn {
+				continue
+			}
+			stats.ModelCalls++
+			if call.PromptTokens != nil {
+				stats.PromptTokens += *call.PromptTokens
+			}
+			if call.CompletionTokens != nil {
+				stats.CompletionTokens += *call.CompletionTokens
+			}
+			if call.Model != "" {
+				stats.Model = call.Model
+			}
+			span(call.StartedAt, call.DurationMS)
 		}
+		for _, action := range acts {
+			if !inRange(action.Seq, b) {
+				continue
+			}
+			stats.Actions++
+			if action.StartedAt != nil {
+				span(*action.StartedAt, action.DurationMS)
+			}
+		}
+		for _, change := range changes {
+			if inRange(change.Seq, b) {
+				stats.FilesChanged++
+			}
+		}
+		start := earliest
+		if !user.CreatedAt.IsZero() {
+			start = user.CreatedAt
+		}
+		if !start.IsZero() {
+			stats.StartedAt = start.UTC().Format(time.RFC3339)
+		}
+		if !start.IsZero() && latest.After(start) {
+			stats.DurationMS = latest.Sub(start).Milliseconds()
+		}
+		out = append(out, stats)
 	}
-	return stats
+	return out
 }
