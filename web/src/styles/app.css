@@ -247,16 +247,63 @@ button:disabled {
      selected by the sidebar/panel state classes. Every direct child is either a
      named grid item (sidebar/main/panel) or positioned out of the grid (skip
      link, backdrop, overlays), so nothing can overflow as an unplaced grid row. */
-  grid-template-columns: 292px minmax(0, 1fr);
+  /* 0.7.1 A13: the side columns read the page-set widths (resize handles),
+     with the old fixed widths as the fallback. */
+  grid-template-columns: var(--layout-sidebar-w, 292px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "sidebar main";
+  position: relative;
   height: 100dvh;
   overflow: hidden;
 }
 
 .shell--panel-open {
-  grid-template-columns: 292px minmax(0, 1fr) 320px;
+  grid-template-columns: var(--layout-sidebar-w, 292px) minmax(0, 1fr) var(--layout-panel-w, 320px);
   grid-template-areas: "sidebar main panel";
+}
+
+/* The handles sit on the inner edges, out of the grid. */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 12;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.resize-handle--sidebar {
+  left: calc(var(--layout-sidebar-w, 292px) - 4px);
+}
+
+.resize-handle--panel {
+  right: calc(var(--layout-panel-w, 320px) - 4px);
+}
+
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.resize-handle:hover::after,
+.resize-handle:active::after {
+  background: var(--accent-dim);
+}
+
+.resize-handle:focus-visible {
+  outline: none;
+}
+
+.resize-handle:focus-visible::after {
+  background: var(--focus-ring);
 }
 
 .shell__backdrop {
@@ -3271,7 +3318,7 @@ kbd.kbd {
   flex-direction: column;
   grid-area: panel;
   gap: 4px;
-  width: 320px;
+  width: var(--layout-panel-w, 320px);
   flex: none;
   min-height: 0;
   overflow: auto;
@@ -3934,7 +3981,7 @@ kbd.kbd {
 }
 
 .shell--sidebar-collapsed.shell--panel-open {
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) var(--layout-panel-w, 320px);
   grid-template-areas: "main panel";
 }
 
@@ -4293,5 +4340,10 @@ kbd.kbd {
   .shell--sidebar-collapsed.shell--panel-open {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "main";
+  }
+
+  /* The overlay layout keeps its fixed widths: no resize there. */
+  .resize-handle {
+    display: none;
   }
 }
