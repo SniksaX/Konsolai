@@ -267,7 +267,8 @@ export interface TrajectoryEvent {
   /** v0.7.2: the process exit status of a tool row, absent when it has none. */
   readonly exit_code?: number | null;
   /** v0.7.2: "denied: <reason>" on a refused tool row only. */
-  readonly decision?: string | null;
+  readonly decision?: string | null;  /** v0.7.2: the row predates the recorded timing/tokens (migrations 0014/0016). */
+  readonly legacy?: boolean;
 }
 
 export interface TrajectoryResponse {
