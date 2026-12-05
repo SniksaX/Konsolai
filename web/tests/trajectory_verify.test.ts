@@ -334,10 +334,15 @@ test("G3 detail tabs are per event class and never crash on a null event", () =>
   assert.deepEqual(detailTabsFor(null), []);
   const toolTabs = detailTabsFor(event({ lane: "tools", kind: "TOOL" })).map((tab) => tab.id);
   assert.deepEqual(toolTabs, ["summary", "payload", "result", "schema", "timing"]);
-  const modelTabs = detailTabsFor(event({ lane: "model", kind: "ASSISTANT" })).map((tab) => tab.id);
+  const modelTabs = detailTabsFor(event({ lane: "model", kind: "ASSISTANT", tokens: { prompt: 1, completion: 1, reasoning: null } })).map((tab) => tab.id);
   assert.deepEqual(modelTabs, ["summary", "preview", "raw"]);
+  // A model row with no recorded provider call has nothing for Raw.
+  const noCallTabs = detailTabsFor(event({ lane: "model", kind: "ASSISTANT" })).map((tab) => tab.id);
+  assert.deepEqual(noCallTabs, ["summary", "preview"]);
   const inputTabs = detailTabsFor(event({ lane: "input", kind: "USER" })).map((tab) => tab.id);
-  assert.deepEqual(inputTabs, ["summary", "payload", "result"]);
+  assert.deepEqual(inputTabs, ["summary", "payload"]);
+  const inputWithResult = detailTabsFor(event({ lane: "input", kind: "USER", result: "kept" })).map((tab) => tab.id);
+  assert.deepEqual(inputWithResult, ["summary", "payload", "result"]);
   assert.equal(eventKindLabel(event({ lane: "tools", kind: "TOOL" })), "TOOL");
   assert.equal(eventKindLabel(event({ lane: "model", kind: "CONTEXT" })), "CONTEXT");
   assert.equal(eventKindLabel(event({ lane: "model", kind: "ASSISTANT" })), "MODEL");
