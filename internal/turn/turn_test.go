@@ -138,7 +138,14 @@ func TestLanguagePromptIgnoresRouterSpanish(t *testing.T) {
 	t.Cleanup(srv.Close)
 	client := llm.New(srv.URL+"/v1", "test")
 	r := testRunner(t, client, autoConfirm{})
-	res := r.RunTurn(context.Background(), Request{Text: "hiiii !", Yes: true, Cwd: t.TempDir(), New: true})
+	// The snapshot names the session folder (0.7.1 A9); t.TempDir() puts this
+	// test's name, "...Spanish...", in that path, so use a neutral folder.
+	cwd, err := os.MkdirTemp("", "konsolai-lang-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(cwd) })
+	res := r.RunTurn(context.Background(), Request{Text: "hiiii !", Yes: true, Cwd: cwd, New: true})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d", res.ExitCode)
 	}
