@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-// GET /api/files/read?workspace=<abs>&path=<rel> opens a file picked with @ in
-// the right panel. It is keyed by the workspace, like the mention list, so a
+// GET /api/files/read?project=<id>&path=<rel> opens a file picked with @ in
+// the right panel. It is keyed by a registered project, like the mention list, so a
 // new session can open a file before it has an id. The confinement is the
 // session file route's: relative only, symlinks resolved, never outside the
 // workspace, never .git or a sensitive file, one generic 400.
 
 func (r *r5Site) workspaceFile(workspace, rel string) (*http.Response, []byte) {
 	r.t.Helper()
-	path := "/api/files/read?workspace=" + pathQuery(workspace) + "&path=" + pathQuery(rel)
+	path := "/api/files/read?project=" + pathQuery(r.openProject(workspace)) + "&path=" + pathQuery(rel)
 	return r.r5Do(http.MethodGet, path, nil, false)
 }
 
@@ -61,11 +61,7 @@ func TestWorkspaceFileStaysInsideTheWorkspace(t *testing.T) {
 			t.Fatalf("path %q: %d %s, want 400", rel, resp.StatusCode, raw)
 		}
 	}
-	// The workspace itself passes the Open folder check.
-	if resp, raw := site.workspaceFile("relative/dir", "a.ts"); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("relative workspace: %d %s, want 400", resp.StatusCode, raw)
-	}
-	if resp, raw := site.r5Do(http.MethodPost, "/api/files/read?workspace="+pathQuery(work)+"&path=a.ts", nil, true); resp.StatusCode != http.StatusMethodNotAllowed {
+	if resp, raw := site.r5Do(http.MethodPost, "/api/files/read?project="+pathQuery(site.openProject(work))+"&path=a.ts", nil, true); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST: %d %s, want 405", resp.StatusCode, raw)
 	}
 }
