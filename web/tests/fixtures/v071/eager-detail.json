@@ -1,0 +1,266 @@
+{
+ "actions": [
+  {
+   "seq": 4,
+   "tool": "write_file",
+   "kind": "mutating",
+   "decision": "gate_blocked",
+   "is_error": true,
+   "reason": "write_file is locked until a plan is approved; call propose_plan",
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "error: write_file is locked until a plan is approved; call propose_plan",
+   "output_truncated": false,
+   "output_bytes": 71,
+   "call_id": "call_1",
+   "target": "notes.md",
+   "path": "notes.md",
+   "waiting": true
+  },
+  {
+   "seq": 6,
+   "tool": "propose_plan",
+   "kind": "plan",
+   "decision": "approved",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "plan approved",
+   "output_truncated": false,
+   "output_bytes": 13,
+   "call_id": "call_2",
+   "target": "Write the notes file.",
+   "started_at": "2026-12-05T14:58:00Z"
+  },
+  {
+   "seq": 9,
+   "tool": "write_file",
+   "kind": "mutating",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "wrote notes.md (8 bytes)",
+   "output_truncated": false,
+   "output_bytes": 24,
+   "call_id": "call_3",
+   "target": "notes.md",
+   "path": "notes.md",
+   "started_at": "2026-12-05T14:58:00Z"
+  },
+  {
+   "seq": 13,
+   "tool": "finish",
+   "kind": "final",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "Wrote notes.md.",
+   "output_truncated": false,
+   "output_bytes": 15,
+   "call_id": "call_4",
+   "target": "Wrote notes.md.",
+   "started_at": "2026-12-05T14:58:00Z"
+  }
+ ],
+ "active_turn": null,
+ "approval_mode": "ask",
+ "created_at": "2026-12-05T14:57:59Z",
+ "file_changes": [
+  {
+   "seq": 10,
+   "path": "notes.md",
+   "existed": false,
+   "before_hash": "",
+   "after_hash": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
+   "diff": "--- a/notes.md\n+++ b/notes.md\n@@ -0,0 +1,1 @@\n+# Notes\n",
+   "diff_truncated": false,
+   "diff_bytes": 55,
+   "added": 1,
+   "removed": 0,
+   "is_new": true,
+   "is_deleted": false
+  }
+ ],
+ "has_more": false,
+ "id": "45997b8f-dded-4fd9-bc99-d94d0602537b",
+ "messages": [
+  {
+   "seq": 1,
+   "role": "user",
+   "content": "eager: add the notes",
+   "html": "<p>eager: add the notes</p>",
+   "tool_calls": [],
+   "tool_call_id": "",
+   "cwd": "",
+   "content_truncated": false,
+   "content_bytes": 20
+  },
+  {
+   "seq": 2,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "arguments": "{\"path\":\"notes.md\",\"content\":\"# Notes\\n\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 3,
+   "role": "tool",
+   "content": "error: write_file is locked until a plan is approved; call propose_plan",
+   "html": "<p>error: write_file is locked until a plan is approved; call propose_plan</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_1",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 71
+  },
+  {
+   "seq": 5,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_2",
+     "type": "function",
+     "function": {
+      "name": "propose_plan",
+      "arguments": "{\"summary\":\"Write the notes file.\",\"steps\":[\"Write notes.md\"],\"files\":[\"notes.md\"]}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 7,
+   "role": "tool",
+   "content": "plan approved",
+   "html": "<p>plan approved</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_2",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 13
+  },
+  {
+   "seq": 8,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_3",
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "arguments": "{\"path\":\"notes.md\",\"content\":\"# Notes\\n\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 11,
+   "role": "tool",
+   "content": "wrote notes.md (8 bytes)",
+   "html": "<p>wrote notes.md (8 bytes)</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_3",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 24
+  },
+  {
+   "seq": 12,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_4",
+     "type": "function",
+     "function": {
+      "name": "finish",
+      "arguments": "{\"summary\":\"Wrote notes.md.\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 14,
+   "role": "tool",
+   "content": "Wrote notes.md.",
+   "html": "<p>Wrote notes.md.</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_4",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 15
+  },
+  {
+   "seq": 15,
+   "role": "assistant",
+   "content": "Wrote notes.md.",
+   "html": "<p>Wrote notes.md.</p>",
+   "tool_calls": [],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 15
+  }
+ ],
+ "next_cursor": null,
+ "status": "finished",
+ "title": "eager: add the notes",
+ "turn_stats": {
+  "turn": 1,
+  "user_seq": 1,
+  "started_at": "2026-12-05T14:57:59Z",
+  "duration_ms": 627,
+  "prompt_tokens": 4800,
+  "completion_tokens": 320,
+  "model_calls": 4,
+  "model": "fake-model",
+  "actions": 4,
+  "files_changed": 1
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "user_seq": 1,
+   "started_at": "2026-12-05T14:57:59Z",
+   "duration_ms": 627,
+   "prompt_tokens": 4800,
+   "completion_tokens": 320,
+   "model_calls": 4,
+   "model": "fake-model",
+   "actions": 4,
+   "files_changed": 1
+  }
+ ],
+ "updated_at": "2026-12-05T14:58:00Z"
+}
