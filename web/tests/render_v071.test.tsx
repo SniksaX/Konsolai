@@ -410,3 +410,44 @@ test("v071 render: Retry clears the composer text it had restored, never the use
   // A restore never overwrites text the user is typing.
   assert.deepEqual(applyComposerDraft("typing", { text: "old", nonce: 3 }, null), { text: "typing", restored: null });
 });
+
+test("new session: the chooser lists the projects and offers another folder", async () => {
+  const { ProjectChooser } = await import("../src/components/ProjectChooser");
+  const html = renderToString(
+    React.createElement(ProjectChooser, {
+      choices: [
+        { path: "/work/projy", name: "projy", sessions: 1, lastAgeMs: 1879177 },
+        { path: "/work/launch", name: "launch", sessions: 0, lastAgeMs: null },
+      ],
+      onPick: () => undefined,
+      onBrowse: () => undefined,
+    }),
+  );
+  assert.match(html, /<h2[^>]*>Where should this session work\?<\/h2>/);
+  const buttons = html.match(/<button[^>]*class="project-choice"[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(buttons.length, 2);
+  assert.match(buttons[0] ?? "", /projy[\s\S]*\/work\/projy[\s\S]*1 session · 31m ago/);
+  assert.match(buttons[1] ?? "", /launch[\s\S]*\/work\/launch[\s\S]*No sessions yet/);
+  assert.match(html, />Choose another folder…</);
+});
+
+test("new session: with no project yet the chooser only offers a folder", async () => {
+  const { ProjectChooser } = await import("../src/components/ProjectChooser");
+  const html = renderToString(React.createElement(ProjectChooser, { choices: [], onPick: () => undefined, onBrowse: () => undefined }));
+  assert.equal(html.includes('class="project-choice"'), false);
+  assert.match(html, /class="button button--primary"[^>]*>Choose a folder…</);
+});
+
+test("new session: an attributed draft names its folder and can change it", () => {
+  const html = chat(
+    view({
+      session: { ...emptied(loadJSON<SessionDetail>("build-detail.json")), id: "draft", title: "New session" },
+      draftWorkspace: { name: "projz", path: "/work/projz" },
+      onChangeDraftWorkspace: () => undefined,
+    }),
+  );
+  assert.match(html, /class="session-intro__workspace"/);
+  assert.match(html, /New session in <strong>projz<\/strong>/);
+  assert.match(html, /\/work\/projz/);
+  assert.match(html, />Change</);
+});
