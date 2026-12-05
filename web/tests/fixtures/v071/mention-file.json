@@ -1,0 +1,24 @@
+{
+  "read": {
+    "request": "GET /api/files/read?workspace=/work/projz&path=src/db.ts",
+    "status": 200,
+    "body": {
+      "path": "src/db.ts",
+      "size": 96,
+      "binary": false,
+      "truncated": false,
+      "language": "typescript",
+      "text": "export type Row = { id: number; name: string };\n\nexport function open(): Row[] {\n  return [];\n}\n"
+    }
+  },
+  "climb": {
+    "request": "GET /api/files/read?workspace=/work/projz&path=../projy/x",
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "bad_request",
+        "message": "invalid path"
+      }
+    }
+  }
+}
