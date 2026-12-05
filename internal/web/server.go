@@ -183,6 +183,10 @@ type Server struct {
 	// process cannot forge a long cookie and skip the exchange.
 	cookieMu sync.Mutex
 	cookies  map[string]struct{}
+
+	// opened are the folders the user opened with POST /api/workspaces/open.
+	openedMu sync.Mutex
+	opened   openedWorkspaces
 }
 
 // New builds a server. It never listens.
