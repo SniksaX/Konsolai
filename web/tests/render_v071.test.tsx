@@ -451,3 +451,25 @@ test("new session: an attributed draft names its folder and can change it", () =
   assert.match(html, /\/work\/projz/);
   assert.match(html, />Change</);
 });
+
+test("mention: the @ menu lists folders and files, marks the active one and a sensitive file", async () => {
+  const { MentionMenu } = await import("../src/components/ChatView");
+  const html = renderToString(
+    React.createElement(MentionMenu, {
+      entries: [
+        { path: "src/", dir: true, sensitive: false },
+        { path: "AGENTS.md", dir: false, sensitive: false },
+        { path: ".env", dir: false, sensitive: true },
+      ],
+      active: 1,
+      capped: false,
+      onPick: () => undefined,
+    }),
+  );
+  assert.match(html, /role="listbox" aria-label="Files"/);
+  const options = html.match(/role="option"[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(options.length, 3);
+  assert.match(options[0] ?? "", /aria-selected="false"[\s\S]*src\/[\s\S]*folder/);
+  assert.match(options[1] ?? "", /aria-selected="true"[\s\S]*AGENTS\.md/);
+  assert.match(options[2] ?? "", /\.env[\s\S]*sensitive/);
+});
