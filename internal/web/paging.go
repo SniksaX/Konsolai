@@ -157,12 +157,18 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 		if a.ExitCode != nil {
 			exitCode = *a.ExitCode
 		}
-		blocked, denied, timeout, reason := actionOutcome(a)
+		blocked, denied, waiting, timeout, reason := actionOutcome(a)
+		view := toolCallView(a.Tool, a.Args, workspace)
+		startedAt := ""
+		if a.StartedAt != nil && !a.StartedAt.IsZero() {
+			startedAt = a.StartedAt.UTC().Format(time.RFC3339)
+		}
 		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
-			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied,
+			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied, Waiting: waiting,
 			Timeout: timeout, TimedOut: timeout, Reason: reason,
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
-			OutputTruncated: truncated, OutputBytes: total})
+			OutputTruncated: truncated, OutputBytes: total,
+			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt})
 	}
 	return out
 }
@@ -174,8 +180,10 @@ func pageFileChangeRows(changes []store.FileChangeRow) []fileChangeJSON {
 	out := make([]fileChangeJSON, 0, len(window))
 	for _, c := range window {
 		diff, truncated, total := capText("diff", c.Diff, DiffCap)
-		out = append(out, fileChangeJSON{Path: c.Path, Existed: c.ExistedBefore, BeforeHash: c.BeforeHash,
-			AfterHash: c.AfterHash, Diff: diff, DiffTruncated: truncated, DiffBytes: total})
+		added, removed := diffLineCounts(c.Diff)
+		out = append(out, fileChangeJSON{Seq: c.Seq, Path: c.Path, Existed: c.ExistedBefore, BeforeHash: c.BeforeHash,
+			AfterHash: c.AfterHash, Diff: diff, DiffTruncated: truncated, DiffBytes: total,
+			Added: added, Removed: removed, IsNew: !c.ExistedBefore, IsDeleted: c.ExistedBefore && strings.TrimSpace(c.AfterHash) == ""})
 	}
 	return out
 }
@@ -204,17 +212,44 @@ func actionCommand(a store.ActionRow, workspace string) string {
 // A refused action never ran a process, so the page shows blocked/denied (with
 // the recorded reason) instead of "exit not recorded"; a timed-out shell run is
 // shown as a timeout even though the process was killed.
-func actionOutcome(a store.ActionRow) (blocked, denied, timeout bool, reason string) {
+// A plan-gate refusal is "waiting" (it runs once a plan is approved), a safety
+// rule or outside-project write is "blocked", a user "no" is "denied"; an
+// argument error stays a plain error (0.7.1 A15/A16).
+func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, reason string) {
 	switch a.Decision {
-	case "gate_blocked":
-		return true, false, false, actionReason(a)
-	case "rejected":
-		return false, true, false, actionReason(a)
+	case "gate_blocked", "rejected", "invalid", "blocked", "code_running_rejected", "code_running_refused":
+		why := actionReason(a)
+		switch refusalOutcome(a.Decision, why) {
+		case "waiting":
+			return false, false, true, false, why
+		case "blocked":
+			return true, false, false, false, why
+		case "denied":
+			return false, true, false, false, why
+		}
+		if a.Decision == "code_running_rejected" || a.Decision == "code_running_refused" {
+			return false, true, false, false, why
+		}
 	}
 	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
-		return false, false, true, strings.TrimSpace(a.Meta)
+		return false, false, false, true, strings.TrimSpace(a.Meta)
 	}
-	return false, false, false, ""
+	return false, false, false, false, ""
+}
+
+// diffLineCounts counts the added and removed lines of a unified diff (the
+// full stored diff, never the capped API copy).
+func diffLineCounts(diff string) (added, removed int) {
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+	return added, removed
 }
 
 // actionReason returns the recorded refusal reason, falling back to the first
