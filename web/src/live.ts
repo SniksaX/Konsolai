@@ -710,7 +710,7 @@ export function readTurnEnd(value: unknown): TurnEnd {
 }
 
 export function turnEndedNotice(end: TurnEnd): NoticeData {
-  const reason = end.reason.length > 0 ? ` — ${end.reason}` : "";
+  const reason = end.reason.length > 0 ? ` · ${end.reason}` : "";
   if (end.exitCode === 6) {
     return { level: "warn", text: `refused · exit 6: the action was refused and nothing was written${reason}` };
   }
@@ -754,7 +754,7 @@ export function shouldRestartStream(phase: string): boolean {
 export function turnOutcomeLabel(outcome: TurnOutcome): string {
   const base = outcome.exitCode === 6 ? `refused · exit 6` : `${outcome.status} · exit ${outcome.exitCode}`;
   const reason = sanitizeReason(outcome.reason);
-  return reason.length > 0 ? `${base} — ${reason}` : base;
+  return reason.length > 0 ? `${base} · ${reason}` : base;
 }
 
 // ---------------------------------------------------------------------------
