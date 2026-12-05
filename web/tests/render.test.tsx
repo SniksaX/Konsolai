@@ -137,6 +137,13 @@ function renderChat(overrides: Partial<ChatViewProps> = {}): string {
   return renderToString(React.createElement(ChatView, chatProps(overrides)));
 }
 
+// 0.7.1: a decided plan or an answered question belongs to the running turn;
+// once the turn ends its stored Work card shows the decision, and nothing of
+// it renders again below the footer. These render inside a running turn.
+function renderRunningChat(overrides: Partial<ChatViewProps> = {}): string {
+  return renderChat({ turnActive: true, live: createLiveState(0), ...overrides });
+}
+
 function captureConsole(run: () => void): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -1815,7 +1822,7 @@ test("R3 the composer approval selector is per session and explains never-auto",
 });
 
 test("R4 an approved plan collapses in place and expands on Show", () => {
-  const collapsed = renderChat({ plan: PLAN_DATA as never, planApproved: true, question: null });
+  const collapsed = renderRunningChat({ plan: PLAN_DATA as never, planApproved: true, question: null });
   assert.match(collapsed, /plan approved/);
   assert.match(collapsed, /2 files/);
   assert.match(collapsed, /1 command/);
@@ -2321,9 +2328,9 @@ test("WEB-24 F8 Don't ask hides auto-answered cards and the plan, never-auto kin
   assert.equal(safePlan.includes("card--plan-approved"), false);
   // And the answered card for an auto-answered kind is suppressed too.
   const answeredOutside = { question: outside, label: "Approve" } as never;
-  const safeAnswered = renderChat({ approvalMode: "all_safe", answeredQuestion: answeredOutside });
+  const safeAnswered = renderRunningChat({ approvalMode: "all_safe", answeredQuestion: answeredOutside });
   assert.equal(safeAnswered.includes("answered-line"), false);
-  assert.match(renderChat({ approvalMode: "ask", answeredQuestion: answeredOutside }), /class="answered-line"/);
+  assert.match(renderRunningChat({ approvalMode: "ask", answeredQuestion: answeredOutside }), /class="answered-line"/);
 });
 
 test("WEB-24 F1 both running controls drive one Details panel", () => {
@@ -3254,7 +3261,7 @@ test("WEB-32b the local-service question card offers exactly three choices and c
   for (const label of ["Start it and retry", "Continue without this check", "Stop"]) {
     assert.equal((html.match(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) ?? []).length, 1, label);
   }
-  const answered = renderChat({ question: null, answeredQuestion: { question, label: "Continue without this check" } } as never);
+  const answered = renderRunningChat({ question: null, answeredQuestion: { question, label: "Continue without this check" } } as never);
   assert.match(answered, /class="answered-line"/);
   assert.match(answered, /Continue without this check/);
   assert.equal(answered.includes("Start it and retry"), false, "the choices are gone once answered");
