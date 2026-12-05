@@ -9,7 +9,8 @@
       "event": "turn_started",
       "data": {
         "data": {
-          "session": "session-1"
+          "session": "session-1",
+          "started_at": "started-at"
         },
         "type": "turn_started",
         "version": 1
