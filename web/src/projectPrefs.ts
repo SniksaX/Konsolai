@@ -263,16 +263,6 @@ export function toggleCollapsed(collapsed: ReadonlySet<string>, path: string): R
   return next;
 }
 
-/** collapseAllProjects collapses every given project path. */
-export function collapseAllProjects(paths: readonly string[]): ReadonlySet<string> {
-  return new Set(paths.filter((path) => path.length > 0));
-}
-
-/** expandAllProjects is the empty collapsed set (everything expanded). */
-export function expandAllProjects(): ReadonlySet<string> {
-  return new Set<string>();
-}
-
 /** isProjectCollapsed is true only for a path in the set. */
 export function isProjectCollapsed(collapsed: ReadonlySet<string>, path: string): boolean {
   return path.length > 0 && collapsed.has(path);
