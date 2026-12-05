@@ -79,18 +79,12 @@ func TestMentionsStayInsideTheWorkspace(t *testing.T) {
 			t.Fatalf("query %q: %d %s, want 400", query, resp.StatusCode, raw)
 		}
 	}
-	// The workspace itself passes the Open folder check.
-	for _, workspace := range []string{"", "relative/path", filepath.Join(home, "missing")} {
-		if resp, raw := site.mentions(workspace, ""); resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("workspace %q: %d %s, want 400", workspace, resp.StatusCode, raw)
-		}
+	// A folder is reached by project id only; which ids resolve is pinned in
+	// workspace_registry_test.go.
+	if resp, raw := site.r5Do(http.MethodGet, "/api/files/mentions?project=w0000000000000000&q=", nil, false); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown project: %d %s, want 400", resp.StatusCode, raw)
 	}
-	if _, err := os.Lstat("/etc"); err == nil {
-		if resp, raw := site.mentions("/etc", ""); resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("system workspace: %d %s, want 403", resp.StatusCode, raw)
-		}
-	}
-	if resp, raw := site.r5Do(http.MethodPost, "/api/files/mentions?workspace="+pathQuery(work), nil, true); resp.StatusCode != http.StatusMethodNotAllowed {
+	if resp, raw := site.r5Do(http.MethodPost, "/api/files/mentions?project="+pathQuery(site.openProject(work)), nil, true); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST: %d %s, want 405", resp.StatusCode, raw)
 	}
 }
