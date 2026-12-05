@@ -185,20 +185,33 @@ export interface WorkRow {
   readonly filePath?: string;
   readonly lineStart?: number;
   readonly lineEnd?: number;
+  /** 0.7.1: the tool call id (the same for the live frame and the stored row). */
+  readonly callId?: string;
+  /** 0.7.1: the call duration in milliseconds, when recorded. */
+  readonly durationMs?: number;
 }
 
-function outcomeOf(action: SessionAction): { readonly blocked: boolean; readonly denied: boolean; readonly timeout: boolean } {
+function outcomeOf(action: SessionAction): {
+  readonly blocked: boolean;
+  readonly denied: boolean;
+  readonly timeout: boolean;
+  readonly waiting: boolean;
+} {
   const record = action as unknown as Record<string, unknown>;
-  const blocked = record["blocked"] === true || action.decision === "block";
+  const waiting = record["waiting"] === true || action.decision === "gate_blocked";
+  const blocked = !waiting && (record["blocked"] === true || action.decision === "block");
   const denied = record["denied"] === true || action.decision === "deny" || action.decision === "reject" || action.decision === "rejected";
   const timeout = record["timeout"] === true || record["timed_out"] === true;
-  return { blocked, denied, timeout };
+  return { blocked, denied, timeout, waiting };
 }
 
 function rowStatus(action: SessionAction): WorkRowStatus {
-  const { blocked, denied, timeout } = outcomeOf(action);
+  const { blocked, denied, timeout, waiting } = outcomeOf(action);
   if (timeout) {
     return "timeout";
+  }
+  if (waiting) {
+    return "waiting";
   }
   if (blocked) {
     return "blocked";
@@ -212,7 +225,42 @@ function rowStatus(action: SessionAction): WorkRowStatus {
   return "ok";
 }
 
+/** WAITING_CHIP is the muted state of a plan-gate refusal (0.7.1 A16). */
+export const WAITING_CHIP = "waiting for plan approval";
+/** A running call paused on a question the user has not answered yet. */
+export const ASKING_CHIP = "waiting for your answer";
+
+/**
+ * outcomeChip is the one status mapping for live and stored rows (0.7.1 A15):
+ * blocked, denied, timeout and waiting have their own chip; a shell call shows
+ * "exit N"; "exit not recorded" only for a legacy row that predates exit codes.
+ */
+function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number | null, legacy: boolean): string {
+  switch (status) {
+    case "blocked":
+    case "denied":
+    case "timeout":
+      return status;
+    case "waiting":
+      return WAITING_CHIP;
+    default:
+      break;
+  }
+  if (kind !== "run" || status === "running") {
+    return "";
+  }
+  if (exitCode !== null) {
+    return `exit ${exitCode}`;
+  }
+  return legacy ? "exit not recorded" : "";
+}
+
 const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "summary"]);
+
+/** isWorkRowTool says whether a call is a Work row (the plan and the finish are not). */
+export function isWorkRowTool(tool: unknown): boolean {
+  return !SKIP_ROWS.has(typeof tool === "string" ? tool.trim().toLowerCase() : "");
+}
 
 function searchMatches(output: unknown): number | null {
   if (typeof output !== "string" || output.length === 0) {
@@ -224,26 +272,21 @@ function searchMatches(output: unknown): number | null {
 
 function rowMeta(action: SessionAction, kind: ActionKind, status: WorkRowStatus): { readonly meta: string; readonly chip: string; readonly exitCode: number | null; readonly reason: string } {
   const reason = typeof action.reason === "string" ? action.reason.trim() : "";
-  const exitCode = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
-  if (status === "blocked") {
-    return { meta: "", chip: "blocked", exitCode: null, reason };
-  }
-  if (status === "denied") {
-    return { meta: "", chip: "denied", exitCode: null, reason };
-  }
-  if (status === "timeout") {
-    return { meta: "", chip: "timeout", exitCode: null, reason };
-  }
+  const rawExit = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
+  // A refused or timed-out call has no meaningful exit (a timeout's 124 is
+  // synthetic); its chip says what happened instead.
+  const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" ? null : rawExit;
+  const legacy = typeof action.started_at !== "string" && typeof action.call_id !== "string";
+  const chip = outcomeChip(kind, status, exitCode, legacy);
   if (kind === "run") {
-    const meta = typeof action.duration_ms === "number" ? formatDurationShort(action.duration_ms) : "";
-    const chip = exitCode !== null ? `exit ${exitCode}` : reason.length > 0 ? `exit not recorded` : "exit not recorded";
+    const meta = typeof action.duration_ms === "number" && status !== "blocked" && status !== "waiting" && status !== "denied" ? formatDurationShort(action.duration_ms) : "";
     return { meta, chip, exitCode, reason };
   }
-  if (kind === "search") {
+  if (kind === "search" && status === "ok") {
     const matches = searchMatches(action.output);
-    return { meta: matches === null ? "" : `${matches} match${matches === 1 ? "" : "es"}`, chip: "", exitCode: null, reason };
+    return { meta: matches === null ? "" : `${matches} match${matches === 1 ? "" : "es"}`, chip, exitCode: null, reason };
   }
-  return { meta: "", chip: "", exitCode: null, reason };
+  return { meta: "", chip, exitCode: null, reason };
 }
 
 function looksLikePath(text: string): boolean {
@@ -261,6 +304,72 @@ function pathLine(text: string): { path: string; lineStart?: number; lineEnd?: n
   return { path, ...(start !== undefined ? { lineStart: start } : {}), ...(end !== undefined ? { lineEnd: end } : {}) };
 }
 
+/**
+ * rowTarget is the one display target of a row: the server's target when it
+ * sent one (0.7.1), else the legacy command text. An MCP or unknown tool keeps
+ * its name in front of the target.
+ */
+function rowTarget(kind: ActionKind, tool: string, serverTarget: unknown, legacyText: string): string {
+  const target = typeof serverTarget === "string" ? serverTarget.trim().slice(0, 300) : "";
+  const text = target.length > 0 ? target : legacyText;
+  const toolName = tool.length > 0 ? tool : "action";
+  if (kind === "other") {
+    return `${toolName}${text.length > 0 ? ` ${text}` : ""}`.trim();
+  }
+  return text.length > 0 ? text : toolName;
+}
+
+/**
+ * rowLink is the click-through file of a row. With a server target the link is
+ * exactly the server's workspace-relative path (absent: no link, never the
+ * display text); a legacy row without a target falls back to reading a path
+ * out of its text.
+ */
+function rowLink(kind: ActionKind, serverTarget: unknown, serverPath: unknown, legacyTarget: string): { path: string; lineStart?: number; lineEnd?: number } {
+  if (typeof serverTarget === "string") {
+    const path = typeof serverPath === "string" ? serverPath.trim() : "";
+    if (path.length === 0) {
+      return { path: "" };
+    }
+    const lines = /:(\d+)(?:-(\d+))?$/.exec(serverTarget.trim());
+    const start = lines?.[1] !== undefined ? Number(lines[1]) : undefined;
+    const end = lines?.[2] !== undefined ? Number(lines[2]) : undefined;
+    return { path, ...(start !== undefined ? { lineStart: start } : {}), ...(end !== undefined ? { lineEnd: end } : {}) };
+  }
+  return kind === "read" || kind === "edit" || kind === "create" ? pathLine(legacyTarget) : { path: "" };
+}
+
+/**
+ * commandOutput is what a command printed, the same text live and stored: the
+ * stored tool reply adds "exit_code: N" and "timed out after Ns" lines for the
+ * model, which the row already shows as its chip.
+ */
+export function commandOutput(text: unknown): string {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text
+    .split("\n")
+    .filter((line) => !/^exit_code: -?\d+$/.test(line.trim()) && !/^timed out after \S+$/.test(line.trim()))
+    .join("\n")
+    .trimEnd();
+}
+
+/**
+ * rowDetail is the expandable text of a row, built the same way for a live and
+ * a stored row: a command's output, or the error of a failed non-command call.
+ * A refused call has none (its reason is the chip's title).
+ */
+function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string): string {
+  if (status === "blocked" || status === "waiting" || status === "denied") {
+    return "";
+  }
+  if (kind === "run") {
+    return commandOutput(output);
+  }
+  return status === "error" ? error.trim() : "";
+}
+
 function rowFromAction(action: SessionAction, index: number): WorkRow | null {
   const tool = typeof action.tool === "string" ? action.tool.trim() : "";
   if (SKIP_ROWS.has(tool.toLowerCase())) {
@@ -268,12 +377,11 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
     return null;
   }
   const kind = actionKind(tool);
-  const command = displayCommandText(action.command);
-  const toolName = tool.length > 0 ? tool : "action";
-  const target = kind === "other" ? `${toolName}${command.length > 0 ? ` ${command}` : ""}`.trim() : command.length > 0 ? command : toolName;
+  const target = rowTarget(kind, tool, action.target, displayCommandText(action.command));
   const status = rowStatus(action);
   const meta = rowMeta(action, kind, status);
-  const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
+  const path = rowLink(kind, action.target, action.path, target);
+  const callId = typeof action.call_id === "string" ? action.call_id : "";
   return {
     id: `action-${typeof action.seq === "number" ? action.seq : index}`,
     kind,
@@ -281,13 +389,15 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
     target,
     command: target,
     status,
-    detail: typeof action.output === "string" ? action.output : "",
+    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", typeof action.output === "string" ? action.output : ""),
     running: false,
     ...(meta.meta.length > 0 ? { meta: meta.meta } : {}),
     ...(meta.chip.length > 0 ? { chip: meta.chip } : {}),
     ...(meta.reason.length > 0 ? { reason: meta.reason } : {}),
     ...(meta.exitCode !== null ? { exitCode: meta.exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
+    ...(callId.length > 0 ? { callId } : {}),
+    ...(typeof action.duration_ms === "number" && Number.isFinite(action.duration_ms) ? { durationMs: action.duration_ms } : {}),
   };
 }
 
@@ -299,22 +409,38 @@ export interface LiveActivityLike {
   readonly status: string;
   readonly durationNs: number | null;
   readonly reason: string | null;
+  /** 0.7.1: the server display target and link path of the call. */
+  readonly target?: string;
+  readonly path?: string;
+  readonly exitCode?: number | null;
+  /** The live output of the call (tool_output frames). */
+  readonly output?: string;
 }
 
+const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
+
 function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null {
-  if (SKIP_ROWS.has(typeof item.tool === "string" ? item.tool.trim().toLowerCase() : "")) {
+  const tool = typeof item.tool === "string" ? item.tool.trim() : "";
+  if (SKIP_ROWS.has(tool.toLowerCase())) {
     return null;
   }
-  const kind = actionKind(item.tool);
-  const command = displayCommandText(item.summary);
-  const target = command.length > 0 ? command : item.tool.trim() || "action";
-  const runStatus: WorkRowStatus =
-    item.status === "ok" || item.status === "running" || item.status === "error" || item.status === "rejected" || item.status === "waiting"
-      ? item.status
-      : "error";
-  const status: WorkRowStatus =
-    item.status === "blocked" || item.status === "denied" || item.status === "timeout" ? item.status : runStatus;
-  const path = kind === "read" || kind === "edit" || kind === "create" || kind === "list" ? pathLine(target) : { path: "" };
+  const kind = actionKind(tool);
+  const target = rowTarget(kind, tool, item.target, displayCommandText(item.summary));
+  // A legacy "rejected" frame without an outcome is a refused call: it reads
+  // as an error row, never as a running one.
+  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : "error";
+  const path = rowLink(kind, item.target, item.path, target);
+  const exitCode =
+    typeof item.exitCode === "number" && Number.isFinite(item.exitCode) && status !== "timeout" ? Math.trunc(item.exitCode) : null;
+  const legacy = typeof item.target !== "string";
+  const reasonText = typeof item.reason === "string" ? item.reason.trim() : "";
+  // A plan-gate refusal carries the gate's reason; a call paused on a pending
+  // question has none.
+  const chip = status === "waiting" && reasonText.length === 0 ? ASKING_CHIP : outcomeChip(kind, status, exitCode, legacy);
+  // Whole milliseconds, truncated like the stored duration_ms.
+  const durationMs = typeof item.durationNs === "number" && item.durationNs > 0 ? Math.trunc(item.durationNs / 1_000_000) : null;
+  const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+  const refused = status === "blocked" || status === "waiting" || status === "denied";
   return {
     id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
     kind,
@@ -322,13 +448,15 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     target,
     command: target,
     status,
-    detail: typeof item.reason === "string" ? item.reason : "",
-    running: status === "running" || status === "waiting",
-    ...(kind === "run" && typeof item.durationNs === "number" && item.durationNs > 0
-      ? { meta: formatDurationShort(Math.round(item.durationNs / 1_000_000)) }
-      : {}),
-    ...(kind === "run" && status === "ok" ? { chip: "exit not recorded" } : {}),
+    detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason),
+    running: status === "running",
+    ...(kind === "run" && durationMs !== null && !refused ? { meta: formatDurationShort(durationMs) } : {}),
+    ...(chip.length > 0 ? { chip } : {}),
+    ...((refused || status === "timeout") && reason.length > 0 ? { reason } : {}),
+    ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
+    ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
+    ...(durationMs !== null ? { durationMs } : {}),
   };
 }
 
@@ -357,6 +485,7 @@ export interface WorkHeader {
   readonly currentAction: string;
   readonly actionCount: number;
   readonly fileCount: number;
+  readonly commandCount: number;
   readonly running: boolean;
 }
 
@@ -384,6 +513,8 @@ export interface WorkHeaderInput {
   readonly rows: readonly WorkRow[];
   readonly actionCount: number;
   readonly fileCount: number;
+  /** Shell commands of the turn (defaults to the run rows). */
+  readonly commandCount?: number;
   readonly running: boolean;
   readonly durationMs: number | null;
   readonly outcome: Pick<TurnOutcome, "status" | "exitCode"> | null;
@@ -391,34 +522,36 @@ export interface WorkHeaderInput {
 }
 
 /** buildWorkHeader composes the one header line and its status chip. */
+/**
+ * buildWorkHeader composes the one header line (0.7.1 A7/A8):
+ * "Working for 12s · 3 actions" while the turn runs, then
+ * "Worked for 32.9s · 9 actions · 2 files · 4 commands" with a status chip.
+ * Files and commands appear only when the turn had some.
+ */
 export function buildWorkHeader(input: WorkHeaderInput): WorkHeader {
   const duration = formatDurationShort(input.durationMs);
-  const actions = plural(input.actionCount, "action");
-  const files = `${plural(input.fileCount, "file")} changed`;
+  const commandCount =
+    typeof input.commandCount === "number" ? input.commandCount : input.rows.filter((row) => row.kind === "run" && row.narration !== true).length;
+  const facts = [
+    plural(input.actionCount, "action"),
+    ...(input.fileCount > 0 ? [plural(input.fileCount, "file")] : []),
+    ...(commandCount > 0 ? [plural(commandCount, "command")] : []),
+  ].join(" · ");
   const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
   const cancelled = input.outcome !== null && input.outcome.status === "aborted";
-  let chip: WorkHeader["chip"] = input.running ? "running" : failed ? "failed" : cancelled ? "cancelled" : "ok";
-  let title: string;
-  if (input.running) {
-    title = `Working for ${duration} · ${actions}`;
-  } else if (input.outcome === null) {
-    title = `${actions} · ${files}`;
-  } else if (failed) {
-    title = `Worked for ${duration} · ${actions} · exit ${input.outcome.exitCode}`;
-    chip = "failed";
-  } else if (cancelled) {
-    title = `Worked for ${duration} · ${actions} · cancelled`;
-    chip = "cancelled";
-  } else {
-    title = `Worked for ${duration} · ${actions} · ${files}`;
-    chip = "ok";
-  }
+  const chip: WorkHeader["chip"] = input.running ? "running" : failed ? "failed" : cancelled ? "cancelled" : "ok";
+  const title = input.running
+    ? `Working for ${duration} · ${plural(input.actionCount, "action")}`
+    : input.durationMs === null
+      ? facts
+      : `Worked for ${duration} · ${facts}`;
   return {
     title,
     chip,
     currentAction: input.running ? displayCommandText(input.currentAction) : "",
     actionCount: input.actionCount,
     fileCount: input.fileCount,
+    commandCount,
     running: input.running,
   };
 }
@@ -540,10 +673,8 @@ function matchedCounts(
     // Old/unrecorded turn: omit counts rather than inventing them.
     return {};
   }
-  if (row.kind === "create") {
-    return entry.added > 0 ? { added: entry.added, ...(entry.removed > 0 ? { removed: entry.removed } : {}) } : {};
-  }
-  return entry.removed > 0 ? { removed: entry.removed } : {};
+  // 0.7.1 A5: the file change attaches +N -M to its write row.
+  return { added: entry.added, ...(entry.removed > 0 || row.kind === "edit" ? { removed: entry.removed } : {}) };
 }
 
 export interface AnswerTurnSummaryLike {
@@ -582,12 +713,14 @@ export interface NarrationEntry {
 
 /** narrationEntriesFromMessages derives intermediate assistant narration. The
  * final assistant message is the Answer and never narration; finish-summary
- * roles are suppressed; tool-only messages are not text. beforeRow counts the
- * session actions recorded before that message, so live and stored turns place
- * the same lines in the same order. */
+ * roles are suppressed; a message that calls a tool is not narration (the act
+ * loop does not stream that text, so the live view cannot show it either).
+ * beforeRow counts the Work rows (not the plan or the finish) recorded before
+ * that message, so live and stored turns place the same lines in the same
+ * order. */
 export function narrationEntriesFromMessages(
   messages: readonly { readonly seq?: unknown; readonly role?: unknown; readonly content?: unknown; readonly html?: unknown; readonly toolCalls?: unknown }[],
-  actions: readonly { readonly seq?: unknown }[],
+  actions: readonly { readonly seq?: unknown; readonly tool?: unknown }[],
 ): readonly NarrationEntry[] {
   const finalIndex = (() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -598,6 +731,7 @@ export function narrationEntriesFromMessages(
     return -1;
   })();
   const actionSeqs = actions
+    .filter((action) => action.tool === undefined || isWorkRowTool(action.tool))
     .map((action) => (typeof action.seq === "number" && Number.isFinite(action.seq) ? action.seq : null))
     .filter((seq): seq is number => seq !== null);
   const entries: NarrationEntry[] = [];
