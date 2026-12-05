@@ -186,7 +186,12 @@ func parseArgs(args []string) (invocation, error) {
 	if len(rest) != 1 {
 		return invocation{}, errRequest
 	}
-	inv.Request = rest[0]
+	// 0.7.1 A14: terminal control sequences typed by the terminal itself are
+	// not part of a request; a request made only of them is refused.
+	inv.Request = repl.StripTerminalNoise(rest[0])
+	if strings.TrimSpace(rest[0]) != "" && strings.TrimSpace(inv.Request) == "" {
+		return invocation{}, errRequest
+	}
 	return inv, nil
 }
 
