@@ -172,8 +172,9 @@ func TestTrajectoryDetailShape(t *testing.T) {
 	if action.ResultPreview != "wrote a.txt" {
 		t.Fatalf("action preview %q", action.ResultPreview)
 	}
-	if action.Summary != "write_file {\"path\":\"a.txt\"}" {
-		t.Fatalf("action summary %q, want the tool name and its short args", action.Summary)
+	// 0.7.1 A25: the title is the tool and its display target, not raw JSON.
+	if action.Summary != "write_file a.txt" {
+		t.Fatalf("action summary %q, want the tool name and its target", action.Summary)
 	}
 	if len(action.ToolCalls) != 1 || action.ToolCalls[0].Name != "write_file" || action.ToolCalls[0].ID != "call-1" {
 		t.Fatalf("action tool block %+v", action.ToolCalls)
