@@ -968,6 +968,9 @@ kbd.kbd {
 
 .chat-column {
   display: grid;
+  /* 0.7.1: one shrinkable column; the implicit auto column kept the nowrap
+     summary rows' min-content width and slid the composer under the panel. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto auto;
   height: 100%;
   min-height: 0;
