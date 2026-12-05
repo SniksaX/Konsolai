@@ -1,0 +1,290 @@
+[
+ {
+  "id": "1",
+  "event": "turn_started",
+  "data": {
+   "data": {
+    "model": "good",
+    "role": "main",
+    "session": "a29ff36a-99b6-48ee-b36a-1d4d06cc4e31",
+    "started_at": "2026-12-05T14:57:09Z"
+   },
+   "type": "turn_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "2",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "MCP server fs is rooted outside this project"
+   }
+  }
+ },
+ {
+  "id": "3",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "label": "understanding",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "4",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "5",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "6",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "answer",
+    "label": "thinking",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "7",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "answer",
+    "label": "writing · 3 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "8",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "answer",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "9",
+  "event": "text_delta",
+  "data": {
+   "version": 1,
+   "type": "text_delta",
+   "data": {
+    "text": "This is a sc"
+   }
+  }
+ },
+ {
+  "id": "10",
+  "event": "text_delta",
+  "data": {
+   "version": 1,
+   "type": "text_delta",
+   "data": {
+    "text": "ripted answe"
+   }
+  }
+ },
+ {
+  "id": "11",
+  "event": "text_delta",
+  "data": {
+   "version": 1,
+   "type": "text_delta",
+   "data": {
+    "text": "r.\n\nSee `src"
+   }
+  }
+ },
+ {
+  "id": "12",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "· answer"
+   }
+  }
+ },
+ {
+  "id": "13",
+  "event": "text_delta",
+  "data": {
+   "version": 1,
+   "type": "text_delta",
+   "data": {
+    "text": "/db.ts` for "
+   }
+  }
+ },
+ {
+  "id": "14",
+  "event": "text_delta",
+  "data": {
+   "version": 1,
+   "type": "text_delta",
+   "data": {
+    "text": "the module."
+   }
+  }
+ },
+ {
+  "id": "15",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "answer",
+    "label": "writing · 14 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "16",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:09Z",
+    "duration_ms": 108,
+    "first_token_ms": 1,
+    "generation_ms": 60,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": []
+   }
+  }
+ },
+ {
+  "id": "17",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "answer",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "18",
+  "event": "answer_ended",
+  "data": {
+   "version": 1,
+   "type": "answer_ended",
+   "data": {
+    "text": "This is a scripted answer.\n\nSee `src/db.ts` for the module.",
+    "kind": "stream"
+   }
+  }
+ },
+ {
+  "id": "19",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 14,
+    "elapsed_ms": 109
+   }
+  }
+ },
+ {
+  "id": "20",
+  "event": "stats_ready",
+  "data": {
+   "version": 1,
+   "type": "stats_ready",
+   "data": {
+    "stats": {
+     "steps": 1,
+     "rejects": 0,
+     "outside_plan": 0,
+     "max_step_ns": 109164508,
+     "prompt_tokens": 1200,
+     "completion_tokens": 80,
+     "model_time_ns": 109164508,
+     "intent": "answer",
+     "serving": {
+      "name": "good",
+      "id": "fake-model",
+      "role": "main"
+     },
+     "pricing": {}
+    }
+   }
+  }
+ },
+ {
+  "id": "21",
+  "event": "turn_ended",
+  "data": {
+   "data": {
+    "status": "finished",
+    "exit_code": 0,
+    "duration_ms": 372,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80
+   },
+   "type": "turn_ended",
+   "version": 1
+  }
+ },
+ {
+  "id": "22",
+  "event": "stream_closed",
+  "data": {
+   "exit_code": 0,
+   "status": "finished"
+  }
+ }
+]
