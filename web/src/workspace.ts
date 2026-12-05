@@ -75,6 +75,61 @@ export function readWorkspaces(value: unknown): WorkspacesResponse | null {
   };
 }
 
+/** The localStorage key of the folders this viewer opened (0.7.1 A12). */
+export const OPENED_FOLDERS_KEY = "konsolai.openedFolders";
+const OPENED_FOLDERS_CAP = 20;
+
+/** readOpenedFolders returns the opened folders, most recent first; [] when storage fails. */
+export function readOpenedFolders(storage: Storage | null | undefined): readonly string[] {
+  try {
+    const raw = storage?.getItem(OPENED_FOLDERS_KEY) ?? null;
+    if (raw === null) {
+      return [];
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const paths = parsed.filter((item): item is string => typeof item === "string" && item.startsWith("/")).map((item) => item.trim());
+    return [...new Set(paths)].slice(0, OPENED_FOLDERS_CAP);
+  } catch {
+    return [];
+  }
+}
+
+/** rememberOpenedFolder records one opened folder first; storage errors are ignored. */
+export function rememberOpenedFolder(storage: Storage | null | undefined, path: string): readonly string[] {
+  const clean = path.trim();
+  const next = clean.startsWith("/") ? [clean, ...readOpenedFolders(storage).filter((item) => item !== clean)].slice(0, OPENED_FOLDERS_CAP) : [...readOpenedFolders(storage)];
+  try {
+    storage?.setItem(OPENED_FOLDERS_KEY, JSON.stringify(next));
+  } catch {
+    // A private window or a full quota: the folder still shows this visit.
+  }
+  return next;
+}
+
+/**
+ * mergeOpenedFolders adds the folders this viewer opened to the server's list
+ * (as projects with no session yet) so an opened folder is in the sidebar at
+ * once, before its first turn, and after a refresh. chosen is the folder new
+ * sessions start in; without one the server's current folder stays current.
+ */
+export function mergeOpenedFolders(
+  response: WorkspacesResponse | null,
+  opened: readonly string[],
+  chosen: string | null,
+): WorkspacesResponse {
+  const listed = response?.workspaces ?? [];
+  const known = new Set(listed.map((workspace) => workspace.path));
+  const added: WorkspaceInfo[] = opened
+    .filter((path) => !known.has(path))
+    .map((path) => ({ path, name: basename(path), last_activity: "", current: false, sessions: [] }));
+  const current = chosen !== null && chosen.length > 0 ? chosen : (response?.current ?? opened[0] ?? "");
+  const workspaces = [...added, ...listed].map((workspace) => ({ ...workspace, current: workspace.path === current }));
+  return { current, workspaces };
+}
+
 /** workspacesToProjects reuses the sidebar project/session list grouping. */
 export function workspacesToProjects(response: WorkspacesResponse | null): readonly ProjectGroup[] {
   if (response === null) {
