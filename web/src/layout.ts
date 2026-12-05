@@ -188,3 +188,110 @@ export function shouldStickToBottom(
   const max = Math.max(0, scrollHeight - clientHeight);
   return max - scrollTop <= threshold;
 }
+
+// ---- 0.7.1 A13: resizable sidebar and Details panel ------------------------
+
+export type PanelSide = "sidebar" | "panel";
+
+export interface PanelLimit {
+  readonly min: number;
+  readonly max: number;
+  /** The width before any resize: the old fixed grid column. */
+  readonly initial: number;
+}
+
+export const PANEL_LIMITS: Readonly<Record<PanelSide, PanelLimit>> = {
+  sidebar: { min: 220, max: 440, initial: 292 },
+  panel: { min: 280, max: 640, initial: 320 },
+};
+
+/** The conversation column never gets narrower than this while resizing. */
+export const MAIN_MIN_WIDTH = 480;
+
+export const PANEL_WIDTHS_KEY = "konsolai.web.panelWidths";
+
+export interface PanelWidths {
+  readonly sidebar: number;
+  readonly panel: number;
+}
+
+const KEY_STEP = 16;
+const KEY_STEP_LARGE = 64;
+
+/**
+ * clampPanelWidth keeps a width inside its side's min/max (whole pixels) and,
+ * given the window and the other panel's width, leaves the conversation at
+ * least MAIN_MIN_WIDTH wide (never below the side's min).
+ */
+export function clampPanelWidth(side: PanelSide, value: number, room?: { readonly windowWidth: number; readonly other: number }): number {
+  const limit = PANEL_LIMITS[side];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return limit.initial;
+  }
+  let max = limit.max;
+  if (room !== undefined && Number.isFinite(room.windowWidth) && room.windowWidth > 0) {
+    max = Math.max(limit.min, Math.min(max, room.windowWidth - room.other - MAIN_MIN_WIDTH));
+  }
+  return Math.round(Math.min(max, Math.max(limit.min, value)));
+}
+
+/** panelWidthForDrag: the sidebar grows to the right, the panel to the left. */
+export function panelWidthForDrag(side: PanelSide, startWidth: number, startX: number, x: number, room?: { readonly windowWidth: number; readonly other: number }): number {
+  const delta = side === "sidebar" ? x - startX : startX - x;
+  return clampPanelWidth(side, startWidth + delta, room);
+}
+
+/**
+ * panelWidthForKey is the keyboard resize: arrows step 16px (Shift 64px) toward
+ * the arrow, Home and End jump to the min and max; any other key is null.
+ */
+export function panelWidthForKey(side: PanelSide, width: number, key: string, shift: boolean, room?: { readonly windowWidth: number; readonly other: number }): number | null {
+  const limit = PANEL_LIMITS[side];
+  const step = shift ? KEY_STEP_LARGE : KEY_STEP;
+  // The sidebar's edge moves right to widen it; the panel's edge moves left.
+  const grow = side === "sidebar" ? "ArrowRight" : "ArrowLeft";
+  const shrink = side === "sidebar" ? "ArrowLeft" : "ArrowRight";
+  switch (key) {
+    case grow:
+      return clampPanelWidth(side, width + step, room);
+    case shrink:
+      return clampPanelWidth(side, width - step, room);
+    case "Home":
+      return clampPanelWidth(side, limit.min, room);
+    case "End":
+      return clampPanelWidth(side, limit.max, room);
+    default:
+      return null;
+  }
+}
+
+/** readPanelWidths returns the remembered widths, clamped; the defaults when storage fails. */
+export function readPanelWidths(storage: Pick<Storage, "getItem"> | null | undefined): PanelWidths {
+  const fallback = { sidebar: PANEL_LIMITS.sidebar.initial, panel: PANEL_LIMITS.panel.initial };
+  try {
+    const raw = storage?.getItem(PANEL_WIDTHS_KEY) ?? null;
+    if (raw === null) {
+      return fallback;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object") {
+      return fallback;
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      sidebar: clampPanelWidth("sidebar", typeof record["sidebar"] === "number" ? record["sidebar"] : Number.NaN),
+      panel: clampPanelWidth("panel", typeof record["panel"] === "number" ? record["panel"] : Number.NaN),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** writePanelWidths remembers the widths; a storage error is ignored. */
+export function writePanelWidths(storage: Pick<Storage, "setItem"> | null | undefined, widths: PanelWidths): void {
+  try {
+    storage?.setItem(PANEL_WIDTHS_KEY, JSON.stringify({ sidebar: widths.sidebar, panel: widths.panel }));
+  } catch {
+    // A private window or a full quota: the width still applies this visit.
+  }
+}
