@@ -944,6 +944,7 @@ export function WorkCard({
   onFocusRunning,
   onOpenChanges,
   defaultOpen,
+  leading,
   children,
 }: {
   readonly view: TurnAnswerView;
@@ -955,6 +956,9 @@ export function WorkCard({
   readonly onOpenChanges?: () => void;
   /** Start expanded (a finished turn starts collapsed unless it failed). */
   readonly defaultOpen?: boolean;
+  /** Cards that lead the rows: the decided plan and answered questions. */
+  readonly leading?: React.ReactNode;
+  /** Cards after the rows: a pending question or plan. */
   readonly children?: React.ReactNode;
 }): React.ReactElement | null {
   const [open, setOpen] = React.useState(defaultOpen ?? (view.header.running || view.header.chip === "failed"));
@@ -973,9 +977,11 @@ export function WorkCard({
     }
     wasRunning.current = view.header.running;
   }, [view.header.running, view.header.chip]);
-  const hasChildren = Array.isArray(children)
-    ? children.some((child: unknown) => child !== null && child !== undefined && child !== false)
-    : children !== null && children !== undefined && children !== false;
+  const present = (node: React.ReactNode): boolean =>
+    Array.isArray(node)
+      ? node.some((child: unknown) => child !== null && child !== undefined && child !== false)
+      : node !== null && node !== undefined && node !== false;
+  const hasChildren = present(children) || present(leading);
   if (view.rows.length === 0 && !view.header.running && !hasChildren && notes.length === 0 && files.length === 0) {
     return null;
   }
@@ -1018,6 +1024,7 @@ export function WorkCard({
               <IconInfo /> {note}
             </p>
           ))}
+          {leading}
           {view.rows.length > 0 ? (
             <ul className="work__row-list">
               {(open && !view.header.running ? view.rows : view.visibleRows).map((row) => (
@@ -1035,6 +1042,7 @@ export function WorkCard({
         </div>
       ) : hasChildren || hasSummary ? (
         <div className="work__body">
+          {leading}
           {children}
           {summary}
         </div>
@@ -1466,6 +1474,25 @@ export function ChatView({
       node.scrollTop = node.scrollHeight;
     }
   }, [followKey]);
+  // Any change inside the log (a Work card collapsing at the end of a turn,
+  // the run summary appearing, a streamed line) keeps a reader who is at the
+  // bottom there; those changes do not always re-render ChatView itself.
+  const hasLog = !loading && session !== null;
+  React.useEffect(() => {
+    const node = scroller.current;
+    if (node === null || typeof MutationObserver === "undefined") {
+      return undefined;
+    }
+    const observer = new MutationObserver(() => {
+      if (stickToBottom.current) {
+        node.scrollTop = node.scrollHeight;
+      }
+    });
+    observer.observe(node, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasLog]);
   // A newly opened session starts at its latest turn.
   const sessionId = session !== null ? safeText(session.id) : "";
   React.useEffect(() => {
@@ -1536,7 +1563,10 @@ export function ChatView({
     ...(resolveFileLinks !== undefined ? { resolveFileLinks } : {}),
   };
 
-  const liveCards = (): React.ReactNode[] => {
+  // 0.7.1: a decided plan and answered questions lead the Work card (they
+  // shaped the work below them); a pending question or plan follows the rows.
+  const liveCards = (): { readonly leading: React.ReactNode[]; readonly trailing: React.ReactNode[] } => {
+    const leading: React.ReactNode[] = [];
     const nodes: React.ReactNode[] = [];
     const pendingQuestion = live?.question ?? question;
     liveItems.forEach((item, index) => {
@@ -1546,7 +1576,11 @@ export function ChatView({
         if (!shouldRenderPlanCard(approvalMode) || questionUsesPlan(pendingQuestion ?? null, item.plan)) {
           return;
         }
-        nodes.push(planApproved ? <PlanApprovedCard key={`plan-${index}`} plan={item.plan} /> : <PlanCard key={`plan-${index}`} plan={item.plan} />);
+        if (planApproved) {
+          leading.push(<PlanApprovedCard key={`plan-${index}`} plan={item.plan} />);
+        } else {
+          nodes.push(<PlanCard key={`plan-${index}`} plan={item.plan} />);
+        }
         return;
       }
       if (item.kind === "question") {
@@ -1568,21 +1602,26 @@ export function ChatView({
         if (!shouldRenderAnsweredQuestion(item.question.kind, approvalMode)) {
           return;
         }
-        nodes.push(<AnsweredQuestionCard key={`answered-${item.question.question_id}-${index}`} item={{ question: item.question, label: item.label }} />);
+        leading.push(<AnsweredQuestionCard key={`answered-${item.question.question_id}-${index}`} item={{ question: item.question, label: item.label }} />);
       }
     });
     if (liveItems.length === 0) {
       if (plan !== null && shouldRenderPlanCard(approvalMode) && !questionUsesPlan(question, plan)) {
-        nodes.push(planApproved ? <PlanApprovedCard key="plan" plan={plan} /> : <PlanCard key="plan" plan={plan} />);
+        if (planApproved) {
+          leading.push(<PlanApprovedCard key="plan" plan={plan} />);
+        } else {
+          nodes.push(<PlanCard key="plan" plan={plan} />);
+        }
       }
       if (question !== null && shouldRenderQuestion(question.kind, approvalMode)) {
         nodes.push(<QuestionCard key="question" question={question} plan={plan} answering={answering} onAnswer={onAnswer} />);
       } else if (answeredQuestion !== null && shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode)) {
-        nodes.push(<AnsweredQuestionCard key="answered" item={answeredQuestion} />);
+        leading.push(<AnsweredQuestionCard key="answered" item={answeredQuestion} />);
       }
     }
-    return nodes;
+    return { leading, trailing: nodes };
   };
+  const liveTurnCards = turns.some((turn) => turn.live) ? liveCards() : null;
 
   return (
     <div className="chat-column">
@@ -1623,8 +1662,15 @@ export function ChatView({
               {...(onOpenFile !== undefined ? { onOpenFile } : {})}
               {...(onFocusRunning !== undefined && turn.running ? { onFocusRunning } : {})}
               {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+              leading={
+                turn.live
+                  ? liveTurnCards?.leading ?? null
+                  : turn.plan !== null && shouldRenderPlanCard(approvalMode)
+                    ? <StoredPlanLine plan={turn.plan} />
+                    : null
+              }
             >
-              {turn.live ? liveCards() : turn.plan !== null && shouldRenderPlanCard(approvalMode) ? <StoredPlanLine plan={turn.plan} /> : null}
+              {turn.live ? liveTurnCards?.trailing ?? null : null}
             </WorkCard>
             {turn.failureReason !== null ? (
               <div className="answer__failure" role="alert">
@@ -1670,7 +1716,12 @@ export function ChatView({
         {!turns.some((turn) => turn.live) ? (
           // A pending question without a live turn (an older server or a
           // reattach before the replay) is still answerable.
-          <div className="turn-cards">{liveCards()}</div>
+          <div className="turn-cards">
+            {(() => {
+              const cards = liveCards();
+              return [...cards.leading, ...cards.trailing];
+            })()}
+          </div>
         ) : null}
         <CommandResults runs={safeArray(commandRuns)} {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})} />
         <NoticeList notices={otherNotices} />
