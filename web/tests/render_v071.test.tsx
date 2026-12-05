@@ -473,3 +473,63 @@ test("mention: the @ menu lists folders and files, marks the active one and a se
   assert.match(options[1] ?? "", /aria-selected="true"[\s\S]*AGENTS\.md/);
   assert.match(options[2] ?? "", /\.env[\s\S]*sensitive/);
 });
+
+// A file picked with @ is clickable: in the sent message, and as a chip above
+// the composer while the message is written. Real captured session detail.
+test("mention links: the sent @file is a button that opens the file", () => {
+  const session = loadJSON<SessionDetail>("mention-detail.json");
+  const opened: string[] = [];
+  const html = chat(view({ session, onOpenMention: (path: string) => opened.push(path) }));
+  assert.match(html, /<button type="button" class="mention-link" title="Open src\/db\.ts">@src\/db\.ts<\/button>/);
+  assert.match(html, /explain (<!-- -->)?<button/);
+  // Without a folder to open from, the message stays plain text.
+  const plain = chat(view({ session }));
+  assert.equal(plain.includes("mention-link"), false);
+  assert.match(plain, /explain @src\/db\.ts please/);
+});
+
+test("mention links: each picked file is a chip above the composer", async () => {
+  const { Composer } = await import("../src/components/ChatView");
+  const html = renderToString(
+    React.createElement(Composer, {
+      bootstrap: BOOT,
+      disabled: false,
+      active: false,
+      stopping: false,
+      approvalMode: "ask",
+      onApprovalChange: () => undefined,
+      onSend: () => undefined,
+      onStop: () => undefined,
+      initialText: "explain @src/db.ts and @AGENTS.md, not @src/ ",
+      onOpenMention: () => undefined,
+    } as never),
+  );
+  assert.match(html, /class="composer__mentions" aria-label="Attached files"/);
+  const chips = html.match(/class="mention-chip"[^>]*>/g) ?? [];
+  assert.equal(chips.length, 2);
+  assert.match(html, /title="Open src\/db\.ts"/);
+  assert.match(html, /title="Open AGENTS\.md"/);
+});
+
+test("mention links: the panel reads a picked file from the workspace route", async () => {
+  const { workspaceFetchFile } = await import("../src/components/FileView");
+  const captured = loadJSON<{
+    read: { status: number; body: { path: string; text: string } };
+    climb: { status: number; body: unknown };
+  }>("mention-file.json");
+  const urls: string[] = [];
+  const answer = (status: number, body: unknown) =>
+    (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+  await withFetch(answer(captured.read.status, captured.read.body), async () => {
+    const file = await workspaceFetchFile("/work/projz")("ignored", "src/db.ts");
+    assert.equal(file.path, "src/db.ts");
+    assert.equal(file.text, captured.read.body.text);
+  });
+  assert.deepEqual(urls, ["/api/files/read?workspace=%2Fwork%2Fprojz&path=src%2Fdb.ts"]);
+  await withFetch(answer(captured.climb.status, captured.climb.body), async () => {
+    await assert.rejects(workspaceFetchFile("/work/projz")("ignored", "../projy/x"), /Invalid file path/);
+  });
+});
