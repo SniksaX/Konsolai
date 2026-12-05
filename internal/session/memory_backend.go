@@ -149,6 +149,9 @@ func (m *Memory) AppendMessage(_ context.Context, sessionID string, seq int, msg
 		return errNoSession
 	}
 	msg.Seq = seq
+	if msg.CreatedAt.IsZero() {
+		msg.CreatedAt = time.Now()
+	}
 	m.copyMessage(&msg)
 	s.messages = append(s.messages, msg)
 	if len(s.messages) > m.opts.MaxMessagesPerSession {
