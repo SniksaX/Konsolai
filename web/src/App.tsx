@@ -11,6 +11,7 @@ import { RightPanel } from "./components/RightPanel";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
+import { ProjectChooser } from "./components/ProjectChooser";
 import { fileRefsInText } from "./markdown";
 import type { FileReference, ResolvedFileLink } from "./markdown";
 import { Sidebar } from "./components/Sidebar";
@@ -79,7 +80,15 @@ import {
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
-import { mergeOpenedFolders, readOpenedFolders, readWorkspaces, rememberOpenedFolder } from "./workspace";
+import {
+  basename,
+  mergeOpenedFolders,
+  newSessionWorkspace,
+  projectChoices,
+  readOpenedFolders,
+  readWorkspaces,
+  rememberOpenedFolder,
+} from "./workspace";
 import {
   configKeyValue,
   probeStatusText,
@@ -427,6 +436,11 @@ export function App(): React.ReactElement {
     typeof window !== "undefined" ? readOpenedFolders(safeLocalStorage()) : [],
   );
   const [chosenWorkspace, setChosenWorkspace] = React.useState<string | null>(null);
+  // The folder a new (draft) session works in. A new session asks for it
+  // first: null shows the project chooser and nothing can be sent.
+  const [draftWorkspace, setDraftWorkspace] = React.useState<string | null>(null);
+  const draftWorkspaceRef = React.useRef<string | null>(null);
+  draftWorkspaceRef.current = draftWorkspace;
   // 0.7.1 A13: the sidebar and Details panel widths (resize handles), shared
   // by both handles and remembered in localStorage.
   const [panelWidths, setPanelWidths] = React.useState<PanelWidths>(() => readPanelWidths(sidebarStorage()));
@@ -1850,7 +1864,14 @@ export function App(): React.ReactElement {
         return;
       }
       const continueSession = selectedIdRef.current;
-      const workspace = continueSession === null ? currentWorkspaceRef.current : (session.cwd ?? currentWorkspaceRef.current);
+      // A new session goes only to the folder the user chose; a stored one
+      // keeps its own folder.
+      const chosen = newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
+      if (continueSession === null && chosen === null) {
+        setBanner({ message: "Choose where this session works before sending.", actions: [] });
+        return;
+      }
+      const workspace = chosen ?? currentWorkspaceRef.current;
       if (continueSession === null) {
         const other = workspaceHasRunningTurn(serverTurns, workspace);
         if (other !== null) {
@@ -2063,6 +2084,7 @@ export function App(): React.ReactElement {
   // the selection and prepares a fresh draft live state.
   const newSession = React.useCallback((): void => {
     setSelectedId(null);
+    setDraftWorkspace(null);
     setSession(draftSession());
     setTrajectory(null);
     setTrajectoryError(null);
@@ -2084,9 +2106,17 @@ export function App(): React.ReactElement {
       setOpenedFolders(rememberOpenedFolder(safeLocalStorage(), path));
       setChosenWorkspace(path);
       newSession();
+      setDraftWorkspace(path);
     },
     [newSession],
   );
+
+  // The project chooser: an existing project attributes the draft at once.
+  const pickDraftProject = React.useCallback((path: string): void => {
+    setChosenWorkspace(path);
+    setDraftWorkspace(path);
+    setBanner(null);
+  }, []);
 
   const openSettings = React.useCallback((): void => {
     setSettingsOpen(true);
@@ -2778,6 +2808,10 @@ export function App(): React.ReactElement {
     .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
 
   const displayMessages = displayMessagesFor(session, live.optimisticUser);
+  const choices = projectChoices(applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs));
+  const draftChoice = draftWorkspace === null ? null : (choices.find((choice) => choice.path === draftWorkspace) ?? null);
+  // A new session with no folder yet (and nothing sent) asks where it works.
+  const choosingProject = selectedId === null && draftWorkspace === null && live.turn === null && live.optimisticUser === null;
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
@@ -2950,8 +2984,24 @@ export function App(): React.ReactElement {
                     Retry
                   </button>
                 </div>
+              ) : choosingProject ? (
+                <ProjectChooser
+                  choices={choices}
+                  onPick={pickDraftProject}
+                  onBrowse={() => {
+                    setPickerOpen(true);
+                  }}
+                />
               ) : (
                 <ChatView
+                  {...(selectedId === null && draftWorkspace !== null
+                    ? {
+                        draftWorkspace: { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
+                        onChangeDraftWorkspace: () => {
+                          setDraftWorkspace(null);
+                        },
+                      }
+                    : {})}
                   bootstrap={bootstrap}
                   models={displayModels}
                   session={session}
