@@ -99,10 +99,23 @@ func LocationLine(cwd, root string) string {
 	return fmt.Sprintf("Current directory: %s (repo root: %s, you are in %s/)", cwd, root, rel)
 }
 
+// Collect snapshots the process working directory. Frontends that serve
+// several workspaces (the web server) must use CollectAt with the session's
+// own directory instead.
 func Collect() (Snapshot, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("sysctx: getwd: %w", err)
+	}
+	return CollectAt(cwd)
+}
+
+// CollectAt snapshots one directory: the CWD line, the git flag and the
+// directory listing all describe dir, never the process working directory.
+func CollectAt(dir string) (Snapshot, error) {
+	cwd := filepath.Clean(dir)
+	if strings.TrimSpace(dir) == "" {
+		return Collect()
 	}
 	s := Snapshot{
 		CWD:     cwd,
