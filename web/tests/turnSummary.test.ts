@@ -262,7 +262,8 @@ test("WEB-32 A1 the finished header counts actions and files", () => {
   });
   assert.match(header.title, /Worked for 2\.0s/);
   assert.match(header.title, /2 actions/);
-  assert.match(header.title, /1 file changed/);
+  // 0.7.1 A7: "Worked for 2.0s · 2 actions · 1 file".
+  assert.match(header.title, /· 1 file$/);
   assert.equal(header.chip, "ok");
 });
 
@@ -293,7 +294,8 @@ test("WEB-32 A1 failed and cancelled turns get their chip", () => {
     currentAction: "",
   });
   assert.equal(failed.chip, "failed");
-  assert.match(failed.title, /exit 2/);
+  // 0.7.1: the failure reason is shown under the turn; the header keeps the facts.
+  assert.equal(failed.title, "Worked for 500ms · 1 action");
   const cancelled = buildWorkHeader({
     rows: [],
     actionCount: 1,
@@ -583,7 +585,8 @@ test("WEB-33 Created and Edited rows carry the merged file-change counts", () =>
   const unrecorded = view.rows.find((row) => row.target.includes("other"));
   assert.equal(created?.added, 22);
   assert.equal(edited?.removed, 2);
-  assert.equal(edited?.added, undefined);
+  // 0.7.1 A5: an edit row shows both counts (+0 −2).
+  assert.equal(edited?.added, 0);
   assert.equal(unrecorded?.added, undefined);
   assert.equal(unrecorded?.removed, undefined);
 });
