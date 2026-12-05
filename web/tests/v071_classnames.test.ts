@@ -172,3 +172,21 @@ test("v071 classnames: the hook list only names classes that are still used and 
   const stale = [...UNSTYLED_HOOKS].filter((name) => (!used.has(name) && !DYNAMIC.includes(name)) || hasRule(css, name));
   assert.deepEqual(stale, []);
 });
+
+// 0.7.1 rule: no "—" in any user-facing text. Every string literal under
+// web/src is scanned (comments are not); the markdown entity table that
+// decodes "&mdash;" in model text is the one allowed use.
+test("v071 text: no em dash in a user-facing string literal", () => {
+  const offenders: string[] = [];
+  for (const file of walk(srcRoot)) {
+    const name = relative(webRoot, file);
+    const source = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\s\/\/\s.*$/gm, "");
+    for (const literal of source.matchAll(/"([^"\\\n]*)"|'([^'\\\n]*)'|`([^`]*)`/g)) {
+      const text = literal[1] ?? literal[2] ?? literal[3] ?? "";
+      if (text.includes("—") && !(name.endsWith("markdown.ts") && literal.index !== undefined && /mdash:\s*$/.test(source.slice(0, literal.index)))) {
+        offenders.push(`${name}: ${text.slice(0, 60)}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
