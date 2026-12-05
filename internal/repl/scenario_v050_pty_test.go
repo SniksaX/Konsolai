@@ -229,6 +229,11 @@ func TestV050ConfigProtectionPTY(t *testing.T) {
 	}
 	t.Setenv("KONSOLAI_CONFIG", real)
 	r := startScenarioPTY(t, "TestV050ConfigProtectionPTY", "config", project)
+	// Type only once the REPL shows its prompt, like the sibling PTY tests. Before
+	// that the child has not put the terminal in raw mode, so the tty turns the
+	// Enter into a line feed (Ctrl+J), which inserts a newline instead of
+	// submitting, and the refusal never renders.
+	r.prompt(t, "main prompt")
 	r.v.typeKeys("edit config.yaml to add an mcp server\r", screenHas("changed only through /set"))
 	body, _ := os.ReadFile(real)
 	if string(body) != "defaults: {}\n" {
