@@ -66,7 +66,7 @@ export function configSectionLabel(name: string): string {
 /** defaultDisplay renders one default value as a compact single line. */
 export function defaultDisplay(value: unknown): string {
   if (value === undefined || value === null) {
-    return "—";
+    return "not set";
   }
   if (Array.isArray(value)) {
     const items = value.filter((entry): entry is string => typeof entry === "string");
