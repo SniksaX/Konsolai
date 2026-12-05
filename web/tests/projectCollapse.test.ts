@@ -5,9 +5,7 @@ import assert from "node:assert/strict";
 
 import {
   applyProjectPrefs,
-  collapseAllProjects,
   COLLAPSED_PROJECTS_STORAGE_KEY,
-  expandAllProjects,
   isProjectCollapsed,
   readCollapsedProjects,
   toggleCollapsed,
@@ -75,8 +73,8 @@ test("P6 collapsed storage reads/writes safely and defaults to expanded", () => 
   writeCollapsedProjects(broken, new Set([A])); // must not throw
 });
 
-test("P6 collapse/expand/toggle helpers", () => {
-  const collapsed = expandAllProjects();
+test("P6 toggle helpers", () => {
+  const collapsed: ReadonlySet<string> = new Set<string>();
   assert.equal(isProjectCollapsed(collapsed, A), false);
   const one = toggleCollapsed(collapsed, A);
   assert.equal(isProjectCollapsed(one, A), true);
@@ -86,8 +84,6 @@ test("P6 collapse/expand/toggle helpers", () => {
   const reopened = toggleCollapsed(two, A);
   assert.equal(isProjectCollapsed(reopened, A), false);
   assert.equal(isProjectCollapsed(reopened, B), true);
-  assert.deepEqual([...collapseAllProjects([A, B, ""])].sort(), [A, B].sort());
-  assert.deepEqual([...expandAllProjects()], []);
   assert.equal(isProjectCollapsed(one, ""), false);
   const unchanged = toggleCollapsed(collapsed, "");
   assert.deepEqual([...unchanged], []);
