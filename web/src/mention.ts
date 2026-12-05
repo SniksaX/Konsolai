@@ -89,9 +89,9 @@ export function readMentions(value: unknown): MentionList | null {
   return { entries, capped: readBool(value["capped"]) === true };
 }
 
-/** mentionsURL is the completion request for a workspace and typed prefix. */
-export function mentionsURL(workspace: string, query: string): string {
-  const params = new URLSearchParams({ workspace, q: query });
+/** mentionsURL is the completion request for a project id and typed prefix. */
+export function mentionsURL(project: string, query: string): string {
+  const params = new URLSearchParams({ project, q: query });
   return `/api/files/mentions?${params.toString()}`;
 }
 
@@ -165,8 +165,8 @@ export function mentionFiles(text: string): readonly string[] {
   return files;
 }
 
-/** workspaceFileURL reads one file of a workspace for the right panel. */
-export function workspaceFileURL(workspace: string, path: string): string {
-  const params = new URLSearchParams({ workspace, path });
+/** workspaceFileURL reads one file of a project (by id) for the right panel. */
+export function workspaceFileURL(project: string, path: string): string {
+  const params = new URLSearchParams({ project, path });
   return `/api/files/read?${params.toString()}`;
 }
