@@ -159,6 +159,23 @@ export interface ComposerDraft {
   readonly nonce: number;
 }
 
+/**
+ * applyComposerDraft applies a draft the page hands the composer (0.7.1 A11).
+ * A non-empty draft restores the text of a failed send into an empty composer
+ * and remembers it; an empty draft (Retry sent it) clears the composer only
+ * while it still holds that restored text, so words typed since then stay.
+ */
+export function applyComposerDraft(
+  current: string,
+  draft: ComposerDraft,
+  restored: string | null,
+): { readonly text: string; readonly restored: string | null } {
+  if (draft.text.length > 0) {
+    return current.trim().length === 0 ? { text: draft.text, restored: draft.text } : { text: current, restored: null };
+  }
+  return { text: restored !== null && current === restored ? "" : current, restored: null };
+}
+
 function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
   const safe = readPlan(plan);
   if (safe === null) {
@@ -1166,9 +1183,17 @@ export function Composer({
   const [text, setText] = React.useState(initialText ?? "");
   const draftNonce = draft?.nonce ?? 0;
   const draftText = draft?.text ?? "";
+  const textRef = React.useRef(text);
+  textRef.current = text;
+  const restoredRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (draftNonce > 0 && draftText.length > 0) {
-      setText((current) => (current.trim().length === 0 ? draftText : current));
+    if (draftNonce === 0) {
+      return;
+    }
+    const next = applyComposerDraft(textRef.current, { text: draftText, nonce: draftNonce }, restoredRef.current);
+    restoredRef.current = next.restored;
+    if (next.text !== textRef.current) {
+      setText(next.text);
     }
   }, [draftNonce, draftText]);
   const [model, setModel] = React.useState<string>(firstModel?.name ?? "main");
@@ -1569,6 +1594,10 @@ export function ChatView({
     const leading: React.ReactNode[] = [];
     const nodes: React.ReactNode[] = [];
     const pendingQuestion = live?.question ?? question;
+    // A20: an approved plan card already says the plan was approved; the
+    // "You answered: Yes" line for that same question would say it twice.
+    const approvedPlanShown = (kind: string): boolean =>
+      kind === "plan_approval" && planApproved && plan !== null && shouldRenderPlanCard(approvalMode);
     liveItems.forEach((item, index) => {
       if (item.kind === "plan") {
         // A20: the pending approval card carries the plan; the plan card shows
@@ -1599,7 +1628,7 @@ export function ChatView({
         return;
       }
       if (item.kind === "answered") {
-        if (!shouldRenderAnsweredQuestion(item.question.kind, approvalMode)) {
+        if (!shouldRenderAnsweredQuestion(item.question.kind, approvalMode) || approvedPlanShown(item.question.kind)) {
           return;
         }
         leading.push(<AnsweredQuestionCard key={`answered-${item.question.question_id}-${index}`} item={{ question: item.question, label: item.label }} />);
@@ -1615,7 +1644,11 @@ export function ChatView({
       }
       if (question !== null && shouldRenderQuestion(question.kind, approvalMode)) {
         nodes.push(<QuestionCard key="question" question={question} plan={plan} answering={answering} onAnswer={onAnswer} />);
-      } else if (answeredQuestion !== null && shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode)) {
+      } else if (
+        answeredQuestion !== null &&
+        shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode) &&
+        !approvedPlanShown(answeredQuestion.question.kind)
+      ) {
         leading.push(<AnsweredQuestionCard key="answered" item={answeredQuestion} />);
       }
     }
@@ -1718,8 +1751,9 @@ export function ChatView({
           // reattach before the replay) is still answerable.
           <div className="turn-cards">
             {(() => {
-              const cards = liveCards();
-              return [...cards.leading, ...cards.trailing];
+              // Only what still waits for the user: a decided plan or answer
+              // belongs to its finished turn, which already shows it.
+              return liveCards().trailing;
             })()}
           </div>
         ) : null}
