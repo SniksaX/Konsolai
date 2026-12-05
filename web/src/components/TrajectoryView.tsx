@@ -16,6 +16,7 @@ import {
   laneRows,
   listResultText,
   NOT_RECORDED,
+  olderSessionRow,
   payloadText,
   previewText,
   reasoningText,
@@ -158,6 +159,10 @@ function Detail({
       rows.push(exitCode);
     }
     rows.push(...tokens);
+    const older = olderSessionRow(event);
+    if (older !== null) {
+      rows.push(older);
+    }
     const result = listResultText(event);
     body = (
       <>
