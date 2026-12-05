@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ApiClient, ApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
+import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { StreamCloseReason, WebClient } from "./api";
 import { ChatView } from "./components/ChatView";
 import type { DisplayMessage } from "./components/ChatView";
@@ -210,9 +210,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError) {
-    const where = error.method.length > 0 && error.path.length > 0 ? `${error.method} ${error.path}` : "";
-    const status = error.status > 0 ? ` (${error.status})` : "";
-    return where.length > 0 ? `${where}${status}: ${error.message}` : error.message;
+    // 0.7.1 A11: method, path, status and reason; a network failure says the
+    // server could not be reached instead of "Failed to fetch".
+    return describeApiError(error);
   }
   return errorMessage(error);
 }
@@ -360,6 +360,10 @@ export function App(): React.ReactElement {
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
+  // 0.7.1 A11: a failed send puts its text back in the composer.
+  const [composerDraft, setComposerDraft] = React.useState<{ readonly text: string; readonly nonce: number } | undefined>(undefined);
+  const lastModelRef = React.useRef<string>("main");
+  const sendTurnRef = React.useRef<(text: string, model: string) => void>(() => undefined);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   const [clock, setClock] = React.useState(() => Date.now());
   // WEB-18 P1: slash commands and their rendered result cards.
@@ -1863,15 +1867,30 @@ export function App(): React.ReactElement {
           setLiveBySession((previous) =>
             withState(previous, currentKey, (state) => abandonTurn(state), () => createLiveState()),
           );
-          if (error instanceof ApiError) {
-            setBanner({ message: error.message, actions: [] });
-            return;
-          }
-          setBanner({ message: describeError(error), actions: [] });
+          // 0.7.1 A11: the request is named, the draft comes back and Retry
+          // sends the same text again.
+          setComposerDraft((previous) => ({ text, nonce: (previous?.nonce ?? 0) + 1 }));
+          setBanner({
+            message: describeError(error),
+            actions: [
+              {
+                label: "Retry",
+                onClick: () => {
+                  setBanner(null);
+                  setComposerDraft((previous) => ({ text: "", nonce: (previous?.nonce ?? 0) + 1 }));
+                  sendTurnRef.current(text, model);
+                },
+              },
+            ],
+          });
         });
     },
     [client, session, approvalMode, boot],
   );
+  sendTurnRef.current = (text: string, model: string): void => {
+    lastModelRef.current = model;
+    sendTurn(text, model);
+  };
 
   // Stop one turn by id (used by the top bar, sidebar rows and the chat).
   const stopTurnById = React.useCallback(
@@ -2884,7 +2903,12 @@ export function App(): React.ReactElement {
                   approvalMode={sessionApproval}
                   onApprovalChange={changeApproval}
                   onSend={(text, model) => {
-                    sendTurn(text, model);
+                    sendTurnRef.current(text, model);
+                  }}
+                  now={clock}
+                  {...(composerDraft !== undefined ? { draft: composerDraft } : {})}
+                  onRetry={(text) => {
+                    sendTurnRef.current(text, lastModelRef.current);
                   }}
                   onStop={stopTurn}
                   onAnswer={answerQuestion}
