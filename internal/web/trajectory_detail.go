@@ -90,14 +90,15 @@ func (s *Server) trajectoryDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
-	if _, err := svc.SessionByID(r.Context(), id); err != nil {
+	sess, err := svc.SessionByID(r.Context(), id)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
 	msgs, _ := svc.LoadMessages(r.Context(), id)
 	acts, _ := svc.ListActions(r.Context(), id)
 	calls, _ := svc.ListLLMCalls(r.Context(), id)
-	events := buildTrajectory(msgs, acts, calls)
+	events := buildTrajectoryAt(msgs, acts, calls, sess.CWD)
 	// No event cap exists in this adapter: every stored model/tool event is
 	// returned and total_count states the real size, so the page can never
 	// present a cut-off list as complete.
@@ -115,6 +116,13 @@ const maxToolArgsRunes = 80
 // message), unique within the session. Old rows without timing keep the
 // start/duration fields null, so the page can say "not recorded".
 func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store.LLMCall) []trajectoryDetailEvent {
+	return buildTrajectoryAt(msgs, acts, calls, "")
+}
+
+// buildTrajectoryAt is buildTrajectory with the session workspace, so a tool
+// event's title names the same workspace-relative target as the chat row
+// (0.7.1 A25).
+func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []store.LLMCall, workspace string) []trajectoryDetailEvent {
 	byStep := make(map[[2]int][]store.LLMCall, len(calls))
 	callUsed := make(map[int]bool, len(calls))
 	for _, call := range calls {
@@ -233,7 +241,7 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 				}
 				if block, ok := blockByID[id]; ok {
 					ev.Schema = block.Name
-					ev.Summary = toolSummary(block.Name, block.Arguments)
+					ev.Summary = toolSummary(block.Name, block.Arguments, workspace)
 					ev.ToolCalls = []event.ToolCallBlock{block}
 				} else {
 					ev.Summary = "tool result"
@@ -318,7 +326,7 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		a := acts[it.action]
 		ev := trajectoryDetailEvent{
 			ID: "a" + strconv.Itoa(a.Seq), Kind: "TOOL", Lane: "tools",
-			Summary: toolSummary(a.Tool, string(a.Args)), Detail: a.Output,
+			Summary: toolSummary(a.Tool, string(a.Args), workspace), Detail: a.Output,
 			Turn: turn, Step: step, Schema: a.Tool, ResultPreview: previewLine(a.Output),
 		}
 		if strings.TrimSpace(a.Output) != "" {
@@ -349,6 +357,9 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 		if a.StartedAt != nil {
 			started := a.StartedAt.UTC().Format(time.RFC3339)
 			ev.Start = &started
+			// 0.7.1 A8: the Timing tab reads the same block as a model call;
+			// a tool has no first token, generation time or throughput.
+			ev.Timing = &trajectoryTiming{StartedAt: started, DurationMS: a.DurationMS}
 		}
 		ev.ExitCode = a.ExitCode
 		appendEvent(ev)
@@ -385,8 +396,13 @@ func sameToolArguments(a, b string) bool {
 	return strings.TrimSpace(a) == strings.TrimSpace(b)
 }
 
-// toolSummary is the one-line tool name plus its short arguments.
-func toolSummary(tool, args string) string {
+// toolSummary is the one-line tool title: the tool name and the display
+// target the chat row shows (0.7.1 A25). A call whose arguments name no target
+// keeps its short arguments.
+func toolSummary(tool, args, workspace string) string {
+	if view := toolCallView(tool, []byte(args), workspace); view.Target != "" {
+		return tool + " " + view.Target
+	}
 	args = strings.TrimSpace(args)
 	if args == "" || args == "{}" || args == "null" {
 		return tool
