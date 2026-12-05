@@ -140,10 +140,12 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
     tool_calls: readTrajectoryToolCalls(record["tool_calls"]),
   };
   const exitCode = numberOrNull(record["exit_code"]);
-  if (exitCode !== null) {
-    return { ...event, exit_code: Math.trunc(exitCode) };
-  }
-  return event;
+  const decision = text(record["decision"]).trim();
+  return {
+    ...event,
+    ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
+    ...(decision.length > 0 ? { decision } : {}),
+  };
 }
 
 /** readTrajectoryResponse normalizes {"events":[...], "total_count":N}. */
@@ -337,9 +339,10 @@ function timeRow(label: string, ms: number | null | undefined): DetailRow {
  * maybe an exit code but no tokens or first token; a model row with a
  * recorded provider call has timing and tokens; a model row without a call
  * (the stored finish summary) has neither; an input row (user or context
- * message) has only its time and text.
+ * message) has only its time and text. A refused tool row never ran: it has
+ * its decision but no start, duration or exit code.
  */
-export type RowClass = "tool" | "model" | "model_no_call" | "input";
+export type RowClass = "tool" | "refused" | "model" | "model_no_call" | "input";
 
 /** hasModelCall tells a model row backed by a provider call from one without. */
 function hasModelCall(event: TrajectoryEvent): boolean {
@@ -354,7 +357,7 @@ function hasModelCall(event: TrajectoryEvent): boolean {
 export function rowClass(event: TrajectoryEvent): RowClass {
   const kind = callKind(event);
   if (kind === "tool") {
-    return "tool";
+    return typeof event.decision === "string" && event.decision.length > 0 ? "refused" : "tool";
   }
   if (kind === "model") {
     return hasModelCall(event) ? "model" : "model_no_call";
@@ -425,6 +428,19 @@ export function exitCodeRow(event: TrajectoryEvent): DetailRow | null {
   return { label: "Exit code", value: String(event.exit_code), missing: false };
 }
 
+/** decisionRow is the decision of a refused tool row; absent for other rows. */
+export function decisionRow(event: TrajectoryEvent): DetailRow | null {
+  if (rowClass(event) !== "refused" || typeof event.decision !== "string") {
+    return null;
+  }
+  return { label: "Decision", value: event.decision, missing: false };
+}
+
+/** hasStart tells whether the row type has a start time (a refused row never ran). */
+export function hasStart(event: TrajectoryEvent): boolean {
+  return rowClass(event) !== "refused";
+}
+
 /**
  * listResultText is the result line of a list row: a tool always has one
  * ("not recorded" when its output is missing); a model or input row shows its
@@ -432,7 +448,8 @@ export function exitCodeRow(event: TrajectoryEvent): DetailRow | null {
  */
 export function listResultText(event: TrajectoryEvent): string | null {
   const value = resultText(event);
-  if (rowClass(event) === "tool") {
+  const kind = rowClass(event);
+  if (kind === "tool" || kind === "refused") {
     return value;
   }
   return value === NOT_RECORDED ? null : value;
@@ -463,7 +480,7 @@ export function detailTabsFor(event: TrajectoryEvent | null): readonly { readonl
     return [];
   }
   const kind = rowClass(event);
-  if (kind === "tool") {
+  if (kind === "tool" || kind === "refused") {
     const tabs: { readonly id: DetailTab; readonly label: string }[] = [
       { id: "summary", label: "Summary" },
       { id: "payload", label: "Payload" },
