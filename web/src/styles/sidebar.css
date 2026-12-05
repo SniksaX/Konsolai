@@ -5,22 +5,105 @@
   cursor: pointer;
 }
 
+/* The whole folder row opens or closes the project. */
 .project__collapse {
-  flex: none;
-  color: var(--muted);
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .project__collapse:hover,
 .project__collapse:focus-visible {
   color: var(--text);
+  background: var(--panel);
 }
 
-.project__collapse .chevron {
-  transition: transform 120ms ease;
+.project__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.project__collapse .chevron--open {
-  transform: rotate(90deg);
+/* App entries under New session (Settings, Running) and Clear history at the
+   bottom share one plain row style. */
+.sidebar__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sidebar__nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar__nav-item:hover,
+.sidebar__nav-item:focus-visible {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.sidebar__running-title .pulse-dot {
+  margin: 0 3px;
+}
+
+.sidebar__section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 4px 4px 8px;
+}
+
+.sidebar__section-title {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.sidebar__section-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.sidebar__section-action {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.sidebar__section-action:hover,
+.sidebar__section-action--on {
+  color: var(--text);
+}
+
+.sidebar .search-field {
+  margin: 2px 0 6px;
+}
+
+.sidebar__close {
+  color: var(--muted);
 }
 
 .project__selected-marker {
@@ -58,12 +141,6 @@
   background: var(--input-bg);
   border: 1px solid var(--input-border);
   border-radius: var(--radius-sm);
-}
-
-.sidebar__projects-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 
 /* WEB-29 T4: the real Konsolai K mark. The SVG draws the plate, gradient and
