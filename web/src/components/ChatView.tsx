@@ -34,6 +34,8 @@ import { buildConversation } from "../conversation";
 import type { StoredPlan } from "../conversation";
 import { FILE_GROUP_THRESHOLD, groupSummaryFiles } from "../workSummary";
 import type { SummaryCommand, SummaryFile } from "../workSummary";
+import { applyMention, mentionAt, readMentions } from "../mention";
+import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import "../styles.css";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
 import { CommandResults } from "./CommandResultView";
@@ -44,6 +46,7 @@ import {
   IconCloud,
   IconCopy,
   IconFile,
+  IconFolder,
   IconInfo,
   IconRegenerate,
   IconRoute,
@@ -155,6 +158,9 @@ export interface ChatViewProps {
   readonly draftWorkspace?: { readonly name: string; readonly path: string };
   /** Go back to the project chooser to pick another folder. */
   readonly onChangeDraftWorkspace?: () => void;
+  /** "@" in the composer: the folder this session works in, and its listing. */
+  readonly mentionWorkspace?: string | null;
+  readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -1144,6 +1150,55 @@ function StoredPlanLine({ plan }: { readonly plan: StoredPlan }): React.ReactEle
   );
 }
 
+/** MentionMenu lists the workspace files and folders an "@" token can name. */
+export function MentionMenu({
+  entries,
+  active,
+  capped,
+  onPick,
+}: {
+  readonly entries: readonly MentionEntry[];
+  readonly active: number;
+  readonly capped: boolean;
+  readonly onPick: (entry: MentionEntry) => void;
+}): React.ReactElement {
+  return (
+    <ul className="slash-palette mention-menu" role="listbox" aria-label="Files">
+      {entries.map((entry, index) => {
+        const activeEntry = index === active;
+        return (
+          <li key={entry.path}>
+            <button
+              type="button"
+              role="option"
+              aria-selected={activeEntry}
+              className={cx("slash-palette__item", activeEntry && "slash-palette__item--active")}
+              title={entry.path}
+              onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
+                event.preventDefault();
+                onPick(entry);
+              }}
+            >
+              <span className="mention-menu__icon" aria-hidden="true">
+                {entry.dir ? <IconFolder size={13} /> : <IconFile size={13} />}
+              </span>
+              <code>{entry.path}</code>
+              {entry.dir ? <span className="slash-palette__description">folder</span> : null}
+              {entry.sensitive ? <span className="tag tag--warn">sensitive</span> : null}
+            </button>
+          </li>
+        );
+      })}
+      {capped ? <li className="mention-menu__more">More files here: keep typing to narrow the list.</li> : null}
+    </ul>
+  );
+}
+
+/** mentionKey names one completion request, so a late answer is never shown for a newer token. */
+function mentionKey(workspace: string, query: string): string {
+  return `${workspace}\n${query}`;
+}
+
 export function Composer({
   bootstrap,
   models,
@@ -1160,6 +1215,8 @@ export function Composer({
   onUnknownCommand,
   initialText = "",
   draft,
+  mentionWorkspace = null,
+  listMentions,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -1179,6 +1236,9 @@ export function Composer({
   readonly initialText?: string;
   /** 0.7.1 A11: a failed send puts its text back (applied once per nonce). */
   readonly draft?: ComposerDraft;
+  /** "@" completion: the session's folder (null before one is chosen). */
+  readonly mentionWorkspace?: string | null;
+  readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
 }): React.ReactElement {
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
@@ -1218,6 +1278,73 @@ export function Composer({
   React.useEffect(() => {
     setPaletteIndex(0);
   }, [text]);
+  // "@" completion. The slash palette keeps priority; the menu follows the
+  // cursor, so it opens on an @ token anywhere in the text.
+  const [cursor, setCursor] = React.useState((initialText ?? "").length);
+  const [mentionHidden, setMentionHidden] = React.useState(false);
+  const [mentionIndex, setMentionIndex] = React.useState(0);
+  const [mentionList, setMentionList] = React.useState<{ readonly key: string; readonly list: MentionList } | null>(null);
+  const pendingCursorRef = React.useRef<number | null>(null);
+  const workspace = typeof mentionWorkspace === "string" && mentionWorkspace.length > 0 ? mentionWorkspace : null;
+  const token: MentionToken | null =
+    suggestions.length === 0 && workspace !== null && listMentions !== undefined && !disabled ? mentionAt(text, cursor) : null;
+  const tokenQuery = token?.query ?? null;
+  React.useEffect(() => {
+    if (tokenQuery === null || workspace === null || listMentions === undefined) {
+      return;
+    }
+    let current = true;
+    const key = mentionKey(workspace, tokenQuery);
+    listMentions(workspace, tokenQuery)
+      .then((body) => {
+        if (current) {
+          setMentionList({ key, list: readMentions(body) ?? { entries: [], capped: false } });
+        }
+      })
+      .catch(() => {
+        if (current) {
+          setMentionList({ key, list: { entries: [], capped: false } });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [tokenQuery, workspace, listMentions]);
+  React.useEffect(() => {
+    setMentionIndex(0);
+  }, [tokenQuery]);
+  React.useEffect(() => {
+    const next = pendingCursorRef.current;
+    const area = textareaRef.current;
+    if (next !== null && area !== null) {
+      pendingCursorRef.current = null;
+      area.setSelectionRange(next, next);
+    }
+  }, [text]);
+  // While the answer for a longer prefix loads, the last list narrowed to the
+  // new prefix keeps the menu steady (the server matches the same prefix).
+  const mentionEntries: readonly MentionEntry[] =
+    token === null || mentionHidden || mentionList === null
+      ? []
+      : mentionList.key === mentionKey(workspace ?? "", token.query)
+        ? mentionList.list.entries
+        : mentionList.list.entries.filter((entry) => entry.path.startsWith(token.query));
+  const mentionCapped = mentionEntries.length > 0 && mentionList !== null && mentionList.list.capped;
+  const activeMention = mentionEntries.length > 0 ? Math.min(mentionIndex, mentionEntries.length - 1) : 0;
+  const pickMention = (entry: MentionEntry): void => {
+    if (token === null) {
+      return;
+    }
+    const next = applyMention(text, token, entry);
+    pendingCursorRef.current = next.cursor;
+    setText(next.text);
+    setCursor(next.cursor);
+    setMentionHidden(false);
+    textareaRef.current?.focus();
+  };
+  const trackCursor = (area: HTMLTextAreaElement): void => {
+    setCursor(area.selectionStart ?? area.value.length);
+  };
   const complete = (entry: PaletteEntry): void => {
     setText(`${entry.name} `);
     setPaletteHidden(true);
@@ -1295,6 +1422,9 @@ export function Composer({
           })}
         </ul>
       ) : null}
+      {mentionEntries.length > 0 ? (
+        <MentionMenu entries={mentionEntries} active={activeMention} capped={mentionCapped} onPick={pickMention} />
+      ) : null}
       <textarea
         id="composer-text"
         ref={textareaRef}
@@ -1305,8 +1435,40 @@ export function Composer({
         onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
           setText(event.target.value);
           setPaletteHidden(false);
+          setMentionHidden(false);
+          trackCursor(event.target);
         }}
+        onSelect={(event: React.FormEvent<HTMLTextAreaElement>) => {
+          trackCursor(event.currentTarget);
+        }}
+        aria-autocomplete="list"
         onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+          if (mentionEntries.length > 0) {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setMentionIndex((activeMention + 1) % mentionEntries.length);
+              return;
+            }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setMentionIndex((activeMention - 1 + mentionEntries.length) % mentionEntries.length);
+              return;
+            }
+            if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+              event.preventDefault();
+              const entry = mentionEntries[activeMention];
+              if (entry !== undefined) {
+                pickMention(entry);
+              }
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setMentionHidden(true);
+              return;
+            }
+          }
           if (suggestions.length > 0) {
             if (event.key === "ArrowDown") {
               event.preventDefault();
@@ -1463,6 +1625,8 @@ export function ChatView({
   onRetry,
   draftWorkspace,
   onChangeDraftWorkspace,
+  mentionWorkspace,
+  listMentions,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
   // 0.7.1: follow new content while the reader is at the bottom; scrolling up
@@ -1803,6 +1967,8 @@ export function ChatView({
         }}
         onStop={onStop}
         {...(draft !== undefined ? { draft } : {})}
+        {...(mentionWorkspace !== undefined ? { mentionWorkspace } : {})}
+        {...(listMentions !== undefined ? { listMentions } : {})}
         {...(commands !== undefined ? { commands } : {})}
         {...(onRunCommand !== undefined ? { onRunCommand } : {})}
         {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
