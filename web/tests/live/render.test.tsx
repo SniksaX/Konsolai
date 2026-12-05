@@ -263,7 +263,9 @@ test("every expected card renders from its recorded state", () => {
         assert.ok(index >= 0, `${fixture.scenario}: no ${name} tool line was replayed`);
         const item = states[index]?.activity.find((entry) => entry.tool === name);
         const html = renderChat(states[index] as LiveState);
-        assert.ok(includesText(html, item?.summary ?? ""), `${fixture.scenario}: the ${name} tool line is missing`);
+        // 0.7.1 A5: a row shows the server's display target ("Listed ." for
+        // the summary "list ."); a frame from an older server keeps its summary.
+        assert.ok(includesText(html, item?.target ?? item?.summary ?? ""), `${fixture.scenario}: the ${name} tool line is missing`);
       } else if (card === "answer:stream") {
         const index = states.findIndex((state) => state.streamText.length > 0 && state.outcome === null);
         assert.ok(index >= 0, `${fixture.scenario}: no streaming answer state was replayed`);
