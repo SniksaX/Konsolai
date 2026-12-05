@@ -1,0 +1,40 @@
+{
+ "projects": [
+  {
+   "id": "1",
+   "name": "projy \u00b7 /work",
+   "sessions": [
+    {
+     "id": "75568a96-9a88-4e87-8b81-a1787ec6e286",
+     "title": "bulk: scaffold the routes",
+     "status": "finished",
+     "age_ms": 82132,
+     "updated_at": "2026-12-05T15:37:30Z",
+     "approval_mode": "ask"
+    },
+    {
+     "id": "45997b8f-dded-4fd9-bc99-d94d0602537b",
+     "title": "eager: add the notes",
+     "status": "finished",
+     "age_ms": 2451933,
+     "updated_at": "2026-12-05T14:58:00Z",
+     "approval_mode": "ask"
+    }
+   ]
+  },
+  {
+   "id": "16",
+   "name": "projz",
+   "sessions": [
+    {
+     "id": "9d114063-778e-48be-a798-a8ccee4fc5a3",
+     "title": "create a small db module",
+     "status": "finished",
+     "age_ms": 121506,
+     "updated_at": "2026-12-05T15:36:50Z",
+     "approval_mode": "ask"
+    }
+   ]
+  }
+ ]
+}
