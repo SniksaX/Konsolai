@@ -338,6 +338,13 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
+/* 0.7.1: the actions share the first row with Back; the path takes the whole
+   second row, so a narrow panel never squeezes it to nothing. */
+.file-view__header {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
 .file-view__path {
   min-width: 0;
   overflow: hidden;
@@ -346,12 +353,6 @@
   font-family: var(--mono);
   font-size: 12.5px;
   color: var(--text);
-}
-
-.file-view__kind {
-  font-size: 10.5px;
-  color: var(--faint);
-  text-transform: uppercase;
 }
 
 .file-view__actions,
@@ -1033,21 +1034,17 @@
 
 .file-view__title {
   display: flex;
-  flex: 1;
-  align-items: baseline;
+  order: 2;
+  flex: 1 1 auto;
+  flex-basis: 100%;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.file-view__title .file-view__kind {
-  flex: none;
-  padding: 0 5px;
-  border: 1px solid var(--border-soft);
-  border-radius: 4px;
-}
-
 .file-view__actions {
   flex: none;
+  margin-left: auto;
 }
 
 .file-view__changes {
