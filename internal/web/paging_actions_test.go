@@ -101,8 +101,10 @@ func TestActionJSONExposesBlockedDeniedTimeoutAndCommand(t *testing.T) {
 	if fields["decision"] != "gate_blocked" || fields["is_error"] != true {
 		t.Fatalf("blocked decision/is_error = %v/%v: %v", fields["decision"], fields["is_error"], fields)
 	}
-	if fields["blocked"] != true {
-		t.Fatalf("blocked flag missing: %v", fields)
+	// 0.7.1 A16: a plan-gate refusal is not a safety block; the call runs
+	// once a plan is approved, so the row is "waiting", never "blocked".
+	if fields["waiting"] != true || fields["blocked"] == true {
+		t.Fatalf("plan-gate row must be waiting, not blocked: %v", fields)
 	}
 	if fields["denied"] == true || fields["timeout"] == true {
 		t.Fatalf("blocked row has a wrong outcome flag: %v", fields)
