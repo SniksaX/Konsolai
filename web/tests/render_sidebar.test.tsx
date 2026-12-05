@@ -94,10 +94,10 @@ test("P6 the project chevron collapses with aria state and keeps a selected mark
   assert.equal(collapsedOther.includes("project__selected-marker"), false);
 });
 
-test("P6 Collapse all and Expand all actions are available", () => {
-  const html = sidebar({ projects: PROJECTS, onCollapseAll: () => undefined, onExpandAll: () => undefined });
-  assert.match(html, /Collapse all/);
-  assert.match(html, /Expand all/);
+test("the sidebar has no Collapse all or Expand all actions", () => {
+  const html = sidebar({ projects: PROJECTS });
+  assert.equal(html.includes("Collapse all"), false);
+  assert.equal(html.includes("Expand all"), false);
 });
 
 test("P6 the empty sidebar text distinguishes no sessions from no search match", () => {
@@ -244,4 +244,45 @@ test("0.7.1 A12 a project with no session yet is listed, with its empty line", (
   assert.match(html, />launch</);
   assert.match(html, /No sessions in this project yet/);
   assert.equal(html.includes("No sessions yet<"), false);
+});
+
+// The sidebar after the reference layout: New session, the app entries, then
+// a Workspaces list of folder rows with each session's compact age. Rows come
+// from the captured GET /api/workspaces answer.
+function capturedProjects(): ReturnType<typeof workspacesToProjects> {
+  const raw = JSON.parse(readFileSync("tests/fixtures/v071/workspaces.json", "utf8")) as unknown;
+  return workspacesToProjects(readWorkspaces(raw));
+}
+
+test("sidebar: a Workspaces header whose search button opens the search field", () => {
+  const closed = sidebar({ projects: capturedProjects(), onOpenFolder: () => undefined });
+  assert.match(closed, /class="sidebar__section-title">Workspaces</);
+  assert.match(closed, /aria-label="Search sessions" aria-expanded="false"/);
+  assert.match(closed, /aria-label="Open folder"/);
+  assert.equal(closed.includes('id="session-search"'), false);
+  assert.match(sidebar({ projects: capturedProjects(), searchOpen: true }), /id="session-search"/);
+  // A query keeps the field open even when the toggle state is closed.
+  assert.match(sidebar({ projects: capturedProjects(), search: "bulk", searchOpen: false }), /id="session-search"/);
+});
+
+test("sidebar: projects are folder rows and sessions show a compact age", () => {
+  const html = sidebar({ projects: capturedProjects(), selectedId: "75568a96-9a88-4e87-8b81-a1787ec6e286" });
+  assert.match(html, /class="project__name">projy</);
+  assert.match(html, /project__icon--open/);
+  assert.match(html, /class="session-item__age">31m</);
+  assert.match(html, /title="finished · 31m ago"/);
+  // A finished row carries no status dot; only rows that need attention do.
+  assert.equal(html.includes("status-dot"), false);
+  const collapsed = sidebar({ projects: capturedProjects(), collapsedProjects: new Set(["/work/projy"]) });
+  assert.equal(collapsed.includes("bulk: scaffold the routes"), false);
+  assert.match(collapsed, /aria-label="Expand project projy"/);
+});
+
+test("sidebar: Settings sits under New session and Clear history at the bottom", () => {
+  const html = sidebar({ projects: capturedProjects(), onOpenSettings: () => undefined, onClearHistory: () => undefined });
+  const settings = html.indexOf("sidebar__settings");
+  const workspaces = html.indexOf("Workspaces");
+  const clear = html.indexOf("Clear history…");
+  assert.ok(settings > html.indexOf("sidebar__new") && settings < workspaces, "Settings is between New session and Workspaces");
+  assert.ok(clear > html.indexOf("bulk: scaffold the routes"), "Clear history is after the session list");
 });
