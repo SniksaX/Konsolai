@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -113,7 +114,17 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// comes from the entry (endpoint/key/quirks stay there) and the profile
 		// copy names it so attribution, pricing and the remote gate use it.
 		// The runner is private to this turn, so the swap needs no restore.
-		if req.Model != "" {
+		// The page lists role labels ("main", "fast"), not config model names
+		// (0.7.1 A1): "main" is this process's main client, "fast" is the model
+		// roles.fast names. Only another name selects a config model directly.
+		selected := resolvePageModel(runner.Profile, req.Model)
+		if selected == "" && req.Model != "" {
+			// The turn frame and its remote flag name the real main model, never
+			// a config entry that shares the label.
+			req.Model = strings.TrimSpace(runner.Profile.Roles.Main)
+		}
+		if selected != "" {
+			req.Model = selected
 			if o.ModelClient == nil {
 				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
 				return turn.Result{ExitCode: 1}
@@ -158,6 +169,27 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		return runner.RunTurn(ctx, req2)
 	}
 	return base, start
+}
+
+// resolvePageModel maps the page's model selection to the config model the
+// turn must swap in, or "" for the process main client. The labels "main" and
+// the main role's own name mean the main client; "fast" means the model
+// roles.fast names (empty: main). Any other value is a config model name.
+func resolvePageModel(prof config.Profile, selection string) string {
+	name := strings.TrimSpace(selection)
+	switch {
+	case name == "":
+		return ""
+	case strings.EqualFold(name, "main"), name == strings.TrimSpace(prof.Roles.Main):
+		return ""
+	case strings.EqualFold(name, "fast"):
+		fast := strings.TrimSpace(prof.Roles.Fast)
+		if fast == "" || fast == strings.TrimSpace(prof.Roles.Main) {
+			return ""
+		}
+		return fast
+	}
+	return name
 }
 
 // recordAsk calls the turn's page-interactor hook, accepting either supported
