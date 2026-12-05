@@ -902,7 +902,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
 							msgs = append(msgs, tm)
 							_ = rec.Message(ctx, tm)
-							_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "blocked", IsError: true, Output: tm.Content, ToolCallID: call.ID})
+							// "invalid" is the stored refusal decision the actions table
+							// accepts (0010); the recorded reason says why.
+							_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "invalid", IsError: true, Output: tm.Content, ToolCallID: call.ID})
 							continue
 						}
 						writeOutsideDisplay = display
