@@ -49,7 +49,8 @@ test("mention: the captured answers read as entries; a refusal reads as none", (
 });
 
 test("mention: the request names the workspace and the typed prefix", () => {
-  assert.equal(mentionsURL("/work/projz", "src/d b"), "/api/files/mentions?workspace=%2Fwork%2Fprojz&q=src%2Fd+b");
+  // The folder is a project id, never a path.
+  assert.equal(mentionsURL("wc43091e412a365df", "src/d b"), "/api/files/mentions?project=wc43091e412a365df&q=src%2Fd+b");
 });
 
 // A picked file is clickable: in the sent message and above the composer.
@@ -79,9 +80,15 @@ test("mention links: the files a draft names, each once, in order", () => {
   assert.deepEqual(mentionFiles("nothing here"), []);
 });
 
-test("mention links: a picked file opens through the workspace file route", () => {
+test("mention links: a picked file opens through the project file route", () => {
   const captured = loadJSON<{ read: { request: string; status: number; body: { path: string } } }>("mention-file.json");
-  assert.equal(`GET ${workspaceFileURL("/work/projz", "src/db.ts")}`, captured.read.request.replace("workspace=/work/projz", "workspace=%2Fwork%2Fprojz").replace("path=src/db.ts", "path=src%2Fdb.ts"));
+  const opened = loadJSON<{ body: { id: string } }>("workspace-open.json");
+  // The request the server answered with 200 is the one the page builds.
+  assert.equal(`GET ${workspaceFileURL(opened.body.id, "src/db.ts")}`, captured.read.request);
   assert.equal(captured.read.status, 200);
   assert.equal(captured.read.body.path, "src/db.ts");
+  // A raw path is not a request the page makes, and the server refused it.
+  const raw = loadJSON<{ rawPath: { request: string; status: number } }>("mention-file.json").rawPath;
+  assert.equal(raw.status, 400);
+  assert.equal(workspaceFileURL(opened.body.id, "src/db.ts").includes("workspace="), false);
 });
