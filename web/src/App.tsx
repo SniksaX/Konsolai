@@ -64,7 +64,9 @@ import {
   optimisticSessionTitle,
   replaceOptimisticSessionId,
   firstSessionId,
+  initialSessionId,
   readClearCounts,
+  readLastSession,
   readClearMetadata,
   removeSessionFromProjects,
   readRenamedTitle,
@@ -73,6 +75,7 @@ import {
   sessionIdAfterDelete,
   sessionTitleOf,
   validateTitle,
+  writeLastSession,
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
@@ -289,6 +292,18 @@ function sidebarStorage(): SidebarStorageLike | null {
   }
   try {
     return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** safeSessionStorage is window.sessionStorage, or null where reading it throws. */
+function safeSessionStorage(): Storage | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.sessionStorage;
   } catch {
     return null;
   }
@@ -535,6 +550,13 @@ export function App(): React.ReactElement {
     };
   }, []);
   selectedIdRef.current = selectedId;
+  // 0.7.1: a reload of this tab reopens the session it shows (a draft or the
+  // optimistic placeholder is not remembered).
+  React.useEffect(() => {
+    if (selectedId !== null && selectedId !== OPTIMISTIC_SESSION_ID) {
+      writeLastSession(safeSessionStorage(), selectedId);
+    }
+  }, [selectedId]);
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
   dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null;
   menuOpenRef.current = menuOpen;
@@ -1096,11 +1118,11 @@ export function App(): React.ReactElement {
       if (selectedIdRef.current !== null) {
         return;
       }
-      const first = projectGroups
-        .flatMap((project) => (Array.isArray(project.sessions) ? (project.sessions as readonly SessionSummary[]) : []))
-        .find((item: SessionSummary | null | undefined) => item !== null && item !== undefined && typeof item === "object");
-      if (first !== undefined) {
-        setSelectedId(first.id);
+      // 0.7.1: the session this tab showed before the reload, else the most
+      // recent one of any project (the server sorts groups by name).
+      const first = initialSessionId(projectGroups, readLastSession(safeSessionStorage()));
+      if (first !== null) {
+        setSelectedId(first);
       } else {
         setSession(draftSession());
       }
