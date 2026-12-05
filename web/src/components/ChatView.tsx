@@ -34,7 +34,7 @@ import { buildConversation } from "../conversation";
 import type { StoredPlan } from "../conversation";
 import { FILE_GROUP_THRESHOLD, groupSummaryFiles } from "../workSummary";
 import type { SummaryCommand, SummaryFile } from "../workSummary";
-import { applyMention, mentionAt, readMentions } from "../mention";
+import { applyMention, mentionAt, mentionFiles, mentionSegments, readMentions } from "../mention";
 import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import "../styles.css";
 import { CodeBlock, MarkdownBlock } from "./CodeBlock";
@@ -161,6 +161,8 @@ export interface ChatViewProps {
   /** "@" in the composer: the folder this session works in, and its listing. */
   readonly mentionWorkspace?: string | null;
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
+  /** Opens a file picked with @ (sent message or composer chip) in the right panel. */
+  readonly onOpenMention?: (path: string) => void;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -1126,14 +1128,38 @@ function AnswerFooter({
   );
 }
 
-function UserBubble({ text }: { readonly text: string }): React.ReactElement {
+function UserBubble({ text, onOpenMention }: { readonly text: string; readonly onOpenMention?: (path: string) => void }): React.ReactElement {
+  // A file picked with @ opens in the right panel; without a folder to open
+  // from, the message stays plain text.
+  const body =
+    text.length === 0
+      ? "(empty message)"
+      : onOpenMention === undefined
+        ? text
+        : mentionSegments(text).map((segment, index) =>
+            segment.path === undefined ? (
+              <React.Fragment key={index}>{segment.text}</React.Fragment>
+            ) : (
+              <button
+                key={index}
+                type="button"
+                className="mention-link"
+                title={`Open ${segment.path}`}
+                onClick={() => {
+                  onOpenMention(segment.path ?? "");
+                }}
+              >
+                {segment.text}
+              </button>
+            ),
+          );
   return (
     <article className="message message--user">
       <div className="message__avatar" aria-hidden="true">
         <IconUser />
       </div>
       <div className="message__body">
-        <p>{text.length > 0 ? text : "(empty message)"}</p>
+        <p>{body}</p>
       </div>
     </article>
   );
@@ -1217,6 +1243,7 @@ export function Composer({
   draft,
   mentionWorkspace = null,
   listMentions,
+  onOpenMention,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -1239,6 +1266,8 @@ export function Composer({
   /** "@" completion: the session's folder (null before one is chosen). */
   readonly mentionWorkspace?: string | null;
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
+  /** Opens a file picked with @ in the right panel. */
+  readonly onOpenMention?: (path: string) => void;
 }): React.ReactElement {
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
@@ -1342,6 +1371,7 @@ export function Composer({
     setMentionHidden(false);
     textareaRef.current?.focus();
   };
+  const pickedFiles = mentionFiles(text);
   const trackCursor = (area: HTMLTextAreaElement): void => {
     setCursor(area.selectionStart ?? area.value.length);
   };
@@ -1424,6 +1454,24 @@ export function Composer({
       ) : null}
       {mentionEntries.length > 0 ? (
         <MentionMenu entries={mentionEntries} active={activeMention} capped={mentionCapped} onPick={pickMention} />
+      ) : null}
+      {onOpenMention !== undefined && pickedFiles.length > 0 ? (
+        <div className="composer__mentions" aria-label="Attached files" role="group">
+          {pickedFiles.map((path) => (
+            <button
+              key={path}
+              type="button"
+              className="mention-chip"
+              title={`Open ${path}`}
+              onClick={() => {
+                onOpenMention(path);
+              }}
+            >
+              <IconFile size={13} />
+              <span className="mention-chip__path">{path}</span>
+            </button>
+          ))}
+        </div>
       ) : null}
       <textarea
         id="composer-text"
@@ -1627,6 +1675,7 @@ export function ChatView({
   onChangeDraftWorkspace,
   mentionWorkspace,
   listMentions,
+  onOpenMention,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
   // 0.7.1: follow new content while the reader is at the bottom; scrolling up
@@ -1869,7 +1918,7 @@ export function ChatView({
         ) : null}
         {turns.map((turn, index) => (
           <section key={turn.key} className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
-            {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} /> : null}
+            {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
             <WorkCard
               view={turn.work}
               files={turn.files}
@@ -1969,6 +2018,7 @@ export function ChatView({
         {...(draft !== undefined ? { draft } : {})}
         {...(mentionWorkspace !== undefined ? { mentionWorkspace } : {})}
         {...(listMentions !== undefined ? { listMentions } : {})}
+        {...(onOpenMention !== undefined ? { onOpenMention } : {})}
         {...(commands !== undefined ? { commands } : {})}
         {...(onRunCommand !== undefined ? { onRunCommand } : {})}
         {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
