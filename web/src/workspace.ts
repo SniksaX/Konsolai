@@ -502,3 +502,56 @@ export function pickerKeyReducer(focus: PickerFocus, key: string, rightEntries: 
       return unchanged;
   }
 }
+
+// ---- New session: the user chooses where it works --------------------------
+
+/** One project the new-session chooser offers. */
+export interface ProjectChoice {
+  readonly path: string;
+  readonly name: string;
+  readonly sessions: number;
+  /** Age of the project's most recent session; null when it has none. */
+  readonly lastAgeMs: number | null;
+}
+
+/**
+ * projectChoices lists the sidebar projects that have an absolute folder, once
+ * each: projects with sessions first, the most recently used first, then the
+ * folders with no session yet by name.
+ */
+export function projectChoices(projects: readonly ProjectGroup[]): readonly ProjectChoice[] {
+  const seen = new Set<string>();
+  const choices: ProjectChoice[] = [];
+  for (const project of projects) {
+    const path = (project.workspace ?? "").trim();
+    if (!path.startsWith("/") || seen.has(path)) {
+      continue;
+    }
+    seen.add(path);
+    const ages = project.sessions.map((session) => session.age_ms).filter((age): age is number => typeof age === "number" && age >= 0);
+    const label = (project.label ?? "").trim();
+    choices.push({
+      path,
+      name: label.length > 0 ? label : project.name.length > 0 ? project.name : basename(path),
+      sessions: project.sessions.length,
+      lastAgeMs: ages.length > 0 ? Math.min(...ages) : null,
+    });
+  }
+  const used = choices.filter((choice) => choice.lastAgeMs !== null).sort((a, b) => (a.lastAgeMs ?? 0) - (b.lastAgeMs ?? 0));
+  const unused = choices.filter((choice) => choice.lastAgeMs === null).sort((a, b) => a.name.localeCompare(b.name));
+  return [...used, ...unused];
+}
+
+/**
+ * newSessionWorkspace is the folder a turn is sent with. A stored session keeps
+ * its own folder; a new session uses only the folder the user chose, and gets
+ * none (the page must ask) when nothing was chosen.
+ */
+export function newSessionWorkspace(selectedId: string | null, draftWorkspace: string | null, sessionCwd: string | null | undefined): string | null {
+  if (selectedId !== null) {
+    const cwd = (sessionCwd ?? "").trim();
+    return cwd.length > 0 ? cwd : null;
+  }
+  const chosen = (draftWorkspace ?? "").trim();
+  return chosen.length > 0 ? chosen : null;
+}
