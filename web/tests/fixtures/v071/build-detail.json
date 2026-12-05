@@ -1,0 +1,517 @@
+{
+ "actions": [
+  {
+   "seq": 3,
+   "tool": "list_dir",
+   "kind": "readonly",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": ".git/\nAGENTS.md\npackage.json",
+   "output_truncated": false,
+   "output_bytes": 28,
+   "call_id": "call_1",
+   "target": ".",
+   "started_at": "2026-12-05T14:57:06Z"
+  },
+  {
+   "seq": 6,
+   "tool": "propose_plan",
+   "kind": "plan",
+   "decision": "approved",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "plan approved",
+   "output_truncated": false,
+   "output_bytes": 13,
+   "call_id": "call_2",
+   "target": "Add a tiny db module and an app entry, then check them.",
+   "started_at": "2026-12-05T14:57:06Z"
+  },
+  {
+   "seq": 9,
+   "tool": "write_file",
+   "kind": "mutating",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "wrote src/db.ts (96 bytes)",
+   "output_truncated": false,
+   "output_bytes": 26,
+   "call_id": "call_3",
+   "target": "src/db.ts",
+   "path": "src/db.ts",
+   "started_at": "2026-12-05T14:57:06Z"
+  },
+  {
+   "seq": 13,
+   "tool": "write_file",
+   "kind": "mutating",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "wrote src/app.ts (58 bytes)",
+   "output_truncated": false,
+   "output_bytes": 27,
+   "call_id": "call_4",
+   "target": "src/app.ts",
+   "path": "src/app.ts",
+   "started_at": "2026-12-05T14:57:07Z"
+  },
+  {
+   "seq": 17,
+   "tool": "run_shell",
+   "kind": "readonly",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 4,
+   "exit_code": 0,
+   "command": "echo ok",
+   "output": "exit_code: 0\nok\n",
+   "output_truncated": false,
+   "output_bytes": 16,
+   "call_id": "call_5",
+   "target": "echo ok",
+   "started_at": "2026-12-05T14:57:07Z"
+  },
+  {
+   "seq": 20,
+   "tool": "run_shell",
+   "kind": "readonly",
+   "decision": "auto",
+   "is_error": true,
+   "duration_ms": 3,
+   "exit_code": 2,
+   "command": "ls missing-dir",
+   "output": "exit_code: 2\nls: cannot access 'missing-dir': No such file or directory\n",
+   "output_truncated": false,
+   "output_bytes": 72,
+   "call_id": "call_6",
+   "target": "ls missing-dir",
+   "started_at": "2026-12-05T14:57:07Z"
+  },
+  {
+   "seq": 24,
+   "tool": "run_shell",
+   "kind": "readonly",
+   "decision": "invalid",
+   "is_error": true,
+   "blocked": true,
+   "reason": "denied by rule privilege: sudo ls",
+   "duration_ms": 0,
+   "exit_code": null,
+   "command": "sudo ls",
+   "output": "error: denied by rule privilege: sudo ls",
+   "output_truncated": false,
+   "output_bytes": 40,
+   "call_id": "call_7",
+   "target": "sudo ls"
+  },
+  {
+   "seq": 26,
+   "tool": "run_shell",
+   "kind": "mutating",
+   "decision": "auto",
+   "is_error": true,
+   "timeout": true,
+   "timed_out": true,
+   "reason": "timed out 1s",
+   "duration_ms": 1001,
+   "exit_code": 124,
+   "command": "sleep 5",
+   "output": "timed out after 1s\nexit_code: -1\n",
+   "output_truncated": false,
+   "output_bytes": 33,
+   "call_id": "call_8",
+   "target": "sleep 5",
+   "started_at": "2026-12-05T14:57:07Z"
+  },
+  {
+   "seq": 29,
+   "tool": "finish",
+   "kind": "final",
+   "decision": "auto",
+   "is_error": false,
+   "duration_ms": 0,
+   "exit_code": null,
+   "output": "Added a db module and an app entry.\n\n## Changes\n- `src/db.ts`: the row type and `open()`.\n- `src/app.ts`: the entry.\n\n## Verification\n- `echo ok` passed.\n- `ls missing-dir` failed as expected.\n\n## Notes\n- `sudo ls` was refused.",
+   "output_truncated": false,
+   "output_bytes": 227,
+   "call_id": "call_9",
+   "target": "Added a db module and an app entry.",
+   "started_at": "2026-12-05T14:57:08Z"
+  }
+ ],
+ "active_turn": null,
+ "approval_mode": "ask",
+ "created_at": "2026-12-05T14:57:06Z",
+ "file_changes": [
+  {
+   "seq": 10,
+   "path": "src/db.ts",
+   "existed": false,
+   "before_hash": "",
+   "after_hash": "e1d1701b6568e0211032cd296272dfdcea5630a2bb2416984123fcfa51872f89",
+   "diff": "--- a/src/db.ts\n+++ b/src/db.ts\n@@ -0,0 +1,5 @@\n+export type Row = { id: number; name: string };\n+\n+export function open(): Row[] {\n+  return [];\n+}\n",
+   "diff_truncated": false,
+   "diff_bytes": 149,
+   "added": 5,
+   "removed": 0,
+   "is_new": true,
+   "is_deleted": false
+  },
+  {
+   "seq": 14,
+   "path": "src/app.ts",
+   "existed": false,
+   "before_hash": "",
+   "after_hash": "085cf38fa9b4abf2aeefdfc6dbe055b9f34f0eda1e6af123d68b30999b115d62",
+   "diff": "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -0,0 +1,3 @@\n+import { open } from \"./db\";\n+\n+console.log(open().length);\n",
+   "diff_truncated": false,
+   "diff_bytes": 111,
+   "added": 3,
+   "removed": 0,
+   "is_new": true,
+   "is_deleted": false
+  }
+ ],
+ "has_more": false,
+ "id": "a29ff36a-99b6-48ee-b36a-1d4d06cc4e31",
+ "messages": [
+  {
+   "seq": 1,
+   "role": "user",
+   "content": "create a small db module",
+   "html": "<p>create a small db module</p>",
+   "tool_calls": [],
+   "tool_call_id": "",
+   "cwd": "",
+   "content_truncated": false,
+   "content_bytes": 24
+  },
+  {
+   "seq": 2,
+   "role": "assistant",
+   "content": "Looking at the project first.",
+   "html": "<p>Looking at the project first.</p>",
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "type": "function",
+     "function": {
+      "name": "list_dir",
+      "arguments": "{\"path\":\".\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 29
+  },
+  {
+   "seq": 4,
+   "role": "tool",
+   "content": ".git/\nAGENTS.md\npackage.json",
+   "html": "<p>.git/\nAGENTS.md\npackage.json</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_1",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 28
+  },
+  {
+   "seq": 5,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_2",
+     "type": "function",
+     "function": {
+      "name": "propose_plan",
+      "arguments": "{\"summary\":\"Add a tiny db module and an app entry, then check them.\",\"steps\":[\"Write src/db.ts\",\"Write src/app.ts\",\"Run the checks\"],\"files\":[\"src/db.ts\",\"src/app.ts\"],\"commands\":[\"echo ok\",\"ls missing-dir\",\"sleep 5\"]}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 7,
+   "role": "tool",
+   "content": "plan approved",
+   "html": "<p>plan approved</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_2",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 13
+  },
+  {
+   "seq": 8,
+   "role": "assistant",
+   "content": "Writing the db module.",
+   "html": "<p>Writing the db module.</p>",
+   "tool_calls": [
+    {
+     "id": "call_3",
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "arguments": "{\"path\":\"src/db.ts\",\"content\":\"export type Row = { id: number; name: string };\\n\\nexport function open(): Row[] {\\n  return [];\\n}\\n\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 22
+  },
+  {
+   "seq": 11,
+   "role": "tool",
+   "content": "wrote src/db.ts (96 bytes)",
+   "html": "<p>wrote src/db.ts (96 bytes)</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_3",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 26
+  },
+  {
+   "seq": 12,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_4",
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "arguments": "{\"path\":\"src/app.ts\",\"content\":\"import { open } from \\\"./db\\\";\\n\\nconsole.log(open().length);\\n\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 15,
+   "role": "tool",
+   "content": "wrote src/app.ts (58 bytes)",
+   "html": "<p>wrote src/app.ts (58 bytes)</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_4",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 27
+  },
+  {
+   "seq": 16,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_5",
+     "type": "function",
+     "function": {
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"echo ok\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 18,
+   "role": "tool",
+   "content": "exit_code: 0\nok\n",
+   "html": "<p>exit_code: 0\nok</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_5",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 16
+  },
+  {
+   "seq": 19,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_6",
+     "type": "function",
+     "function": {
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"ls missing-dir\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 21,
+   "role": "tool",
+   "content": "exit_code: 2\nls: cannot access 'missing-dir': No such file or directory\n",
+   "html": "<p>exit_code: 2\nls: cannot access 'missing-dir': No such file or directory</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_6",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 72
+  },
+  {
+   "seq": 22,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_7",
+     "type": "function",
+     "function": {
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"sudo ls\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 23,
+   "role": "tool",
+   "content": "error: denied by rule privilege: sudo ls",
+   "html": "<p>error: denied by rule privilege: sudo ls</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_7",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 40
+  },
+  {
+   "seq": 25,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_8",
+     "type": "function",
+     "function": {
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"sleep 5\",\"timeout_sec\":1}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 27,
+   "role": "tool",
+   "content": "timed out after 1s\nexit_code: -1\n",
+   "html": "<p>timed out after 1s\nexit_code: -1</p>",
+   "tool_calls": [],
+   "tool_call_id": "call_8",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 33
+  },
+  {
+   "seq": 28,
+   "role": "assistant",
+   "content": "",
+   "html": "",
+   "tool_calls": [
+    {
+     "id": "call_9",
+     "type": "function",
+     "function": {
+      "name": "finish",
+      "arguments": "{\"summary\":\"Added a db module and an app entry.\\n\\n## Changes\\n- `src/db.ts`: the row type and `open()`.\\n- `src/app.ts`: the entry.\\n\\n## Verification\\n- `echo ok` passed.\\n- `ls missing-dir` failed as expected.\\n\\n## Notes\\n- `sudo ls` was refused.\"}"
+     }
+    }
+   ],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 0
+  },
+  {
+   "seq": 30,
+   "role": "tool",
+   "content": "Added a db module and an app entry.\n\n## Changes\n- `src/db.ts`: the row type and `open()`.\n- `src/app.ts`: the entry.\n\n## Verification\n- `echo ok` passed.\n- `ls missing-dir` failed as expected.\n\n## Notes\n- `sudo ls` was refused.",
+   "html": "<p>Added a db module and an app entry.</p>\n<h2>Changes</h2>\n<ul>\n<li><code>src/db.ts</code>: the row type and <code>open()</code>.</li>\n<li><code>src/app.ts</code>: the entry.</li>\n</ul>\n<h2>Verification</h2>\n<ul>\n<li><code>echo ok</code> passed.</li>\n<li><code>ls missing-dir</code> failed as expected.</li>\n</ul>\n<h2>Notes</h2>\n<ul>\n<li><code>sudo ls</code> was refused.</li>\n</ul>",
+   "tool_calls": [],
+   "tool_call_id": "call_9",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 227
+  },
+  {
+   "seq": 31,
+   "role": "assistant",
+   "content": "Added a db module and an app entry.\n\n## Changes\n- `src/db.ts`: the row type and `open()`.\n- `src/app.ts`: the entry.\n\n## Verification\n- `echo ok` passed.\n- `ls missing-dir` failed as expected.\n\n## Notes\n- `sudo ls` was refused.",
+   "html": "<p>Added a db module and an app entry.</p>\n<h2>Changes</h2>\n<ul>\n<li><code>src/db.ts</code>: the row type and <code>open()</code>.</li>\n<li><code>src/app.ts</code>: the entry.</li>\n</ul>\n<h2>Verification</h2>\n<ul>\n<li><code>echo ok</code> passed.</li>\n<li><code>ls missing-dir</code> failed as expected.</li>\n</ul>\n<h2>Notes</h2>\n<ul>\n<li><code>sudo ls</code> was refused.</li>\n</ul>",
+   "tool_calls": [],
+   "tool_call_id": "",
+   "cwd": "/work/projy",
+   "content_truncated": false,
+   "content_bytes": 227
+  }
+ ],
+ "next_cursor": null,
+ "status": "finished",
+ "title": "create a small db module",
+ "turn_stats": {
+  "turn": 1,
+  "user_seq": 1,
+  "started_at": "2026-12-05T14:57:06Z",
+  "duration_ms": 2552,
+  "prompt_tokens": 10800,
+  "completion_tokens": 720,
+  "model_calls": 9,
+  "model": "fake-model",
+  "actions": 9,
+  "files_changed": 2
+ },
+ "turns": [
+  {
+   "turn": 1,
+   "user_seq": 1,
+   "started_at": "2026-12-05T14:57:06Z",
+   "duration_ms": 2552,
+   "prompt_tokens": 10800,
+   "completion_tokens": 720,
+   "model_calls": 9,
+   "model": "fake-model",
+   "actions": 9,
+   "files_changed": 2
+  }
+ ],
+ "updated_at": "2026-12-05T14:57:08Z"
+}
