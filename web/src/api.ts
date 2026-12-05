@@ -164,7 +164,9 @@ export interface WebClient {
   /** WEB-24 F3: check a folder is safe to open as a workspace. */
   fsWorkspace?(path: string): Promise<unknown>;
   /** "@" in the composer: one folder level of the workspace under a prefix. */
-  fileMentions?(workspace: string, query: string): Promise<unknown>;
+  fileMentions?(project: string, query: string): Promise<unknown>;
+  /** Registers a folder picked in Open folder as a project; answers its id. */
+  openWorkspace?(path: string): Promise<unknown>;
   /** WEB-24 F4: project display preferences (label/hidden/order/parent). */
   getProjectPrefs?(): Promise<unknown>;
   putProjectPref?(update: { readonly path: string; readonly label?: string; readonly hidden?: boolean; readonly parent?: string | null }): Promise<unknown>;
@@ -460,8 +462,12 @@ export class ApiClient implements WebClient {
     return this.request<unknown>(`/api/fs/workspace?path=${encodeURIComponent(path)}`);
   }
 
-  async fileMentions(workspace: string, query: string): Promise<unknown> {
-    return this.request<unknown>(mentionsURL(workspace, query));
+  async fileMentions(project: string, query: string): Promise<unknown> {
+    return this.request<unknown>(mentionsURL(project, query));
+  }
+
+  async openWorkspace(path: string): Promise<unknown> {
+    return this.request<unknown>("/api/workspaces/open", { method: "POST", body: JSON.stringify({ path }) });
   }
 
   async getProjectPrefs(): Promise<unknown> {
