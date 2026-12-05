@@ -24,7 +24,7 @@ type mentionsBody struct {
 
 func (r *r5Site) mentions(workspace, query string) (*http.Response, []byte) {
 	r.t.Helper()
-	path := "/api/files/mentions?workspace=" + pathQuery(workspace) + "&q=" + pathQuery(query)
+	path := "/api/files/mentions?project=" + pathQuery(r.openProject(workspace)) + "&q=" + pathQuery(query)
 	return r.r5Do(http.MethodGet, path, nil, false)
 }
 
