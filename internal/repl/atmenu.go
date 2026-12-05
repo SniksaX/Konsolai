@@ -4,19 +4,16 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"sort"
 	"strings"
 	"unicode"
 
-	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
-const atScanCap = 2000
+// atScanCap is the shared mention scan cap (a bigger folder lists capped).
+const atScanCap = repo.MentionScanCap
 
 // atMenu is the file menu opened by @ at a word boundary. A mention source can
 // supply its rows instead, when the active input mode has some.
@@ -390,107 +387,18 @@ func atDetail(e *atEntry) string {
 	return b.String()
 }
 
+// listAt lists the @ menu rows: the shared mention listing (repo), so the
+// terminal menu and the web composer complete the same entries.
 func listAt(cwd, query string) ([]atEntry, bool) {
-	if cwd == "" {
-		return nil, false
-	}
-	dirPart, base := query, ""
-	if i := strings.LastIndex(query, "/"); i >= 0 {
-		dirPart, base = query[:i], query[i+1:]
-	} else {
-		dirPart, base = "", query
-	}
-	absDir := cwd
-	if dirPart != "" {
-		absDir = filepath.Join(cwd, filepath.FromSlash(dirPart))
-	}
-	ents, err := os.ReadDir(absDir)
-	if err != nil {
-		return nil, false
-	}
-	if len(ents) > atScanCap {
+	entries, capped := repo.MentionEntries(cwd, query)
+	if capped {
 		return nil, true
 	}
-	root := repo.Root(cwd)
-	var paths []string
-	for _, e := range ents {
-		if e.Name() == ".git" && e.IsDir() {
-			continue
-		}
-		paths = append(paths, filepath.Join(absDir, e.Name()))
+	rows := make([]atEntry, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, atEntry{rel: e.Rel, abs: e.Abs, dir: e.Dir, sensitive: e.Sensitive})
 	}
-	ignored := gitIgnored(root, paths)
-	var rows []atEntry
-	for _, e := range ents {
-		name := e.Name()
-		if name == ".git" && e.IsDir() {
-			continue
-		}
-		if base != "" && !strings.HasPrefix(name, base) {
-			continue
-		}
-		abs := filepath.Join(absDir, name)
-		rel := name
-		if dirPart != "" {
-			rel = dirPart + "/" + name
-		}
-		dir := e.IsDir()
-		if dir {
-			rel += "/"
-		}
-		sens := redact.SensitivePath(abs)
-		if ignored[abs] && !sens {
-			continue
-		}
-		rows = append(rows, atEntry{rel: rel, abs: abs, dir: dir, sensitive: sens})
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].dir != rows[j].dir {
-			return rows[i].dir
-		}
-		return rows[i].rel < rows[j].rel
-	})
 	return rows, false
-}
-
-func gitIgnored(root string, abs []string) map[string]bool {
-	out := map[string]bool{}
-	if root == "" || len(abs) == 0 {
-		return out
-	}
-	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
-		return out
-	}
-	var stdin bytes.Buffer
-	back := map[string]string{}
-	for _, p := range abs {
-		rel, err := filepath.Rel(root, p)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		rel = filepath.ToSlash(rel)
-		back[rel] = p
-		stdin.WriteString(rel)
-		stdin.WriteByte(0)
-	}
-	if stdin.Len() == 0 {
-		return out
-	}
-	cmd := exec.Command("git", "-C", root, "check-ignore", "-z", "--stdin")
-	cmd.Stdin = &stdin
-	raw, err := cmd.Output()
-	if err != nil && len(raw) == 0 {
-		return out
-	}
-	for _, rel := range strings.Split(string(raw), "\x00") {
-		if rel == "" {
-			continue
-		}
-		if p, ok := back[rel]; ok {
-			out[p] = true
-		}
-	}
-	return out
 }
 
 func dirCount(abs string) int {
