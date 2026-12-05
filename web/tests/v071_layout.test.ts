@@ -103,3 +103,14 @@ test("v071 layout: the file view path keeps its own row in a narrow panel", asyn
   assert.match(css, /\.file-view__title \{[^}]*order: 2;[^}]*flex-basis: 100%;/);
   assert.match(css, /\.file-view__actions \{[^}]*margin-left: auto;/);
 });
+
+test("v071 layout: the composer tools wrap by the chat column's width, not the window's", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  // E2E at 1440px with both panels widened: the 620px main column overlapped
+  // the model select, the Approval field and the key hint, because only
+  // viewport media queries wrapped them.
+  assert.match(css, /\.chat-column \{[^}]*container: chat \/ inline-size;/);
+  assert.match(css, /\.composer__tools \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /@container chat \(max-width: 720px\) \{\s*\.composer__hint \{\s*display: none;/);
+});
