@@ -9,7 +9,8 @@
       "event": "turn_started",
       "data": {
         "data": {
-          "session": "session-1"
+          "session": "session-1",
+          "started_at": "started-at"
         },
         "type": "turn_started",
         "version": 1
@@ -203,7 +204,10 @@
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "plan: write and run a script",
+          "target": "write and run a script",
           "tool": "propose_plan"
         },
         "type": "tool_started",
@@ -311,7 +315,10 @@
           "in_plan": true,
           "mode": "mutating",
           "notes": true,
+          "path": "tool.sh",
+          "started_at": "started-at",
           "summary": "write tool.sh (27 B, new)",
+          "target": "tool.sh",
           "tool": "write_file"
         },
         "type": "tool_started",
@@ -438,7 +445,10 @@
           "in_plan": true,
           "mode": "mutating",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "run: sh tool.sh run",
+          "target": "sh tool.sh run",
           "tool": "run_shell"
         },
         "type": "tool_started",
