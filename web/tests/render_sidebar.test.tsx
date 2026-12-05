@@ -233,3 +233,15 @@ test("WEB-32 B7 a restarted server's workspaces payload keeps the failed tooltip
   const html = sidebar({ projects } as never);
   assert.match(html, /title="failed · the model server is unreachable"/);
 });
+
+test("0.7.1 A12 a project with no session yet is listed, with its empty line", () => {
+  const response = readWorkspaces({
+    current: "/work/launch",
+    workspaces: [{ path: "/work/launch", name: "launch", last_activity: "2026-12-05T15:29:21Z", current: true, sessions: [] }],
+  });
+  const html = sidebar({ projects: workspacesToProjects(response) });
+  assert.match(html, /class="project"/);
+  assert.match(html, />launch</);
+  assert.match(html, /No sessions in this project yet/);
+  assert.equal(html.includes("No sessions yet<"), false);
+});
