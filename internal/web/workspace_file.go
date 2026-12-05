@@ -1,14 +1,14 @@
 package web
 
-// GET /api/files/read?workspace=<abs>&path=<rel>
+// GET /api/files/read?project=<id>&path=<rel>
 //
 // Opens a file picked with @ in the composer in the right panel. Like the
-// mention list it is keyed by the workspace, not a session, so a new session
-// opens a file before it has an id. The workspace passes the Open folder check
-// and the path the session file route's confinement (relative only, symlinks
-// resolved inside the workspace, no .git, no sensitive file, one generic 400).
-// Read-only and human-only: no model tool reaches it, and the answer is the
-// session file payload.
+// mention list it is keyed by a project id, never a path from the request, so a
+// new session opens a file before it has an id. The project is one the server
+// knows (workspace_registry.go); the path gets the session file route's
+// confinement (relative only, symlinks resolved inside the project, no .git, no
+// sensitive file, one generic 400). Read-only and human-only: no model tool
+// reaches it, and the answer is the session file payload.
 
 import (
 	"net/http"
@@ -25,7 +25,7 @@ func init() {
 
 func (s *Server) workspaceFileHTTP(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	root, wsErr := s.resolveWorkspacePath(query.Get("workspace"))
+	root, wsErr := s.resolveProject(r.Context(), query.Get("project"))
 	if wsErr != nil {
 		wsErr.write(w)
 		return
