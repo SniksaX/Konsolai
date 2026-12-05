@@ -1,0 +1,702 @@
+[
+ {
+  "id": "1",
+  "event": "turn_started",
+  "data": {
+   "data": {
+    "model": "good",
+    "role": "main",
+    "session": "45997b8f-dded-4fd9-bc99-d94d0602537b",
+    "started_at": "2026-12-05T14:57:59Z"
+   },
+   "type": "turn_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "2",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "MCP server fs is rooted outside this project"
+   }
+  }
+ },
+ {
+  "id": "3",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "label": "understanding",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "4",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "5",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "· build"
+   }
+  }
+ },
+ {
+  "id": "6",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "planning",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "7",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "8",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "9",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "10",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:58:00Z",
+    "duration_ms": 86,
+    "first_token_ms": 7,
+    "generation_ms": 30,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "name": "write_file",
+      "arguments": "{\"path\":\"notes.md\",\"content\":\"# Notes\\n\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "11",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 10,
+    "elapsed_ms": 86
+   }
+  }
+ },
+ {
+  "id": "12",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "13",
+  "event": "tool_rejected",
+  "data": {
+   "data": {
+    "id": "call_1",
+    "outcome": "waiting",
+    "path": "notes.md",
+    "reason": "write_file is locked until a plan is approved; call propose_plan",
+    "target": "notes.md",
+    "tool": "write_file"
+   },
+   "type": "tool_rejected",
+   "version": 1
+  }
+ },
+ {
+  "id": "14",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "thinking",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "15",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "16",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "17",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 20 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "18",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:58:00Z",
+    "duration_ms": 94,
+    "first_token_ms": 2,
+    "generation_ms": 45,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_2",
+      "name": "propose_plan",
+      "arguments": "{\"summary\":\"Write the notes file.\",\"steps\":[\"Write notes.md\"],\"files\":[\"notes.md\"]}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "19",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 20,
+    "elapsed_ms": 95
+   }
+  }
+ },
+ {
+  "id": "20",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "21",
+  "event": "plan_shown",
+  "data": {
+   "version": 1,
+   "type": "plan_shown",
+   "data": {
+    "plan": {
+     "summary": "plan: Write the notes file.",
+     "preview": "1. Write notes.md\nfiles: notes.md",
+     "steps": [
+      "Write notes.md"
+     ],
+     "files": [
+      "notes.md"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "22",
+  "event": "confirm_required",
+  "data": {
+   "version": 1,
+   "type": "confirm_required",
+   "data": {
+    "question": {
+     "Kind": 0,
+     "Title": "plan: Write the notes file.",
+     "Detail": "1. Write notes.md\nfiles: notes.md",
+     "Choices": [
+      "approve",
+      "reject",
+      "approve_all",
+      "quit"
+     ],
+     "Default": ""
+    }
+   }
+  }
+ },
+ {
+  "id": "23",
+  "event": "question",
+  "data": {
+   "data": {
+    "choices": [
+     {
+      "decision": "approve",
+      "label": "Yes"
+     },
+     {
+      "decision": "reject",
+      "label": "No"
+     },
+     {
+      "decision": "approve_all",
+      "label": "Yes for all"
+     },
+     {
+      "decision": "quit",
+      "label": "Quit"
+     }
+    ],
+    "default": "reject",
+    "detail": "1. Write notes.md\nfiles: notes.md",
+    "kind": "plan_approval",
+    "question_id": "q1796482680217221120-4",
+    "title": "plan: Write the notes file."
+   },
+   "type": "question",
+   "version": 1
+  }
+ },
+ {
+  "id": "24",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_2",
+    "mode": "plan",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:58:00.222328103Z",
+    "summary": "plan: Write the notes file.",
+    "target": "Write the notes file.",
+    "tool": "propose_plan"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "25",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_2",
+    "name": "propose_plan",
+    "ok": true,
+    "meta": "plan",
+    "duration_ns": 3396
+   }
+  }
+ },
+ {
+  "id": "26",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "27",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "28",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "29",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "30",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:58:00Z",
+    "duration_ms": 78,
+    "first_token_ms": 1,
+    "generation_ms": 30,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_3",
+      "name": "write_file",
+      "arguments": "{\"path\":\"notes.md\",\"content\":\"# Notes\\n\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "31",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 10,
+    "elapsed_ms": 79
+   }
+  }
+ },
+ {
+  "id": "32",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "33",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_3",
+    "in_plan": true,
+    "mode": "mutating",
+    "notes": true,
+    "path": "notes.md",
+    "started_at": "2026-12-05T14:58:00.309772998Z",
+    "summary": "write notes.md (8 B, new)",
+    "target": "notes.md",
+    "tool": "write_file"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "34",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_3",
+    "name": "write_file",
+    "ok": true,
+    "meta": "8 B",
+    "duration_ns": 102533
+   }
+  }
+ },
+ {
+  "id": "35",
+  "event": "file_changed",
+  "data": {
+   "version": 1,
+   "type": "file_changed",
+   "data": {
+    "path": "notes.md",
+    "is_new": true,
+    "is_deleted": false,
+    "lines_added": 1,
+    "lines_removed": 0,
+    "diff": "--- a/notes.md\n+++ b/notes.md\n@@ -0,0 +1,1 @@\n+# Notes\n",
+    "truncated": false,
+    "original_bytes": 55
+   }
+  }
+ },
+ {
+  "id": "36",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "37",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "38",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 7 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "39",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:58:00Z",
+    "duration_ms": 62,
+    "first_token_ms": 2,
+    "generation_ms": 15,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_4",
+      "name": "finish",
+      "arguments": "{\"summary\":\"Wrote notes.md.\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "40",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 7,
+    "elapsed_ms": 63
+   }
+  }
+ },
+ {
+  "id": "41",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "42",
+  "event": "answer_ended",
+  "data": {
+   "version": 1,
+   "type": "answer_ended",
+   "data": {
+    "text": "Wrote notes.md.",
+    "kind": "final"
+   }
+  }
+ },
+ {
+  "id": "43",
+  "event": "stats_ready",
+  "data": {
+   "version": 1,
+   "type": "stats_ready",
+   "data": {
+    "stats": {
+     "steps": 4,
+     "rejects": 1,
+     "outside_plan": 0,
+     "max_step_ns": 95030723,
+     "prompt_tokens": 4800,
+     "completion_tokens": 320,
+     "model_time_ns": 324635757,
+     "tool_time_ns": 108454,
+     "intent": "build",
+     "serving": {
+      "name": "good",
+      "id": "fake-model",
+      "role": "main"
+     },
+     "pricing": {}
+    }
+   }
+  }
+ },
+ {
+  "id": "44",
+  "event": "turn_ended",
+  "data": {
+   "data": {
+    "status": "finished",
+    "exit_code": 0,
+    "duration_ms": 632,
+    "prompt_tokens": 4800,
+    "completion_tokens": 320
+   },
+   "type": "turn_ended",
+   "version": 1
+  }
+ },
+ {
+  "id": "45",
+  "event": "stream_closed",
+  "data": {
+   "exit_code": 0,
+   "status": "finished"
+  }
+ }
+]
