@@ -33,13 +33,16 @@ import {
   initialSidebarOpen,
   isOverlayLayout,
   nextDetailsPanelOpen,
+  readPanelWidths,
   readSidebarPreference,
   shellClass,
   sidebarOpenForResize,
   SIDEBAR_BREAKPOINT,
+  writePanelWidths,
   writeSidebarPreference,
 } from "./layout";
-import type { SidebarStorageLike } from "./layout";
+import type { PanelWidths, SidebarStorageLike } from "./layout";
+import { ResizeHandle } from "./components/ResizeHandle";
 import {
   attentionVisual,
   canvasColorResolver,
@@ -409,6 +412,22 @@ export function App(): React.ReactElement {
     typeof window !== "undefined" ? readOpenedFolders(safeLocalStorage()) : [],
   );
   const [chosenWorkspace, setChosenWorkspace] = React.useState<string | null>(null);
+  // 0.7.1 A13: the sidebar and Details panel widths (resize handles), shared
+  // by both handles and remembered in localStorage.
+  const [panelWidths, setPanelWidths] = React.useState<PanelWidths>(() => readPanelWidths(sidebarStorage()));
+  const [windowWidth, setWindowWidth] = React.useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : SIDEBAR_BREAKPOINT + 1,
+  );
+  const resizePanel = React.useCallback((side: keyof PanelWidths, width: number): void => {
+    setPanelWidths((previous) => (previous[side] === width ? previous : { ...previous, [side]: width }));
+  }, []);
+  const commitPanel = React.useCallback((side: keyof PanelWidths, width: number): void => {
+    setPanelWidths((previous) => {
+      const next = { ...previous, [side]: width };
+      writePanelWidths(sidebarStorage() as Pick<Storage, "setItem"> | null, next);
+      return next;
+    });
+  }, []);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
@@ -503,6 +522,7 @@ export function App(): React.ReactElement {
     let previousWidth = window.innerWidth;
     const onResize = (): void => {
       const width = window.innerWidth;
+      setWindowWidth(width);
       const next = sidebarOpenForResize(width, previousWidth, readSidebarPreference(sidebarStorage()));
       previousWidth = width;
       if (next !== null) {
@@ -2717,6 +2737,12 @@ export function App(): React.ReactElement {
   const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
+  // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
+  // the strict CSP needs no inline style exception).
+  const shellStyle: Readonly<Record<string, string>> = {
+    "--layout-sidebar-w": `${panelWidths.sidebar}px`,
+    "--layout-panel-w": `${panelWidths.panel}px`,
+  };
   const visibleProjects = applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs)
     .map((project) => ({
       ...project,
@@ -2745,10 +2771,28 @@ export function App(): React.ReactElement {
 
 
   return (
-    <div className={shellClass(sidebarOpen, panelOpen)}>
+    <div className={shellClass(sidebarOpen, panelOpen)} style={shellStyle}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      {sidebarOpen && !isOverlayLayout(windowWidth) ? (
+        <ResizeHandle
+          side="sidebar"
+          width={panelWidths.sidebar}
+          room={{ windowWidth, other: panelOpen ? panelWidths.panel : 0 }}
+          onResize={(width) => resizePanel("sidebar", width)}
+          onCommit={(width) => commitPanel("sidebar", width)}
+        />
+      ) : null}
+      {panelOpen && !isOverlayLayout(windowWidth) ? (
+        <ResizeHandle
+          side="panel"
+          width={panelWidths.panel}
+          room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
+          onResize={(width) => resizePanel("panel", width)}
+          onCommit={(width) => commitPanel("panel", width)}
+        />
+      ) : null}
       <Sidebar
         bootstrap={bootstrap}
         projects={visibleProjects}
