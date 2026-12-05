@@ -633,15 +633,18 @@ func TestTurnStreamsStayIsolatedWithConcurrentTurns(t *testing.T) {
 // question id through turn A is refused, and each turn settles with its own
 // answer.
 func TestAnswerTargetsTheOwningTurn(t *testing.T) {
-	// The two concurrent turns consume the shared scripted queue in arrival
-	// order, so both plan replies come first and the write/finish replies after:
-	// whichever turn asks first gets a plan, never another turn's write.
+	// The two concurrent turns consume one shared scripted queue in arrival
+	// order. Both plan replies come first (each turn asks for its plan before
+	// either is answered). After that the turns are answered one at a time, A
+	// to its end and then B, so the queue holds A's write and finish, then B's
+	// write and finish: no turn can take the other's reply whatever the
+	// scheduling between the two answers.
 	server := startApprovalServerDecision(t, buildDecision,
 		approvalPlan("write the notes", []string{"notes.md"}, nil),
 		approvalPlan("write the notes", []string{"notes.md"}, nil),
 		approvalToolCall("w1", "write_file", map[string]any{"path": "notes.md", "content": "hello"}),
-		approvalToolCall("w2", "write_file", map[string]any{"path": "notes.md", "content": "hello"}),
 		testsupport.FinishCall(),
+		approvalToolCall("w2", "write_file", map[string]any{"path": "notes.md", "content": "hello"}),
 		testsupport.FinishCall(),
 	)
 	workspaceA, workspaceB := t.TempDir(), t.TempDir()
@@ -665,9 +668,14 @@ func TestAnswerTargetsTheOwningTurn(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("cross-turn answer: status %d body %s, want 400", status, raw)
 	}
+	// A settles with its own answer while B's question is still pending, then B
+	// settles with its own.
 	server.answerQuestion(turnA, questionA.QuestionID, "approve")
-	server.answerQuestion(turnB, questionB.QuestionID, "approve")
 	assertTurnEnd(t, streamA.collectUntilClosed(), 0, "finished")
+	if active := server.activeTurnFor(turnB); active == nil {
+		t.Fatal("turn B ended when turn A ended")
+	}
+	server.answerQuestion(turnB, questionB.QuestionID, "approve")
 	assertTurnEnd(t, streamB.collectUntilClosed(), 0, "finished")
 	for _, workspace := range []string{workspaceA, workspaceB} {
 		if content, err := os.ReadFile(filepath.Join(workspace, "notes.md")); err != nil || string(content) != "hello" {
