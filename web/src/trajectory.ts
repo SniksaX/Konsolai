@@ -340,14 +340,15 @@ function timeRow(label: string, ms: number | null | undefined): DetailRow {
  * recorded provider call has timing and tokens; a model row without a call
  * (the stored finish summary) has neither; an input row (user or context
  * message) has only its time and text. A refused tool row never ran: it has
- * its decision but no start, duration or exit code.
+ * its decision but no start, duration or exit code. A live model-lane row
+ * that is not a provider call (turn start, streaming answer, plan, question)
+ * has a start and a running duration but no tokens.
  */
-export type RowClass = "tool" | "refused" | "model" | "model_no_call" | "input";
+export type RowClass = "tool" | "refused" | "model" | "model_no_call" | "live_step" | "input";
 
 /** hasModelCall tells a model row backed by a provider call from one without. */
 function hasModelCall(event: TrajectoryEvent): boolean {
-  if (event.id.startsWith("live-")) {
-    // A live model row is a call in progress or just reported.
+  if (event.id.startsWith("live-model-call-")) {
     return true;
   }
   return readTrajectoryTiming(event.timing) !== null || readTrajectoryTokens(event.tokens) !== null;
@@ -360,7 +361,10 @@ export function rowClass(event: TrajectoryEvent): RowClass {
     return typeof event.decision === "string" && event.decision.length > 0 ? "refused" : "tool";
   }
   if (kind === "model") {
-    return hasModelCall(event) ? "model" : "model_no_call";
+    if (hasModelCall(event)) {
+      return "model";
+    }
+    return event.id.startsWith("live-") ? "live_step" : "model_no_call";
   }
   return "input";
 }
@@ -368,7 +372,7 @@ export function rowClass(event: TrajectoryEvent): RowClass {
 /** hasDuration tells whether the row type can have a duration at all. */
 export function hasDuration(event: TrajectoryEvent): boolean {
   const kind = rowClass(event);
-  return kind === "tool" || kind === "model";
+  return kind === "tool" || kind === "model" || kind === "live_step";
 }
 
 /**
@@ -499,7 +503,7 @@ export function detailTabsFor(event: TrajectoryEvent | null): readonly { readonl
       { id: "raw", label: "Raw" },
     ];
   }
-  if (kind === "model_no_call") {
+  if (kind === "model_no_call" || kind === "live_step") {
     return [
       { id: "summary", label: "Summary" },
       { id: "preview", label: "Preview" },
