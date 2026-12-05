@@ -52,6 +52,10 @@ declare module "react" {
     preventDefault(): void;
     stopPropagation(): void;
   }
+  export interface PointerEvent<T = Element> extends MouseEvent<T> {
+    readonly pointerId: number;
+    readonly clientX: number;
+  }
   export interface KeyboardEvent<T = Element> {
     readonly target: T;
     readonly currentTarget: T;
