@@ -94,3 +94,79 @@ export function mentionsURL(workspace: string, query: string): string {
   const params = new URLSearchParams({ workspace, q: query });
   return `/api/files/mentions?${params.toString()}`;
 }
+
+/** One run of a message: plain text, or an @ mention that names a file. */
+export interface MentionSegment {
+  readonly text: string;
+  /** Present on a file mention: the workspace-relative path to open. */
+  readonly path?: string;
+}
+
+/**
+ * linkablePath tells a file mention from everything else an @ can start: a
+ * folder ("src/"), a handle ("@john", no "." and no "/"), an absolute path or
+ * a climb, none of which the panel can open.
+ */
+function linkablePath(path: string): boolean {
+  if (path.length === 0 || path.endsWith("/") || path.startsWith("/") || path.startsWith("~")) {
+    return false;
+  }
+  if (!path.includes(".") && !path.includes("/")) {
+    return false;
+  }
+  return !path.split("/").some((segment) => segment === ".." || segment === "");
+}
+
+/**
+ * mentionSegments splits a message into text and file mentions, by the core's
+ * rules (an @ on a word boundary, ended by whitespace or , ; ) ] }; "\@" and
+ * an @ inside a word stay text), so a link names exactly what was attached.
+ */
+export function mentionSegments(text: string): readonly MentionSegment[] {
+  const segments: MentionSegment[] = [];
+  let plain = "";
+  let index = 0;
+  while (index < text.length) {
+    const ch = text[index] ?? "";
+    const before = index > 0 ? (text[index - 1] ?? "") : "";
+    if (ch === "@" && (index === 0 || BOUNDARY.test(before))) {
+      let end = index + 1;
+      while (end < text.length && !TOKEN_END.test(text[end] ?? "")) {
+        end += 1;
+      }
+      const path = text.slice(index + 1, end);
+      if (linkablePath(path)) {
+        if (plain.length > 0) {
+          segments.push({ text: plain });
+          plain = "";
+        }
+        segments.push({ text: `@${path}`, path });
+        index = end;
+        continue;
+      }
+    }
+    plain += ch;
+    index += 1;
+  }
+  if (plain.length > 0 || segments.length === 0) {
+    segments.push({ text: plain });
+  }
+  return segments;
+}
+
+/** mentionFiles lists the files a draft names with @, each once, in order. */
+export function mentionFiles(text: string): readonly string[] {
+  const files: string[] = [];
+  for (const segment of mentionSegments(text)) {
+    if (segment.path !== undefined && !files.includes(segment.path)) {
+      files.push(segment.path);
+    }
+  }
+  return files;
+}
+
+/** workspaceFileURL reads one file of a workspace for the right panel. */
+export function workspaceFileURL(workspace: string, path: string): string {
+  const params = new URLSearchParams({ workspace, path });
+  return `/api/files/read?${params.toString()}`;
+}
