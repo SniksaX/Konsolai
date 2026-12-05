@@ -312,6 +312,31 @@ test("v071 render: trajectory tools are titled by target and carry their timing"
   assert.equal(refused?.timing ?? null, null);
 });
 
+test("v071 render: trajectory tool rows carry no token cell; model rows keep theirs", async () => {
+  const { TrajectoryView } = await import("../src/components/TrajectoryView");
+  const trajectory = loadJSON<import("../src/types").TrajectoryResponse>("two-turn-trajectory.json");
+  const html = renderToString(
+    React.createElement(TrajectoryView, {
+      trajectory,
+      session: loadJSON<SessionDetail>("two-turn-detail.json"),
+      loading: false,
+      error: null,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+    }),
+  );
+  const rows = html.split('class="event-row').slice(1);
+  const tools = rows.filter((row) => row.includes(">TOOL<"));
+  const models = rows.filter((row) => row.includes(">MODEL<"));
+  assert.ok(tools.length >= 8 && models.length >= 1);
+  // A25: a tool call spends no tokens; "tokens not recorded" on every tool was noise.
+  for (const row of tools) {
+    assert.equal(row.includes("event-row__tokens"), false);
+  }
+  assert.equal(html.includes("tokens not recorded"), false);
+  assert.ok(models.some((row) => /event-row__tokens">[^<]*prompt/.test(row)));
+});
+
 test("v071 render: a resize handle is a focusable vertical separator with its range", async () => {
   const { ResizeHandle } = await import("../src/components/ResizeHandle");
   const html = renderToString(
