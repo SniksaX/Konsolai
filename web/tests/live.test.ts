@@ -441,9 +441,10 @@ test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
   });
   const notice = turnEndedNotice(end);
   assert.equal(notice.level, "error");
-  assert.match(notice.text, /failed · exit 1 — exit 1: no model reply/);
+  // 0.7.1: no "—" in user-facing text; the reason follows a middle dot.
+  assert.match(notice.text, /failed · exit 1 · exit 1: no model reply/);
   const label = turnOutcomeLabel({ status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
-  assert.equal(label, "failed · exit 1 — exit 1: no model reply");
+  assert.equal(label, "failed · exit 1 · exit 1: no model reply");
 
   // The shipped server reports exit 6 as status "refused" with no reason.
   const refused = readTurnEnd({ status: "refused", exit_code: 6 });
