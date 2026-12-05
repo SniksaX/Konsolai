@@ -11,4 +11,15 @@ This release makes the web page read like a report instead of a log.
 - Dead model hosts fail immediately, a check that needs a stopped local service asks once instead of retrying, and piped output is plain text without badges or ANSI codes.
 - Markdown answers support tables, task lists and code blocks with wrap/copy, in every theme.
 
+The web page was audited end to end against a running server before this release. What changed:
+
+- The chat reads one turn at a time, oldest first, and follows new output; "Jump to latest" brings you back when you scrolled up.
+- Each tool call is one row naming its real file, folder or command, the same while the turn runs and after a reload. The Work card header says how long the turn worked and how many actions, files and commands it took, and the summary lists files and commands with exit, blocked or timeout chips.
+- Web turns run on the main role you configured, even when another model entry is literally named "main". A failing fast model falls back to main for that step, and Konsolai works with no fast model or embeddings model at all.
+- The system prompt describes the session folder, not the folder `konsolai web` was started from.
+- A request that cannot reach the server names the method, path and reason, keeps your draft and offers Retry; the event stream reconnects by itself.
+- An opened folder shows in the sidebar at once, a reload reopens the session you were reading, and the sidebar and Details panel can be resized by pointer or keyboard.
+- Questions show one clear primary choice while they wait and fold into one line once answered; an approved plan shows once.
+- Konsolai installs no shell hook. If an editor terminal starts a turn on its own, check your shell startup file for a line like `kns ="konsolai"` (the space before `=` runs the alias); Konsolai now ignores input made only of terminal control codes.
+
 Upgrade with the same install path you used for v0.7.0; the embedded web build is in the binary.
