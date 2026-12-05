@@ -9,7 +9,8 @@
       "event": "turn_started",
       "data": {
         "data": {
-          "session": "session-1"
+          "session": "session-1",
+          "started_at": "started-at"
         },
         "type": "turn_started",
         "version": 1
@@ -203,7 +204,10 @@
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "plan: show live output",
+          "target": "show live output",
           "tool": "propose_plan"
         },
         "type": "tool_started",
@@ -312,7 +316,10 @@
           "in_plan": true,
           "mode": "mutating",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "run: printf hello-live",
+          "target": "printf hello-live",
           "tool": "run_shell"
         },
         "type": "tool_started",
