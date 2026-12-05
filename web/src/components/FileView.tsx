@@ -630,13 +630,14 @@ async function defaultFetchFile(sessionId: string, path: string): Promise<FilePa
 }
 
 /**
- * workspaceFetchFile reads a file picked with @ through the workspace route, so
- * a new session (no id yet) opens it too. Same payload and errors as the
- * session route; the session id argument is ignored.
+ * workspaceFetchFile reads a file picked with @ through the project route, so
+ * a new session (no id yet) opens it too. The folder is the server's project id,
+ * never a path. Same payload and errors as the session route; the session id
+ * argument is ignored.
  */
-export function workspaceFetchFile(workspace: string): FetchFile {
+export function workspaceFetchFile(project: string): FetchFile {
   return async (_sessionId: string, path: string): Promise<FilePayload> => {
-    const response = await fetch(workspaceFileURL(workspace, path), {
+    const response = await fetch(workspaceFileURL(project, path), {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
     });
