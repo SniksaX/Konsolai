@@ -85,6 +85,8 @@ import {
   basename,
   mergeOpenedFolders,
   newSessionWorkspace,
+  projectIdFor,
+  readOpenedWorkspace,
   sessionWorkspace,
   projectChoices,
   readOpenedFolders,
@@ -384,15 +386,15 @@ export function App(): React.ReactElement {
     readonly path: string;
     readonly lineStart: number | null;
     readonly lineEnd: number | null;
-    /** A file picked with @ is read from this folder (a new session has no id yet). */
-    readonly workspace: string | null;
+    /** A file picked with @ is read from this project, by the server's id (a new session has no id yet). */
+    readonly project: string | null;
   } | null>(null);
-  const openFileWorkspace = openFile?.workspace ?? null;
-  // One reader per folder: a new function each render would make the file view
+  const openFileProject = openFile?.project ?? null;
+  // One reader per project: a new function each render would make the file view
   // fetch again on every render.
   const openFileFetch = React.useMemo(
-    () => (openFileWorkspace === null ? undefined : workspaceFetchFile(openFileWorkspace)),
-    [openFileWorkspace],
+    () => (openFileProject === null ? undefined : workspaceFetchFile(openFileProject)),
+    [openFileProject],
   );
   const openFileSessionRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -2621,9 +2623,71 @@ export function App(): React.ReactElement {
   const closeShortcuts = React.useCallback((): void => {
     setShowShortcuts(false);
   }, []);
-  const listMentions = React.useCallback(
-    (workspace: string, query: string): Promise<unknown> => client?.fileMentions?.(workspace, query) ?? Promise.resolve(null),
+  // The @ routes take the server's project id, never a folder path. A folder
+  // with a session (or the launch folder) is listed with its id; a folder only
+  // opened here is registered with the server (idempotent) to get one.
+  const sidebarProjectsRef = React.useRef(sidebarProjects);
+  sidebarProjectsRef.current = sidebarProjects;
+  const openedProjectIds = React.useRef<Map<string, string>>(new Map());
+  const registerProject = React.useCallback(
+    async (path: string): Promise<string | null> => {
+      if (client?.openWorkspace === undefined) {
+        return null;
+      }
+      try {
+        const opened = readOpenedWorkspace(await client.openWorkspace(path));
+        if (opened === null) {
+          openedProjectIds.current.delete(path);
+          return null;
+        }
+        openedProjectIds.current.set(path, opened.id);
+        return opened.id;
+      } catch {
+        openedProjectIds.current.delete(path);
+        return null;
+      }
+    },
     [client],
+  );
+  const listMentions = React.useCallback(
+    async (workspace: string, query: string): Promise<unknown> => {
+      if (client?.fileMentions === undefined) {
+        return null;
+      }
+      const listed = projectIdFor(sidebarProjectsRef.current, workspace);
+      if (listed !== null) {
+        return client.fileMentions(listed, query);
+      }
+      const cached = openedProjectIds.current.get(workspace) ?? (await registerProject(workspace));
+      if (cached === null) {
+        return null;
+      }
+      try {
+        return await client.fileMentions(cached, query);
+      } catch (error) {
+        // The server may have restarted and forgotten the folder: register it
+        // once more and ask again.
+        const fresh = await registerProject(workspace);
+        if (fresh === null) {
+          throw error;
+        }
+        return client.fileMentions(fresh, query);
+      }
+    },
+    [client, registerProject],
+  );
+  const openMentionedFile = React.useCallback(
+    (workspace: string, path: string): void => {
+      const listed = projectIdFor(sidebarProjectsRef.current, workspace);
+      void (listed !== null ? Promise.resolve(listed) : registerProject(workspace)).then((project) => {
+        if (project === null) {
+          return;
+        }
+        setOpenFile({ path, lineStart: null, lineEnd: null, project });
+        setPanelOpen(true);
+      });
+    },
+    [registerProject],
   );
   const cancelRegenerateDialog = React.useCallback((): void => {
     setRegenFilesChanged(null);
@@ -3027,8 +3091,7 @@ export function App(): React.ReactElement {
                   {...(mentionWorkspace !== null
                     ? {
                         onOpenMention: (path: string) => {
-                          setOpenFile({ path, lineStart: null, lineEnd: null, workspace: mentionWorkspace });
-                          setPanelOpen(true);
+                          openMentionedFile(mentionWorkspace, path);
                         },
                       }
                     : {})}
@@ -3075,7 +3138,7 @@ export function App(): React.ReactElement {
                     if (session === null) {
                       return;
                     }
-                    setOpenFile({ path, lineStart, lineEnd, workspace: null });
+                    setOpenFile({ path, lineStart, lineEnd, project: null });
                     setPanelOpen(true);
                   }}
                   onOpenTrajectory={() => {
@@ -3192,7 +3255,7 @@ export function App(): React.ReactElement {
       <RightPanel
         open={panelOpen}
         file={
-          openFile !== null && (session !== null || openFile.workspace !== null)
+          openFile !== null && (session !== null || openFile.project !== null)
             ? {
                 sessionId: session?.id ?? "",
                 ...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {}),
