@@ -337,9 +337,45 @@ test("v071 render: a decided plan leads the running Work card, before the rows i
   live = replayFrames(frames("build-frames.json").slice(0, 24), { now: AT, initial: live });
   live = recordAnswer(live, live.question as Question, "Yes", AT);
   live = replayFrames(frames("build-frames.json").slice(24, 64), { now: AT, initial: live });
-  const html = chat(view({ session: emptied(detail), live, turnActive: true, planApproved: true, plan: live.plan }));
-  const answered = html.indexOf('class="answered-line"');
+  const answeredQuestion = live.answered[live.answered.length - 1] ?? null;
+  const html = chat(view({ session: emptied(detail), live, turnActive: true, planApproved: true, plan: live.plan, answeredQuestion }));
+  const approved = html.indexOf('class="card card--plan-approved"');
   const firstRow = html.indexOf('class="work-row ');
-  assert.ok(answered >= 0 && firstRow >= 0, "both the answered line and rows render");
-  assert.ok(answered < firstRow, "the answered plan comes before the rows");
+  assert.ok(approved >= 0 && firstRow >= 0, "both the approved plan and rows render");
+  assert.ok(approved < firstRow, "the approved plan comes before the rows");
+  // A20: the approval shows once: no extra "You answered" line for the plan.
+  assert.equal(html.includes('class="answered-line"'), false);
+});
+
+test("v071 render: nothing of a finished turn renders again after its footer", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 5_000), "create a small db module");
+  live = replayFrames(frames("build-frames.json").slice(0, 24), { now: AT, initial: live });
+  live = recordAnswer(live, live.question as Question, "Yes", AT);
+  live = replayFrames(frames("build-frames.json").slice(24), { now: AT, initial: live });
+  assert.equal(live.turn, null);
+  // App drops the optimistic line once the stored session arrives.
+  live = { ...live, optimisticUser: null };
+  // As App passes it: the last answered question stays in the live state.
+  const answeredQuestion = live.answered[live.answered.length - 1] ?? null;
+  assert.ok(answeredQuestion !== null);
+  const html = chat(view({ session: detail, live, turnActive: false, planApproved: true, plan: live.plan, answeredQuestion }));
+  const footer = html.lastIndexOf('class="answer-footer"');
+  assert.ok(footer >= 0);
+  const after = html.slice(footer);
+  assert.equal(after.includes("card--plan-approved"), false, "no plan card after the footer");
+  assert.equal(after.includes("answered-line"), false, "no answered line after the footer");
+});
+
+test("v071 render: Retry clears the composer text it had restored, never the user's new text", async () => {
+  const { applyComposerDraft } = await import("../src/components/ChatView");
+  // A failed send restores the text into an empty composer.
+  const restored = applyComposerDraft("", { text: "what does it do?", nonce: 1 }, null);
+  assert.deepEqual(restored, { text: "what does it do?", restored: "what does it do?" });
+  // Retry sends it: the empty draft clears the restored text.
+  assert.deepEqual(applyComposerDraft("what does it do?", { text: "", nonce: 2 }, "what does it do?"), { text: "", restored: null });
+  // The user typed something else meanwhile: it stays.
+  assert.deepEqual(applyComposerDraft("new words", { text: "", nonce: 2 }, "what does it do?"), { text: "new words", restored: null });
+  // A restore never overwrites text the user is typing.
+  assert.deepEqual(applyComposerDraft("typing", { text: "old", nonce: 3 }, null), { text: "typing", restored: null });
 });
