@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ChatView, Composer } from "../src/components/ChatView";
+import { ChatView, Composer, WorkCard } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { ChangesView } from "../src/components/ChangesView";
 import { RunningIndicator, RunningList } from "../src/components/RunningIndicator";
@@ -23,6 +23,7 @@ import { SettingsPage } from "../src/components/SettingsPage";
 import { assertWebClientContract } from "../src/api";
 import { mergeOptimisticSession } from "../src/history";
 import { buildTurnSummary } from "../src/turnSummary";
+import { buildConversation } from "../src/conversation";
 import { displayMessagesFor } from "../src/App";
 import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
@@ -164,7 +165,9 @@ test("ChatView renders a stored session with user, assistant and tool rows", () 
   const html = renderChat();
   assert.match(html, /Why does the retry fire twice\?/);
   assert.match(html, /The timer is armed before the outcome is recorded/);
-  assert.match(html, /worker\.go:88/);
+  // 0.7.1 A4: a tool reply is never a chat bubble; its output lives in its
+  // action row (see render_v071 for the real-session rows).
+  assert.equal(html.includes("worker.go:88"), false);
   assert.match(html, /history not saved/);
 });
 
@@ -189,27 +192,7 @@ test("ChatView renders malformed session, messages and props without throwing", 
   assert.match(html, /0 steps/);
 });
 
-test("ChatView renders a tool-call-only assistant message as compact tool lines", () => {
-  const html = renderChat({
-    messages: [
-      {
-        seq: 1,
-        role: "assistant",
-        content: "",
-        html: null,
-        toolCalls: [
-          { id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":".git/worker.go"}' } },
-        ],
-        live: false,
-      },
-    ] as never,
-  });
-  assert.match(html, /tool-call-list/);
-  assert.match(html, /read_file/);
-  assert.match(html, /\.git\/worker\.go/);
-  assert.equal(html.includes("(empty message)"), false);
-});
-
+// 0.7.1 A4: tool calls render as one Work row each (render_v071: one row per tool call).
 test("ChatView renders every question kind and every offered choice", () => {
   const kinds: readonly QuestionKind[] = [
     "plan_approval",
@@ -953,63 +936,20 @@ test("MarkdownBlock gives every code block a Copy button and language", () => {
 
 test("ChatView renders stored answer code blocks with copy buttons", () => {
   const html = renderChat({
-    messages: [
-      {
-        seq: 1,
-        role: "assistant",
-        content: "code",
-        html: '<p>Fix:</p><pre><code class="language-go">go test ./...</code></pre>',
-        live: false,
-      },
-    ] as never,
+    session: {
+      ...SESSION,
+      messages: [
+        { seq: 1, role: "user", content: "fix it", html: null, tool_calls: null, tool_call_id: null, cwd: null },
+        { seq: 2, role: "assistant", content: "code", html: '<p>Fix:</p><pre><code class="language-go">go test ./...</code></pre>', tool_calls: null, tool_call_id: null, cwd: null },
+      ],
+    } as never,
   });
   assert.match(html, /Fix:/);
   assert.match(html, /Copy go code/);
 });
 
-test("ChatView collapses long tool output but keeps server-capped text whole", () => {
-  const longOutput = Array.from({ length: 40 }, (_, index) => `output line ${index}`).join("\n");
-  const collapsed = renderChat({
-    messages: [{ seq: 1, role: "tool", content: longOutput, html: null, live: false }] as never,
-  });
-  assert.match(collapsed, /Show more tool output/);
-  assert.match(collapsed, /aria-expanded="false"/);
-  assert.match(collapsed, /output line 0/);
-  assert.equal(collapsed.includes("output line 39"), false);
-
-  const capped = renderChat({
-    messages: [
-      {
-        seq: 1,
-        role: "tool",
-        content: "capped\n\n[content truncated: showing the first 8192 of 20000 bytes]",
-        html: null,
-        serverTruncated: true,
-        live: false,
-      },
-    ] as never,
-  });
-  assert.equal(capped.includes("Show more"), false);
-  assert.match(capped, /server capped this output/);
-  assert.match(capped, /\[content truncated: showing the first 8192 of 20000 bytes\]/);
-});
-
-test("ChatView links file-changing activity to the changes view", () => {
-  const withActivity = renderChat({
-    activity: [
-      { id: "f1", tool: "file", summary: "internal/upload/worker.go", status: "ok", meta: "+3 −1", durationNs: null, reason: null, inPlan: false },
-    ],
-    onOpenChanges: () => undefined,
-  });
-  assert.match(withActivity, /View changes/);
-  const withoutHandler = renderChat({
-    activity: [
-      { id: "f1", tool: "file", summary: "internal/upload/worker.go", status: "ok", meta: null, durationNs: null, reason: null, inPlan: false },
-    ],
-  });
-  assert.equal(withoutHandler.includes("View changes"), false);
-});
-
+// 0.7.1 A4: tool output is no longer a bubble; a command's output is the row detail (40 lines, then Show all).
+// 0.7.1 A7: View changes sits in the run summary (render_v071: the run summary lists files and commands).
 test("ChatView renders command results and the load-older control", () => {
   const result = readCommandResult({
     command: "history",
@@ -1637,31 +1577,17 @@ test("ChatView renders an internal reminder as a muted note, not a user bubble",
       live: false,
     })),
   });
-  assert.match(html, /the agent was reminded to propose a plan/);
-  assert.match(html, /message--note/);
+  // 0.7.1: the reminder is a muted note of its turn's Work card, never a
+  // bubble and never the raw instruction text.
+  assert.equal((html.match(/message--user/g) ?? []).length, 1);
   assert.doesNotMatch(html, /call propose_plan; write and shell tools unlock/);
+  assert.deepEqual(buildConversation({ session: withNote, turnActive: false, now: NOW })[0]?.notes, ["the agent was reminded to propose a plan"]);
   // The reminder is not counted as a message in the footer.
   assert.match(html, /3 messages/);
 });
 
 // --- WEB-20 B6: the finish reply renders as the turn summary ----------------
-test("ChatView renders a finish reply as the turn summary", () => {
-  const messages = [
-    ...SESSION.messages,
-    {
-      seq: 98,
-      role: "summary" as never,
-      content: "wrote main.go and main_test.go; go build and go test pass",
-      html: null,
-      live: false,
-    },
-  ];
-  const html = renderChat({ messages: messages as never });
-  assert.match(html, /message--summary/);
-  assert.match(html, /wrote main\.go and main_test\.go/);
-  assert.doesNotMatch(html, /not executed: turn ended/);
-});
-
+// 0.7.1 A4: the finish reply is the turn's Answer (F12 below), never a summary row.
 test("ChatView labels a finish tool call as the summary, not a failed tool", () => {
   const messages = [
     {
@@ -1754,7 +1680,8 @@ test("an activity item waiting for an answer reads waiting for your answer", () 
       { id: "w1", tool: "write_file", summary: "write package.json", status: "waiting", meta: null, durationNs: null, reason: null, inPlan: true },
     ],
   });
-  assert.match(html, /work-row__status[^>]*>waiting</);
+  assert.match(html, /work-row__chip--waiting">waiting for your answer</);
+  assert.doesNotMatch(html, /waiting for plan approval/);
   assert.doesNotMatch(html, /write package\.json …/);
 });
 
@@ -1774,10 +1701,11 @@ test("R13 a running tool line in the chat opens the running details", () => {
       { id: "call-1", tool: "read_file", summary: "read internal/upload/worker.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: NOW },
     ],
     onFocusRunning: () => undefined,
+    turnActive: true,
   });
   assert.match(html, /aria-label="Show the running action"/);
-  assert.match(html, /aria-label="Show the running action"/);
   const without = renderChat({
+    turnActive: true,
     activity: [
       { id: "call-1", tool: "read_file", summary: "read internal/upload/worker.go", status: "running", meta: null, durationNs: null, reason: null, inPlan: true, startedAtMs: NOW },
     ],
@@ -2058,7 +1986,6 @@ test("R4 the live chat renders activity, plan and answer in chronological order"
   assert.equal(plan > work, true, "the plan card stays inside the work card");
   assert.equal(toolSecond > work, true);
   assert.equal(answer > work, true, "the answer comes after the work card");
-  assert.match(html, /chat-live-timeline/);
 });
 
 // ---------------------------------------------------------------------------
@@ -2395,8 +2322,8 @@ test("WEB-24 F8 Don't ask hides auto-answered cards and the plan, never-auto kin
   // And the answered card for an auto-answered kind is suppressed too.
   const answeredOutside = { question: outside, label: "Approve" } as never;
   const safeAnswered = renderChat({ approvalMode: "all_safe", answeredQuestion: answeredOutside });
-  assert.equal(safeAnswered.includes("card--answered"), false);
-  assert.match(renderChat({ approvalMode: "ask", answeredQuestion: answeredOutside }), /card--answered/);
+  assert.equal(safeAnswered.includes("answered-line"), false);
+  assert.match(renderChat({ approvalMode: "ask", answeredQuestion: answeredOutside }), /class="answered-line"/);
 });
 
 test("WEB-24 F1 both running controls drive one Details panel", () => {
@@ -2661,7 +2588,7 @@ test("F12 the completed turn shows the finish summary exactly once and never the
   // The final stored assistant message carries the summary.
   const final = messages.find((message) => message.content === summary);
   assert.equal(final?.role, "assistant");
-  const html = renderChat({ messages });
+  const html = renderChat({ session: completedTurnSession(summary), messages });
   assert.equal(html.split(summary).length - 1, 1, "the answer appears exactly once");
   assert.equal(html.includes("not executed: turn ended"), false);
   // WEB-33: there is no ✓ summary row anymore.
@@ -2707,69 +2634,7 @@ test("F12 an 8 KiB+ finish summary is rendered in full, never truncated", () => 
   assert.equal(html.includes("Show more"), false);
 });
 
-test("F12 the stored Turn summary card shows files, commands, tests and totals", () => {
-  const summary = buildTurnSummary({
-    fileChanges: [
-      { path: "internal/upload/worker.go", existed: true, before_hash: "a", after_hash: "b", diff: "--- a\n+++ b\n+new\n-old" },
-      { path: "new.go", existed: false, before_hash: null, after_hash: "c", diff: "+x" },
-    ],
-    actions: [
-      {
-        seq: 3,
-        tool: "run_shell",
-        kind: "command",
-        decision: "allow",
-        is_error: false,
-        duration_ms: 120,
-        command: "go test ./...",
-        exit_code: 0,
-        output: "go test ./...\nok pkg\nexit code 0",
-      },
-    ],
-    events: [
-      {
-        id: "e1",
-        kind: "tool" as const,
-        lane: "tools" as const,
-        summary: "go test ./...",
-        detail: "pkg",
-        start: null,
-        duration_ms: 120,
-        tokens: null,
-        result: "PASS",
-      },
-    ],
-    stats: {
-      steps: 1,
-      rejects: 0,
-      outside_plan: 0,
-      max_step_ns: 1,
-      prompt_tokens: 100,
-      completion_tokens: 20,
-      model_time_ns: 1_000_000_000,
-      tool_time_ns: 500_000_000,
-      serving: { model: "main", name: "main", remote: false },
-      pricing: { in: 0, out: 0 },
-    } as never,
-  });
-  assert.equal(summary.hasData, true);
-  const html = renderChat({ turnSummary: summary, onOpenChanges: () => undefined });
-  // WEB-33: the files/commands facts live INSIDE Work; no Turn summary block.
-  assert.equal(html.includes("Turn summary"), false);
-  assert.match(html, /aria-label="Files changed"/);
-  assert.match(html, /aria-label="Commands"/);
-  assert.match(html, /internal\/upload\/worker\.go/);
-  assert.match(html, /\+<!-- -->1/);
-  assert.match(html, /−<!-- -->1/);
-  assert.match(html, /exit (<!-- -->)?0/);
-  assert.match(html, /1\.5s/);
-  assert.match(html, /100(<!-- -->)? prompt/);
-  assert.match(html, /20(<!-- -->)? completion/);
-  assert.match(html, /View changes/);
-  assert.ok(html.indexOf('class="work') >= 0);
-  assert.ok(html.indexOf("Files changed") > html.indexOf('class="work'));
-});
-
+// 0.7.1 A7: the run summary is covered on a real session by render_v071 (files table and commands).
 test("WEB-24 F11 the ding switch is in Settings and the logo reflects attention", () => {
   const settingsProps = {
     bootstrap: BOOTSTRAP,
@@ -3149,14 +3014,39 @@ test("WEB-32 A2 hostile answer markup renders safely", () => {
 // WEB-32 A1: the readable work card, answer block and footer.
 // ---------------------------------------------------------------------------
 
+// 0.7.1: the server shape: one seq for messages, actions and file changes,
+// actions carry their target and call id, the turn has its own stats.
+const WORK_USER = { seq: 1, role: "user", content: "Why does the retry fire twice?", html: null, tool_calls: null, tool_call_id: null, cwd: null };
+const WORK_ANSWER = {
+  seq: 9,
+  role: "assistant",
+  content: "The timer is armed before the outcome is recorded.",
+  html: "<p>The timer is armed before the outcome is recorded.</p>",
+  tool_calls: null,
+  tool_call_id: null,
+  cwd: null,
+};
 const WORK_SESSION = {
   ...SESSION,
+  messages: [WORK_USER, WORK_ANSWER],
   actions: [
-    { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "package x", command: "src/main.ts" },
-    { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "ok", command: "go test ./...", exit_code: 0 },
-    { seq: 3, tool: "write_file", kind: "edit", decision: "allow", is_error: false, duration_ms: 30, output: "", command: "src/new.ts" },
+    { seq: 3, call_id: "call_1", tool: "read_file", kind: "readonly", decision: "auto", is_error: false, duration_ms: 20, output: "package x", command: "src/main.ts", target: "src/main.ts", path: "src/main.ts", started_at: NOW_ISO },
+    { seq: 5, call_id: "call_2", tool: "run_shell", kind: "readonly", decision: "auto", is_error: false, duration_ms: 120, output: "exit_code: 0\nok\n", command: "go test ./...", target: "go test ./...", path: "", exit_code: 0, started_at: NOW_ISO },
+    { seq: 7, call_id: "call_3", tool: "write_file", kind: "mutating", decision: "auto", is_error: false, duration_ms: 30, output: "wrote src/new.ts", command: "src/new.ts", target: "src/new.ts", path: "src/new.ts", started_at: NOW_ISO },
   ],
+  file_changes: [{ seq: 8, path: "src/new.ts", existed: false, added: 2, removed: 0, is_new: true, is_deleted: false, diff: "+a\n+b\n" }],
+  turns: [{ turn: 1, user_seq: 1, started_at: NOW_ISO, duration_ms: 2000, prompt_tokens: 1200, completion_tokens: 300, model_calls: 3, model: "qwen3-coder-30b", actions: 3, files_changed: 1 }],
 } as unknown as SessionDetail;
+
+function workRows(session: SessionDetail): string {
+  const [turn] = buildConversation({ session, turnActive: false, now: NOW });
+  if (turn === undefined) {
+    return "";
+  }
+  return renderToString(
+    React.createElement(WorkCard, { view: turn.work, files: turn.files, commands: turn.commands, notes: [], defaultOpen: true }),
+  );
+}
 
 function workProps(overrides: Partial<ChatViewProps> = {}): ChatViewProps {
   return chatProps({
@@ -3179,35 +3069,29 @@ function workProps(overrides: Partial<ChatViewProps> = {}): ChatViewProps {
 
 test("WEB-32 A1 the stored turn renders one work card with verbs and no raw JSON", () => {
   const html = renderToString(React.createElement(ChatView, workProps()));
-  assert.match(html, /class="[^"]*work[^"]*"/);
-  assert.match(html, /Worked for 2\.0s/);
-  assert.match(html, /3 actions/);
-  assert.match(html, /1 file changed/);
+  assert.equal((html.match(/class="work work--/g) ?? []).length, 1);
+  assert.match(html, /Worked for 2\.0s · 3 actions · 1 file · 1 command/);
   assert.match(html, /work-chip--ok/);
-  assert.match(html, /work-row--read/);
-  assert.match(html, /work-row--run/);
-  assert.match(html, />Read</);
-  assert.match(html, />Ran</);
-  assert.match(html, />Created</);
-  assert.match(html, /go test \.\/\.\.\./);
+  const rows = workRows(WORK_SESSION);
+  assert.match(rows, /work-row--read/);
+  assert.match(rows, /work-row--run/);
+  assert.match(rows, />Read</);
+  assert.match(rows, />Ran</);
+  assert.match(rows, />Created</);
+  assert.match(rows, /go test \.\/\.\.\./);
   // B5: raw tool arguments never reach the page.
-  assert.doesNotMatch(html, /\{"cmd"/);
+  assert.doesNotMatch(html + rows, /\{"cmd"/);
 });
 
 test("WEB-32 B5 a raw JSON command on an action is shown as its display command", () => {
-  const html = renderToString(
-    React.createElement(
-      ChatView,
-      workProps({
-        session: {
-          ...WORK_SESSION,
-          actions: [
-            { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: 'run_shell {"cmd":"ls -la","timeout_ms":30000}' },
-          ],
-        } as never,
-      }),
-    ),
-  );
+  // A legacy row: no target, the command column holds the raw call.
+  const session = {
+    ...WORK_SESSION,
+    actions: [
+      { seq: 3, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: 'run_shell {"cmd":"ls -la","timeout_ms":30000}' },
+    ],
+  } as unknown as SessionDetail;
+  const html = renderToString(React.createElement(ChatView, workProps({ session } as never))) + workRows(session);
   assert.match(html, /ls -la/);
   assert.doesNotMatch(html, /\{"cmd"/);
   assert.doesNotMatch(html, /timeout_ms/);
@@ -3265,30 +3149,13 @@ test("WEB-32 A1 a failed turn shows the reason first in the answer and the faile
 });
 
 test("WEB-32 A1 the answer footer carries copy, model, tokens, duration and time, with no thumbs", () => {
-  const html = renderToString(
-    React.createElement(
-      ChatView,
-      workProps({
-        stats: { steps: 3, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
-        turnSummary: {
-          files: [],
-          commands: [],
-          tests: [],
-          durationMs: 4200,
-          promptTokens: 1200,
-          completionTokens: 300,
-          totalTokens: 1500,
-          hasData: true,
-        },
-      } as never),
-    ),
-  );
+  const html = renderToString(React.createElement(ChatView, workProps()));
   assert.match(html, /class="[^"]*answer-footer/);
   assert.match(html, /Copy answer/);
-  assert.match(html, /qwen3-coder-30b/);
-  assert.match(html, /1200(<!-- -->)? prompt/);
+  assert.match(html, /answer-footer__model">qwen3-coder-30b</);
+  assert.match(html, /1\.2k(<!-- -->)? prompt/);
   assert.match(html, /300(<!-- -->)? completion/);
-  assert.match(html, /4\.2s/);
+  assert.match(html, />2\.0s</);
   assert.doesNotMatch(html, /thumb|thumbs|share/i);
 });
 
@@ -3297,18 +3164,12 @@ test("WEB-32 A1 file links in the answer expose the workspace root and click cal
     React.createElement(
       ChatView,
       workProps({
-        workspaceRoot: "/tmp/work",
+        workspaceRoot: "/work/projy",
         onOpenFile: () => undefined,
-        messages: [
-          { seq: 1, role: "user", content: "look", html: null, live: false },
-          {
-            seq: 2,
-            role: "assistant",
-            content: "see src/main.ts:12",
-            html: "<p>see <code>src/main.ts:12</code></p>",
-            live: false,
-          },
-        ],
+        session: {
+          ...WORK_SESSION,
+          messages: [WORK_USER, { ...WORK_ANSWER, content: "see src/main.ts:12", html: "<p>see <code>src/main.ts:12</code></p>" }],
+        },
       } as never),
     ),
   );
@@ -3317,39 +3178,7 @@ test("WEB-32 A1 file links in the answer expose the workspace root and click cal
   assert.match(html, /data-line-start="12"/);
 });
 
-test("WEB-32 live and stored turns render the same work header and rows", () => {
-  const stored = renderToString(React.createElement(ChatView, workProps()));
-  const live = renderToString(
-    React.createElement(
-      ChatView,
-      chatProps({
-        session: { ...SESSION, actions: [] } as never,
-        outcome: { status: "finished", exitCode: 0 },
-        turnSummary: {
-          files: [{ path: "src/new.ts", added: 2, removed: 0, isNew: true, isDeleted: false }],
-          commands: [],
-          tests: [],
-          durationMs: 2000,
-          promptTokens: null,
-          completionTokens: null,
-          totalTokens: null,
-          hasData: true,
-        },
-        activity: [
-          { id: "a1", tool: "read_file", summary: "src/main.ts", status: "ok", meta: null, durationNs: 20_000_000, reason: null, inPlan: false },
-          { id: "a2", tool: "run_shell", summary: "go test ./...", status: "ok", meta: null, durationNs: 120_000_000, reason: null, inPlan: false },
-          { id: "a3", tool: "write_file", summary: "src/new.ts", status: "ok", meta: null, durationNs: 30_000_000, reason: null, inPlan: false },
-        ],
-      } as never),
-    ),
-  );
-  const extract = (html: string): readonly string[] =>
-    (html.match(/<span class="work-row__verb[^"]*">[^<]*<\/span>/g) ?? []).concat(html.match(/Worked for [^<]*/g) ?? []);
-  assert.deepEqual(extract(live), extract(stored).slice(0, extract(live).length));
-  assert.match(live, /Worked for 2\.0s/);
-  assert.match(stored, /Worked for 2\.0s/);
-});
-
+// 0.7.1 A3: live and stored rows are compared on a real captured turn in render_v071.
 
 test("WEB-32 A1 an action appears once, not once per legacy list", () => {
   const html = renderToString(
@@ -3386,7 +3215,7 @@ test("WEB-32b a generated fallback renders as the Answer with its muted note", (
     turnActive: false,
     session: { ...SESSION, messages: [], answer_fallback: null },
     messages: [],
-    live: { ...createLiveState(NOW), fallbackSummary: "LIVE_FALLBACK_ANSWER" },
+    live: { ...createLiveState(NOW), fallbackSummary: "LIVE_FALLBACK_ANSWER", optimisticUser: "do it", outcome: { status: "finished", exitCode: 0 } },
   } as never);
   assert.match(live, /LIVE_FALLBACK_ANSWER/);
   assert.match(live, /Summary generated from the recorded actions/);
@@ -3408,49 +3237,7 @@ test("WEB-32b a generated fallback renders as the Answer with its muted note", (
 // WEB-32b: narration order live vs stored, and the local-service question card.
 // ---------------------------------------------------------------------------
 
-test("WEB-32b live and stored turns render the same narration order", () => {
-  const messages = [
-    { seq: 0, role: "user", content: "do it", html: null, live: false },
-    { seq: 2, role: "assistant", content: "INTRO_NARRATION", html: null, live: false },
-    { seq: 4, role: "assistant", content: "FINAL_ANSWER", html: "<p>FINAL_ANSWER</p>", live: false },
-  ];
-  const actions = [
-    { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "go build" },
-    { seq: 3, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 5, output: "", command: "src/x.ts" },
-  ];
-  const activity = [
-    { id: "a1", tool: "run_shell", summary: "go build", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
-    { id: "a2", tool: "read_file", summary: "src/x.ts", status: "ok", meta: null, durationNs: 1, reason: null, inPlan: false },
-  ];
-  const stored = renderChat({ session: { ...SESSION, actions }, messages } as never);
-  // The live path uses the same turn data while the stream is arriving; the
-  // pure model test above additionally covers the activity-only live source.
-  const live = renderChat({ session: { ...SESSION, actions }, messages, activity } as never);
-  const sequence = (html: string): readonly string[] => {
-    const work = html.slice(html.indexOf('class="work'), html.indexOf("</section>", html.indexOf('class="work')));
-    const matches = [...work.matchAll(/<span class="work-row__verb">([^<]*)<\/span>|<p class="work-row work-row--narration">([^<]*)<\/p>/g)];
-    return matches.map((match) => `R:${match[1] ?? ""}`.replace("R:", "") === "" ? `N:${match[2] ?? ""}` : `R:${match[1]}`);
-  };
-  assert.deepEqual(sequence(stored), sequence(live));
-  assert.equal(sequence(stored).includes("N:INTRO_NARRATION"), true);
-  assert.equal(sequence(stored).filter((item) => item === "N:FINAL_ANSWER").length, 0, "the final answer is not narration");
-  // Normalized rendered work markup: strip ids/whitespace and compare the
-  // narration + row lines of both paths.
-  const normalize = (html: string): string =>
-    html
-      .replace(/id="[^"]*"/g, "")
-      .replace(/data-[a-z-]+="[^"]*"/g, "")
-      .replace(/<!--.*?-->/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  const lines = (html: string): string =>
-    [...html.matchAll(/<li><(?:div|button|p)[^>]*work-row[^>]*>[\s\S]*?<\/li>/g)]
-      .map((match) => normalize(match[0]).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
-      .join("|");
-  assert.equal(lines(stored), lines(live));
-  assert.match(stored, /FINAL_ANSWER/);
-});
-
+// 0.7.1 A3: narration and rows, live against stored, are compared on a real captured turn in render_v071.
 test("WEB-32b the local-service question card offers exactly three choices and collapses when answered", () => {
   const question = {
     question_id: "q-local",
@@ -3468,7 +3255,7 @@ test("WEB-32b the local-service question card offers exactly three choices and c
     assert.equal((html.match(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) ?? []).length, 1, label);
   }
   const answered = renderChat({ question: null, answeredQuestion: { question, label: "Continue without this check" } } as never);
-  assert.match(answered, /card--answered/);
+  assert.match(answered, /class="answered-line"/);
   assert.match(answered, /Continue without this check/);
   assert.equal(answered.includes("Start it and retry"), false, "the choices are gone once answered");
 });
@@ -3480,7 +3267,7 @@ test("WEB-32b the local-service question card offers exactly three choices and c
 // ---------------------------------------------------------------------------
 
 function questionCard(html: string): string {
-  const start = html.indexOf('class="card card--question"');
+  const start = html.indexOf('class="card card--question');
   if (start < 0) {
     return "";
   }
@@ -3538,6 +3325,7 @@ test("WEB-32c a real remote-model confirmation keeps its remote wording", () => 
 
 
 test("WEB-33 a finished turn ends with the one footer after the Answer, with Work facts inside", () => {
+  const bun = 'bun -e \'import { x } from "./a.ts"\'';
   const html = renderToString(
     React.createElement(
       ChatView,
@@ -3545,112 +3333,47 @@ test("WEB-33 a finished turn ends with the one footer after the Answer, with Wor
         session: {
           ...WORK_SESSION,
           actions: [
-            { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "", command: "src/main.ts" },
-            { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "ok", command: 'bun -e \'import { x } from "./a.ts"\'', exit_code: 0 },
+            { seq: 3, call_id: "call_1", tool: "read_file", kind: "readonly", decision: "auto", is_error: false, duration_ms: 20, output: "", command: "src/main.ts", target: "src/main.ts", path: "src/main.ts", started_at: NOW_ISO },
+            { seq: 5, call_id: "call_2", tool: "run_shell", kind: "readonly", decision: "auto", is_error: false, duration_ms: 120, output: "exit_code: 0\nok\n", command: bun, target: bun, path: "", exit_code: 0, started_at: NOW_ISO },
           ],
+          file_changes: [{ seq: 6, path: "src/routes.ts", existed: true, added: 3, removed: 1, is_new: false, is_deleted: false, diff: "" }],
+          turns: [{ turn: 1, user_seq: 1, started_at: NOW_ISO, duration_ms: 4200, prompt_tokens: 1200, completion_tokens: 300, model_calls: 2, model: "qwen3-coder-30b", actions: 2, files_changed: 1 }],
         } as never,
-        turnSummary: {
-          files: [
-            { path: "src/routes.ts", added: 3, removed: 1, isNew: false, isDeleted: false },
-          ],
-          commands: [{ label: 'bun -e \'import { x } from "./a.ts"\'', exitCode: 0, failed: false }],
-          tests: [],
-          durationMs: 4200,
-          promptTokens: 1200,
-          completionTokens: 300,
-          totalTokens: 1500,
-          hasData: true,
-        },
       } as never),
     ),
   );
   // One footer only, after the Answer; nothing follows it.
   assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 1);
   const footer = html.indexOf('class="answer-footer"');
-  const answer = html.indexOf('class="answer-block"');
+  const answer = html.indexOf('class="answer"');
   const work = html.indexOf('class="work ');
   assert.ok(work >= 0 && answer > work && footer > answer, "order: Work, then Answer, then footer");
-  const chat = html.slice(html.indexOf('class="chat-column"'), html.indexOf('<div class="composer"'));
+  const chat = html.slice(html.indexOf('class="chat-column"'), html.indexOf('<div class="composer'));
   const afterFooter = chat.slice(chat.indexOf('class="answer-footer"'));
   const afterFooterClose = afterFooter.slice(afterFooter.indexOf("</footer>") + "</footer>".length);
   assert.equal(/class="(?:card|answer|work|action-row)/.test(afterFooterClose), false, "nothing after the footer");
   assert.equal(chat.includes("Turn summary"), false, "no Turn summary block outside Work");
   assert.equal(chat.includes("message--summary"), false, "no top summary row");
-  // Files changed and Commands live inside Work and keep the exact command.
-  assert.match(chat, /aria-label="Files changed"/);
-  assert.match(chat, /aria-label="Commands"/);
-  assert.match(chat, /src\/routes\.ts/);
-  assert.match(chat, /\+<!-- -->3/);
-  assert.match(chat, /−<!-- -->1/);
-  assert.match(chat, /bun -e/);
-  assert.match(chat, /a\.ts/);
+  // Files and Commands live inside Work and keep the exact command.
+  const inWork = chat.slice(chat.indexOf('class="work '), chat.indexOf('class="answer"'));
+  assert.match(inWork, /work-summary__title">Files</);
+  assert.match(inWork, /work-summary__title">Commands</);
+  assert.match(inWork, /src\/routes\.ts/);
+  assert.match(inWork, /\+<!-- -->3/);
+  assert.match(inWork, /−<!-- -->1/);
+  assert.match(inWork, /bun -e/);
+  assert.match(inWork, /a\.ts/);
   // The footer carries the one action row and the facts.
-  for (const text of ["Copy answer", "Regenerate", "View trajectory", "qwen3-coder-30b", "1200", "300", "4.2s"]) {
-    assert.ok(chat.includes(text), `footer is missing ${text}`);
+  for (const text of ["Copy answer", "Regenerate", "View trajectory", "qwen3-coder-30b", "1.2k", "300", "4.2s"]) {
+    assert.ok(chat.slice(footer - html.indexOf('class="chat-column"')).includes(text), `footer is missing ${text}`);
   }
 });
 
 
-test("WEB-33 the live and stored paths render the same finished turn", () => {
-  const actions = [
-    { seq: 1, tool: "read_file", kind: "read", decision: "allow", is_error: false, duration_ms: 20, output: "", command: "src/main.ts" },
-    { seq: 2, tool: "write_file", kind: "write", decision: "allow", is_error: false, duration_ms: 30, output: "", command: "src/db.ts" },
-    { seq: 3, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 120, output: "", command: "go test ./..." },
-    { seq: 4, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 90, output: "", command: "bun test" },
-  ];
-  const activity = [
-    { id: "a1", tool: "read_file", summary: "src/main.ts", status: "ok", meta: null, durationNs: 20_000_000, reason: null, inPlan: false },
-    { id: "a2", tool: "write_file", summary: "src/db.ts", status: "ok", meta: null, durationNs: 30_000_000, reason: null, inPlan: false },
-    { id: "a3", tool: "run_shell", summary: "go test ./...", status: "ok", meta: null, durationNs: 120_000_000, reason: null, inPlan: false },
-    { id: "a4", tool: "run_shell", summary: "bun test", status: "ok", meta: null, durationNs: 90_000_000, reason: null, inPlan: false },
-  ];
-  const messages = [
-    { seq: 0, role: "user", content: "do it", html: null, live: false },
-    { seq: 2, role: "assistant", content: "NARRATION_ONE", html: null, live: false },
-    { seq: 5, role: "assistant", content: "FINAL_ANSWER", html: "<p>FINAL_ANSWER</p>", live: false },
-  ];
-  const summary = {
-    files: [{ path: "src/db.ts", added: 22, removed: 0, isNew: true, isDeleted: false }],
-    commands: [{ label: "go test ./...", exitCode: 0, failed: false }],
-    tests: [],
-    durationMs: 4200,
-    promptTokens: 1200,
-    completionTokens: 300,
-    totalTokens: 1500,
-    hasData: true,
-  };
-  const shared = {
-    plan: PLAN_DATA as never,
-    turnSummary: summary as never,
-    outcome: { status: "finished", exitCode: 0 },
-    stats: { steps: 4, rejects: 0, outside_plan: 0, max_step_ns: 0, prompt_tokens: 1200, completion_tokens: 300 },
-    messages,
-  };
-  const stored = renderChat({ ...shared, session: { ...SESSION, actions, file_changes: [] } } as never);
-  const live = renderChat({
-    ...shared,
-    session: { ...SESSION, actions: [], file_changes: [] },
-    activity,
-  } as never);
-  const normalize = (html: string): string => {
-    const chat = html.slice(html.indexOf('class="chat"'), html.indexOf('<div class="composer"'));
-    return chat
-      .replace(/id="[^"]*"/g, "")
-      .replace(/data-[a-z-]+="[^"]*"/g, "")
-      .replace(/<!--.*?-->/g, "")
-      .replace(/<svg[\s\S]*?<\/svg>/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  };
-  assert.equal(normalize(live), normalize(stored), "live and stored render the same turn");
-  assert.match(stored, /aria-label="Files changed"/);
-  assert.match(stored, /aria-label="Commands"/);
-  assert.equal((stored.match(/class="answer-footer"/g) ?? []).length, 1);
-  assert.ok(stored.indexOf("FINAL_ANSWER") < stored.indexOf('class="answer-footer"'));
-});
+// 0.7.1 A3: the live and stored paths of one finished turn are compared on real captured data in render_v071.
 
-
-test("WEB-33 C the footer prefers the stored turn_stats and the live turn totals", () => {
+test("WEB-33 C the footer uses the stored stats of its own turn", () => {
+  // An older server sends one turn_stats without user_seq: it is the last turn's.
   const stored = renderChat({
     session: {
       ...SESSION,
@@ -3661,23 +3384,26 @@ test("WEB-33 C the footer prefers the stored turn_stats and the live turn totals
     outcome: { status: "finished", exitCode: 0 },
   } as never);
   assert.match(stored, /4\.2s/);
-  assert.match(stored, /1200(<!-- -->)? prompt/);
+  assert.match(stored, /1\.2k(<!-- -->)? prompt/);
   assert.match(stored, /300(<!-- -->)? completion/);
-  assert.doesNotMatch(stored, /0ms/);
-
-  // The live turn_ended totals win over a stale stored turn_stats.
-  const live = renderChat({
+  assert.doesNotMatch(stored, />0ms</);
+  // 0.7.1 A24: with per-turn stats each footer shows its own turn's numbers.
+  const second = { seq: 10, role: "user", content: "and now?", html: null, tool_calls: null, tool_call_id: null, cwd: null };
+  const secondAnswer = { ...WORK_ANSWER, seq: 11, content: "Second answer.", html: "<p>Second answer.</p>" };
+  const two = renderChat({
     session: {
-      ...SESSION,
-      turn_stats: { duration_ms: 1000, prompt_tokens: 10, completion_tokens: 1 },
+      ...WORK_SESSION,
+      messages: [WORK_USER, WORK_ANSWER, second, secondAnswer],
+      turns: [
+        { turn: 1, user_seq: 1, started_at: NOW_ISO, duration_ms: 4200, prompt_tokens: 1200, completion_tokens: 300, model: "qwen3-coder-30b" },
+        { turn: 2, user_seq: 10, started_at: NOW_ISO, duration_ms: 900, prompt_tokens: 50, completion_tokens: 7, model: "qwen3-coder-30b" },
+      ],
     },
-    stats: null,
-    turnSummary: null,
-    outcome: { status: "finished", exitCode: 0, durationMs: 9999, promptTokens: 1111, completionTokens: 222 },
   } as never);
-  assert.match(live, /10\.0s/);
-  assert.match(live, /1111(<!-- -->)? prompt/);
-  assert.match(live, /222(<!-- -->)? completion/);
+  const footers = [...two.matchAll(/<span class="answer-footer__facts">([\s\S]*?)<\/footer>/g)].map((match) => match[1]!.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+  assert.equal(footers.length, 2);
+  assert.match(footers[0]!, /1\.2k prompt 300 completion 4\.2s/);
+  assert.match(footers[1]!, /50 prompt 7 completion 900ms/);
 });
 
 
@@ -3717,20 +3443,18 @@ test("WEB-33b both exact commands survive into the real Work and Commands text",
   const bun = `bun -e 'import { x } from "./a.ts"'`;
   const tmp = `TMPROOT="$tmp" bun x`;
   const actions = [
-    { seq: 1, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 5, output: "", command: bun, exit_code: 0 },
-    { seq: 2, tool: "run_shell", kind: "run", decision: "allow", is_error: false, duration_ms: 6, output: "", command: tmp, exit_code: 0 },
+    { seq: 2, call_id: "call_1", tool: "run_shell", kind: "readonly", decision: "auto", is_error: false, duration_ms: 5, output: "", command: bun, target: bun, path: "", exit_code: 0, started_at: NOW_ISO },
+    { seq: 3, call_id: "call_2", tool: "run_shell", kind: "readonly", decision: "auto", is_error: false, duration_ms: 6, output: "", command: tmp, target: tmp, path: "", exit_code: 0, started_at: NOW_ISO },
   ];
-  const summary = buildTurnSummary({ fileChanges: [], actions: actions as never, events: [], stats: null });
-  const html = renderChat({
-    session: { ...SESSION, actions } as never,
-    turnSummary: summary as never,
-  } as never);
+  const session = { ...WORK_SESSION, actions, file_changes: [] } as unknown as SessionDetail;
+  const html = renderChat({ session } as never);
+  const rows = workRows(session);
   // Real rendered DOM text of the Work rows (entity-decoded, not a stripped
   // tag extractor that would lose quotes): both commands exactly.
-  const targets = textsAfter(html, 'class="work-row__target">', "</span>");
+  const targets = textsAfter(rows, 'class="work-row__target">', "</span>");
   assert.deepEqual(targets, [bun, tmp]);
   // The Commands rows in Work carry the identical verbatim display command.
-  const commandLines = textsAfter(html, 'class="work__command-line">', "</code>");
+  const commandLines = textsAfter(html, 'class="work-commands__line">', "</code>");
   assert.deepEqual(commandLines, [bun, tmp]);
   // The expected texts kept the outer single quotes and the $var exactly.
   assert.equal(bun, `bun -e 'import { x } from "./a.ts"'`);
