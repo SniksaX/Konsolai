@@ -765,7 +765,6 @@ export function FileView(props: FileViewProps): React.ReactElement {
     onRetry: () => setRefreshToken((token) => token + 1),
   };
   // Track the highlighted line so the scroll effect can find it once rendered.
-  const language = state.status === "ready" ? languageLabel(state.file.language) : "";
   const highlightLineRef =
     lineStart !== undefined && lineStart > 0
       ? (node: HTMLDivElement | null) => {
@@ -781,12 +780,11 @@ export function FileView(props: FileViewProps): React.ReactElement {
         <button type="button" className="icon-button file-view__back" aria-label="Back to details" onClick={onBack}>
           <IconChevron />
         </button>
-        <span className="file-view__icon" aria-hidden="true">
-          <IconFile />
-        </span>
         <span className="file-view__title">
+          <span className="file-view__icon" aria-hidden="true">
+            <IconFile />
+          </span>
           <span className="file-view__path">{path}</span>
-          {language.length > 0 ? <span className="file-view__kind">{language}</span> : null}
         </span>
         <span className="file-view__actions">
           {onOpenChanges !== undefined ? (
