@@ -6,13 +6,15 @@ import "../styles/sidebar.css";
 import { BrandMark } from "../brand";
 import {
   IconCheck,
-  IconChevron,
   IconClose,
   IconEdit,
   IconFolder,
+  IconFolderOpen,
+  IconFolderPlus,
   IconGear,
   IconPlus,
   IconSearch,
+  IconSidebar,
   IconStop,
   IconTrash,
 } from "../icons";
@@ -60,18 +62,29 @@ export interface SidebarProps {
   /** WEB-27 P6: collapsed project set (page-local; default expanded). */
   readonly collapsedProjects?: ReadonlySet<string>;
   readonly onToggleProject?: (path: string) => void;
-  readonly onCollapseAll?: () => void;
-  readonly onExpandAll?: () => void;
+  /** The search field opens from the Workspaces header (or Ctrl+K). */
+  readonly searchOpen?: boolean;
+  readonly onSearchOpenChange?: (open: boolean) => void;
 }
 
 function sessionTitle(session: SessionSummary): string {
   return typeof session.title === "string" && session.title.trim().length > 0 ? session.title.trim() : "Untitled session";
 }
 
+/** shortAge is the compact age at the end of a session row ("5m", "2h", "3d"). */
+function shortAge(ageMs: number | null | undefined): string {
+  return formatAge(ageMs).replace(/ ago$/, "");
+}
+
+/** A status dot shows only when a row needs attention; a finished row stays plain. */
+function showsDot(status: string, running: boolean): boolean {
+  return running || status === "failed" || status === "aborted" || status === "active";
+}
+
 /**
- * Sidebar lists the workspaces' sessions. R8 adds a per-session running marker
- * with its own Stop; R7 keeps the footer to the Running section plus the
- * workspace/settings entries (no model pills, no duplicated history/version).
+ * Sidebar: New session, the app entries, then the Workspaces list (each
+ * project a folder row, its sessions under it with their age). R8 keeps the
+ * per-session running marker with its own Stop.
  */
 export function Sidebar({
   projects,
@@ -103,8 +116,8 @@ export function Sidebar({
   initialProjectRenamePath,
   collapsedProjects = new Set<string>(),
   onToggleProject,
-  onCollapseAll,
-  onExpandAll,
+  searchOpen,
+  onSearchOpenChange,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
@@ -112,6 +125,15 @@ export function Sidebar({
   const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(initialProjectRenamePath ?? null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
   const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
+  const [localSearchOpen, setLocalSearchOpen] = React.useState(false);
+  const searching = (searchOpen ?? localSearchOpen) || search.length > 0;
+  const setSearching = (open: boolean): void => {
+    if (onSearchOpenChange !== undefined) {
+      onSearchOpenChange(open);
+    } else {
+      setLocalSearchOpen(open);
+    }
+  };
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sidebar__brand">
@@ -125,33 +147,94 @@ export function Sidebar({
         </span>
         <span className="brand-text">
           <strong>Konsolai</strong>
-          <small>local coding agent</small>
         </span>
-        <button type="button" className="icon-button sidebar__close" onClick={onClose} aria-label="Close sessions">
-          <IconClose />
+        <button type="button" className="icon-button sidebar__close" onClick={onClose} aria-label="Close sessions" title="Hide the sidebar">
+          <IconSidebar size={17} />
         </button>
       </div>
 
-      <button type="button" className="button button--primary sidebar__new" onClick={onNewSession}>
+      <button type="button" className="button sidebar__new" onClick={onNewSession}>
         <IconPlus />
         <span>New session</span>
         <kbd className="kbd">⌘N</kbd>
       </button>
 
-      <div className="search-field">
-        <IconSearch className="search-field__icon" />
-        <input
-          id="session-search"
-          type="search"
-          value={search}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-            onSearch(event.target.value);
-          }}
-          placeholder="Search sessions"
-          aria-label="Search sessions"
-        />
-        <kbd className="kbd">⌘K</kbd>
+      {onOpenSettings !== undefined || runningViews.length > 0 ? (
+        <div className="sidebar__nav">
+          {runningViews.length > 0 ? (
+            <section className="sidebar__running" aria-label="Running turns">
+              <button
+                type="button"
+                className="sidebar__nav-item sidebar__running-title"
+                aria-expanded={runningPanelOpen}
+                aria-controls="details-panel"
+                title="Show the running turns in the Details panel"
+                onClick={onToggleRunningPanel ?? (() => undefined)}
+              >
+                <span className="pulse-dot" aria-hidden="true" />
+                Running <span className="badge badge--active">{runningViews.length}</span>
+                <span className="muted sidebar__running-hint">Details</span>
+              </button>
+            </section>
+          ) : null}
+          {onOpenSettings !== undefined ? (
+            <button type="button" className="sidebar__nav-item sidebar__settings" onClick={onOpenSettings}>
+              <IconGear size={16} /> Settings
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="sidebar__section-head">
+        <span className="sidebar__section-title">Workspaces</span>
+        <span className="sidebar__section-actions">
+          <button
+            type="button"
+            className={cx("icon-button sidebar__section-action", searching && "sidebar__section-action--on")}
+            aria-label="Search sessions"
+            aria-expanded={searching}
+            title="Search sessions (⌘K)"
+            onClick={() => {
+              if (searching) {
+                onSearch("");
+              }
+              setSearching(!searching);
+            }}
+          >
+            <IconSearch size={16} />
+          </button>
+          {onOpenFolder !== undefined ? (
+            <button type="button" className="icon-button sidebar__section-action" aria-label="Open folder" title="Open another folder" onClick={onOpenFolder}>
+              <IconFolderPlus size={16} />
+            </button>
+          ) : null}
+        </span>
       </div>
+
+      {searching ? (
+        <div className="search-field">
+          <IconSearch className="search-field__icon" />
+          <input
+            id="session-search"
+            type="search"
+            value={search}
+            autoFocus={search.length === 0}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              onSearch(event.target.value);
+            }}
+            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                onSearch("");
+                setSearching(false);
+              }
+            }}
+            placeholder="Search sessions"
+            aria-label="Search sessions"
+          />
+        </div>
+      ) : null}
 
       <nav className="sidebar__sessions" aria-label="Projects and sessions">
         {projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
@@ -238,7 +321,7 @@ export function Sidebar({
                 >
                   <button
                     type="button"
-                    className="icon-button project__collapse"
+                    className="project__collapse"
                     aria-expanded={!collapsedProjects.has(projectPath)}
                     aria-controls={`project-sessions-${projectPath}`}
                     aria-label={`${collapsedProjects.has(projectPath) ? "Expand" : "Collapse"} project ${projectDisplay}`}
@@ -247,11 +330,13 @@ export function Sidebar({
                       onToggleProject?.(projectPath);
                     }}
                   >
-                    <IconChevron className={cx("chevron", !collapsedProjects.has(projectPath) && "chevron--open")} />
+                    {collapsedProjects.has(projectPath) ? (
+                      <IconFolder size={16} className="project__icon" />
+                    ) : (
+                      <IconFolderOpen size={16} className="project__icon project__icon--open" />
+                    )}
+                    <span className="project__name">{projectDisplay}</span>
                   </button>
-                  <IconFolder className="project__icon" />
-                  <span>{projectDisplay}</span>
-                  <span className="project__count">{sessionsOf(project).length}</span>
                   {collapsedProjects.has(projectPath) &&
                   sessionsOf(project).some((session) => session.id === selectedId) ? (
                     <span
@@ -325,6 +410,7 @@ export function Sidebar({
                       );
                     }
                     const failReason = session.status === "failed" && typeof session.last_reason === "string" ? session.last_reason.trim() : "";
+                    const status = isRunning ? "running" : statusLabel(session.status);
                     return (
                       <li key={session.id}>
                         <div className={cx("session-row", isRunning && "session-row--running")}>
@@ -335,18 +421,17 @@ export function Sidebar({
                               onSelect(session.id);
                             }}
                             aria-current={session.id === selectedId ? "page" : undefined}
-                            title={failReason.length > 0 ? `failed · ${failReason}` : undefined}
+                            title={failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session.age_ms)}`}
                           >
-                            <span
-                              className={cx("status-dot", isRunning ? "status-dot--running" : `status-dot--${session.status}`)}
-                              aria-hidden="true"
-                            />
-                            <span className="session-item__body">
-                              <span className="session-item__title">{title}</span>
-                              <span className="session-item__meta">
-                                {isRunning ? "running" : statusLabel(session.status)} · {formatAge(session.age_ms)}
-                              </span>
-                            </span>
+                            {showsDot(session.status, isRunning) ? (
+                              <span
+                                className={cx("status-dot", isRunning ? "status-dot--running" : `status-dot--${session.status}`)}
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                            <span className="session-item__title">{title}</span>
+                            <span className="sr-only">{status}</span>
+                            <span className="session-item__age">{shortAge(session.age_ms)}</span>
                           </button>
                           <span className="session-row__actions">
                             {runningView !== undefined && onStopTurn !== undefined ? (
@@ -405,55 +490,13 @@ export function Sidebar({
         )}
       </nav>
 
-      <footer className="sidebar__footer sidebar__footer--clean">
-        {runningViews.length > 0 ? (
-          <section className="sidebar__running" aria-label="Running turns">
-            <button
-              type="button"
-              className="sidebar__running-title"
-              aria-expanded={runningPanelOpen}
-              aria-controls="details-panel"
-              title="Show the running turns in the Details panel"
-              onClick={onToggleRunningPanel ?? (() => undefined)}
-            >
-              <span className="pulse-dot" aria-hidden="true" />
-              Running <span className="badge badge--active">{runningViews.length}</span>
-              <span className="muted sidebar__running-hint">Details</span>
-            </button>
-          </section>
-        ) : null}
-        {onCollapseAll !== undefined || onExpandAll !== undefined ? (
-          <div className="sidebar__projects-actions" aria-label="Project list actions">
-            {onCollapseAll !== undefined ? (
-              <button type="button" className="button button--ghost button--small" onClick={onCollapseAll}>
-                Collapse all
-              </button>
-            ) : null}
-            {onExpandAll !== undefined ? (
-              <button type="button" className="button button--ghost button--small" onClick={onExpandAll}>
-                Expand all
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="sidebar__footer-actions">
-          {onOpenFolder !== undefined ? (
-            <button type="button" className="button button--ghost button--small" onClick={onOpenFolder}>
-              <IconFolder /> Open folder…
-            </button>
-          ) : null}
-          {onClearHistory !== undefined ? (
-            <button type="button" className="button button--ghost button--small sidebar__clear" onClick={onClearHistory}>
-              <IconTrash /> Clear history…
-            </button>
-          ) : null}
-          {onOpenSettings !== undefined ? (
-            <button type="button" className="button button--ghost button--small sidebar__settings" onClick={onOpenSettings}>
-              <IconGear /> Settings
-            </button>
-          ) : null}
-        </div>
-      </footer>
+      {onClearHistory !== undefined ? (
+        <footer className="sidebar__footer sidebar__footer--clean">
+          <button type="button" className="sidebar__nav-item sidebar__clear" onClick={onClearHistory}>
+            <IconTrash size={16} /> Clear history…
+          </button>
+        </footer>
+      ) : null}
     </aside>
   );
 }
