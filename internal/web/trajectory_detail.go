@@ -72,6 +72,12 @@ type trajectoryDetailEvent struct {
 	// same reason text the chat row shows, or "denied" when none was stored.
 	// A refused row never ran, so it has no start, duration or exit code.
 	Decision string `json:"decision,omitempty"`
+	// Legacy marks a row whose timing or tokens are missing only because the
+	// session was stored before they were recorded: a model row in a turn with
+	// no llm_calls row (before migration 0014) or a tool action without a start
+	// time or exit code (before 0016). The page shows
+	// one neutral label instead of a "not recorded" per field.
+	Legacy bool `json:"legacy,omitempty"`
 }
 
 // messageStart is the stored row time of a message, nil when unknown.
@@ -152,9 +158,11 @@ func buildTrajectory(msgs []store.Message, acts []store.ActionRow, calls []store
 func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []store.LLMCall, workspace string) []trajectoryDetailEvent {
 	byStep := make(map[[2]int][]store.LLMCall, len(calls))
 	callUsed := make(map[int]bool, len(calls))
+	turnHasCalls := make(map[int]bool, len(calls))
 	for _, call := range calls {
 		key := [2]int{call.Turn, call.Step}
 		byStep[key] = append(byStep[key], call)
+		turnHasCalls[call.Turn] = true
 	}
 
 	// Recorded tool-call blocks by id. Actions and stored tool results are
@@ -306,6 +314,11 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 					callUsed[matched.Seq] = true
 					call = &matched
 					attachCall(&ev, matched)
+				} else if !turnHasCalls[turn] {
+					// No model call of this turn was stored: the session predates
+					// the llm_calls table. A turn with calls but none for this step
+					// is a message with no provider call (the finish summary).
+					ev.Legacy = true
 				}
 				if len(ev.ToolCalls) == 0 {
 					ev.ToolCalls = messageToolBlocks(m.ToolCalls)
@@ -386,6 +399,9 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 			continue
 		}
 		// New/recorded rows carry timing; a truly old row keeps both null.
+		if a.StartedAt == nil && a.ExitCode == nil {
+			ev.Legacy = true
+		}
 		if a.StartedAt != nil || a.ExitCode != nil {
 			duration := a.DurationMS
 			ev.DurationMS = &duration
