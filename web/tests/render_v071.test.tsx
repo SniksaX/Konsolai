@@ -294,3 +294,20 @@ test("v071 render: a muted notice is a note inside the running Work card", () =>
   assert.match(html, /class="work__note"/);
   assert.equal(html.includes('class="notice'), false, "no separate notice card");
 });
+
+test("v071 render: trajectory tools are titled by target and carry their timing", async () => {
+  const { timingRows } = await import("../src/trajectory");
+  const trajectory = loadJSON<{ events: readonly import("../src/types").TrajectoryEvent[] }>("two-turn-trajectory.json");
+  const tools = trajectory.events.filter((event) => event.kind === "TOOL").map((event) => event.summary);
+  assert.ok(tools.includes("list_dir ."));
+  assert.ok(tools.includes("write_file src/db.ts"));
+  assert.ok(tools.includes("run_shell sleep 5"));
+  const sleep = trajectory.events.find((event) => event.summary === "run_shell sleep 5");
+  assert.ok(sleep !== undefined);
+  const rows = Object.fromEntries(timingRows(sleep).map((row) => [row.label, row.value]));
+  assert.equal(rows["Total duration"], "1.0 s");
+  assert.notEqual(rows["Started"], null);
+  // A refused call never ran: it has no timing, and says so.
+  const refused = trajectory.events.find((event) => event.summary === "run_shell sudo ls");
+  assert.equal(refused?.timing ?? null, null);
+});
