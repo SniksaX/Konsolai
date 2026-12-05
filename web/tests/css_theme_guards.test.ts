@@ -126,9 +126,10 @@ test("raw colours: the root default block only carries palette defaults", () => 
 
 // PAGE_LOCAL_VARS are set in the page itself, not derived from the theme: the
 // Appearance swatches write their palette preview through inline CSS custom
-// properties from the server's bootstrap.themes (CSP allows CSSOM assignment).
+// properties from the server's bootstrap.themes, and the 0.7.1 resize handles
+// write the panel widths (--layout-*); CSP allows CSSOM assignment.
 function isPageLocalVariable(name: string): boolean {
-  return name.startsWith("--sx-swatch-");
+  return name.startsWith("--sx-swatch-") || name.startsWith("--layout-");
 }
 
 test("variables: every var(--x) in every stylesheet is derived by theme.ts", () => {
