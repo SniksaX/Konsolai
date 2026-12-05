@@ -311,3 +311,22 @@ test("v071 render: trajectory tools are titled by target and carry their timing"
   const refused = trajectory.events.find((event) => event.summary === "run_shell sudo ls");
   assert.equal(refused?.timing ?? null, null);
 });
+
+test("v071 render: a resize handle is a focusable vertical separator with its range", async () => {
+  const { ResizeHandle } = await import("../src/components/ResizeHandle");
+  const html = renderToString(
+    React.createElement(ResizeHandle, { side: "sidebar", width: 292, onResize: () => undefined, onCommit: () => undefined }),
+  );
+  assert.match(html, /role="separator"/);
+  assert.match(html, /aria-orientation="vertical"/);
+  assert.match(html, /aria-label="Resize the sessions sidebar"/);
+  assert.match(html, /aria-valuenow="292"/);
+  assert.match(html, /aria-valuemin="220"/);
+  assert.match(html, /aria-valuemax="440"/);
+  assert.match(html, /tabindex="0"/);
+  assert.match(html, /class="resize-handle resize-handle--sidebar"/);
+  const panel = renderToString(
+    React.createElement(ResizeHandle, { side: "panel", width: 320, onResize: () => undefined, onCommit: () => undefined }),
+  );
+  assert.match(panel, /aria-label="Resize the details panel"/);
+});
