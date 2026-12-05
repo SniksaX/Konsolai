@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
+import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
@@ -383,7 +384,16 @@ export function App(): React.ReactElement {
     readonly path: string;
     readonly lineStart: number | null;
     readonly lineEnd: number | null;
+    /** A file picked with @ is read from this folder (a new session has no id yet). */
+    readonly workspace: string | null;
   } | null>(null);
+  const openFileWorkspace = openFile?.workspace ?? null;
+  // One reader per folder: a new function each render would make the file view
+  // fetch again on every render.
+  const openFileFetch = React.useMemo(
+    () => (openFileWorkspace === null ? undefined : workspaceFetchFile(openFileWorkspace)),
+    [openFileWorkspace],
+  );
   const openFileSessionRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const current = session?.id ?? null;
@@ -3014,6 +3024,14 @@ export function App(): React.ReactElement {
                     : {})}
                   mentionWorkspace={mentionWorkspace}
                   listMentions={listMentions}
+                  {...(mentionWorkspace !== null
+                    ? {
+                        onOpenMention: (path: string) => {
+                          setOpenFile({ path, lineStart: null, lineEnd: null, workspace: mentionWorkspace });
+                          setPanelOpen(true);
+                        },
+                      }
+                    : {})}
                   bootstrap={bootstrap}
                   models={displayModels}
                   session={session}
@@ -3057,7 +3075,7 @@ export function App(): React.ReactElement {
                     if (session === null) {
                       return;
                     }
-                    setOpenFile({ path, lineStart, lineEnd });
+                    setOpenFile({ path, lineStart, lineEnd, workspace: null });
                     setPanelOpen(true);
                   }}
                   onOpenTrajectory={() => {
@@ -3174,9 +3192,10 @@ export function App(): React.ReactElement {
       <RightPanel
         open={panelOpen}
         file={
-          openFile !== null && session !== null
+          openFile !== null && (session !== null || openFile.workspace !== null)
             ? {
-                sessionId: session.id,
+                sessionId: session?.id ?? "",
+                ...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {}),
                 path: openFile.path,
                 lineStart: openFile.lineStart ?? undefined,
                 lineEnd: openFile.lineEnd ?? undefined,
@@ -3185,6 +3204,7 @@ export function App(): React.ReactElement {
                   setOpenFile(null);
                 },
                 onOpenChanges:
+                  session !== null &&
                   session.file_changes.some(
                     (change) => change.path === openFile.path || change.path.endsWith("/" + openFile.path),
                   )
