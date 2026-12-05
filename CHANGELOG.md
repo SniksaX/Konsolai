@@ -11,8 +11,14 @@
 - The Work card header states "Worked for 2.6s · 7 actions · 2 files · 4 commands" with an ok, failed or cancelled chip, ticking from the server start time while the turn runs. The run summary lists files in a table (grouped by folder above 8 files, with "Show all N") and commands with their duration and an exit, blocked or timeout chip.
 - The sessions sidebar and the Details panel resize from their inner edge by pointer or keyboard (arrows, Shift for bigger steps, Home and End), double-click restores the default width, and the widths are remembered in the page.
 - A folder opened with Open folder… shows in the sidebar at once, before any message, and stays after a reload.
+- New session asks where it works first: pick one of your projects or choose another folder, and the session works only in that folder. The page never falls back to the folder `konsolai web` was started from, and sending is refused until a folder is chosen.
+- Type `@` in the message box to pick a file or folder of the session's folder: a menu lists one level at a time (folders first, sensitive files tagged), arrow keys move, Enter or Tab pick, Escape closes. It works in new and stored sessions, and the terminal `@` menu uses the same listing.
+- A file picked with `@` is clickable: it shows as a chip above the message box while you write, and as a link in the sent message. Clicking either opens the file in the right panel.
+- Project ids: `GET /api/workspaces` rows carry an `id` (`w` and 16 hex digits, derived from the folder's real path). A new `POST /api/workspaces/open` registers a folder picked in Open folder and answers its id; opened folders are registered in memory only.
+- New read-only routes `GET /api/files/mentions` and `GET /api/files/read` serve the `@` menu and the file preview. They take `project=<id>` (the `workspace=` path parameter is removed) and refuse any folder the server does not know, `..`, symlink escapes, `.git` and sensitive files with one generic `400 invalid path`. Like every route they answer `401` without the token and `403` for a bad Origin.
 
 ### Changed
+- The sidebar is simpler: New session on top, Settings under it, then a Workspaces list of folder rows with each session's short age, a search button (also Ctrl+K) and an Open folder button. Collapse all and Expand all are removed, and Clear history is at the bottom.
 - The final finish prompt asks for a one-line result plus Changes / Verification / Notes, written as a short report; answer and lookup turns keep free-form replies.
 - Connection-refused and unknown-host failures retry at most once without the long backoff, and a dead router host no longer triggers a second provider call sequence; timeouts and 5xx keep the previous backoff.
 - Tests and Commands statuses are decided only by the recorded exit code, never by words such as "fail" in the output. Commands with absolute paths show the workspace root as `.` and the home directory as `~`.
