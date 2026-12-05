@@ -266,6 +266,8 @@ export interface TrajectoryEvent {
   readonly tool_calls?: readonly TrajectoryToolCall[] | null;
   /** v0.7.2: the process exit status of a tool row, absent when it has none. */
   readonly exit_code?: number | null;
+  /** v0.7.2: "denied: <reason>" on a refused tool row only. */
+  readonly decision?: string | null;
 }
 
 export interface TrajectoryResponse {
