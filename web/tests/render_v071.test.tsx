@@ -1,0 +1,296 @@
+// 0.7.1 A11: a request that cannot reach the server names the method, the path
+// and what went wrong instead of the browser's bare "Failed to fetch".
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { ApiClient, ApiError, describeApiError } from "../src/api";
+
+function withFetch(impl: typeof fetch, run: () => Promise<void>): Promise<void> {
+  const original = globalThis.fetch;
+  globalThis.fetch = impl;
+  return run().finally(() => {
+    globalThis.fetch = original;
+  });
+}
+
+test("v071 api: a failed connection becomes a network ApiError with method and path", async () => {
+  await withFetch(
+    (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch,
+    async () => {
+      const client = new ApiClient();
+      await assert.rejects(
+        client.createTurn({ text: "hi", model: "main" }),
+        (error: unknown) => {
+          assert.ok(error instanceof ApiError);
+          assert.equal(error.code, "network");
+          assert.equal(error.method, "POST");
+          assert.equal(error.path, "/api/turns");
+          assert.equal(error.status, 0);
+          const text = describeApiError(error);
+          assert.match(text, /POST \/api\/turns/);
+          assert.match(text, /could not reach the Konsolai server/i);
+          assert.match(text, /konsolai web/);
+          assert.doesNotMatch(text, /^Failed to fetch$/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("v071 api: a non-JSON success body is an error that names the request", async () => {
+  await withFetch(
+    (async () => new Response("<html>proxy</html>", { status: 200, headers: { "Content-Type": "text/html" } })) as typeof fetch,
+    async () => {
+      const client = new ApiClient();
+      await assert.rejects(client.sessions(), (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(error.method, "GET");
+        assert.match(error.path, /^\/api\/sessions/);
+        assert.match(describeApiError(error), /GET \/api\/sessions.*unreadable/);
+        return true;
+      });
+    },
+  );
+});
+
+test("v071 api: a server error keeps its status and message", async () => {
+  await withFetch(
+    (async () =>
+      new Response(JSON.stringify({ error: { code: "internal", message: "could not load session" } }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch,
+    async () => {
+      const client = new ApiClient();
+      await assert.rejects(client.session("abc"), (error: unknown) => {
+        assert.ok(error instanceof ApiError);
+        assert.equal(describeApiError(error), "GET /api/sessions/abc (500): could not load session");
+        return true;
+      });
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 0.7.1 A2-A8, A18-A22: the conversation rendered from REAL session details and
+// SSE frames captured from a running `konsolai web` (tests/fixtures/v071).
+// ---------------------------------------------------------------------------
+
+import React from "react";
+import { renderToString } from "react-dom/server";
+
+import { ChatView, WorkCard } from "../src/components/ChatView";
+import type { ChatViewProps } from "../src/components/ChatView";
+import { buildConversation } from "../src/conversation";
+import { beginTurn, recordAnswer, replayFrames, setOptimisticUser } from "../src/live";
+import type { LiveState } from "../src/live";
+import type { Question, SessionDetail } from "../src/types";
+import { frames, loadJSON } from "./v071/fixtures";
+
+const AT = Date.parse("2026-12-05T15:00:00Z");
+
+const BOOT = {
+  version: "v1",
+  app: "0.7.1",
+  cwd: "/work/projy",
+  history: "saved",
+  models: [{ name: "main", model: "fake-model", remote: false, status: "online" }],
+  approval: "ask",
+  capabilities: { web: true, trajectory: true, commands: true, files: true },
+};
+
+function view(overrides: Record<string, unknown>): string {
+  const props = {
+    bootstrap: BOOT,
+    session: null,
+    loading: false,
+    messages: [],
+    activity: [],
+    plan: null,
+    question: null,
+    streamText: "",
+    busyLabel: null,
+    stats: null,
+    notices: [],
+    turnActive: false,
+    history: "saved",
+    now: AT,
+    onSend: () => undefined,
+    onStop: () => undefined,
+    onAnswer: () => undefined,
+    onRegenerate: () => undefined,
+    onOpenTrajectory: () => undefined,
+    onOpenFile: () => undefined,
+    onOpenChanges: () => undefined,
+    ...overrides,
+  } as unknown as ChatViewProps;
+  return renderToString(React.createElement(ChatView, props));
+}
+
+function chat(html: string): string {
+  const start = html.indexOf('class="chat"');
+  const end = html.indexOf('class="composer');
+  return html.slice(start, end < 0 ? html.length : end);
+}
+
+function emptied(session: SessionDetail): SessionDetail {
+  return { ...session, messages: [], actions: [], file_changes: [], turns: [], turn_stats: null };
+}
+
+/** rows renders a turn's Work card expanded and returns its row lines. */
+function rows(turn: ReturnType<typeof buildConversation>[number]): readonly string[] {
+  const html = renderToString(
+    React.createElement(WorkCard, { view: turn.work, files: turn.files, commands: turn.commands, notes: [], onOpenFile: () => undefined, defaultOpen: true }),
+  );
+  return [...html.matchAll(/<li><(?:div|p) class="work-row[\s\S]*?<\/li>/g)].map((match) =>
+    match[0]
+      .replace(/<svg[\s\S]*?<\/svg>/g, "")
+      .replace(/<!--.*?-->/g, "")
+      .replace(/\s+/g, " "),
+  );
+}
+
+test("v071 render: a stored turn reads user, Work, answer, then one footer", () => {
+  const html = chat(view({ session: loadJSON<SessionDetail>("build-detail.json") }));
+  const user = html.indexOf("create a small db module");
+  const work = html.indexOf('class="work work--ok"');
+  const answer = html.indexOf('class="answer"');
+  const footer = html.indexOf('class="answer-footer"');
+  assert.ok(user >= 0 && work > user && answer > work && footer > answer, "user, Work, answer, footer");
+  assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 1);
+  assert.match(html, /Worked for 2\.6s · 7 actions · 2 files · 4 commands/);
+  assert.match(html, /work-chip work-chip--ok">done</);
+  assert.match(html, /answer-footer__model">fake-model</);
+  assert.match(html, /11k(<!-- -->)? prompt/);
+  assert.match(html, />Regenerate</);
+  assert.doesNotMatch(html, /exit not recorded/);
+  assert.doesNotMatch(html, /tool-call-list|message--tool|message--summary/, "no legacy tool bubbles");
+});
+
+test("v071 render: the run summary lists files and commands with their chips", () => {
+  const html = chat(view({ session: loadJSON<SessionDetail>("build-detail.json") }));
+  const files = [...html.matchAll(/<tr class="work-files__row">([\s\S]*?)<\/tr>/g)].map((match) =>
+    match[1]!.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+  );
+  assert.deepEqual(files, ["src/db.ts +5 −0 new", "src/app.ts +3 −0 new"]);
+  const commands = [...html.matchAll(/<li class="work-commands__row">([\s\S]*?)<\/li>/g)].map((match) =>
+    match[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+  );
+  assert.deepEqual(commands, ["echo ok 4ms exit 0", "ls missing-dir 3ms exit 2", "sudo ls blocked", "sleep 5 1.0s timeout"]);
+  assert.match(html, /work-commands__chip--ok">exit 0</);
+  assert.match(html, /work-commands__chip--bad" title="denied by rule privilege: sudo ls">blocked</);
+  assert.match(html, />View changes</);
+});
+
+test("v071 render: more than eight files group by folder with Show all", () => {
+  const html = chat(view({ session: loadJSON<SessionDetail>("bulk-detail.json") }));
+  const folders = [...html.matchAll(/<tr class="work-files__folder"><th[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
+  assert.deepEqual(folders, ["src/routes/", "src/lib/"]);
+  assert.equal((html.match(/class="work-files__row"/g) ?? []).length, 8, "eight rows before Show all");
+  assert.match(html, />Show all (<!-- -->)?10</);
+});
+
+test("v071 render: one row per tool call, file rows link the server path", () => {
+  const [turn] = buildConversation({ session: loadJSON<SessionDetail>("build-detail.json"), turnActive: false, now: AT });
+  const lines = rows(turn!).filter((line) => !line.includes("work-row--narration"));
+  assert.equal(lines.length, 7);
+  assert.match(lines[1]!, /work-row__verb">Created<.*class="work-row__link" title="Open src\/db\.ts">src\/db\.ts<.*work-row__added">\+5</);
+  assert.match(lines[5]!, /sudo ls.*work-row__chip--blocked" title="denied by rule privilege: sudo ls">blocked</);
+  assert.match(lines[6]!, /sleep 5.*work-row__chip--timeout[^>]*>timeout</);
+});
+
+test("v071 render: live rows render exactly like the stored rows", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  const [stored] = buildConversation({ session: detail, turnActive: false, now: AT });
+  let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 30_000), "create a small db module");
+  live = replayFrames(frames("build-frames.json"), { now: AT, initial: live });
+  const [fromLive] = buildConversation({ session: emptied(detail), live, turnActive: false, now: AT });
+  assert.equal(fromLive?.live, true);
+  // Rows and any narration between them, in the same order.
+  assert.deepEqual(rows(fromLive!), rows(stored!));
+});
+
+test("v071 render: a plan-gate refusal is a muted waiting row, not an error", () => {
+  const [turn] = buildConversation({ session: loadJSON<SessionDetail>("eager-detail.json"), turnActive: false, now: AT });
+  const waiting = rows(turn!).find((line) => line.includes("notes.md") && line.includes("waiting"));
+  assert.ok(waiting !== undefined);
+  assert.match(waiting, /work-row--waiting/);
+  assert.match(waiting, /work-row__chip--waiting[^>]*>waiting for plan approval</);
+  assert.doesNotMatch(waiting, /blocked|error/);
+});
+
+test("v071 render: two turns render in order, Regenerate only on the last", () => {
+  const html = chat(view({ session: loadJSON<SessionDetail>("two-turn-detail.json") }));
+  const turns = html.split('<section class="turn"').slice(1);
+  assert.equal(turns.length, 2);
+  assert.match(turns[0]!, /create a small db module[\s\S]*Worked for[\s\S]*Added a db module/);
+  assert.match(turns[1]!, /what does it do\?[\s\S]*scripted answer/);
+  assert.equal(turns[0]!.includes(">Regenerate<"), false);
+  assert.match(turns[1]!, />Regenerate</);
+  assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 2);
+});
+
+test("v071 render: a running turn ticks, keeps the stored turns above and has no footer", () => {
+  const session = loadJSON<SessionDetail>("build-detail.json");
+  let live: LiveState = setOptimisticUser(beginTurn(session.id, AT), "what does it do?");
+  live = replayFrames(frames("answer-frames.json").slice(0, 1), { now: Date.parse("2026-12-05T14:57:09.100Z"), initial: live });
+  const started = live.turnStartedAt ?? AT;
+  const html = chat(view({ session, live, turnActive: true, now: started + 12_400 }));
+  const turns = html.split('<section class="turn').slice(1);
+  assert.equal(turns.length, 2);
+  assert.match(turns[1]!, /turn--live/);
+  assert.match(turns[1]!, /what does it do\?/);
+  assert.match(turns[1]!, /Working for 12\.4s/);
+  assert.equal(turns[1]!.includes('class="answer-footer"'), false);
+});
+
+test("v071 render: the pending plan question is one waiting card, the answer one muted line", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 5_000), "create a small db module");
+  live = replayFrames(frames("build-frames.json").slice(0, 24), { now: AT, initial: live });
+  assert.ok(live.question !== null);
+  const pending = chat(view({ session: emptied(detail), live, turnActive: true, question: live.question, plan: live.plan }));
+  assert.match(pending, /class="card card--question card--pending"/);
+  assert.match(pending, /Waiting for your answer/);
+  assert.equal((pending.match(/class="button button--primary/g) ?? []).length, 1, "one primary choice");
+  assert.equal((pending.match(/plan-grid/g) ?? []).length <= 1, true, "the plan is not painted twice");
+  const answered = recordAnswer(live, live.question as Question, "Yes", AT);
+  const after = chat(view({ session: emptied(detail), live: answered, turnActive: true }));
+  assert.equal(after.includes("card--pending"), false);
+  assert.match(after, /class="answered-line"/);
+  assert.match(after, /You answered: (<!-- -->)?Yes/);
+});
+
+test("v071 render: an empty session shows no answer footer", () => {
+  const html = chat(view({ session: emptied(loadJSON<SessionDetail>("build-detail.json")) }));
+  assert.equal(html.includes("answer-footer"), false);
+  assert.equal(html.includes("Copy answer"), false);
+  assert.match(html, /This session is empty/);
+});
+
+test("v071 render: a failed turn shows its reason with Retry", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  const failed = { ...detail, status: "failed", last_reason: "the model server returned an error", messages: detail.messages.slice(0, 1), actions: [], file_changes: [], turns: [] };
+  let retried = "";
+  const html = chat(view({ session: failed, onRetry: (text: string) => { retried = text; } }));
+  assert.match(html, /answer__failure/);
+  assert.match(html, /the model server returned an error/);
+  assert.match(html, />Retry</);
+  assert.equal(retried, "");
+});
+
+test("v071 render: a muted notice is a note inside the running Work card", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 5_000), "create a small db module");
+  live = replayFrames(frames("build-frames.json").slice(0, 14), { now: AT, initial: live });
+  const notice = { level: "muted", text: "MCP server root is outside the project" };
+  const html = chat(view({ session: emptied(detail), live, turnActive: true, notices: [notice] }));
+  const work = html.indexOf('class="work ');
+  const note = html.indexOf("MCP server root is outside the project");
+  assert.ok(work >= 0 && note > work, "the note is inside the Work card");
+  assert.match(html, /class="work__note"/);
+  assert.equal(html.includes('class="notice'), false, "no separate notice card");
+});
