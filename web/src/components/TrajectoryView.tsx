@@ -4,6 +4,7 @@ import { cx, formatMs, formatTimestamp, formatTokens, laneLabel } from "../forma
 import { IconChat, IconRefresh } from "../icons";
 import {
   callKind,
+  decisionRow,
   DEFAULT_TRAJECTORY_FILTERS,
   detailTabsFor,
   eventKindLabel,
@@ -11,6 +12,7 @@ import {
   filterEvents,
   hasDuration,
   hasReasoning,
+  hasStart,
   laneRows,
   listResultText,
   NOT_RECORDED,
@@ -141,8 +143,14 @@ function Detail({
       { label: "Turn / step", value: turnStepLabel(event), missing: false },
       { label: "Lane", value: laneLabel(event.lane), missing: false },
       { label: "Kind", value: eventKindLabel(event), missing: false },
-      { label: "Started", value: event.start === null ? NOT_RECORDED : formatTimestamp(event.start), missing: event.start === null },
     ];
+    if (hasStart(event)) {
+      rows.push({ label: "Started", value: event.start === null ? NOT_RECORDED : formatTimestamp(event.start), missing: event.start === null });
+    }
+    const decision = decisionRow(event);
+    if (decision !== null) {
+      rows.push(decision);
+    }
     if (hasDuration(event)) {
       rows.push({ label: "Duration", value: duration, missing: duration === NOT_RECORDED });
     }
