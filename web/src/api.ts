@@ -27,6 +27,7 @@ import type {
 import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, reconnectDelayMs } from "./stream";
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
+import { mentionsURL } from "./mention";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -162,6 +163,8 @@ export interface WebClient {
   workspaces?(): Promise<unknown>;
   /** WEB-24 F3: check a folder is safe to open as a workspace. */
   fsWorkspace?(path: string): Promise<unknown>;
+  /** "@" in the composer: one folder level of the workspace under a prefix. */
+  fileMentions?(workspace: string, query: string): Promise<unknown>;
   /** WEB-24 F4: project display preferences (label/hidden/order/parent). */
   getProjectPrefs?(): Promise<unknown>;
   putProjectPref?(update: { readonly path: string; readonly label?: string; readonly hidden?: boolean; readonly parent?: string | null }): Promise<unknown>;
@@ -455,6 +458,10 @@ export class ApiClient implements WebClient {
 
   async fsWorkspace(path: string): Promise<unknown> {
     return this.request<unknown>(`/api/fs/workspace?path=${encodeURIComponent(path)}`);
+  }
+
+  async fileMentions(workspace: string, query: string): Promise<unknown> {
+    return this.request<unknown>(mentionsURL(workspace, query));
   }
 
   async getProjectPrefs(): Promise<unknown> {
