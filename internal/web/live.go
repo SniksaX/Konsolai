@@ -544,7 +544,9 @@ func (lt *liveTurn) publish(typ string, data []byte) {
 func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 	lt.nextID++
 	lt.frames = append(lt.frames, frame{id: lt.nextID, typ: typ, data: data})
-	trace.Info("sse", "frame", "turn", lt.id, "type", typ, "seq", lt.nextID)
+	if !quietFrame(typ) {
+		trace.Info("sse", "frame", "turn", lt.id, "type", typ, "seq", lt.nextID)
+	}
 	if len(lt.frames) > ringMax {
 		lt.frames = lt.frames[len(lt.frames)-ringMax:]
 	}
@@ -553,6 +555,17 @@ func (lt *liveTurn) appendLocked(typ string, data []byte) []chan struct{} {
 		subs = append(subs, ch)
 	}
 	return subs
+}
+
+// quietFrame is a frame type the core emits several times per second (spinner
+// state, model phase, streamed text and tool output); tracing each one buried
+// the tool, provider and turn lines (0.7.1 A17).
+func quietFrame(typ string) bool {
+	switch typ {
+	case "busy", "model_status", "text_delta", "reasoning_delta", "tool_output":
+		return true
+	}
+	return false
 }
 
 func notifySubs(subs []chan struct{}) {
@@ -693,6 +706,66 @@ type webSink struct {
 	// completion tokens over EVERY provider call of the turn, so the footer
 	// reads the sums from here (never 0 when the calls reported usage).
 	stats *event.Stats
+	// calls remembers each tool call's raw arguments from the model_call
+	// event, so tool_started and tool_rejected can carry the same target and
+	// link path as the stored action (0.7.1 A5).
+	calls map[string]event.ToolCallBlock
+}
+
+// rememberCalls records the tool calls of one model call by id.
+func (w *webSink) rememberCalls(blocks []event.ToolCallBlock) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.calls == nil {
+		w.calls = map[string]event.ToolCallBlock{}
+	}
+	for _, block := range blocks {
+		if block.ID != "" {
+			w.calls[block.ID] = block
+		}
+	}
+}
+
+// callView is the display form of one live tool call: from the recorded
+// model_call arguments, else from the short argument summary the event has.
+func (w *webSink) callView(id, tool, args string) toolView {
+	w.mu.Lock()
+	block, ok := w.calls[id]
+	w.mu.Unlock()
+	if ok {
+		return toolCallView(tool, []byte(block.Arguments), w.turn.workspace)
+	}
+	if tool == "run_shell" && strings.TrimSpace(args) != "" {
+		return toolView{Target: displayCommand(args, w.turn.workspace)}
+	}
+	return toolView{}
+}
+
+// withFrameFields merges extra keys into a marshalled event's data object.
+func withFrameFields(raw []byte, fields map[string]any) []byte {
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return raw
+	}
+	data := map[string]any{}
+	if len(env["data"]) > 0 {
+		if err := json.Unmarshal(env["data"], &data); err != nil {
+			return raw
+		}
+	}
+	for key, value := range fields {
+		data[key] = value
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return raw
+	}
+	env["data"] = encoded
+	out, err := json.Marshal(env)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // maxCapturedError bounds the turn's captured error text.
@@ -804,6 +877,24 @@ func (w *webSink) Emit(e event.Event) {
 	data, err := event.Marshal(e)
 	if err != nil {
 		return
+	}
+	switch typed := e.(type) {
+	case event.TurnStarted:
+		// The server's own start time lets a reloaded or reattached page keep
+		// the running clock (0.7.1 A8).
+		if !w.turn.startedAt.IsZero() {
+			data = withFrameFields(data, map[string]any{"started_at": w.turn.startedAt.UTC().Format(time.RFC3339)})
+		}
+	case event.ModelCall:
+		w.rememberCalls(typed.ToolCalls)
+	case event.ToolStarted:
+		view := w.callView(typed.ID, typed.Tool, typed.Args)
+		data = withFrameFields(data, map[string]any{"target": view.Target, "path": view.Path,
+			"started_at": time.Now().UTC().Format(time.RFC3339Nano)})
+	case event.ToolRejected:
+		view := w.callView(typed.ID, typed.Tool, typed.Args)
+		data = withFrameFields(data, map[string]any{"target": view.Target, "path": view.Path,
+			"outcome": refusalOutcome("", typed.Reason)})
 	}
 	w.turn.publish(event.Type(e), data)
 }
