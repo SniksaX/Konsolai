@@ -976,7 +976,9 @@ test("WEB-25 G3 model_call frames become live model-lane trajectory events", () 
   assert.equal(event?.duration_ms, 1200);
   assert.deepEqual(event?.tokens, { prompt: 10, completion: 20, reasoning: 5 });
   assert.equal(event?.timing?.first_token_ms, 300);
-  assert.equal(event?.timing?.throughput_tps, null, "throughput is not invented");
+  // v0.7.2: computed like the server, completion tokens over generation
+  // seconds (20 / 0.9 s); never invented when either is missing.
+  assert.ok(Math.abs((event?.timing?.throughput_tps ?? 0) - 20 / 0.9) < 1e-9, "throughput follows the server rule");
   assert.equal(event?.reasoning, "thinking");
   assert.equal(event?.tool_calls?.[0]?.name, "read_file");
   // A later live event keeps both events (unique ids).
