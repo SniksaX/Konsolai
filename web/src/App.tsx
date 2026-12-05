@@ -2608,6 +2608,10 @@ export function App(): React.ReactElement {
   const closeShortcuts = React.useCallback((): void => {
     setShowShortcuts(false);
   }, []);
+  const listMentions = React.useCallback(
+    (workspace: string, query: string): Promise<unknown> => client?.fileMentions?.(workspace, query) ?? Promise.resolve(null),
+    [client],
+  );
   const cancelRegenerateDialog = React.useCallback((): void => {
     setRegenFilesChanged(null);
     restoreRegenSnapshot();
@@ -2812,6 +2816,9 @@ export function App(): React.ReactElement {
   const draftChoice = draftWorkspace === null ? null : (choices.find((choice) => choice.path === draftWorkspace) ?? null);
   // A new session with no folder yet (and nothing sent) asks where it works.
   const choosingProject = selectedId === null && draftWorkspace === null && live.turn === null && live.optimisticUser === null;
+  // "@" in the composer completes files of the folder this session works in:
+  // the stored session's own folder, or the one chosen for a new session.
+  const mentionWorkspace = newSessionWorkspace(selectedId, draftWorkspace, session !== null && session.id === selectedId ? session.cwd : null);
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
@@ -3002,6 +3009,8 @@ export function App(): React.ReactElement {
                         },
                       }
                     : {})}
+                  mentionWorkspace={mentionWorkspace}
+                  listMentions={listMentions}
                   bootstrap={bootstrap}
                   models={displayModels}
                   session={session}
