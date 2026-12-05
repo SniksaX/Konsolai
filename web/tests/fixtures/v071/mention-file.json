@@ -1,6 +1,6 @@
 {
   "read": {
-    "request": "GET /api/files/read?workspace=/work/projz&path=src/db.ts",
+    "request": "GET /api/files/read?project=wc43091e412a365df&path=src%2Fdb.ts",
     "status": 200,
     "body": {
       "path": "src/db.ts",
@@ -12,7 +12,27 @@
     }
   },
   "climb": {
-    "request": "GET /api/files/read?workspace=/work/projz&path=../projy/x",
+    "request": "GET /api/files/read?project=wc43091e412a365df&path=..%2Fprojy%2Fx",
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "bad_request",
+        "message": "invalid path"
+      }
+    }
+  },
+  "unknown": {
+    "request": "GET /api/files/read?project=w0000000000000000&path=src%2Fdb.ts",
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "bad_request",
+        "message": "invalid path"
+      }
+    }
+  },
+  "rawPath": {
+    "request": "GET /api/files/read?workspace=%2Fwork%2Fprojz&path=src%2Fdb.ts",
     "status": 400,
     "body": {
       "error": {
