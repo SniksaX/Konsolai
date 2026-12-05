@@ -352,7 +352,7 @@ func Run(ctx context.Context, cfg Config) int {
 			fmt.Fprintln(errw, "konsolai:", err)
 			return 1
 		}
-		line = strings.TrimRight(line, "\n")
+		line = StripTerminalNoise(strings.TrimRight(line, "\n"))
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
