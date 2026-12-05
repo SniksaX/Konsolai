@@ -539,6 +539,12 @@ func liveNormalizeValue(value any, question *int) any {
 			case "duration_ns", "max_step_ns", "model_time_ns", "tool_time_ns":
 				typed[key] = float64(0)
 				continue
+			case "started_at":
+				// 0.7.1: turn_started and tool_started carry the server clock.
+				if text, ok := item.(string); ok && text != "" {
+					typed[key] = "started-at"
+					continue
+				}
 			}
 			typed[key] = liveNormalizeValue(item, question)
 		}
