@@ -45,7 +45,9 @@ export function readWorkspace(value: unknown): WorkspaceInfo | null {
       sessions.push(session);
     }
   }
+  const id = readTrimmed(record["id"]);
   return {
+    ...(id.length > 0 ? { id } : {}),
     path,
     name: readTrimmed(record["name"]) || basename(path),
     last_activity: readText(record["last_activity"]),
@@ -140,7 +142,42 @@ export function workspacesToProjects(response: WorkspacesResponse | null): reado
     name: workspace.name.length > 0 ? workspace.name : basename(workspace.path),
     sessions: workspace.sessions,
     workspace: workspace.path,
+    ...(workspace.id !== undefined ? { workspaceId: workspace.id } : {}),
   }));
+}
+
+/**
+ * projectIdFor is the server's id for a listed folder, or null. The @ routes
+ * take this id and never a path, so a folder the server did not list (or has
+ * not been told about) has none.
+ */
+export function projectIdFor(projects: readonly ProjectGroup[], path: string): string | null {
+  if (path.length === 0) {
+    return null;
+  }
+  const project = projects.find((item) => item !== null && typeof item === "object" && item.workspace === path);
+  const id = project?.workspaceId ?? "";
+  return id.length > 0 ? id : null;
+}
+
+/** OpenedWorkspace is the answer of POST /api/workspaces/open. */
+export interface OpenedWorkspace {
+  readonly id: string;
+  readonly path: string;
+  readonly name: string;
+}
+
+/** readOpenedWorkspace reads that answer; an error body or a partial one is null. */
+export function readOpenedWorkspace(value: unknown): OpenedWorkspace | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const id = readTrimmed(value["id"]);
+  const path = readTrimmed(value["path"]);
+  if (id.length === 0 || path.length === 0) {
+    return null;
+  }
+  return { id, path, name: readTrimmed(value["name"]) || basename(path) };
 }
 
 /** basename is the last path segment, for labels. */
