@@ -45,6 +45,35 @@ export class ApiError extends Error {
 }
 
 /**
+ * networkError wraps a request that never reached the server (the browser's
+ * bare "Failed to fetch"): it names the request and the likely cause, so the
+ * page can say what failed and offer Retry (0.7.1 A11).
+ */
+export function networkError(method: string, path: string, cause: unknown): ApiError {
+  const detail = cause instanceof Error && cause.name === "AbortError" ? "the request was cancelled" : "the connection failed";
+  return new ApiError(
+    "network",
+    `Could not reach the Konsolai server (${method} ${path}): ${detail}. Is konsolai web still running?`,
+    0,
+    method,
+    path,
+  );
+}
+
+/** describeApiError is the one-line text of a failed request for the page. */
+export function describeApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "network") {
+      return error.message;
+    }
+    const where = error.method.length > 0 && error.path.length > 0 ? `${error.method} ${error.path}` : "";
+    const status = error.status > 0 ? ` (${error.status})` : "";
+    return where.length > 0 ? `${where}${status}: ${error.message}` : error.message;
+  }
+  return error instanceof Error && error.message.length > 0 ? error.message : String(error);
+}
+
+/**
  * F3: the settings/approval/regenerate routes are server-version dependent:
  * a 404/405/501 means the endpoint is not advertised, not a user-facing error.
  */
@@ -798,35 +827,40 @@ export class ApiClient implements WebClient {
     };
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  /** send performs one request; a failed connection becomes a network ApiError. */
+  private async send(path: string, init?: RequestInit): Promise<Response> {
+    const method = init?.method ?? "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
     if (init?.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-    const response = await fetch(path, {
-      credentials: "same-origin",
-      ...init,
-      headers: { ...headers, ...init?.headers },
-    });
-    if (!response.ok) {
-      throw await errorFrom(response, init?.method ?? "GET", path);
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        credentials: "same-origin",
+        ...init,
+        headers: { ...headers, ...init?.headers },
+      });
+    } catch (error) {
+      throw networkError(method, path, error);
     }
-    return (await response.json()) as T;
+    if (!response.ok) {
+      throw await errorFrom(response, method, path);
+    }
+    return response;
+  }
+
+  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await this.send(path, init);
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ApiError("internal", "the server sent an unreadable answer", response.status, init?.method ?? "GET", path);
+    }
   }
 
   private async requestEmpty(path: string, init?: RequestInit): Promise<void> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (init?.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
-    const response = await fetch(path, {
-      credentials: "same-origin",
-      ...init,
-      headers: { ...headers, ...init?.headers },
-    });
-    if (!response.ok) {
-      throw await errorFrom(response, init?.method ?? "GET", path);
-    }
+    await this.send(path, init);
   }
 }
 
