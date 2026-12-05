@@ -1,13 +1,14 @@
 package web
 
-// GET /api/files/mentions?workspace=<abs>&q=<typed prefix>
+// GET /api/files/mentions?project=<id>&q=<typed prefix>
 //
 // The completions of an @ mention in the composer: one folder level under the
 // typed prefix, from the same listing as the terminal @ menu (.git and
 // git-ignored entries hidden, sensitive files flagged). The route is keyed by
-// the workspace, not a session, so a new session completes in the folder it
-// will work in before it exists. The workspace passes the Open folder check
-// and the listed folder never leaves it. Paths in the answer are relative.
+// the project, not a session, so a new session completes in the folder it
+// will work in before it exists. The folder is never a path from the request:
+// project is the id of a project the server knows (workspace_registry.go), and
+// the listed folder never leaves it. Paths in the answer are relative.
 
 import (
 	"net/http"
@@ -35,7 +36,7 @@ func init() {
 
 func (s *Server) mentionsHTTP(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	workspace, pathErr := s.resolveWorkspacePath(query.Get("workspace"))
+	workspace, pathErr := s.resolveProject(r.Context(), query.Get("project"))
 	if pathErr != nil {
 		pathErr.write(w)
 		return
