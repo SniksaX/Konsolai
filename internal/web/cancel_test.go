@@ -126,6 +126,11 @@ func TestCancelDuringSilentModel(t *testing.T) {
 		}
 	}
 
+	// The busy frame comes just before the HTTP call, so wait until the provider
+	// holds the request. Cancelling earlier stops the call before it is sent,
+	// the armed hold is never used, and the next turn's request inherits it and
+	// waits for a reply that never comes (seen on a loaded CI runner).
+	awaitModelRequest(t, server.provider)
 	if status := postEmpty(t, server, "/api/turns/"+turnID+"/cancel"); status != http.StatusNoContent {
 		t.Fatalf("cancel during the model call: status %d, want 204", status)
 	}
@@ -140,6 +145,19 @@ func TestCancelDuringSilentModel(t *testing.T) {
 	defer nextStream.close()
 	nextTail := nextStream.collectUntilClosed()
 	assertTurnEnd(t, nextTail, 0, "finished")
+}
+
+// awaitModelRequest waits until the scripted provider has taken one chat
+// request, which is also when it takes the reply control armed for it.
+func awaitModelRequest(t *testing.T, provider *testsupport.ScriptedProvider) {
+	t.Helper()
+	deadline := time.Now().Add(approvalDeadline)
+	for len(provider.ChatRequests()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the model request never reached the provider within %s", approvalDeadline)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // blockingTool is a tool whose action blocks until the turn context is
