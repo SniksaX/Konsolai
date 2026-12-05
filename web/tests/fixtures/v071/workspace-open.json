@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/workspaces/open",
+    "body": {
+      "path": "/work/projz"
+    }
+  },
+  "status": 200,
+  "body": {
+    "id": "wc43091e412a365df",
+    "name": "projz",
+    "path": "/work/projz"
+  }
+}
