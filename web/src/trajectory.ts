@@ -17,6 +17,9 @@ import { formatMs, formatTimestamp, laneLabel } from "./format.ts";
 
 export const NOT_RECORDED = "not recorded";
 
+/** OLDER_SESSIONS replaces the timing and token rows of a pre-0014/0016 row. */
+export const OLDER_SESSIONS = "Not available for older sessions";
+
 export const TRAJECTORY_LANES: readonly Lane[] = ["input", "model", "tools"];
 
 const EVENT_KINDS: ReadonlySet<string> = new Set(["USER", "ASSISTANT", "TOOL", "CONTEXT"]);
@@ -145,6 +148,7 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
     ...event,
     ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
     ...(decision.length > 0 ? { decision } : {}),
+    ...(record["legacy"] === true ? { legacy: true } : {}),
   };
 }
 
@@ -369,8 +373,21 @@ export function rowClass(event: TrajectoryEvent): RowClass {
   return "input";
 }
 
+/** isOlderSession tells a row whose timing was never recorded (old session). */
+export function isOlderSession(event: TrajectoryEvent): boolean {
+  return event.legacy === true;
+}
+
+/** olderSessionRow is the one neutral row an old-session row shows instead of timing and tokens. */
+export function olderSessionRow(event: TrajectoryEvent): DetailRow | null {
+  return isOlderSession(event) ? { label: "Timing", value: OLDER_SESSIONS, missing: true } : null;
+}
+
 /** hasDuration tells whether the row type can have a duration at all. */
 export function hasDuration(event: TrajectoryEvent): boolean {
+  if (isOlderSession(event)) {
+    return false;
+  }
   const kind = rowClass(event);
   return kind === "tool" || kind === "model" || kind === "live_step";
 }
@@ -383,7 +400,7 @@ export function hasDuration(event: TrajectoryEvent): boolean {
  */
 export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
   const kind = rowClass(event);
-  if (kind !== "tool" && kind !== "model") {
+  if ((kind !== "tool" && kind !== "model") || isOlderSession(event)) {
     return [];
   }
   const timing = event.timing;
@@ -413,7 +430,7 @@ export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
  * tokens and get none.
  */
 export function tokenRows(event: TrajectoryEvent): readonly DetailRow[] {
-  if (rowClass(event) !== "model") {
+  if (rowClass(event) !== "model" || isOlderSession(event)) {
     return [];
   }
   const tokens = readTrajectoryTokens(event.tokens);
@@ -442,6 +459,9 @@ export function decisionRow(event: TrajectoryEvent): DetailRow | null {
 
 /** hasStart tells whether the row type has a start time (a refused row never ran). */
 export function hasStart(event: TrajectoryEvent): boolean {
+  if (isOlderSession(event) && event.start === null) {
+    return false;
+  }
   return rowClass(event) !== "refused";
 }
 
