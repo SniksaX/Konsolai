@@ -22,4 +22,11 @@ The web page was audited end to end against a running server before this release
 - Questions show one clear primary choice while they wait and fold into one line once answered; an approved plan shows once.
 - Konsolai installs no shell hook. If an editor terminal starts a turn on its own, check your shell startup file for a line like `kns ="konsolai"` (the space before `=` runs the alias); Konsolai now ignores input made only of terminal control codes.
 
+New session, files and sidebar:
+
+- A new session asks where it works first: pick a project or choose another folder. The session works only in that folder, never in the folder the server was started from.
+- Type `@` in the message box to pick a file or folder of the session's folder. A picked file is a chip above the box and a link in the sent message; click it to open the file in the right panel.
+- The sidebar is simpler: a Workspaces list of folder rows with short ages, a search button and an Open folder button. Collapse all and Expand all are gone.
+- File previews read only from projects Konsolai knows, never from a path in the request. Folders you open are remembered by the running server only, so after a restart Konsolai registers them again when you use them.
+
 Upgrade with the same install path you used for v0.7.0; the embedded web build is in the binary.
