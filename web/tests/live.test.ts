@@ -843,7 +843,7 @@ test("reduceLive: tool_output appends per tool, caps and marks truncation", () =
   assert.equal(same, flagged);
 });
 
-test("reduceLive: file_changed feeds the live Changes view and activity", () => {
+test("reduceLive: file_changed feeds the live Changes view, not the activity rows", () => {
   let state = replay([frame("turn_started", { session: "s1" })], NOW);
   const change = {
     path: "internal/upload/worker.go",
@@ -867,7 +867,8 @@ test("reduceLive: file_changed feeds the live Changes view and activity", () => 
     truncated: false,
     originalBytes: 80,
   });
-  assert.match(state.activity[0]?.meta ?? "", /\+3 −1/);
+  // 0.7.1 A5: a file change is never a work row of its own.
+  assert.equal(state.activity.length, 0);
   // A second frame for the same path replaces the row instead of duplicating.
   state = reduceLive(state, frame("file_changed", { ...change, lines_added: 5 }), { now: NOW + 2 });
   assert.equal(state.liveFileChanges.length, 1);
