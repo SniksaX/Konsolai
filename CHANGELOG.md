@@ -1,3 +1,12 @@
+## v0.7.2
+
+### Changed
+- The Trajectory view shows a field only when a row can have it: tool rows have no first-token, generation, throughput or token rows, user messages have no tokens, schema or empty result, an exit code shows only on rows that recorded one, reasoning and reasoning tokens show only when the provider reported them, first token and generation time show only for streamed calls, and the stored finish summary (no provider call) has no tokens, timing, duration or tool-call block. "not recorded" now means a value that should exist is missing.
+- User, context and finish-summary rows take their start time from the stored message time.
+- A refused tool row shows its decision as "denied: <reason>" (the same reason the chat row shows, or "denied") and no start, duration, timing or exit code, live and after a reload.
+- Rows stored before timing was recorded (model rows in a turn with no recorded call, tool rows with no start time) show one "Not available for older sessions" label instead of one "not recorded" per field; an old shell row shows no exit code.
+- Live trajectory rows carry their turn and step (the turn number follows the stored turns), keep the shell exit code, use the server start time for the turn and each tool, compute throughput like the stored view, and title tools with the stored rule (tool and target) and their schema.
+
 ## v0.7.1
 
 ### Added
