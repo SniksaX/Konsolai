@@ -1,28 +1,30 @@
 {
- "current": "/work/launch",
- "workspaces": [
-  {
-   "path": "/work/launch",
-   "name": "launch",
-   "last_activity": "2026-12-05T15:29:21Z",
-   "current": true,
-   "sessions": []
-  },
-  {
-   "path": "/work/projy",
-   "name": "projy",
-   "last_activity": "2026-12-05T14:58:02Z",
-   "current": false,
-   "sessions": [
+  "current": "/work/launch",
+  "workspaces": [
     {
-     "id": "75568a96-9a88-4e87-8b81-a1787ec6e286",
-     "title": "bulk: scaffold the routes",
-     "status": "finished",
-     "age_ms": 1879177,
-     "updated_at": "2026-12-05T14:58:02Z",
-     "approval_mode": "ask"
+      "id": "w9e6c11b17e7838cb",
+      "path": "/work/launch",
+      "name": "launch",
+      "last_activity": "2026-12-05T15:29:21Z",
+      "current": true,
+      "sessions": []
+    },
+    {
+      "id": "wcd06e8ad57e93e58",
+      "path": "/work/projy",
+      "name": "projy",
+      "last_activity": "2026-12-05T14:58:02Z",
+      "current": false,
+      "sessions": [
+        {
+          "id": "75568a96-9a88-4e87-8b81-a1787ec6e286",
+          "title": "bulk: scaffold the routes",
+          "status": "finished",
+          "age_ms": 1879177,
+          "updated_at": "2026-12-05T14:58:02Z",
+          "approval_mode": "ask"
+        }
+      ]
     }
-   ]
-  }
- ]
+  ]
 }
