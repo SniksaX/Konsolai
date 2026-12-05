@@ -84,3 +84,22 @@ test("v071 layout: the grid reads the widths, the overlay layout is unchanged", 
   assert.match(css, /@media \(max-width: 900px\) \{[^@]*\.resize-handle \{\s*display: none;/);
   assert.match(css, /\.right-panel \{\s*position: fixed;\s*inset: 0 0 0 auto;\s*width: min\(420px, 100vw\);/);
 });
+
+test("v071 layout: the chat column shrinks with the main column when the panels widen", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  // E2E at 1440px with the sidebar at 440 and the panel at 380: main was 620px
+  // but the chat column's implicit auto grid column kept the 823px min-content
+  // width of the nowrap summary rows, and the composer slid under the panel.
+  assert.match(css, /\.chat-column \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+});
+
+test("v071 layout: the file view path keeps its own row in a narrow panel", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  // E2E at a 320px panel: back, icon, language badge and four actions left the
+  // path 0px wide and the badge overlapped the Changes button.
+  assert.match(css, /\.file-view__header \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.file-view__title \{[^}]*order: 2;[^}]*flex-basis: 100%;/);
+  assert.match(css, /\.file-view__actions \{[^}]*margin-left: auto;/);
+});
