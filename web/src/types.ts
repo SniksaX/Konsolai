@@ -264,6 +264,8 @@ export interface TrajectoryEvent {
   readonly timing?: TrajectoryTiming | null;
   readonly reasoning?: string | null;
   readonly tool_calls?: readonly TrajectoryToolCall[] | null;
+  /** v0.7.2: the process exit status of a tool row, absent when it has none. */
+  readonly exit_code?: number | null;
 }
 
 export interface TrajectoryResponse {
