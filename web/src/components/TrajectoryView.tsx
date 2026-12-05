@@ -447,7 +447,10 @@ export function TrajectoryView({
                   </span>
                   <span className="event-row__result">{resultText(event)}</span>
                 </span>
-                <span className="muted event-row__tokens">{tokenText(event)}</span>
+                {/* A25: tool calls and user messages spend no tokens; model steps keep the cell. */}
+                {event.kind !== "ASSISTANT" && readTrajectoryTokens(event.tokens) === null ? null : (
+                  <span className="muted event-row__tokens">{tokenText(event)}</span>
+                )}
               </button>
             </li>
           ))}
