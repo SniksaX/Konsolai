@@ -9,7 +9,8 @@
       "event": "turn_started",
       "data": {
         "data": {
-          "session": "session-1"
+          "session": "session-1",
+          "started_at": "started-at"
         },
         "type": "turn_started",
         "version": 1
@@ -203,7 +204,10 @@
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "plan: write a file",
+          "target": "write a file",
           "tool": "propose_plan"
         },
         "type": "tool_started",
