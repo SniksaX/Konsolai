@@ -17,6 +17,8 @@ const workspaceSessionCap = 100
 // workspaceJSON is one workspace row. Sessions use the same shape as the
 // existing session list rows (sessionRow in server.go).
 type workspaceJSON struct {
+	// ID is the opaque project id the @ routes take instead of a path.
+	ID           string       `json:"id"`
 	Path         string       `json:"path"`
 	Name         string       `json:"name"`
 	LastActivity string       `json:"last_activity"`
@@ -99,6 +101,7 @@ func (s *Server) workspacesHTTP(w http.ResponseWriter, r *http.Request) {
 			last = time.Now()
 		}
 		out = append(out, workspaceOut{workspaceJSON{
+			ID:   workspaceID(path),
 			Path: path, Name: filepath.Base(path),
 			LastActivity: last.UTC().Format(time.RFC3339),
 			Current:      path == current,
