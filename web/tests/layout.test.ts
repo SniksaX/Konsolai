@@ -79,6 +79,9 @@ test("Q3 the shell div only has the documented direct children", () => {
   const region = source.slice(start, end);
   const allowedTags = new Set(["a", "Sidebar", "button", "main", "RightPanel"]);
   const allowedConditionals = new Set([
+    // 0.7.1 A13: the resize handles, positioned out of the grid.
+    "sidebarOpen",
+    "panelOpen",
     "settingsOpen",
     "pickerOpen",
     "regenFilesChanged",
