@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { ApiClient, ApiError, describeApiError } from "../src/api";
+import { readOpenedWorkspace } from "../src/workspace";
 
 function withFetch(impl: typeof fetch, run: () => Promise<void>): Promise<void> {
   const original = globalThis.fetch;
@@ -516,7 +517,9 @@ test("mention links: the panel reads a picked file from the workspace route", as
   const captured = loadJSON<{
     read: { status: number; body: { path: string; text: string } };
     climb: { status: number; body: unknown };
+    unknown: { status: number; body: unknown };
   }>("mention-file.json");
+  const project = loadJSON<{ body: { id: string } }>("workspace-open.json").body.id;
   const urls: string[] = [];
   const answer = (status: number, body: unknown) =>
     (async (input: RequestInfo | URL) => {
@@ -524,12 +527,39 @@ test("mention links: the panel reads a picked file from the workspace route", as
       return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     }) as typeof fetch;
   await withFetch(answer(captured.read.status, captured.read.body), async () => {
-    const file = await workspaceFetchFile("/work/projz")("ignored", "src/db.ts");
+    const file = await workspaceFetchFile(project)("ignored", "src/db.ts");
     assert.equal(file.path, "src/db.ts");
     assert.equal(file.text, captured.read.body.text);
   });
-  assert.deepEqual(urls, ["/api/files/read?workspace=%2Fwork%2Fprojz&path=src%2Fdb.ts"]);
+  assert.deepEqual(urls, [`/api/files/read?project=${project}&path=src%2Fdb.ts`]);
   await withFetch(answer(captured.climb.status, captured.climb.body), async () => {
-    await assert.rejects(workspaceFetchFile("/work/projz")("ignored", "../projy/x"), /Invalid file path/);
+    await assert.rejects(workspaceFetchFile(project)("ignored", "../projy/x"), /Invalid file path/);
   });
+  // An id the server does not know is the same plain refusal.
+  await withFetch(answer(captured.unknown.status, captured.unknown.body), async () => {
+    await assert.rejects(workspaceFetchFile("w0000000000000000")("ignored", "src/db.ts"), /Invalid file path/);
+  });
+});
+
+// The @ calls reach the server by project id; the client never sends a path.
+test("project ids: the client asks for mentions and registers folders by id", async () => {
+  const opened = loadJSON<{ status: number; body: unknown }>("workspace-open.json");
+  const mentions = loadJSON<{ root: { status: number; body: unknown } }>("mentions.json");
+  const calls: { url: string; method: string; body: string }[] = [];
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : "" });
+    const answer = url.includes("/api/workspaces/open") ? opened : mentions.root;
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  await withFetch(impl, async () => {
+    const client = new ApiClient();
+    const body = await client.openWorkspace("/work/projz");
+    assert.deepEqual(readOpenedWorkspace(body), { id: (opened.body as { id: string }).id, path: "/work/projz", name: "projz" });
+    await client.fileMentions((opened.body as { id: string }).id, "");
+  });
+  assert.equal(calls[0]?.method, "POST");
+  assert.equal(calls[0]?.url, "/api/workspaces/open");
+  assert.deepEqual(JSON.parse(calls[0]?.body ?? "{}"), { path: "/work/projz" });
+  assert.equal(calls[1]?.url, `/api/files/mentions?project=${(opened.body as { id: string }).id}&q=`);
 });
