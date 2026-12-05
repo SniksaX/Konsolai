@@ -73,7 +73,7 @@ import {
 } from "./history";
 import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./session";
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
-import { readWorkspaces } from "./workspace";
+import { mergeOpenedFolders, readOpenedFolders, readWorkspaces, rememberOpenedFolder } from "./workspace";
 import {
   configKeyValue,
   probeStatusText,
@@ -291,6 +291,18 @@ function sidebarStorage(): SidebarStorageLike | null {
   }
 }
 
+/** safeLocalStorage is window.localStorage, or null where reading it throws. */
+function safeLocalStorage(): Storage | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
   const [client, setClient] = React.useState<WebClient | null>(null);
@@ -391,6 +403,12 @@ export function App(): React.ReactElement {
   const regenSnapshotRef = React.useRef<{ readonly sessionId: string; readonly messages: readonly Message[] } | null>(null);
   // R5/R9/R11: workspace picker, settings page, themes.
   const [workspaceData, setWorkspaceData] = React.useState<WorkspacesLike | null>(null);
+  // 0.7.1 A12: folders this viewer opened show as projects at once (persisted
+  // in localStorage), and the chosen one is where new sessions start.
+  const [openedFolders, setOpenedFolders] = React.useState<readonly string[]>(() =>
+    typeof window !== "undefined" ? readOpenedFolders(safeLocalStorage()) : [],
+  );
+  const [chosenWorkspace, setChosenWorkspace] = React.useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [settingsSection, setSettingsSection] = React.useState<SettingsSection>("config");
@@ -634,12 +652,16 @@ export function App(): React.ReactElement {
   }, []);
 
   // R5: workspaces group sessions by their cwd; "current" starts new sessions.
-  const currentWorkspace = workspaceData?.current ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+  const mergedWorkspaces =
+    workspaceData === null && openedFolders.length === 0 && chosenWorkspace === null
+      ? null
+      : mergeOpenedFolders(workspaceData, openedFolders, chosenWorkspace);
+  const currentWorkspace = mergedWorkspaces?.current || (boot.phase === "ready" ? boot.bootstrap.cwd : "");
   const currentWorkspaceRef = React.useRef(currentWorkspace);
   currentWorkspaceRef.current = currentWorkspace;
   const sidebarProjects: readonly ProjectGroup[] = sidebarProjectsFor({
     readyProjects: boot.phase === "ready" ? boot.projects : null,
-    workspaceData,
+    workspaceData: mergedWorkspaces,
     optimistic: null,
   });
   const refreshWorkspaces = React.useCallback((): void => {
@@ -2016,25 +2038,9 @@ export function App(): React.ReactElement {
       if (path.length === 0) {
         return;
       }
-      setWorkspaceData((previous) =>
-        previous !== null
-          ? {
-              current: path,
-              workspaces: previous.workspaces.some((workspace) => workspace.path === path)
-                ? previous.workspaces.map((workspace) => ({ ...workspace, current: workspace.path === path }))
-                : [
-                    {
-                      path,
-                      name: path.split("/").filter((part) => part.length > 0).pop() ?? path,
-                      last_activity: "",
-                      current: true,
-                      sessions: [],
-                    },
-                    ...previous.workspaces,
-                  ],
-            }
-          : { current: path, workspaces: [] },
-      );
+      // 0.7.1 A12: the folder is a sidebar project now, and after a reload.
+      setOpenedFolders(rememberOpenedFolder(safeLocalStorage(), path));
+      setChosenWorkspace(path);
       newSession();
     },
     [newSession],
