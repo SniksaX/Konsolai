@@ -126,8 +126,6 @@ import { buildTurnSummary } from "./turnSummary";
 import {
   applyProjectPrefs,
   canNestProject,
-  collapseAllProjects,
-  expandAllProjects,
   readCollapsedProjects,
   toggleCollapsed,
   writeCollapsedProjects,
@@ -356,6 +354,7 @@ export function App(): React.ReactElement {
   const dingPlayerRef = React.useRef<DingPlayer | null>(null);
   const lastDingedQuestionRef = React.useRef<string | null>(null);
   const [session, setSession] = React.useState<SessionDetail | null>(null);
+  const [sidebarSearchOpen, setSidebarSearchOpen] = React.useState(false);
   const [sessionLoading, setSessionLoading] = React.useState(false);
   const [sessionError, setSessionError] = React.useState<string | null>(null);
   const [trajectory, setTrajectory] = React.useState<TrajectoryResponse | null>(null);
@@ -2501,6 +2500,9 @@ export function App(): React.ReactElement {
       }
       if (command && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        // The search field lives behind the Workspaces search button: open
+        // it (it focuses itself when it appears) or focus it if already open.
+        setSidebarSearchOpen(true);
         document.getElementById("session-search")?.focus();
         return;
       }
@@ -2894,15 +2896,8 @@ export function App(): React.ReactElement {
         onToggleProject={(path: string) => {
           setCollapsedProjects((previous) => toggleCollapsed(previous, path));
         }}
-        onCollapseAll={() => {
-          const paths = applyProjectPrefs(mergeOptimisticSession(sidebarProjects, optimisticSession), projectPrefs).map(
-            (project) => project.workspace ?? project.id,
-          );
-          setCollapsedProjects(collapseAllProjects(paths));
-        }}
-        onExpandAll={() => {
-          setCollapsedProjects(expandAllProjects());
-        }}
+        searchOpen={sidebarSearchOpen}
+        onSearchOpenChange={setSidebarSearchOpen}
       />
       <button
         type="button"
