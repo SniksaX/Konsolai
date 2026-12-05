@@ -125,6 +125,36 @@ export function IconFolder({ size = 15, className }: IconProps): React.ReactElem
   );
 }
 
+/** IconFolderOpen marks an expanded project in the sidebar. */
+export function IconFolderOpen({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M3 19V6h7l2 2h7v3" />
+      <path d="M3 19l3-8h16l-3 8z" />
+    </svg>
+  );
+}
+
+/** IconFolderPlus opens another folder as a workspace. */
+export function IconFolderPlus({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <path d="M3 6h7l2 2h9v11H3z" />
+      <path d="M12 11v5M9.5 13.5h5" />
+    </svg>
+  );
+}
+
+/** IconSidebar shows or hides the sessions sidebar. */
+export function IconSidebar({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+    </svg>
+  );
+}
+
 export function IconTerminal({ size = 15, className }: IconProps): React.ReactElement {
   return (
     <svg {...svgProps(size, className)}>
