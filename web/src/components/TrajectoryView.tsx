@@ -7,8 +7,12 @@ import {
   DEFAULT_TRAJECTORY_FILTERS,
   detailTabsFor,
   eventKindLabel,
+  exitCodeRow,
   filterEvents,
+  hasDuration,
+  hasReasoning,
   laneRows,
+  listResultText,
   NOT_RECORDED,
   payloadText,
   previewText,
@@ -16,6 +20,7 @@ import {
   readTrajectoryResponse,
   readTrajectoryTokens,
   resultText,
+  rowClass,
   schemaText,
   timelineWindow,
   timingRows,
@@ -128,29 +133,36 @@ function Detail({
   const activeTab = tabs.some((item) => item.id === tab) ? tab : "summary";
   const timing = timingRows(event);
   const tokens = tokenRows(event);
+  const exitCode = exitCodeRow(event);
+  const duration = durationText(event, live, now);
   let body: React.ReactNode;
   if (activeTab === "summary") {
+    const rows: DetailRow[] = [
+      { label: "Turn / step", value: turnStepLabel(event), missing: false },
+      { label: "Lane", value: laneLabel(event.lane), missing: false },
+      { label: "Kind", value: eventKindLabel(event), missing: false },
+      { label: "Started", value: event.start === null ? NOT_RECORDED : formatTimestamp(event.start), missing: event.start === null },
+    ];
+    if (hasDuration(event)) {
+      rows.push({ label: "Duration", value: duration, missing: duration === NOT_RECORDED });
+    }
+    if (exitCode !== null) {
+      rows.push(exitCode);
+    }
+    rows.push(...tokens);
+    const result = listResultText(event);
     body = (
       <>
         <TextBlock label="Summary" value={event.summary} />
-        <DetailRows
-          rows={[
-            { label: "Turn / step", value: turnStepLabel(event), missing: false },
-            { label: "Lane", value: laneLabel(event.lane), missing: false },
-            { label: "Kind", value: eventKindLabel(event), missing: false },
-            { label: "Started", value: event.start === null ? NOT_RECORDED : formatTimestamp(event.start), missing: event.start === null },
-            { label: "Duration", value: durationText(event, live, now), missing: durationText(event, live, now) === NOT_RECORDED },
-            ...(kind === "model" ? tokens : []),
-          ]}
-        />
+        <DetailRows rows={rows} />
         {kind === "tool" ? (
           <>
             <TextBlock label="Result preview" value={resultText(event)} />
             <TextBlock label="Schema" value={schemaText(event)} />
           </>
         ) : null}
-        {kind === "model" ? <TextBlock label="Reasoning" value={reasoningText(event)} /> : null}
-        {kind === "other" ? <TextBlock label="Result" value={resultText(event)} /> : null}
+        {hasReasoning(event) ? <TextBlock label="Reasoning" value={reasoningText(event)} /> : null}
+        {kind === "other" && result !== null ? <TextBlock label="Result" value={result} /> : null}
       </>
     );
   } else if (activeTab === "payload") {
@@ -173,21 +185,24 @@ function Detail({
       <>
         <h4 className="inspector__section-title">Request timing</h4>
         <DetailRows rows={timing} />
-        <h4 className="inspector__section-title">Tokens</h4>
-        <DetailRows rows={tokens} />
+        {tokens.length > 0 ? (
+          <>
+            <h4 className="inspector__section-title">Tokens</h4>
+            <DetailRows rows={tokens} />
+          </>
+        ) : null}
       </>
     );
   } else {
-    // Model Raw tab: thinking block, tool-call blocks and request details.
+    // Model Raw tab: thinking block, tool-call blocks and request details;
+    // a block the call did not produce is absent.
     const calls = event.tool_calls ?? [];
     body = (
       <>
-        <TextBlock label="Reasoning / thinking" value={reasoningText(event)} />
-        <section className="inspector__section" aria-label="Tool-call blocks">
-          <h4>Tool-call blocks</h4>
-          {calls.length === 0 ? (
-            <p className="muted">{NOT_RECORDED}</p>
-          ) : (
+        {hasReasoning(event) ? <TextBlock label="Reasoning / thinking" value={reasoningText(event)} /> : null}
+        {calls.length > 0 ? (
+          <section className="inspector__section" aria-label="Tool-call blocks">
+            <h4>Tool-call blocks</h4>
             <ul className="inspector__calls">
               {calls.map((call, index) => (
                 <li key={`${call.id}-${index}`}>
@@ -196,12 +211,20 @@ function Detail({
                 </li>
               ))}
             </ul>
-          )}
-        </section>
-        <h4 className="inspector__section-title">Request timing</h4>
-        <DetailRows rows={timing} />
-        <h4 className="inspector__section-title">Tokens</h4>
-        <DetailRows rows={tokens} />
+          </section>
+        ) : null}
+        {timing.length > 0 ? (
+          <>
+            <h4 className="inspector__section-title">Request timing</h4>
+            <DetailRows rows={timing} />
+          </>
+        ) : null}
+        {tokens.length > 0 ? (
+          <>
+            <h4 className="inspector__section-title">Tokens</h4>
+            <DetailRows rows={tokens} />
+          </>
+        ) : null}
         <TextBlock label="Preview" value={previewText(event)} />
       </>
     );
@@ -443,14 +466,13 @@ export function TrajectoryView({
                 <span className="event-row__body">
                   <span className="event-row__summary">{event.summary}</span>
                   <span className="event-row__meta">
-                    {turnStepLabel(event)} · {laneLabel(event.lane)} · {durationText(event, live, nowMs)}
+                    {turnStepLabel(event)} · {laneLabel(event.lane)}
+                    {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
                   </span>
-                  <span className="event-row__result">{resultText(event)}</span>
+                  {listResultText(event) !== null ? <span className="event-row__result">{listResultText(event)}</span> : null}
                 </span>
-                {/* A25: tool calls and user messages spend no tokens; model steps keep the cell. */}
-                {event.kind !== "ASSISTANT" && readTrajectoryTokens(event.tokens) === null ? null : (
-                  <span className="muted event-row__tokens">{tokenText(event)}</span>
-                )}
+                {/* A25: only a model call spends tokens; tool, input and no-call rows have no cell. */}
+                {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
               </button>
             </li>
           ))}
