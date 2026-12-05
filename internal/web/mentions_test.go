@@ -90,7 +90,7 @@ func TestMentionsStayInsideTheWorkspace(t *testing.T) {
 			t.Fatalf("system workspace: %d %s, want 403", resp.StatusCode, raw)
 		}
 	}
-	if resp, raw := site.r5Do(http.MethodPost, "/api/files/mentions?workspace="+pathQuery(work), nil, false); resp.StatusCode != http.StatusMethodNotAllowed {
+	if resp, raw := site.r5Do(http.MethodPost, "/api/files/mentions?workspace="+pathQuery(work), nil, true); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST: %d %s, want 405", resp.StatusCode, raw)
 	}
 }
