@@ -1,4 +1,4 @@
-# Konsolai v0.7.2 backlog
+# Backlog
 
 Items found or deferred while shipping v0.7.1. None of them blocks v0.7.1.
 
