@@ -9,7 +9,8 @@
       "event": "turn_started",
       "data": {
         "data": {
-          "session": "session-1"
+          "session": "session-1",
+          "started_at": "started-at"
         },
         "type": "turn_started",
         "version": 1
@@ -203,7 +204,10 @@
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
+          "path": "",
+          "started_at": "started-at",
           "summary": "plan: write a Makefile",
+          "target": "write a Makefile",
           "tool": "propose_plan"
         },
         "type": "tool_started",
@@ -311,7 +315,10 @@
           "in_plan": true,
           "mode": "mutating",
           "notes": true,
+          "path": "Makefile",
+          "started_at": "started-at",
           "summary": "write Makefile (12 B, new)",
+          "target": "Makefile",
           "tool": "write_file"
         },
         "type": "tool_started",
