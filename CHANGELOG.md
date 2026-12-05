@@ -7,6 +7,10 @@
 - Rows stored before timing was recorded (model rows in a turn with no recorded call, tool rows with no start time) show one "Not available for older sessions" label instead of one "not recorded" per field; an old shell row shows no exit code.
 - Live trajectory rows carry their turn and step (the turn number follows the stored turns), keep the shell exit code, use the server start time for the turn and each tool, compute throughput like the stored view, and title tools with the stored rule (tool and target) and their schema.
 
+### Fixed
+- REPL: fix a data race between the welcome banner and the probe updater
+
+
 ## v0.7.1
 
 ### Added
