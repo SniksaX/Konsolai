@@ -325,15 +325,21 @@ test("v071 render: trajectory tool rows carry no token cell; model rows keep the
       onBackToChat: () => undefined,
     }),
   );
-  const rows = html.split('class="event-row').slice(1);
+  const rows = html
+    .split(/class="event-row(?: event-row--selected)?"/)
+    .slice(1)
+    .map((row) => row.slice(0, row.indexOf("</button>")));
   const tools = rows.filter((row) => row.includes(">TOOL<"));
+  const users = rows.filter((row) => row.includes(">USER<"));
   const models = rows.filter((row) => row.includes(">MODEL<"));
-  assert.ok(tools.length >= 8 && models.length >= 1);
-  // A25: a tool call spends no tokens; "tokens not recorded" on every tool was noise.
-  for (const row of tools) {
+  assert.ok(tools.length >= 8 && users.length === 2 && models.length >= 1);
+  // A25: a tool call or a user message spends no tokens; "tokens not
+  // recorded" on each of them was noise. A model step keeps its cell, and
+  // still says "not recorded" when its tokens really were not.
+  for (const row of [...tools, ...users]) {
     assert.equal(row.includes("event-row__tokens"), false);
   }
-  assert.equal(html.includes("tokens not recorded"), false);
+  assert.ok(models.every((row) => row.includes("event-row__tokens")));
   assert.ok(models.some((row) => /event-row__tokens">[^<]*prompt/.test(row)));
 });
 
