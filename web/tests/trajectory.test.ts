@@ -190,12 +190,18 @@ test("G3 payload/result/schema/reasoning/timing rows never invent data", () => {
     ],
   );
   assert.match(timing[0]?.value ?? "", /2026/);
-  const missingTiming = timingRows(event({ start: null, duration_ms: null }));
+  // A tool row should have a start and a duration: missing ones are "not
+  // recorded"; it never has the model-only rows.
+  const missingTiming = timingRows(event({ kind: "TOOL", lane: "tools", start: null, duration_ms: null }));
   assert.equal(missingTiming[1]?.value, NOT_RECORDED);
-  assert.equal(missingTiming[2]?.missing, true);
+  assert.equal(missingTiming.length, 2);
+  // A user message has no timing rows at all.
+  assert.deepEqual(timingRows(event({ start: null, duration_ms: null })), []);
   const tokenRowsModel = tokenRows(model);
   assert.deepEqual(tokenRowsModel.map((row) => row.value), ["100", "40", "10"]);
-  assert.equal(tokenRows(event({ tokens: null }))[0]?.missing, true);
+  // A model call whose provider sent no usage: prompt/completion should exist.
+  assert.equal(tokenRows(event({ kind: "ASSISTANT", lane: "model", tokens: null, timing: model.timing ?? null }))[0]?.missing, true);
+  assert.deepEqual(tokenRows(event({ tokens: null })), []);
   assert.equal(previewText(model).includes("read_file"), true);
 });
 
@@ -212,10 +218,10 @@ test("G3 detail tabs differ for tool, model and plain events", () => {
     "Preview",
     "Raw",
   ]);
+  // A user message with no result has no Result tab.
   assert.deepEqual(detailTabsFor(EVENTS[0] as TrajectoryEvent).map((tab) => tab.label), [
     "Summary",
     "Payload",
-    "Result",
   ]);
   assert.deepEqual(detailTabsFor(null), []);
 });
