@@ -127,6 +127,9 @@ type Message struct {
 	ToolCallID    string
 	TokenEstimate int
 	CWD           string
+	// CreatedAt is the stored row time. It is set by the load functions and
+	// ignored by AppendMessage (the column defaults to now()).
+	CreatedAt time.Time
 }
 
 type ActionIn struct {
@@ -663,7 +666,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, '')
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
 		FROM messages WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages: %w", err)
@@ -672,7 +675,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
 			return nil, fmt.Errorf("store: scan message: %w", err)
 		}
 		out = append(out, m)
@@ -695,7 +698,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, '')
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
 		FROM messages
 		WHERE session_id = $1::uuid AND ($3 = 0 OR seq < $3)
 		ORDER BY seq DESC
@@ -707,7 +710,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	var desc []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
 			return nil, false, fmt.Errorf("store: scan message: %w", err)
 		}
 		desc = append(desc, m)
