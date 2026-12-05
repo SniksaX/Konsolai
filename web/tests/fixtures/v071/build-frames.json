@@ -1,0 +1,1406 @@
+[
+ {
+  "id": "1",
+  "event": "turn_started",
+  "data": {
+   "data": {
+    "model": "good",
+    "role": "main",
+    "session": "a29ff36a-99b6-48ee-b36a-1d4d06cc4e31",
+    "started_at": "2026-12-05T14:57:06Z"
+   },
+   "type": "turn_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "2",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "MCP server fs is rooted outside this project"
+   }
+  }
+ },
+ {
+  "id": "3",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "label": "understanding",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "4",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "understanding",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "5",
+  "event": "notice",
+  "data": {
+   "version": 1,
+   "type": "notice",
+   "data": {
+    "level": "muted",
+    "text": "· build"
+   }
+  }
+ },
+ {
+  "id": "6",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "planning",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "7",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "8",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 3 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "9",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "10",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:06Z",
+    "duration_ms": 109,
+    "first_token_ms": 2,
+    "generation_ms": 61,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "name": "list_dir",
+      "arguments": "{\"path\":\".\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "11",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 10,
+    "elapsed_ms": 110
+   }
+  }
+ },
+ {
+  "id": "12",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "13",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_1",
+    "mode": "readonly",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:57:06.650605388Z",
+    "summary": "list .",
+    "target": ".",
+    "tool": "list_dir"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "14",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_1",
+    "name": "list_dir",
+    "ok": true,
+    "meta": "3 entries",
+    "duration_ns": 40587
+   }
+  }
+ },
+ {
+  "id": "15",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "planning",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "16",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "17",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "18",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 54 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "19",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:06Z",
+    "duration_ms": 138,
+    "first_token_ms": 1,
+    "generation_ms": 91,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_2",
+      "name": "propose_plan",
+      "arguments": "{\"summary\":\"Add a tiny db module and an app entry, then check them.\",\"steps\":[\"Write src/db.ts\",\"Write src/app.ts\",\"Run the checks\"],\"files\":[\"src/db.ts\",\"src/app.ts\"],\"commands\":[\"echo ok\",\"ls missing-dir\",\"sleep 5\"]}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "20",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 54,
+    "elapsed_ms": 139
+   }
+  }
+ },
+ {
+  "id": "21",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "22",
+  "event": "plan_shown",
+  "data": {
+   "version": 1,
+   "type": "plan_shown",
+   "data": {
+    "plan": {
+     "summary": "plan: Add a tiny db module and an app entry, then check them.",
+     "preview": "1. Write src/db.ts\n2. Write src/app.ts\n3. Run the checks\nfiles: src/db.ts, src/app.ts\ncommands: echo ok, ls missing-dir, sleep 5",
+     "steps": [
+      "Write src/db.ts",
+      "Write src/app.ts",
+      "Run the checks"
+     ],
+     "files": [
+      "src/db.ts",
+      "src/app.ts"
+     ],
+     "commands": [
+      "echo ok",
+      "ls missing-dir",
+      "sleep 5"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "id": "23",
+  "event": "confirm_required",
+  "data": {
+   "version": 1,
+   "type": "confirm_required",
+   "data": {
+    "question": {
+     "Kind": 0,
+     "Title": "plan: Add a tiny db module and an app entry, then check them.",
+     "Detail": "1. Write src/db.ts\n2. Write src/app.ts\n3. Run the checks\nfiles: src/db.ts, src/app.ts\ncommands: echo ok, ls missing-dir, sleep 5",
+     "Choices": [
+      "approve",
+      "reject",
+      "approve_all",
+      "quit"
+     ],
+     "Default": ""
+    }
+   }
+  }
+ },
+ {
+  "id": "24",
+  "event": "question",
+  "data": {
+   "data": {
+    "choices": [
+     {
+      "decision": "approve",
+      "label": "Yes"
+     },
+     {
+      "decision": "reject",
+      "label": "No"
+     },
+     {
+      "decision": "approve_all",
+      "label": "Yes for all"
+     },
+     {
+      "decision": "quit",
+      "label": "Quit"
+     }
+    ],
+    "default": "reject",
+    "detail": "1. Write src/db.ts\n2. Write src/app.ts\n3. Run the checks\nfiles: src/db.ts, src/app.ts\ncommands: echo ok, ls missing-dir, sleep 5",
+    "kind": "plan_approval",
+    "question_id": "q1796482626811515587-4",
+    "title": "plan: Add a tiny db module and an app entry, then check them."
+   },
+   "type": "question",
+   "version": 1
+  }
+ },
+ {
+  "id": "25",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_2",
+    "mode": "plan",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:57:06.814833509Z",
+    "summary": "plan: Add a tiny db module and an app entry, then check them.",
+    "target": "Add a tiny db module and an app entry, then check them.",
+    "tool": "propose_plan"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "26",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_2",
+    "name": "propose_plan",
+    "ok": true,
+    "meta": "plan",
+    "duration_ns": 3036
+   }
+  }
+ },
+ {
+  "id": "27",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "28",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "29",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 3 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "30",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 39 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "31",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:06Z",
+    "duration_ms": 138,
+    "first_token_ms": 1,
+    "generation_ms": 90,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_3",
+      "name": "write_file",
+      "arguments": "{\"path\":\"src/db.ts\",\"content\":\"export type Row = { id: number; name: string };\\n\\nexport function open(): Row[] {\\n  return [];\\n}\\n\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "32",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 39,
+    "elapsed_ms": 139
+   }
+  }
+ },
+ {
+  "id": "33",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "34",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_3",
+    "in_plan": true,
+    "mode": "mutating",
+    "notes": true,
+    "path": "src/db.ts",
+    "started_at": "2026-12-05T14:57:06.973179351Z",
+    "summary": "write src/db.ts (96 B, new)",
+    "target": "src/db.ts",
+    "tool": "write_file"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "35",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_3",
+    "name": "write_file",
+    "ok": true,
+    "meta": "96 B",
+    "duration_ns": 141325
+   }
+  }
+ },
+ {
+  "id": "36",
+  "event": "file_changed",
+  "data": {
+   "version": 1,
+   "type": "file_changed",
+   "data": {
+    "path": "src/db.ts",
+    "is_new": true,
+    "is_deleted": false,
+    "lines_added": 5,
+    "lines_removed": 0,
+    "diff": "--- a/src/db.ts\n+++ b/src/db.ts\n@@ -0,0 +1,5 @@\n+export type Row = { id: number; name: string };\n+\n+export function open(): Row[] {\n+  return [];\n+}\n",
+    "truncated": false,
+    "original_bytes": 149
+   }
+  }
+ },
+ {
+  "id": "37",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "38",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "39",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "40",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 24 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "41",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:06Z",
+    "duration_ms": 93,
+    "first_token_ms": 1,
+    "generation_ms": 45,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_4",
+      "name": "write_file",
+      "arguments": "{\"path\":\"src/app.ts\",\"content\":\"import { open } from \\\"./db\\\";\\n\\nconsole.log(open().length);\\n\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "42",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 24,
+    "elapsed_ms": 93
+   }
+  }
+ },
+ {
+  "id": "43",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "44",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "id": "call_4",
+    "in_plan": true,
+    "mode": "mutating",
+    "notes": true,
+    "path": "src/app.ts",
+    "started_at": "2026-12-05T14:57:07.081088261Z",
+    "summary": "write src/app.ts (58 B, new)",
+    "target": "src/app.ts",
+    "tool": "write_file"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "45",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_4",
+    "name": "write_file",
+    "ok": true,
+    "meta": "58 B",
+    "duration_ns": 144041
+   }
+  }
+ },
+ {
+  "id": "46",
+  "event": "file_changed",
+  "data": {
+   "version": 1,
+   "type": "file_changed",
+   "data": {
+    "path": "src/app.ts",
+    "is_new": true,
+    "is_deleted": false,
+    "lines_added": 3,
+    "lines_removed": 0,
+    "diff": "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -0,0 +1,3 @@\n+import { open } from \"./db\";\n+\n+console.log(open().length);\n",
+    "truncated": false,
+    "original_bytes": 111
+   }
+  }
+ },
+ {
+  "id": "47",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "48",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "49",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 4 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "50",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:07Z",
+    "duration_ms": 62,
+    "first_token_ms": 0,
+    "generation_ms": 15,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_5",
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"echo ok\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "51",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 4,
+    "elapsed_ms": 62
+   }
+  }
+ },
+ {
+  "id": "52",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "53",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "args": "echo ok",
+    "id": "call_5",
+    "mode": "readonly",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:57:07.157093361Z",
+    "summary": "run: echo ok",
+    "target": "echo ok",
+    "tool": "run_shell"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "54",
+  "event": "tool_output",
+  "data": {
+   "version": 1,
+   "type": "tool_output",
+   "data": {
+    "id": "call_5",
+    "delta": "ok\n",
+    "truncated": false
+   }
+  }
+ },
+ {
+  "id": "55",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_5",
+    "name": "run_shell",
+    "ok": true,
+    "meta": "exit 0",
+    "exit_code": 0,
+    "duration_ns": 4229645
+   }
+  }
+ },
+ {
+  "id": "56",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "57",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "58",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 6 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "59",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:07Z",
+    "duration_ms": 63,
+    "first_token_ms": 2,
+    "generation_ms": 14,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_6",
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"ls missing-dir\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "60",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 6,
+    "elapsed_ms": 63
+   }
+  }
+ },
+ {
+  "id": "61",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "62",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "args": "ls missing-dir",
+    "id": "call_6",
+    "mode": "readonly",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:57:07.234013861Z",
+    "summary": "run: ls missing-dir",
+    "target": "ls missing-dir",
+    "tool": "run_shell"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "63",
+  "event": "tool_output",
+  "data": {
+   "version": 1,
+   "type": "tool_output",
+   "data": {
+    "id": "call_6",
+    "delta": "ls: cannot access 'missing-dir': No such file or directory\n",
+    "truncated": false
+   }
+  }
+ },
+ {
+  "id": "64",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_6",
+    "name": "run_shell",
+    "ok": false,
+    "meta": "exit 2",
+    "exit_code": 2,
+    "error": "ls: cannot access 'missing-dir': No such file or directory",
+    "duration_ns": 3519140
+   }
+  }
+ },
+ {
+  "id": "65",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "thinking",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "66",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "67",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 4 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "68",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:07Z",
+    "duration_ms": 64,
+    "first_token_ms": 1,
+    "generation_ms": 15,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_7",
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"sudo ls\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "69",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 4,
+    "elapsed_ms": 64
+   }
+  }
+ },
+ {
+  "id": "70",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "71",
+  "event": "tool_rejected",
+  "data": {
+   "data": {
+    "args": "sudo ls",
+    "id": "call_7",
+    "outcome": "blocked",
+    "path": "",
+    "reason": "denied by rule privilege: sudo ls",
+    "target": "sudo ls",
+    "tool": "run_shell"
+   },
+   "type": "tool_rejected",
+   "version": 1
+  }
+ },
+ {
+  "id": "72",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "working",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "73",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "74",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 8 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "75",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:07Z",
+    "duration_ms": 62,
+    "first_token_ms": 1,
+    "generation_ms": 15,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_8",
+      "name": "run_shell",
+      "arguments": "{\"cmd\":\"sleep 5\",\"timeout_sec\":1}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "76",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 8,
+    "elapsed_ms": 63
+   }
+  }
+ },
+ {
+  "id": "77",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "78",
+  "event": "tool_started",
+  "data": {
+   "data": {
+    "args": "sleep 5",
+    "id": "call_8",
+    "in_plan": true,
+    "mode": "mutating",
+    "notes": true,
+    "path": "",
+    "started_at": "2026-12-05T14:57:07.384135003Z",
+    "summary": "run: sleep 5",
+    "target": "sleep 5",
+    "tool": "run_shell"
+   },
+   "type": "tool_started",
+   "version": 1
+  }
+ },
+ {
+  "id": "79",
+  "event": "tool_finished",
+  "data": {
+   "version": 1,
+   "type": "tool_finished",
+   "data": {
+    "id": "call_8",
+    "name": "run_shell",
+    "ok": false,
+    "meta": "timed out 1s",
+    "exit_code": -1,
+    "error": "timed out after 1s",
+    "duration_ns": 1001373480
+   }
+  }
+ },
+ {
+  "id": "80",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "thinking",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "81",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "waiting_first_token",
+    "tokens": 0,
+    "elapsed_ms": 0
+   }
+  }
+ },
+ {
+  "id": "82",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 10 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "83",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "label": "writing · 63 tok",
+    "on": true
+   }
+  }
+ },
+ {
+  "id": "84",
+  "event": "model_call",
+  "data": {
+   "version": 1,
+   "type": "model_call",
+   "data": {
+    "model": "fake-model",
+    "started_at": "2026-12-05T14:57:08Z",
+    "duration_ms": 153,
+    "first_token_ms": 1,
+    "generation_ms": 105,
+    "prompt_tokens": 1200,
+    "completion_tokens": 80,
+    "reasoning_tokens": null,
+    "reasoning": "",
+    "tool_calls": [
+     {
+      "id": "call_9",
+      "name": "finish",
+      "arguments": "{\"summary\":\"Added a db module and an app entry.\\n\\n## Changes\\n- `src/db.ts`: the row type and `open()`.\\n- `src/app.ts`: the entry.\\n\\n## Verification\\n- `echo ok` passed.\\n- `ls missing-dir` failed as expected.\\n\\n## Notes\\n- `sudo ls` was refused.\"}"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": "85",
+  "event": "model_status",
+  "data": {
+   "version": 1,
+   "type": "model_status",
+   "data": {
+    "phase": "streaming",
+    "tokens": 63,
+    "elapsed_ms": 153
+   }
+  }
+ },
+ {
+  "id": "86",
+  "event": "busy",
+  "data": {
+   "version": 1,
+   "type": "busy",
+   "data": {
+    "id": "agent-step",
+    "on": false
+   }
+  }
+ },
+ {
+  "id": "87",
+  "event": "answer_ended",
+  "data": {
+   "version": 1,
+   "type": "answer_ended",
+   "data": {
+    "text": "Added a db module and an app entry.\n\n## Changes\n- `src/db.ts`: the row type and `open()`.\n- `src/app.ts`: the entry.\n\n## Verification\n- `echo ok` passed.\n- `ls missing-dir` failed as expected.\n\n## Notes\n- `sudo ls` was refused.",
+    "kind": "final"
+   }
+  }
+ },
+ {
+  "id": "88",
+  "event": "stats_ready",
+  "data": {
+   "version": 1,
+   "type": "stats_ready",
+   "data": {
+    "stats": {
+     "steps": 9,
+     "rejects": 1,
+     "outside_plan": 0,
+     "max_step_ns": 153696959,
+     "prompt_tokens": 10800,
+     "completion_tokens": 720,
+     "model_time_ns": 891247627,
+     "tool_time_ns": 1009457015,
+     "intent": "build",
+     "serving": {
+      "name": "good",
+      "id": "fake-model",
+      "role": "main"
+     },
+     "pricing": {}
+    }
+   }
+  }
+ },
+ {
+  "id": "89",
+  "event": "turn_ended",
+  "data": {
+   "data": {
+    "status": "finished",
+    "exit_code": 0,
+    "duration_ms": 2558,
+    "prompt_tokens": 10800,
+    "completion_tokens": 720
+   },
+   "type": "turn_ended",
+   "version": 1
+  }
+ },
+ {
+  "id": "90",
+  "event": "stream_closed",
+  "data": {
+   "exit_code": 0,
+   "status": "finished"
+  }
+ }
+]
