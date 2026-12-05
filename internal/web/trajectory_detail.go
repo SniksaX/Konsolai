@@ -68,6 +68,33 @@ type trajectoryDetailEvent struct {
 	Timing        *trajectoryTiming     `json:"timing"`
 	Reasoning     *string               `json:"reasoning"`
 	ToolCalls     []event.ToolCallBlock `json:"tool_calls"`
+	// Decision is set on a refused tool row only: "denied: <reason>" with the
+	// same reason text the chat row shows, or "denied" when none was stored.
+	// A refused row never ran, so it has no start, duration or exit code.
+	Decision string `json:"decision,omitempty"`
+}
+
+// messageStart is the stored row time of a message, nil when unknown.
+func messageStart(m store.Message) *string {
+	if m.CreatedAt.IsZero() {
+		return nil
+	}
+	started := m.CreatedAt.UTC().Format(time.RFC3339)
+	return &started
+}
+
+// refusedDecision is the decision line of a refused action ("" when the action
+// was not refused): the reason is the one actionOutcome already gives the chat
+// row, so the trajectory shows nothing the chat does not.
+func refusedDecision(a store.ActionRow) string {
+	blocked, denied, waiting, _, reason := actionOutcome(a)
+	if !blocked && !denied && !waiting {
+		return ""
+	}
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return "denied: " + reason
+	}
+	return "denied"
 }
 
 // trajectoryItem is one stored row in sequence order: a message or an action.
@@ -258,6 +285,9 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 			}
 			ev := trajectoryDetailEvent{ID: "m" + strconv.Itoa(m.Seq), Summary: m.Content, Detail: m.Content}
 			ev.Turn, ev.Step = turn, step
+			// A message's own time is its stored row time; a model call below
+			// replaces it with the provider call's start.
+			ev.Start = messageStart(m)
 			switch m.Role {
 			case "user":
 				turn++
@@ -348,6 +378,12 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 		}
 		if len(ev.ToolCalls) == 0 {
 			ev.ToolCalls = []event.ToolCallBlock{{Name: a.Tool, Arguments: string(a.Args)}}
+		}
+		if decision := refusedDecision(a); decision != "" {
+			// A refused action never ran: no start, duration, timing or exit code.
+			ev.Decision = decision
+			appendEvent(ev)
+			continue
 		}
 		// New/recorded rows carry timing; a truly old row keeps both null.
 		if a.StartedAt != nil || a.ExitCode != nil {
