@@ -151,6 +151,10 @@ export interface ChatViewProps {
   readonly draft?: ComposerDraft;
   /** 0.7.1 A2: retry a failed turn with the same request. */
   readonly onRetry?: (text: string) => void;
+  /** A new session's chosen folder, named above its first message. */
+  readonly draftWorkspace?: { readonly name: string; readonly path: string };
+  /** Go back to the project chooser to pick another folder. */
+  readonly onChangeDraftWorkspace?: () => void;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -1457,6 +1461,8 @@ export function ChatView({
   now,
   draft,
   onRetry,
+  draftWorkspace,
+  onChangeDraftWorkspace,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
   // 0.7.1: follow new content while the reader is at the bottom; scrolling up
@@ -1682,6 +1688,19 @@ export function ChatView({
           <div className="session-intro">
             <h2>{title}</h2>
             <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
+            {draftWorkspace !== undefined ? (
+              <p className="session-intro__workspace">
+                <span>
+                  New session in <strong>{draftWorkspace.name}</strong>
+                </span>
+                <code className="session-intro__path">{draftWorkspace.path}</code>
+                {onChangeDraftWorkspace !== undefined ? (
+                  <button type="button" className="button button--ghost button--small" onClick={onChangeDraftWorkspace}>
+                    Change
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
           </div>
         ) : null}
         {turns.map((turn, index) => (
