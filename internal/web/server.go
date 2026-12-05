@@ -249,8 +249,21 @@ func (s *Server) traceHTTP(next http.Handler) http.Handler {
 			}()
 			next.ServeHTTP(recorder, r)
 		}()
+		if quietPoll(r.Method, r.URL.Path, recorder.status) {
+			return
+		}
 		trace.Info("http", "request", "method", r.Method, "path", r.URL.Path, "status", recorder.status, "ms", time.Since(started).Milliseconds())
 	})
+}
+
+// quietPoll is a successful background poll the page repeats every couple of
+// seconds; logging each one buried the useful lines (0.7.1 A17). A failed poll
+// is still traced.
+func quietPoll(method, path string, status int) bool {
+	if method != http.MethodGet || status >= 400 {
+		return false
+	}
+	return path == "/api/turns/active" || path == "/api/status"
 }
 
 // traceStatusWriter records the response status for the HTTP trace line.
@@ -686,9 +699,19 @@ type actionJSON struct {
 	// The output is capped in the API view only; the stored row is untouched.
 	OutputTruncated bool `json:"output_truncated"`
 	OutputBytes     int  `json:"output_bytes"`
+	// 0.7.1: the call id, the display target and the workspace-relative link
+	// path (toolCallView, shared with the live tool_started frame), the start
+	// time, and the plan-gate "waiting" state.
+	CallID    string `json:"call_id,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Path      string `json:"path,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	Waiting   bool   `json:"waiting,omitempty"`
 }
 
 type fileChangeJSON struct {
+	// Seq places the change in the conversation (turn attribution, 0.7.1).
+	Seq        int    `json:"seq"`
 	Path       string `json:"path"`
 	Existed    bool   `json:"existed"`
 	BeforeHash string `json:"before_hash"`
@@ -697,6 +720,11 @@ type fileChangeJSON struct {
 	// The diff is kept for the Changes view but capped in the API view only.
 	DiffTruncated bool `json:"diff_truncated"`
 	DiffBytes     int  `json:"diff_bytes"`
+	// Line counts of the full stored diff and the new/deleted flags.
+	Added     int  `json:"added"`
+	Removed   int  `json:"removed"`
+	IsNew     bool `json:"is_new"`
+	IsDeleted bool `json:"is_deleted"`
 }
 
 func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
