@@ -98,3 +98,36 @@ func TestV072TrajectoryRefusedDecision(t *testing.T) {
 		})
 	}
 }
+
+// v0.7.2: a row whose timing was never recorded is marked legacy (one neutral
+// label on the page); a recorded row and the no-call finish message are not.
+func TestV072TrajectoryLegacyRows(t *testing.T) {
+	started := time.Date(2026, 12, 5, 9, 2, 0, 0, time.UTC)
+	exit2 := 2
+	msgs := []store.Message{
+		{Seq: 1, Role: "user", Content: "old turn", CreatedAt: started},
+		{Seq: 2, Role: "assistant", Content: "old answer", CreatedAt: started},
+		{Seq: 5, Role: "user", Content: "new turn", CreatedAt: started},
+		{Seq: 6, Role: "assistant", Content: "with a call", CreatedAt: started},
+		{Seq: 8, Role: "assistant", Content: "final summary", CreatedAt: started},
+	}
+	acts := []store.ActionRow{
+		{Seq: 3, Tool: "run_shell", Args: []byte(`{"cmd":"ls"}`), Kind: "readonly", Decision: "auto", Output: "exit_code: 2"},
+		{Seq: 7, Tool: "run_shell", Args: []byte(`{"cmd":"ls"}`), Kind: "readonly", Decision: "auto", StartedAt: &started, ExitCode: &exit2, Output: "exit_code: 2"},
+	}
+	calls := []store.LLMCall{{Seq: 1, Turn: 2, Step: 1, Model: "m", StartedAt: started, DurationMS: 10}}
+	events := buildTrajectoryAt(msgs, acts, calls, "")
+	want := map[string]bool{"m1": false, "m2": true, "a3": true, "m5": false, "m6": false, "a7": false, "m8": false}
+	for _, ev := range events {
+		legacy, ok := want[ev.ID]
+		if !ok {
+			continue
+		}
+		if ev.Legacy != legacy {
+			t.Errorf("%s legacy = %v, want %v", ev.ID, ev.Legacy, legacy)
+		}
+		if ev.ID == "a3" && ev.ExitCode != nil {
+			t.Errorf("an old shell row must not get an exit code from its output")
+		}
+	}
+}
