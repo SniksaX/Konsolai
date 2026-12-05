@@ -340,8 +340,13 @@ test("v071 render: trajectory tool rows carry no token cell; model rows keep the
   for (const row of [...tools, ...users]) {
     assert.equal(row.includes("event-row__tokens"), false);
   }
-  assert.ok(models.every((row) => row.includes("event-row__tokens")));
+  // v0.7.2: the stored finish summary (m31) had no provider call, so it has
+  // no token cell; every row backed by a recorded call keeps its cell.
+  const withCall = models.filter((row) => !row.includes("Added a db module and an app entry"));
+  assert.equal(models.length - withCall.length, 1);
+  assert.ok(withCall.every((row) => row.includes("event-row__tokens")));
   assert.ok(models.some((row) => /event-row__tokens">[^<]*prompt/.test(row)));
+  assert.equal(models.find((row) => row.includes("Added a db module and an app entry"))?.includes("event-row__tokens"), false);
 });
 
 test("v071 render: a resize handle is a focusable vertical separator with its range", async () => {
