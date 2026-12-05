@@ -7,18 +7,38 @@
 - `konsolai web --trace` (or `KONSOLAI_TRACE=1`): one-line, redacted structured trace for HTTP, SSE, turns, provider calls, tools, store migrations/writes and configuration, written to stderr and a state-directory log whose path is printed once.
 - Every turn exit code is documented (0-6), and failed turns show a specific reason: `checks failed: <command> (exit N)`, `step limit reached (N steps)`, `stopped after rejected actions`, or `model stopped without finishing`. The reason persists on the session and survives a restart.
 - Shell actions record their real exit code, duration and display command, so Commands/Tests rows and the trajectory say `exit 1` instead of "failed" or "exit not recorded", and readonly and mutating runs behave the same.
+- The chat reads one turn at a time, oldest first: your message, one Work card, the answer and its footer. The page follows new output while you are at the bottom and offers "Jump to latest" when you scrolled up.
+- The Work card header states "Worked for 2.6s · 7 actions · 2 files · 4 commands" with an ok, failed or cancelled chip, ticking from the server start time while the turn runs. The run summary lists files in a table (grouped by folder above 8 files, with "Show all N") and commands with their duration and an exit, blocked or timeout chip.
+- The sessions sidebar and the Details panel resize from their inner edge by pointer or keyboard (arrows, Shift for bigger steps, Home and End), double-click restores the default width, and the widths are remembered in the page.
+- A folder opened with Open folder… shows in the sidebar at once, before any message, and stays after a reload.
 
 ### Changed
 - The final finish prompt asks for a one-line result plus Changes / Verification / Notes, written as a short report; answer and lookup turns keep free-form replies.
 - Connection-refused and unknown-host failures retry at most once without the long backoff, and a dead router host no longer triggers a second provider call sequence; timeouts and 5xx keep the previous backoff.
 - Tests and Commands statuses are decided only by the recorded exit code, never by words such as "fail" in the output. Commands with absolute paths show the workspace root as `.` and the home directory as `~`.
 - When a check command cannot reach a local service, the agent asks once (in the terminal or on the web page) whether to start it and retry, continue without the check, or stop, instead of retrying for minutes.
+- One row per tool call, built the same way live and after a reload: the row names its real target (file, folder or command), file rows link the real path, and a file change adds its +N/-M to the write row instead of a second row.
+- A plan-gate refusal is a muted "waiting for plan approval" row, a refused command is "blocked" with its reason, and a timed out command is "timeout"; "exit not recorded" only shows on rows saved by older versions.
+- A pending question is one card with a single primary choice and "Waiting for your answer"; once answered it folds into one muted line, and an approved plan shows once.
+- The web trace no longer logs busy and model status frames or successful polling; tool, provider, turn and error lines stay.
+- Trajectory tool rows are titled by tool and target (`write_file src/db.ts`) with a timing block, and only model steps show a token cell.
 
 ### Fixed
 - MCP filesystem tools can no longer write outside the session workspace: a write whose path resolves outside the project is refused before the call, recorded as blocked with the reason, an MCP server rooted outside the project is flagged once at turn start, and an approval with an outside target always asks even in Yes-for-all mode.
 - Failed turns keep the user message and a stable reason instead of showing an empty failed session; the reason is stored and cleared by the next successful turn.
 - The test suite honours `KONSOLAI_TEST_TIMEOUT_SCALE` in its long wall-clock waits, and piped/redirected stdout is plain text with no status badge or ANSI codes.
 - Tool traces and `turn create` name the same profile and model identifier; the web UI no longer prints raw JSON tool arguments anywhere.
+- The page's "main" and "fast" model labels resolve through the configured roles, so a config entry literally named `main` no longer takes over web turns, and tool steps stay on the main role.
+- The environment snapshot in the system prompt describes the session folder instead of the folder `konsolai web` was started from.
+- A failing fast model (unreachable, timeout, server error, broken tool call or empty output) retries that step once on the main model and traces the fallback; a missing fast model or embeddings model is quiet.
+- A request the page cannot send names its method, path and reason ("Could not reach the Konsolai server (POST /api/turns): the connection failed"), keeps your draft and offers Retry; a dropped event stream reattaches by itself.
+- A failed turn shows its reason with Retry inside that turn, an empty session shows no answer footer, the footer names the model that served the turn, and a session whose model failed at once no longer stays "active".
+- Stored turn statistics (duration, actions, files) are computed for every turn from its own user message, so a reload shows the same numbers as the live turn.
+- A reload reopens the session the tab was showing, or the most recent one, instead of the first session of the first project.
+- The run summary, Work rows, question cards and file view header are styled in every theme; a test now checks every class the page uses against the shipped stylesheet.
+- The chat column and composer shrink with the window or with wider side panels instead of sliding under the Details panel, and the file view keeps the file path visible in a narrow panel.
+- The REPL and one-shot requests ignore input made only of terminal control sequences (such as editor shell integration codes), so an opened terminal never starts a turn by itself.
+- The MCP "rooted outside this project" notice is one muted line inside the turn's Work card.
 
 ## v0.7.0
 
