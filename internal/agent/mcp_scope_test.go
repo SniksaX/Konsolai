@@ -95,13 +95,31 @@ func TestMCPWriteOutsideWorkspaceIsBlocked(t *testing.T) {
 	}
 	foundAction := false
 	for _, a := range rec.acts {
-		if a.Decision == "blocked" && a.IsError && strings.Contains(a.Output, wantReason) {
+		if !storedDecisionAllowed(a.Decision) {
+			// 0.7.1: Postgres refuses any other value (actions_decision_check,
+			// migration 0010) and the memory guard then disables the store for
+			// the whole process, so history silently stops being saved.
+			t.Fatalf("recorded decision %q is refused by the actions table", a.Decision)
+		}
+		if a.Decision == "invalid" && a.IsError && strings.Contains(a.Output, wantReason) {
 			foundAction = true
 		}
 	}
 	if !foundAction {
 		t.Fatalf("no recorded blocked action: %+v", rec.acts)
 	}
+}
+
+// storedDecisionAllowed mirrors the actions_decision_check constraint of
+// migration 0010 (the frozen schema): a recorded decision outside this list
+// fails the insert.
+func storedDecisionAllowed(decision string) bool {
+	switch decision {
+	case "approved", "approved_all", "auto", "rejected", "gate_blocked", "invalid",
+		"code_running_approved", "code_running_rejected", "code_running_refused":
+		return true
+	}
+	return false
 }
 
 // TestMCPWriteInsideWorkspaceIsAllowed proves the same tool keeps working when
