@@ -1235,6 +1235,17 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
   };
 }
 
+/**
+ * liveToolTitle is the trajectory title of a live tool row, by the server's
+ * rule (toolSummary): the tool and its display target, or the tool alone. The
+ * frame carries no raw arguments, so a call without a target shows its name.
+ */
+export function liveToolTitle(tool: string, target: string): string {
+  const name = tool.trim().length > 0 ? tool.trim() : "tool";
+  const shown = target.trim();
+  return shown.length > 0 ? `${name} ${shown}` : name;
+}
+
 /** serverTimeMs reads an RFC 3339 time sent by the server, or null. */
 function serverTimeMs(value: unknown): number | null {
   const text = str(value).trim();
@@ -1420,14 +1431,17 @@ function applyFrame(
       }
       const started = { ...activity, startedAtMs: serverTimeMs(data["started_at"]) ?? now };
       const flushed = state.activity.some((item) => item.id === activity.id) ? state : flushNarration(state, activity.tool);
-      const toolEvent = trajectoryEvent(
-        `live-tool-${activity.id}`,
-        "TOOL",
-        "tools",
-        activity.summary,
-        activity.summary,
-        iso(started.startedAtMs),
-      );
+      const toolEvent: TrajectoryEvent = {
+        ...trajectoryEvent(
+          `live-tool-${activity.id}`,
+          "TOOL",
+          "tools",
+          liveToolTitle(activity.tool, activity.target ?? ""),
+          activity.summary,
+          iso(started.startedAtMs),
+        ),
+        schema: activity.tool,
+      };
       return {
         ...flushed,
         activity: upsertActivity(state.activity, started),
@@ -1473,10 +1487,12 @@ function applyFrame(
       const baseEvent =
         existingEvent ??
         trajectoryEvent(`live-tool-${id}`, "TOOL", "tools", activity.summary, activity.summary, iso(now));
+      const toolName = str(data["name"]).trim();
       const toolEvent: TrajectoryEvent = {
         ...baseEvent,
         start: start !== null ? baseEvent.start : iso(Math.max(0, now - durationMs)),
-        summary: activity.summary,
+        summary: existingEvent?.summary ?? liveToolTitle(toolName.length > 0 ? toolName : activity.tool, activity.target ?? ""),
+        schema: existingEvent?.schema ?? (toolName.length > 0 ? toolName : activity.tool),
         detail: meta.length > 0 ? meta : existingEvent?.detail ?? activity.summary,
         duration_ms: durationMs,
         result: ok ? "ok" : "error",
@@ -1523,10 +1539,11 @@ function applyFrame(
           `live-tool-${id}`,
           "TOOL",
           "tools",
-          `rejected: ${tool}`,
+          liveToolTitle(tool, target),
           reason.length > 0 ? reason : null,
           iso(now),
         ),
+        schema: tool,
         duration_ms: 0,
         result: reason.length > 0 ? `rejected: ${reason}` : "rejected",
         // v0.7.2: the same decision line as the stored refused row; the reason
