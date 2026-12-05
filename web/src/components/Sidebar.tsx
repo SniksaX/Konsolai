@@ -154,7 +154,7 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar__sessions" aria-label="Projects and sessions">
-        {totalSessions === 0 && search.trim().length === 0 ? (
+        {projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
           <p className="sidebar__empty">No sessions yet</p>
         ) : filtered.length === 0 ? (
           <p className="sidebar__empty">No sessions match {search}</p>
