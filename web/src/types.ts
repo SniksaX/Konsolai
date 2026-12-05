@@ -82,6 +82,8 @@ export interface ProjectGroup {
   readonly sessions: readonly SessionSummary[];
   /** v0.8 R5: the workspace directory of the group, when the server sends it. */
   readonly workspace?: string;
+  /** The server's project id for that folder (the @ routes take it, never a path). */
+  readonly workspaceId?: string;
   /** WEB-24 F4: display label from project prefs (display only). */
   readonly label?: string;
   /** WEB-24 F4: hidden by project prefs; the page toggle reveals it. */
@@ -734,6 +736,8 @@ export interface SessionPatch {
 
 /** v0.8 R5: GET /api/workspaces. */
 export interface WorkspaceInfo {
+  /** The opaque project id the @ routes take instead of a path. */
+  readonly id?: string;
   readonly path: string;
   readonly name: string;
   readonly last_activity: string;
