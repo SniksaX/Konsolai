@@ -52,6 +52,23 @@ test("A3 FileView loading shell shows the path and the actions", () => {
   assert.doesNotMatch(html, / style="/);
 });
 
+test("v071 the file view header names the path beside its icon; the language shows once, in the body", () => {
+  const html = renderToString(
+    React.createElement(FileView, {
+      sessionId: "s-1",
+      path: "src/main.go",
+      onClose: () => {},
+      onBack: () => {},
+      onOpenChanges: () => {},
+    }),
+  );
+  const header = html.slice(html.indexOf('class="file-view__header"'), html.indexOf("</header>"));
+  const title = header.slice(header.indexOf('class="file-view__title"'));
+  assert.match(title, /^class="file-view__title"><span class="file-view__icon"/);
+  assert.match(title, /<span class="file-view__path">src\/main\.go<\/span>/);
+  assert.equal(header.includes("file-view__kind"), false, "no language badge in the header");
+});
+
 test("A3 FileView shows the Changes action when the session changed the file", () => {
   const html = renderToString(
     React.createElement(FileView, {
