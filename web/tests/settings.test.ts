@@ -294,8 +294,9 @@ test("settings list editing trims, dedupes and removes", () => {
 });
 
 test("settings defaults render on one line", () => {
-  assert.equal(defaultDisplay(undefined), "—");
-  assert.equal(defaultDisplay(null), "—");
+  // 0.7.1: no "—" in user-facing text.
+  assert.equal(defaultDisplay(undefined), "not set");
+  assert.equal(defaultDisplay(null), "not set");
   assert.equal(defaultDisplay(true), "on");
   assert.equal(defaultDisplay(false), "off");
   assert.equal(defaultDisplay(14), "14");
