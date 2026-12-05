@@ -18,6 +18,8 @@
 import * as React from "react";
 import { cx } from "../format";
 import { IconChevron, IconClose, IconCopy, IconDiff, IconFile, IconRefresh } from "../icons";
+import { workspaceFileURL } from "../mention";
+
 
 /** FetchFile is the one injected fetch the Lead can wire to the web api client. */
 export type FetchFile = (sessionId: string, path: string) => Promise<FilePayload>;
@@ -625,6 +627,24 @@ async function defaultFetchFile(sessionId: string, path: string): Promise<FilePa
     throw new Error(fileErrorMessage(response.status));
   }
   return (await response.json()) as FilePayload;
+}
+
+/**
+ * workspaceFetchFile reads a file picked with @ through the workspace route, so
+ * a new session (no id yet) opens it too. Same payload and errors as the
+ * session route; the session id argument is ignored.
+ */
+export function workspaceFetchFile(workspace: string): FetchFile {
+  return async (_sessionId: string, path: string): Promise<FilePayload> => {
+    const response = await fetch(workspaceFileURL(workspace, path), {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      throw new Error(fileErrorMessage(response.status));
+    }
+    return (await response.json()) as FilePayload;
+  };
 }
 
 function fileErrorMessage(status: number): string {
