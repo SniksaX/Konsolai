@@ -61,13 +61,20 @@ type session struct {
 	warns      []string
 }
 
+// nlWriter tracks whether the last byte written was a newline. The welcome
+// banner, the welcome probe updater and the REPL all write through it, so every
+// method holds mu: the tracking state and the underlying write stay together,
+// and one writer's output is never split by another's.
 type nlWriter struct {
+	mu   sync.Mutex
 	w    io.Writer
 	last byte
 	any  bool
 }
 
 func (n *nlWriter) Write(p []byte) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if len(p) > 0 {
 		n.last = p[len(p)-1]
 		n.any = true
@@ -76,6 +83,8 @@ func (n *nlWriter) Write(p []byte) (int, error) {
 }
 
 func (n *nlWriter) ensureNL() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.any && n.last != '\n' {
 		_, _ = n.w.Write([]byte("\n"))
 		n.last = '\n'
