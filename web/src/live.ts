@@ -5,7 +5,7 @@
 // the render tests and the replay tests share.
 
 import { humanKind } from "./format.ts";
-import { displayCommandText } from "./answerView.ts";
+import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type {
   ActiveTurn,
   Decision,
@@ -29,13 +29,24 @@ export interface LiveActivity {
   readonly id: string;
   readonly tool: string;
   readonly summary: string;
-  readonly status: "running" | "ok" | "error" | "rejected" | "waiting";
+  /**
+   * 0.7.1 A15/A16: a refused call is "blocked" (safety rule or outside write),
+   * "waiting" (the plan gate: it runs once a plan is approved) or "denied" (the
+   * user said no); "timeout" is a shell call killed at its time limit.
+   */
+  readonly status: "running" | "ok" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout";
   readonly meta: string | null;
   readonly durationNs: number | null;
   readonly reason: string | null;
   readonly inPlan: boolean;
-  /** Wall-clock start of a running tool, for the elapsing label. */
+  /** Wall-clock start of a running tool (the server's start time when sent). */
   readonly startedAtMs?: number | null;
+  /** 0.7.1 A5: the server display target (path, command, pattern or URL). */
+  readonly target?: string;
+  /** 0.7.1 A5: workspace-relative file the row links to ("" when none). */
+  readonly path?: string;
+  /** 0.7.1 A15: the process exit status reported by tool_finished. */
+  readonly exitCode?: number | null;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -121,6 +132,14 @@ export interface LiveState {
   readonly toolOutputs: Readonly<Record<string, LiveToolOutput>>;
   /** v0.8 R6: files changed by the running turn, from live frames. */
   readonly liveFileChanges: readonly LiveFileChange[];
+  /** 0.7.1 A22: the model id that served the turn's provider calls. */
+  readonly servedModel: string | null;
+  /**
+   * 0.7.1 A3: text the model wrote before a tool call, placed before the Work
+   * row it preceded (beforeRow counts the Work rows already shown), exactly as
+   * the stored turn places the same message.
+   */
+  readonly narration: readonly { readonly text: string; readonly beforeRow: number }[];
 }
 
 export interface ReduceOptions {
@@ -211,6 +230,8 @@ export function createLiveState(now = Date.now()): LiveState {
     modelState: null,
     toolOutputs: {},
     liveFileChanges: [],
+    servedModel: null,
+    narration: [],
   };
 }
 
@@ -1057,6 +1078,20 @@ export function recordAnswer(state: LiveState, question: Question, label: string
   };
 }
 
+/**
+ * flushNarration moves the text streamed so far into a narration line before
+ * the next Work row: the model wrote it beside the tool call that follows, so
+ * it is not the answer.
+ */
+function flushNarration(state: LiveState, tool: string): LiveState {
+  const text = state.streamText.trim();
+  if (text.length === 0 || !isWorkRowTool(tool)) {
+    return text.length === 0 ? state : { ...state, streamText: "" };
+  }
+  const beforeRow = state.activity.filter((item) => isWorkRowTool(item.tool)).length;
+  return { ...state, streamText: "", narration: [...state.narration, { text: text.slice(0, 400), beforeRow }] };
+}
+
 function markWaiting(state: LiveState): LiveState {
   let target = -1;
   for (let index = state.activity.length - 1; index >= 0; index--) {
@@ -1132,6 +1167,8 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
   }
   const tool = str(data["tool"]).trim() || "tool";
   const summary = str(data["summary"]).trim() || tool;
+  const target = str(data["target"]).trim();
+  const path = str(data["path"]).trim();
   return {
     id,
     tool,
@@ -1141,7 +1178,31 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
     durationNs: null,
     reason: null,
     inPlan: data["in_plan"] === true,
+    ...(target.length > 0 ? { target } : {}),
+    ...(path.length > 0 ? { path } : {}),
   };
+}
+
+/** serverTimeMs reads an RFC 3339 time sent by the server, or null. */
+function serverTimeMs(value: unknown): number | null {
+  const text = str(value).trim();
+  if (text.length === 0) {
+    return null;
+  }
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** refusedStatus maps the tool_rejected outcome (0.7.1 A15/A16). */
+function refusedStatus(outcome: string): LiveActivity["status"] {
+  switch (outcome) {
+    case "waiting":
+    case "blocked":
+    case "denied":
+      return outcome;
+    default:
+      return "rejected";
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1211,6 +1272,8 @@ function applyFrame(
       const session = data !== null ? str(data["session"]).trim() : "";
       const intent = data !== null ? str(data["intent"]) : "";
       const model = data !== null ? str(data["model"]) : "";
+      // 0.7.1 A8: the server start time keeps the clock right after a reattach.
+      const serverStart = data !== null ? serverTimeMs(data["started_at"]) : null;
       const turn: LiveTurn =
         state.turn === null
           ? { id: "pending", sessionId: session, pending: true }
@@ -1230,10 +1293,12 @@ function applyFrame(
         outcome: null,
         stopping: false,
         busyLabel: null,
-        turnStartedAt: now,
+        turnStartedAt: serverStart ?? now,
         modelState: null,
         toolOutputs: {},
         liveFileChanges: [],
+        servedModel: null,
+        narration: [],
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
@@ -1299,7 +1364,8 @@ function applyFrame(
       if (activity === null) {
         return state;
       }
-      const started = { ...activity, startedAtMs: now };
+      const started = { ...activity, startedAtMs: serverTimeMs(data["started_at"]) ?? now };
+      const flushed = state.activity.some((item) => item.id === activity.id) ? state : flushNarration(state, activity.tool);
       const toolEvent = trajectoryEvent(
         `live-tool-${activity.id}`,
         "TOOL",
@@ -1309,7 +1375,7 @@ function applyFrame(
         iso(now),
       );
       return {
-        ...state,
+        ...flushed,
         activity: upsertActivity(state.activity, started),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
         liveActions: state.liveActions + 1,
@@ -1328,16 +1394,23 @@ function applyFrame(
       const meta = str(data["meta"]).trim();
       const ok = data["ok"] === true;
       const existing = state.activity.find((item) => item.id === id);
+      const exitCode = num(data["exit_code"]);
+      const error = str(data["error"]).trim();
+      const timedOut = !ok && (/^timed out\b/i.test(meta) || /^timed out\b/i.test(error));
       const activity: LiveActivity = {
         id,
         tool: existing?.tool ?? "tool",
         summary: summary.length > 0 ? summary : existing?.summary ?? "tool",
-        status: ok ? "ok" : "error",
+        status: ok ? "ok" : timedOut ? "timeout" : "error",
         meta: meta.length > 0 ? meta : null,
         durationNs,
-        reason: null,
+        // A timeout reads like the stored row: the server's "timed out 1s" meta.
+        reason: timedOut && /^timed out\b/i.test(meta) ? meta : !ok && error.length > 0 ? error : null,
         inPlan: existing?.inPlan ?? false,
         startedAtMs: existing?.startedAtMs ?? null,
+        ...(existing?.target !== undefined ? { target: existing.target } : {}),
+        ...(existing?.path !== undefined ? { path: existing.path } : {}),
+        ...(exitCode !== null && !timedOut ? { exitCode: Math.trunc(exitCode) } : {}),
       };
       const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
       const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
@@ -1354,11 +1427,13 @@ function applyFrame(
         duration_ms: durationMs,
         result: ok ? "ok" : "error",
       };
+      // 0.7.1: the call was counted at tool_started; finishing it is not a
+      // second action (the header counted 5 actions for 3 calls).
       return {
         ...state,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: state.liveActions + 1,
+        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "tool_rejected": {
@@ -1372,15 +1447,21 @@ function applyFrame(
       const tool = str(data["tool"]).trim() || "tool";
       const reason = str(data["reason"]).trim();
       const args = str(data["args"]).trim();
+      const target = str(data["target"]).trim();
+      const path = str(data["path"]).trim();
+      const existing = state.activity.find((item) => item.id === id);
       const activity: LiveActivity = {
         id,
         tool,
         summary: args.length > 0 ? args : tool,
-        status: "rejected",
+        status: refusedStatus(str(data["outcome"]).trim()),
         meta: null,
         durationNs: null,
         reason: reason.length > 0 ? reason : null,
         inPlan: false,
+        startedAtMs: existing?.startedAtMs ?? now,
+        ...(target.length > 0 ? { target } : {}),
+        ...(path.length > 0 ? { path } : {}),
       };
       const toolEvent: TrajectoryEvent = {
         ...trajectoryEvent(
@@ -1394,11 +1475,12 @@ function applyFrame(
         duration_ms: 0,
         result: reason.length > 0 ? `rejected: ${reason}` : "rejected",
       };
+      const flushed = existing === undefined ? flushNarration(state, tool) : state;
       return {
-        ...state,
+        ...flushed,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: state.liveActions + 1,
+        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "plan_shown": {
@@ -1434,21 +1516,9 @@ function applyFrame(
       if (data === null) {
         return state;
       }
-      const files = strArray(data["files"]);
-      if (files.length === 0) {
-        return state;
-      }
-      const item: LiveActivity = {
-        id: `live-diff-${state.activity.length}`,
-        tool: "diff",
-        summary: `${files.length} changed file${files.length === 1 ? "" : "s"}`,
-        status: "ok",
-        meta: null,
-        durationNs: null,
-        reason: null,
-        inPlan: false,
-      };
-      return { ...state, activity: upsertActivity(state.activity, item) };
+      // 0.7.1 A5: the changed files are the summary's files table (from
+      // file_changed); a diff_stat is never a work row of its own.
+      return state;
     }
     case "file_changed": {
       if (data === null) {
@@ -1458,23 +1528,14 @@ function applyFrame(
       if (path.length === 0) {
         return state;
       }
-      const kind = str(data["kind"]).trim();
       const additions = num(data["additions"]);
       const deletions = num(data["deletions"]);
       const linesAdded = num(data["lines_added"]) ?? additions;
       const linesRemoved = num(data["lines_removed"]) ?? deletions;
       const isNew = data["is_new"] === true;
       const isDeleted = data["is_deleted"] === true;
-      const item: LiveActivity = {
-        id: `live-file-${path}`,
-        tool: "file",
-        summary: `${path} (${kind.length > 0 ? kind : isNew ? "new" : isDeleted ? "deleted" : "changed"})`,
-        status: "ok",
-        meta: `+${linesAdded ?? 0} −${linesRemoved ?? 0}`,
-        durationNs: null,
-        reason: null,
-        inPlan: false,
-      };
+      // 0.7.1 A5: a file change is never a work row of its own; its +N -M
+      // counts attach to the write row with the same path.
       // v0.8 R6: the live Changes view appends the file with its diff at once.
       const liveChange: LiveFileChange = {
         path,
@@ -1501,7 +1562,6 @@ function applyFrame(
       }
       return {
         ...state,
-        activity: upsertActivity(state.activity, item),
         liveFileChanges: changes.slice(Math.max(0, changes.length - FILE_CHANGE_LIMIT)),
       };
     }
@@ -1558,7 +1618,12 @@ function applyFrame(
         reasoning: reasoning.length > 0 ? reasoning : null,
         tool_calls: toolCalls.length > 0 ? toolCalls : null,
       };
-      return { ...state, trajectory: upsertTrajectory(state.trajectory, callEvent) };
+      const served = str(data["model"]).trim();
+      return {
+        ...state,
+        trajectory: upsertTrajectory(state.trajectory, callEvent),
+        servedModel: served.length > 0 ? served : state.servedModel,
+      };
     }
     case "tool_output": {
       if (data === null) {
@@ -1588,7 +1653,13 @@ function applyFrame(
         return state;
       }
       const stats = readStats(data["stats"]);
-      return stats === null ? state : { ...state, stats };
+      if (stats === null) {
+        return state;
+      }
+      // 0.7.1 A22: the serving model id, unless a model_call already named it.
+      const serving = isRecord(data["stats"]) && isRecord(data["stats"]["serving"]) ? data["stats"]["serving"] : null;
+      const servedId = serving !== null ? str(serving["id"]).trim() || str(serving["name"]).trim() : "";
+      return { ...state, stats, servedModel: state.servedModel ?? (servedId.length > 0 ? servedId : null) };
     }
     case "notice": {
       const notice = readNotice(data);
@@ -1633,7 +1704,8 @@ function applyFrame(
           busyLabel: null,
           question: null,
           modelState: null,
-          toolOutputs: {},
+          // 0.7.1 A3: the finished turn's rows keep their command output until
+          // the next turn starts, like the stored rows that replace them.
           reattachedPendingId: null,
           reattachLastEventId: null,
           outcome,
