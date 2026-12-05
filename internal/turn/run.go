@@ -55,6 +55,24 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 	return res
 }
 
+// endPrecreatedSession closes a session the frontend created before the turn
+// (the web page does) when the turn fails before its normal end path, so the
+// row never stays "active" (0.7.1 A23). No session id or no store is a no-op.
+func endPrecreatedSession(ctx context.Context, mem *memory.Guard, sessionID string, code int) {
+	if sessionID == "" || mem == nil {
+		return
+	}
+	svc := mem.Service()
+	if svc == nil {
+		return
+	}
+	endCtx, cancel := mem.Isolated(ctx)
+	defer cancel()
+	if err := svc.EndSession(endCtx, sessionID, sessionStoreStatus(code)); err != nil {
+		mem.Fail(err)
+	}
+}
+
 func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	cwd := req.Cwd
 	if cwd == "" {
@@ -127,7 +145,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 
 	mem := r.mem()
 	projectID := UpsertProject(ctx, mem, cwd)
-	snap, err := sysctx.Collect()
+	// The snapshot describes the session workspace: a web server launched in
+	// another folder must never tell the model it works there (0.7.1 A9).
+	snap, err := sysctx.CollectAt(cwd)
 	if err != nil {
 		fmt.Fprintln(r.errw(), "konsolai:", err)
 		return Result{ExitCode: 1}
@@ -141,10 +161,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if !r.Profile.ModelRemote(r.Profile.Roles.Main) {
 		if _, err := client.ResolveModel(ctx); err != nil {
 			fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
+			code := 1
 			if config.IsRemoteRefusal(err) {
-				return Result{ExitCode: 6}
+				code = 6
 			}
-			return Result{ExitCode: 1}
+			endPrecreatedSession(ctx, mem, req.SessionID, code)
+			return Result{ExitCode: code}
 		}
 	}
 	thinkMode := r.ThinkMode
@@ -203,7 +225,20 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if !continued {
 		var routeErr error
+		routedBy := r.RouterSource
 		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+		// The fast model is optional and only serves cheap steps: when it fails
+		// for any reason (dead host, timeout, 5xx, broken tool-call JSON, empty or
+		// unparsable output) the step is retried once on main. Only the trace
+		// sees it (0.7.1 A10).
+		if routedBy == "fast" && (routeErr != nil || dec.Reason == "fallback") {
+			if mainClient := r.client(); mainClient != nil && mainClient != routeClient {
+				traceFastFallback("router", routeErr)
+				routeClient = mainClient
+				r.RouterSource = "main"
+				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+			}
+		}
 		if routeErr != nil && llm.IsDeadHostError(routeErr) {
 			// The router host is dead: the answer call would hit the same host, so
 			// stop here instead of adding a second provider call sequence (B4).
@@ -214,15 +249,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			fmt.Fprintln(r.errw(), ModelErrorLine(endpoint, routeErr, req.Trace))
 			// The frontend may have pre-created the session (the web page does), so
 			// close it with the failed status the normal end path would write.
-			if req.SessionID != "" {
-				if svc := mem.Service(); svc != nil {
-					endCtx, cancel := mem.Isolated(ctx)
-					if err := svc.EndSession(endCtx, req.SessionID, sessionStoreStatus(1)); err != nil {
-						mem.Fail(err)
-					}
-					cancel()
-				}
-			}
+			endPrecreatedSession(ctx, mem, req.SessionID, 1)
 			return Result{ExitCode: 1}
 		}
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
@@ -841,10 +868,12 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	answerTools := answerEscalateTools(client, main)
 	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
 	cut := errors.Is(streamErr, llm.ErrTruncated)
-	if streamErr != nil && !cut && !usedMain && !gate.released {
+	fastEmpty := streamErr == nil && !usedMain && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released
+	if (streamErr != nil && !cut && !usedMain && !gate.released) || fastEmpty {
 		if req.Trace {
 			fmt.Fprintln(r.errw(), "fast model failed; retrying on main")
 		}
+		traceFastFallback("answer", streamErr)
 		client = main
 		usedMain = true
 		gate.reset()
