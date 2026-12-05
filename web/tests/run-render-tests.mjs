@@ -20,6 +20,7 @@ const entries = [
   ["render_picker.test.tsx", "tests/render_picker.test.tsx", "render_picker.test.mjs"],
   ["render_boot.test.tsx", "tests/render_boot.test.tsx", "render_boot.test.mjs"],
   ["render_file.test.tsx", "tests/render_file.test.tsx", "render_file.test.mjs"],
+  ["render_v071.test.tsx", "tests/render_v071.test.tsx", "render_v071.test.mjs"],
 ];
 
 let exitCode = 0;
