@@ -122,7 +122,13 @@ export interface Message {
 }
 
 export interface TurnStatsDetail {
-  readonly turn?: string;
+  readonly turn?: number | string;
+  /** 0.7.1: the seq of the turn's user message (turn attribution). */
+  readonly user_seq?: number;
+  /** 0.7.1: the user message time (RFC 3339). */
+  readonly started_at?: string;
+  /** 0.7.1: the model id that served the turn's last provider call. */
+  readonly model?: string;
   readonly duration_ms?: number;
   readonly prompt_tokens?: number;
   readonly completion_tokens?: number;
@@ -152,6 +158,16 @@ export interface SessionAction {
   readonly timeout?: boolean;
   readonly timed_out?: boolean;
   readonly reason?: string | null;
+  /** 0.7.1: the model's tool call id (matches the live tool frames). */
+  readonly call_id?: string;
+  /** 0.7.1: the one display target (path, command, pattern or URL). */
+  readonly target?: string;
+  /** 0.7.1: workspace-relative file the row links to (absent: no link). */
+  readonly path?: string;
+  /** 0.7.1: when the call started (RFC 3339); absent on legacy rows. */
+  readonly started_at?: string;
+  /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
+  readonly waiting?: boolean;
 }
 
 export interface FileChange {
@@ -164,6 +180,12 @@ export interface FileChange {
   readonly diff_truncated?: boolean;
   /** Original byte size, present with diff_truncated. */
   readonly diff_bytes?: number;
+  /** 0.7.1: the stored seq (turn attribution) and the +N -M line counts. */
+  readonly seq?: number;
+  readonly added?: number;
+  readonly removed?: number;
+  readonly is_new?: boolean;
+  readonly is_deleted?: boolean;
 }
 
 export interface SessionDetail {
@@ -183,6 +205,8 @@ export interface SessionDetail {
   readonly active_turn?: ActiveTurn | null;
   /** WEB-33 C: stored per-turn totals for the finished turn footer. */
   readonly turn_stats?: TurnStatsDetail | null;
+  /** 0.7.1: stats of every loaded turn, keyed by user_seq. */
+  readonly turns?: readonly TurnStatsDetail[];
   /**
    * WEB-32b: a generated summary of the recorded actions, used as the Answer
    * when the turn produced no final assistant message.
@@ -606,7 +630,8 @@ export interface StreamEnvelope {
   readonly data: unknown;
 }
 
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "internal";
+/** "network": the request never reached the server (0.7.1 A11). */
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "internal" | "network";
 
 export interface ApiErrorBody {
   readonly error: {
