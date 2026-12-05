@@ -269,8 +269,11 @@ func TestStrictStalledRetryHonorsTurnContext(t *testing.T) {
 	if res.ExitCode == 0 {
 		t.Fatalf("a stalled retry must not exit 0")
 	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("the stalled retry waited %s", elapsed)
+	// runStrictTurn scales its 1s budget by KONSOLAI_TEST_TIMEOUT_SCALE (CI
+	// sets 5), so the bound scales with it: the budget plus 4s to unwind. A
+	// retry that ignored the turn context would wait for the 120s idle timeout.
+	if bound := scaledTestWait(time.Second) + 4*time.Second; elapsed > bound {
+		t.Fatalf("the stalled retry waited %s, bound %s", elapsed, bound)
 	}
 	_, named, dangling, _ := st.snapshot()
 	if named != 1 {
