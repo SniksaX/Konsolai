@@ -728,14 +728,15 @@ test("Q3: the shell grid templates cover all four sidebar/panel combinations", (
   assert.equal(shell.declarations["display"], "grid");
   assert.equal(gridTemplate(shell, "grid-template-rows"), "minmax(0, 1fr)");
   const openColumns = gridTemplate(shell, "grid-template-columns");
-  assert.match(openColumns, /^292px minmax\(0, 1fr\)$/, `open shell columns: ${openColumns}`);
+  // 0.7.1 A13: the side columns read the resize widths, 292px/320px by default.
+  assert.match(openColumns, /^var\(--layout-sidebar-w, 292px\) minmax\(0, 1fr\)$/, `open shell columns: ${openColumns}`);
   assert.match(gridTemplate(shell, "grid-template-areas"), /"sidebar main"/);
 
   const openPanel = findTop(top, ".shell--panel-open");
   assert.ok(openPanel, "app.css has no .shell--panel-open rule");
   assert.match(
     gridTemplate(openPanel, "grid-template-columns"),
-    /^292px minmax\(0, 1fr\) 320px$/,
+    /^var\(--layout-sidebar-w, 292px\) minmax\(0, 1fr\) var\(--layout-panel-w, 320px\)$/,
     "open+panel shell columns",
   );
   assert.match(gridTemplate(openPanel, "grid-template-areas"), /"sidebar main panel"/);
@@ -749,7 +750,7 @@ test("Q3: the shell grid templates cover all four sidebar/panel combinations", (
   assert.ok(collapsedPanel, "app.css has no collapsed+panel shell rule");
   assert.match(
     gridTemplate(collapsedPanel, "grid-template-columns"),
-    /^minmax\(0, 1fr\) 320px$/,
+    /^minmax\(0, 1fr\) var\(--layout-panel-w, 320px\)$/,
     "collapsed+panel shell columns",
   );
   assert.match(gridTemplate(collapsedPanel, "grid-template-areas"), /"main panel"/);
