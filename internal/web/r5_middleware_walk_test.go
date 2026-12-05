@@ -43,6 +43,10 @@ func TestMiddlewareWalkEveryRouteIsGated(t *testing.T) {
 		{http.MethodGet, "/api/fs/list"},
 		{http.MethodGet, "/api/fs/workspace"},
 		{http.MethodPost, "/api/fs/mkdir"},
+		// v0.7.1: the folder routes behind "@" and the Open folder registration.
+		{http.MethodGet, "/api/files/mentions"},
+		{http.MethodGet, "/api/files/read"},
+		{http.MethodPost, "/api/workspaces/open"},
 	}
 	for _, extra := range extras {
 		matrix = append(matrix, securityRoute{method: extra.method, target: extra.target})
