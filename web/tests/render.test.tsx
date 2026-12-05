@@ -2766,8 +2766,6 @@ test("WEB-27 P6 the sidebar renders project labels, nesting, collapse and drag h
       onMoveProject: () => undefined,
       collapsedProjects: new Set<string>(),
       onToggleProject: () => undefined,
-      onCollapseAll: () => undefined,
-      onExpandAll: () => undefined,
     } as never),
   );
   assert.match(html, /Alpha shop/);
@@ -2776,8 +2774,8 @@ test("WEB-27 P6 the sidebar renders project labels, nesting, collapse and drag h
   assert.match(html, /draggable="true"/);
   assert.match(html, /aria-expanded="true"/);
   assert.match(html, /aria-label="Collapse project Alpha shop"/);
-  assert.match(html, /Collapse all/);
-  assert.match(html, /Expand all/);
+  assert.equal(html.includes("Collapse all"), false);
+  assert.equal(html.includes("Expand all"), false);
   assert.match(html, /Nested/);
   assert.equal(html.includes("Show hidden projects"), false);
   assert.equal(html.includes("Hide project"), false);
