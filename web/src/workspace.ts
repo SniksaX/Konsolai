@@ -543,6 +543,32 @@ export function projectChoices(projects: readonly ProjectGroup[]): readonly Proj
 }
 
 /**
+ * sessionWorkspace is the folder a stored session works in, read from the
+ * workspaces list: the session row's own absolute cwd, else the workspace
+ * that lists it. The session detail carries no cwd, so this is the only
+ * source the page has. Null for an unknown id.
+ */
+export function sessionWorkspace(projects: readonly ProjectGroup[], sessionId: string | null): string | null {
+  if (sessionId === null) {
+    return null;
+  }
+  for (const project of projects) {
+    const sessions = Array.isArray(project.sessions) ? project.sessions : [];
+    const session = sessions.find((item) => item !== null && typeof item === "object" && item.id === sessionId);
+    if (session === undefined) {
+      continue;
+    }
+    const cwd = (session.cwd ?? "").trim();
+    if (cwd.startsWith("/")) {
+      return cwd;
+    }
+    const path = (project.workspace ?? "").trim();
+    return path.startsWith("/") ? path : null;
+  }
+  return null;
+}
+
+/**
  * newSessionWorkspace is the folder a turn is sent with. A stored session keeps
  * its own folder; a new session uses only the folder the user chose, and gets
  * none (the page must ask) when nothing was chosen.
