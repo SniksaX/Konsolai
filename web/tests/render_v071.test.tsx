@@ -330,3 +330,16 @@ test("v071 render: a resize handle is a focusable vertical separator with its ra
   );
   assert.match(panel, /aria-label="Resize the details panel"/);
 });
+
+test("v071 render: a decided plan leads the running Work card, before the rows it allowed", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 5_000), "create a small db module");
+  live = replayFrames(frames("build-frames.json").slice(0, 24), { now: AT, initial: live });
+  live = recordAnswer(live, live.question as Question, "Yes", AT);
+  live = replayFrames(frames("build-frames.json").slice(24, 64), { now: AT, initial: live });
+  const html = chat(view({ session: emptied(detail), live, turnActive: true, planApproved: true, plan: live.plan }));
+  const answered = html.indexOf('class="answered-line"');
+  const firstRow = html.indexOf('class="work-row ');
+  assert.ok(answered >= 0 && firstRow >= 0, "both the answered line and rows render");
+  assert.ok(answered < firstRow, "the answered plan comes before the rows");
+});
