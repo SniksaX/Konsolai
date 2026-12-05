@@ -128,6 +128,12 @@ export interface LiveState {
   readonly turnStartedAt: number | null;
   /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
   readonly modelState: LiveModelState | null;
+  /**
+   * v0.7.2: provider calls reported in this turn (model_call frames). It is the
+   * live step: a model call is step N, the tools it asked for share step N,
+   * the same numbering as the stored trajectory.
+   */
+  readonly liveStep: number;
   /** v0.8 R13: accumulated live output per running tool id. */
   readonly toolOutputs: Readonly<Record<string, LiveToolOutput>>;
   /** v0.8 R6: files changed by the running turn, from live frames. */
@@ -228,6 +234,7 @@ export function createLiveState(now = Date.now()): LiveState {
     liveActions: 0,
     turnStartedAt: null,
     modelState: null,
+    liveStep: 0,
     toolOutputs: {},
     liveFileChanges: [],
     servedModel: null,
@@ -736,9 +743,54 @@ export function visibleTrajectory(
   active: boolean,
 ): readonly TrajectoryEvent[] {
   if (active && live.length > 0) {
-    return [...live];
+    const offset = storedTurnsBefore(stored, live);
+    return offset === 0 ? [...live] : live.map((event) => ({ ...event, turn: (event.turn ?? 1) + offset }));
   }
   return [...stored];
+}
+
+/**
+ * stampTurnStep gives every new live event its turn (1, the running turn; the
+ * view adds the stored turns before it) and its step: the turn start is step
+ * 0, the streaming answer is the call in progress (step + 1), and every other
+ * row belongs to the current provider call. A row that already has its turn
+ * and step keeps them.
+ */
+function stampTurnStep(events: readonly TrajectoryEvent[], step: number): readonly TrajectoryEvent[] {
+  let changed = false;
+  const out = events.map((event) => {
+    if (typeof event.turn === "number" && typeof event.step === "number") {
+      return event;
+    }
+    changed = true;
+    const own = event.id === "live-turn-start" ? 0 : event.id === "live-answer" ? step + 1 : step;
+    return { ...event, turn: 1, step: own };
+  });
+  return changed ? out : events;
+}
+
+/**
+ * storedTurnsBefore counts the stored turns that precede the running one: the
+ * stored user messages sent before the live turn started (both times are the
+ * server's, compared to the second). Without those times it falls back to the
+ * newest stored turn number.
+ */
+function storedTurnsBefore(stored: readonly TrajectoryEvent[], live: readonly TrajectoryEvent[]): number {
+  const startEvent = live.find((event) => event.id === "live-turn-start");
+  const liveStart = startEvent !== undefined ? startTimeMs(startEvent) : null;
+  const users = stored.filter((event) => event.kind === "USER");
+  const userStarts = users.map((event) => startTimeMs(event));
+  if (liveStart !== null && userStarts.every((value) => value !== null)) {
+    const liveSecond = Math.floor(liveStart / 1000);
+    return userStarts.filter((value) => value !== null && Math.floor(value / 1000) < liveSecond).length;
+  }
+  let newest = 0;
+  for (const event of stored) {
+    if (typeof event.turn === "number" && Number.isFinite(event.turn) && event.turn > newest) {
+      newest = Math.trunc(event.turn);
+    }
+  }
+  return newest;
 }
 
 /**
@@ -1249,10 +1301,11 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
           notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
         }
       : state;
-  const next = applyFrame(base, type as StreamEventType, data, at, frameId);
-  if (next === state) {
+  const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
+  if (applied === state) {
     return state;
   }
+  const next = applied.trajectory === state.trajectory ? applied : { ...applied, trajectory: stampTurnStep(applied.trajectory, applied.liveStep) };
   const replayMarker =
     next.reattachLastEventId !== null && frameId !== null && frameId > next.reattachLastEventId
       ? null
@@ -1284,11 +1337,12 @@ function applyFrame(
         "model",
         "turn started",
         [intent, model].filter((part) => part.length > 0).join(" · ") || null,
-        iso(now),
+        iso(serverStart ?? now),
       );
       return {
         ...state,
         turn,
+        liveStep: 0,
         activity: [],
         outcome: null,
         stopping: false,
@@ -1372,7 +1426,7 @@ function applyFrame(
         "tools",
         activity.summary,
         activity.summary,
-        iso(now),
+        iso(started.startedAtMs),
       );
       return {
         ...flushed,
@@ -1426,6 +1480,7 @@ function applyFrame(
         detail: meta.length > 0 ? meta : existingEvent?.detail ?? activity.summary,
         duration_ms: durationMs,
         result: ok ? "ok" : "error",
+        ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
       };
       // 0.7.1: the call was counted at tool_started; finishing it is not a
       // second action (the header counted 5 actions for 3 calls).
@@ -1474,6 +1529,9 @@ function applyFrame(
         ),
         duration_ms: 0,
         result: reason.length > 0 ? `rejected: ${reason}` : "rejected",
+        // v0.7.2: the same decision line as the stored refused row; the reason
+        // is the one the chat row already shows.
+        decision: reason.length > 0 ? `denied: ${reason}` : "denied",
       };
       const flushed = existing === undefined ? flushNarration(state, tool) : state;
       return {
@@ -1603,6 +1661,12 @@ function applyFrame(
       const existing = state.trajectory.filter((event) => event.id.startsWith("live-model-call-")).length;
       const eventId = `live-model-call-${existing + 1}`;
       const started = startedAt.length > 0 ? startedAt : iso(now);
+      const step = state.liveStep + 1;
+      // Same rule as the server: completion tokens over generation seconds.
+      const throughput =
+        generation !== null && generation > 0 && completionTokens !== null && completionTokens > 0
+          ? completionTokens / (generation / 1000)
+          : null;
       const callEvent: TrajectoryEvent = {
         ...trajectoryEvent(eventId, "ASSISTANT", "model", `${model} call`, "", started),
         start: started,
@@ -1613,14 +1677,17 @@ function applyFrame(
           duration_ms: duration,
           first_token_ms: firstToken,
           generation_ms: generation,
-          throughput_tps: null,
+          throughput_tps: throughput,
         },
+        turn: 1,
+        step,
         reasoning: reasoning.length > 0 ? reasoning : null,
         tool_calls: toolCalls.length > 0 ? toolCalls : null,
       };
       const served = str(data["model"]).trim();
       return {
         ...state,
+        liveStep: step,
         trajectory: upsertTrajectory(state.trajectory, callEvent),
         servedModel: served.length > 0 ? served : state.servedModel,
       };
