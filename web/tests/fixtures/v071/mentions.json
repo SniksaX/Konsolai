@@ -1,0 +1,52 @@
+{
+  "root": {
+    "status": 200,
+    "body": {
+      "capped": false,
+      "entries": [
+        {
+          "path": "src/",
+          "dir": true,
+          "sensitive": false
+        },
+        {
+          "path": "AGENTS.md",
+          "dir": false,
+          "sensitive": false
+        },
+        {
+          "path": "package.json",
+          "dir": false,
+          "sensitive": false
+        }
+      ]
+    }
+  },
+  "src": {
+    "status": 200,
+    "body": {
+      "capped": false,
+      "entries": [
+        {
+          "path": "src/app.ts",
+          "dir": false,
+          "sensitive": false
+        },
+        {
+          "path": "src/db.ts",
+          "dir": false,
+          "sensitive": false
+        }
+      ]
+    }
+  },
+  "climb": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "bad_request",
+        "message": "invalid mention"
+      }
+    }
+  }
+}
