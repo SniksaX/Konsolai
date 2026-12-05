@@ -119,7 +119,6 @@ func TestV071ExplicitModelNameStillSelectsIt(t *testing.T) {
 	}
 }
 
-
 // A1: the turn_started event names the real main model for the label "main",
 // so its remote flag is the main role's, never the colliding entry's.
 func TestV071TurnStartedNamesTheMainRoleModel(t *testing.T) {
