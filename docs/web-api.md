@@ -106,6 +106,38 @@ One batch per answer (bounded to 200 paths and 64 KiB); an unresolved or out-of-
 
 Action rows in the session detail were extended for WEB-31/31b: each action may carry `exit_code` (real process exit status, `null` when not recorded), `command` (the display form of a shell action with the workspace root shown as `.` and the home directory as `~`), and `duration_ms`; `last_reason` on a session (list/detail) is the persisted sanitized reason of its last failed turn, cleared by the next successful turn.
 
+## Projects, folder open and @ files (v0.7.1)
+The folder behind the composer's "@" menu and the "@" file links is never a path from the request. It is a project the server knows, named by an opaque project id. All four routes below sit behind the same token cookie, Host/Origin and CSP middleware as every other route (`401` without the cookie, `403` for a foreign Host or Origin, `403` for the POST without an Origin), and no model tool exposes them.
+
+**Project ids.** An id is `w` followed by 16 hex digits: the first 8 bytes of the SHA-256 of the folder's real path (symlinks resolved). A symlink therefore carries the id of the folder it points at and gets no access of its own. An id grants nothing by itself: it only resolves when it matches a project the server knows, which is one of
+- the folder `konsolai web` serves,
+- a folder with a session in the configured profile (the rows of `GET /api/workspaces`),
+- a folder opened with `POST /api/workspaces/open`.
+
+Opened folders are registered in memory only. They are forgotten when the server restarts, and an opened folder stays valid only while its path is still the real folder that was opened (one swapped for a link elsewhere is refused). The page registers a folder again, with the same call, when it needs an id and has none. The `workspace=` parameter the two file routes took before is removed: it is ignored, so a request that only carries it is refused.
+
+`GET /api/workspaces` rows gain `id`: `{"id":"w9e6c11b17e7838cb","path":"/abs","name":"shop","last_activity":"RFC3339","current":bool,"sessions":[sessionRow]}`. Everything else about the route is unchanged.
+
+`POST /api/workspaces/open` body `{"path":"/abs/folder"}` → `200`
+```json
+{"id": "wc43091e412a365df", "path": "/abs/folder", "name": "folder"}
+```
+- The folder passes exactly the check of `GET /api/fs/workspace`: an existing, symlink-resolved, writable directory that is not a system root, not below one, and not a sensitive directory. A refusal is `403` with the same plain reason, a missing, relative or unreadable path is `400 "invalid path"`, a malformed body is `400 "invalid request"`, any other method is `405`.
+- Registering twice is harmless and answers the same id. It is a human action: cookie and matching loopback Origin.
+
+`GET /api/files/mentions?project=<id>&q=<typed prefix>` → `200`
+```json
+{"entries": [{"path": "src/", "dir": true, "sensitive": false}, {"path": "AGENTS.md", "dir": false, "sensitive": false}], "capped": false}
+```
+- One folder level of the project under the folder part of `q` (`""` lists the project root, `src/d` lists `src/` entries starting with `d`), folders first, then by name. Paths are relative to the project, and a folder ends with `/`. `.git` and git-ignored entries are hidden; a sensitive file is listed with `sensitive: true`. The same listing feeds the terminal "@" menu.
+- At most 200 entries; `capped: true` when there were more, so typing more of the name narrows the list. A folder that does not exist lists nothing.
+- `400 "invalid mention"` for a `q` that is absolute, contains `\` or a NUL, has a `..` or `.git` segment, or names a folder whose real path (symlinks resolved) is outside the project.
+- `400 "invalid path"` for an unknown project id, an empty id, a path given as the id, or an id that does not resolve. The refusal is the same whatever the reason and never says whether a folder exists. Any other method is `405`.
+
+`GET /api/files/read?project=<id>&path=<relative-path>` → `200`, the same payload as `GET /api/sessions/{id}/file` (`path`, `size`, `binary`, `truncated`, `language`, `text`; text capped at 1 MiB, raster images as a `data:` URI, SVG as text). It opens a file picked with "@" in the right panel, including for a new session that has no id yet.
+- `400 "invalid path"` and nothing else for everything refused: an unknown project, an absolute path, `..`, a symlink that resolves outside the project, a `.git` component, a sensitive file (keys, `.env*`, `.netrc`, the secrets directory, `safety.extra_read_deny`), a missing file and a path that is not a regular file. The answer never echoes the target. Any other method is `405`.
+- Trace records one line with the relative path and size only; file contents are never logged.
+
 ## Commands
 
 `GET /api/commands` → `200`
