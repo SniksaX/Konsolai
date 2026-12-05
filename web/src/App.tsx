@@ -84,6 +84,7 @@ import {
   basename,
   mergeOpenedFolders,
   newSessionWorkspace,
+  sessionWorkspace,
   projectChoices,
   readOpenedFolders,
   readWorkspaces,
@@ -2689,7 +2690,10 @@ export function App(): React.ReactElement {
   const [resolvedLinks, setResolvedLinks] = React.useState<ReadonlyMap<string, ResolvedFileLink>>(
     () => new Map<string, ResolvedFileLink>(),
   );
-  const linkWorkspaceRoot = session?.cwd ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+  // The session detail carries no cwd: a stored session's folder comes from
+  // the workspaces list that groups it.
+  const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
+  const linkWorkspaceRoot = storedSessionFolder ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
   React.useEffect(() => {
     if (session === null || !filesEnabled) {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
@@ -2820,7 +2824,11 @@ export function App(): React.ReactElement {
   const choosingProject = selectedId === null && draftWorkspace === null && live.turn === null && live.optimisticUser === null;
   // "@" in the composer completes files of the folder this session works in:
   // the stored session's own folder, or the one chosen for a new session.
-  const mentionWorkspace = newSessionWorkspace(selectedId, draftWorkspace, session !== null && session.id === selectedId ? session.cwd : null);
+  const mentionWorkspace = newSessionWorkspace(
+    selectedId,
+    draftWorkspace,
+    session !== null && session.id === selectedId ? storedSessionFolder : sessionWorkspace(sidebarProjects, selectedId),
+  );
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
