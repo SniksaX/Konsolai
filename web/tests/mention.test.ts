@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { applyMention, mentionAt, mentionsURL, readMentions } from "../src/mention.ts";
+import { applyMention, mentionAt, mentionFiles, mentionSegments, mentionsURL, readMentions, workspaceFileURL } from "../src/mention.ts";
 import { loadJSON } from "./v071/fixtures.ts";
 
 const captured = loadJSON<Record<string, { status: number; body: unknown }>>("mentions.json");
@@ -50,4 +50,38 @@ test("mention: the captured answers read as entries; a refusal reads as none", (
 
 test("mention: the request names the workspace and the typed prefix", () => {
   assert.equal(mentionsURL("/work/projz", "src/d b"), "/api/files/mentions?workspace=%2Fwork%2Fprojz&q=src%2Fd+b");
+});
+
+// A picked file is clickable: in the sent message and above the composer.
+// The text is the captured user message of a session that used @.
+test("mention links: a sent @file splits into text and a file link", () => {
+  const detail = loadJSON<{ messages: { role: string; content: string }[] }>("mention-detail.json");
+  const sent = detail.messages.find((message) => message.role === "user")?.content ?? "";
+  assert.equal(sent, "explain @src/db.ts please");
+  assert.deepEqual(mentionSegments(sent), [{ text: "explain " }, { text: "@src/db.ts", path: "src/db.ts" }, { text: " please" }]);
+  assert.deepEqual(mentionSegments("read @a.ts, then (@b/c.md)"), [
+    { text: "read " },
+    { text: "@a.ts", path: "a.ts" },
+    { text: ", then (" },
+    { text: "@b/c.md", path: "b/c.md" },
+    { text: ")" },
+  ]);
+});
+
+test("mention links: folders, handles, e-mails and escapes stay text", () => {
+  for (const text of ["look in @src/", "ping @john", "mail me@host.com", "a \\@src/db.ts", "plain"]) {
+    assert.deepEqual(mentionSegments(text), [{ text }], text);
+  }
+});
+
+test("mention links: the files a draft names, each once, in order", () => {
+  assert.deepEqual(mentionFiles("see @src/db.ts and @AGENTS.md, @src/ and @src/db.ts"), ["src/db.ts", "AGENTS.md"]);
+  assert.deepEqual(mentionFiles("nothing here"), []);
+});
+
+test("mention links: a picked file opens through the workspace file route", () => {
+  const captured = loadJSON<{ read: { request: string; status: number; body: { path: string } } }>("mention-file.json");
+  assert.equal(`GET ${workspaceFileURL("/work/projz", "src/db.ts")}`, captured.read.request.replace("workspace=/work/projz", "workspace=%2Fwork%2Fprojz").replace("path=src/db.ts", "path=src%2Fdb.ts"));
+  assert.equal(captured.read.status, 200);
+  assert.equal(captured.read.body.path, "src/db.ts");
 });
