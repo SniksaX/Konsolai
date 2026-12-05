@@ -423,3 +423,58 @@ export function sidebarProjectsFor(sources: SidebarProjectSources): readonly Pro
     sources.workspaceData !== null ? workspacesToProjects(sources.workspaceData) : sources.readyProjects ?? [];
   return mergeOptimisticSession(base, sources.optimistic);
 }
+
+// ---- 0.7.1: a reload keeps the tab's session ------------------------------
+
+/** The sessionStorage key of the session this tab shows. */
+export const LAST_SESSION_KEY = "konsolai.web.lastSession";
+
+type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** readLastSession returns the tab's remembered session id; null when storage fails. */
+export function readLastSession(storage: Pick<Storage, "getItem"> | null | undefined): string | null {
+  try {
+    const value = storage?.getItem(LAST_SESSION_KEY) ?? null;
+    return value !== null && value.trim().length > 0 ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** writeLastSession remembers (or forgets, with null) the tab's session. */
+export function writeLastSession(storage: TabStorage | null | undefined, id: string | null): void {
+  try {
+    if (id === null || id.length === 0) {
+      storage?.removeItem(LAST_SESSION_KEY);
+    } else {
+      storage?.setItem(LAST_SESSION_KEY, id);
+    }
+  } catch {
+    // A private window: the reload falls back to the most recent session.
+  }
+}
+
+/**
+ * initialSessionId is the session a fresh page opens: the one this tab was
+ * showing when it still exists, else the most recently active session of any
+ * project (the server sorts project groups by name, not by activity).
+ */
+export function initialSessionId(projects: readonly ProjectGroup[], remembered: string | null): string | null {
+  const sessions = projects.flatMap((project) =>
+    Array.isArray(project?.sessions) ? (project.sessions as readonly (SessionSummary | null | undefined)[]) : [],
+  ).filter((item): item is SessionSummary => item !== null && item !== undefined && typeof item === "object" && typeof item.id === "string");
+  if (remembered !== null && sessions.some((item) => item.id === remembered)) {
+    return remembered;
+  }
+  let best: SessionSummary | null = null;
+  let bestAt = Number.NEGATIVE_INFINITY;
+  for (const item of sessions) {
+    const at = typeof item.updated_at === "string" ? Date.parse(item.updated_at) : Number.NaN;
+    const score = Number.isFinite(at) ? at : typeof item.age_ms === "number" ? Date.now() - item.age_ms : Number.NEGATIVE_INFINITY;
+    if (best === null || score > bestAt) {
+      best = item;
+      bestAt = score;
+    }
+  }
+  return best?.id ?? null;
+}
