@@ -4360,3 +4360,33 @@ kbd.kbd {
     display: none;
   }
 }
+
+/* "@" in the composer: files and folders of the session's workspace. */
+.mention-menu .slash-palette__item {
+  align-items: center;
+}
+
+.mention-menu .slash-palette__item code {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-menu__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.mention-menu .slash-palette__description {
+  flex: none;
+}
+
+.mention-menu__more {
+  padding: 6px 9px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
