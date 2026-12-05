@@ -1122,3 +1122,100 @@ pre.file-view__md-fence {
 .file-view__tok--tag {
   color: var(--link);
 }
+
+/* New session: choose the folder the session works in. */
+.project-chooser {
+  max-width: 640px;
+  margin: 8vh auto 0;
+  padding: 0 26px;
+  color: var(--text-soft);
+}
+
+.project-chooser h2 {
+  margin-bottom: 6px;
+  color: var(--text);
+  font-size: 20px;
+}
+
+.project-chooser__lead {
+  margin-bottom: 16px;
+}
+
+.project-chooser__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.project-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.project-choice:hover,
+.project-choice:focus-visible {
+  border-color: var(--accent);
+}
+
+.project-choice__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.project-choice__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.project-choice__name {
+  font-weight: 600;
+}
+
+.project-choice__path,
+.session-intro__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.project-choice__facts {
+  flex: none;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.project-chooser__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.session-intro__workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.session-intro__workspace strong {
+  color: var(--text);
+}
