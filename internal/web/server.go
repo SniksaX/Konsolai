@@ -783,11 +783,13 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	if fallback := answerFallbackForSession(sess, msgs, hasMore, acts, changes); fallback != nil {
 		detail["answer_fallback"] = fallback
 	}
-	// WEB-33: the footer facts of the session's last turn (wall duration and the
-	// token sums over its provider calls) so a reloaded conversation shows the
-	// same footer as the live turn.
-	if stats := s.turnStatsForSession(r.Context(), sess.ID, sess, msgs, hasMore, acts, changes); stats != nil {
-		detail["turn_stats"] = stats
+	// WEB-33 / 0.7.1 A24: the footer facts of every loaded turn (wall duration,
+	// token sums, serving model, actions and files), keyed by the user message
+	// seq, so a reloaded conversation shows each turn's own footer. turn_stats
+	// stays the last turn's block for older pages.
+	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
+		detail["turns"] = turns
+		detail["turn_stats"] = turns[len(turns)-1]
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
