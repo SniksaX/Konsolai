@@ -207,6 +207,30 @@ The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `m
 
 Embedding endpoints must be loopback or private; a remote embed service is rejected, so RAG stays local.
 
+## Scouts
+
+Scouts are read-only child agents the main agent may start with the `scout` tool during a turn, including the read-only steps before a plan (v0.8.0). They are off by default. With `agents.enabled` false the `scout` tool is not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `agents.enabled` | `false` | Offer the `scout` tool to the main agent. `/set agents on` is the short form. |
+| `agents.max_per_turn` | `3` | Scouts one turn may start. |
+| `agents.depth` | `1` | Fixed at 1: a scout cannot start scouts. Any other value is refused. |
+| `agents.model` | empty (the main model) | Configured model name the scouts use. |
+| `agents.token_budget` | `20000` | Tokens (prompt plus completion) one scout may spend. The budget is checked before each model call; a scout over it stops and returns a summary marked partial, and it can end one call over the budget. |
+| `models.<name>.max_concurrent` | `3` for a loopback or private host, `20` for a public host | Concurrent requests to that model's endpoint while scouts are enabled. |
+
+Every key applies from the next turn. `/set model add` stores `max_concurrent` with the host default, and `/set model concurrency <name> <n>` changes it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. The values 3, 20 and 20000 were checked on one local server; the results and the public host default that was not measured are in [performance.md](performance.md).
+
+The scout model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts scouts, so a hand-edited file cannot route scouts to a host the remote consent did not cover. A scout never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
+
+```sh
+konsolai /set agents on
+konsolai /set agents.max_per_turn 2
+konsolai /set agents.model local
+konsolai /set model concurrency local 4
+```
+
 ## MCP servers
 
 Konsolai is a [Model Context Protocol](https://modelcontextprotocol.io) client: a stdio child process or a streamable HTTP endpoint. MCP tools are offered in `lookup`, `act`, and `build` turns, never in `answer`; the model cannot add, edit, enable, trust or remove a server. Setup, trust levels, examples and the threat model are in [mcp.md](mcp.md); this section is the configuration reference.
