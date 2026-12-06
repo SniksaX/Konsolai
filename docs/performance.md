@@ -94,3 +94,60 @@ HOME=$TMPHOME XDG_STATE_HOME=$TMPSTATE konsolai --config "$CFG_AGENTS_ON" --inte
 HOME=$TMPHOME XDG_STATE_HOME=$TMPSTATE konsolai --config "$CFG_AGENTS_ON" /agents
 HOME=$TMPHOME XDG_STATE_HOME=$TMPSTATE konsolai --config "$CFG_AGENTS_OFF" --intent lookup --plain new "$QUESTION_B"
 ```
+
+## v0.8.0: agents on and off, three lookup questions
+
+Date: 2026-12-06. Build: `konsolai --version` prints `v0.7.5-157-g4ba6e17` (dev branch, built with the `scripts/build.sh` go build line). Same server as above: one self-hosted llama.cpp server on the local network, 4 slots, Qwen3.8-27B NVFP4, the server's default model (`model: ""`).
+
+### Method
+
+- Two throwaway configs that differ only in `agents.enabled` (`true` / `false`). Every other `agents.*` key is at its default. Throwaway `HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and a scratch database; `config.yaml` was not edited.
+- Three fixed questions about this repository, asked from the repository root with `--intent lookup new`:
+  - Q1: "How does `konsolai web` authenticate HTTP requests (token, cookie, Origin)? Name the files and functions." Expected file: `internal/web/server.go`.
+  - Q2: "How are scouts kept read-only, and where is a mutating shell command from a scout refused? Name the files." Expected file: `internal/scout/tools.go`.
+  - Q3: "How does the per-endpoint concurrency limiter work and when is it turned on? Name the files." Expected file: `internal/corestate/limiter.go`.
+- Three rounds; each round asks Q1 off, Q1 on, Q2 off, Q2 on, Q3 off, Q3 on, one at a time.
+- Values per run:
+  - Wall: the process run time.
+  - Tokens: the sum of prompt and completion tokens of the session's `llm_calls` rows plus its `agent_runs` tokens.
+  - Final prompt: the prompt tokens of the session's last model call.
+  - Calls: the number of model calls.
+  - Right file: whether the final answer names the expected file.
+- Sessions were matched to runs by their first user message.
+- A separate web run with the same two configs and `--trace` checked what was offered. The `tools offered` line lists 9 tools with `scout` when on, and the same 8 without `scout` when off.
+
+### Results
+
+Raw values in run order (round 1, 2, 3), then the median.
+
+| Question | Agents | Wall (s) | Median | Tokens | Median | Final prompt | Median | Calls | Scouts | Right file |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Q1 | off | 28.7, 25.0, 53.0 | 28.7 | 101772, 93141, 192019 | 101772 | 28759, 16732, 31876 | 28759 | 6, 8, 9 | 0, 0, 0 | 3 of 3 |
+| Q1 | on | 48.6, 31.0, 34.1 | 34.1 | 125104, 121827, 114507 | 121827 | 18570, 24925, 34591 | 24925 | 9, 7, 6 | 0, 0, 0 | 3 of 3 |
+| Q2 | off | 29.0, 28.6, 23.3 | 28.6 | 120252, 97040, 74047 | 97040 | 24425, 22663, 17425 | 22663 | 7, 6, 6 | 0, 0, 0 | 3 of 3 |
+| Q2 | on | 32.9, 32.7, 26.5 | 32.7 | 97803, 186923, 96676 | 97803 | 22278, 29730, 21974 | 22278 | 6, 8, 6 | 0, 0, 0 | 3 of 3 |
+| Q3 | off | 29.7, 27.7, 29.0 | 29.0 | 68872, 55283, 78951 | 68872 | 21930, 20800, 18315 | 20800 | 5, 4, 6 | 0, 0, 0 | 3 of 3 |
+| Q3 | on | 29.1, 27.1, 27.1 | 27.1 | 38164, 56289, 38666 | 38666 | 21851, 20935, 22604 | 21851 | 3, 4, 3 | 0, 0, 0 | 3 of 3 |
+
+What these runs show:
+
+- With agents on, the scout tool was offered in every run and the model called it in none (0 scouts in 9 runs). The on rows therefore measure a turn with one more tool schema in the request, not scout runs.
+- The spread between rounds of the same question and mode is as large as the difference between modes (for example, Q1 off wall 25.0 s to 53.0 s). No speed or token difference between agents on and off is claimed from these runs.
+
+### Commands
+
+```sh
+# One run (repeat for Q1..Q3, agents off then on, three rounds):
+cd "$REPO" && HOME=$TMPHOME XDG_STATE_HOME=$TMPSTATE XDG_CONFIG_HOME=$TMPHOME/.config \
+  KONSOLAI_CONFIG="$CFG_AGENTS_OFF" konsolai --intent lookup new "$QUESTION" < /dev/null
+cd "$REPO" && HOME=$TMPHOME XDG_STATE_HOME=$TMPSTATE XDG_CONFIG_HOME=$TMPHOME/.config \
+  KONSOLAI_CONFIG="$CFG_AGENTS_ON" konsolai --intent lookup new "$QUESTION" < /dev/null
+
+# Per session, from the scratch database:
+psql "$SCRATCH_DB" -tAc "select sum(prompt_tokens), sum(completion_tokens), count(*) from llm_calls where session_id = '$SID'"
+psql "$SCRATCH_DB" -tAc "select prompt_tokens from llm_calls where session_id = '$SID' order by seq desc limit 1"
+psql "$SCRATCH_DB" -tAc "select coalesce(sum(tokens_in), 0), coalesce(sum(tokens_out), 0), count(*) from agent_runs where session_id = '$SID'"
+
+# Which tools a lookup turn offers (web trace line):
+KONSOLAI_CONFIG="$CFG_AGENTS_ON" konsolai web --no-open --trace --port 0 2>&1 | grep 'tools offered'
+```
