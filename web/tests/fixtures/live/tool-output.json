@@ -135,7 +135,8 @@
               "step one"
             ],
             "summary": "plan: show live output"
-          }
+          },
+          "started_at": "started-at"
         },
         "type": "plan_shown",
         "version": 1
@@ -190,6 +191,7 @@
           "detail": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
           "kind": "plan_approval",
           "question_id": "q1",
+          "started_at": "started-at",
           "title": "plan: show live output"
         },
         "type": "question",
@@ -201,6 +203,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"commands\":[\"printf hello-live\"],\"files\":[\"live.txt\"],\"steps\":[\"step one\"],\"summary\":\"show live output\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
@@ -312,6 +315,7 @@
       "data": {
         "data": {
           "args": "printf hello-live",
+          "arguments": "{\"cmd\":\"printf hello-live\"}",
           "id": "shell-live",
           "in_plan": true,
           "mode": "mutating",
@@ -451,6 +455,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 0,
+          "started_at": "started-at",
           "status": "finished"
         },
         "type": "turn_ended",
