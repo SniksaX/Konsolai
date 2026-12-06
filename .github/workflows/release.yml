@@ -42,12 +42,14 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/konsolai-linux-amd64 ./cmd/konsolai
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/konsolai-linux-arm64 ./cmd/konsolai
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/konsolai-darwin-amd64 ./cmd/konsolai
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/konsolai-darwin-arm64 ./cmd/konsolai
 
       - name: Write checksums
         run: |
           set -euo pipefail
           cd dist
-          sha256sum konsolai-linux-amd64 konsolai-linux-arm64 > SHA256SUMS
+          sha256sum konsolai-linux-amd64 konsolai-linux-arm64 konsolai-darwin-amd64 konsolai-darwin-arm64 > SHA256SUMS
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -68,8 +70,10 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             echo "extra=" >> "$GITHUB_OUTPUT"
+            echo "extra_full=" >> "$GITHUB_OUTPUT"
           else
             echo "extra=ghcr.io/sniksax/konsolai:latest" >> "$GITHUB_OUTPUT"
+            echo "extra_full=ghcr.io/sniksax/konsolai:latest-full" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Push base image
@@ -92,7 +96,9 @@ jobs:
           target: full
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/sniksax/konsolai:${{ github.ref_name }}-full
+          tags: |
+            ghcr.io/sniksax/konsolai:${{ github.ref_name }}-full
+            ${{ steps.latest.outputs.extra_full }}
           build-args: |
             VERSION=${{ github.ref_name }}
 
@@ -103,4 +109,6 @@ jobs:
           files: |
             dist/konsolai-linux-amd64
             dist/konsolai-linux-arm64
+            dist/konsolai-darwin-amd64
+            dist/konsolai-darwin-arm64
             dist/SHA256SUMS
