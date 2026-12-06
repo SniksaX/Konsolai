@@ -9,6 +9,7 @@
 - Web API: the `agent_started` and `agent_ended` frames, an `agent` field on a scout's tool and model frames, `POST /api/turns/{id}/agents/{agent}/cancel`, and `agent_runs` in the session detail. See [docs/web-api.md](docs/web-api.md).
 - Scout runs are stored in the new `agent_runs` table (migration 0018), apart from the session history: they never appear in messages, actions or turn stats and are not resumed or undone.
 - CI runs `go test -race` in its own job.
+- `--trace` writes one line at turn start with the names of the tools offered to the model (names only, no schemas or arguments).
 
 ### Changed
 - Live frames carry the server time `started_at` (`tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question`, `turn_ended`), and `tool_started` carries the tool-call arguments, capped at 4 KiB.
@@ -17,6 +18,8 @@
 
 ### Fixed
 - A 429 Retry-After wait now ends as soon as the turn is cancelled, instead of sleeping out the full wait.
+- File links in a long session resolve again: the page sent every file reference of every message, tool output included, so a session with more than 200 references got a 400 and no links. It now sends at most 200, the user and answer text first, and the server skips an entry it cannot read instead of failing the batch.
+- A failed tool other than `run_shell` (for example `outline` on a missing file) now reports a short redacted reason in its `tool_finished` event and trace line, with the project root shown as `.`.
 
 ### Known limits
 - `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
