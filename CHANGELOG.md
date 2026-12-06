@@ -9,7 +9,7 @@
 - Web API: the `agent_started` and `agent_ended` frames, an `agent` field on a scout's tool and model frames, `POST /api/turns/{id}/agents/{agent}/cancel`, and `agent_runs` in the session detail. See [docs/web-api.md](docs/web-api.md).
 - Scout runs are stored in the new `agent_runs` table (migration 0018), apart from the session history: they never appear in messages, actions or turn stats and are not resumed or undone.
 - CI runs `go test -race` in its own job.
-- `--trace` writes one line at turn start with the names of the tools offered to the model (names only, no schemas or arguments).
+- `--trace` writes one line at the start of a tool-using turn with the names of the turn's tools (names only, no schemas or arguments). In a build turn the model gets only the read-only part of that list until the plan is approved; an answer turn writes no line.
 
 ### Changed
 - Live frames carry the server time `started_at` (`tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question`, `turn_ended`), and `tool_started` carries the tool-call arguments, capped at 4 KiB.
@@ -30,6 +30,7 @@
 - Scouts read inside the project root and the turn's extra roots only, and do not write: writer agents are planned for 0.9.
 - There is no button to start a scout yourself from the chat (planned for 0.8.1).
 - The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
+- A live `model_call` frame on the web page carries the raw tool-call arguments and reasoning text, for the main agent (since v0.7.0) and for scouts. The stored copies, the trace and every other frame are masked.
 
 ## v0.7.5
 
