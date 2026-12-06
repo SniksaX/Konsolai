@@ -24,7 +24,14 @@ if (!base || !token || !controlBase) {
   process.exit(2);
 }
 
-const STEP_TIMEOUT_MS = 20000;
+// KONSOLAI_TEST_TIMEOUT_SCALE multiplies the waits, like the Go tests'
+// scaledTestTimeout (a positive integer; anything else means 1).
+const TIMEOUT_SCALE = (() => {
+  const value = process.env.KONSOLAI_TEST_TIMEOUT_SCALE ?? "";
+  const n = /^[0-9]+$/.test(value) ? Number.parseInt(value, 10) : 0;
+  return n >= 1 ? n : 1;
+})();
+const STEP_TIMEOUT_MS = 20000 * TIMEOUT_SCALE;
 const mark = (line) => console.log(`MARK ${line}`);
 const check = (condition, message) => {
   if (!condition) {
@@ -209,6 +216,13 @@ async function main() {
   const active2 = await pollForActive(observer, turn2.turn_id);
   check(active2.turn_id === turn2.turn_id, "the second client discovered a different turn");
   mark(`turn2-active-discovered turn=${active2.turn_id === turn2.turn_id}`);
+  // Cancel only once the held model call is in flight: an earlier cancel would
+  // leave the scripted hold armed, and turn 3's first model call would take it.
+  const held = await fetch(`${controlBase}/wait-held`, {
+    method: "POST",
+    signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+  });
+  check(held.status === 204, `waiting for the held model call returned ${held.status}`);
   await observer.cancelActiveTurn();
   mark("turn2-cancel-requested");
   const frames2 = await pending2;
