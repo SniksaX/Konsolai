@@ -67,6 +67,8 @@ konsolai /set model main gpt
 
 `api_key_env` names an environment variable read at call time; when it is unset the secrets file is used. A model whose host resolves to a public address is marked `remote`, and embeddings must stay loopback or private.
 
+Provide a remote key with `konsolai /set key <model>` or by exporting the variable named in `api_key_env`; it is sent only over HTTPS, or over plain HTTP to a loopback or private host.
+
 ### 3. Run it
 
 ```sh
