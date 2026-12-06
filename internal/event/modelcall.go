@@ -23,6 +23,8 @@ type ModelCall struct {
 	ReasoningTokens  *int            `json:"reasoning_tokens"`
 	Reasoning        string          `json:"reasoning"`
 	ToolCalls        []ToolCallBlock `json:"tool_calls"`
+	// Agent is the scout id when a child agent made the call.
+	Agent string `json:"agent,omitempty"`
 }
 
 func (ModelCall) eventType() string { return "model_call" }
