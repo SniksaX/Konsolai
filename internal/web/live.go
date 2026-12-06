@@ -1289,6 +1289,10 @@ func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, action, ok := strings.Cut(path, "/")
+	if ok && strings.HasPrefix(action, "agents/") {
+		s.stopAgentHTTP(w, r, id, action)
+		return
+	}
 	if ok && action == "cancel" && r.Method == http.MethodPost {
 		lt := s.activeTurnByID(id)
 		if lt == nil {
