@@ -129,6 +129,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 - Local models by default; cloud models with API keys behind a one-time confirmation per process.
 - An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
 - Separate confirmations for files that run code later and for running a file written earlier in the turn.
+- Optional read-only scouts (`/set agents on`): the main agent sends parallel child agents to search the project and gets their summaries back.
 - Folders you name in a request become writable roots, for file tools and shell commands alike.
 - One command registry for the REPL and one-shot use, with `/` completion and an inline help screen.
 - Six palettes and three welcome layouts, applied without restarting.
@@ -199,7 +200,7 @@ Troubleshooting with `--trace`: start the page with `konsolai web --trace` (or s
 
 ## Safety
 
-By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question. After plan approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
+By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question. After plan approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. Scouts, when enabled, only read inside the project and never ask a question. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
 
 ## Troubleshooting
 
