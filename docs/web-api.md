@@ -144,7 +144,7 @@ Opened folders are registered in memory only. They are forgotten when the server
 ```json
 {"commands": [{"name": "history", "summary": "List recent sessions", "args_usage": "history [n] [--here]", "class": "data", "runnable": true}]}
 ```
-The list holds every command in registry order; `class` follows the registry rule: `terminal_only` is a REPL-only command, `data` is a command with a `RunResult` and no `UseResult` (the 18 documented Data commands, including `/history`), and `interactive` is everything else (a command with both a `RunResult` and a `UseResult`, such as `/set`, is interactive). `runnable` is true only for `data`; the page shows the other classes as marked and disabled. A server with no command registry answers `501 {"error":{"code":"internal","message":"commands are not wired in this adapter yet"}}`.
+The list holds every command in registry order; `class` follows the registry rule: `terminal_only` is a REPL-only command, `data` is a command with a `RunResult` and no `UseResult` (the 19 documented Data commands, including `/history` and, since v0.8.0, `/agents`), and `interactive` is everything else (a command with both a `RunResult` and a `UseResult`, such as `/set`, is interactive). `runnable` is true only for `data`; the page shows the other classes as marked and disabled. A server with no command registry answers `501 {"error":{"code":"internal","message":"commands are not wired in this adapter yet"}}`.
 `POST /api/commands/run` body `{"name": "history", "args": ["5"]}` → `200 {"command": "history", "result": {"version": 1, "items": []}, "exit_code": 0}` where `result` is the version-1 `internal/result` payload. Errors: `501` as above when the registry or the command runner is not wired; a malformed body or missing name is `400 {"error":{"code":"bad_request","message":"invalid command request"}}`; a running turn is `409 {"error":{"code":"busy","message":"a turn is active in this process; stop it before running a command"}}`; an unknown name is `400 {"error":{"code":"bad_request","message":"unknown command"}}`; a non-Data command is `403 {"error":{"code":"forbidden","message":"command is not runnable from the web page"}}`; a command that fails or cannot be marshalled is `500 {"error":{"code":"internal","message":"command failed"}}` without leaking the underlying error. Any other method on either commands route answers `405 {"error":{"code":"bad_request","message":"method not allowed"}}`. Only a Data-class RunResult is returned. A command runs with its output discarded and a non-interactive interactor, so a question it asks is refused and has no side effect: `/history` stays class `data`, but its `delete`/`clear` forms are terminal-intent and are therefore refused rather than performed from the page. The route never runs a shell command, a tool or a model request.
 
 ## Turns
@@ -356,3 +356,31 @@ Turn end summary (F12):
 Privacy (C1, G2): no route change. The remote-model confirmation and the private-MCP consent are never auto-answered by approve-all memory, `--yes`/`/yes`, the one-shot approve-all predicate or `all_safe`; they are only approved by an explicit `y` answer, the configured privacy setting, or (for the remote model only) the process-scoped `--allow-remote` entry flag; `privacy.allow_remote: false` still wins over that flag; a non-interactive run refuses otherwise, and a decline is remembered per process.
 Shell process groups (F14): no route change; one behaviour fix (documented in `docs/safety.md`): a `run_shell` call's process group is terminated when the call ends, the turn ends or is cancelled, so background children do not survive.
 Version wording (C2): the unreleased web work ships as v0.7.0; public docs/CHANGELOG/AGENTS and page strings say v0.7.0 (or no version).
+
+## Read-only scouts (v0.8.0)
+
+All additive: a page that ignores the new fields and frames keeps working, and with `agents.enabled` false (the default) none of them appear except `started_at` on the frames listed below.
+
+Frames. A scout is one child turn of the main agent, started by the main agent's `scout` tool call. It opens with `agent_started` and closes with exactly one `agent_ended`:
+```
+event: agent_started
+data: {"version":1,"type":"agent_started","data":{"agent":"a1","call_id":"…","task":"…","model":"…","started_at":"RFC3339"}}
+event: agent_ended
+data: {"version":1,"type":"agent_ended","data":{"agent":"a1","status":"done|partial|failed|stopped","summary":"…","error":"…","tokens_in":0,"tokens_out":0,"duration_ms":0}}
+```
+`agent` matches `^a[0-9]{1,4}$` and is unique within the turn; `call_id` is the main agent's `scout` call. `partial` means the token budget, the step limit or a stop cut the scout short and `summary` is marked as such; `error` is set only on `failed`. The scout's own `model_call`, `tool_started`, `tool_output`, `tool_finished` and `tool_rejected` frames carry the same `agent` field; a frame without `agent` belongs to the main agent. The server keys live tool rows by agent and call id, so two agents that reuse a call id never share a row. A scout never emits a `question` frame: it has only read tools and runs under the parent's guard, a call to any other tool fails as an unknown tool, and an action that would need a question is refused and shows as a `tool_rejected` frame. Changing the session approval mode while a scout runs does not change that scout. Child frames pass through the same trace redaction as the main agent's.
+
+Frame fields. `tool_started` adds `arguments`, the raw tool-call arguments capped at 4096 bytes on a UTF-8 boundary. `started_at` (server time, RFC3339 with nanoseconds) is added to `tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question` and `turn_ended`. A `running_tools` entry of `GET /api/turns/active` adds `agent` for a scout's tool.
+
+`POST /api/turns/{id}/agents/{agent}/cancel` → `204` when that scout was running and is now stopping; the main agent and the other scouts go on, and the stopped scout ends with `agent_ended` status `stopped`. `404 {"error":{"code":"not_found","message":"turn not found"|"agent not running"|"agent not found"}}` for an unknown or finished turn, a scout that is not running, or a malformed agent id; any other method answers `405`. `POST /api/turns/{id}/cancel` still stops the whole turn, scouts included.
+
+Session detail. `GET /api/sessions/{id}` adds `agent_runs` when the session has stored scouts (the key is absent otherwise):
+```json
+"agent_runs": [{"agent": "a1", "call_id": "…", "turn": 1, "task": "…", "status": "done", "model": "…",
+  "tokens_in": 0, "tokens_out": 0, "started_at": "RFC3339", "ended_at": "RFC3339", "duration_ms": 0,
+  "summary": "…", "error": "…",
+  "steps": [{"call_id": "…", "tool": "search", "target": "…", "path": "…", "arguments": "…", "ok": true, "result_preview": "…"}]}]
+```
+`ended_at` and `duration_ms` are `null` while unknown; `error` is omitted when empty. `steps` are built from the stored scout transcript with the same target and path rules as live rows, so a reloaded page shows the same Details rows and Trajectory lanes as the live turn. Scout runs are stored in the `agent_runs` table (migration `0018_agent_runs.sql`), one row per scout, linked to the session and turn. They never appear in `messages`, `actions`, `turns` or `turn_stats`, are not resumed and are not touched by `/undo`; the main agent's `scout` call is an ordinary action. Deleting or clearing a session deletes its scout runs, and regenerating a turn deletes the scout runs of that turn and later ones.
+
+Commands. `/agents` is a Data command: it lists the scouts of the running turn, or of the latest turn of the most recent session when none runs, with status, tokens, time and task.
