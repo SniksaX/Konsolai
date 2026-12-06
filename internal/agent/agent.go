@@ -1229,7 +1229,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 			}
 			if !codeRunning {
-				liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
+				liveCtx, flushLive := cfg.toolLiveOutput(tools.WithCallID(ctx, call.ID), call)
 				result, err = action.Run(liveCtx)
 				if flushLive != nil {
 					flushLive()
