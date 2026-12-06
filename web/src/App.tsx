@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
+import { agentLanes, agentRowView, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
@@ -610,6 +611,9 @@ export function App(): React.ReactElement {
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
   const selectedTurnId = live.turn?.id ?? selectedServerTurn?.turn_id ?? null;
   const selectedStopping = selectedTurnId !== null && stoppingIds.has(selectedTurnId);
+  // v0.8: the session's stored scouts plus the running turn's live scouts.
+  const storedAgents = React.useMemo(() => readAgentRuns(session?.agent_runs), [session]);
+  const agents = React.useMemo(() => mergeAgents(storedAgents, live.agents), [storedAgents, live.agents]);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
 
   // WEB-24 F11 / WEB-27 P5: the attention palette comes from the theme's CSS
@@ -2018,6 +2022,29 @@ export function App(): React.ReactElement {
     [client, settleTurn, sessionKeyForTurn],
   );
 
+  // v0.8: stop one read-only scout of the selected session's running turn;
+  // the main agent and the other scouts go on.
+  const stopAgent = React.useCallback(
+    (agentId: string): void => {
+      const key = sessionKey(selectedIdRef.current);
+      const current = liveBySessionRef.current[key];
+      const known = current?.turn !== null && current?.turn !== undefined && current.turn.id !== "pending" ? current.turn.id : null;
+      const turnId = known ?? turnForSession(activeTurnsRef.current, selectedIdRef.current)?.turn_id ?? null;
+      if (client === null || client.cancelAgent === undefined || turnId === null) {
+        return;
+      }
+      setLiveFor(key, (state) => ({ ...state, agents: markAgentStopping(state.agents, agentId, true) }));
+      void client.cancelAgent(turnId, agentId).catch((error: unknown) => {
+        setLiveFor(key, (state) => ({ ...state, agents: markAgentStopping(state.agents, agentId, false) }));
+        if (error instanceof ApiError && (error.status === 404 || error.code === "not_found")) {
+          return;
+        }
+        setBanner({ message: `Could not stop the scout: ${describeError(error)}`, actions: [] });
+      });
+    },
+    [client, setLiveFor],
+  );
+
   const stopTurn = React.useCallback((): void => {
     const current = liveBySessionRef.current[sessionKey(selectedIdRef.current)];
     const known = current?.turn !== null && current?.turn !== undefined && current.turn.id !== "pending" ? current.turn.id : null;
@@ -3172,6 +3199,7 @@ export function App(): React.ReactElement {
                 error={trajectoryError}
                 live={live.turn !== null}
                 now={live.turn !== null ? clock : null}
+                agentLanes={agentLanes(agents)}
                 onRefresh={refreshTrajectory}
                 onBackToChat={() => {
                   setTab("chat");
@@ -3284,6 +3312,8 @@ export function App(): React.ReactElement {
         views={runningViews}
         onFocus={focusSession}
         onStop={stopTurnById}
+        agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
+        onStopAgent={stopAgent}
         onClose={() => {
           setOpenFile(null);
           setPanelOpen(false);
