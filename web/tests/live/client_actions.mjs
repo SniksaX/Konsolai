@@ -163,8 +163,8 @@ async function main() {
   const commands = Array.isArray(listing.commands) ? listing.commands : [];
   const dataCommands = commands.filter((command) => command.class === "data");
   const runnable = commands.filter((command) => command.runnable === true);
-  check(dataCommands.length === 18, `${dataCommands.length} data commands`);
-  check(runnable.length === 18 && runnable.every((command) => command.class === "data"), "runnable commands include a non-data class");
+  check(dataCommands.length === 19, `${dataCommands.length} data commands`);
+  check(runnable.length === 19 && runnable.every((command) => command.class === "data"), "runnable commands include a non-data class");
   const historyRun = await tab.runCommand({ name: "history" });
   check(historyRun.exit_code === 0 && Array.isArray(historyRun.result?.items), "the history command returned no result");
   mark(`commands data=${dataCommands.length} runnable=${runnable.length} history-exit=${historyRun.exit_code}`);
