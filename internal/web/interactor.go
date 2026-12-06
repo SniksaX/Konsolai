@@ -69,7 +69,7 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"question_id": id, "kind": q.Kind.String(), "title": q.Title, "detail": q.Detail,
-		"choices": choices, "default": string(q.Default),
+		"choices": choices, "default": string(q.Default), "started_at": frameTime(),
 	})
 	t.turn.publish("question", questionFrame(payload))
 
