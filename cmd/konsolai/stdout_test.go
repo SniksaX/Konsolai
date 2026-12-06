@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -27,6 +28,11 @@ func TestMain(m *testing.M) {
 		close(drained)
 	}()
 	code := m.Run()
+	// The e2e tests build one konsolai binary into a temp dir: remove it so
+	// every run does not leave a copy in the temp folder.
+	if e2eBinErr == nil && e2eBin != "" {
+		_ = os.RemoveAll(filepath.Dir(e2eBin))
+	}
 	_ = w.Close()
 	<-drained
 	_ = r.Close()
