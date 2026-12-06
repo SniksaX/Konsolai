@@ -36,6 +36,8 @@ type ToolOutput struct {
 	ID        string `json:"id"`
 	Delta     string `json:"delta"`
 	Truncated bool   `json:"truncated"`
+	// Agent is the scout id when a child agent runs the tool.
+	Agent string `json:"agent,omitempty"`
 }
 
 func (ModelStatus) eventType() string { return "model_status" }
@@ -66,7 +68,7 @@ func WantsLiveEvents(s Sink) bool {
 // sink ignores exactly these kinds where the historical sink printed nothing.
 func IsLiveVisibility(e Event) bool {
 	switch e.(type) {
-	case FileChanged, ModelStatus, ToolOutput, ModelCall:
+	case FileChanged, ModelStatus, ToolOutput, ModelCall, AgentStarted, AgentEnded:
 		return true
 	}
 	return false
