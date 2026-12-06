@@ -160,6 +160,15 @@ func applyModelFields(m *Model, n *yaml.Node, full string) error {
 				return fmt.Errorf("config: %s.notes must be a string (line %d)", full, vn.Line)
 			}
 			m.Notes = vn.Value
+		case "max_concurrent":
+			v, err := parseInt(vn, full+".max_concurrent")
+			if err != nil {
+				return err
+			}
+			if v < 0 {
+				return fmt.Errorf("config: %s.max_concurrent must be >= 0, got %d", full, v)
+			}
+			m.MaxConcurrent = v
 		case "tool_choice_mode":
 			if vn.Kind != yaml.ScalarNode {
 				return fmt.Errorf("config: %s.tool_choice_mode must be a string (line %d)", full, vn.Line)
@@ -473,6 +482,11 @@ func writeModels(b *strings.Builder, c Config, indent int, mask bool) {
 		fmt.Fprintf(b, "%s    reasoning_effort: %s   # default, none, minimal, low, medium or high\n", pad, yamlScalar(m.ReasoningEffort))
 		fmt.Fprintf(b, "%s    context: %d   # 0 uses the server context window\n", pad, m.Context)
 		fmt.Fprintf(b, "%s    notes: %s   # optional note\n", pad, yamlScalar(m.Notes))
+		if m.MaxConcurrent > 0 {
+			// Written only when set, so a config that never added a model with
+			// /set model add renders exactly as before.
+			fmt.Fprintf(b, "%s    max_concurrent: %d   # concurrent requests while agents are enabled\n", pad, m.MaxConcurrent)
+		}
 	}
 }
 
@@ -542,6 +556,7 @@ func writeModelDiff(b *strings.Builder, base, fileCfg, full Config) {
 		{"reasoning_effort", func(m Model) string { return m.ReasoningEffort }},
 		{"context", func(m Model) string { return strconv.Itoa(m.Context) }},
 		{"notes", func(m Model) string { return m.Notes }},
+		{"max_concurrent", func(m Model) string { return strconv.Itoa(m.MaxConcurrent) }},
 	}
 	for _, name := range ordered {
 		for _, f := range fields {
