@@ -48,6 +48,7 @@
           "detail": "The request leaves this machine for this host.",
           "kind": "remote_confirm",
           "question_id": "q1",
+          "started_at": "started-at",
           "title": "Allow remote model host 0.0.0.0:port?"
         },
         "type": "question",
@@ -73,6 +74,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 6,
+          "started_at": "started-at",
           "status": "refused"
         },
         "type": "turn_ended",
