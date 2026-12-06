@@ -14,6 +14,12 @@ type LLMPolicy struct {
 	rateLimit map[string]struct{}
 	forcedOff map[string]struct{}
 	reasoning map[string]string
+	// limiters and shared hold the per-endpoint request limiters and shared
+	// values (the llm package keeps one HTTP client per endpoint there). They
+	// exist only while agents are enabled and are never reset: a limiter
+	// counts requests that are still running.
+	limiters map[string]*Limiter
+	shared   map[string]any
 }
 
 // NewLLMPolicy creates empty policy memory.
@@ -114,4 +120,47 @@ func (p *LLMPolicy) Reset() {
 	p.forcedOff = map[string]struct{}{}
 	p.reasoning = map[string]string{}
 	p.mu.Unlock()
+}
+
+// Limiter returns the request limiter for an endpoint key, creating it with
+// max slots. An existing limiter takes max as its new maximum, so a /set change
+// applies to the next request.
+func (p *LLMPolicy) Limiter(key string, max int) *Limiter {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limiters == nil {
+		p.limiters = map[string]*Limiter{}
+	}
+	l, ok := p.limiters[key]
+	if !ok {
+		l = NewLimiter(max)
+		p.limiters[key] = l
+		return l
+	}
+	if l.Max() != max {
+		l.SetMax(max)
+	}
+	return l
+}
+
+// Shared returns the value stored for key, creating it with mk on first use.
+// Every client attached to this policy gets the same value.
+func (p *LLMPolicy) Shared(key string, mk func() any) any {
+	if p == nil {
+		return mk()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.shared == nil {
+		p.shared = map[string]any{}
+	}
+	v, ok := p.shared[key]
+	if !ok {
+		v = mk()
+		p.shared[key] = v
+	}
+	return v
 }
