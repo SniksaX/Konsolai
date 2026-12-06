@@ -63,7 +63,7 @@ func TestSetMenuPicksEnum(t *testing.T) {
 	}()
 	_ = pty.Setsize(ptmx, &pty.Winsize{Rows: 200, Cols: 120})
 	v := startView(t, ptmx, 200, 120)
-	v.expect("welcome", screenHas("main-model"))
+	v.waitReady()
 	v.typeKeys("/set", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/set") })
 	v.typeKeys("\r", screenHas("welcome"))
 	v.typeKeys("\x1b[B\x1b[B", nil)
@@ -231,7 +231,7 @@ func driveSetDefault(t *testing.T, testName, child, cfgBody, keys string) ([]byt
 	}()
 	_ = pty.Setsize(ptmx, &pty.Winsize{Rows: 48, Cols: 120})
 	v := startView(t, ptmx, 48, 120)
-	v.expect("welcome", screenHas("main-model"))
+	v.waitReady()
 	cmdKeys := keys
 	confirm := false
 	if strings.HasSuffix(keys, "\ry") {
