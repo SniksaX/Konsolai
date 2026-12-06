@@ -73,6 +73,10 @@ func Unmarshal(data []byte) (Event, error) {
 		"model_status": func(b []byte) (Event, error) { return decodeInto[ModelStatus](b, "model_status") },
 		"tool_output":  func(b []byte) (Event, error) { return decodeInto[ToolOutput](b, "tool_output") },
 		"model_call":   func(b []byte) (Event, error) { return decodeInto[ModelCall](b, "model_call") },
+		"agent_started": func(b []byte) (Event, error) {
+			return decodeInto[AgentStarted](b, "agent_started")
+		},
+		"agent_ended": func(b []byte) (Event, error) { return decodeInto[AgentEnded](b, "agent_ended") },
 	}
 	decode, ok := decoders[env.Type]
 	if !ok {
