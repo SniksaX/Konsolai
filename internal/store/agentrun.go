@@ -1,0 +1,114 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// AgentRun is one stored read-only scout (v0.8) behind a parent "scout" tool
+// call. Rows live only in agent_runs: they never reach messages, actions,
+// turn stats or file changes, so history, resume and /undo never see them.
+type AgentRun struct {
+	ID   int64
+	Turn int
+	// ParentActionID is the parent's "scout" action; nil when that action was
+	// not stored.
+	ParentActionID *int64
+	// ToolCallID is the parent's tool call id. On insert it resolves
+	// ParentActionID; on read it comes back from the parent action.
+	ToolCallID string
+	Agent      string
+	Task       string
+	Status     string
+	Model      string
+	TokensIn   int
+	TokensOut  int
+	StartedAt  time.Time
+	EndedAt    *time.Time
+	Summary    string
+	Error      string
+	// Transcript is the scout's masked message history encoded as JSON.
+	Transcript []byte
+}
+
+// RecordAgentRun stores one scout run. The parent action is the newest action
+// of the session with the run's tool call id; the caller treats a failure as
+// best-effort.
+func (s *Store) RecordAgentRun(ctx context.Context, sessionID string, run AgentRun) (int64, error) {
+	if s == nil || s.pool == nil {
+		return 0, fmt.Errorf("store: record agent run: no pool")
+	}
+	if sessionID == "" {
+		return 0, fmt.Errorf("store: record agent run: empty session")
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	if model := run.Model; len(model) > 200 {
+		run.Model = model[:200]
+	}
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO agent_runs (
+			session_id, turn_id, parent_action_id, agent, task, status, model,
+			tokens_in, tokens_out, started_at, ended_at, summary, error, transcript
+		) VALUES (
+			$1::uuid, $2,
+			(SELECT id FROM actions WHERE session_id = $1::uuid AND tool_call_id = $3 AND $3 <> ''
+				ORDER BY id DESC LIMIT 1),
+			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)
+		RETURNING id`,
+		sessionID, run.Turn, run.ToolCallID, run.Agent, run.Task, run.Status, run.Model,
+		run.TokensIn, run.TokensOut, run.StartedAt, run.EndedAt, run.Summary, run.Error,
+		nullableJSON(run.Transcript)).Scan(&id)
+	if err != nil {
+		storeWriteError("agent_runs", "insert", err)
+		return 0, fmt.Errorf("store: record agent run: %w", err)
+	}
+	return id, nil
+}
+
+// ListAgentRuns returns every stored scout run of one session in turn and
+// insert order, each with its parent's tool call id.
+func (s *Store) ListAgentRuns(ctx context.Context, sessionID string) ([]AgentRun, error) {
+	if s == nil || s.pool == nil {
+		return nil, fmt.Errorf("store: list agent runs: no pool")
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.id, r.turn_id, r.parent_action_id, COALESCE(a.tool_call_id, ''),
+			r.agent, r.task, r.status, r.model, r.tokens_in, r.tokens_out,
+			r.started_at, r.ended_at, r.summary, r.error, r.transcript
+		FROM agent_runs r LEFT JOIN actions a ON a.id = r.parent_action_id
+		WHERE r.session_id = $1::uuid ORDER BY r.turn_id, r.id`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("store: list agent runs: %w", err)
+	}
+	defer rows.Close()
+	var out []AgentRun
+	for rows.Next() {
+		var r AgentRun
+		if err := rows.Scan(&r.ID, &r.Turn, &r.ParentActionID, &r.ToolCallID,
+			&r.Agent, &r.Task, &r.Status, &r.Model, &r.TokensIn, &r.TokensOut,
+			&r.StartedAt, &r.EndedAt, &r.Summary, &r.Error, &r.Transcript); err != nil {
+			return nil, fmt.Errorf("store: scan agent run: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list agent runs: %w", err)
+	}
+	return out, nil
+}
+
+// deleteAgentRunsFromTurn removes the scout runs of the last (re-run) turn and
+// every later one; it runs inside DeleteRegenerateTail's transaction.
+func deleteAgentRunsFromTurn(ctx context.Context, tx pgx.Tx, sessionID string, fromTurn int) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM agent_runs WHERE session_id = $1::uuid AND turn_id >= $2`, sessionID, fromTurn); err != nil {
+		return fmt.Errorf("store: regenerate tail: agent runs: %w", err)
+	}
+	return nil
+}
