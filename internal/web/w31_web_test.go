@@ -24,7 +24,7 @@ import (
 
 func TestW31TurnEndNamesTheFailingCheck(t *testing.T) {
 	dir := t.TempDir()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(dir, &buf)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestW31TurnEndNamesTheFailingCheck(t *testing.T) {
 // trace capturing the tool exit code and the specific turn-end reason.
 func TestW31FailingCheckRunTrace(t *testing.T) {
 	dir := t.TempDir()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(dir, &buf)
 	if err != nil {
 		t.Fatal(err)
