@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,9 +13,28 @@ import (
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
-func installNoiseTrace(t *testing.T) *bytes.Buffer {
+// lockedBuffer is a trace sink the server keeps writing (the SSE stream close
+// line) while a test reads it, so a plain bytes.Buffer would race.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func installNoiseTrace(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(t.TempDir(), &buf)
 	if err != nil {
 		t.Fatal(err)
