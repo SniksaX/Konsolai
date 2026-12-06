@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -22,11 +22,12 @@ type gateServer struct {
 	max     int
 	entered chan struct{}
 	release chan struct{}
+	exited  chan struct{}
 }
 
 func newGateServer(t *testing.T, n int) (*gateServer, string) {
 	t.Helper()
-	g := &gateServer{entered: make(chan struct{}, n), release: make(chan struct{}, n)}
+	g := &gateServer{entered: make(chan struct{}, n), release: make(chan struct{}, n), exited: make(chan struct{}, n)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Reading the body lets the server notice a client that hangs up.
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -44,10 +45,24 @@ func newGateServer(t *testing.T, n int) (*gateServer, string) {
 		g.mu.Lock()
 		g.cur--
 		g.mu.Unlock()
+		g.exited <- struct{}{}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	return g, srv.URL + "/v1"
+}
+
+// recv waits for one value, failing the test instead of hanging forever.
+func recv[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(30 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
 }
 
 func gateClient(url string, rt *corestate.Runtime, n int) *Client {
@@ -103,37 +118,64 @@ func TestLimiterCancelledContextReleasesSlot(t *testing.T) {
 	c := gateClient(url, corestate.New(corestate.Options{}), 1)
 	first := make(chan error, 1)
 	go func() { first <- chatOnce(context.Background(), c) }()
-	<-g.entered
+	recv(t, g.entered, "the first request")
 	// A waiter whose context is cancelled gives up without a slot.
 	ctx, cancel := context.WithCancel(context.Background())
 	waiter := make(chan error, 1)
 	go func() { waiter <- chatOnce(ctx, c) }()
 	cancel()
-	if err := <-waiter; !errors.Is(err, context.Canceled) {
+	if err := recv(t, waiter, "the cancelled waiter"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiter err = %v", err)
 	}
 	g.release <- struct{}{}
-	if err := <-first; err != nil {
+	if err := recv(t, first, "the first result"); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// A request cancelled while it runs releases its slot too.
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	running := make(chan error, 1)
 	go func() { running <- chatOnce(ctx2, c) }()
-	<-g.entered
+	recv(t, g.entered, "the running request")
 	cancel2()
-	if err := <-running; err == nil {
+	if err := recv(t, running, "the cancelled request"); err == nil {
 		t.Fatal("cancelled request succeeded")
 	}
+	// Free the server side of the cancelled request whether or not it noticed
+	// the hang-up, wait until its handler is gone, and drop the release token
+	// if the handler left through the hang-up instead.
+	g.release <- struct{}{}
+	drain(t, g)
 	if got := c.limiter().InUse(); got != 0 {
 		t.Fatalf("slots still held after cancel: %d", got)
 	}
 	last := make(chan error, 1)
 	go func() { last <- chatOnce(context.Background(), c) }()
-	<-g.entered
+	recv(t, g.entered, "the request after the cancel")
 	g.release <- struct{}{}
-	if err := <-last; err != nil {
+	if err := recv(t, last, "the result after the cancel"); err != nil {
 		t.Fatalf("after cancel: %v", err)
+	}
+}
+
+// drain waits for every handler that entered to exit and empties the release
+// channel, so the next request starts from a known state.
+func drain(t *testing.T, g *gateServer) {
+	t.Helper()
+	for {
+		g.mu.Lock()
+		cur := g.cur
+		g.mu.Unlock()
+		if cur == 0 {
+			break
+		}
+		recv(t, g.exited, "a handler to exit")
+	}
+	for {
+		select {
+		case <-g.release:
+		default:
+			return
+		}
 	}
 }
 
@@ -192,14 +234,17 @@ func TestNoLimiterWhenAgentsDisabled(t *testing.T) {
 }
 
 func TestLimiterRateLimitBackoffAndRecovery(t *testing.T) {
+	// Every caller's first request is refused with 429 and its retry succeeds,
+	// so each caller sees exactly one 429 whatever the interleaving.
 	var mu sync.Mutex
-	hits := 0
+	seen := map[string]bool{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		hits++
-		n := hits
+		first := !seen[string(body)]
+		seen[string(body)] = true
 		mu.Unlock()
-		if n <= 5 {
+		if first {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"error":{"message":"rate limited"}}`)
@@ -217,23 +262,29 @@ func TestLimiterRateLimitBackoffAndRecovery(t *testing.T) {
 		waits = append(waits, d)
 		wmu.Unlock()
 	}, nil)
+	call := func(text string) error {
+		_, _, err := c.Complete(context.Background(), []Message{{Role: RoleUser, Content: text}}, nil, ChatOptions{})
+		return err
+	}
 	const callers = 5
 	errs := make(chan error, callers)
 	for i := 0; i < callers; i++ {
-		go func() { errs <- chatOnce(context.Background(), c) }()
+		text := "caller " + strconv.Itoa(i)
+		go func() { errs <- call(text) }()
 	}
 	for i := 0; i < callers; i++ {
-		if err := <-errs; err != nil {
+		if err := recv(t, errs, "a caller"); err != nil {
 			t.Fatalf("caller: %v", err)
 		}
 	}
 	lim := c.limiter()
-	// Five 429s halved the limit to 1; five successes in a row grew it to 2.
-	if got := lim.Limit(); got != 2 {
-		t.Fatalf("limit after the 429 burst = %d, want 2", got)
+	// The first 429 halved the limit from 3 to 1; five successes can regrow it
+	// by one at most, so it is still below the maximum.
+	if got := lim.Limit(); got < 1 || got > 2 {
+		t.Fatalf("limit after the 429 burst = %d, want 1 or 2", got)
 	}
 	wmu.Lock()
-	if len(waits) != 5 {
+	if len(waits) != callers {
 		t.Fatalf("waits %v, want one per 429", waits)
 	}
 	for _, d := range waits {
@@ -242,16 +293,14 @@ func TestLimiterRateLimitBackoffAndRecovery(t *testing.T) {
 		}
 	}
 	wmu.Unlock()
-	for i := 0; i < 2*corestate.LimiterRegrowAfter; i++ {
-		if err := chatOnce(context.Background(), c); err != nil {
+	// Ten successes in a row bring it back to the maximum and never above.
+	for i := 0; i < 3*corestate.LimiterRegrowAfter; i++ {
+		if err := call("caller " + strconv.Itoa(i%callers)); err != nil {
 			t.Fatalf("call: %v", err)
 		}
 	}
 	if got := lim.Limit(); got != 3 {
 		t.Fatalf("limit after recovery = %d, want the maximum 3", got)
-	}
-	if strings.TrimSpace(srv.URL) == "" {
-		t.Fatal("no server")
 	}
 }
 
