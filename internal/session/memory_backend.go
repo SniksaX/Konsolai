@@ -88,6 +88,7 @@ type Memory struct {
 	files          map[string][]store.FileChangeRow
 	closedSessions map[string]bool
 	llmCalls       map[string][]store.LLMCall
+	agentRuns      map[string][]store.AgentRun
 	actions        int
 	// projectPrefs holds the F4 sidebar layout rows per profile, mirroring the
 	// project_prefs migration: profile -> path -> row.
@@ -108,6 +109,7 @@ func NewMemory(opts MemoryOptions) *Memory {
 		files:          map[string][]store.FileChangeRow{},
 		closedSessions: map[string]bool{},
 		llmCalls:       map[string][]store.LLMCall{},
+		agentRuns:      map[string][]store.AgentRun{},
 		projectPrefs:   map[string]map[string]store.ProjectPref{},
 	}
 }
