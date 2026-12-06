@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,9 +224,29 @@ func TestW30BootstrapCarriesTheStoreWarning(t *testing.T) {
 	}
 }
 
+// lockedBuffer is a trace writer the test can read while the server still
+// writes to it: the SSE handler logs "stream close" after the client has seen
+// stream_closed, so a plain bytes.Buffer would race with the read below.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestW30TraceRecordsProviderFailureWithoutSecrets(t *testing.T) {
 	dir := t.TempDir()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(dir, &buf)
 	if err != nil {
 		t.Fatal(err)
