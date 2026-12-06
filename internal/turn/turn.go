@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -113,6 +114,11 @@ type Runner struct {
 	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
 	// records nothing; it is created after the session id is known.
 	trace *trajectoryTrace
+	// scoutMu guards the current turn's scouts and the last turn's results
+	// (v0.8): the web stop route and /agents read them from other goroutines.
+	scoutMu   sync.Mutex
+	scoutTurn *scout.Turn
+	scoutLast []scout.Result
 }
 
 type Request struct {
