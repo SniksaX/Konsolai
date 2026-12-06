@@ -303,6 +303,52 @@ func New(baseURL, model string) *Client {
 	}
 }
 
+// Child returns a client for a sub-agent built from this client's settings:
+// the same endpoint, model, key resolver, request options, retries and
+// context window, the same llm policy (runtime, limiter and shared endpoint
+// HTTP client), and none of its hooks. The child's pre-request policy, usage
+// hook and call observer start empty, so hooks installed on one client never
+// fire for another.
+func (c *Client) Child() *Client {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	window, ready, perChar, fallback, pinned, model := c.contextWindow, c.windowReady, c.tokensPerChar, c.fallbackWindow, c.windowPinned, c.model
+	c.mu.Unlock()
+	profile, traceModel := c.traceIdentity()
+	child := &Client{
+		baseURL:            c.baseURL,
+		model:              model,
+		modelName:          c.modelName,
+		http:               c.http,
+		idleTimeout:        c.idleTimeout,
+		retryWait:          c.retryWait,
+		rateWait:           c.rateWait,
+		onRateLimit:        c.onRateLimit,
+		contextWindow:      window,
+		windowReady:        ready,
+		tokensPerChar:      perChar,
+		fallbackWindow:     fallback,
+		sendThinkKwargs:    c.sendThinkKwargs,
+		windowPinned:       pinned,
+		retries:            c.retries,
+		apiKey:             c.apiKey,
+		maxTokensField:     c.maxTokensField,
+		sendTemperature:    c.sendTemperature,
+		probeTimeout:       c.probeTimeout,
+		remoteProbeTimeout: c.remoteProbeTimeout,
+		thinkingMode:       c.thinkingMode,
+		reasoningEffort:    c.reasoningEffort,
+		traceProfile:       profile,
+		traceModel:         traceModel,
+		state:              c.llmPolicy(),
+		concurrency:        c.Concurrency(),
+		jitter:             c.jitter,
+	}
+	return child
+}
+
 // NewFast is a client for the lightweight router/answer model.
 // Thinking kwargs stay off until SetThinkKwargs.
 func NewFast(baseURL, model string) *Client {
