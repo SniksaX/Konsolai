@@ -135,7 +135,8 @@
               "step one"
             ],
             "summary": "plan: write a file"
-          }
+          },
+          "started_at": "started-at"
         },
         "type": "plan_shown",
         "version": 1
@@ -190,6 +191,7 @@
           "detail": "1. step one\nfiles: a.txt\ncommands: step one",
           "kind": "plan_approval",
           "question_id": "q1",
+          "started_at": "started-at",
           "title": "plan: write a file"
         },
         "type": "question",
@@ -201,6 +203,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"files\":[\"a.txt\"],\"steps\":[\"step one\"],\"summary\":\"write a file\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
@@ -222,6 +225,7 @@
           "duration_ms": 0,
           "exit_code": 130,
           "reason": "canceled by user",
+          "started_at": "started-at",
           "status": "aborted"
         },
         "type": "turn_ended",
