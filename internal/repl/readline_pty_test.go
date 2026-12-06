@@ -1022,16 +1022,19 @@ func driveKeys(t *testing.T, testName, child, keys, done string) string {
 	return ansiRe.ReplaceAllString(strings.ReplaceAll(string(v.raw()), "\r", ""), "")
 }
 
-// screenReady is true once the welcome shows the model row and no probe row is
-// still "checking": the background probe has settled, so no late welcome repaint
-// is left to land on top of a menu the test opens next.
+// screenReady is true once the welcome probe has settled (the model row is
+// shown and no row is still "checking") AND readline owns the terminal: its
+// prompt is drawn and the cursor sits on it. Keys typed earlier land in the
+// cooked-mode tty buffer, where the tty echoes them and the REPL replays them
+// later, so a menu opened by them can be redrawn or closed under the test.
 func screenReady(sc *screen) bool {
 	d := sc.dump()
-	return strings.Contains(d, "main-model") && !strings.Contains(d, "checking")
+	return strings.Contains(d, "main-model") && !strings.Contains(d, "checking") &&
+		strings.Contains(screenPrompt(sc), "\u203a")
 }
 
-// waitReady waits (within the scaled timeout) for the welcome to settle.
+// waitReady waits (within the scaled timeout) for the REPL to be ready for input.
 func (v *ptyView) waitReady() {
 	v.t.Helper()
-	v.expect("welcome probe settled", screenReady)
+	v.expect("REPL ready (probe settled, prompt owned)", screenReady)
 }
