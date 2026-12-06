@@ -234,6 +234,9 @@ type sessionTap struct {
 	// trace consumes the pending model-call trace of each stored assistant
 	// message (F9 deeper trajectory). Nil records nothing.
 	trace *trajectoryTrace
+	// onAction runs after an action is stored (v0.8: the scout runs behind a
+	// "scout" action); nil does nothing.
+	onAction func(context.Context, agent.ActionRecord)
 }
 
 func (t *sessionTap) Message(ctx context.Context, m llm.Message) error {
@@ -262,7 +265,12 @@ func (t *sessionTap) Action(ctx context.Context, a agent.ActionRecord) error {
 		t.answer = a.Output
 	}
 	if t.inner != nil {
-		return t.inner.Action(ctx, a)
+		if err := t.inner.Action(ctx, a); err != nil {
+			return err
+		}
+	}
+	if t.onAction != nil {
+		t.onAction(ctx, a)
 	}
 	return nil
 }
