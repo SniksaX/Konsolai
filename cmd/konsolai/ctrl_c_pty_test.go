@@ -130,7 +130,7 @@ func testOneShotCtrlC(t *testing.T, presses int, fast bool, spinner string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	termios, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+	termios, err := unix.IoctlGetTermios(int(slave.Fd()), termiosGet)
 	if err != nil {
 		t.Fatal(err)
 	}
