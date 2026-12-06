@@ -209,8 +209,10 @@ func (s *Server) fileResolveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
+	// Each entry is decoded on its own: one that is not a string is skipped
+	// like any unresolvable input instead of failing the whole batch.
 	var body struct {
-		Paths []string `json:"paths"`
+		Paths []json.RawMessage `json:"paths"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, fileResolveMaxBody))
 	if err := decoder.Decode(&body); err != nil {
@@ -222,7 +224,11 @@ func (s *Server) fileResolveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolved := make([]fileResolvedJSON, 0, len(body.Paths))
-	for _, input := range body.Paths {
+	for _, entry := range body.Paths {
+		var input string
+		if json.Unmarshal(entry, &input) != nil {
+			continue
+		}
 		rawPath, lineStart, lineEnd, ok := fileParseLink(input)
 		if !ok {
 			continue
