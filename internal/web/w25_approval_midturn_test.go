@@ -253,8 +253,8 @@ func TestW25PatchIsolatesOtherSessions(t *testing.T) {
 		approvalPlan("run the probes", []string{"notes.md"}, nil),
 		approvalPlan("run the probes", []string{"notes.md"}, nil),
 		approvalToolCall("w1", "write_file", map[string]any{"path": "extra1.txt", "content": "one\n"}),
-		approvalToolCall("w1", "write_file", map[string]any{"path": "extra2.txt", "content": "two\n"}),
 		testsupport.FinishCall(),
+		approvalToolCall("w1", "write_file", map[string]any{"path": "extra2.txt", "content": "two\n"}),
 		testsupport.FinishCall(),
 	)
 	turnA, sessionA := server.postTurnIDs("run the probes", "build")
@@ -268,13 +268,16 @@ func TestW25PatchIsolatesOtherSessions(t *testing.T) {
 	_, planB := streamB.collectUntilQuestion()
 	w25PatchMode(t, server, sessionA, "all_safe")
 	server.answerQuestion(turnA, planA.question(t).QuestionID, "approve")
-	server.answerQuestion(turnB, planB.question(t).QuestionID, "approve")
 
 	// Session A follows the selector: its out-of-plan write runs unasked and the
-	// turn finishes. Session B is untouched and still asks its out-of-plan write.
+	// turn finishes. The two turns share one scripted reply queue, so session B
+	// is approved only after A has taken its replies; B's turn stays live at its
+	// plan question while A is switched. Session B is untouched and still asks
+	// its out-of-plan write.
 	framesA := streamA.collectUntilClosed()
 	w25NoQuestion(t, framesA, "the switched session A")
 	assertTurnEnd(t, framesA, 0, "finished")
+	server.answerQuestion(turnB, planB.question(t).QuestionID, "approve")
 	_, questionB := streamB.collectUntilQuestion()
 	if kind := questionB.question(t).Kind; kind != "outside_plan" {
 		t.Fatalf("session B asked %q, want outside_plan", kind)
