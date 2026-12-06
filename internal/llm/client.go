@@ -1125,11 +1125,9 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 					if c.onRateLimit != nil {
 						c.onRateLimit(n)
 					}
-					wait := c.rateWait
-					if wait == nil {
-						wait = time.Sleep
+					if werr := c.waitRateLimit(ctx, time.Duration(n)*time.Second); werr != nil {
+						return Message{}, Usage{}, werr
 					}
-					wait(time.Duration(n) * time.Second)
 					continue
 				}
 				if n > 15 {
@@ -1165,6 +1163,24 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	}
 	c.observePrompt(msgs, usage)
 	return msg, usage, err
+}
+
+// waitRateLimit pauses for a 429 Retry-After. A test hook replaces the wait
+// (it never sleeps); otherwise the wait ends early with the context's error
+// when the context is cancelled.
+func (c *Client) waitRateLimit(ctx context.Context, d time.Duration) error {
+	if c.rateWait != nil {
+		c.rateWait(d)
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // isDeadHostError reports a connection that cannot work at all (refused host or
