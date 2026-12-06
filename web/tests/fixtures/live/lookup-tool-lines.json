@@ -123,6 +123,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"path\":\".\"}",
           "id": "l1",
           "mode": "readonly",
           "notes": true,
@@ -254,6 +255,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 0,
+          "started_at": "started-at",
           "status": "finished"
         },
         "type": "turn_ended",
