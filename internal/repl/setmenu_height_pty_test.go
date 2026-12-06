@@ -62,7 +62,7 @@ func TestSetMenuFits24Rows(t *testing.T) {
 	}()
 	_ = pty.Setsize(ptmx, &pty.Winsize{Rows: 24, Cols: 120})
 	v := startView(t, ptmx, 24, 120)
-	v.expect("welcome", screenHas("main-model"))
+	v.waitReady()
 	v.typeKeys("/set", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/set") })
 	// Enter submits the bare /set and opens the interactive picker. Only a
 	// windowed menu shows the welcome row and the "rows below" marker at once
