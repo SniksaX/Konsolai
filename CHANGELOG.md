@@ -1,3 +1,31 @@
+## v0.8.0
+
+### Added
+- Read-only scouts: with `agents.enabled` on (`/set agents on`, off by default) the main agent can call the `scout` tool to start up to `agents.max_per_turn` (3) child agents in parallel. Each scout searches the project with read-only tools under the parent's safety guard and returns a capped, masked summary; a scout cannot start scouts. See [docs/safety.md](docs/safety.md).
+- Settings `agents.enabled`, `agents.max_per_turn`, `agents.depth` (fixed at 1), `agents.model` (defaults to the main model) and `agents.token_budget` (20000), and `models.<name>.max_concurrent` (3 for a loopback or private host, 20 for a public one), set by `/set model add` and changed with `/set model concurrency <name> <n>`.
+- An adaptive per-endpoint request limiter while scouts are enabled: it halves on a 429 or a timeout and grows back after successes. With scouts off nothing is limited.
+- `/agents` lists the scouts of the running turn, or of the latest stored turn, with status, tokens, time and task. It is a Data command, so the web page can run it.
+- Web page: a Scouts section in the Details panel with one row per scout and a Stop button that stops that scout alone, and one Trajectory lane per scout. A reloaded session shows the same rows and lanes from the stored runs.
+- Web API: the `agent_started` and `agent_ended` frames, an `agent` field on a scout's tool and model frames, `POST /api/turns/{id}/agents/{agent}/cancel`, and `agent_runs` in the session detail. See [docs/web-api.md](docs/web-api.md).
+- Scout runs are stored in the new `agent_runs` table (migration 0018), apart from the session history: they never appear in messages, actions or turn stats and are not resumed or undone.
+- CI runs `go test -race` in its own job.
+
+### Changed
+- Live frames carry the server time `started_at` (`tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question`, `turn_ended`), and `tool_started` carries the tool-call arguments, capped at 4 KiB.
+- Model probes go through the endpoint's own HTTP client.
+- The GitHub release body is the committed `docs/releases/<tag>.md` instead of generated notes.
+
+### Fixed
+- A 429 Retry-After wait now ends as soon as the turn is cancelled, instead of sleeping out the full wait.
+
+### Known limits
+- Scouts are slower and use more tokens than the main agent on a narrow lookup (about twice the time and 1.7 times the tokens on one local server); they pay off on broad searches. Measurements, and the public-host default of 20 that was not measured, are in [docs/performance.md](docs/performance.md).
+- The token budget is checked before each model call, so a scout can end one call over it.
+- Scouts read inside the project root and the turn's extra roots only, and do not write: writer agents are planned for 0.9.
+- Stopping one scout is on the web page only; in the terminal Ctrl+C stops the whole turn, scouts included.
+- There is no button to start a scout yourself from the chat (planned for 0.8.1).
+- The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
+
 ## v0.7.5
 
 ### Added
