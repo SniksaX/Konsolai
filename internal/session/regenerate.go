@@ -168,6 +168,16 @@ func (m *Memory) DeleteRegenerateTail(_ context.Context, profile, id string) (Re
 		}
 		m.llmCalls[id] = keptCalls
 	}
+	if runs := m.agentRuns[id]; len(runs) > 0 {
+		keptRuns := runs[:0]
+		for _, run := range runs {
+			if run.Turn >= lastTurn {
+				continue
+			}
+			keptRuns = append(keptRuns, run)
+		}
+		m.agentRuns[id] = keptRuns
+	}
 	return counts, nil
 }
 
