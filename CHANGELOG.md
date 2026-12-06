@@ -10,6 +10,7 @@
 
 ### Fixed
 - `/remote allow` after a declined remote confirmation is covered by a test: decline, `/remote allow`, agree, and the request goes through (the default answer stays N).
+- Docs: the approval wording now states exactly what asks and what does not
 
 ## v0.7.4
 
