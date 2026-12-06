@@ -28,6 +28,9 @@ type runningToolJSON struct {
 	WaitingForAnswer bool   `json:"waiting_for_answer"`
 	Output           string `json:"output"`
 	Truncated        bool   `json:"truncated"`
+	// Agent names the scout that runs the tool (v0.8); empty for the main
+	// agent.
+	Agent string `json:"agent,omitempty"`
 }
 
 // runningOutputCap bounds the live tool output a discovery snapshot carries.
