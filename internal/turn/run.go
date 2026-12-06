@@ -23,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -359,7 +360,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	r.trace = r.beginTrajectory(sessionID)
 	defer r.endTrajectory()
-	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: r.trace}
+	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: r.trace,
+		onAction: r.storeScoutRuns(mem, sessionID)}
 	if len(tap.msgs) > 20 {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
@@ -585,28 +587,32 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		return rag.SearchTune(ctx, mem.Store(), r.Embed, r.Embed, r.Profile.Name, projectID, query, scope, k, rag.TuneFrom(r.Profile))
 	}
+	var scouts *scout.Turn
+	defer r.endScouts()
 	for attempt := 0; attempt < 2; attempt++ {
 		reg := r.Tools
+		opts := tools.Options{
+			ReadOnlyShell:       dec.Intent == intent.Lookup,
+			DocsTask:            dec.Task == intent.TaskDocs,
+			Request:             req.Text,
+			OnWebFetch:          onWeb,
+			Recall:              onRecall,
+			DisplayLines:        r.Profile.DisplayLines(),
+			ShellDefaultTimeout: r.Profile.ShellDefaultTimeout(),
+			ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
+			ShellWaitDelay:      r.Profile.ShellWaitDelay(),
+			DisableWeb:          !r.Profile.WebOn(),
+			Busy:                r.ToolBusy,
+			Quiet:               r.ToolQuiet,
+			ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
+			Config:              r.Config,
+		}
 		if reg == nil {
-			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), tools.Options{
-				ReadOnlyShell:       dec.Intent == intent.Lookup,
-				DocsTask:            dec.Task == intent.TaskDocs,
-				Request:             req.Text,
-				OnWebFetch:          onWeb,
-				Recall:              onRecall,
-				DisplayLines:        r.Profile.DisplayLines(),
-				ShellDefaultTimeout: r.Profile.ShellDefaultTimeout(),
-				ShellMaxTimeout:     r.Profile.ShellMaxTimeout(),
-				ShellWaitDelay:      r.Profile.ShellWaitDelay(),
-				DisableWeb:          !r.Profile.WebOn(),
-				Busy:                r.ToolBusy,
-				Quiet:               r.ToolQuiet,
-				ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
-				Config:              r.Config,
-			})
+			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
 		}
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
+		var mcpTools []tools.Tool
 		if r.MCPRuntime != nil {
 			// /set mcp can change trust, allow/deny and the cap between turns;
 			// re-read the live profile so this request filters with the policy
@@ -619,8 +625,26 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
 				}
+				mcpTools = extra
 				reg = reg.Add(extra...)
 			}
+		}
+		// v0.8 scouts: one scout turn per request, offered only while
+		// agents.enabled is true. A scout gets the parent's guard, files, web
+		// cache and tool options, and only the MCP tools this turn already
+		// passed through the parent's gates.
+		if scouts == nil && r.Profile.AgentsOn() {
+			scouts = r.beginScouts(client, r.scoutBase(scout.Config{
+				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
+				ModelCall: modelCallEvent,
+			}, r.servingModel(ctx, client, "main")))
+		}
+		var scoutNames []string
+		if scouts != nil {
+			reg = reg.Add(scouts.Tool())
+			scoutNames = []string{scout.ToolName}
 		}
 		cfg := agent.Config{
 			Client:            client,
@@ -668,7 +692,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		switch dec.Intent {
 		case intent.Lookup:
-			cfg.Tools = reg.Named(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...)...)
+			cfg.Tools = reg.Named(append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)...)
 			cfg.Prompt = agent.LookupPrompt + "\n" + lang + sub
 			cfg.MaxSteps = r.Profile.MaxStepsFor("lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
