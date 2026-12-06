@@ -86,6 +86,11 @@ Memory is off when `database.url` is empty. The first store error disables it fo
 
 From the shell the same commands are `konsolai /history` and so on. The bare words `history`, `undo`, `facts`, `prune`, `remember`, and `forget` dispatch the same code and print `note: use /<name>`.
 
+## Scouts
+
+- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too.
+- Stop one running scout from the web page's Details panel; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
+
 ## Export
 
 `export_doc` accepts `html` and `pdf`. The model writes Markdown, then exports it. Mermaid fences render in headless Chromium; the HTML result inlines the SVGs and contains no script. PDF uses the same Chromium. Shell PDF and HTML printers are refused. A docs plan that asks for PDF or HTML has to name `export_doc`.
@@ -138,6 +143,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /recall | query | Search indexed memory without calling the model |
 | /remember | fact | Store a fact |
 | /facts | | List remembered facts |
+| /agents | | List the read-only scouts of the last turn |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |
