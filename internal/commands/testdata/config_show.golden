@@ -183,6 +183,12 @@ privacy:
   allow_remote: true   # allow prompts to be sent to a remote model
   remote_roles: ["main", "fast"]   # roles that may point at a remote model
   session_token_cap: 0   # stop remote calls after this many tokens; 0 = off
+agents:
+  enabled: false   # offer read-only scout agents to the main agent
+  max_per_turn: 3   # scouts one turn may start
+  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)
+  model: ""   # model name scouts use; empty uses the main model
+  token_budget: 20000   # tokens one scout may spend before it must summarize
 mcp:
   max_inline_tools: 15   # inline MCP tool cap; larger catalogs are listed on demand
   servers: {}
