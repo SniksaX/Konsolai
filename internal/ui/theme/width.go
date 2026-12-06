@@ -4,10 +4,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
-	"unsafe"
 
 	"github.com/rivo/uniseg"
+	"golang.org/x/term"
 )
 
 var unitWidth = map[rune]bool{
@@ -180,13 +179,8 @@ func TermWidth() int {
 			return n
 		}
 	}
-	type winsize struct {
-		Row, Col, Xpixel, Ypixel uint16
-	}
-	var ws winsize
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
-	if errno == 0 && ws.Col > 0 {
-		return int(ws.Col)
+	if w, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && w > 0 {
+		return w
 	}
 	return 80
 }
