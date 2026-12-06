@@ -145,3 +145,9 @@ privacy
   privacy.allow_remote         true
   privacy.remote_roles         ["main", "fast"]
   privacy.session_token_cap    0
+agents
+  agents.enabled               false
+  agents.max_per_turn          3
+  agents.depth                 1
+  agents.model                 ""
+  agents.token_budget          20000
