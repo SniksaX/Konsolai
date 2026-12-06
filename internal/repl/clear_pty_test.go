@@ -117,7 +117,7 @@ func driveClear(t *testing.T, mode string, pin bool, keys string, done func(*scr
 		_ = cmd.Wait()
 	}()
 	v := startView(t, ptmx, 40, 120)
-	v.expect("prompt", screenHas("›"))
+	v.waitReady()
 	if keys == "" {
 		v.write("/cmd\r")
 		v.expect("shell", screenHas("$"))
@@ -125,10 +125,28 @@ func driveClear(t *testing.T, mode string, pin bool, keys string, done func(*scr
 	} else {
 		v.write(keys)
 	}
-	v.expect("cleared", func(sc *screen) bool {
-		return bytes.Contains(v.raw(), []byte("\x1b[3J")) && done(sc)
+	v.mu.Lock()
+	mark := v.mark
+	v.mu.Unlock()
+	// The settled state after the clear: the clear sequence came after the
+	// last keys, and the screen built from that same output shows the redrawn
+	// header. Checking one snapshot of the output keeps a frame from before
+	// the clear (or between the clear and the redraw) from passing.
+	var settled *screen
+	v.expect("cleared", func(*screen) bool {
+		raw := v.raw()
+		if len(raw) < mark || !bytes.Contains(raw[mark:], []byte("\x1b[3J")) {
+			return false
+		}
+		sc := newScreen(v.rows, v.cols)
+		sc.feed(raw)
+		if !done(sc) {
+			return false
+		}
+		settled = sc
+		return true
 	})
-	return v.shot()
+	return settled
 }
 
 func startClear(t *testing.T, mode string, pin bool) (*exec.Cmd, *os.File) {
