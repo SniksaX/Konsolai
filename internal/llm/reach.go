@@ -211,7 +211,7 @@ func (c *Client) Probe(ctx context.Context) ProbeResult {
 		res.Latency = time.Since(start)
 		return res
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.httpClient().Do(req)
 	res.Latency = time.Since(start)
 	if err != nil {
 		res.Kind = probeTransportKind(pctx, err)
