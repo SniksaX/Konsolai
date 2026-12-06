@@ -56,6 +56,7 @@ type Config struct {
 	Store    Store            `yaml:"store"`
 	Stats    Stats            `yaml:"stats"`
 	Docs     Docs             `yaml:"docs"`
+	Agents   Agents           `yaml:"agents"`
 }
 
 // Model is one named chat endpoint. Context 0 means the server reports the window.
@@ -72,6 +73,9 @@ type Model struct {
 	ThinkingKwargs  bool    `yaml:"thinking_kwargs"`
 	Context         int     `yaml:"context"`
 	Notes           string  `yaml:"notes"`
+	// MaxConcurrent caps concurrent requests to this endpoint while agents
+	// are enabled; 0 uses the host default (3 local, 20 public).
+	MaxConcurrent int `yaml:"max_concurrent"`
 	// ToolChoiceMode is how a forced tool is requested: named, required, or
 	// auto (omit tool_choice and nudge instead). Empty inherits the built-in.
 	ToolChoiceMode string `yaml:"tool_choice_mode"`
