@@ -220,6 +220,13 @@
             "summary": "List remembered facts"
           },
           {
+            "args_usage": "agents",
+            "class": "data",
+            "name": "agents",
+            "runnable": true,
+            "summary": "List the read-only scouts of the last turn"
+          },
+          {
             "args_usage": "forget user|project \u003cid\u003e",
             "class": "data",
             "name": "forget",
