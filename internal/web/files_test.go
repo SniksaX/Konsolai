@@ -570,7 +570,7 @@ func TestFilesReadTraceNeverContents(t *testing.T) {
 	const marker = "TRACE-CONTENT-MARKER-9f3a"
 	writeProjectFile(t, site, "trace.txt", []byte("line one\n"+marker+"\n"))
 
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(t.TempDir(), &buf)
 	if err != nil {
 		t.Fatal(err)
