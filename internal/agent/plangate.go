@@ -89,6 +89,9 @@ func prePlanSpecs(specs []llm.ToolSpec) []llm.ToolSpec {
 		"read_file":    true, "list_dir": true, "find_files": true,
 		"outline": true, "recall": true, "web_fetch": true,
 		"mcp_find_tool": true,
+		// v0.8: the read-only scouts explore before the plan like the
+		// explorers above; the tool exists only while agents are enabled.
+		"scout": true,
 	}
 	out := make([]llm.ToolSpec, 0, len(keep))
 	for _, s := range specs {
