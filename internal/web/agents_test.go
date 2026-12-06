@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -79,7 +78,7 @@ func TestScoutFramesKeepAgentsApart(t *testing.T) {
 // one trace redaction and name the agent, while the main agent's lines keep
 // their shape.
 func TestScoutTraceLinesAreRedacted(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(t.TempDir(), &buf)
 	if err != nil {
 		t.Fatal(err)
