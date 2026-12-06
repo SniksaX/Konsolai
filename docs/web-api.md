@@ -102,7 +102,7 @@ Read-only, human-only routes used by the page's file links and right-panel previ
 ```json
 {"resolved": [{"input": "src/todo.ts:42", "path": "src/todo.ts", "line_start": 42, "line_end": 42}]}
 ```
-One batch per answer (bounded to 200 paths and 64 KiB); an unresolved or out-of-workspace input is omitted instead of failing the batch. `400` for a malformed body or too many paths, `404` for an unknown session.
+One batch per answer (bounded to 200 paths and 64 KiB); an unresolved or out-of-workspace input, and since v0.8.0 an entry that is not a string, is omitted instead of failing the batch. `400` for a malformed body or too many paths, `404` for an unknown session. The page sends at most 200 paths per session, the user and answer text before tool output, so a long session never exceeds the bound.
 
 Action rows in the session detail were extended for WEB-31/31b: each action may carry `exit_code` (real process exit status, `null` when not recorded), `command` (the display form of a shell action with the workspace root shown as `.` and the home directory as `~`), and `duration_ms`; `last_reason` on a session (list/detail) is the persisted sanitized reason of its last failed turn, cleared by the next successful turn.
 
