@@ -135,7 +135,8 @@
               "step one"
             ],
             "summary": "plan: write and run a script"
-          }
+          },
+          "started_at": "started-at"
         },
         "type": "plan_shown",
         "version": 1
@@ -190,6 +191,7 @@
           "detail": "1. step one\nfiles: tool.sh\ncommands: sh tool.sh run",
           "kind": "plan_approval",
           "question_id": "q1",
+          "started_at": "started-at",
           "title": "plan: write and run a script"
         },
         "type": "question",
@@ -201,6 +203,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"commands\":[\"sh tool.sh run\"],\"files\":[\"tool.sh\"],\"steps\":[\"step one\"],\"summary\":\"write and run a script\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
@@ -311,6 +314,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"content\":\"#!/bin/sh\\ntouch marker.txt\\n\",\"path\":\"tool.sh\"}",
           "id": "w1",
           "in_plan": true,
           "mode": "mutating",
@@ -441,6 +445,7 @@
       "data": {
         "data": {
           "args": "sh tool.sh run",
+          "arguments": "{\"cmd\":\"sh tool.sh run\"}",
           "id": "s1",
           "in_plan": true,
           "mode": "mutating",
@@ -482,6 +487,7 @@
           "detail": "sh tool.sh run",
           "kind": "run_written_file",
           "question_id": "q2",
+          "started_at": "started-at",
           "title": "this runs a file written earlier in this turn: tool.sh"
         },
         "type": "question",
@@ -600,6 +606,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 0,
+          "started_at": "started-at",
           "status": "finished"
         },
         "type": "turn_ended",
