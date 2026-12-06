@@ -1,7 +1,11 @@
-## v0.7.3
+## v0.7.4
 
 ### Fixed
 - kns --version and Settings About report the real version for builds made with go install (they showed 0.7.1); a build with no version information reports dev.
+
+## v0.7.3
+
+### Fixed
 - REPL: fix a data race between the welcome banner and the probe updater.
 - REPL: a welcome probe update that was already repainting when a line was submitted could draw over the next screen (for example the /set menu); submitting now waits for it.
 - Tests: the terminal tests wait for the prompt before typing, which removes flaky CI failures.
