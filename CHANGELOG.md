@@ -30,7 +30,7 @@
 - Scouts read inside the project root and the turn's extra roots only, and do not write: writer agents are planned for 0.9.
 - There is no button to start a scout yourself from the chat (planned for 0.8.1).
 - The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
-- A live `model_call` frame on the web page carries the raw tool-call arguments and reasoning text, for the main agent (since v0.7.0) and for scouts. The stored copies, the trace and every other frame are masked.
+- Live web frames are not masked: `tool_started` (arguments, target, summary), streamed `tool_output` and the tool calls and reasoning of `model_call` reach the page as produced, for the main agent and for scouts. The main agent's tool calls and reasoning are also stored unmasked in `llm_calls` and returned by the trajectory route (since v0.7.0). Messages, actions, scout transcripts and the trace are masked.
 
 ## v0.7.5
 
