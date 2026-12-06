@@ -1,0 +1,367 @@
+// v0.8 read-only scouts in the page: the pure view model behind the Details
+// agent rows and the Trajectory agent lanes. Live frames (agent_started,
+// agent_ended and the tool frames that carry an "agent" id) and the stored
+// agent_runs of a reloaded session both become the same LiveAgent values, so
+// a reload shows the same rows and lanes as the live turn.
+
+import { isRecord, readArray, readBool, readNumber, readTrimmed } from "./read.ts";
+
+export type AgentStatus = "running" | "done" | "partial" | "failed" | "stopped";
+
+export type AgentStepStatus = "running" | "ok" | "error" | "rejected";
+
+/** One tool step of a scout. */
+export interface AgentStep {
+  readonly id: string;
+  readonly tool: string;
+  readonly target: string;
+  readonly path: string;
+  readonly status: AgentStepStatus;
+  readonly startedAtMs: number | null;
+  readonly durationMs: number | null;
+  readonly result: string;
+}
+
+/** One scout of a turn, live or stored. */
+export interface LiveAgent {
+  readonly id: string;
+  readonly callId: string;
+  readonly task: string;
+  readonly model: string;
+  readonly status: AgentStatus;
+  readonly startedAtMs: number | null;
+  readonly durationMs: number | null;
+  readonly summary: string;
+  readonly error: string;
+  readonly tokensIn: number;
+  readonly tokensOut: number;
+  readonly steps: readonly AgentStep[];
+  /** The page asked to stop it and the scout has not ended yet. */
+  readonly stopping: boolean;
+}
+
+/** The frame types this module reduces. */
+export const AGENT_FRAME_TYPES: ReadonlySet<string> = new Set([
+  "agent_started",
+  "agent_ended",
+  "tool_started",
+  "tool_finished",
+  "tool_rejected",
+  "tool_output",
+  "model_call",
+]);
+
+const AGENT_ID = /^a[0-9]{1,4}$/;
+const AGENT_LIMIT = 50;
+const STEP_LIMIT = 100;
+const TEXT_LIMIT = 2000;
+
+/** frameAgent is the scout id a frame carries, or "" for the main agent. */
+export function frameAgent(data: unknown): string {
+  if (!isRecord(data)) {
+    return "";
+  }
+  const id = readTrimmed(data["agent"]);
+  return AGENT_ID.test(id) ? id : "";
+}
+
+/** isAgentFrame tells the reducer to route a frame here instead of the main rows. */
+export function isAgentFrame(type: string, data: unknown): boolean {
+  if (type === "agent_started" || type === "agent_ended") {
+    return frameAgent(data) !== "";
+  }
+  return AGENT_FRAME_TYPES.has(type) && frameAgent(data) !== "";
+}
+
+function readStatus(value: unknown): AgentStatus {
+  const text = readTrimmed(value);
+  return text === "done" || text === "partial" || text === "failed" || text === "stopped" ? text : "failed";
+}
+
+function timeMs(value: unknown): number | null {
+  const text = readTrimmed(value);
+  if (text.length === 0) {
+    return null;
+  }
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function clip(text: string): string {
+  return text.length > TEXT_LIMIT ? text.slice(0, TEXT_LIMIT) : text;
+}
+
+function count(value: unknown): number {
+  const n = readNumber(value);
+  return n === null || n < 0 ? 0 : Math.trunc(n);
+}
+
+function newAgent(id: string): LiveAgent {
+  return {
+    id,
+    callId: "",
+    task: "",
+    model: "",
+    status: "running",
+    startedAtMs: null,
+    durationMs: null,
+    summary: "",
+    error: "",
+    tokensIn: 0,
+    tokensOut: 0,
+    steps: [],
+    stopping: false,
+  };
+}
+
+function updateAgent(agents: readonly LiveAgent[], id: string, change: (agent: LiveAgent) => LiveAgent): readonly LiveAgent[] {
+  const index = agents.findIndex((agent) => agent.id === id);
+  if (index < 0) {
+    const next = [...agents, change(newAgent(id))];
+    return next.length > AGENT_LIMIT ? next.slice(next.length - AGENT_LIMIT) : next;
+  }
+  const next = agents.slice();
+  next[index] = change(agents[index] as LiveAgent);
+  return next;
+}
+
+function updateStep(agent: LiveAgent, id: string, change: (step: AgentStep) => AgentStep, create: boolean): LiveAgent {
+  const index = agent.steps.findIndex((step) => step.id === id);
+  if (index < 0) {
+    if (!create) {
+      return agent;
+    }
+    const fresh: AgentStep = { id, tool: "", target: "", path: "", status: "running", startedAtMs: null, durationMs: null, result: "" };
+    const steps = [...agent.steps, change(fresh)];
+    return { ...agent, steps: steps.length > STEP_LIMIT ? steps.slice(steps.length - STEP_LIMIT) : steps };
+  }
+  const steps = agent.steps.slice();
+  steps[index] = change(agent.steps[index] as AgentStep);
+  return { ...agent, steps };
+}
+
+/**
+ * reduceAgents applies one scout frame. A frame without a valid agent id, or a
+ * kind this view does not show, returns the same array.
+ */
+export function reduceAgents(agents: readonly LiveAgent[], type: string, data: unknown, now: number): readonly LiveAgent[] {
+  const id = frameAgent(data);
+  if (id === "" || !isRecord(data)) {
+    return agents;
+  }
+  switch (type) {
+    case "agent_started":
+      return updateAgent(agents, id, (agent) => ({
+        ...agent,
+        callId: readTrimmed(data["call_id"]),
+        task: clip(readTrimmed(data["task"])),
+        model: readTrimmed(data["model"]),
+        status: "running",
+        startedAtMs: timeMs(data["started_at"]) ?? now,
+      }));
+    case "agent_ended":
+      return updateAgent(agents, id, (agent) => ({
+        ...agent,
+        status: readStatus(data["status"]),
+        summary: clip(readTrimmed(data["summary"])),
+        error: clip(readTrimmed(data["error"])),
+        tokensIn: count(data["tokens_in"]),
+        tokensOut: count(data["tokens_out"]),
+        durationMs: readNumber(data["duration_ms"]),
+        stopping: false,
+        steps: agent.steps.map((step) => (step.status === "running" ? { ...step, status: "error" } : step)),
+      }));
+    case "tool_started": {
+      const stepId = readTrimmed(data["id"]);
+      if (stepId === "") {
+        return agents;
+      }
+      return updateAgent(agents, id, (agent) =>
+        updateStep(
+          agent,
+          stepId,
+          (step) => ({
+            ...step,
+            tool: readTrimmed(data["tool"]),
+            target: readTrimmed(data["target"]),
+            path: readTrimmed(data["path"]),
+            status: "running",
+            startedAtMs: timeMs(data["started_at"]) ?? now,
+          }),
+          true,
+        ),
+      );
+    }
+    case "tool_finished": {
+      const stepId = readTrimmed(data["id"]);
+      const ns = readNumber(data["duration_ns"]);
+      const ok = readBool(data["ok"]) === true;
+      return updateAgent(agents, id, (agent) =>
+        updateStep(
+          agent,
+          stepId,
+          (step) => ({
+            ...step,
+            status: ok ? "ok" : "error",
+            durationMs: ns === null ? null : Math.max(0, Math.round(ns / 1e6)),
+            result: clip(readTrimmed(data["error"]) || readTrimmed(data["summary"])),
+          }),
+          false,
+        ),
+      );
+    }
+    case "tool_rejected": {
+      const stepId = readTrimmed(data["id"]);
+      if (stepId === "") {
+        return agents;
+      }
+      return updateAgent(agents, id, (agent) =>
+        updateStep(
+          agent,
+          stepId,
+          (step) => ({
+            ...step,
+            tool: step.tool || readTrimmed(data["tool"]),
+            target: step.target || readTrimmed(data["target"]),
+            status: "rejected",
+            startedAtMs: step.startedAtMs ?? timeMs(data["started_at"]) ?? now,
+            result: clip(readTrimmed(data["reason"])),
+          }),
+          true,
+        ),
+      );
+    }
+    default:
+      return agents;
+  }
+}
+
+/** markAgentStopping flags one running scout after the page asked to stop it. */
+export function markAgentStopping(agents: readonly LiveAgent[], id: string, stopping: boolean): readonly LiveAgent[] {
+  if (!agents.some((agent) => agent.id === id && agent.status === "running")) {
+    return agents;
+  }
+  return updateAgent(agents, id, (agent) => ({ ...agent, stopping }));
+}
+
+/** readAgentRuns reads the session detail's agent_runs (a reload). */
+export function readAgentRuns(value: unknown): readonly LiveAgent[] {
+  const out: LiveAgent[] = [];
+  for (const raw of readArray(value)) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    const id = frameAgent(raw);
+    if (id === "") {
+      continue;
+    }
+    const steps: AgentStep[] = [];
+    for (const rawStep of readArray(raw["steps"])) {
+      if (!isRecord(rawStep)) {
+        continue;
+      }
+      steps.push({
+        id: readTrimmed(rawStep["call_id"]),
+        tool: readTrimmed(rawStep["tool"]),
+        target: readTrimmed(rawStep["target"]),
+        path: readTrimmed(rawStep["path"]),
+        status: readBool(rawStep["ok"]) === true ? "ok" : "error",
+        startedAtMs: null,
+        durationMs: null,
+        result: clip(readTrimmed(rawStep["result_preview"])),
+      });
+    }
+    out.push({
+      id,
+      callId: readTrimmed(raw["call_id"]),
+      task: clip(readTrimmed(raw["task"])),
+      model: readTrimmed(raw["model"]),
+      status: readStatus(raw["status"]),
+      startedAtMs: timeMs(raw["started_at"]),
+      durationMs: readNumber(raw["duration_ms"]),
+      summary: clip(readTrimmed(raw["summary"])),
+      error: clip(readTrimmed(raw["error"])),
+      tokensIn: count(raw["tokens_in"]),
+      tokensOut: count(raw["tokens_out"]),
+      steps: steps.slice(0, STEP_LIMIT),
+      stopping: false,
+    });
+  }
+  return out.slice(Math.max(0, out.length - AGENT_LIMIT));
+}
+
+/**
+ * mergeAgents shows the stored scouts of earlier turns and the live scouts of
+ * the running turn once each: a live scout replaces the stored row of the same
+ * tool call and id.
+ */
+export function mergeAgents(stored: readonly LiveAgent[], live: readonly LiveAgent[]): readonly LiveAgent[] {
+  if (live.length === 0) {
+    return stored;
+  }
+  const liveKeys = new Set(live.map((agent) => `${agent.callId}/${agent.id}`));
+  return [...stored.filter((agent) => !liveKeys.has(`${agent.callId}/${agent.id}`)), ...live];
+}
+
+/** The Details row of one scout. */
+export interface AgentRowView {
+  readonly id: string;
+  readonly title: string;
+  readonly status: AgentStatus;
+  readonly statusLabel: string;
+  readonly elapsedMs: number | null;
+  readonly tokens: number;
+  readonly steps: number;
+  readonly canStop: boolean;
+  readonly stopping: boolean;
+}
+
+const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
+  running: "running",
+  done: "done",
+  partial: "partial",
+  failed: "failed",
+  stopped: "stopped",
+};
+
+/** agentRowView is the Details row: a running scout can be stopped once. */
+export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean): AgentRowView {
+  const running = agent.status === "running";
+  const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
+  return {
+    id: agent.id,
+    title: agent.task.length > 0 ? agent.task : "scout",
+    status: agent.status,
+    statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
+    elapsedMs: elapsed,
+    tokens: agent.tokensIn + agent.tokensOut,
+    steps: agent.steps.length,
+    canStop: running && turnRunning && !agent.stopping,
+    stopping: agent.stopping,
+  };
+}
+
+/** One Trajectory lane: a scout and its steps in order. */
+export interface AgentLane {
+  readonly id: string;
+  readonly label: string;
+  readonly status: AgentStatus;
+  readonly summary: string;
+  readonly steps: readonly AgentStep[];
+}
+
+/** agentLanes is one lane per scout, in start order. */
+export function agentLanes(agents: readonly LiveAgent[]): readonly AgentLane[] {
+  return agents.map((agent) => ({
+    id: agent.id,
+    label: agent.task.length > 0 ? `${agent.id} · ${agent.task}` : agent.id,
+    status: agent.status,
+    summary: agent.status === "failed" && agent.error.length > 0 ? agent.error : agent.summary,
+    steps: agent.steps,
+  }));
+}
+
+/** agentStopURL is the per-scout stop route of a running turn. */
+export function agentStopURL(turnId: string, agentId: string): string {
+  return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/cancel`;
+}
