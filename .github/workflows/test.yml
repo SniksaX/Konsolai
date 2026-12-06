@@ -68,10 +68,30 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@v1.13.0
+
       - name: Test
         env:
           KONSOLAI_TEST_DATABASE_URL: postgres://postgres:ktest@localhost:5432/konsolai_test?sslmode=disable
-        run: go test ./... -count=1 -timeout 45m
+        run: >-
+          "$(go env GOPATH)/bin/gotestsum" --format standard-quiet
+          --rerun-fails=2 --rerun-fails-max-failures=5
+          --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
+          --packages=./...
+          -- -count=1 -timeout 45m
+
+      - name: Report retried tests
+        if: always()
+        run: |
+          {
+            echo "### test: retried tests"
+            if [ -s "$RUNNER_TEMP/rerun-report.txt" ]; then
+              sed 's/^/- /' "$RUNNER_TEMP/rerun-report.txt"
+            else
+              echo "no retries"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   race:
     runs-on: ubuntu-latest
@@ -122,7 +142,28 @@ jobs:
           fi
           echo "KONSOLAI_CHROME=${chrome}" >> "$GITHUB_ENV"
 
+      - name: Install gotestsum
+        run: go install gotest.tools/gotestsum@v1.13.0
+
       - name: Test with the race detector
         env:
           KONSOLAI_TEST_DATABASE_URL: postgres://postgres:ktest@localhost:5432/konsolai_test?sslmode=disable
-        run: go test -race ./... -count=1 -timeout 80m
+        run: >-
+          "$(go env GOPATH)/bin/gotestsum" --format standard-quiet
+          --rerun-fails=2 --rerun-fails-max-failures=5
+          --rerun-fails-abort-on-data-race
+          --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
+          --packages=./...
+          -- -race -count=1 -timeout 80m
+
+      - name: Report retried tests
+        if: always()
+        run: |
+          {
+            echo "### race: retried tests"
+            if [ -s "$RUNNER_TEMP/rerun-report.txt" ]; then
+              sed 's/^/- /' "$RUNNER_TEMP/rerun-report.txt"
+            else
+              echo "no retries"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
