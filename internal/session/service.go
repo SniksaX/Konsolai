@@ -70,6 +70,12 @@ type Service interface {
 	RecordLLMCall(ctx context.Context, sessionID string, call store.LLMCall) (int, error)
 	// ListLLMCalls returns every stored model call of one session in call order.
 	ListLLMCalls(ctx context.Context, sessionID string) ([]store.LLMCall, error)
+	// RecordAgentRun stores one read-only scout run (v0.8) behind a parent
+	// "scout" tool call. Best-effort like RecordLLMCall; the row never reaches
+	// messages, actions or turn stats.
+	RecordAgentRun(ctx context.Context, sessionID string, run store.AgentRun) (int64, error)
+	// ListAgentRuns returns every stored scout run of one session in turn order.
+	ListAgentRuns(ctx context.Context, sessionID string) ([]store.AgentRun, error)
 	RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error)
 	CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error)
 	UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error)
