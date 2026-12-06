@@ -143,6 +143,7 @@ func (m *Memory) DeleteSession(_ context.Context, profile, id string) (HistoryCo
 	delete(m.files, id)
 	delete(m.closedSessions, id)
 	delete(m.llmCalls, id)
+	delete(m.agentRuns, id)
 	for i, oid := range m.order {
 		if oid == id {
 			m.order = append(m.order[:i], m.order[i+1:]...)
@@ -205,6 +206,7 @@ func (m *Memory) ClearSessions(_ context.Context, profile, cwd string, all, incl
 		delete(m.files, id)
 		delete(m.closedSessions, id)
 		delete(m.llmCalls, id)
+		delete(m.agentRuns, id)
 	}
 	if len(doomed) > 0 {
 		kept := m.order[:0]
