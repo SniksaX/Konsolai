@@ -23,7 +23,7 @@ const (
 func TestPTYSetListsModelThemeSteps(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetListsModelThemeSteps")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set", screenHasAll("name of the main chat model", "theme", "amber"))
 	s.until("act turn step cap", 20, "\x1b[B")
 	if !strings.Contains(s.screenText(), "15") {
@@ -39,7 +39,7 @@ func TestPTYSetListsModelThemeSteps(t *testing.T) {
 func TestPTYSetModelEnterOpensRoles(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetModelEnterOpensRoles")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("\x1b[B", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/set model") })
 	s.view().typeKeys("\r", screenHasAll("main", "fast", "add", "remove", "discover"))
@@ -51,7 +51,7 @@ func TestPTYSetModelEnterOpensRoles(t *testing.T) {
 func TestPTYSetFastRoleRestores(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetFastRoleRestores")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("\x1b[B", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/set model") })
 	s.view().typeKeys("\r", screenHas("discover"))
@@ -69,7 +69,7 @@ func TestPTYSetFastRoleRestores(t *testing.T) {
 func TestPTYSetStepsFreeText(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetStepsFreeText")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("steps ", screenHasAll("current 15", "default 15", "range"))
 	s.view().typeKeys("20\r", func(*screen) bool { return strings.Contains(s.readCfg(), "20") })
@@ -90,7 +90,7 @@ func TestPTYSetStepsFreeText(t *testing.T) {
 func TestPTYSetThemeEsc(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetThemeEsc")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("theme ", func(sc *screen) bool {
 		d := sc.dump()
@@ -120,7 +120,7 @@ func TestPTYSetThemeEsc(t *testing.T) {
 func TestPTYSetTabCompletes(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetTabCompletes")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("theme"))
 	s.view().typeKeys("th", screenHasAll("theme", "think"))
 	s.view().typeKeys("\t", func(sc *screen) bool {
@@ -136,7 +136,7 @@ func TestPTYSetTabCompletes(t *testing.T) {
 func TestPTYSetQuestionDetails(t *testing.T) {
 	s := startArgREPL(t, "TestPTYSetQuestionDetails")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/set ", screenHas("name of the main chat model"))
 	s.view().typeKeys("\x1b[B", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/set model") })
 	s.view().typeKeys("?", screenHasAll("roles.main", "path", "type", "default", "current", "source", "when"))
@@ -149,7 +149,7 @@ func TestPTYSetQuestionDetails(t *testing.T) {
 func TestPTYCopyArgs(t *testing.T) {
 	s := startArgREPL(t, "TestPTYCopyArgs")
 	defer s.stop()
-	s.view().expect("welcome", screenHas("main-model"))
+	s.view().waitReady()
 	s.view().typeKeys("/", screenHas("/copy"))
 	s.view().typeKeys("copy ", screenHasAll("answer", "all", "code", "cmd", "Copy the last prompt and answer", "Copy a code block", "Copy a command"))
 	s.view().typeKeys("\x1b", func(sc *screen) bool {
