@@ -19,10 +19,11 @@
 - A 429 Retry-After wait now ends as soon as the turn is cancelled, instead of sleeping out the full wait.
 
 ### Known limits
-- Scouts are slower and use more tokens than the main agent on a narrow lookup (about twice the time and 1.7 times the tokens on one local server); they pay off on broad searches. Measurements, and the public-host default of 20 that was not measured, are in [docs/performance.md](docs/performance.md).
-- The token budget is checked before each model call, so a scout can end one call over it.
+- `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
+- On narrow lookups scouts are slower and use more tokens than the main agent alone (measured on one local server: about twice the time and 1.7 times the tokens, see [docs/performance.md](docs/performance.md)). They are off by default.
+- Stopping one scout works on the web page only. In the terminal, Ctrl+C stops the whole turn.
+- The public-host `max_concurrent` default of 20 is not measured.
 - Scouts read inside the project root and the turn's extra roots only, and do not write: writer agents are planned for 0.9.
-- Stopping one scout is on the web page only; in the terminal Ctrl+C stops the whole turn, scouts included.
 - There is no button to start a scout yourself from the chat (planned for 0.8.1).
 - The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
 
