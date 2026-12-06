@@ -481,11 +481,23 @@ func openWelcome(ctx context.Context, w io.Writer, env *commands.Env, info banne
 	st.snap.data = view
 	st.snap.at = time.Now()
 	st.mu.Unlock()
-	// The interim banner was the splash while probes ran. The welcome render
-	// includes its own wordmark and the panels, so replace that splash once.
-	fmt.Fprint(w, theme.ClearHome)
-	st.rows = writeWelcome(w, st.snapshot())
+	st.paintFirst(w)
 	return st, nil
+}
+
+// paintFirst replaces the interim banner with the first full welcome paint.
+// The banner was the splash while probes ran; the welcome render includes its
+// own wordmark and the panels, so it replaces that splash once. A probe that
+// finishes now repaints through update, so the paint holds paintMu and the
+// row count is written under mu, as update does.
+func (s *welcomeState) paintFirst(w io.Writer) {
+	s.paintMu.Lock()
+	defer s.paintMu.Unlock()
+	fmt.Fprint(w, theme.ClearHome)
+	n := writeWelcome(w, s.snapshot())
+	s.mu.Lock()
+	s.rows = n
+	s.mu.Unlock()
 }
 
 func paintWelcome(w io.Writer, snap welcomeSnap) {
