@@ -24,6 +24,9 @@ type scriptedReplyControl struct {
 	hold   <-chan struct{}
 	delay  time.Duration
 	status int
+	// arrived, when set, is closed once the request this control applies to
+	// has reached the provider, so a test can act on an in-flight call.
+	arrived chan<- struct{}
 }
 
 // scriptedSilenceCap bounds every scripted silence, so a test that never
@@ -51,6 +54,13 @@ type ScriptedProvider struct {
 // the request is cancelled). The wait is bounded by scriptedSilenceCap.
 func (p *ScriptedProvider) HoldNextReply(release <-chan struct{}) {
 	p.arm(scriptedReplyControl{hold: release})
+}
+
+// HoldNextReplyNotify is HoldNextReply that also closes arrived when the held
+// request reaches the provider: a test that cancels the held call can wait for
+// it first, so the hold is never left armed for a later turn.
+func (p *ScriptedProvider) HoldNextReplyNotify(release <-chan struct{}, arrived chan<- struct{}) {
+	p.arm(scriptedReplyControl{hold: release, arrived: arrived})
 }
 
 // DelayNextReply makes the next content reply answer after d, bounded by the
@@ -148,6 +158,9 @@ func NewProvider(t *testing.T, decision string, replies ...llm.Message) (*llm.Cl
 		}
 		control := p.takeControl()
 		p.mu.Unlock()
+		if control.arrived != nil {
+			close(control.arrived)
+		}
 		if control.status != 0 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(control.status)
