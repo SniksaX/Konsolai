@@ -3342,6 +3342,190 @@ kbd.kbd {
   opacity: 0.6;
 }
 
+/* v0.8: read-only scouts in the Details panel and the Trajectory lanes. */
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
+.agent-row--running {
+  border-color: var(--info-line);
+}
+
+.agent-row--failed {
+  border-color: var(--bad-line);
+}
+
+.agent-row--stopping {
+  opacity: 0.6;
+}
+
+.agent-row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-row__head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.agent-row__id {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--accent);
+  font-size: 11.5px;
+}
+
+.agent-row__task {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.agent-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-row__status {
+  text-transform: lowercase;
+}
+
+.agent-row__stop {
+  flex: none;
+}
+
+.agent-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.agent-lanes__title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.agent-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.agent-lane__head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.agent-lane__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.agent-lane__empty {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.agent-lane__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-step {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  padding-left: 8px;
+  border-left: 2px solid var(--ok-line);
+  font-size: 11.5px;
+}
+
+.agent-step--running {
+  border-left-color: var(--info-line);
+}
+
+.agent-step--error {
+  border-left-color: var(--bad-line);
+}
+
+.agent-step--rejected {
+  border-left-color: var(--warn-line);
+}
+
+.agent-step__tool {
+  font-family: var(--mono);
+  color: var(--accent);
+}
+
+.agent-step__target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+  font-family: var(--mono);
+}
+
+.agent-step__result {
+  flex: 1 1 100%;
+  color: var(--muted);
+}
+
+.agent-lane__summary {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .right-panel {
   display: flex;
   flex-direction: column;
