@@ -167,7 +167,7 @@ func TestLiveClientActionsNode(t *testing.T) {
 		"MARK turn-sessions same=true other=true",
 		"MARK paging page1=2 more=true page2=",
 		"MARK paging-invalid code=bad_request",
-		"MARK commands data=18 runnable=18 history-exit=0",
+		"MARK commands data=19 runnable=19 history-exit=0",
 		"MARK commands-refused interactive=forbidden unknown=bad_request",
 		"MARK rename-delete renamed=true deleted-404=not_found",
 		"MARK clear scopes=2",
