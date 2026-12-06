@@ -177,8 +177,8 @@ func TestCommandAPIList(t *testing.T) {
 			t.Fatalf("runnable %s has class %q", row.Name, row.Class)
 		}
 	}
-	if counts[CommandClassData] != 18 || counts[CommandClassInteractive] != 9 || counts[CommandClassTerminalOnly] != 10 {
-		t.Fatalf("class counts %+v, want 18/9/10", counts)
+	if counts[CommandClassData] != 19 || counts[CommandClassInteractive] != 9 || counts[CommandClassTerminalOnly] != 10 {
+		t.Fatalf("class counts %+v, want 19/9/10", counts)
 	}
 	for name, wantClass := range map[string]string{
 		"history": CommandClassData,
