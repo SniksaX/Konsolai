@@ -334,6 +334,10 @@ func maskMCPJSON(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
+// ReadOnlyTool reports that every call of this tool is read-only: the tool is
+// classified read-only for its server (read_only globs or trust level).
+func (t *mcpTool) ReadOnlyTool() bool { return t.readOnly }
+
 func (t *mcpTool) Prepare(rawArgs string) (Action, error) {
 	var args map[string]any
 	if strings.TrimSpace(rawArgs) != "" {
@@ -468,6 +472,9 @@ func (f *mcpFindTool) Spec() llm.ToolSpec {
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"keywords from the tool name or task"}},"required":["query"]}`),
 	}}
 }
+
+// ReadOnlyTool reports that the catalog search itself is read-only.
+func (f *mcpFindTool) ReadOnlyTool() bool { return true }
 
 func (f *mcpFindTool) Prepare(rawArgs string) (Action, error) {
 	var args struct {
