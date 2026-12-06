@@ -20,6 +20,7 @@
 - A 429 Retry-After wait now ends as soon as the turn is cancelled, instead of sleeping out the full wait.
 - File links in a long session resolve again: the page sent every file reference of every message, tool output included, so a session with more than 200 references got a 400 and no links. It now sends at most 200, the user and answer text first, and the server skips an entry it cannot read instead of failing the batch.
 - A failed tool other than `run_shell` (for example `outline` on a missing file) now reports a short redacted reason in its `tool_finished` event and trace line, with the project root shown as `.`.
+- REPL: fix a data race between the welcome screen and the model probe
 
 ### Known limits
 - `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
