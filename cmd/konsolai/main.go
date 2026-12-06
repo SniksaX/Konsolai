@@ -39,7 +39,8 @@ import (
 
 var _ agent.Confirmer = (*ui.Interactor)(nil)
 
-var version = "0.7.1"
+// version is set at link time (-X main.version=...); version.go resolves it.
+var version string
 
 const (
 	usageText = `usage: konsolai [--yes] [--allow-remote] [--profile NAME] [--config FILE] [--intent answer|lookup|act|build] [--trace] [--plain] [--version] [new] ["<request>"]
