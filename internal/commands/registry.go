@@ -360,6 +360,7 @@ func Default() *Registry {
 		Command{Name: "remember", Usage: "remember [--project] \"<fact>\"", Summary: "Store a fact",
 			Args: []Arg{{Name: "fact", Help: "the fact to store", Required: true}}, Tree: rememberTree, Example: "/remember \"use gofmt\"", Run: runRemember, RunResult: rememberData},
 		Command{Name: "facts", Usage: "facts", Summary: "List remembered facts", Example: "/facts", RunResult: factsData},
+		Command{Name: "agents", Usage: "agents", Summary: "List the read-only scouts of the last turn", Example: "/agents", RunResult: agentsData},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
 			Args: []Arg{{Name: "scope", Help: "user or project", Required: true}, {Name: "id", Help: "fact id", Required: true}},
 			Tree: forgetTree, Example: "/forget user 3", Run: runForget, RunResult: forgetData},
