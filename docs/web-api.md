@@ -37,7 +37,7 @@ Since v0.7.0 the bootstrap carries `active_turns`, the list of every running tur
 
 ## Sessions
 
-`GET /api/sessions?project=<id|all>&q=<text>` → `200`
+`GET /api/sessions?q=<text>` → `200` (the sessions of every project, grouped by project; `q` filters on the title and first message)
 ```json
 {"projects": [{"id": "…", "name": "…", "sessions": [{"id": "…", "title": "…", "status": "finished|failed|active", "age_ms": 120000, "updated_at": "RFC3339"}]}]}
 ```
