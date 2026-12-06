@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,15 +62,36 @@ func TestLiveClientNode(t *testing.T) {
 	)
 
 	// The silent model call of turn 2 is a server-side seam the Go test owns: the
-	// script asks for it with one HTTP call right before it starts that turn.
+	// script asks for it with one HTTP call right before it starts that turn,
+	// then waits on /wait-held until that call is in flight before it cancels.
+	// A cancel that landed earlier would leave the hold armed for turn 3.
+	var heldMu sync.Mutex
+	var arrived chan struct{}
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/arm-hold" || r.Method != http.MethodPost {
+		switch {
+		case r.URL.Path == "/arm-hold" && r.Method == http.MethodPost:
+			hold := make(chan struct{})
+			heldMu.Lock()
+			arrived = make(chan struct{})
+			server.provider.HoldNextReplyNotify(hold, arrived)
+			heldMu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/wait-held" && r.Method == http.MethodPost:
+			heldMu.Lock()
+			wait := arrived
+			heldMu.Unlock()
+			if wait == nil {
+				http.Error(w, "no hold armed", http.StatusConflict)
+				return
+			}
+			select {
+			case <-wait:
+				w.WriteHeader(http.StatusNoContent)
+			case <-r.Context().Done():
+			}
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		hold := make(chan struct{})
-		server.provider.HoldNextReply(hold)
-		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(control.Close)
 
