@@ -60,9 +60,14 @@ func (s *welcomeState) freeze() {
 	if s == nil {
 		return
 	}
+	// Wait for an update that is already painting: it passed its frozen check
+	// while the prompt was open, and its repaint would land on top of whatever
+	// the submitted line prints next.
+	s.paintMu.Lock()
 	s.mu.Lock()
 	s.frozen = true
 	s.mu.Unlock()
+	s.paintMu.Unlock()
 }
 
 // update repaints the welcome with the latest probe snapshot when the layout
