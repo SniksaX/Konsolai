@@ -67,6 +67,9 @@ type liveTurn struct {
 	cancelled bool
 	pending   map[string]*pendingQuestion
 	cancelC   chan struct{}
+	// scoutStop stops one running scout of the turn (v0.8); nil while the
+	// turn offers no scouts.
+	scoutStop func(agent string) bool
 }
 
 // activeTurnJSON is the discovery view of the one running turn. It is served by
@@ -463,12 +466,15 @@ type turnEndedData struct {
 	DurationMS       int64 `json:"duration_ms,omitempty"`
 	PromptTokens     int   `json:"prompt_tokens,omitempty"`
 	CompletionTokens int   `json:"completion_tokens,omitempty"`
+	// StartedAt is the server time of the frame (v0.8 live rows).
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 // publishEnded publishes the single turn_ended frame of the turn.
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
-		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens}
+		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
+		StartedAt: frameTime()}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
@@ -712,8 +718,8 @@ type webSink struct {
 	calls map[string]event.ToolCallBlock
 }
 
-// rememberCalls records the tool calls of one model call by id.
-func (w *webSink) rememberCalls(blocks []event.ToolCallBlock) {
+// rememberCalls records the tool calls of one model call by agent and id.
+func (w *webSink) rememberCalls(agent string, blocks []event.ToolCallBlock) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.calls == nil {
@@ -721,16 +727,27 @@ func (w *webSink) rememberCalls(blocks []event.ToolCallBlock) {
 	}
 	for _, block := range blocks {
 		if block.ID != "" {
-			w.calls[block.ID] = block
+			w.calls[toolKey(agent, block.ID)] = block
 		}
 	}
 }
 
+// callArguments is the remembered raw arguments of one tool call, capped.
+func (w *webSink) callArguments(agent, id string) (string, bool) {
+	w.mu.Lock()
+	block, ok := w.calls[toolKey(agent, id)]
+	w.mu.Unlock()
+	if !ok {
+		return "", false
+	}
+	return frameArguments(block.Arguments), true
+}
+
 // callView is the display form of one live tool call: from the recorded
 // model_call arguments, else from the short argument summary the event has.
-func (w *webSink) callView(id, tool, args string) toolView {
+func (w *webSink) callView(agent, id, tool, args string) toolView {
 	w.mu.Lock()
-	block, ok := w.calls[id]
+	block, ok := w.calls[toolKey(agent, id)]
 	w.mu.Unlock()
 	if ok {
 		return toolCallView(tool, []byte(block.Arguments), w.turn.workspace)
@@ -861,18 +878,18 @@ func (w *webSink) Emit(e event.Event) {
 	case event.ToolStarted:
 		traceToolStarted(w.turn.id, w.turn.workspace, typed)
 		w.turn.updateProgress(func(p *activeProgress) {
-			p.startTool(runningToolJSON{ID: typed.ID, Tool: typed.Tool, Summary: typed.Summary,
-				StartedAt: time.Now().UTC().Format(time.RFC3339)})
+			p.startTool(runningToolJSON{ID: toolKey(typed.Agent, typed.ID), Tool: typed.Tool, Summary: typed.Summary,
+				StartedAt: time.Now().UTC().Format(time.RFC3339), Agent: typed.Agent})
 		})
 	case event.ToolOutput:
 		w.turn.updateProgress(func(p *activeProgress) {
-			p.updateTool(typed.ID, func(t *runningToolJSON) {
+			p.updateTool(toolKey(typed.Agent, typed.ID), func(t *runningToolJSON) {
 				t.Output, t.Truncated = appendLiveOutput(t.Output, typed.Delta, typed.Truncated)
 			})
 		})
 	case event.ToolFinished:
 		traceToolFinished(w.turn.id, typed)
-		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(typed.ID) })
+		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(toolKey(typed.Agent, typed.ID)) })
 	}
 	data, err := event.Marshal(e)
 	if err != nil {
@@ -886,15 +903,20 @@ func (w *webSink) Emit(e event.Event) {
 			data = withFrameFields(data, map[string]any{"started_at": w.turn.startedAt.UTC().Format(time.RFC3339)})
 		}
 	case event.ModelCall:
-		w.rememberCalls(typed.ToolCalls)
+		w.rememberCalls(typed.Agent, typed.ToolCalls)
 	case event.ToolStarted:
-		view := w.callView(typed.ID, typed.Tool, typed.Args)
-		data = withFrameFields(data, map[string]any{"target": view.Target, "path": view.Path,
-			"started_at": time.Now().UTC().Format(time.RFC3339Nano)})
+		view := w.callView(typed.Agent, typed.ID, typed.Tool, typed.Args)
+		fields := map[string]any{"target": view.Target, "path": view.Path, "started_at": frameTime()}
+		if args, ok := w.callArguments(typed.Agent, typed.ID); ok {
+			fields["arguments"] = args
+		}
+		data = withFrameFields(data, fields)
 	case event.ToolRejected:
-		view := w.callView(typed.ID, typed.Tool, typed.Args)
+		view := w.callView(typed.Agent, typed.ID, typed.Tool, typed.Args)
 		data = withFrameFields(data, map[string]any{"target": view.Target, "path": view.Path,
-			"outcome": refusalOutcome("", typed.Reason)})
+			"outcome": refusalOutcome("", typed.Reason), "started_at": frameTime()})
+	case event.PlanShown, event.TextDelta:
+		data = withFrameFields(data, map[string]any{"started_at": frameTime()})
 	}
 	w.turn.publish(event.Type(e), data)
 }
@@ -1367,8 +1389,11 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 // traceToolStarted is the tool-start trace line: name, mode, call id and the
 // short redacted argument summary (run_shell: the command only, capped 120).
 func traceToolStarted(turn, workspace string, ev event.ToolStarted) {
-	trace.Info("tool", "started", "turn", turn, "name", ev.Tool, "mode", ev.Mode,
-		"call_id", ev.ID, "args", displayCommand(ev.Args, workspace))
+	kv := []any{"turn", turn, "name", ev.Tool, "mode", ev.Mode, "call_id", ev.ID, "args", displayCommand(ev.Args, workspace)}
+	if ev.Agent != "" {
+		kv = append(kv, "agent", ev.Agent)
+	}
+	trace.Info("tool", "started", kv...)
 }
 
 // traceToolFinished is the tool-end trace line; a failed tool is level error and
@@ -1382,9 +1407,13 @@ func traceToolFinished(turn string, ev event.ToolFinished) {
 	if ev.ExitCode != nil {
 		exitCode = *ev.ExitCode
 	}
-	trace.Log(level, "tool", "finished", "turn", turn, "name", ev.Name, "call_id", ev.ID,
+	kv := []any{"turn", turn, "name", ev.Name, "call_id", ev.ID,
 		"ok", ev.OK, "exit_code", exitCode, "ms", ev.Duration.Milliseconds(),
-		"error", truncateRunes(ev.Error, 200))
+		"error", truncateRunes(ev.Error, 200)}
+	if ev.Agent != "" {
+		kv = append(kv, "agent", ev.Agent)
+	}
+	trace.Log(level, "tool", "finished", kv...)
 }
 
 // displayCommand shortens a command for display/trace: the workspace root is
