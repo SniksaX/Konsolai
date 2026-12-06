@@ -3,7 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decodeEntities, markdownLanguages, plainText, splitCodeBlocks, stripTags } from "../src/markdown.ts";
+import {
+  FILE_RESOLVE_LIMIT,
+  decodeEntities,
+  fileResolveInputs,
+  markdownLanguages,
+  plainText,
+  splitCodeBlocks,
+  stripTags,
+} from "../src/markdown.ts";
 
 const ANSWER_HTML =
   '<p>Found it.</p><pre><code class="language-go">if err != nil {\n\treturn err\n}</code></pre>' +
@@ -150,4 +158,26 @@ test("WEB-32 A2 absolute workspace paths display relative; outside paths stay te
 test("WEB-32 A2 file links never introduce a non-http anchor", () => {
   const html = linkifyFileRefsInHtml('<p><a href="javascript:alert(1)">src/x.ts</a></p>', ROOT);
   assert.doesNotMatch(html, /javascript:/i);
+});
+
+test("fileResolveInputs caps one batch at the server limit and keeps the answer refs first", () => {
+  const searchOutput = Array.from({ length: 250 }, (_, index) => `internal/pkg/file${index}.go:${index + 1}: match`).join("\n");
+  const messages = [
+    { role: "user", content: "where is it?" },
+    { role: "tool", content: searchOutput },
+    { role: "assistant", content: "See internal/web/files.go:202 and README.md." },
+  ];
+  const inputs = fileResolveInputs(messages, "/repo");
+  assert.equal(FILE_RESOLVE_LIMIT, 200);
+  assert.equal(inputs.length, FILE_RESOLVE_LIMIT);
+  assert.deepEqual(inputs.slice(0, 2), ["internal/web/files.go:202", "README.md"]);
+  assert.equal(inputs[2], "internal/pkg/file0.go:1");
+});
+
+test("fileResolveInputs sends each reference once with its line suffix", () => {
+  const messages = [
+    { role: "assistant", content: "a.go:3 then a.go:3 again, a.go:4-9 and a.go" },
+    { role: "tool", content: "a.go:3" },
+  ];
+  assert.deepEqual(fileResolveInputs(messages, ""), ["a.go:3", "a.go:4-9", "a.go"]);
 });
