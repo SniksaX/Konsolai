@@ -28,6 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
+import { agentStopURL } from "./agents";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -197,6 +198,8 @@ export interface WebClient {
   trajectory(id: string): Promise<TrajectoryResponse>;
   createTurn(request: TurnRequest): Promise<TurnCreated>;
   cancelTurn(turnId: string): Promise<void>;
+  /** v0.8: stop one read-only scout of a running turn. */
+  cancelAgent?(turnId: string, agentId: string): Promise<void>;
   answer(turnId: string, request: AnswerRequest): Promise<void>;
   openEvents(target: StreamTarget, handlers: StreamHandlers): () => void;
 }
@@ -257,6 +260,8 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "model_status",
   "tool_output",
   "model_call",
+  "agent_started",
+  "agent_ended",
   "question",
   "context_reset",
   "stream_closed",
@@ -702,6 +707,10 @@ export class ApiClient implements WebClient {
 
   async cancelTurn(turnId: string): Promise<void> {
     await this.requestEmpty(`/api/turns/${encodeURIComponent(turnId)}/cancel`, { method: "POST" });
+  }
+
+  async cancelAgent(turnId: string, agentId: string): Promise<void> {
+    await this.requestEmpty(agentStopURL(turnId, agentId), { method: "POST" });
   }
 
   async answer(turnId: string, request: AnswerRequest): Promise<void> {
