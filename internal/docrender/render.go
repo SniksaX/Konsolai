@@ -318,11 +318,7 @@ func runGroupedClock(ctx context.Context, timeout time.Duration, dir string, env
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	attr := &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	if setpgid {
-		attr.Setpgid = true
-	}
-	cmd.SysProcAttr = attr
+	cmd.SysProcAttr = childAttr(setpgid)
 	var outb, errb bytes.Buffer
 	cmd.Stdout = &outb
 	cmd.Stderr = &errb
