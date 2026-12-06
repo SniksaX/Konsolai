@@ -4,7 +4,6 @@ package web
 // name/call_id/ok/exit_code/ms/error on end; display paths are shortened.
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 
 func TestW31ToolTraceLines(t *testing.T) {
 	dir := t.TempDir()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	logger, err := trace.Open(dir, &buf)
 	if err != nil {
 		t.Fatal(err)
