@@ -26,6 +26,26 @@ A `run_shell` call runs in its own process group. When the call returns (a norma
 
 `read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups and `~/.config/konsolai/secrets` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the secrets file is refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
 
+## What can run without a question
+
+By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question.
+
+These run without asking:
+
+- `--yes` on the command line, `approve: all_safe` in the configuration, answering `all` to a question, `/yes` in the REPL, and "Don't ask" in the web composer.
+- Read-only shell commands (the read-only check in `internal/safety/readonly.go`).
+- Read-only MCP tools.
+- `web_fetch` to hosts on the allow-list.
+- The automatic history and RAG stores, when a database is configured.
+- Slash commands you type yourself that write (`/config init`, `/save`, `/set`, `/undo`), because typing them is the request.
+
+These are never approved automatically, not even with `--yes`, `approve: all_safe` or `all`:
+
+- A write that can run code later (see Code-running paths).
+- Running a file the agent wrote earlier in the same turn.
+- The confirmation before a request goes to a remote model.
+- The consent for a private MCP server.
+
 ## Code-running paths
 
 Some writes can run code later: build and task files (`Makefile`, `justfile`, `pyproject.toml`, `build.rs`, CI workflows, hooks, `.envrc`), anything under a root `scripts/` directory, `package.json` changes to `scripts`, `bin`, `type` or `main`, and project-relative globs in `safety.extra_sensitive_paths` (case-insensitive). A new file under those paths counts too. The same rule applies to file tools, exports, plans listing such files, and the statically visible write targets of a shell line (redirections, `tee`, `sed -i`, `mv`/`cp`/`ln`/`install`/`truncate`, `dd of=`, and interpreter writes).
