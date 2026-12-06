@@ -1,0 +1,93 @@
+package commands
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/config"
+)
+
+func agentsEnv(t *testing.T) (*Env, string, func() string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	body := "defaults:\n  models:\n    main:\n      endpoint: https://203.0.113.5/v1\n      model: m\n  roles:\n    main: main\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, _, errb := testEnv(t)
+	env.ConfigPath = path
+	env.Profile.Models = map[string]config.Model{
+		"main":  {Endpoint: "https://203.0.113.5/v1", Model: "m"},
+		"other": {Endpoint: "https://198.51.100.7/v1", Model: "o"},
+		"lan":   {Endpoint: "http://10.0.0.5:8000/v1"},
+	}
+	env.Profile.Roles.Main = "main"
+	return env, path, errb.String
+}
+
+func TestSetModelAddStoresMaxConcurrent(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	if code := runSet(context.Background(), env, []string{"model", "add", "box", "http://127.0.0.1:8000/v1"}); code != 0 {
+		t.Fatalf("add local: code %d, err %q", code, errs())
+	}
+	if code := runSet(context.Background(), env, []string{"model", "add", "cloud", "https://203.0.113.9/v1", "c1"}); code != 0 {
+		t.Fatalf("add public: code %d, err %q", code, errs())
+	}
+	if got := env.Profile.Models["box"].MaxConcurrent; got != 3 {
+		t.Fatalf("local max_concurrent %d, want 3", got)
+	}
+	if got := env.Profile.Models["cloud"].MaxConcurrent; got != 20 {
+		t.Fatalf("public max_concurrent %d, want 20", got)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "max_concurrent: \"3\"") && !strings.Contains(string(saved), "max_concurrent: 3") {
+		t.Fatalf("max_concurrent not written:\n%s", saved)
+	}
+	if code := runSet(context.Background(), env, []string{"model", "concurrency", "box", "5"}); code != 0 {
+		t.Fatalf("concurrency: code %d, err %q", code, errs())
+	}
+	if got := env.Profile.MaxConcurrentFor("box"); got != 5 {
+		t.Fatalf("max_concurrent after /set %d", got)
+	}
+	if code := runSet(context.Background(), env, []string{"model", "concurrency", "box", "0"}); code != 2 {
+		t.Fatalf("zero accepted: code %d", code)
+	}
+	if code := runSet(context.Background(), env, []string{"model", "concurrency", "nope", "2"}); code != 2 {
+		t.Fatalf("unknown model accepted: code %d", code)
+	}
+}
+
+func TestSetAgentsKeysValidate(t *testing.T) {
+	env, _, errs := agentsEnv(t)
+	if code := runSet(context.Background(), env, []string{"agents.enabled", "true", "--session"}); code != 0 {
+		t.Fatalf("enable: code %d, err %q", code, errs())
+	}
+	if !env.Profile.AgentsOn() {
+		t.Fatal("agents.enabled not applied")
+	}
+	if code := runSet(context.Background(), env, []string{"agents.depth", "2", "--session"}); code == 0 {
+		t.Fatal("agents.depth 2 accepted")
+	}
+	if env.Profile.AgentsDepth() != 1 {
+		t.Fatalf("depth changed to %d", env.Profile.AgentsDepth())
+	}
+	if code := runSet(context.Background(), env, []string{"agents.model", "other", "--session"}); code == 0 {
+		t.Fatal("a scout model on another public host was accepted")
+	}
+	if !strings.Contains(errs(), "198.51.100.7") {
+		t.Fatalf("host rule error %q", errs())
+	}
+	if code := runSet(context.Background(), env, []string{"agents.model", "lan", "--session"}); code != 0 {
+		t.Fatalf("private host refused: code %d, err %q", code, errs())
+	}
+	if env.Profile.AgentsModel() != "lan" {
+		t.Fatalf("agents.model = %q", env.Profile.AgentsModel())
+	}
+}
