@@ -14,8 +14,8 @@ import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import { ProjectChooser } from "./components/ProjectChooser";
-import { fileRefsInText } from "./markdown";
-import type { FileReference, ResolvedFileLink } from "./markdown";
+import { fileResolveInputs } from "./markdown";
+import type { ResolvedFileLink } from "./markdown";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
@@ -2800,29 +2800,14 @@ export function App(): React.ReactElement {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
       return;
     }
-    const refs = new Map<string, FileReference>();
-    for (const message of session.messages) {
-      for (const ref of fileRefsInText(message.content, linkWorkspaceRoot)) {
-        const key = `${ref.path}|${ref.lineStart ?? ""}|${ref.lineEnd ?? ""}`;
-        if (!refs.has(key)) {
-          refs.set(key, { path: ref.path, lineStart: ref.lineStart, lineEnd: ref.lineEnd });
-        }
-      }
-    }
-    if (refs.size === 0) {
+    // One batch of at most FILE_RESOLVE_LIMIT paths, answer text first: the
+    // server refuses a larger batch as a whole.
+    const inputs = fileResolveInputs(session.messages, linkWorkspaceRoot);
+    if (inputs.length === 0) {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
       return;
     }
     let cancelled = false;
-    const inputs = Array.from(refs.values()).map((ref) => {
-      const suffix =
-        ref.lineStart === null
-          ? ""
-          : ref.lineEnd !== null && ref.lineEnd !== ref.lineStart
-            ? `:${ref.lineStart}-${ref.lineEnd}`
-            : `:${ref.lineStart}`;
-      return `${ref.path}${suffix}`;
-    });
     const load = async (): Promise<void> => {
       try {
         const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
