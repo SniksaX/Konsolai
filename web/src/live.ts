@@ -5,6 +5,8 @@
 // the render tests and the replay tests share.
 
 import { humanKind } from "./format.ts";
+import { isAgentFrame, reduceAgents } from "./agents.ts";
+import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type {
   ActiveTurn,
@@ -146,6 +148,11 @@ export interface LiveState {
    * the stored turn places the same message.
    */
   readonly narration: readonly { readonly text: string; readonly beforeRow: number }[];
+  /**
+   * v0.8: the read-only scouts of the turn. Their frames carry an agent id
+   * and never reach the main Work rows, the step counter or the trajectory.
+   */
+  readonly agents: readonly LiveAgent[];
 }
 
 export interface ReduceOptions {
@@ -174,6 +181,8 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "model_status",
   "tool_output",
   "model_call",
+  "agent_started",
+  "agent_ended",
   "question",
   "context_reset",
   "stream_closed",
@@ -239,6 +248,7 @@ export function createLiveState(now = Date.now()): LiveState {
     liveFileChanges: [],
     servedModel: null,
     narration: [],
+    agents: [],
   };
 }
 
@@ -1312,6 +1322,14 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
           notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
         }
       : state;
+  // v0.8: a scout's frames feed its own row and lane only.
+  if (isAgentFrame(type, data)) {
+    const agents = reduceAgents(base.agents, type, data, at);
+    if (agents === base.agents && base === state) {
+      return state;
+    }
+    return { ...base, agents, reconnecting: false, nowMs: at };
+  }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
     return state;
