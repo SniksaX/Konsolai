@@ -526,6 +526,42 @@ func TestFilesResolveLimits(t *testing.T) {
 	}
 }
 
+// TestFilesResolveSkipsEntriesItCannotRead: one entry that is not a path (a
+// number, null, an object) is skipped like any unresolvable input; it never
+// fails the whole batch.
+func TestFilesResolveSkipsEntriesItCannotRead(t *testing.T) {
+	site := startApprovalServer(t)
+	sessionID := newFilesTestSession(t, site)
+	writeProjectFile(t, site, "a.txt", []byte("a"))
+
+	body := `{"paths":["a.txt",5,null,{"x":1},["b"],"missing.txt","a.txt:1"]}`
+	req, err := http.NewRequest(http.MethodPost, site.base+"/api/sessions/"+sessionID+"/files/resolve", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := site.browser.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d body %s, want 200", resp.StatusCode, raw)
+	}
+	var got filesResolveBody
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	want := []filesResolvedEntry{
+		{Input: "a.txt", Path: "a.txt"},
+		{Input: "a.txt:1", Path: "a.txt", LineStart: 1, LineEnd: 1},
+	}
+	if len(got.Resolved) != len(want) || got.Resolved[0] != want[0] || got.Resolved[1] != want[1] {
+		t.Fatalf("resolved %s, want %+v", raw, want)
+	}
+}
+
 // TestFilesReadTraceNeverContents proves the trace records the path and size
 // only: the file body must never appear in a trace line.
 func TestFilesReadTraceNeverContents(t *testing.T) {
