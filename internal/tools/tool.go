@@ -251,3 +251,27 @@ func (r *Registry) Named(names ...string) *Registry {
 	}
 	return &Registry{tools: list, byName: byName}
 }
+
+// IsReadOnlyTool reports a tool that declares every call read-only (an MCP
+// tool classified read-only, or the MCP catalog search). A tool without the
+// declaration is not read-only.
+func IsReadOnlyTool(t Tool) bool {
+	ro, ok := t.(interface{ ReadOnlyTool() bool })
+	return ok && ro.ReadOnlyTool()
+}
+
+// Map returns a registry with every tool replaced by fn(tool); fn must keep
+// the tool's name. The receiver is unchanged.
+func (r *Registry) Map(fn func(Tool) Tool) *Registry {
+	if r == nil {
+		return nil
+	}
+	list := make([]Tool, 0, len(r.tools))
+	byName := make(map[string]Tool, len(r.tools))
+	for _, t := range r.tools {
+		t = fn(t)
+		list = append(list, t)
+		byName[t.Spec().Function.Name] = t
+	}
+	return &Registry{tools: list, byName: byName}
+}
