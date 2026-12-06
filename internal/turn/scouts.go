@@ -1,0 +1,210 @@
+package turn
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+// Read-only scouts (v0.8) in the turn runner. Everything here is inert while
+// agents.enabled is false: no scout tool, no endpoint limiter, no shared
+// transport (decision Q5), so a turn without scouts runs the v0.7.5 path.
+
+// ScoutStopAttacher is implemented by a sink that can stop one running scout
+// (the web page's per-agent Stop). The runner hands it the stop function of
+// the turn's scouts when the scout tool is offered.
+type ScoutStopAttacher interface {
+	AttachScoutStop(stop func(agent string) bool)
+}
+
+// agentsConcurrency is the endpoint request limit of the main client: the
+// main model's max_concurrent while agents are enabled, else 0 (no limiter).
+func (r *Runner) agentsConcurrency() int {
+	if !r.Profile.AgentsOn() {
+		return 0
+	}
+	return r.Profile.MaxConcurrentFor(strings.TrimSpace(r.Profile.Roles.Main))
+}
+
+// scoutClientFactory builds each scout's own client. The main model reuses the
+// main client's settings through Child; another model gets a fresh client on
+// the same runtime, so the endpoint limiter and transport are shared. The Q3
+// host rule is checked again at run time, so a config changed since /set
+// cannot send a scout to another public host.
+func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error) {
+	prof := r.Profile
+	name := prof.AgentsModel()
+	return func() (*llm.Client, error) {
+		if err := prof.ScoutModelError(name); err != nil {
+			return nil, err
+		}
+		if name == strings.TrimSpace(prof.Roles.Main) {
+			return main.Child(), nil
+		}
+		m := prof.Models[name]
+		c := llm.New(m.Endpoint, m.Model)
+		applyModelOptions(c, prof, name)
+		c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
+		c.SetThinkKwargs(m.ThinkingKwargs)
+		if m.Context > 0 {
+			c.PinContext(m.Context)
+		}
+		c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
+		c.SetRuntime(r.Runtime)
+		c.SetConcurrency(prof.MaxConcurrentFor(name))
+		return c, nil
+	}
+}
+
+// scoutBase completes the parent-derived scout config: the model, the
+// no-prompt remote gate and the remote token accounting. A scout's tokens
+// count toward privacy.session_token_cap like the parent's, and never reach
+// the parent's turn stats.
+func (r *Runner) scoutBase(base scout.Config, mainServing agent.Model) scout.Config {
+	prof := r.Profile
+	name := prof.AgentsModel()
+	base.Model = name
+	base.Budget = prof.AgentsTokenBudget()
+	base.SummaryTokens = scout.SummaryTokens
+	base.ToolChoiceMode = prof.ChatToolChoiceFor(name)
+	base.Serving = mainServing
+	if name != strings.TrimSpace(prof.Roles.Main) {
+		m := prof.Models[name]
+		base.Serving = agent.Model{Name: name, ID: m.Model, Role: "main", Remote: m.Remote()}
+	}
+	if prof.ModelRemote(name) {
+		base.Remote = prof.RemoteCallPolicyNoPrompt("main", name)
+		rt := r.Runtime
+		base.OnUsage = func(u llm.Usage) {
+			n := u.PromptTokens + u.CompletionTokens
+			if rt != nil {
+				rt.Remote().NoteTokens(n)
+				return
+			}
+			config.NoteRemoteUsage(n)
+		}
+	}
+	return base
+}
+
+// beginScouts starts the scout bookkeeping of one turn and returns the turn,
+// or nil when agents are disabled.
+func (r *Runner) beginScouts(main *llm.Client, base scout.Config) *scout.Turn {
+	if !r.Profile.AgentsOn() {
+		return nil
+	}
+	t := scout.NewTurn(base, r.scoutClientFactory(main), r.Profile.AgentsMaxPerTurn())
+	r.scoutMu.Lock()
+	r.scoutTurn = t
+	r.scoutMu.Unlock()
+	if a, ok := r.Sink.(ScoutStopAttacher); ok {
+		a.AttachScoutStop(t.Stop)
+	}
+	return t
+}
+
+// endScouts keeps the finished turn's results for /agents and drops the turn.
+func (r *Runner) endScouts() {
+	r.scoutMu.Lock()
+	defer r.scoutMu.Unlock()
+	if r.scoutTurn == nil {
+		return
+	}
+	r.scoutLast = r.scoutTurn.Results()
+	r.scoutTurn = nil
+}
+
+// StopScout cancels one running scout of the current turn; the other scouts
+// and the main agent go on. It reports false when no such scout is running.
+func (r *Runner) StopScout(id string) bool {
+	if r == nil {
+		return false
+	}
+	r.scoutMu.Lock()
+	t := r.scoutTurn
+	r.scoutMu.Unlock()
+	return t != nil && t.Stop(id)
+}
+
+// Scouts reports the running scouts of the current turn and the finished
+// scouts of the current or last turn, for /agents.
+func (r *Runner) Scouts() (running, finished []scout.Result) {
+	if r == nil {
+		return nil, nil
+	}
+	r.scoutMu.Lock()
+	defer r.scoutMu.Unlock()
+	if r.scoutTurn != nil {
+		return r.scoutTurn.Running(), r.scoutTurn.Results()
+	}
+	return nil, append([]scout.Result(nil), r.scoutLast...)
+}
+
+// storeScoutRuns persists the scouts behind one stored parent "scout" action.
+// It runs after the action row exists, so the run's parent action resolves
+// from the tool call id. Best-effort: a store failure never changes the turn.
+func (r *Runner) storeScoutRuns(mem *memory.Guard, sessionID string) func(context.Context, agent.ActionRecord) {
+	return func(ctx context.Context, a agent.ActionRecord) {
+		if a.Tool != scout.ToolName {
+			return
+		}
+		r.scoutMu.Lock()
+		t := r.scoutTurn
+		r.scoutMu.Unlock()
+		if t == nil {
+			return
+		}
+		results := t.TakeResults(a.ToolCallID)
+		svc := mem.Service()
+		if svc == nil || sessionID == "" || len(results) == 0 {
+			return
+		}
+		turnNo := r.trace.turnNumber(ctx)
+		ictx, cancel := mem.Isolated(ctx)
+		defer cancel()
+		for _, res := range results {
+			_, _ = svc.RecordAgentRun(ictx, sessionID, agentRunRow(turnNo, res))
+		}
+	}
+}
+
+// agentRunRow is the stored row of one scout result.
+func agentRunRow(turnNo int, res scout.Result) store.AgentRun {
+	row := store.AgentRun{
+		Turn: turnNo, ToolCallID: res.CallID, Agent: res.ID, Task: res.Task,
+		Status: res.Status, Model: res.Model, TokensIn: res.TokensIn, TokensOut: res.TokensOut,
+		StartedAt: res.StartedAt, Summary: res.Summary, Error: res.Err,
+	}
+	if !res.EndedAt.IsZero() {
+		ended := res.EndedAt
+		row.EndedAt = &ended
+	}
+	if len(res.Transcript) > 0 {
+		if raw, err := json.Marshal(res.Transcript); err == nil {
+			row.Transcript = raw
+		}
+	}
+	return row
+}
+
+// turnNumber is the stored turn the current calls belong to (the trajectory
+// rule: the count of stored user messages); 1 without a recorder.
+func (t *trajectoryTrace) turnNumber(ctx context.Context) int {
+	if t == nil {
+		return 1
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.turn == 0 {
+		t.turn = t.countTurnLocked(ctx)
+	}
+	return t.turn
+}
