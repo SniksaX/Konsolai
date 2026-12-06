@@ -207,6 +207,8 @@ export interface SessionDetail {
   readonly active_turn?: ActiveTurn | null;
   /** WEB-33 C: stored per-turn totals for the finished turn footer. */
   readonly turn_stats?: TurnStatsDetail | null;
+  /** v0.8: the session's stored read-only scouts (read with readAgentRuns). */
+  readonly agent_runs?: readonly unknown[];
   /** 0.7.1: stats of every loaded turn, keyed by user_seq. */
   readonly turns?: readonly TurnStatsDetail[];
   /**
@@ -568,7 +570,9 @@ export type WireEventType =
   | "turn_ended"
   | "model_status"
   | "tool_output"
-  | "model_call";
+  | "model_call"
+  | "agent_started"
+  | "agent_ended";
 
 export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
 
@@ -590,6 +594,8 @@ export interface StreamEventMap {
   readonly model_status: ModelStatusData;
   readonly tool_output: ToolOutputData;
   readonly model_call: ModelCallData;
+  readonly agent_started: AgentStartedData;
+  readonly agent_ended: AgentEndedData;
   readonly question: QuestionData;
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
@@ -621,6 +627,26 @@ export interface ToolOutputData {
   readonly id: string;
   readonly delta: string;
   readonly truncated?: boolean;
+}
+
+/** v0.8: one read-only scout started inside the turn. */
+export interface AgentStartedData {
+  readonly agent: string;
+  readonly call_id?: string;
+  readonly task: string;
+  readonly model?: string;
+  readonly started_at: string;
+}
+
+/** v0.8: one scout ended (done, partial, failed or stopped). */
+export interface AgentEndedData {
+  readonly agent: string;
+  readonly status: string;
+  readonly summary?: string;
+  readonly error?: string;
+  readonly tokens_in: number;
+  readonly tokens_out: number;
+  readonly duration_ms: number;
 }
 
 export interface StreamFrameOf<T extends StreamEventType> {
