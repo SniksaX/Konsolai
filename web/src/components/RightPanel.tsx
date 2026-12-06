@@ -7,6 +7,8 @@ import { FileView } from "./FileView";
 import type { FetchFile } from "./FileView";
 import { RunningList } from "./RunningIndicator";
 import { IconCheck, IconClose } from "../icons";
+import type { AgentRowView } from "../agents";
+import { AgentRows } from "./AgentsSection";
 
 /**
  * RightPanelFile is the file view the page opens in place of the Details
@@ -37,6 +39,9 @@ export interface RightPanelProps {
   readonly onClose: () => void;
   /** WEB-32 A3: when set, the panel shows the file view instead of Details. */
   readonly file?: RightPanelFile | null;
+  /** v0.8: the read-only scouts of the selected session, with Stop. */
+  readonly agents?: readonly AgentRowView[];
+  readonly onStopAgent?: (agentId: string) => void;
 }
 
 /**
@@ -44,7 +49,18 @@ export interface RightPanelProps {
  * progress and the Running section (R13). On narrow windows CSS turns it into
  * a full overlay with the close button.
  */
-export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose, file }: RightPanelProps): React.ReactElement | null {
+export function RightPanel({
+  open,
+  plan,
+  live,
+  views,
+  onFocus,
+  onStop,
+  onClose,
+  file,
+  agents = [],
+  onStopAgent = () => undefined,
+}: RightPanelProps): React.ReactElement | null {
   if (!open) {
     return null;
   }
@@ -110,6 +126,12 @@ export function RightPanel({ open, plan, live, views, onFocus, onStop, onClose, 
           ) : (
             <p className="muted">No files or commands in this plan.</p>
           )}
+        </section>
+      ) : null}
+      {agents.length > 0 ? (
+        <section className="right-panel__section" aria-labelledby="right-panel-agents">
+          <h3 id="right-panel-agents">Scouts</h3>
+          <AgentRows rows={agents} onStop={onStopAgent} />
         </section>
       ) : null}
       <section className="right-panel__section" aria-labelledby="right-panel-running">
