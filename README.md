@@ -14,7 +14,7 @@
   <img alt="models" src="https://img.shields.io/badge/models-OpenAI--compatible-orange">
 </p>
 
-**Latest release: [v0.7.1](https://github.com/SniksaX/Konsolai/releases/tag/v0.7.1)** · [Release notes and downloads](https://github.com/SniksaX/Konsolai/releases/latest) · [Changelog](CHANGELOG.md)
+**[Latest release and downloads](https://github.com/SniksaX/Konsolai/releases/latest)** · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
@@ -23,19 +23,31 @@
 The release binary is the shortest path. Download it with the published SHA256SUMS, verify it, then install it on your PATH. On ARM Linux, use `konsolai-linux-arm64` in place of `konsolai-linux-amd64`.
 
 ```sh
-curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.1/konsolai-linux-amd64
-curl -fsSLO https://github.com/SniksaX/Konsolai/releases/download/v0.7.1/SHA256SUMS
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/latest/download/konsolai-linux-amd64
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/latest/download/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 install -m 0755 konsolai-linux-amd64 ~/.local/bin/konsolai
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+On macOS, use `konsolai-darwin-arm64` (Apple silicon) or `konsolai-darwin-amd64` (Intel):
+
+```sh
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/latest/download/konsolai-darwin-arm64
+curl -fsSLO https://github.com/SniksaX/Konsolai/releases/latest/download/SHA256SUMS
+grep konsolai-darwin-arm64 SHA256SUMS | shasum -a 256 -c
+install -m 0755 konsolai-darwin-arm64 ~/.local/bin/konsolai
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The macOS binary is unsigned. If macOS blocks it, run `xattr -d com.apple.quarantine ~/.local/bin/konsolai`. Windows is not supported yet; use WSL.
+
 Other install paths:
 
 | Path | Command | Notes |
 | --- | --- | --- |
-| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:v0.7.1` | Mount a config file before the first run. The `-full` tag adds Chromium for PDF export. |
-| Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@v0.7.1` | Installs into `$(go env GOPATH)/bin`. |
+| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:latest` | Mount a config file before the first run. Use `ghcr.io/sniksax/konsolai:latest-full` to add Chromium for PDF export. |
+| Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@latest` | Installs into `$(go env GOPATH)/bin`. |
 | Source build | `git clone https://github.com/SniksaX/Konsolai.git && cd Konsolai && scripts/build.sh` | Needs the Go version in `go.mod`; writes `~/.local/bin/konsolai`. |
 
 ### 2. Point it at a model server
