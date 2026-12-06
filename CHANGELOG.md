@@ -1,8 +1,9 @@
-## Unreleased
+## v0.7.3
 
 ### Fixed
-- REPL: fix a data race between the welcome banner and the probe updater
-- REPL: a probe update already repainting when a line is submitted no longer lands on top of the next screen; PTY tests now wait for the prompt before typing
+- REPL: fix a data race between the welcome banner and the probe updater.
+- REPL: a welcome probe update that was already repainting when a line was submitted could draw over the next screen (for example the /set menu); submitting now waits for it.
+- Tests: the terminal tests wait for the prompt before typing, which removes flaky CI failures.
 
 ## v0.7.2
 
