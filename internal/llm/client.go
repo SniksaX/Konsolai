@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -137,6 +138,11 @@ type Client struct {
 	stateMu sync.Mutex
 	state   *corestate.LLMPolicy
 	own     *corestate.LLMPolicy
+	// concurrency is the endpoint request limit while agents are enabled; 0
+	// keeps the v0.7.5 path (no limiter, the client's own transport).
+	concurrency int
+	// jitter returns the random part added to a rate-limit wait; tests pin it.
+	jitter func(time.Duration) time.Duration
 }
 
 // SetTraceIdentity names the structured trace identity of this client: the
@@ -207,21 +213,84 @@ func (c *Client) llmPolicy() *corestate.LLMPolicy {
 	return c.own
 }
 
-func New(baseURL, model string) *Client {
+// newHTTPClient is the HTTP client of one endpoint: its own transport with a
+// 5 s dial timeout, and a redirect to another host drops the bearer key.
+// idlePerHost 0 keeps the Go default of idle connections per host.
+func newHTTPClient(idlePerHost int) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
-	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		model:   model,
-		http: &http.Client{
-			Transport: tr,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-					req.Header.Del("Authorization")
-				}
-				return nil
-			},
+	if idlePerHost > 0 {
+		tr.MaxIdleConnsPerHost = idlePerHost
+	}
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+				req.Header.Del("Authorization")
+			}
+			return nil
 		},
+	}
+}
+
+// sharedIdleConns is the idle connection pool per host of the shared endpoint
+// client used while agents are enabled.
+const sharedIdleConns = 32
+
+// SetConcurrency sets the endpoint request limit used while agents are
+// enabled. n > 0 makes every attempt hold a slot of the limiter shared by all
+// clients of the same runtime and endpoint, and sends requests through one
+// HTTP client per endpoint. n <= 0 turns both off: the v0.7.5 request path.
+func (c *Client) SetConcurrency(n int) {
+	if c == nil {
+		return
+	}
+	if n < 0 {
+		n = 0
+	}
+	c.stateMu.Lock()
+	c.concurrency = n
+	c.stateMu.Unlock()
+}
+
+// Concurrency is the endpoint request limit; 0 means no limiter.
+func (c *Client) Concurrency() int {
+	if c == nil {
+		return 0
+	}
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.concurrency
+}
+
+// limiter returns the shared endpoint limiter, or nil when the client has no
+// concurrency limit.
+func (c *Client) limiter() *corestate.Limiter {
+	n := c.Concurrency()
+	if n <= 0 {
+		return nil
+	}
+	return c.llmPolicy().Limiter(strings.TrimRight(c.baseURL, "/"), n)
+}
+
+// httpClient is the HTTP client for one request: the client's own while no
+// limiter is set, else the one shared by every client of the endpoint.
+func (c *Client) httpClient() *http.Client {
+	if c.Concurrency() <= 0 {
+		return c.http
+	}
+	key := "http\x00" + strings.TrimRight(c.baseURL, "/")
+	if hc, ok := c.llmPolicy().Shared(key, func() any { return newHTTPClient(sharedIdleConns) }).(*http.Client); ok {
+		return hc
+	}
+	return c.http
+}
+
+func New(baseURL, model string) *Client {
+	return &Client{
+		baseURL:         strings.TrimRight(baseURL, "/"),
+		model:           model,
+		http:            newHTTPClient(0),
 		idleTimeout:     defaultIdleTimeout,
 		retryWait:       defaultRetryWait,
 		retries:         1,
@@ -665,7 +734,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 		}
 		return "", &ProbeError{Kind: ProbeAuthFailed, Endpoint: c.baseURL, Err: aerr}
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		if want != "" {
 			c.setWindow(defaultContextWindow)
@@ -790,7 +859,7 @@ func (c *Client) propsNCtx(ctx context.Context) int {
 		if _, err := c.authorize(req); err != nil {
 			continue
 		}
-		resp, err := c.http.Do(req)
+		resp, err := c.httpClient().Do(req)
 		if err != nil {
 			continue
 		}
@@ -1068,6 +1137,10 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	var gotBytes bool
 	deadRetries := 0
 	skipWait := false
+	// lim is nil unless agents are enabled: then every attempt holds one slot
+	// of the endpoint limiter and a 429 takes its own backoff retries.
+	lim := c.limiter()
+	rateRetries := 0
 	for attempt := 0; attempt <= extra; attempt++ {
 		if attempt > 0 && !skipWait {
 			wait := c.retryWait
@@ -1087,7 +1160,17 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		t0 := time.Now()
 		profile, model := c.traceIdentity()
 		trace.Info("provider", "call start", "profile", profile, "model", model, "host", traceHost(c.baseURL), "attempt", attempt)
+		if lim != nil {
+			if aerr := lim.Acquire(ctx); aerr != nil {
+				return Message{}, Usage{}, aerr
+			}
+		}
 		msg, usage, err, gotBytes = c.completeAttempt(ctx, msgs, tools, opts, onDelta)
+		if lim != nil {
+			// The slot is released before any retry wait.
+			lim.Release()
+			noteLimiter(lim, err)
+		}
 		c.observeCall(usage, time.Since(t0))
 		providerLevel := trace.LevelInfo
 		if err != nil {
@@ -1117,7 +1200,27 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			skipWait = true
 			continue
 		}
-		if err != nil {
+		if err != nil && lim != nil && isRateLimited(err) {
+			n, _ := rateLimitSeconds(err)
+			if n > 15 {
+				return Message{}, Usage{}, fmt.Errorf("%w; the provider asked to retry in %ds, which is too long for this run; retry later or change the model", err, n)
+			}
+			if rateRetries < maxRateRetries {
+				rateRetries++
+				wait := c.rateBackoff(n, rateRetries)
+				if c.onRateLimit != nil {
+					c.onRateLimit(int((wait + time.Second - 1) / time.Second))
+				}
+				if werr := c.waitRateLimit(ctx, wait); werr != nil {
+					return Message{}, Usage{}, werr
+				}
+				// A rate-limit retry does not use one of the normal attempts.
+				attempt--
+				skipWait = true
+				continue
+			}
+		}
+		if err != nil && lim == nil {
 			if n, ok := rateLimitSeconds(err); ok {
 				key := toolChoiceKey(c.baseURL, c.ModelID())
 				if !c.llmPolicy().RateLimited(key) && n <= 15 {
@@ -1163,6 +1266,66 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	}
 	c.observePrompt(msgs, usage)
 	return msg, usage, err
+}
+
+// maxRateRetries is how many 429 retries one call takes while a limiter is set.
+const maxRateRetries = 3
+
+// isRateLimited reports a 429 answer, with or without a Retry-After.
+func isRateLimited(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusTooManyRequests
+}
+
+// isTimeoutError reports a request that timed out: a deadline, the stream idle
+// limit or a network timeout.
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrIdleTimeout) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// noteLimiter adapts the endpoint limit to one attempt: a 429 or a timeout
+// halves it, a success counts toward regrowing it.
+func noteLimiter(lim *corestate.Limiter, err error) {
+	switch {
+	case err == nil:
+		lim.Success()
+	case isRateLimited(err) || isTimeoutError(err):
+		lim.Shrink()
+	}
+}
+
+// rateBackoff is the wait before the k-th 429 retry (k from 1): the provider's
+// Retry-After when it named one, else the retry wait doubled per retry, plus a
+// random jitter of up to half the base wait.
+func (c *Client) rateBackoff(retryAfter, k int) time.Duration {
+	base := c.retryWait
+	if base <= 0 {
+		base = defaultRetryWait
+	}
+	wait := time.Duration(retryAfter) * time.Second
+	if wait <= 0 {
+		wait = base << (k - 1)
+	}
+	jitter := c.jitter
+	if jitter == nil {
+		jitter = randomJitter
+	}
+	return wait + jitter(base/2)
+}
+
+// randomJitter returns a random duration in [0, max).
+func randomJitter(max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int64N(int64(max)))
 }
 
 // waitRateLimit pauses for a 429 Retry-After. A test hook replaces the wait
@@ -1423,7 +1586,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 		return Message{}, Usage{}, err, false
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return Message{}, Usage{}, mapRequestError(ctx, reqCtx, err), false
 	}
