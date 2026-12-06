@@ -94,6 +94,8 @@ test("reduceLive: every known frame type is accepted", () => {
     model_status: { phase: "streaming", tokens: 3, elapsed_ms: 200 },
   model_call: { model: "main", duration_ms: 1 },
     tool_output: { id: "call1", delta: "out", truncated: false },
+    agent_started: { agent: "a1", call_id: "call-scout", task: "find main", started_at: "2026-12-06T10:00:00Z" },
+    agent_ended: { agent: "a1", status: "done", summary: "found", tokens_in: 10, tokens_out: 5, duration_ms: 1000 },
     question: QUESTION,
     context_reset: { reason: "stream restarted" },
     stream_closed: { reason: "turn_ended" },
