@@ -1,0 +1,113 @@
+package config
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Agents configures read-only scout agents (v0.8). Scouts are off by default:
+// with Enabled false no scout tool is offered and the endpoint limiter stays
+// off, so a turn behaves exactly as in v0.7.5.
+type Agents struct {
+	Enabled     bool   `yaml:"enabled"`
+	MaxPerTurn  int    `yaml:"max_per_turn"`
+	Depth       int    `yaml:"depth"`
+	Model       string `yaml:"model"`
+	TokenBudget int    `yaml:"token_budget"`
+}
+
+// Scout defaults. They are proposals until measured on a real model server
+// (docs/performance.md).
+const (
+	DefaultAgentsMaxPerTurn  = 3
+	DefaultAgentsDepth       = 1
+	DefaultAgentsTokenBudget = 20000
+	// MaxAgentsDepth is the only depth 0.8 accepts: a scout cannot start scouts.
+	MaxAgentsDepth = 1
+	// DefaultMaxConcurrentLocal and DefaultMaxConcurrentPublic are the
+	// concurrent requests allowed to a loopback or private endpoint and to a
+	// public one when models.<name>.max_concurrent is unset.
+	DefaultMaxConcurrentLocal  = 3
+	DefaultMaxConcurrentPublic = 20
+)
+
+// AgentsOn reports whether scouts are enabled.
+func (c Config) AgentsOn() bool { return c.Agents.Enabled }
+
+// AgentsMaxPerTurn is how many scouts one turn may start.
+func (c Config) AgentsMaxPerTurn() int {
+	if c.Agents.MaxPerTurn > 0 {
+		return c.Agents.MaxPerTurn
+	}
+	return DefaultAgentsMaxPerTurn
+}
+
+// AgentsDepth is the scout depth; 0.8 fixes it at 1.
+func (c Config) AgentsDepth() int {
+	if c.Agents.Depth > 0 {
+		return c.Agents.Depth
+	}
+	return DefaultAgentsDepth
+}
+
+// AgentsTokenBudget is the token budget of one scout.
+func (c Config) AgentsTokenBudget() int {
+	if c.Agents.TokenBudget > 0 {
+		return c.Agents.TokenBudget
+	}
+	return DefaultAgentsTokenBudget
+}
+
+// AgentsModel is the configured model name scouts use: agents.model, or the
+// main role when it is empty.
+func (c Config) AgentsModel() string {
+	if name := strings.TrimSpace(c.Agents.Model); name != "" {
+		return name
+	}
+	return strings.TrimSpace(c.Roles.Main)
+}
+
+// DefaultMaxConcurrentFor is the max_concurrent value /set model add stores
+// for an endpoint: 3 for a loopback or private host, 20 for a public one.
+func DefaultMaxConcurrentFor(endpoint string) int {
+	if URLIsRemote(endpoint) {
+		return DefaultMaxConcurrentPublic
+	}
+	return DefaultMaxConcurrentLocal
+}
+
+// MaxConcurrentFor is the concurrent request limit of one model's endpoint:
+// models.<name>.max_concurrent, or the host default when it is unset.
+func (c Config) MaxConcurrentFor(name string) int {
+	m, ok := c.Models[name]
+	if !ok {
+		return DefaultMaxConcurrentLocal
+	}
+	if m.MaxConcurrent > 0 {
+		return m.MaxConcurrent
+	}
+	return DefaultMaxConcurrentFor(m.Endpoint)
+}
+
+// ScoutModelError checks the scout model rule (decision Q3): the model must be
+// configured, and must share the host of the main model or point at a
+// loopback or private host. A scout on another public host would ride the
+// remote consent given for the main host, so it is refused.
+func (c Config) ScoutModelError(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = strings.TrimSpace(c.Roles.Main)
+	}
+	m, ok := c.Models[name]
+	if !ok {
+		return fmt.Errorf("config: agents.model %q is not a configured model", name)
+	}
+	if !m.Remote() {
+		return nil
+	}
+	main, ok := c.Models[strings.TrimSpace(c.Roles.Main)]
+	if ok && strings.EqualFold(URLHost(main.Endpoint), URLHost(m.Endpoint)) {
+		return nil
+	}
+	return fmt.Errorf("config: agents.model %q is on %s; a scout model must share the main model's host or be a loopback or private host", name, URLHost(m.Endpoint))
+}
