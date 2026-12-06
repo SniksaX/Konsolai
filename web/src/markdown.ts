@@ -298,6 +298,52 @@ export function resolveFileLinks(root: string, reference: FileReference): Resolv
   return { path: token.path, lineStart: token.lineStart, lineEnd: token.lineEnd, display: token.display };
 }
 
+/**
+ * FILE_RESOLVE_LIMIT is the most paths one POST /files/resolve batch may carry
+ * (the server's fileResolveMaxPaths). A larger batch is refused as a whole.
+ */
+export const FILE_RESOLVE_LIMIT = 200;
+
+/**
+ * fileResolveInputs builds one resolve batch from a session's messages: every
+ * file reference once, with its line suffix, the user and answer text before
+ * tool output (a search output alone can name hundreds of files), and never
+ * more than FILE_RESOLVE_LIMIT paths, so a long session still resolves the
+ * links its answers show.
+ */
+export function fileResolveInputs(
+  messages: readonly { readonly role?: unknown; readonly content?: unknown }[],
+  root: unknown,
+  limit: number = FILE_RESOLVE_LIMIT,
+): readonly string[] {
+  const ordered = [
+    ...messages.filter((message) => message.role !== "tool"),
+    ...messages.filter((message) => message.role === "tool"),
+  ];
+  const seen = new Set<string>();
+  const inputs: string[] = [];
+  for (const message of ordered) {
+    for (const ref of fileRefsInText(message.content, root)) {
+      const suffix =
+        ref.lineStart === null
+          ? ""
+          : ref.lineEnd !== null && ref.lineEnd !== ref.lineStart
+            ? `:${ref.lineStart}-${ref.lineEnd}`
+            : `:${ref.lineStart}`;
+      const input = `${ref.path}${suffix}`;
+      if (seen.has(input)) {
+        continue;
+      }
+      seen.add(input);
+      inputs.push(input);
+      if (inputs.length >= limit) {
+        return inputs;
+      }
+    }
+  }
+  return inputs;
+}
+
 const CANDIDATE = /\/?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)?/g;
 
 /** fileRefsInText finds the file references in one plain-text run. */
