@@ -97,6 +97,7 @@
       "event": "text_delta",
       "data": {
         "data": {
+          "started_at": "started-at",
           "text": "hello answer"
         },
         "type": "text_delta",
@@ -167,6 +168,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 0,
+          "started_at": "started-at",
           "status": "finished"
         },
         "type": "turn_ended",
