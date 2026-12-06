@@ -32,6 +32,8 @@ import {
   turnStepLabel,
 } from "../trajectory";
 import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
+import type { AgentLane } from "../agents";
+import { AgentLanes } from "./AgentsSection";
 
 export interface TrajectoryViewProps {
   readonly trajectory: TrajectoryResponse | null;
@@ -42,6 +44,8 @@ export interface TrajectoryViewProps {
   readonly now?: number | null;
   readonly onRefresh: () => void;
   readonly onBackToChat: () => void;
+  /** v0.8: one lane per read-only scout, live or stored. */
+  readonly agentLanes?: readonly AgentLane[];
   /** Test/SSR seams: open with a selected event, tab, filters or zoom. */
   readonly initialSelectedId?: string | null;
   readonly initialTab?: DetailTab;
@@ -352,6 +356,7 @@ export function TrajectoryView({
   now = null,
   onRefresh,
   onBackToChat,
+  agentLanes = [],
   initialSelectedId = null,
   initialTab = "summary",
   initialFilters,
@@ -464,6 +469,7 @@ export function TrajectoryView({
             ))}
           </div>
         )}
+        <AgentLanes lanes={agentLanes} />
         <ul className="event-list" aria-label="Events">
           {filtered.map((event) => (
             <li key={event.id}>
