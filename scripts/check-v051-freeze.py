@@ -10,7 +10,8 @@ line or the schema 9 -> 11 pin:
   internal/config/recordings_batch3_data_test.go
   internal/store/report_test.go
 No other testdata or recording file may be modified, and migrations 0001-0009
-must be untouched (only the additive 0010 and 0011 may be added).
+must be untouched (only the additive 0010 and 0011 may be added). v0.8.0 also
+pins the agents.* setting lines in the same files.
 """
 import re
 import subprocess
@@ -18,15 +19,31 @@ import sys
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "c5bc041"
 
+# v0.8.0 adds the agents.* settings (read-only scouts). Their lines are pinned
+# here exactly, next to the safety key, so no other expected byte can change.
+AGENTS_LINES = [
+    "agents:",
+    "  enabled: false   # offer read-only scout agents to the main agent",
+    "  max_per_turn: 3   # scouts one turn may start",
+    "  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)",
+    '  model: ""   # model name scouts use; empty uses the main model',
+    "  token_budget: 20000   # tokens one scout may spend before it must summarize",
+]
 ADDED_ONLY = {
     "config.example.yaml": [
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
-    ],
+    ] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
-    ],
+    ] + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
+        "agents",
+        "  agents.enabled               false",
+        "  agents.max_per_turn          3",
+        "  agents.depth                 1",
+        '  agents.model                 ""',
+        "  agents.token_budget          20000",
     ],
 }
 PAIR_ONLY = {
@@ -37,6 +54,15 @@ PAIR_ONLY = {
 }
 CONST_INSERT = re.compile(
     r"( *extra_sensitive_paths: \[\]   # extra write globs that need confirmation\\n)"
+)
+# The same agents block inside an escaped Go string constant, at any indent.
+AGENTS_INSERT = re.compile(
+    r"( *)agents:\\n"
+    r"\1  enabled: false   # offer read-only scout agents to the main agent\\n"
+    r"\1  max_per_turn: 3   # scouts one turn may start\\n"
+    r"\1  depth: 1   # scout depth; fixed at 1 \(a scout cannot start scouts\)\\n"
+    r'\1  model: \\"\\"   # model name scouts use; empty uses the main model\\n'
+    r"\1  token_budget: 20000   # tokens one scout may spend before it must summarize\\n"
 )
 CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
@@ -106,8 +132,10 @@ def main() -> int:
             if not CONST_INSERT.search(new):
                 errors.append(f"{path}: new line lacks the safety key: {new[:120]}")
                 continue
-            if CONST_INSERT.sub("", new, count=1) != old:
-                errors.append(f"{path}: change is not only the inserted safety line")
+            stripped = CONST_INSERT.sub("", new, count=1)
+            stripped = AGENTS_INSERT.sub("", stripped, count=1)
+            if stripped != old:
+                errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
     allowed_modified = set(ADDED_ONLY) | set(PAIR_ONLY) | set(CONST_FILES)
     for path in sorted(modified):
