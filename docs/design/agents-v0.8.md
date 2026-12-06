@@ -1,6 +1,6 @@
 # Design: read-only scout agents (v0.8)
 
-Status: proposal, not implemented. Written 2026-12-06 from a read-only audit of the v0.7.5 code. Every claim about today's behavior cites a file and line.
+Status: accepted for v0.8.0, decisions in section 7. Written 2026-12-06 from a read-only audit of the v0.7.5 code. Every claim about today's behavior cites a file and line.
 
 ## 1. Goal
 
@@ -15,7 +15,7 @@ Scope for 0.8: scouts only. Writer agents (an agent that edits files or runs mut
 | `agents.enabled` | `false` | Master switch. Off means the scout tool is not offered. |
 | `agents.max_per_turn` | `3` | Scouts one turn may start. |
 | `agents.depth` | `1` | A scout cannot start scouts. The value is fixed at 1 in 0.8 and rejected if higher. |
-| `agents.model` | the fast role | Model name a scout uses. It must be a configured model. |
+| `agents.model` | the main role | Model name a scout uses. It must be a configured model. |
 | `agents.token_budget` | `20000` | Total tokens (prompt plus completion) one scout may spend before it is stopped and asked to summarize. |
 | `models.<name>.max_concurrent` | 3 for loopback and private hosts, 20 for public hosts | Concurrent requests allowed to that endpoint. Set by `/set model add`, editable with `/set`. |
 
@@ -23,7 +23,7 @@ Adaptive concurrency: the effective limit starts at `max_concurrent`, is halved 
 
 Remote token budget is on by default: a scout that uses a remote model counts toward `privacy.session_token_cap`, and `agents.token_budget` applies to it as well.
 
-The defaults 3 and 20 and `agents.token_budget = 20000` are proposals, not measured values. See open question Q1.
+The defaults 3 and 20 and `agents.token_budget = 20000` are proposals, not measured values. See decision Q1.
 
 ## 3. Safety rules
 
@@ -38,7 +38,8 @@ The defaults 3 and 20 and `agents.token_budget = 20000` are proposals, not measu
 
 - Details panel: one row per agent with task, status, tokens, elapsed time, result and a Stop button. Stop cancels only that child's context.
 - Trajectory: one lane per agent, next to the existing Input, Model and Tools lanes. Rows carry an agent id.
-- Chat: a button on a turn to start a scout on a typed task, plus a `/agents` command that lists the turn's agents and their state. `/agents` is a Data-class command, so it works while no turn runs and shows the last turn's agents.
+- `/agents`: a Data-class command that lists the turn's agents and their state. It works while no turn runs and shows the last turn's agents.
+- No chat button for user-started scouts in 0.8. It is deferred to 0.8.1.
 
 ## 5. Audit findings (read-only, with evidence)
 
@@ -105,7 +106,7 @@ The decision is one object per process: `defaultRuntime` in `internal/config/rem
 
 Gaps:
 - If nobody asked yet, the child's first remote call would run the prompt itself. A child must use a no-prompt variant: allow only when `Snapshot()` says agreed, else refuse (task E).
-- A scout on a different remote host would silently ride the grant for the main host. Either require `agents.model` to share the parent's host, or key the grant by host (open question Q3).
+- A scout on a different remote host would silently ride the grant for the main host. Either require `agents.model` to share the parent's host, or key the grant by host (decision Q3).
 - Tokens spent by children count toward `privacy.session_token_cap` through `NoteTokens`, which is the wanted behavior.
 
 ### B6. Context building and trimming
@@ -126,15 +127,15 @@ Phase 1: plumbing, no user-visible feature.
 
 Phase 2: the scout.
 
-- **F. Scout runner.** A function that builds the read-only registry with `Named(...)` and `ReadOnlyShell: true`, runs `agent.Run` with its own context derived from the parent's, `agents.token_budget` and `max_steps`, and returns a capped, masked summary. Tests: the registry contains exactly the section 5 B3 set; a prompt-injected `write_file` call fails as an unknown tool; the token budget stops the run.
+- **F. Scout runner.** A function that builds the read-only registry with `Named(...)` and `ReadOnlyShell: true` over the parent's `safety.Guard` (same root, same sensitive files, same masked config view), runs `agent.Run` with its own context derived from the parent's, `agents.token_budget` and `max_steps`, and returns a capped, masked summary. Tests: the registry contains exactly the section 5 B3 set; a prompt-injected `write_file` call fails as an unknown tool; the token budget stops the run.
 - **G. Scout tool for the parent.** A new tool the main agent can call, offered only when `agents.enabled`, limited by `agents.max_per_turn` and `agents.depth`. Its result is the summary, fenced as untrusted. Tests: the cap, depth 1, and prefix-stable history (messages before the call are unchanged).
 - **H. Settings and `/set` wiring.** The `agents.*` keys, `models.<name>.max_concurrent` with the 3 and 20 defaults chosen at `/set model add`, validation, docs. Tests follow the existing `/set` dispatch tests.
 
 Phase 3: record and show.
 
-- **I. Events.** An optional `agent` id on `ModelCall`, `ToolStarted`, `ToolFinished` and the turn events, additive in JSON. Tests: golden frames with and without an agent id.
-- **J. Storage.** Decide how to persist the child's rows (open question Q2), then record and read them. Tests: a reload shows the same lanes as the live turn.
-- **K. Web UI.** Details panel rows with Stop, a Trajectory lane per agent, the chat button. Tests: node tests for the view model, plus the existing class-coverage check for new CSS classes.
+- **I. Events.** An optional `agent` id on `ModelCall`, `ToolStarted`, `ToolFinished` and the turn events, additive in JSON. Child events and child transcripts go through the same trace redaction as the parent's. Tests: golden frames with and without an agent id, and trace redaction of child events.
+- **J. Storage.** Persist child runs in the new `agent_runs` table (decision Q2), then record and read them. Tests: a reload shows the same lanes as the live turn.
+- **K. Web UI.** Details panel rows with Stop and a Trajectory lane per agent. No chat button in 0.8. Tests: node tests for the view model, plus the existing class-coverage check for new CSS classes.
 - **L. `/agents` and Stop.** The command and per-agent cancellation. Tests: stopping one child leaves the others and the parent running.
 
 Phase 4: hardening.
@@ -142,11 +143,11 @@ Phase 4: hardening.
 - **M. Failure behavior.** Parent cancel cancels children; a child error becomes a tool error for the parent; a child that hits its budget returns a partial summary marked as such.
 - **N. Docs and release notes.** `docs/configuration.md`, `docs/commands.md`, `docs/web-api.md` and the changelog.
 
-## 7. Open questions
+## 7. Decisions
 
-- **Q1.** Are the defaults right: `max_per_turn = 3`, `token_budget = 20000`, `max_concurrent` 3 and 20, and the 1500-token summary cap? None is measured. They need a measurement on a real model server before release.
-- **Q2.** How to store child rows: a migration adding an agent id to messages and actions, or the child transcript inside the scout tool call's stored output? A migration is cleaner for the trajectory but must respect the v0.5.1 freeze rules and `scripts/check-v051-freeze.py`.
-- **Q3.** Remote consent is not per host (B5). Should 0.8 restrict `agents.model` to the parent's host, or make the grant host-keyed?
-- **Q4.** Should `agents.model` default to the fast role even when the fast model is weaker at tool calling? A scout on a bad model wastes the turn.
-- **Q5.** The shared transport and the limiter change behavior for every turn, not only scouts. Should the limiter be opt-in at first?
-- **Q6.** The web page's "Don't ask" mode lives in `interaction.Policy`. Confirm that a child with its own confirmer shows scout questions nowhere (the design says it asks none).
+- **Q1. Defaults.** `max_per_turn = 3`, `token_budget = 20000`, `max_concurrent` 3 and 20 and the 1500-token summary cap stay proposals. They are measured on a real model server before release (Phase 5) and the results go in `docs/performance.md`.
+- **Q2. Storage.** A new additive table `agent_runs` (migration 0018) with `id`, `session_id`, `turn_id`, `parent_action_id`, `task`, `status`, `model`, `tokens_in`, `tokens_out`, `started_at`, `ended_at`, `summary` and `transcript` (JSONB). No new columns on `messages` or `actions`. Child rows never appear in the parent's history, turn stats, resume or `/undo`.
+- **Q3. Remote host.** `agents.model` must share the host of the parent's main model, or be a loopback or private host. This is validated at `/set` and again at runtime. Host-keyed remote consent is deferred.
+- **Q4. Scout model.** `agents.model` defaults to the main role.
+- **Q5. Limiter scope.** The endpoint limiter and the shared transport are active only when `agents.enabled` is true. Turns without scouts behave exactly as in v0.7.5.
+- **Q6. Questions.** A child emits no question frame, and toggling "Don't ask" mid-turn does not change a running child. Both are tested.
