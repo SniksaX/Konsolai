@@ -101,6 +101,7 @@
           "fallback_summary": "**Result** failed (exit 1)\n\n**Notes**\n- the model server returned an error",
           "generated": true,
           "reason": "the model server returned an error",
+          "started_at": "started-at",
           "status": "failed"
         },
         "type": "turn_ended",
