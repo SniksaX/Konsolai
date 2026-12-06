@@ -61,3 +61,16 @@ A shell command that executes a file the agent wrote or edited earlier in the sa
 A one-shot turn that ends with a code-running write or a run-after-write refused by `--yes`, a non-interactive run, or the user exits with code 6 (refused). A turn without such a refusal keeps its previous code; the answer text still states what was refused.
 
 An approved root stops at the file's parent on purpose. A path above it, such as the folder that contains the approved root, is still refused; the message names the approved root and says that naming the folder in the request grants it.
+
+## Scouts (v0.8.0)
+
+Scouts are read-only child agents the main agent may start with the `scout` tool when `agents.enabled` is true (off by default). Each one runs under the parent's `safety.Guard`: the same project root and extra roots, the same sensitive denylist, the same masked view of the config file and the same refusal of the secrets file.
+
+- Tools: exactly `read_file`, `list_dir`, `find_files`, `search`, `outline`, `run_shell`, `web_fetch` and `finish`, plus `recall` when RAG is on and the MCP tools of the turn that declare every call read-only. A call to any other tool, such as `write_file` asked for by a prompt injection, fails as an unknown tool. A scout has no `scout` tool, so a scout cannot start scouts (`agents.depth` is fixed at 1).
+- `run_shell` is forced read-only: a mutating command is refused as a tool error the scout sees, and it never escalates the turn.
+- The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
+- A scout never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a scout runs does not change it.
+- Remote models: the scout model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A scout never asks the remote question; on a remote model it runs only when this process already agreed, under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
+- Each scout has a token budget (`agents.token_budget`) checked before every model call, and a step limit. A scout over either stops and returns a summary marked partial.
+- The scout's summary is capped and masked before the main agent sees it, and its stored transcript, its trace lines and its live frames go through the same redaction as the main agent's. Scout runs are stored apart from the session history (the `agent_runs` table) and are never resumed or undone.
+- Ctrl+C or Stop cancels the turn and every scout. On the web page one scout can be stopped alone; the main agent receives that scout's partial summary.
