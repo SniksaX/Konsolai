@@ -614,8 +614,14 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 			return 2
 		}
 		return setModelReasoning(env, args[1], args[2], session)
+	case "concurrency", "max_concurrent":
+		if len(args) != 3 {
+			fmt.Fprintln(env.errw(), "usage: /set model concurrency <name> <n>")
+			return 2
+		}
+		return setModelConcurrency(env, args[1], args[2], session)
 	default:
-		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|discover]")
+		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|discover]")
 		return 2
 	}
 }
@@ -684,6 +690,9 @@ func addModelProvider(env *Env, name, provider string, session bool) int {
 	}
 	m := c.Models[name]
 	config.ApplyProvider(&m, p)
+	if m.MaxConcurrent == 0 {
+		m.MaxConcurrent = config.DefaultMaxConcurrentFor(m.Endpoint)
+	}
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil {
 		fmt.Fprintln(env.errw(), err)
@@ -777,6 +786,41 @@ func setModelID(env *Env, name, id string, session bool) int {
 	return 0
 }
 
+// setModelConcurrency stores one model's max_concurrent value: the concurrent
+// requests allowed to its endpoint while agents are enabled.
+func setModelConcurrency(env *Env, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 1 {
+		fmt.Fprintf(env.errw(), "max_concurrent must be a positive integer, got %q\n", value)
+		return 2
+	}
+	m.MaxConcurrent = n
+	c.Models[name] = m
+	if err := config.Validate(c); err != nil {
+		fmt.Fprintln(env.errw(), err)
+		return 2
+	}
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
+		env.Runner.RebindNext = true
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
 // setModelReasoning stores one model's reasoning_effort value.
 func setModelReasoning(env *Env, name, value string, session bool) int {
 	c := env.Profile
@@ -845,6 +889,9 @@ func addModel(env *Env, name, endpoint, id string, session bool) int {
 	m.Endpoint = endpoint
 	if id != "" {
 		m.Model = id
+	}
+	if m.MaxConcurrent == 0 {
+		m.MaxConcurrent = config.DefaultMaxConcurrentFor(endpoint)
 	}
 	c.Models[name] = m
 	if err := config.Validate(c); err != nil && strings.Contains(err.Error(), name) {
