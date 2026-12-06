@@ -1,6 +1,6 @@
 # Backlog
 
-Items found or deferred while shipping v0.7.1. None of them blocks v0.7.1.
+Items found or deferred while shipping v0.7.1 and v0.8.0. None of them blocks those releases.
 
 ## POST /api/turns still takes a raw workspace path
 
@@ -26,10 +26,18 @@ The page recognises the "start the local service?" question by matching 127.0.0.
 
 The server shortens a display command to 120 runes (`internal/web/live.go`) while the page cuts summary text at 160 characters (`answerView.ts`). A long command is therefore cut twice, at two different lengths, in the Work card and the trajectory. Pick one cap, keep it in one place, and show the full command on expand.
 
-## v0.8: run `go test -race` in CI
-
-CI runs `go test` without `-race`, so a data race only shows when someone runs the race detector locally (the REPL welcome banner and probe updater wrote one writer concurrently until v0.7.2). Add a separate CI job that runs `go test -race ./...`, so the default job stays fast. Expect the first runs to report races that were never visible.
-
 ## v0.8: Enter typed before the REPL sets raw mode
 
 A key typed before the child sets raw mode goes through the terminal's line discipline, which turns Enter (`\r`) into a line feed. Readline binds a line feed (Ctrl+J) to insert a newline, so that Enter adds a line and does not submit; the typed text is kept. This only happens in the first moments of startup, the Ctrl+J newline binding is intended, and no fix is planned. The PTY tests wait for the prompt before typing.
+
+## v0.8.1: start a scout from the chat
+
+In v0.8.0 only the main agent starts scouts, through its `scout` tool. Add a chat button (and a terminal form) that starts one scout with a task the user types, shown in the same Details rows and Trajectory lanes and stored in `agent_runs` like the others.
+
+## v0.9: host-keyed remote consent
+
+The remote-model consent is one decision per process (`corestate.RemoteDecision`): an answer given for one host also covers another. v0.8.0 works around it for scouts by limiting `agents.model` to the main model's host or a loopback or private host. Key the decision by host, so a scout (or a fast model) on another public host asks its own question, and then lift the scout host rule.
+
+## v0.9: writer agents
+
+Scouts are read-only. Agents that edit files or run mutating commands need conflict handling between agents, per-agent undo, and routing of each agent's approval questions to the user; none of that is in v0.8.0 (see `docs/design/agents-v0.8.md`).
