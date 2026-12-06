@@ -141,6 +141,9 @@ type ToolStarted struct {
 	// Notes asks the frontend to append the plan/skip notes from the flags.
 	// A core that still formats them itself leaves it false.
 	Notes bool `json:"notes,omitempty"`
+	// Agent is the scout id when a child agent made the call; empty for the
+	// main agent.
+	Agent string `json:"agent,omitempty"`
 }
 
 // ToolFinished reports a completed tool call.
@@ -156,6 +159,8 @@ type ToolFinished struct {
 	// Error is the first meaningful failure line (empty on success).
 	Error    string        `json:"error,omitempty"`
 	Duration time.Duration `json:"duration_ns"`
+	// Agent is the scout id when a child agent made the call.
+	Agent string `json:"agent,omitempty"`
 }
 
 // ToolRejected reports a refused tool call.
@@ -165,6 +170,8 @@ type ToolRejected struct {
 	Reason string `json:"reason"`
 	// Args is the short argument summary the historical call line showed.
 	Args string `json:"args,omitempty"`
+	// Agent is the scout id when a child agent made the call.
+	Agent string `json:"agent,omitempty"`
 }
 
 // PlanShown carries the plan block to display.
