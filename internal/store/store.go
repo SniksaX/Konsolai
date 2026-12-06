@@ -296,6 +296,7 @@ func storeWriteError(table, op string, err error) {
 // fails loudly instead of disabling the store at runtime.
 var RequiredColumns = map[string][]string{
 	"actions":    {"started_at", "tool_call_id", "exit_code"},
+	"agent_runs": {"turn_id", "parent_action_id", "transcript"},
 	"llm_calls":  {"started_at", "duration_ms"},
 	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
 	"messages":   {"cwd"},
@@ -321,6 +322,8 @@ func schemaFix(table, column string) string {
 		return "0017_action_exit_and_turn_reason.sql"
 	case table == "llm_calls":
 		return "0014_trajectory_detail.sql"
+	case table == "agent_runs":
+		return "0018_agent_runs.sql"
 	case table == "sessions" && strings.HasPrefix(column, "owner_"):
 		return "0011_session_owner.sql"
 	case table == "sessions" && column == "approval_mode":
