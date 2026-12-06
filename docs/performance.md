@@ -78,7 +78,7 @@ Medians: A 43.8 s and about 57.7k tokens in total (main plus scouts); B 20.6 s a
 
 Findings:
 
-- On a narrow lookup that the main agent can do in a few searches, scouts cost about twice the wall time and about 1.7 times the tokens. The main agent's own prompt tokens drop (9.2k to 26.2k against 33.4k), which is the point of scouts on broad lookups; this repository task is too small to show the gain. `agents.enabled` stays `false` by default.
+- On a narrow lookup that the main agent can do in a few searches, scouts cost about twice the wall time and about 1.7 times the tokens. The main agent's own prompt tokens drop (9.2k to 26.2k against 33.4k), but the scouts' own tokens push the total above the direct turn. Broad lookups were not measured, so no speed or token gain from scouts is claimed. `agents.enabled` stays `false` by default.
 - `token_budget: 20000`: 2 of 6 scouts stopped at the budget and returned a partial summary; the main agent then checked the gap itself. The budget is checked before each model call, so a scout can end one call over it (A3's a2 finished at 29307 tokens with status done). 20000 is kept as the default; raise it for broad tasks.
 - `max_per_turn: 3` was not reached (each run asked for two tasks), so it is not measured beyond "two scouts ran in parallel without errors".
 - The 1500-token summary cap was not measured separately.
