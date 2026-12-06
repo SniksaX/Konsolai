@@ -1021,3 +1021,17 @@ func driveKeys(t *testing.T, testName, child, keys, done string) string {
 	}
 	return ansiRe.ReplaceAllString(strings.ReplaceAll(string(v.raw()), "\r", ""), "")
 }
+
+// screenReady is true once the welcome shows the model row and no probe row is
+// still "checking": the background probe has settled, so no late welcome repaint
+// is left to land on top of a menu the test opens next.
+func screenReady(sc *screen) bool {
+	d := sc.dump()
+	return strings.Contains(d, "main-model") && !strings.Contains(d, "checking")
+}
+
+// waitReady waits (within the scaled timeout) for the welcome to settle.
+func (v *ptyView) waitReady() {
+	v.t.Helper()
+	v.expect("welcome probe settled", screenReady)
+}
