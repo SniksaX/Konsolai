@@ -111,3 +111,37 @@ func (c Config) ScoutModelError(name string) error {
 	}
 	return fmt.Errorf("config: agents.model %q is on %s; a scout model must share the main model's host or be a loopback or private host", name, URLHost(m.Endpoint))
 }
+
+// RemoteCallPolicyNoPrompt is the remote gate of a scout. A child never asks
+// the remote question: a call to a remote model is allowed only when this
+// process already agreed, and the privacy setting, the role rules, the session
+// token cap and the scout host rule (Q3) apply as for the parent. Anything
+// else is refused, so the refusal reaches the scout as a failed call.
+func (c Config) RemoteCallPolicyNoPrompt(role, model string) func() error {
+	return func() error { return c.remoteCallErrorNoPrompt(role, model) }
+}
+
+func (c Config) remoteCallErrorNoPrompt(role, model string) error {
+	m, ok := c.Models[model]
+	if !ok || !m.Remote() {
+		return nil
+	}
+	host := URLHost(m.Endpoint)
+	if !c.Privacy.AllowRemote {
+		return newRemoteRefusal("config: privacy.allow_remote is false; model %q is remote (%s) and cannot be used", model, host)
+	}
+	if !c.RemoteRoleAllowed(role) {
+		return newRemoteRefusal("config: privacy.remote_roles does not allow role %q to use remote model %q (%s)", role, model, host)
+	}
+	if err := c.ScoutModelError(model); err != nil {
+		return newRemoteRefusal("%s", err.Error())
+	}
+	_, agreed, tokens := remoteDecision().Snapshot()
+	if cap := c.Privacy.SessionTokenCap; cap > 0 && tokens > cap {
+		return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
+	}
+	if !agreed {
+		return newRemoteRefusal("config: a scout never asks the remote question; model %q (%s) is refused until remote use is confirmed for this process", model, host)
+	}
+	return nil
+}
