@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixed
+- REPL: fix a data race between the welcome banner and the probe updater
+- REPL: a probe update already repainting when a line is submitted no longer lands on top of the next screen; PTY tests now wait for the prompt before typing
+
 ## v0.7.2
 
 ### Changed
@@ -6,11 +12,6 @@
 - A refused tool row shows its decision as "denied: <reason>" (the same reason the chat row shows, or "denied") and no start, duration, timing or exit code, live and after a reload.
 - Rows stored before timing was recorded (model rows in a turn with no recorded call, tool rows with no start time) show one "Not available for older sessions" label instead of one "not recorded" per field; an old shell row shows no exit code.
 - Live trajectory rows carry their turn and step (the turn number follows the stored turns), keep the shell exit code, use the server start time for the turn and each tool, compute throughput like the stored view, and title tools with the stored rule (tool and target) and their schema.
-
-### Fixed
-- REPL: fix a data race between the welcome banner and the probe updater
-- REPL: a probe update already repainting when a line is submitted no longer lands on top of the next screen; PTY tests now wait for the prompt before typing
-
 
 ## v0.7.1
 
