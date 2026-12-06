@@ -1,3 +1,16 @@
+## v0.7.5
+
+### Added
+- macOS binaries: the release now ships `konsolai-darwin-arm64` and `konsolai-darwin-amd64` next to the Linux ones, with all four in `SHA256SUMS`. The binary is unsigned; if macOS blocks it, run `xattr -d com.apple.quarantine <path>`.
+- The `latest-full` Docker tag (with Chromium) is pushed next to `<tag>-full` for every non-prerelease tag.
+
+### Changed
+- The README installs from `releases/latest/download`, `go install ...@latest` and the `latest` and `latest-full` image tags instead of a pinned version, and has a macOS block. Windows is not supported yet; use WSL.
+- The terminal raw mode and width now use `golang.org/x/term`, and the Linux-only child cleanup (`Pdeathsig`) lives in a Linux file. On macOS a render child is killed through its process group on timeout or cancel, but a hard crash of konsolai can leave it running.
+
+### Fixed
+- `/remote allow` after a declined remote confirmation is covered by a test: decline, `/remote allow`, agree, and the request goes through (the default answer stays N).
+
 ## v0.7.4
 
 ### Fixed
