@@ -135,7 +135,8 @@
               "step one"
             ],
             "summary": "plan: write a Makefile"
-          }
+          },
+          "started_at": "started-at"
         },
         "type": "plan_shown",
         "version": 1
@@ -190,6 +191,7 @@
           "detail": "1. step one\nfiles: Makefile (runs code later: asks separately)\ncommands: step one",
           "kind": "plan_approval",
           "question_id": "q1",
+          "started_at": "started-at",
           "title": "plan: write a Makefile"
         },
         "type": "question",
@@ -201,6 +203,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"commands\":null,\"files\":[\"Makefile\"],\"steps\":[\"step one\"],\"summary\":\"write a Makefile\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
@@ -311,6 +314,7 @@
       "event": "tool_started",
       "data": {
         "data": {
+          "arguments": "{\"content\":\"all:\\n\\t@true\\n\",\"path\":\"Makefile\"}",
           "id": "w1",
           "in_plan": true,
           "mode": "mutating",
@@ -348,6 +352,7 @@
           "detail": "all:\n\t@true\n",
           "kind": "sensitive_write",
           "question_id": "q2",
+          "started_at": "started-at",
           "title": "runs code later: write Makefile (12 B, new)\nthis file runs code later: makefile\n"
         },
         "type": "question",
@@ -483,6 +488,7 @@
         "data": {
           "duration_ms": 0,
           "exit_code": 0,
+          "started_at": "started-at",
           "status": "finished"
         },
         "type": "turn_ended",
