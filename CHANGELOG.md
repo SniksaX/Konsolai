@@ -9,6 +9,7 @@
 
 ### Fixed
 - REPL: fix a data race between the welcome banner and the probe updater
+- REPL: a probe update already repainting when a line is submitted no longer lands on top of the next screen; PTY tests now wait for the prompt before typing
 
 
 ## v0.7.1
