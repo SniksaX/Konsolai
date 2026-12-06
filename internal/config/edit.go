@@ -173,6 +173,11 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 		setScalar(body, "reasoning_effort", m.ReasoningEffort)
 		setScalar(body, "context", fmt.Sprintf("%d", m.Context))
 		setScalar(body, "notes", m.Notes)
+		if m.MaxConcurrent > 0 {
+			setScalar(body, "max_concurrent", fmt.Sprintf("%d", m.MaxConcurrent))
+		} else {
+			deleteKey(body, "max_concurrent")
+		}
 	}
 	return encodeAtomic(&doc, path)
 }
