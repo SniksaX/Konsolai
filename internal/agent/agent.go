@@ -1337,8 +1337,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			// The frontend owns the hidden-line notice; nothing is written here.
 			meta := displayMeta(result)
+			guardRoot := ""
+			if cfg.Guard != nil {
+				guardRoot = cfg.Guard.Root()
+			}
 			emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
-				ExitCode: result.ExitCode, Error: result.ErrorLine, Duration: elapsed})
+				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed})
 			if liveChange != nil {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.
