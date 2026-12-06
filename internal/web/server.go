@@ -795,6 +795,11 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
 	}
+	// v0.8: the session's stored scouts, so a reloaded page rebuilds the agent
+	// rows and lanes. Absent when the session never ran a scout.
+	if runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID); err == nil && len(runs) > 0 {
+		detail["agent_runs"] = agentRunRows(runs, sess.CWD)
+	}
 	writeJSON(w, http.StatusOK, detail)
 }
 
