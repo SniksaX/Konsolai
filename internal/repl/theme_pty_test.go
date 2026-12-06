@@ -146,7 +146,7 @@ func driveThemePicker(t *testing.T, testName, child, keys string) ([]byte, strin
 	}()
 	_ = pty.Setsize(ptmx, &pty.Winsize{Rows: 48, Cols: 120})
 	v := startView(t, ptmx, 48, 120)
-	v.expect("welcome", screenHas("main-model"))
+	v.waitReady()
 	v.typeKeys("/theme", func(sc *screen) bool { return strings.Contains(screenPrompt(sc), "/theme") })
 	v.typeKeys("\r", screenHas("◆ build"))
 	if keys != "" {
