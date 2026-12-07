@@ -780,7 +780,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
 			return 4, "", tok, true
 		}
-		if errors.Is(err, agent.ErrRejected) {
+		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) {
 			checks := lastCheckActions(ctx, mem, sessionID)
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
@@ -1395,6 +1395,8 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 		reason = stepLimitReason(maxSteps)
 	case errors.Is(err, agent.ErrRejected):
 		reason = "stopped after rejected actions"
+	case errors.Is(err, agent.ErrStalled):
+		reason = "stopped after steps with no new result"
 	case errors.Is(err, agent.ErrNoAnswer):
 		reason = "model stopped without finishing"
 	}
