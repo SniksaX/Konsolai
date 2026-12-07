@@ -144,6 +144,7 @@ import {
 } from "./projectPrefs";
 import type { ProjectPrefsResponse } from "./types";
 import { isNoiseNotice } from "./stream";
+import { retryRoute } from "./retry";
 import {
   attachActiveTurn,
   beginTurn,
@@ -3135,6 +3136,13 @@ export function App(): React.ReactElement {
                   now={clock}
                   {...(composerDraft !== undefined ? { draft: composerDraft } : {})}
                   onRetry={(text) => {
+                    // A failed turn whose user message is already stored is
+                    // replayed through regenerate: no second user message.
+                    const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
+                    if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
+                      regenerate();
+                      return;
+                    }
                     sendTurnRef.current(text, lastModelRef.current);
                   }}
                   onStop={stopTurn}
