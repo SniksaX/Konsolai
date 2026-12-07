@@ -315,6 +315,10 @@ type Config struct {
 	// CallTrace observes each completed model call (F9 deeper trajectory). A nil
 	// callback records nothing and never changes the call.
 	CallTrace func(llm.CallTrace)
+	// OnToolsOffered sees the tool specs of each model request just before it
+	// is sent (the pre-plan subset, a forced single tool, the full set after
+	// approval). A nil callback changes nothing.
+	OnToolsOffered func([]llm.ToolSpec)
 	// Now is the injectable clock of the live-visibility coalescers; nil means
 	// time.Now. Tests advance it instead of sleeping.
 	Now func() time.Time
