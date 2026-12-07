@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -54,16 +55,39 @@ type MCPExposed struct {
 	ReadOnly bool
 }
 
+// MCPHidden says that one server's tools are kept from a turn: how many and
+// why. Only rules a user can change are reported (trust, and the read-only
+// kind of a turn); allow and deny globs the user wrote are not.
+type MCPHidden struct {
+	Server string
+	Count  int
+	Reason string
+}
+
+// mcpTrustHiddenReason is why trust read_only keeps a tool out of every turn.
+const mcpTrustHiddenReason = "trust read_only: the tools are not classified read-only (no read-only hint, no tools.read_only glob)"
+
+// MCPLookupHiddenReason is why a read-only (lookup) turn is not offered a tool.
+const MCPLookupHiddenReason = "lookup turn: the tools are not classified read-only (no trusted read-only hint, no tools.read_only glob)"
+
 // Exposed builds the model-visible MCP tools for the profile: trust rules,
 // allow/deny globs, name sanitizing and stable collisions.
 func (b *MCPBridge) Exposed(ctx context.Context) ([]MCPExposed, error) {
+	exposed, _, err := b.Catalog(ctx)
+	return exposed, err
+}
+
+// Catalog is Exposed plus what trust hid: one MCPHidden per server whose tools
+// trust read_only kept out because nothing classifies them read-only.
+func (b *MCPBridge) Catalog(ctx context.Context) ([]MCPExposed, []MCPHidden, error) {
 	if b == nil || b.caller == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	names := b.profile.MCPServerNames()
 	sort.Strings(names)
 	used := map[string]bool{}
 	var out []MCPExposed
+	var hidden []MCPHidden
 	for _, name := range names {
 		server, ok := b.profile.MCPServer(name)
 		if !ok || !server.Enabled {
@@ -73,12 +97,14 @@ func (b *MCPBridge) Exposed(ctx context.Context) ([]MCPExposed, error) {
 		if err != nil {
 			continue
 		}
+		trustHidden := 0
 		for _, t := range list {
 			if !mcpToolAllowed(server, name, t) {
 				continue
 			}
 			readOnly := mcpToolReadOnly(server, t)
 			if server.TrustMode() == config.MCPTrustReadOnly && !readOnly {
+				trustHidden++
 				continue
 			}
 			exposed := stableMCPName(used, name, t.Name)
@@ -90,8 +116,31 @@ func (b *MCPBridge) Exposed(ctx context.Context) ([]MCPExposed, error) {
 				ReadOnly: readOnly,
 			})
 		}
+		if trustHidden > 0 {
+			hidden = append(hidden, MCPHidden{Server: name, Count: trustHidden, Reason: mcpTrustHiddenReason})
+		}
 	}
-	return out, nil
+	return out, hidden, nil
+}
+
+// MCPHiddenNote is the text for the model when tools are kept from a turn: the
+// server, how many tools, why, and the command the user can run. It is empty
+// when nothing is hidden.
+func MCPHiddenNote(hidden []MCPHidden) string {
+	if len(hidden) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("MCP tools hidden this turn:")
+	for _, h := range hidden {
+		noun := "tools"
+		if h.Count == 1 {
+			noun = "tool"
+		}
+		fmt.Fprintf(&b, "\n- server %s: %d %s hidden (%s). If they only read, the user can run /set mcp readonly %s '*' to offer them.",
+			h.Server, h.Count, noun, h.Reason, h.Server)
+	}
+	return b.String()
 }
 
 // Tools is Exposed's tool-only view.
@@ -110,11 +159,11 @@ func (b *MCPBridge) Tools(ctx context.Context) ([]Tool, error) {
 // FindTool builds the one meta-tool used when a catalog exceeds
 // mcp.max_inline_tools: keyword search over names and one-line descriptions.
 func (b *MCPBridge) FindTool(ctx context.Context) (Tool, error) {
-	exposed, err := b.Exposed(ctx)
+	exposed, hidden, err := b.Catalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &mcpFindTool{bridge: b, entries: exposed}, nil
+	return &mcpFindTool{bridge: b, entries: exposed, hidden: hidden}, nil
 }
 
 // Search returns the catalog entries matching every query word.
@@ -463,12 +512,82 @@ func escapeAttr(s string) string {
 type mcpFindTool struct {
 	bridge  *MCPBridge
 	entries []MCPExposed
+	hidden  []MCPHidden
+
+	// mu guards the per-turn search state. The tool is built once per request,
+	// so the state is the turn's: a cap on searches and the queries already run.
+	mu       sync.Mutex
+	searches int
+	queries  [][]string
+}
+
+// mcpFindMaxSearches is how many searches one turn may run.
+const mcpFindMaxSearches = 3
+
+// admit decides one call: it returns "" to search, or the reply that stands in
+// for the search. A near-identical earlier query is "already searched" and does
+// not use up a search; the call after the cap is refused.
+func (f *mcpFindTool) admit(query string) string {
+	words := queryWords(query)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(words) > 0 {
+		for _, seen := range f.queries {
+			if wordsNearlySame(words, seen) {
+				return fmt.Sprintf("already searched for a similar query (%q): its result is above. Use those tools, or answer with what you have.", query)
+			}
+		}
+	}
+	if f.searches >= mcpFindMaxSearches {
+		return fmt.Sprintf("already searched %d times this turn: mcp_find_tool is limited to %d searches. Use the tools listed above, or answer with what you have.", f.searches, mcpFindMaxSearches)
+	}
+	f.searches++
+	if len(words) > 0 {
+		f.queries = append(f.queries, words)
+	}
+	return ""
+}
+
+// queryWords lowercases a query into its sorted distinct words.
+func queryWords(q string) []string {
+	fields := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, w := range fields {
+		if len(w) < 2 || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// wordsNearlySame reports whether one word set contains the other.
+func wordsNearlySame(a, b []string) bool {
+	return wordsWithin(a, b) || wordsWithin(b, a)
+}
+
+func wordsWithin(inner, outer []string) bool {
+	set := make(map[string]bool, len(outer))
+	for _, w := range outer {
+		set[w] = true
+	}
+	for _, w := range inner {
+		if !set[w] {
+			return false
+		}
+	}
+	return len(inner) > 0
 }
 
 func (f *mcpFindTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
 		Name:        mcpFindToolName,
-		Description: "Find MCP tools by keyword; returns names and one-line descriptions.",
+		Description: "Find MCP tools by keyword; returns names and one-line descriptions, or why a server's tools are hidden. At most 3 searches per turn; a similar query is not searched twice.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"keywords from the tool name or task"}},"required":["query"]}`),
 	}}
 }
@@ -481,7 +600,7 @@ func (f *mcpFindTool) Prepare(rawArgs string) (Action, error) {
 		Query string `json:"query"`
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
-	return &mcpFindAction{bridge: f.bridge, entries: f.entries, query: args.Query}, nil
+	return &mcpFindAction{bridge: f.bridge, entries: f.entries, query: args.Query, tool: f}, nil
 }
 
 // Discoverer is an action that found extra tools for the rest of the turn.
@@ -494,6 +613,7 @@ type mcpFindAction struct {
 	entries []MCPExposed
 	query   string
 	found   []MCPExposed
+	tool    *mcpFindTool
 }
 
 func (a *mcpFindAction) Summary() string  { return "mcp find " + a.query }
@@ -510,12 +630,27 @@ func (a *mcpFindAction) DiscoveredTools() []Tool {
 	return out
 }
 func (a *mcpFindAction) Run(context.Context) (Result, error) {
+	if a.tool != nil {
+		if reply := a.tool.admit(a.query); reply != "" {
+			return Result{Output: reply}, nil
+		}
+	}
+	var hidden []MCPHidden
+	if a.tool != nil {
+		hidden = a.tool.hidden
+	}
 	if len(a.entries) == 0 {
+		if note := MCPHiddenNote(hidden); note != "" {
+			return Result{Output: note}, nil
+		}
 		return Result{Output: "no MCP servers are configured", IsError: true}, nil
 	}
 	matches := a.bridge.search(a.entries, a.query)
 	a.found = matches
 	if len(matches) == 0 {
+		if note := MCPHiddenNote(hidden); note != "" {
+			return Result{Output: note}, nil
+		}
 		return Result{Output: "no MCP tool matched " + a.query}, nil
 	}
 	var b strings.Builder
@@ -563,6 +698,6 @@ func (b *MCPBridge) WithProfile(profile config.Config) *MCPBridge {
 
 // FindToolFor builds the meta-tool from a caller-filtered catalog (for
 // example only the read-only entries an intent may see).
-func (b *MCPBridge) FindToolFor(entries []MCPExposed) Tool {
-	return &mcpFindTool{bridge: b, entries: entries}
+func (b *MCPBridge) FindToolFor(entries []MCPExposed, hidden ...MCPHidden) Tool {
+	return &mcpFindTool{bridge: b, entries: entries, hidden: append([]MCPHidden(nil), hidden...)}
 }
