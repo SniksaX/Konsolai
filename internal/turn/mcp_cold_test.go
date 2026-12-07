@@ -59,8 +59,18 @@ func (f *fakeMCP) Calls() []string {
 // and a "billy" server of three tools marked read-only by tools.read_only *.
 // Nothing has listed either server's tools yet: the catalog cache is empty.
 func twoServerRunner(t *testing.T, p *mcpProvider) (*Runner, *fakeMCP, *fakeMCP) {
+	return twoServerRunnerN(t, p, 8)
+}
+
+// twoServerRunnerN is twoServerRunner with fsTools tools on the fs server; more
+// than max_inline_tools in total puts the catalog behind mcp_find_tool.
+func twoServerRunnerN(t *testing.T, p *mcpProvider, fsTools int) (*Runner, *fakeMCP, *fakeMCP) {
 	t.Helper()
-	fs := newFakeMCP(t, "fs", "read_text", "write_text", "list_dir", "move", "delete", "stat", "search", "copy")
+	names := make([]string, 0, fsTools)
+	for i := 0; i < fsTools; i++ {
+		names = append(names, fmt.Sprintf("fs_op_%02d", i))
+	}
+	fs := newFakeMCP(t, "fs", names...)
 	billy := newFakeMCP(t, "billy", "analytics_schema", "analytics_query", "analytics_export")
 	r := testRunner(t, p.client(t), autoConfirm{})
 	fsServer := billyServer(fs.URL)
