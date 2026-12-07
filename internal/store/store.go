@@ -891,8 +891,6 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 }
 
 func (s *Store) RecordFileChange(ctx context.Context, c FileChangeIn) error {
-	ctx, cancel := s.withTimeout(ctx)
-	defer cancel()
 	diffText := redact.String(c.Diff)
 	var before []byte
 	var beforeHash *string
@@ -914,6 +912,10 @@ func (s *Store) RecordFileChange(ctx context.Context, c FileChangeIn) error {
 		h := sha256Hex(c.Before)
 		beforeHash = &h
 	}
+	// The query timeout starts after the redaction above: masking a large diff
+	// is CPU work, not database time.
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO file_changes (session_id, seq, path, existed_before, before_content, before_hash, after_hash, diff, undo_blocked)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)`,
