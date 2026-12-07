@@ -72,7 +72,9 @@ func (m *Manager) ServerDown(name string) bool {
 	if m == nil {
 		return false
 	}
+	m.mu.Lock()
 	st, ok := m.servers[name]
+	m.mu.Unlock()
 	if !ok {
 		return false
 	}
@@ -149,7 +151,9 @@ func (m *Manager) CloseServer(name string) error {
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
 	st, ok := m.servers[name]
+	m.mu.Unlock()
 	if !ok {
 		return unknownServerError(name)
 	}
