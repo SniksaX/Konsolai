@@ -537,10 +537,7 @@ func LeanResume(hist []llm.Message, tokensPerChar float64) []llm.Message {
 	for i := range out {
 		if out[i].Role == llm.RoleAssistant {
 			for j := range out[i].ToolCalls {
-				args := out[i].ToolCalls[j].Function.Arguments
-				if len(args) > resumeArgMax {
-					out[i].ToolCalls[j].Function.Arguments = args[:resumeArgMax]
-				}
+				out[i].ToolCalls[j].Function.Arguments = resumeArguments(out[i].ToolCalls[j].Function.Arguments)
 			}
 		}
 		if i < lastUser && out[i].Role == llm.RoleTool {
@@ -551,6 +548,33 @@ func LeanResume(hist []llm.Message, tokensPerChar float64) []llm.Message {
 		out = dropOldestPair(out)
 	}
 	return out
+}
+
+// resumeArgPreview is how many characters of an elided argument string stay
+// visible in its replacement.
+const resumeArgPreview = 120
+
+// resumeArguments is the argument string of a replayed tool call. A short,
+// valid one stays whole. Anything else becomes a valid JSON object that says it
+// was elided: providers such as llama.cpp parse every replayed argument string
+// and answer HTTP 500 on a string that was cut in the middle.
+func resumeArguments(args string) string {
+	if len(args) <= resumeArgMax && json.Valid([]byte(args)) {
+		return args
+	}
+	preview := args
+	if r := []rune(preview); len(r) > resumeArgPreview {
+		preview = string(r[:resumeArgPreview])
+	}
+	b, err := json.Marshal(struct {
+		Elided  bool   `json:"elided"`
+		Bytes   int    `json:"bytes"`
+		Preview string `json:"preview"`
+	}{true, len(args), preview})
+	if err != nil {
+		return `{"elided":true}`
+	}
+	return string(b)
 }
 
 func resumeTokens(msgs []llm.Message, ratio float64) int {
