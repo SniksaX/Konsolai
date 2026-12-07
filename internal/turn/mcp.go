@@ -187,6 +187,18 @@ func (rt *MCPRuntime) reconcileLocked(profile config.Config) {
 	_ = rt.Manager.Reconcile(specs)
 }
 
+// LiveManager returns the current manager, or nil while no server has ever been
+// configured. The manager can appear after start (/set mcp add), so a reader
+// takes it here instead of keeping the field.
+func (rt *MCPRuntime) LiveManager() *mcp.Manager {
+	if rt == nil {
+		return nil
+	}
+	rt.profileMu.RLock()
+	defer rt.profileMu.RUnlock()
+	return rt.Manager
+}
+
 // profileSnapshot returns the live profile, bridge and inline cap together.
 func (rt *MCPRuntime) profileSnapshot() (config.Config, *tools.MCPBridge, int) {
 	rt.profileMu.RLock()
@@ -206,10 +218,11 @@ func (rt *MCPRuntime) PrivateConfirmed(server string) bool {
 // CachedToolCount reports the tool count already known for one server without
 // connecting it, so the status displays stay lazy.
 func (rt *MCPRuntime) CachedToolCount(server string) (int, bool) {
-	if rt == nil || rt.Manager == nil {
+	mgr := rt.LiveManager()
+	if mgr == nil {
 		return 0, false
 	}
-	list, ok := rt.Manager.CachedTools(server)
+	list, ok := mgr.CachedTools(server)
 	if !ok {
 		return 0, false
 	}
@@ -229,8 +242,8 @@ func cloneStringMap(in map[string]string) map[string]string {
 
 // Close releases every MCP session.
 func (rt *MCPRuntime) Close() {
-	if rt != nil && rt.Manager != nil {
-		_ = rt.Manager.CloseAll()
+	if mgr := rt.LiveManager(); mgr != nil {
+		_ = mgr.CloseAll()
 	}
 }
 
@@ -297,10 +310,11 @@ func (rt *MCPRuntime) Known(name string) string {
 	if server, ok := profile.MCPServer(name); ok && !server.Enabled {
 		return "disabled"
 	}
-	if rt.Manager == nil {
+	mgr := rt.LiveManager()
+	if mgr == nil {
 		return "not connected"
 	}
-	return rt.Manager.Known(name)
+	return mgr.Known(name)
 }
 
 // mcpRouterLines renders one safe line per configured MCP server for the
@@ -356,17 +370,18 @@ func (rt *MCPRuntime) Status(ctx context.Context, name string) MCPStatus {
 		st.State = "disabled"
 		return st
 	}
-	if rt.Manager == nil {
+	mgr := rt.LiveManager()
+	if mgr == nil {
 		st.State = "not connected"
 		return st
 	}
-	if rt.Manager.ServerDown(name) {
+	if mgr.ServerDown(name) {
 		st.State = "down"
 		return st
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	list, err := rt.Manager.Tools(cctx, name)
+	list, err := mgr.Tools(cctx, name)
 	if err != nil {
 		st.State = "down"
 		st.Err = redact.String(err.Error())
