@@ -484,7 +484,7 @@ var step0Golden = map[string]step0Recording{
 	"set.default.theme":    {Out: "applied now\n", Err: "", Code: 0},
 	"set.provider":         {Out: "pub: https://api.openai.com/v1, ctx 128000, key from OPENAI_API_KEY\nfrom the next turn; store the key with /set key pub\n", Err: "", Code: 0},
 	"set.mcp.list":         {Out: "max_inline_tools: 15\nno MCP servers configured\n", Err: "", Code: 0},
-	"set.mcp.add.http":     {Out: "added docs (http, trust ask)\n", Err: "", Code: 0},
+	"set.mcp.add.http":     {Out: "added docs (http, trust ask)\nrestart required: docs connects the next time Konsolai starts\n", Err: "", Code: 0},
 	"set.unknown":          {Out: "", Err: "unknown setting \"nope\"; try /set\n", Code: 2},
 	"doctor.offline":       {Out: "✓  config file       <tmp>/config.yaml\n✓  config mode       0600\n✗  main endpoint     unreachable\n   fix: roles.main\n✓  thinking kwargs   off\n!  database          not configured\n   fix: database.url\n!  embed dims        not configured\n✓  pgpass            absent\n✓  chromium          chromium\n✓  clipboard         osc52\n✓  git               git\n✓  terminal          color=none width=80 height=24 NO_COLOR=on\n", Err: "", Code: 1},
 }
