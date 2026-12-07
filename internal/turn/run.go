@@ -728,7 +728,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
-		traceOfferedTools(dec.Intent, cfg)
+		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
 		err = agent.Run(ctx, cfg, sys, req.Text)
 		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) && !r.escalated && attempt == 0 {
 			r.escalated = true
