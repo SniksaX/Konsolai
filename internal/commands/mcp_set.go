@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,8 @@ func setMCP(env *Env, args []string, session bool) int {
 		return mcpSetTrust(env, args[1:], session)
 	case "allow", "deny":
 		return mcpSetToolGlob(env, args[0], args[1:], session)
+	case "readonly":
+		return mcpSetReadOnly(env, args[1:], session)
 	case "header":
 		return mcpSetValue(env, "header", args[1:], session)
 	case "env":
@@ -38,7 +41,7 @@ func setMCP(env *Env, args []string, session bool) int {
 	}
 }
 
-const mcpSetUsage = "usage: /set mcp [add stdio <name> <command> [args...] | add http <name> <url> | remove|enable|disable|trust|allow|deny <name> ... | header|env <name> <KEY> <value>]"
+const mcpSetUsage = "usage: /set mcp [add stdio <name> <command> [args...] | add http <name> <url> | remove|enable|disable|trust|allow|deny <name> ... | readonly <name> <glob...>|all|--none | header|env <name> <KEY> <value>]"
 
 func showMCP(env *Env) int {
 	c := env.Profile
@@ -221,6 +224,93 @@ func mcpSetToolGlob(env *Env, verb string, args []string, session bool) int {
 	return 0
 }
 
+// mcpSetReadOnly is /set mcp readonly <server> <glob...>. It replaces the
+// server's tools.read_only list (tools the user knows only read), `all` is `*`
+// and `--none` clears the list. The write goes through mcpApply like trust, and
+// the next request classifies with the new list.
+func mcpSetReadOnly(env *Env, args []string, session bool) int {
+	const usage = "usage: /set mcp readonly <name> <glob...> | all | --none"
+	if len(args) < 2 {
+		fmt.Fprintln(env.errw(), usage)
+		return 2
+	}
+	name := strings.TrimSpace(args[0])
+	s, ok := env.Profile.MCPServer(name)
+	if !ok {
+		fmt.Fprintf(env.errw(), "no MCP server %q\n", name)
+		return 2
+	}
+	var globs []string
+	switch rest := args[1:]; {
+	case len(rest) == 1 && strings.TrimSpace(rest[0]) == "--none":
+		globs = nil
+	default:
+		for _, raw := range rest {
+			glob := strings.TrimSpace(raw)
+			if glob == "--none" {
+				fmt.Fprintln(env.errw(), "--none stands alone; "+usage)
+				return 2
+			}
+			if strings.EqualFold(glob, "all") {
+				glob = "*"
+			}
+			if err := config.ValidateToolGlob(glob); err != nil {
+				fmt.Fprintln(env.errw(), err)
+				return 2
+			}
+			if !containsString(globs, glob) {
+				globs = append(globs, glob)
+			}
+		}
+	}
+	s.Tools.ReadOnly = globs
+	if code := mcpApply(env, name, s, session); code != 0 {
+		return code
+	}
+	if len(globs) == 0 {
+		fmt.Fprintf(env.out(), "%s read_only cleared\n", name)
+		return 0
+	}
+	fmt.Fprintf(env.out(), "%s read_only %s\n", name, strings.Join(globs, " "))
+	return 0
+}
+
+// MCPCachedToolLister is the optional capability completion reads: the tools
+// an earlier connection already listed. It must never connect, because a
+// completion runs on a key press.
+type MCPCachedToolLister interface {
+	CachedTools(name string) ([]MCPTool, bool)
+}
+
+// mcpReadOnlyChoices is the completion for /set mcp readonly <server>: `all`,
+// `--none`, then the cached tool names of that server.
+func mcpReadOnlyChoices(env *Env, server string) []Choice {
+	out := []Choice{
+		{Value: "all", Description: "Every tool of this server (the glob *)", Terminal: true},
+		{Value: "--none", Description: "Clear the read-only list", Terminal: true},
+	}
+	if env == nil || env.MCP == nil {
+		return out
+	}
+	lister, ok := env.MCP.(MCPCachedToolLister)
+	if !ok {
+		return out
+	}
+	list, ok := lister.CachedTools(server)
+	if !ok {
+		return out
+	}
+	names := make([]string, 0, len(list))
+	for _, tool := range list {
+		names = append(names, tool.Name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		out = append(out, Choice{Value: name, Description: "Mark " + name + " read-only", Terminal: true})
+	}
+	return out
+}
+
 // mcpSetValue sets one env or header value. A literal secret is refused; a
 // ${ENV_VAR} reference (alone or inside a scheme such as Bearer) is allowed.
 func mcpSetValue(env *Env, kind string, args []string, session bool) int {
@@ -332,7 +422,7 @@ func containsString(items []string, want string) bool {
 }
 
 // mcpSetLevel is the /set mcp argument tree.
-func mcpSetLevel(*Env) []Choice {
+func mcpSetLevel(env *Env) []Choice {
 	return []Choice{
 		{
 			Value: "add", Description: "Add a stdio or http server",
@@ -350,6 +440,21 @@ func mcpSetLevel(*Env) []Choice {
 				{Value: config.MCPTrustAsk, Description: "Ask before a mutating tool runs"},
 				{Value: config.MCPTrustReadOnly, Description: "Allow read-only tools only"},
 				{Value: config.MCPTrustAuto, Description: "Trust the server's read-only hint; mutating calls still ask"},
+			},
+		},
+		{
+			Value: "readonly", Description: "Mark tools read-only by glob (all is *, --none clears)",
+			Dynamic: func() []Choice {
+				names := envProfile(env).MCPServerNames()
+				out := make([]Choice, 0, len(names))
+				for _, name := range names {
+					server := name
+					out = append(out, Choice{
+						Value: server, Description: "MCP server " + server,
+						Dynamic: func() []Choice { return mcpReadOnlyChoices(env, server) },
+					})
+				}
+				return out
 			},
 		},
 		{Value: "allow", Description: "Add an allow glob for tools"},
