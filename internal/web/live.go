@@ -887,6 +887,8 @@ func (w *webSink) Emit(e event.Event) {
 				t.Output, t.Truncated = appendLiveOutput(t.Output, typed.Delta, typed.Truncated)
 			})
 		})
+	case event.ToolRejected:
+		traceToolRejected(w.turn.id, typed)
 	case event.ToolFinished:
 		traceToolFinished(w.turn.id, typed)
 		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(toolKey(typed.Agent, typed.ID)) })
@@ -1398,6 +1400,16 @@ func traceToolStarted(turn, workspace string, ev event.ToolStarted) {
 		kv = append(kv, "agent", ev.Agent)
 	}
 	trace.Info("tool", "started", kv...)
+}
+
+// traceToolRejected is the trace line of a refused tool call: the tool name
+// and the reason (the trace masks it), never the arguments.
+func traceToolRejected(turn string, ev event.ToolRejected) {
+	kv := []any{"turn", turn, "name", ev.Tool, "call_id", ev.ID, "reason", truncateRunes(ev.Reason, 200)}
+	if ev.Agent != "" {
+		kv = append(kv, "agent", ev.Agent)
+	}
+	trace.Log(trace.LevelWarn, "tool", "rejected", kv...)
 }
 
 // traceToolFinished is the tool-end trace line; a failed tool is level error and
