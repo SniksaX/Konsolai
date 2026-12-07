@@ -48,10 +48,12 @@ const (
 	mcpUsage          = "usage: /mcp [list | tools <name> | test <name>]"
 	mcpToolDescCap    = 80
 	mcpToolNameCap    = 40
-	mcpToolTableFmt   = "  %-24s %-9s %-8s %-26s %-24s %s\n"
-	mcpToolTableHead  = "  %-24s %-9s %-8s %-26s %-24s %s\n"
+	mcpToolTableFmt   = "  %-24s %-12s %-8s %-26s %-26s %s\n"
+	mcpToolTableHead  = "  %-24s %-12s %-8s %-26s %-26s %s\n"
 	mcpToolStateAllow = "allowed"
 	mcpToolStateHide  = "hidden"
+	// mcpHintWait bounds the tool listing behind the hint after /set mcp add.
+	mcpHintWait = 5 * time.Second
 )
 
 var mcpEnvRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -126,11 +128,44 @@ func mcpTools(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.out(), "no tools")
 		return 0
 	}
-	fmt.Fprintf(env.out(), mcpToolTableHead, "tool", "kind", "state", "offered", "reason", "description")
+	fmt.Fprintf(env.out(), mcpToolTableHead, "tool", "class", "state", "offered", "reason", "description")
 	for _, row := range rows {
 		fmt.Fprintf(env.out(), mcpToolTableFmt, row.Name, row.Kind, row.State, row.Offered, row.Reason, row.Description)
 	}
+	if hint := mcpReadOnlyHint(name, server, list); hint != "" {
+		fmt.Fprintln(env.out(), hint)
+	}
 	return 0
+}
+
+// mcpReadOnlyHint is the one line that tells a user why a server's tools are
+// missing from read-only turns and the exact command that fixes it. A tool is
+// unclassified when no read_only glob matches it and the server's hint is not
+// trusted (or absent): lookup offers read-only tools only, and trust read_only
+// hides everything else. Tools the allow/deny globs drop are not counted. It
+// returns "" when every kept tool is classified.
+func mcpReadOnlyHint(name string, server config.MCPServer, list []MCPTool) string {
+	n := 0
+	for _, tool := range list {
+		if why := tools.MCPToolHiddenReason(server, name, mcp.Tool{Name: tool.Name}); why != "" {
+			continue
+		}
+		if class, _, _ := mcpToolClass(server, tool); class == mcpClassUnclassified {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	noun := "tools are"
+	if n == 1 {
+		noun = "tool is"
+	}
+	effect := "not offered in lookup turns"
+	if server.TrustMode() == config.MCPTrustReadOnly {
+		effect = "hidden (trust read_only)"
+	}
+	return fmt.Sprintf("hint: %d unclassified %s %s. If they only read, run: /set mcp readonly %s '*'", n, noun, effect, name)
 }
 
 const (
@@ -205,7 +240,34 @@ func mcpTest(ctx context.Context, env *Env, args []string) int {
 		return 1
 	}
 	fmt.Fprintf(env.out(), "mcp %s: connected in %s, %d tools\n", name, mcpLatency(probe.Latency), probe.Tools)
+	mcpPrintReadOnlyHint(ctx, env, name, server)
 	return 0
+}
+
+// mcpPrintReadOnlyHint lists the server's tools (cached by the connection that
+// just succeeded) and prints the read-only hint when some are unclassified. A
+// manager that cannot list, or a list that fails, prints nothing.
+func mcpPrintReadOnlyHint(ctx context.Context, env *Env, name string, server config.MCPServer) {
+	if env == nil || env.MCP == nil {
+		return
+	}
+	lister, ok := env.MCP.(MCPToolLister)
+	if !ok {
+		return
+	}
+	wait := time.Duration(server.Timeout()) * time.Millisecond
+	if wait <= 0 || wait > mcpHintWait {
+		wait = mcpHintWait
+	}
+	lctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	list, err := lister.Tools(lctx, name)
+	if err != nil {
+		return
+	}
+	if hint := mcpReadOnlyHint(name, server, list); hint != "" {
+		fmt.Fprintln(env.out(), hint)
+	}
 }
 
 // mcpInspectError prints a short failure for /mcp tools and /mcp test. The
@@ -253,11 +315,13 @@ func mcpMissingEnvRefs(server config.MCPServer) []string {
 func mcpToolRows(server config.MCPServer, serverName string, list []MCPTool, offer mcpOfferContext) []mcpToolRow {
 	rows := make([]mcpToolRow, 0, len(list))
 	for _, tool := range list {
-		kind, readOnly := mcpToolKind(server, tool)
+		kind, readOnly, why := mcpToolClass(server, tool)
 		allowed, reason := mcpToolShown(server, serverName, tool.Name, readOnly)
 		state := mcpToolStateAllow
 		if !allowed {
 			state = mcpToolStateHide
+		} else {
+			reason = why
 		}
 		candidate := mcp.Tool{Name: tool.Name, ReadOnly: tool.ReadOnly}
 		ok, why := tools.MCPToolOffered(server, serverName, candidate, offer.serverHidden, offer.hiddenReason)
@@ -280,26 +344,36 @@ func mcpToolRows(server config.MCPServer, serverName string, list []MCPTool, off
 	return rows
 }
 
-// mcpToolKind is read-only when a tools.read_only glob matches, or when the
-// server's hint is trusted (read_only and auto trust); every other tool is
-// mutating.
-func mcpToolKind(server config.MCPServer, tool MCPTool) (string, bool) {
+const (
+	mcpClassReadOnly     = "read-only"
+	mcpClassUnclassified = "unclassified"
+)
+
+// mcpToolClass classifies one tool and says why. It is read-only when a
+// tools.read_only glob matches, or when the server's readOnlyHint is trusted
+// (read_only and auto trust). Every other tool is unclassified and is treated
+// as mutating: a hint under trust ask is ignored, and a tool without a hint
+// has nothing to trust.
+func mcpToolClass(server config.MCPServer, tool MCPTool) (class string, readOnly bool, why string) {
 	for _, glob := range server.Tools.ReadOnly {
 		if mcpGlobMatch(glob, tool.Name) {
-			return "read-only", true
+			return mcpClassReadOnly, true, "read_only glob " + glob
 		}
 	}
+	mode := server.TrustMode()
 	if tool.ReadOnly {
-		switch server.TrustMode() {
+		switch mode {
 		case config.MCPTrustReadOnly, config.MCPTrustAuto:
-			return "read-only", true
+			return mcpClassReadOnly, true, "read-only hint (trust " + mode + ")"
 		}
+		return mcpClassUnclassified, false, "hint ignored (trust " + mode + ")"
 	}
-	return "mutating", false
+	return mcpClassUnclassified, false, "no hint, no read_only glob"
 }
 
 // mcpToolShown applies allow/deny globs and the read_only trust filter. The
-// reason names the rule that kept the tool out.
+// reason names the rule that kept a hidden tool out; a shown tool gets its
+// classification reason from mcpToolClass.
 func mcpToolShown(server config.MCPServer, serverName, toolName string, readOnly bool) (bool, string) {
 	if len(server.Tools.Allow) > 0 {
 		if matched, _ := mcpAnyGlob(server.Tools.Allow, serverName, toolName); !matched {
@@ -312,15 +386,7 @@ func mcpToolShown(server config.MCPServer, serverName, toolName string, readOnly
 	if server.TrustMode() == config.MCPTrustReadOnly && !readOnly {
 		return false, "trust read_only"
 	}
-	if readOnly {
-		for _, glob := range server.Tools.ReadOnly {
-			if mcpGlobMatch(glob, toolName) {
-				return true, "read_only glob"
-			}
-		}
-		return true, "read-only hint (" + server.TrustMode() + ")"
-	}
-	return true, "mutating"
+	return true, ""
 }
 
 // mcpAnyGlob reports whether any glob matches the tool name or server:tool.
