@@ -27,6 +27,8 @@ const (
 	mcpResultBytes = 64 << 10
 	// mcpFindToolName is the one meta-tool used above max_inline_tools.
 	mcpFindToolName = "mcp_find_tool"
+	// MCPFindToolName is that name for other packages.
+	MCPFindToolName = mcpFindToolName
 )
 
 // MCPCaller is the part of the MCP manager the bridge needs.
@@ -603,6 +605,30 @@ func (f *mcpFindTool) Spec() llm.ToolSpec {
 
 // ReadOnlyTool reports that the catalog search itself is read-only.
 func (f *mcpFindTool) ReadOnlyTool() bool { return true }
+
+// PlanResolver is a tool that can hand over the callable tools an approved plan
+// named, so they need no search.
+type PlanResolver interface {
+	ResolvePlanTools(names []string) []Tool
+}
+
+// ResolvePlanTools returns the catalog tools named by a plan, as exposed names
+// (server__tool) or server:tool. Names the catalog does not have are skipped.
+func (f *mcpFindTool) ResolvePlanTools(names []string) []Tool {
+	var out []Tool
+	seen := map[string]bool{}
+	for _, want := range names {
+		want = strings.TrimSpace(want)
+		for _, e := range f.entries {
+			if seen[e.Exposed] || (e.Exposed != want && e.Server+":"+e.MCPTool != want) {
+				continue
+			}
+			seen[e.Exposed] = true
+			out = append(out, e.Tool)
+		}
+	}
+	return out
+}
 
 func (f *mcpFindTool) Prepare(rawArgs string) (Action, error) {
 	var args struct {
