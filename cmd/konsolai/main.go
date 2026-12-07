@@ -331,15 +331,15 @@ func run() int {
 		// refuses it and the runtime remembers either answer.
 		MCPPrivateConfirm: mcpPrivatePrompt,
 	})
+	// The runtime exists even with no server configured: a /set mcp add in this
+	// process registers its server in the live manager, no restart.
 	var mcpRT *turn.MCPRuntime
-	if len(prof.MCP.Servers) > 0 {
-		if rt, mcpErr := turn.NewMCPRuntime(prof, cwd, version); mcpErr != nil {
-			fmt.Fprintln(os.Stderr, "konsolai: mcp:", mcpErr)
-		} else {
-			mcpRT = rt
-			runner.MCPRuntime = rt
-			defer rt.Close()
-		}
+	if rt, mcpErr := turn.NewMCPRuntime(prof, cwd, version); mcpErr != nil {
+		fmt.Fprintln(os.Stderr, "konsolai: mcp:", mcpErr)
+	} else {
+		mcpRT = rt
+		runner.MCPRuntime = rt
+		defer rt.Close()
 	}
 	isRepl := inv.Slash == "" && inv.Cmd == cmdRequest && strings.TrimSpace(inv.Request) == "" && stdinIsTTY() && stdoutIsTTY()
 	// One terminal event sink per frontend; the REPL reuses this runner.
