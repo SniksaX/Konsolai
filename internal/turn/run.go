@@ -621,6 +621,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		var mcpOffered []string
 		var mcpTools []tools.Tool
 		var mcpHidden []tools.MCPHidden
+		var mcpUnloaded []string
 		if r.MCPRuntime != nil {
 			// /set mcp can change trust, allow/deny and the cap between turns;
 			// re-read the live profile so this request filters with the policy
@@ -629,7 +630,8 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// G2(b): a private MCP server's results need the same explicit
 			// consent as a remote model, so --yes/approve-all never passes the
 			// gate: only the explicit confirmation hook can say yes.
-			if extra, hidden, mcpErr := r.MCPRuntime.ToolsForWithHidden(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+			if extra, hidden, unloaded, mcpErr := r.MCPRuntime.ToolsForCatalog(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+				mcpUnloaded = unloaded
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
 				}
@@ -723,6 +725,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		// Tools kept from this turn are named to the model: which server, how
 		// many, why, and the command that offers them.
 		if note := tools.MCPHiddenNote(mcpHidden); note != "" {
+			sys += "\n" + note
+		}
+		if note := tools.MCPUnloadedNote(mcpUnloaded); note != "" {
 			sys += "\n" + note
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
