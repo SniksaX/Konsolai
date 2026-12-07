@@ -25,6 +25,9 @@
 - `/set agents` completes and its menu lists every `agents.*` key (on or off, `max_per_turn`, `token_budget`, `model`, `depth`), and `/set agents <name> <value>` sets that key.
 - The `--trace` tools line names exactly the tools sent with the model request: in a build turn the read-only part until the plan is approved, then one more line with the full set.
 - Terminal: the result line of a scout call names each scout and its status instead of showing the raw `<scout_result>` tag.
+- A lookup turn reached by escalating from an answer no longer fails with "lookup can only run read-only commands" when the model sends a command that writes. The command is refused and does not run, the model gets the refusal as a tool error, and the turn continues. `--trace` writes one line per refused tool call with the tool name and the reason, never the arguments.
+- A turn that escalates (answer to lookup, lookup to act) stores the user message once instead of twice, so the page no longer shows the same question twice.
+- Web page: Retry on a failed turn replays the stored user message, like Regenerate, instead of sending it again as a new message.
 
 ### Known limits
 - `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
