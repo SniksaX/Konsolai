@@ -247,15 +247,18 @@ func (rt *MCPRuntime) Close() {
 	}
 }
 
-// mcpWarmTimeout bounds how long routing waits to connect and list the
-// servers; a server that is slower is simply absent from the routing view.
+// mcpWarmTimeout is how long routing waits for a server the request does not
+// name. A server the request names is waited for up to its own timeout.
 var mcpWarmTimeout = 10 * time.Second
 
-// WarmCatalog connects every enabled server and reads its tool list, so the
-// router and the tool builder see the same catalog a warm session has. It never
-// prompts: with a remote main model a private server is listed only after it
-// was confirmed. It returns the exposed tools, or nil without a bridge.
-func (rt *MCPRuntime) WarmCatalog(ctx context.Context) []tools.MCPExposed {
+// WarmCatalog connects every enabled server at the same time and reads its tool
+// list, so the router and the tool builder see the catalog a warm session has.
+// It waits mcpWarmTimeout for a server the request does not name and the
+// server's own timeout for one it names; a server still starting is left to
+// finish in the background (the turn's tool builder joins that same connect),
+// never cut off. It never prompts: with a remote main model a private server is
+// listed only after it was confirmed. It returns the tools loaded so far.
+func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.MCPExposed {
 	if rt == nil {
 		return nil
 	}
@@ -273,14 +276,42 @@ func (rt *MCPRuntime) WarmCatalog(ctx context.Context) []tools.MCPExposed {
 			filtered.MCP.Servers[name] = server
 		}
 		bridge = bridge.WithProfile(filtered)
+		profile = filtered
 	}
-	ctx, cancel := context.WithTimeout(ctx, mcpWarmTimeout)
-	defer cancel()
-	exposed, _, err := bridge.Catalog(ctx)
-	if err != nil {
-		return nil
+	type warming struct {
+		done  chan struct{}
+		bound time.Duration
 	}
-	return exposed
+	started := map[string]warming{}
+	for _, name := range profile.MCPServerNames() {
+		server, ok := profile.MCPServer(name)
+		if !ok || !server.Enabled {
+			continue
+		}
+		bound := mcpWarmTimeout
+		if namesServer(request, name) {
+			bound = time.Duration(server.Timeout()) * time.Millisecond
+		}
+		w := warming{done: make(chan struct{}), bound: bound}
+		started[name] = w
+		go func(name string) {
+			defer close(w.done)
+			bridge.Warm(ctx, name)
+		}(name)
+	}
+	begun := time.Now()
+	for _, w := range started {
+		if left := w.bound - time.Since(begun); left > 0 {
+			t := time.NewTimer(left)
+			select {
+			case <-w.done:
+			case <-t.C:
+			case <-ctx.Done():
+			}
+			t.Stop()
+		}
+	}
+	return bridge.CachedCatalog(ctx).Exposed
 }
 
 // ToolsFor returns the MCP tools one intent may see: none for answer, only the
@@ -297,15 +328,24 @@ func (rt *MCPRuntime) ToolsFor(ctx context.Context, intent string, remoteMain, y
 // nothing is offered but something is hidden, the find meta-tool is offered so
 // the model can ask why.
 func (rt *MCPRuntime) ToolsForWithHidden(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, error) {
+	extra, hidden, _, err := rt.ToolsForCatalog(ctx, intent, remoteMain, yes, confirm)
+	return extra, hidden, err
+}
+
+// ToolsForCatalog is ToolsForWithHidden plus the enabled servers whose tools
+// could not be listed. With such a server the find meta-tool is offered even
+// when nothing else is, so the model can learn the catalog is not loaded yet
+// instead of concluding the server has no such tool.
+func (rt *MCPRuntime) ToolsForCatalog(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, []string, error) {
 	if rt == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	profile, bridge, maxInline := rt.profileSnapshot()
 	if bridge == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if intent == "answer" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if remoteMain {
 		// A private server must be confirmed before it is even asked for its
@@ -322,10 +362,11 @@ func (rt *MCPRuntime) ToolsForWithHidden(ctx context.Context, intent string, rem
 		}
 		bridge = bridge.WithProfile(filtered)
 	}
-	exposed, hidden, err := bridge.Catalog(ctx)
+	cat, err := bridge.CatalogAll(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	exposed, hidden, unloaded := cat.Exposed, cat.Hidden, cat.Unloaded
 	filtered := exposed[:0]
 	lookupHidden := map[string]int{}
 	var lookupOrder []string
@@ -342,20 +383,26 @@ func (rt *MCPRuntime) ToolsForWithHidden(ctx context.Context, intent string, rem
 	for _, server := range lookupOrder {
 		hidden = append(hidden, tools.MCPHidden{Server: server, Count: lookupHidden[server], Reason: tools.MCPLookupHiddenReason})
 	}
+	find := func(entries []tools.MCPExposed) tools.Tool {
+		return bridge.FindToolForCatalog(tools.MCPCatalog{Exposed: entries, Hidden: hidden, Unloaded: unloaded})
+	}
 	if len(filtered) == 0 {
-		if len(hidden) == 0 {
-			return nil, nil, nil
+		if len(hidden) == 0 && len(unloaded) == 0 {
+			return nil, nil, nil, nil
 		}
-		return []tools.Tool{bridge.FindToolFor(nil, hidden...)}, hidden, nil
+		return []tools.Tool{find(nil)}, hidden, unloaded, nil
 	}
 	if len(filtered) > maxInline {
-		return []tools.Tool{bridge.FindToolFor(filtered, hidden...)}, hidden, nil
+		return []tools.Tool{find(filtered)}, hidden, unloaded, nil
 	}
-	out := make([]tools.Tool, 0, len(filtered))
+	out := make([]tools.Tool, 0, len(filtered)+1)
 	for _, e := range filtered {
 		out = append(out, e.Tool)
 	}
-	return out, hidden, nil
+	if len(unloaded) > 0 {
+		out = append(out, find(filtered))
+	}
+	return out, hidden, unloaded, nil
 }
 
 // Known reports a server state without connecting or listing tools. It is the
