@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/commands"
+	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -35,13 +36,32 @@ func (a mcpStatusAdapter) Known(name string) string {
 // Tools lists one server's tool catalog for /mcp tools. The command redacts
 // the description and never prints a value.
 func (a mcpStatusAdapter) Tools(ctx context.Context, name string) ([]commands.MCPTool, error) {
-	if a.rt == nil || a.rt.Manager == nil {
+	mgr := a.rt.LiveManager()
+	if mgr == nil {
 		return nil, errors.New("mcp: no manager")
 	}
-	list, err := a.rt.Manager.Tools(ctx, name)
+	list, err := mgr.Tools(ctx, name)
 	if err != nil {
 		return nil, err
 	}
+	return mcpToolRows(list), nil
+}
+
+// CachedTools lists the tools an earlier connection cached, for completion. It
+// never connects.
+func (a mcpStatusAdapter) CachedTools(name string) ([]commands.MCPTool, bool) {
+	mgr := a.rt.LiveManager()
+	if mgr == nil {
+		return nil, false
+	}
+	list, ok := mgr.CachedTools(name)
+	if !ok {
+		return nil, false
+	}
+	return mcpToolRows(list), true
+}
+
+func mcpToolRows(list []mcp.Tool) []commands.MCPTool {
 	out := make([]commands.MCPTool, 0, len(list))
 	for _, tool := range list {
 		out = append(out, commands.MCPTool{
@@ -50,7 +70,7 @@ func (a mcpStatusAdapter) Tools(ctx context.Context, name string) ([]commands.MC
 			ReadOnly:    tool.ReadOnly,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // Probe times one connect-and-list for /mcp test.
