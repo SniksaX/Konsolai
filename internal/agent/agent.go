@@ -403,6 +403,7 @@ type runState struct {
 	userRejects       int
 	readSpans         []readSpan
 	planApproved      bool
+	planApprovedHere  bool
 	planFiles         []string
 	planTools         []string
 	planCmds          []string
@@ -572,7 +573,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			stepSpecs = exportOnlySpecs(specs)
 			opts.ToolChoice = cfg.toolChoiceFor("export_doc")
 		} else if state.forceMutating && state.planApproved {
-			stepSpecs = mutatingSpecs(specs)
+			stepSpecs = mutatingSpecs(specs, cfg.Tools)
 			opts.ToolChoice = cfg.toolChoiceFor("")
 		}
 		if state.forcePropose && cfg.RequirePlan && !state.planApproved && !state.toolsGone {
@@ -904,6 +905,17 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			state.prepRejectKey = ""
 			state.prepRejects = 0
 			kind := action.Kind()
+			if kind == tools.Plan && state.planApprovedHere {
+				// The plan is approved; another plan is a loop, not progress.
+				reason := "plan already approved, execute it"
+				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
+				st.Rejects++
+				tm := llm.Message{Role: llm.RoleTool, Content: "error: " + reason, ToolCallID: call.ID}
+				msgs = append(msgs, tm)
+				_ = rec.Message(ctx, tm)
+				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "invalid", IsError: true, Output: tm.Content, ToolCallID: call.ID})
+				continue
+			}
 			// WEB-33: a mutating MCP tool must not write outside the session
 			// workspace. A filesystem-like write is refused before the call (blocked
 			// row + recorded blocked action); an unknown writing tool keeps its
@@ -1105,6 +1117,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						}
 						if kind == tools.Plan {
 							state.planApproved = true
+							state.planApprovedHere = true
 							state.planNudged = false
 							state.planRejected = false
 							state.planFiles = planFilesOf(action)
@@ -1123,6 +1136,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						}
 						if kind == tools.Plan {
 							state.planApproved = true
+							state.planApprovedHere = true
 							state.planRejected = false
 							state.planFiles = planFilesOf(action)
 							state.planCmds = planCmdsOf(action)
