@@ -435,6 +435,9 @@ type runState struct {
 	printedBlock      bool
 	consecFail        int
 	skipSummary       bool
+	markupNudged      bool
+	stall             int
+	seenResult        map[string]struct{}
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -799,6 +802,16 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if strings.TrimSpace(text) == "" {
 				return ErrNoAnswer
 			}
+			if leaksToolMarkup(text) {
+				if !state.markupNudged {
+					state.markupNudged = true
+					nudge := llm.Message{Role: llm.RoleSystem, Content: markupNudge}
+					msgs = append(msgs, nudge)
+					_ = rec.Message(ctx, nudge)
+					continue
+				}
+				text = markupLine
+			}
 			if state.printedBlock && cfg.Sink != nil {
 				fmt.Fprintln(cfg.Out)
 			}
@@ -814,6 +827,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		stepOther := 0
 		lastReadOnly := -1
 		hadLiveOut := false
+		stepProgress := false
 		for _, call := range msg.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -1157,6 +1171,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					msgs = append(msgs, tm)
 					_ = rec.Message(ctx, tm)
 					lastReadOnly = len(msgs) - 1
+					// Only the MCP tools are held to "new results"; a repeated
+					// file read is bounded by the step and read budgets.
+					stepProgress = true
 					continue
 				}
 			}
@@ -1179,6 +1196,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					msgs = append(msgs, tm)
 					_ = rec.Message(ctx, tm)
 					lastReadOnly = len(msgs) - 1
+					if _, mcp := tool.(tools.MCPBacked); !mcp && call.Function.Name != tools.MCPFindToolName {
+						stepProgress = true
+					}
 					continue
 				}
 				state.seenRead[key] = struct{}{}
@@ -1279,6 +1299,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						specs = cfg.Tools.Specs()
 					}
 				}
+				cfg, specs = retireExhausted(cfg, specs, call.Function.Name, tool)
 			}
 			st.ToolTime += elapsed
 			if err != nil {
@@ -1350,6 +1371,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				text := trimLeadingBlanks(result.Output)
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
+				}
+				if leaksToolMarkup(text) {
+					text = markupLine
 				}
 				// The finish call's reply and the final answer are stored here: the
 				// reply keeps the tool_calls group loadable with the real summary,
@@ -1423,13 +1447,21 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				state.consecFail++
 				sum := sha256.Sum256([]byte(result.Output))
 				key := call.Function.Name + call.Function.Arguments + string(sum[:])
+				_, mcpCall := tool.(tools.MCPBacked)
 				if _, dup := state.seenFail[key]; dup {
 					content += "\n\nnote: this exact call already failed with identical output. Do not retry it; inspect files or change approach."
 				} else {
 					state.seenFail[key] = struct{}{}
+					stepProgress = true
+				}
+				if !mcpCall && call.Function.Name != tools.MCPFindToolName {
+					stepProgress = true
 				}
 			} else {
 				state.consecFail = 0
+				if state.noteProgress(call.Function.Name, call.Function.Arguments, result.Output, kind, tool) {
+					stepProgress = true
+				}
 			}
 			tm := llm.Message{
 				Role:       llm.RoleTool,
@@ -1444,6 +1476,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if call.Function.Name == "run_shell" && result.IsError {
 				state.shellFail = true
 			}
+		}
+		if stepProgress {
+			state.stall = 0
+		} else if state.stall++; state.stall >= stallLimit {
+			return ErrStalled
 		}
 		if state.planApproved && (cfg.RequirePlan || cfg.Intent == "act" || cfg.Intent == "build") {
 			if stepReadOnly > 0 && stepOther == 0 {
