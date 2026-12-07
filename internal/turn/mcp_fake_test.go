@@ -72,6 +72,7 @@ type mcpProvider struct {
 }
 
 type mcpBody struct {
+	Stream   bool          `json:"stream"`
 	Messages []llm.Message `json:"messages"`
 	Tools    []struct {
 		Function struct {
@@ -124,6 +125,12 @@ func (p *mcpProvider) client(t *testing.T) *llm.Client {
 		}
 		msg := p.script[i]
 		p.mu.Unlock()
+		if body.Stream && len(msg.ToolCalls) == 0 && msg.Content != "" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			payload, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"delta": map[string]any{"content": msg.Content}}}})
+			_, _ = io.WriteString(w, "data: "+string(payload)+"\n\ndata: [DONE]\n\n")
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{"message": msg}},
 			"usage":   map[string]int{"prompt_tokens": 10, "completion_tokens": 5},
