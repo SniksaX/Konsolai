@@ -56,7 +56,7 @@ func (t *proposePlanTool) Spec() llm.ToolSpec {
 				"Include files (repo-relative paths) when the plan creates or edits files. " +
 				"Omit files when the plan only runs commands and changes no files, for example go build ./..., go vet ./..., and go test ./.... " +
 				"./... is a real Go package pattern, not a placeholder.",
-			Parameters: json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Required when the plan writes or edits files. Omit when the plan only runs commands and changes no files."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan."}},"required":["summary","steps"]}`),
+			Parameters: json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Required when the plan writes or edits files. Omit when the plan only runs commands and changes no files."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan. A plan that only calls MCP tools lists them here and omits commands and files."}},"required":["summary","steps"]}`),
 		},
 	}
 }
@@ -93,11 +93,18 @@ func (t *proposePlanTool) Prepare(rawArgs string) (Action, error) {
 		return nil, planShapeError("at least one step is required", rawArgs, args)
 	}
 	cmds := planCommands(args)
-	writes := planWritesFiles(args.Summary, args.Steps, append(append([]string{}, args.Commands...), cmds...))
+	// A plan that declares MCP tools and lists no commands and no files acts
+	// through those tools only. Its steps describe tool calls, so they are not
+	// read as command lines, and a date or a decimal in a step is not a file.
+	mcpOnly := len(nonempty(args.Tools)) > 0 && len(nonempty(args.Commands)) == 0 && len(nonempty(args.Files)) == 0
+	if mcpOnly {
+		cmds = nil
+	}
+	writes := !mcpOnly && planWritesFiles(args.Summary, args.Steps, append(append([]string{}, args.Commands...), cmds...))
 	if writes && len(nonempty(args.Files)) < 1 {
 		return nil, planShapeError("files is required when the plan writes or edits files", rawArgs, args)
 	}
-	if !writes && len(cmds) == 0 && len(nonempty(args.Files)) < 1 {
+	if !mcpOnly && !writes && len(cmds) == 0 && len(nonempty(args.Files)) < 1 {
 		why := "list the exact command lines in commands, or include files when the plan writes or edits files"
 		if healthCommands(planTextBlob(rawArgs, args)) != nil {
 			why = "list the exact command lines you will run"
