@@ -247,6 +247,42 @@ func (rt *MCPRuntime) Close() {
 	}
 }
 
+// mcpWarmTimeout bounds how long routing waits to connect and list the
+// servers; a server that is slower is simply absent from the routing view.
+const mcpWarmTimeout = 10 * time.Second
+
+// WarmCatalog connects every enabled server and reads its tool list, so the
+// router and the tool builder see the same catalog a warm session has. It never
+// prompts: with a remote main model a private server is listed only after it
+// was confirmed. It returns the exposed tools, or nil without a bridge.
+func (rt *MCPRuntime) WarmCatalog(ctx context.Context) []tools.MCPExposed {
+	if rt == nil {
+		return nil
+	}
+	profile, bridge, _ := rt.profileSnapshot()
+	if bridge == nil {
+		return nil
+	}
+	if rt.mainRemote() {
+		filtered := profile
+		filtered.MCP.Servers = map[string]config.MCPServer{}
+		for name, server := range profile.MCP.Servers {
+			if server.Private && !rt.PrivateConfirmed(name) {
+				continue
+			}
+			filtered.MCP.Servers[name] = server
+		}
+		bridge = bridge.WithProfile(filtered)
+	}
+	ctx, cancel := context.WithTimeout(ctx, mcpWarmTimeout)
+	defer cancel()
+	exposed, _, err := bridge.Catalog(ctx)
+	if err != nil {
+		return nil
+	}
+	return exposed
+}
+
 // ToolsFor returns the MCP tools one intent may see: none for answer, only the
 // read-only ones for lookup, the whole allowed catalog for act/build. Above the
 // inline cap it returns the single find meta-tool instead of every schema.
