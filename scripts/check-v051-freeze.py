@@ -77,6 +77,21 @@ EXTRA_SETUP_ADDED = {
 }
 
 
+# The /mcp tools table, its read-only hint and the add/test output changed on
+# purpose (MCP usability). Both the old and the new recorded lines are pinned by
+# exact text; any other change to this file's recorded lines still fails.
+MCP_RECORDED_OLD = [
+    "\t\"mcp.tools.docs\":       {Out: \"mcp docs: http, trust ask, 2 tools (2 allowed, 0 hidden, 2 offered now)\\n  tool                     kind      state    offered                    reason                   description\\n  read_file                read-only allowed  yes                        read_only glob           Read a file from the vault\\n  write_file               mutating  allowed  yes                        mutating                 Write a file to the vault\\n\", Err: \"\", Code: 0},",
+    "\t\"mcp.test.docs\":        {Out: \"mcp docs: connected in 12ms, 3 tools\\n\", Err: \"\", Code: 0},",
+    "\t\"set.mcp.add.http\":     {Out: \"added docs (http, trust ask)\\n\", Err: \"\", Code: 0},",
+]
+MCP_RECORDED_NEW = [
+    "\t\"mcp.tools.docs\":       {Out: \"mcp docs: http, trust ask, 2 tools (2 allowed, 0 hidden, 2 offered now)\\n  tool                     class        state    offered                    reason                     description\\n  read_file                read-only    allowed  yes                        read_only glob read_*      Read a file from the vault\\n  write_file               unclassified allowed  yes                        no hint, no read_only glob Write a file to the vault\\nhint: 1 unclassified tool is not offered in lookup turns. If they only read, run: /set mcp readonly docs '*'\\n\", Err: \"\", Code: 0},",
+    "\t\"mcp.test.docs\":        {Out: \"mcp docs: connected in 12ms, 3 tools\\nhint: 1 unclassified tool is not offered in lookup turns. If they only read, run: /set mcp readonly docs '*'\\n\", Err: \"\", Code: 0},",
+    "\t\"set.mcp.add.http\":     {Out: \"added docs (http, trust ask)\\nrestart required: docs connects the next time Konsolai starts\\n\", Err: \"\", Code: 0},",
+]
+
+
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], check=True, text=True, capture_output=True
@@ -125,6 +140,17 @@ def main() -> int:
         if extras:
             errors.append(f"{path}: unexpected setup additions {extras}")
             continue
+        if path == "internal/commands/step0_recordings_test.go":
+            for line in MCP_RECORDED_NEW:
+                if line in got:
+                    got.remove(line)
+                else:
+                    errors.append(f"{path}: pinned MCP recorded line is missing: {line[:60]}")
+            for line in MCP_RECORDED_OLD:
+                if line in removed:
+                    removed.remove(line)
+                else:
+                    errors.append(f"{path}: pinned MCP base line is not the one removed: {line[:60]}")
         if len(removed) != count or len(got) != count:
             errors.append(f"{path}: expected {count} changed lines, got {len(removed)}/{len(got)}")
             continue
