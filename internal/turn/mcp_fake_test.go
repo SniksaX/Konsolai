@@ -46,7 +46,12 @@ func newFakeBilly(t *testing.T) *fakeBilly {
 	add("create_item", "Create one item in a month.", "created")
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil)
 	ts := httptest.NewServer(handler)
-	t.Cleanup(ts.Close)
+	// An open MCP stream would make Close wait, and a runtime built after this
+	// server is closed by a cleanup that runs before this one.
+	t.Cleanup(func() {
+		ts.CloseClientConnections()
+		ts.Close()
+	})
 	b.URL = ts.URL
 	return b
 }
