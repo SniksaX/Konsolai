@@ -174,13 +174,11 @@ func runWebCommand(args []string) int {
 	// The private MCP-server confirmation reaches the page through the same
 	// interactor as the plan questions; turn.Runner rebinds the hook per turn.
 	var mcpRT *turn.MCPRuntime
-	if len(profile.MCP.Servers) > 0 {
-		if m, mcpErr := turn.NewMCPRuntime(profile, filepath.Clean(cwd), version); mcpErr != nil {
-			fmt.Fprintln(os.Stderr, "konsolai web: mcp:", mcpErr)
-		} else {
-			mcpRT = m
-			defer mcpRT.Close()
-		}
+	if m, mcpErr := turn.NewMCPRuntime(profile, filepath.Clean(cwd), version); mcpErr != nil {
+		fmt.Fprintln(os.Stderr, "konsolai web: mcp:", mcpErr)
+	} else {
+		mcpRT = m
+		defer mcpRT.Close()
 	}
 	// A page-selected model gets its own client; the endpoint and key stay in
 	// this entry, the runner only names the model. Clients are cached for the
