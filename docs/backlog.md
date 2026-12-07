@@ -42,6 +42,10 @@ Live web frames reach the page as produced: `tool_started` (args, arguments, tar
 
 Scout ids restart at `a1` in every turn, and the Trajectory lanes of different turns show `a1`, `a2` again with no turn label, so two turns' scouts look alike. Name the lanes by turn (for example `turn 2 · a1`) in both the live and the reloaded view (`web/src/agents.ts` agentLanes), keeping the ids the stop route uses.
 
+## v0.8.1: 429 in the Trajectory
+
+Trajectory: record 429 as its own step with Retry-After and attempt number
+
 ## v0.8.1: the model does not choose scouts on its own
 
 In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
