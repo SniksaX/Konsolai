@@ -203,7 +203,7 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 		cfg := a.turn.base
 		cfg.ID, cfg.CallID, cfg.Task, cfg.Depth = id, callID, a.tasks[i], depth
 		childCtx, cancel := context.WithCancel(withDepth(ctx, depth+1))
-		a.turn.begin(id, cancel, Result{ID: id, CallID: callID, Task: cfg.Task, Model: cfg.Model})
+		a.turn.begin(id, cancel, Result{ID: id, CallID: callID, Task: redact.String(cfg.Task), Model: cfg.Model})
 		wg.Add(1)
 		go func(i int, cfg Config) {
 			defer wg.Done()
