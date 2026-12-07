@@ -112,6 +112,9 @@ func mcpAdd(env *Env, args []string, session bool) int {
 		return code
 	}
 	fmt.Fprintf(env.out(), "added %s (%s, trust %s)\n", name, s.Transport, s.TrustMode())
+	if env.Runner == nil || env.Runner.MCPRuntime == nil {
+		fmt.Fprintf(env.out(), "restart required: %s connects the next time Konsolai starts\n", name)
+	}
 	return 0
 }
 
@@ -139,6 +142,7 @@ func mcpRemove(env *Env, args []string, session bool) int {
 			return 1
 		}
 	}
+	mcpLive(env, c)
 	fmt.Fprintf(env.out(), "removed %s\n", name)
 	return 0
 }
@@ -396,7 +400,19 @@ func mcpApply(env *Env, name string, server config.MCPServer, session bool) int 
 			return 1
 		}
 	}
+	mcpLive(env, c)
 	return 0
+}
+
+// mcpLive hands the new profile to the process MCP runtime, which registers,
+// changes or drops the server in its live manager. It reports whether a runtime
+// took it; without one the change reaches the manager only after a restart.
+func mcpLive(env *Env, c config.Config) bool {
+	if env == nil || env.Runner == nil || env.Runner.MCPRuntime == nil {
+		return false
+	}
+	env.Runner.MCPRuntime.UseProfile(c)
+	return true
 }
 
 // mcpCommandLine renders the exact stdio command line for display.
