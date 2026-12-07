@@ -18,6 +18,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 type Recorder interface {
@@ -319,6 +320,12 @@ type Config struct {
 	// is sent (the pre-plan subset, a forced single tool, the full set after
 	// approval). A nil callback changes nothing.
 	OnToolsOffered func([]llm.ToolSpec)
+	// LookupRefuseInPlace makes a mutating command in a lookup turn an
+	// ordinary refused call (a tool error the model sees, and the turn goes
+	// on) instead of ending the run with tools.ErrLookupMutating for the
+	// caller to escalate. The caller sets it when the turn cannot escalate
+	// again.
+	LookupRefuseInPlace bool
 	// Now is the injectable clock of the live-visibility coalescers; nil means
 	// time.Now. Tests advance it instead of sleeping.
 	Now func() time.Time
@@ -830,7 +837,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			action, err := tool.Prepare(call.Function.Arguments)
 			if err != nil {
-				if errors.Is(err, tools.ErrLookupMutating) {
+				lookupRefused := errors.Is(err, tools.ErrLookupMutating)
+				if lookupRefused && !cfg.LookupRefuseInPlace {
+					// The caller reruns the turn as act. The page shows no refused
+					// row for it; the trace still names the call and the reason.
+					trace.Log(trace.LevelWarn, "tool", "rejected", "name", call.Function.Name, "call_id", call.ID,
+						"reason", tools.ErrLookupMutating.Error()+"; the turn continues as act")
 					state.skipSummary = true
 					return err
 				}
@@ -858,6 +870,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					cause = call.Function.Name + " is not available in this step"
 				} else if decodeErr {
 					cause = "invalid arguments for " + call.Function.Name + "; check the tool schema"
+				} else if lookupRefused {
+					cause = tools.ErrLookupMutating.Error() + "; this command was refused and did not run. Continue with read-only tools."
 				}
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
 				st.Rejects++
