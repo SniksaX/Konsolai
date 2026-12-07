@@ -227,7 +227,26 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 		fmt.Fprintf(&b, "not started: %d task(s) over the limit of %d scouts per turn\n", skipped, a.turn.max)
 	}
 	b.WriteString(FenceRule)
-	return tools.Result{Output: b.String(), IsError: failed == len(results)}, nil
+	return tools.Result{Output: b.String(), IsError: failed == len(results), Meta: resultLine(results, len(a.tasks)-len(ids))}, nil
+}
+
+// resultLine is the display line of one scout call (the terminal row, the
+// stored action meta): each scout and its status. The model reads Output,
+// with the fence, and never this line.
+func resultLine(results []Result, skipped int) string {
+	parts := make([]string, 0, len(results))
+	for _, r := range results {
+		parts = append(parts, r.ID+" "+r.Status)
+	}
+	noun := "scouts"
+	if len(results) == 1 {
+		noun = "scout"
+	}
+	line := fmt.Sprintf("%d %s: %s", len(results), noun, strings.Join(parts, ", "))
+	if skipped > 0 {
+		line += fmt.Sprintf("; %d not started", skipped)
+	}
+	return line
 }
 
 // runOne builds the scout's own client and runs it.
