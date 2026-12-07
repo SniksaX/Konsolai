@@ -9,7 +9,7 @@
 - Web API: the `agent_started` and `agent_ended` frames, an `agent` field on a scout's tool and model frames, `POST /api/turns/{id}/agents/{agent}/cancel`, and `agent_runs` in the session detail. See [docs/web-api.md](docs/web-api.md).
 - Scout runs are stored in the new `agent_runs` table (migration 0018), apart from the session history: they never appear in messages, actions or turn stats and are not resumed or undone.
 - CI runs `go test -race` in its own job.
-- `--trace` writes one line at the start of a tool-using turn with the names of the turn's tools (names only, no schemas or arguments). In a build turn the model gets only the read-only part of that list until the plan is approved; an answer turn writes no line.
+- `--trace` writes one line with the names of the tools sent with the first model request of a tool-using turn (names only, no schemas or arguments), and one more line when a later request sends a different set; an answer turn writes no line.
 
 ### Changed
 - Live frames carry the server time `started_at` (`tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question`, `turn_ended`), and `tool_started` carries the tool-call arguments, capped at 4 KiB.
@@ -21,6 +21,10 @@
 - File links in a long session resolve again: the page sent every file reference of every message, tool output included, so a session with more than 200 references got a 400 and no links. It now sends at most 200, the user and answer text first, and the server skips an entry it cannot read instead of failing the batch.
 - A failed tool other than `run_shell` (for example `outline` on a missing file) now reports a short redacted reason in its `tool_finished` event and trace line, with the project root shown as `.`.
 - REPL: fix a data race between the welcome screen and the model probe
+- A scout's task is masked like its summary: in the stored `agent_runs` row, the session detail, the live `agent_started` frame, the running scout list and `/agents`. The scout's own model still gets the task as written.
+- `/set agents` completes and its menu lists every `agents.*` key (on or off, `max_per_turn`, `token_budget`, `model`, `depth`), and `/set agents <name> <value>` sets that key.
+- The `--trace` tools line names exactly the tools sent with the model request: in a build turn the read-only part until the plan is approved, then one more line with the full set.
+- Terminal: the result line of a scout call names each scout and its status instead of showing the raw `<scout_result>` tag.
 
 ### Known limits
 - `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
@@ -30,7 +34,8 @@
 - Scouts read inside the project root and the turn's extra roots only, and do not write: writer agents are planned for 0.9.
 - There is no button to start a scout yourself from the chat (planned for 0.8.1).
 - The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
-- Live web frames are not masked: `tool_started` (arguments, target, summary), streamed `tool_output` and the tool calls and reasoning of `model_call` reach the page as produced, for the main agent and for scouts. The main agent's tool calls and reasoning are also stored unmasked in `llm_calls` and returned by the trajectory route (since v0.7.0). Messages, actions, scout transcripts and the trace are masked.
+- Tool arguments and command output are not masked in live web frames: `tool_started` (arguments, target, summary), streamed `tool_output` and the tool calls and reasoning of `model_call` reach the page as produced, for the main agent and for scouts. The main agent's tool calls and reasoning are also stored unmasked in `llm_calls` and returned by the trajectory route (since v0.7.0). Messages, actions, scout runs and the trace are masked. A fix is planned for 0.8.1.
+- The model rarely chooses to start scouts on its own yet: in 9 measured runs with scouts on it started none (see [docs/performance.md](docs/performance.md)). Tuning is planned for 0.8.1.
 
 ## v0.7.5
 
