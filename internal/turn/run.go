@@ -616,6 +616,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		var mcpTools []tools.Tool
+		var mcpHidden []tools.MCPHidden
 		if r.MCPRuntime != nil {
 			// /set mcp can change trust, allow/deny and the cap between turns;
 			// re-read the live profile so this request filters with the policy
@@ -624,11 +625,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// G2(b): a private MCP server's results need the same explicit
 			// consent as a remote model, so --yes/approve-all never passes the
 			// gate: only the explicit confirmation hook can say yes.
-			if extra, mcpErr := r.MCPRuntime.ToolsFor(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
+			if extra, hidden, mcpErr := r.MCPRuntime.ToolsForWithHidden(ctx, string(dec.Intent), r.MCPRuntime.mainRemote(), false, r.MCPPrivateConfirm); mcpErr == nil {
 				for _, mt := range extra {
 					mcpOffered = append(mcpOffered, mt.Spec().Function.Name)
 				}
 				mcpTools = extra
+				mcpHidden = hidden
 				reg = reg.Add(extra...)
 			}
 		}
@@ -713,6 +715,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.MaxSteps = r.Profile.MaxStepsFor("act")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("act", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
+		}
+		// Tools kept from this turn are named to the model: which server, how
+		// many, why, and the command that offers them.
+		if note := tools.MCPHiddenNote(mcpHidden); note != "" {
+			sys += "\n" + note
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
