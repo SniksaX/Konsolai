@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
@@ -56,10 +57,12 @@ func agentRunRows(runs []store.AgentRun, workspace string) []agentRunJSON {
 	out := make([]agentRunJSON, 0, len(runs))
 	for _, run := range runs {
 		row := agentRunJSON{
-			Agent: run.Agent, CallID: run.ToolCallID, Turn: run.Turn, Task: run.Task,
+			// Masked again on the way out: a row stored before the task was
+			// masked at write time must not reach the page raw.
+			Agent: run.Agent, CallID: run.ToolCallID, Turn: run.Turn, Task: redact.String(run.Task),
 			Status: run.Status, Model: run.Model, TokensIn: run.TokensIn, TokensOut: run.TokensOut,
 			StartedAt: run.StartedAt.UTC().Format(time.RFC3339Nano),
-			Summary:   run.Summary, Error: run.Error,
+			Summary:   redact.String(run.Summary), Error: redact.String(run.Error),
 			Steps: agentSteps(run.Transcript, workspace),
 		}
 		if run.EndedAt != nil {
