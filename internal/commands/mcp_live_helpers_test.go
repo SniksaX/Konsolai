@@ -32,7 +32,12 @@ func fakeBillyURL(t *testing.T) string {
 			})
 	}
 	ts := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil))
-	t.Cleanup(ts.Close)
+	// An open MCP stream would make Close wait, and the runtime that holds it
+	// is closed by a cleanup registered before this one.
+	t.Cleanup(func() {
+		ts.CloseClientConnections()
+		ts.Close()
+	})
 	return ts.URL
 }
 
