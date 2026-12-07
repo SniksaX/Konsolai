@@ -29,6 +29,11 @@ type MCPRuntime struct {
 	Bridge    *tools.MCPBridge
 	MaxInline int
 
+	// projectDir and version build a manager later, when a profile that had no
+	// servers at start gains one.
+	projectDir string
+	version    string
+
 	// profileMu guards the live profile snapshot. The REPL can change MCP
 	// policy mid-session through /set mcp, so every turn re-reads it instead of
 	// filtering with the profile captured at process start.
@@ -91,10 +96,25 @@ func (rt *MCPRuntime) privateAllowed(server string, remoteMain, yes bool, confir
 // manager plus the tool bridge. A profile without servers yields a runtime with
 // no manager.
 func NewMCPRuntime(profile config.Config, projectDir, version string) (*MCPRuntime, error) {
-	rt := &MCPRuntime{Profile: profile, MaxInline: profile.MCP.MaxInlineTools}
+	rt := &MCPRuntime{Profile: profile, MaxInline: profile.MCP.MaxInlineTools, projectDir: projectDir, version: version}
 	if rt.MaxInline <= 0 {
 		rt.MaxInline = 15
 	}
+	specs := mcpSpecs(profile)
+	if len(specs) == 0 {
+		return rt, nil
+	}
+	mgr, err := mcp.NewManager(specs, mcp.Options{ProjectDir: projectDir, ClientVersion: version})
+	if err != nil {
+		return nil, err
+	}
+	rt.Manager = mgr
+	rt.Bridge = tools.NewMCPBridge(mgr, profile)
+	return rt, nil
+}
+
+// mcpSpecs maps the profile servers to manager specs.
+func mcpSpecs(profile config.Config) []mcp.Spec {
 	specs := make([]mcp.Spec, 0, len(profile.MCP.Servers))
 	for _, name := range profile.MCPServerNames() {
 		s, ok := profile.MCPServer(name)
@@ -116,16 +136,7 @@ func NewMCPRuntime(profile config.Config, projectDir, version string) (*MCPRunti
 			ReadOnlyTools: append([]string(nil), s.Tools.ReadOnly...),
 		})
 	}
-	if len(specs) == 0 {
-		return rt, nil
-	}
-	mgr, err := mcp.NewManager(specs, mcp.Options{ProjectDir: projectDir, ClientVersion: version})
-	if err != nil {
-		return nil, err
-	}
-	rt.Manager = mgr
-	rt.Bridge = tools.NewMCPBridge(mgr, profile)
-	return rt, nil
+	return specs
 }
 
 // UseProfile refreshes the live profile snapshot used by the next turn. The
@@ -144,12 +155,36 @@ func (rt *MCPRuntime) UseProfile(profile config.Config) {
 	defer rt.profileMu.Unlock()
 	rt.Profile = profile
 	rt.MaxInline = cap
+	// A server added, changed or removed with /set mcp reaches the manager
+	// here, so the next request needs no restart. A bad spec cannot get this
+	// far (/set validates the config), but if one does the manager keeps its
+	// current servers and the request goes on.
+	rt.reconcileLocked(profile)
 	switch {
 	case rt.Manager != nil:
 		rt.Bridge = tools.NewMCPBridge(rt.Manager, profile)
 	case rt.Bridge != nil:
 		rt.Bridge = rt.Bridge.WithProfile(profile)
 	}
+}
+
+// reconcileLocked makes the manager's servers match the profile, building the
+// manager the first time the profile has a server. The caller holds profileMu.
+func (rt *MCPRuntime) reconcileLocked(profile config.Config) {
+	specs := mcpSpecs(profile)
+	if rt.Manager == nil {
+		// A runtime given only a bridge (a test double) has nothing to build.
+		if len(specs) == 0 || rt.Bridge != nil {
+			return
+		}
+		mgr, err := mcp.NewManager(specs, mcp.Options{ProjectDir: rt.projectDir, ClientVersion: rt.version})
+		if err != nil {
+			return
+		}
+		rt.Manager = mgr
+		return
+	}
+	_ = rt.Manager.Reconcile(specs)
 }
 
 // profileSnapshot returns the live profile, bridge and inline cap together.
