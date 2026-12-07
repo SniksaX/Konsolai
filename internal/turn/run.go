@@ -255,7 +255,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 		// A data question about an MCP server must run where the MCP tools are.
 		if req.Intent == "" {
-			dec = r.mcpRouteFloor(dec, req.Text)
+			dec = r.mcpRouteFloor(ctx, dec, req.Text)
 		}
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
