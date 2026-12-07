@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 const (
@@ -79,28 +82,86 @@ func (b *MCPBridge) Exposed(ctx context.Context) ([]MCPExposed, error) {
 	return exposed, err
 }
 
+// MCPCatalog is what one pass over the configured servers found: the exposed
+// tools, what trust hid, and the enabled servers whose tools could not be
+// listed (unreachable, slow, or not loaded yet).
+type MCPCatalog struct {
+	Exposed  []MCPExposed
+	Hidden   []MCPHidden
+	Unloaded []string
+}
+
 // Catalog is Exposed plus what trust hid: one MCPHidden per server whose tools
 // trust read_only kept out because nothing classifies them read-only.
 func (b *MCPBridge) Catalog(ctx context.Context) ([]MCPExposed, []MCPHidden, error) {
+	c, err := b.CatalogAll(ctx)
+	return c.Exposed, c.Hidden, err
+}
+
+// CatalogAll is Catalog plus the servers that could not be listed. It connects
+// every enabled server, one after the other, and traces how each went.
+func (b *MCPBridge) CatalogAll(ctx context.Context) (MCPCatalog, error) {
 	if b == nil || b.caller == nil {
-		return nil, nil, nil
+		return MCPCatalog{}, nil
 	}
+	return b.catalogWith(func(name string) ([]mcp.Tool, bool) {
+		return b.listServer(ctx, name)
+	}), nil
+}
+
+// CachedCatalog is CatalogAll from the lists already loaded: it never connects,
+// so a server still starting is reported as unloaded. A caller that cannot say
+// what it cached is listed the normal way.
+func (b *MCPBridge) CachedCatalog(ctx context.Context) MCPCatalog {
+	if b == nil || b.caller == nil {
+		return MCPCatalog{}
+	}
+	cached, ok := b.caller.(interface {
+		CachedTools(server string) ([]mcp.Tool, bool)
+	})
+	if !ok {
+		c, _ := b.CatalogAll(ctx)
+		return c
+	}
+	return b.catalogWith(cached.CachedTools)
+}
+
+// Warm connects one server and reads its tool list, tracing the result. It is
+// what a warm-up runs for each server at the same time.
+func (b *MCPBridge) Warm(ctx context.Context, server string) bool {
+	if b == nil || b.caller == nil {
+		return false
+	}
+	_, ok := b.listServer(ctx, server)
+	return ok
+}
+
+// listServer lists one server's tools and traces the outcome.
+func (b *MCPBridge) listServer(ctx context.Context, name string) ([]mcp.Tool, bool) {
+	began := time.Now()
+	list, err := b.caller.Tools(ctx, name)
+	traceCatalog(name, len(list), err, time.Since(began))
+	return list, err == nil
+}
+
+// catalogWith builds the catalog from a per-server list source.
+func (b *MCPBridge) catalogWith(list func(name string) ([]mcp.Tool, bool)) MCPCatalog {
 	names := b.profile.MCPServerNames()
 	sort.Strings(names)
 	used := map[string]bool{}
-	var out []MCPExposed
-	var hidden []MCPHidden
+	var out MCPCatalog
 	for _, name := range names {
 		server, ok := b.profile.MCPServer(name)
 		if !ok || !server.Enabled {
 			continue
 		}
-		list, err := b.caller.Tools(ctx, name)
-		if err != nil {
+		tools, loaded := list(name)
+		if !loaded {
+			out.Unloaded = append(out.Unloaded, name)
 			continue
 		}
 		trustHidden := 0
-		for _, t := range list {
+		for _, t := range tools {
 			if !mcpToolAllowed(server, name, t) {
 				continue
 			}
@@ -110,7 +171,7 @@ func (b *MCPBridge) Catalog(ctx context.Context) ([]MCPExposed, []MCPHidden, err
 				continue
 			}
 			exposed := stableMCPName(used, name, t.Name)
-			out = append(out, MCPExposed{
+			out.Exposed = append(out.Exposed, MCPExposed{
 				Tool:     &mcpTool{bridge: b, server: name, tool: t, exposed: exposed, readOnly: readOnly},
 				Server:   name,
 				MCPTool:  t.Name,
@@ -119,10 +180,44 @@ func (b *MCPBridge) Catalog(ctx context.Context) ([]MCPExposed, []MCPHidden, err
 			})
 		}
 		if trustHidden > 0 {
-			hidden = append(hidden, MCPHidden{Server: name, Count: trustHidden, Reason: mcpTrustHiddenReason})
+			out.Hidden = append(out.Hidden, MCPHidden{Server: name, Count: trustHidden, Reason: mcpTrustHiddenReason})
 		}
 	}
-	return out, hidden, nil
+	return out
+}
+
+// traceCatalog logs, to the trace only, how listing one server's tools went:
+// connected with a tool count, or the error class. The message is masked and
+// no tool data is logged.
+func traceCatalog(server string, n int, err error, took time.Duration) {
+	if err == nil {
+		trace.Info("mcp", "catalog", "server", server, "state", "connected", "tools", n, "ms", took.Milliseconds())
+		return
+	}
+	trace.Warn("mcp", "catalog", "server", server, "state", "failed", "error", mcpErrorClass(err), "message", redact.String(err.Error()), "ms", took.Milliseconds())
+}
+
+// mcpErrorClass names why a server could not be listed.
+func mcpErrorClass(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, mcp.ErrServerDown):
+		return "down"
+	}
+	return "connect"
+}
+
+// MCPUnloadedNote tells the model which servers have no tool list yet, so it
+// does not take their absence for "the server has no such tool".
+func MCPUnloadedNote(unloaded []string) string {
+	if len(unloaded) == 0 {
+		return ""
+	}
+	return "MCP catalog not loaded yet for server " + strings.Join(unloaded, ", ") +
+		": its tools could not be listed when this turn started (slow or unreachable). Do not conclude it has no such tool; mcp_find_tool says when the catalog is loaded."
 }
 
 // MCPHiddenNote is the text for the model when tools are kept from a turn: the
@@ -161,11 +256,11 @@ func (b *MCPBridge) Tools(ctx context.Context) ([]Tool, error) {
 // FindTool builds the one meta-tool used when a catalog exceeds
 // mcp.max_inline_tools: keyword search over names and one-line descriptions.
 func (b *MCPBridge) FindTool(ctx context.Context) (Tool, error) {
-	exposed, hidden, err := b.Catalog(ctx)
+	c, err := b.CatalogAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &mcpFindTool{bridge: b, entries: exposed, hidden: hidden}, nil
+	return b.FindToolForCatalog(c), nil
 }
 
 // Search returns the catalog entries matching every query word.
@@ -524,6 +619,8 @@ type mcpFindTool struct {
 	bridge  *MCPBridge
 	entries []MCPExposed
 	hidden  []MCPHidden
+	// unloaded are enabled servers whose tools could not be listed.
+	unloaded []string
 
 	// mu guards the per-turn search state. The tool is built once per request,
 	// so the state is the turn's: a cap on searches and the queries already run.
@@ -643,7 +740,7 @@ func (f *mcpFindTool) Prepare(rawArgs string) (Action, error) {
 		Query string `json:"query"`
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
-	return &mcpFindAction{bridge: f.bridge, entries: f.entries, query: args.Query, tool: f}, nil
+	return &mcpFindAction{bridge: f.bridge, entries: f.entries, query: args.Query, tool: f, unloaded: f.unloaded}, nil
 }
 
 // Discoverer is an action that found extra tools for the rest of the turn.
@@ -657,6 +754,8 @@ type mcpFindAction struct {
 	query   string
 	found   []MCPExposed
 	tool    *mcpFindTool
+	// unloaded are the servers with no tool list yet.
+	unloaded []string
 }
 
 func (a *mcpFindAction) Summary() string  { return "mcp find " + a.query }
@@ -683,7 +782,7 @@ func (a *mcpFindAction) Run(context.Context) (Result, error) {
 		hidden = a.tool.hidden
 	}
 	if len(a.entries) == 0 {
-		if note := MCPHiddenNote(hidden); note != "" {
+		if note := a.notLoadedAnswer(hidden); note != "" {
 			return Result{Output: note}, nil
 		}
 		return Result{Output: "no MCP servers are configured", IsError: true}, nil
@@ -691,7 +790,7 @@ func (a *mcpFindAction) Run(context.Context) (Result, error) {
 	matches := a.bridge.search(a.entries, a.query)
 	a.found = matches
 	if len(matches) == 0 {
-		if note := MCPHiddenNote(hidden); note != "" {
+		if note := a.notLoadedAnswer(hidden); note != "" {
 			return Result{Output: note}, nil
 		}
 		return Result{Output: "no MCP tool matched " + a.query}, nil
@@ -702,6 +801,20 @@ func (a *mcpFindAction) Run(context.Context) (Result, error) {
 		fmt.Fprintf(&b, "- %s: %s\n", e.Exposed, capDescription(e.Tool.Spec().Function.Description))
 	}
 	return Result{Output: b.String()}, nil
+}
+
+// notLoadedAnswer is the reply when a search finds nothing and the reason is
+// not "no such tool": servers with no tool list yet, and tools trust hid. It is
+// empty when neither applies.
+func (a *mcpFindAction) notLoadedAnswer(hidden []MCPHidden) string {
+	var parts []string
+	if note := MCPUnloadedNote(a.unloaded); note != "" {
+		parts = append(parts, note)
+	}
+	if note := MCPHiddenNote(hidden); note != "" {
+		parts = append(parts, note)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // Add returns a registry with the extra tools appended. The receiver is
@@ -743,4 +856,10 @@ func (b *MCPBridge) WithProfile(profile config.Config) *MCPBridge {
 // example only the read-only entries an intent may see).
 func (b *MCPBridge) FindToolFor(entries []MCPExposed, hidden ...MCPHidden) Tool {
 	return &mcpFindTool{bridge: b, entries: entries, hidden: append([]MCPHidden(nil), hidden...)}
+}
+
+// FindToolForCatalog is FindToolFor that also knows which servers have no tool
+// list yet, so a search that finds nothing can say so.
+func (b *MCPBridge) FindToolForCatalog(c MCPCatalog) Tool {
+	return &mcpFindTool{bridge: b, entries: c.Exposed, hidden: append([]MCPHidden(nil), c.Hidden...), unloaded: append([]string(nil), c.Unloaded...)}
 }
