@@ -559,6 +559,14 @@ func (f *mcpFindTool) admit(query string) string {
 	return ""
 }
 
+// Exhausted reports that the turn used all its searches, so the agent can stop
+// offering the tool.
+func (f *mcpFindTool) Exhausted() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.searches >= mcpFindMaxSearches
+}
+
 // queryWords lowercases a query into its sorted distinct words.
 func queryWords(q string) []string {
 	fields := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
@@ -689,9 +697,9 @@ func (a *mcpFindAction) Run(context.Context) (Result, error) {
 		return Result{Output: "no MCP tool matched " + a.query}, nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "MCP tools matching %q (call them by name):\n", a.query)
+	fmt.Fprintf(&b, "MCP tools matching %q. Call each one as a function by its exact name, the first word of its line:\n", a.query)
 	for _, e := range matches {
-		fmt.Fprintf(&b, "- %s  (%s:%s)  %s\n", e.Exposed, e.Server, e.MCPTool, capDescription(e.Tool.Spec().Function.Description))
+		fmt.Fprintf(&b, "- %s: %s\n", e.Exposed, capDescription(e.Tool.Spec().Function.Description))
 	}
 	return Result{Output: b.String()}, nil
 }
