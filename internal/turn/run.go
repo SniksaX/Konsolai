@@ -253,6 +253,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			endPrecreatedSession(ctx, mem, req.SessionID, 1)
 			return Result{ExitCode: 1}
 		}
+		// A data question about an MCP server must run where the MCP tools are.
+		if req.Intent == "" {
+			dec = r.mcpRouteFloor(dec, req.Text)
+		}
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
 		r.lastPromise = false
