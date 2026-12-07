@@ -162,10 +162,12 @@ func (m *Manager) Names() []string {
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
 	out := make([]string, 0, len(m.servers))
 	for name := range m.servers {
 		out = append(out, name)
 	}
+	m.mu.Unlock()
 	sort.Strings(out)
 	return out
 }
@@ -175,6 +177,8 @@ func (m *Manager) ServerEnabled(name string) bool {
 	if m == nil {
 		return false
 	}
+	m.mu.Lock()
 	st, ok := m.servers[name]
+	m.mu.Unlock()
 	return ok && st.spec.Enabled
 }
