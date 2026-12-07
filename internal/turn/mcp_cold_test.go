@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -25,6 +26,13 @@ type fakeMCP struct {
 
 func newFakeMCP(t *testing.T, name string, toolNames ...string) *fakeMCP {
 	t.Helper()
+	return newFakeMCPDelayed(t, name, 0, toolNames...)
+}
+
+// newFakeMCPDelayed is newFakeMCP whose first request (the handshake) waits for
+// delay, like a server that is slow to start.
+func newFakeMCPDelayed(t *testing.T, name string, delay time.Duration, toolNames ...string) *fakeMCP {
+	t.Helper()
 	f := &fakeMCP{}
 	srv := sdk.NewServer(&sdk.Implementation{Name: name, Version: "0.0.1"}, nil)
 	for _, tn := range toolNames {
@@ -40,7 +48,12 @@ func newFakeMCP(t *testing.T, name string, toolNames ...string) *fakeMCP {
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: tn + " ok"}}}, nil
 		})
 	}
-	ts := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil))
+	inner := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil)
+	var first sync.Once
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		first.Do(func() { time.Sleep(delay) })
+		inner.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() {
 		ts.CloseClientConnections()
 		ts.Close()
@@ -65,13 +78,19 @@ func twoServerRunner(t *testing.T, p *mcpProvider) (*Runner, *fakeMCP, *fakeMCP)
 // twoServerRunnerN is twoServerRunner with fsTools tools on the fs server; more
 // than max_inline_tools in total puts the catalog behind mcp_find_tool.
 func twoServerRunnerN(t *testing.T, p *mcpProvider, fsTools int) (*Runner, *fakeMCP, *fakeMCP) {
+	return twoServerRunnerSlow(t, p, fsTools, 0)
+}
+
+// twoServerRunnerSlow is twoServerRunnerN with a billy server whose handshake
+// takes billyDelay.
+func twoServerRunnerSlow(t *testing.T, p *mcpProvider, fsTools int, billyDelay time.Duration) (*Runner, *fakeMCP, *fakeMCP) {
 	t.Helper()
 	names := make([]string, 0, fsTools)
 	for i := 0; i < fsTools; i++ {
 		names = append(names, fmt.Sprintf("fs_op_%02d", i))
 	}
 	fs := newFakeMCP(t, "fs", names...)
-	billy := newFakeMCP(t, "billy", "analytics_schema", "analytics_query", "analytics_export")
+	billy := newFakeMCPDelayed(t, "billy", billyDelay, "analytics_schema", "analytics_query", "analytics_export")
 	r := testRunner(t, p.client(t), autoConfirm{})
 	fsServer := billyServer(fs.URL)
 	billyConf := billyServer(billy.URL)
