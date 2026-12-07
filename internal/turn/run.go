@@ -549,6 +549,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			dec.Intent = esc
 			dec.Effort = intent.EffortHigh
 			r.emitBadge(req, string(dec.Intent), true)
+			// The answer already stored the user message; the escalated run
+			// replays the same request without a second row.
+			rec = newReuseUserRecorder(rec)
 		} else {
 			r.lastPromise = intent.ClaimsAction(answer)
 			if r.lastPromise {
@@ -737,6 +740,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.escalated = true
 			dec.Intent = intent.Act
 			r.emitBadge(req, "act", true)
+			// The lookup run already stored the user message; the act rerun
+			// replays the same request without a second row.
+			rec = newReuseUserRecorder(rec)
 			continue
 		}
 		if dec.Intent == intent.Build {
