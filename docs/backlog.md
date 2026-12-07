@@ -46,6 +46,24 @@ Scout ids restart at `a1` in every turn, and the Trajectory lanes of different t
 
 Trajectory: record 429 as its own step with Retry-After and attempt number
 
+Show a 429 as a collapsed span nested in the call step it delayed, with the Retry-After value and the attempt number, in the live and the reloaded Trajectory. Today the wait appears only as the stderr line "rate limited, retrying in Ns" and in the trace.
+
+## v0.8.1: mcp_find_tool needs every query word to match
+
+`mcp_find_tool` keeps a tool only when every query word is a substring of the server name, tool name or description (`internal/tools/mcp.go` search). A natural-language query such as "count tickets per priority" finds nothing even when the catalog is loaded, and the model reads that as "no such tool". Rank by the number of matching words, fall back to any-word matching, and say how many tools the catalog holds when nothing matches.
+
+## v0.8.1: leaked tool-call markup exits 0
+
+When a model still prints `<tool_call>` markup after the one nudge, the turn shows one plain line as its answer and exits 0 (`internal/agent/stall.go`, `markupLine`). Give that case its own exit code and a failure status on the page, the way a stalled turn already has, so a script can tell it from a real answer.
+
+## v0.8.1: redaction check on stored tool-call arguments
+
+`internal/memory/local.go` (line 54) masks stored tool-call arguments with `redact.JSON`, and `internal/scout/scout.go` (line 161) uses `redact.String` on them. Check that neither can leave invalid JSON (a mask containing a quote or a backslash inside a string value), now that replayed arguments must always be valid JSON, and add a test that stores and replays an argument holding a planted fake key.
+
+## v0.8.1: "connecting <server>..." during a long warm-up
+
+The MCP warm-up waits up to the server's own timeout (30 s by default) for a server the request names, with no sign of life. Print a "connecting <server>..." status line (and the web `busy` frame) while the wait lasts, and a "<server> did not answer in Ns" line when it ends without a catalog.
+
 ## v0.8.1: the model does not choose scouts on its own
 
 In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
