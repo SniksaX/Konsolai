@@ -100,6 +100,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | ctx | warn\|hot \<pct\> | ui.ctx_warn_pct, ui.ctx_hot_pct |
 | timeout | shell \<sec\> \| model \<sec\> | tools.shell.default_timeout_sec, llm.idle_timeout_seconds |
 | mcp | add stdio \<name\> \<command\> [args...] \| add http \<name\> \<url\> \| remove \| enable \| disable \| trust \<name\> ask\|read_only\|auto \| allow \| deny \<name\> \<glob\> \| header \| env \<name\> \<KEY\> \<value\> | mcp.servers.*, mcp.max_inline_tools |
+| agents | on \| off \| max_per_turn \<n\> \| token_budget \<n\> \| model \<name\> \| depth \<n\> | agents.enabled, agents.max_per_turn, agents.token_budget, agents.model, agents.depth |
 
 ## Models
 
