@@ -329,3 +329,27 @@ func toolProtocolValid(msgs []llm.Message) bool {
 	}
 	return true
 }
+
+// offerPlannedTools makes the MCP tools an approved plan named callable
+// functions. When the catalog is behind mcp_find_tool the plan's tools are not
+// in the tools array; the find tool resolves them, so the executing steps call
+// them directly and never search for them.
+func offerPlannedTools(cfg Config, specs []llm.ToolSpec, planned []string) (Config, []llm.ToolSpec) {
+	if len(planned) == 0 || cfg.Tools == nil {
+		return cfg, specs
+	}
+	find, ok := cfg.Tools.Get(tools.MCPFindToolName)
+	if !ok {
+		return cfg, specs
+	}
+	resolver, ok := find.(tools.PlanResolver)
+	if !ok {
+		return cfg, specs
+	}
+	extra := resolver.ResolvePlanTools(planned)
+	if len(extra) == 0 {
+		return cfg, specs
+	}
+	cfg.Tools = cfg.Tools.Add(extra...)
+	return cfg, cfg.Tools.Specs()
+}
