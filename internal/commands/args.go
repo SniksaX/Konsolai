@@ -116,6 +116,7 @@ var friendlyPaths = map[string]string{
 	"ctx":           "ui.ctx_warn_pct",
 	"timeout":       "tools.shell.default_timeout_sec",
 	"mcp":           "mcp.max_inline_tools",
+	"agents":        "agents.enabled",
 }
 
 func friendlyNames() []string {
@@ -253,6 +254,8 @@ func friendlyNext(env *Env, name string, k config.Key) []Choice {
 		return urlLevel(env, "database.url")
 	case "mcp":
 		return mcpSetLevel(env)
+	case "agents":
+		return agentsLevel(env)
 	case "emoji":
 		return boolChoices(env, "ui.strip_emoji", true)
 	case "theme":
@@ -893,4 +896,26 @@ func fileTree(*Env) []Choice {
 			Value: "--force", Description: "overwrite an existing file", Terminal: true,
 		}},
 	}}
+}
+
+// agentsLevel is /set agents: on or off for agents.enabled, then one entry
+// per other agents.* key with its value field.
+func agentsLevel(env *Env) []Choice {
+	out := boolChoices(env, "agents.enabled", false)
+	for _, name := range config.AgentsSubNames {
+		path := "agents." + name
+		if name == "model" {
+			k, _ := config.KeyByPath(path)
+			out = append(out, Choice{
+				Value:       name,
+				Description: k.Doc,
+				Next:        []Choice{textChoice(env, path, "<name>")},
+				Current:     func() string { return k.Present(envProfile(env)) },
+				Detail:      func() string { return keyDetail(env, k) },
+			})
+			continue
+		}
+		out = append(out, subScalar(env, name, path, "<n>"))
+	}
+	return out
 }
