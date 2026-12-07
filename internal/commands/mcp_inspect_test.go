@@ -156,7 +156,7 @@ func TestMCPToolsRows(t *testing.T) {
 		t.Fatalf("description kept a second line: %q", read)
 	}
 	write := lineWith(text, "write_file")
-	if !strings.Contains(write, "mutating") || !strings.Contains(write, "allowed") {
+	if !strings.Contains(write, "unclassified") || !strings.Contains(write, "allowed") {
 		t.Fatalf("write_file row %q", write)
 	}
 
@@ -205,7 +205,7 @@ func TestMCPToolsRows(t *testing.T) {
 		t.Fatalf("auto hint row %q", alpha)
 	}
 	beta := lineWith(text, "beta")
-	if !strings.Contains(beta, "mutating") || !strings.Contains(beta, "allowed") {
+	if !strings.Contains(beta, "unclassified") || !strings.Contains(beta, "allowed") {
 		t.Fatalf("auto mutating row %q", beta)
 	}
 }
