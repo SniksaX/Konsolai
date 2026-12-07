@@ -222,9 +222,12 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	if now == nil {
 		now = time.Now
 	}
-	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, StartedAt: now()}
+	// The model gets the task as written; every copy shown or stored (the
+	// result, the agent_started frame) is masked.
+	shownTask := redact.String(cfg.Task)
+	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, StartedAt: now()}
 	out := newSink(cfg.Sink, cfg.ID)
-	out.emit(event.AgentStarted{Agent: cfg.ID, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model,
+	out.emit(event.AgentStarted{Agent: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
 		StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
 	rec := &transcript{}
 	use := &usage{budget: cfg.Budget}
