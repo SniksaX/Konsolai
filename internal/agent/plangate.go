@@ -47,18 +47,34 @@ func proposePlanValid(reg *tools.Registry, msg llm.Message) bool {
 	return true
 }
 
-func mutatingSpecs(specs []llm.ToolSpec) []llm.ToolSpec {
+// mutatingSpecs narrows a step to the tools that change things. An MCP tool is
+// one of them: the plan may have been approved only to call it, so dropping it
+// would leave the model nothing to execute the plan with.
+func mutatingSpecs(specs []llm.ToolSpec, reg *tools.Registry) []llm.ToolSpec {
 	keep := map[string]bool{
 		"write_file": true, "edit_file": true, "run_shell": true,
 		"export_doc": true, "remember": true, "finish": true,
 	}
 	out := make([]llm.ToolSpec, 0, 6)
 	for _, s := range specs {
-		if keep[s.Function.Name] {
+		if keep[s.Function.Name] || mcpBackedSpec(reg, s.Function.Name) {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// mcpBackedSpec reports whether the named tool calls an MCP server.
+func mcpBackedSpec(reg *tools.Registry, name string) bool {
+	if reg == nil {
+		return false
+	}
+	t, ok := reg.Get(name)
+	if !ok {
+		return false
+	}
+	m, ok := t.(tools.MCPBacked)
+	return ok && m.MCPBacked()
 }
 
 func exportOnlySpecs(specs []llm.ToolSpec) []llm.ToolSpec {
