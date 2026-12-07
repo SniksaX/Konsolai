@@ -387,6 +387,15 @@ func maskMCPJSON(raw json.RawMessage) json.RawMessage {
 // classified read-only for its server (read_only globs or trust level).
 func (t *mcpTool) ReadOnlyTool() bool { return t.readOnly }
 
+// MCPBacked marks a tool that calls an MCP server, so the agent can keep it in
+// a step it narrows to the tools that change things.
+type MCPBacked interface {
+	MCPBacked() bool
+}
+
+// MCPBacked reports that this tool is a server's tool.
+func (t *mcpTool) MCPBacked() bool { return true }
+
 func (t *mcpTool) Prepare(rawArgs string) (Action, error) {
 	var args map[string]any
 	if strings.TrimSpace(rawArgs) != "" {
