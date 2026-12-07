@@ -1127,6 +1127,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 						}
 					case interaction.ApproveAll:
 						decision = "approved_all"
@@ -1145,6 +1146,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 						}
 					}
 				}
