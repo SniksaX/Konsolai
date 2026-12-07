@@ -21,7 +21,22 @@ func splitSetArgs(args []string) (session bool, rest []string) {
 		}
 		rest = append(rest, a)
 	}
-	return session, rest
+	return session, agentsSubKey(rest)
+}
+
+// agentsSubKey turns the /set agents level form, `agents <name> <value>`, into
+// the key path form `agents.<name> <value>` both dispatch paths already route.
+func agentsSubKey(rest []string) []string {
+	if len(rest) < 2 || rest[0] != "agents" {
+		return rest
+	}
+	name := strings.ToLower(rest[1])
+	for _, sub := range config.AgentsSubNames {
+		if name == sub {
+			return append([]string{"agents." + sub}, rest[2:]...)
+		}
+	}
+	return rest
 }
 
 // setPickerAllowed reports whether /set theme would open the interactive
