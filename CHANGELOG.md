@@ -10,11 +10,14 @@
 - Scout runs are stored in the new `agent_runs` table (migration 0018), apart from the session history: they never appear in messages, actions or turn stats and are not resumed or undone.
 - CI runs `go test -race` in its own job.
 - `--trace` writes one line with the names of the tools sent with the first model request of a tool-using turn (names only, no schemas or arguments), and one more line when a later request sends a different set; an answer turn writes no line.
+- `/set mcp readonly <server> <glob...>` (also `all`, and `--none` to clear) marks a server's tools read-only without editing config.yaml; it applies on the next request and completes server and tool names.
+- `/set mcp add` works in a live session, with no restart. `/mcp tools <name>` shows each tool's class and the reason, and prints the exact fix command (for example `/set mcp readonly billy '*'`) when tools are hidden because nothing marks them read-only.
 
 ### Changed
 - Live frames carry the server time `started_at` (`tool_started`, `tool_rejected`, `plan_shown`, `text_delta`, `question`, `turn_ended`), and `tool_started` carries the tool-call arguments, capped at 4 KiB.
 - Model probes go through the endpoint's own HTTP client.
 - The GitHub release body is the committed `docs/releases/<tag>.md` instead of generated notes.
+- A request that names an enabled MCP server whose tools are all read-only is routed to lookup, and the MCP catalog is read before routing, so a fresh session routes like a warm one.
 
 ### Fixed
 - A 429 Retry-After wait now ends as soon as the turn is cancelled, instead of sleeping out the full wait.
@@ -28,6 +31,11 @@
 - A lookup turn reached by escalating from an answer no longer fails with "lookup can only run read-only commands" when the model sends a command that writes. The command is refused and does not run, the model gets the refusal as a tool error, and the turn continues. `--trace` writes one line per refused tool call with the tool name and the reason, never the arguments.
 - A turn that escalates (answer to lookup, lookup to act) stores the user message once instead of twice, so the page no longer shows the same question twice.
 - Web page: Retry on a failed turn replays the stored user message, like Regenerate, instead of sending it again as a new message.
+- A second question in a session no longer fails on strict providers such as llama.cpp (HTTP 500 "Failed to parse tool call arguments as JSON"): replayed tool-call arguments over 200 bytes were cut into invalid JSON. Long ones are now replayed as a valid JSON object with their size and a preview. The bug exists in earlier releases too.
+- Rate limits (429): the wait was spent once per runtime, so a later 429 in a long session failed the turn and turns sharing a runtime spent each other's wait. Each call now waits for its own 429, with bounded retries, Retry-After in seconds or as an HTTP date, and the 15 s cap kept.
+- MCP: a server that starts slowly no longer gives a false "not connected" answer on the first prompt of a session. Servers warm in parallel, a server the request names is waited for up to its own timeout, and "catalog not loaded yet" is reported (to the model and by `mcp_find_tool`) when a catalog could not be read.
+- MCP: a plan that only calls MCP tools is accepted, the MCP tools a plan names are callable after approval, and a second plan after approval is refused. `mcp_find_tool` shows the exact callable names, is capped at three searches and then leaves the tools list, and a turn with three steps in a row without a new tool result or plan stops with one line.
+- Tool-call markup that a model prints as text (`<tool_call>`, `<function=`) is never shown as an answer: the model gets one nudge, then one plain line.
 
 ### Known limits
 - `agents.token_budget` is checked before each model call, so a scout can exceed it by one call.
@@ -39,6 +47,9 @@
 - The remote consent is one answer per process, not per host, so the scout model is limited to the main model's host or a loopback or private host.
 - Tool arguments and command output are not masked in live web frames: `tool_started` (arguments, target, summary), streamed `tool_output` and the tool calls and reasoning of `model_call` reach the page as produced, for the main agent and for scouts. The main agent's tool calls and reasoning are also stored unmasked in `llm_calls` and returned by the trajectory route (since v0.7.0). Messages, actions, scout runs and the trace are masked. A fix is planned for 0.8.1.
 - The model rarely chooses to start scouts on its own yet: in 9 measured runs with scouts on it started none (see [docs/performance.md](docs/performance.md)). Tuning is planned for 0.8.1.
+- `mcp_find_tool` matches only when every query word appears in a tool's name, server or description, so a natural-language query can find nothing (planned for 0.8.1).
+- A 429 wait is not shown in the Trajectory yet; only the failed call is (planned for 0.8.1).
+- When a model still prints tool-call markup after the nudge, the plain-line answer exits 0 (planned for 0.8.1).
 
 ## v0.7.5
 
