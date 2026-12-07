@@ -249,9 +249,9 @@ func newIsoRateServer(t *testing.T) (*isoRateServer, *httptest.Server) {
 	return s, srv
 }
 
-// TestRuntimeScopedRateLimitIsolation pins the one-short-wait memory to the
-// Runtime: each runtime gets its own wait, and a client on the already-waited
-// runtime does not wait again.
+// TestRuntimeScopedRateLimitIsolation: a 429 wait is never remembered across
+// calls, so each client waits for its own 429 whether or not another client on
+// the same runtime already waited.
 func TestRuntimeScopedRateLimitIsolation(t *testing.T) {
 	_, srv := newIsoRateServer(t)
 	rt1 := corestate.New(corestate.Options{})
@@ -291,13 +291,12 @@ func TestRuntimeScopedRateLimitIsolation(t *testing.T) {
 		t.Fatalf("runtime 2 waits %d, want its own wait (1)", *waitsB)
 	}
 
-	// A client sharing runtime 1 already spent its one wait: a new 429 is not
-	// waited again, so the call returns the error instead of retrying.
+	// A client sharing runtime 1 meets its own 429 and waits for it.
 	c, waitsC := newRateClient(rt1)
-	if err := completeOnce(c); err == nil {
-		t.Fatal("the shared runtime must not wait twice")
+	if err := completeOnce(c); err != nil {
+		t.Fatalf("shared runtime call: %v", err)
 	}
-	if *waitsC != 0 {
-		t.Fatalf("shared runtime waited again: %d", *waitsC)
+	if *waitsC != 1 {
+		t.Fatalf("shared runtime waits %d, want its own wait (1)", *waitsC)
 	}
 }
