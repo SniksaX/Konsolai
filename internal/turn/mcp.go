@@ -249,7 +249,7 @@ func (rt *MCPRuntime) Close() {
 
 // mcpWarmTimeout bounds how long routing waits to connect and list the
 // servers; a server that is slower is simply absent from the routing view.
-const mcpWarmTimeout = 10 * time.Second
+var mcpWarmTimeout = 10 * time.Second
 
 // WarmCatalog connects every enabled server and reads its tool list, so the
 // router and the tool builder see the same catalog a warm session has. It never
