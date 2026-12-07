@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -34,7 +35,7 @@ func agentsData(ctx context.Context, env *Env, _ []string) (result.Result, error
 	}}
 	for _, row := range rows {
 		table.Rows = append(table.Rows, []result.Cell{
-			{Text: row.id}, {Text: row.status}, {Text: fmt.Sprint(row.tokens)}, {Text: row.elapsed}, {Text: clipTask(row.task)},
+			{Text: row.id}, {Text: row.status}, {Text: fmt.Sprint(row.tokens)}, {Text: row.elapsed}, {Text: clipTask(redact.String(row.task))},
 		})
 	}
 	return result.Result{Items: []result.Item{table}}, nil
