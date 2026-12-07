@@ -34,6 +34,18 @@ A key typed before the child sets raw mode goes through the terminal's line disc
 
 In v0.8.0 only the main agent starts scouts, through its `scout` tool. Add a chat button (and a terminal form) that starts one scout with a task the user types, shown in the same Details rows and Trajectory lanes and stored in `agent_runs` like the others.
 
+## v0.8.1: mask tool arguments and command output in live events and llm_calls
+
+Live web frames reach the page as produced: `tool_started` (args, arguments, target, summary), streamed `tool_output` deltas, `file_changed` diffs and the tool calls and reasoning of `model_call`, for the main agent and for scouts. The main agent's tool calls and reasoning are also stored unmasked in `llm_calls` and returned by the trajectory route. Messages, actions, `agent_runs` and the trace are masked. Run the same redaction on these frames before they are sent (`internal/web/live.go`, `internal/web/agents.go` frameArguments, `internal/turn/trace.go` modelCallEvent and toolCallBlocks) and on the `llm_calls` row before it is stored, with a test that plants a fake key in a tool argument and in shell output and checks the live stream, the stored row and the trajectory route.
+
+## v0.8.1: turn-scoped scout lane names
+
+Scout ids restart at `a1` in every turn, and the Trajectory lanes of different turns show `a1`, `a2` again with no turn label, so two turns' scouts look alike. Name the lanes by turn (for example `turn 2 · a1`) in both the live and the reloaded view (`web/src/agents.ts` agentLanes), keeping the ids the stop route uses.
+
+## v0.8.1: the model does not choose scouts on its own
+
+In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
+
 ## v0.9: host-keyed remote consent
 
 The remote-model consent is one decision per process (`corestate.RemoteDecision`): an answer given for one host also covers another. v0.8.0 works around it for scouts by limiting `agents.model` to the main model's host or a loopback or private host. Key the decision by host, so a scout (or a fast model) on another public host asks its own question, and then lift the scout host rule.
