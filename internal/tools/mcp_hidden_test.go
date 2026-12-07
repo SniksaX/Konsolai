@@ -147,3 +147,18 @@ func TestFindToolCapsAtThreeCalls(t *testing.T) {
 		t.Fatalf("the fourth search ran:\n%s", out)
 	}
 }
+
+// TestBridgeToolsAreMCPBacked: the tools the bridge builds carry the marker the
+// agent uses to keep them in a step narrowed to the changing tools.
+func TestBridgeToolsAreMCPBacked(t *testing.T) {
+	exposed, _, err := billyBridge(config.MCPTrustAsk).Catalog(context.Background())
+	if err != nil || len(exposed) == 0 {
+		t.Fatalf("exposed %d %v", len(exposed), err)
+	}
+	for _, e := range exposed {
+		m, ok := e.Tool.(MCPBacked)
+		if !ok || !m.MCPBacked() {
+			t.Fatalf("%s is not marked MCP-backed", e.Exposed)
+		}
+	}
+}
