@@ -40,6 +40,9 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 	if cfg == nil || cfg.Client == nil {
 		return llm.Message{}, llm.Usage{}, fmt.Errorf("agent: no client")
 	}
+	if cfg.OnToolsOffered != nil {
+		cfg.OnToolsOffered(specs)
+	}
 	if !event.WantsLiveEvents(cfg.Sink) {
 		return cfg.Client.Complete(ctx, msgs, specs, opts)
 	}
