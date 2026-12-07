@@ -729,6 +729,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
 		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
+		// A lookup escalates to act once; after that (an answer turn already
+		// escalated to lookup) a mutating command is refused in place.
+		cfg.LookupRefuseInPlace = r.escalated || attempt > 0
 		err = agent.Run(ctx, cfg, sys, req.Text)
 		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) && !r.escalated && attempt == 0 {
 			r.escalated = true
