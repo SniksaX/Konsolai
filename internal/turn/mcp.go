@@ -251,15 +251,25 @@ func (rt *MCPRuntime) Close() {
 // read-only ones for lookup, the whole allowed catalog for act/build. Above the
 // inline cap it returns the single find meta-tool instead of every schema.
 func (rt *MCPRuntime) ToolsFor(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, error) {
+	extra, _, err := rt.ToolsForWithHidden(ctx, intent, remoteMain, yes, confirm)
+	return extra, err
+}
+
+// ToolsForWithHidden is ToolsFor plus what the turn does not offer and why: the
+// tools trust read_only hides in every intent, and the tools no read-only
+// (lookup) turn may call because nothing classifies them read-only. When
+// nothing is offered but something is hidden, the find meta-tool is offered so
+// the model can ask why.
+func (rt *MCPRuntime) ToolsForWithHidden(ctx context.Context, intent string, remoteMain, yes bool, confirm func(string) (bool, error)) ([]tools.Tool, []tools.MCPHidden, error) {
 	if rt == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	profile, bridge, maxInline := rt.profileSnapshot()
 	if bridge == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if intent == "answer" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if remoteMain {
 		// A private server must be confirmed before it is even asked for its
@@ -276,28 +286,40 @@ func (rt *MCPRuntime) ToolsFor(ctx context.Context, intent string, remoteMain, y
 		}
 		bridge = bridge.WithProfile(filtered)
 	}
-	exposed, err := bridge.Exposed(ctx)
+	exposed, hidden, err := bridge.Catalog(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filtered := exposed[:0]
+	lookupHidden := map[string]int{}
+	var lookupOrder []string
 	for _, e := range exposed {
 		if intent == "lookup" && !e.ReadOnly {
+			if lookupHidden[e.Server] == 0 {
+				lookupOrder = append(lookupOrder, e.Server)
+			}
+			lookupHidden[e.Server]++
 			continue
 		}
 		filtered = append(filtered, e)
 	}
+	for _, server := range lookupOrder {
+		hidden = append(hidden, tools.MCPHidden{Server: server, Count: lookupHidden[server], Reason: tools.MCPLookupHiddenReason})
+	}
 	if len(filtered) == 0 {
-		return nil, nil
+		if len(hidden) == 0 {
+			return nil, nil, nil
+		}
+		return []tools.Tool{bridge.FindToolFor(nil, hidden...)}, hidden, nil
 	}
 	if len(filtered) > maxInline {
-		return []tools.Tool{bridge.FindToolFor(filtered)}, nil
+		return []tools.Tool{bridge.FindToolFor(filtered, hidden...)}, hidden, nil
 	}
 	out := make([]tools.Tool, 0, len(filtered))
 	for _, e := range filtered {
 		out = append(out, e.Tool)
 	}
-	return out, nil
+	return out, hidden, nil
 }
 
 // Known reports a server state without connecting or listing tools. It is the
