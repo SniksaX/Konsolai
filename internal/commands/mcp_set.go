@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -114,6 +115,10 @@ func mcpAdd(env *Env, args []string, session bool) int {
 	fmt.Fprintf(env.out(), "added %s (%s, trust %s)\n", name, s.Transport, s.TrustMode())
 	if env.Runner == nil || env.Runner.MCPRuntime == nil {
 		fmt.Fprintf(env.out(), "restart required: %s connects the next time Konsolai starts\n", name)
+		return 0
+	}
+	if s.Enabled {
+		mcpPrintReadOnlyHint(context.Background(), env, name, s)
 	}
 	return 0
 }
