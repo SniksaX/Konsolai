@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -109,7 +110,14 @@ func (b mcpBody) lastToolResult() string {
 
 func (p *mcpProvider) client(t *testing.T) *llm.Client {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return p.clientOn(t, "127.0.0.1")
+}
+
+// clientOn serves the provider on the given local address, so a test can put
+// the model on a LAN address while the MCP servers stay on loopback.
+func (p *mcpProvider) clientOn(t *testing.T, host string) *llm.Client {
+	t.Helper()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			_, _ = w.Write([]byte(`{"data":[{"id":"test","max_model_len":32768}]}`))
 			return
@@ -135,7 +143,15 @@ func (p *mcpProvider) client(t *testing.T) *llm.Client {
 			"choices": []map[string]any{{"message": msg}},
 			"usage":   map[string]int{"prompt_tokens": 10, "completion_tokens": 5},
 		})
-	}))
+	})
+	l, err := net.Listen("tcp", host+":0")
+	if err != nil {
+		t.Skipf("cannot listen on %s: %v", host, err)
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	_ = srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
 	t.Cleanup(srv.Close)
 	c := llm.New(srv.URL+"/v1", "test")
 	c.PinContext(32768)
