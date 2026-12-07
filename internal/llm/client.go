@@ -1268,19 +1268,24 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 		}
 		if err != nil && lim == nil {
 			if n, ok := rateLimitSeconds(err); ok {
-				key := toolChoiceKey(c.baseURL, c.ModelID())
-				if !c.llmPolicy().RateLimited(key) && n <= 15 {
-					c.llmPolicy().MarkRateLimited(key)
+				if n > 15 {
+					return Message{}, Usage{}, fmt.Errorf("%w; the provider asked to retry in %ds, which is too long for this run; retry later or change the model", err, n)
+				}
+				// Each call spends its own bounded 429 retries: nothing is
+				// remembered across calls, so a later 429 in a long session
+				// (or on another turn of the same runtime) waits again.
+				if rateRetries < maxRateRetries {
+					rateRetries++
 					if c.onRateLimit != nil {
 						c.onRateLimit(n)
 					}
 					if werr := c.waitRateLimit(ctx, time.Duration(n)*time.Second); werr != nil {
 						return Message{}, Usage{}, werr
 					}
+					// A rate-limit retry does not use one of the normal attempts.
+					attempt--
+					skipWait = true
 					continue
-				}
-				if n > 15 {
-					return Message{}, Usage{}, fmt.Errorf("%w; the provider asked to retry in %ds, which is too long for this run; retry later or change the model", err, n)
 				}
 			}
 		}
@@ -1971,6 +1976,11 @@ func httpErrorKey(resp *http.Response, key string) error {
 	if v := strings.TrimSpace(resp.Header.Get("Retry-After")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			he.RetryAfter = n
+		} else if at, perr := http.ParseTime(v); perr == nil {
+			// An HTTP-date: the whole seconds until then, rounded up.
+			if d := time.Until(at); d > 0 {
+				he.RetryAfter = int((d + time.Second - 1) / time.Second)
+			}
 		}
 	}
 	return he
