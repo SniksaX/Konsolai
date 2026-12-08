@@ -318,7 +318,20 @@ export function sanitizeReason(value: unknown): string {
 
 // yes/no are the remote_confirm and mcp_private choices; the server maps them
 // onto approve/reject, so they must stay selectable on the page.
-const DECISIONS: ReadonlySet<string> = new Set(["approve", "reject", "approve_all", "quit", "yes", "no"]);
+// option_1 to option_4 and skip are the clarifying question's choices (v0.8.2).
+const DECISIONS: ReadonlySet<string> = new Set([
+  "approve",
+  "reject",
+  "approve_all",
+  "quit",
+  "yes",
+  "no",
+  "option_1",
+  "option_2",
+  "option_3",
+  "option_4",
+  "skip",
+]);
 const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
 
 function readChoice(value: unknown): QuestionChoice | null {
@@ -365,11 +378,16 @@ export function readQuestion(value: unknown): Question | null {
     detail: str(value["detail"]),
     choices,
   };
+  const rawOptions = value["options"];
+  const options = Array.isArray(rawOptions)
+    ? rawOptions.filter((option): option is string => typeof option === "string")
+    : [];
+  const withOptions: Question = options.length > 0 ? { ...question, options } : question;
   const fallback = str(value["default"]).trim();
   if (fallback.length > 0) {
-    return { ...question, default: fallback };
+    return { ...withOptions, default: fallback };
   }
-  return question;
+  return withOptions;
 }
 
 /**
