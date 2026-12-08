@@ -645,12 +645,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		// cache and tool options, and only the MCP tools this turn already
 		// passed through the parent's gates.
 		if scouts == nil && r.Profile.AgentsOn() {
-			scouts = r.beginScouts(client, r.scoutBase(scout.Config{
+			scouts = r.beginScouts(ctx, client, r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
 				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent,
-			}, r.servingModel(ctx, client, "main")))
+			}, r.servingModel(ctx, client, "main")), mem, sessionID)
 		}
 		var scoutNames []string
 		if scouts != nil {
