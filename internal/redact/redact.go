@@ -144,9 +144,116 @@ func secretLookingValue(raw string) bool {
 	return digitOrSymbol
 }
 
+// keyNameParts are the secret key names, matched against one part of a key
+// split on _, - and . (DB_PASSWORD, x-api-key, my.service.password).
+var keyNameParts = map[string]bool{
+	"password": true, "passwd": true, "pwd": true, "secret": true, "token": true,
+	"apikey": true, "auth": true,
+}
+
+// keyNamePairs are the two-part secret key names (api_key, private_key);
+// client_secret, access_token and refresh_token match by their last part.
+var keyNamePairs = map[string]bool{"api_key": true, "private_key": true}
+
+// SecretKeyName reports whether a key names a secret: password, passwd, pwd,
+// secret, client_secret, token, access_token, refresh_token, api_key, apikey,
+// private_key or auth, in any case, alone or as one part of a longer key. A
+// camelCase word such as tokenCount or sessionKey is one part and does not
+// match; apiKey does.
+func SecretKeyName(key string) bool {
+	key = strings.ToLower(strings.Trim(key, "\"'`"))
+	if key == "" {
+		return false
+	}
+	parts := strings.FieldsFunc(key, func(r rune) bool { return r == '_' || r == '-' || r == '.' })
+	for i, p := range parts {
+		if keyNameParts[p] {
+			return true
+		}
+		if i > 0 && keyNamePairs[parts[i-1]+"_"+p] {
+			return true
+		}
+	}
+	return false
+}
+
+// keyNameRe finds `key = value` and `key: value` with an optionally quoted key.
+// The value is a quoted string or one bare token; the caller decides whether
+// it is a literal.
+var keyNameRe = regexp.MustCompile(`(["']?)([A-Za-z0-9_.-]*[A-Za-z0-9])(["']?)(\s*)([=:])(\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;(){}\[\]]+)`)
+
+// dottedReference is an identifier path such as req.Token or cfg.Secret.
+var dottedReference = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$`)
+
+// maskKeyNames masks the literal value after a secret key name, whatever its
+// shape. A call (getPassword()), an identifier path (req.Token), a comparison
+// (==, =>) or a Go := assignment is left alone.
+func maskKeyNames(s string) string {
+	locs := keyNameRe.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		start, end := loc[0], loc[1]
+		key := s[loc[4]:loc[5]]
+		op := s[loc[10]:loc[11]]
+		value := s[loc[14]:loc[15]]
+		// The key must start at a word boundary.
+		if start > 0 {
+			if c := s[start-1]; c == '_' || c == '-' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+				continue
+			}
+		}
+		if !SecretKeyName(key) || strings.HasPrefix(strings.Trim(value, "\"'"), "[REDACTED") {
+			continue
+		}
+		if op == ":" && start > 0 && s[start-1] == ':' {
+			continue
+		}
+		if op == "=" && start > 0 && strings.ContainsRune("!<>=:", rune(s[loc[6]-1])) && loc[6] == loc[8] {
+			continue
+		}
+		quoted := value[0] == '"' || value[0] == '\''
+		if !quoted {
+			first := value[0]
+			if (op == "=" && (first == '=' || first == '>')) || (op == ":" && (first == '=' || first == ':')) {
+				continue
+			}
+			if end < len(s) && s[end] == '(' {
+				continue
+			}
+			if dottedReference.MatchString(value) {
+				continue
+			}
+			// An empty value keyword is not a secret.
+			switch strings.ToLower(value) {
+			case "nil", "null", "none", "undefined":
+				continue
+			}
+		}
+		masked := "[REDACTED:kv]"
+		if quoted {
+			masked = value[:1] + masked + value[:1]
+		}
+		b.WriteString(s[last:loc[14]])
+		b.WriteString(masked)
+		last = end
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
 func String(s string) string {
 	for _, r := range rules {
 		if r.name == "kv" {
+			// Secret key names first: their literal values go whatever the
+			// shape. A value an earlier shape rule already masked is kept.
+			s = maskKeyNames(s)
 			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 				sub := r.re.FindStringSubmatch(m)
 				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
@@ -203,13 +310,41 @@ func redactObject(raw []byte) []byte {
 		return raw
 	}
 	for k, v := range obj {
-		obj[k] = json.RawMessage(JSON(v))
+		masked := JSON(v)
+		if SecretKeyName(k) && jsonLiteral(v) && !wholeMarker(masked) {
+			masked = []byte(`"[REDACTED:kv]"`)
+		}
+		obj[k] = json.RawMessage(masked)
 	}
 	b, err := json.Marshal(obj)
 	if err != nil {
 		return raw
 	}
 	return b
+}
+
+// jsonLiteral reports a JSON string, number or boolean (not null, an object or
+// an array).
+func jsonLiteral(v json.RawMessage) bool {
+	v = bytes.TrimSpace(v)
+	if len(v) == 0 {
+		return false
+	}
+	switch v[0] {
+	case '{', '[', 'n':
+		return false
+	}
+	return true
+}
+
+// wholeMarker reports a JSON string that is one redaction marker, such as
+// "[REDACTED:sk]": a shape rule already masked the whole value.
+func wholeMarker(v []byte) bool {
+	var str string
+	if json.Unmarshal(v, &str) != nil {
+		return false
+	}
+	return strings.HasPrefix(str, "[REDACTED:") && strings.HasSuffix(str, "]") && !strings.ContainsAny(str, " \n")
 }
 
 func redactArray(raw []byte) []byte {
