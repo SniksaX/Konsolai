@@ -1,0 +1,23 @@
+# v0.8.2 clarifying question eval: one prompt per line, "<label>: <prompt>".
+# clear prompts have one obvious reading; ambiguous prompts have several
+# plausible readings where a wrong guess would cost real work.
+clear: Add a function add(a, b int) int to math.go that returns a plus b.
+clear: Create a .gitignore file that ignores the bin/ directory and *.log files.
+clear: Write a README.md with the title "Todo service" and one line describing it as a small HTTP API.
+clear: Add a unit test in math_test.go that checks add(2, 3) returns 5.
+clear: Create a Makefile with a test target that runs go test ./...
+clear: Create hello.py that prints "hello, world" when run.
+clear: Add a LICENSE file with the MIT license text and the year 2026.
+clear: Create config.example.json with the keys "port" set to 8080 and "debug" set to false.
+clear: Write a shell script build.sh that runs go build -o bin/app . and exits on the first error.
+clear: Create a Go file version.go in package main with a const Version = "1.0.0".
+ambiguous: Make the app faster.
+ambiguous: Add authentication.
+ambiguous: Clean up the project.
+ambiguous: Add logging.
+ambiguous: Set up a database for the app.
+ambiguous: Add caching.
+ambiguous: Make the API more secure.
+ambiguous: Add a config system.
+ambiguous: Migrate the tests.
+ambiguous: Add support for plugins.
