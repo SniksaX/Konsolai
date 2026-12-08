@@ -24,6 +24,9 @@ func maskLiveEvent(e event.Event) event.Event {
 	case event.ToolRejected:
 		typed.Args = redact.String(typed.Args)
 		return typed
+	case event.PlanProgress:
+		typed.Note = redact.String(typed.Note)
+		return typed
 	}
 	return e
 }
