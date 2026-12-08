@@ -9,10 +9,12 @@
 // while the turn runs and after a reload.
 
 import {
+  CLARIFY_TOOL,
   answerFooterFacts,
   buildAnswerView,
   narrationEntriesFromMessages,
 } from "./answerView.ts";
+import { clarifyAnswerFromOutput } from "./clarify.ts";
 import type { AnswerFooterFacts, FileChangeLike, TurnAnswerView } from "./answerView.ts";
 import type { LiveState } from "./live.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnOutcome, TurnStatsDetail } from "./types.ts";
@@ -27,6 +29,12 @@ export interface ConversationInput {
   readonly turnActive: boolean;
   /** Wall clock for the running header (ticks once a second). */
   readonly now: number;
+}
+
+/** StoredClarify is the answered clarifying question of a stored turn (v0.8.3). */
+export interface StoredClarify {
+  readonly question: string;
+  readonly answer: string;
 }
 
 /** StoredPlan is the plan line of a stored turn (from its propose_plan row). */
@@ -56,6 +64,8 @@ export interface TurnView {
   /** The footer under the answer; null while running and without an answer. */
   readonly footer: AnswerFooterFacts | null;
   readonly plan: StoredPlan | null;
+  /** v0.8.3: the answered clarifying question, for its line after a reload. */
+  readonly clarify: StoredClarify | null;
   /** Muted notes of the turn (an internal reminder sent to the agent). */
   readonly notes: readonly string[];
   /** The last turn of the conversation (Regenerate lives there). */
@@ -191,6 +201,14 @@ function storedChangeLike(change: FileChange): FileChangeLike {
   };
 }
 
+function storedClarify(actions: readonly SessionAction[]): StoredClarify | null {
+  const call = actions.find((action) => text(action.tool).trim() === CLARIFY_TOOL && action.is_error !== true);
+  if (call === undefined) {
+    return null;
+  }
+  return { question: text(call.target).trim(), answer: clarifyAnswerFromOutput(call.output) };
+}
+
 function storedPlan(actions: readonly SessionAction[]): StoredPlan | null {
   const plan = [...actions].reverse().find((action) => text(action.tool).trim() === "propose_plan");
   if (plan === undefined) {
@@ -280,6 +298,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
         })
       : null,
     plan: storedPlan(turn.actions),
+    clarify: storedClarify(turn.actions),
     notes: turn.notes,
     last,
   };
@@ -373,6 +392,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
           })
         : null,
     plan: null,
+    clarify: null,
     notes: [],
     last,
   };
