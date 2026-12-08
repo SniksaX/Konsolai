@@ -137,6 +137,15 @@ export function decisionLabel(decision: Decision): string {
   if (decision === "reject" || decision === "no") {
     return decision === "no" ? "No" : "Reject";
   }
+  if (decision === "skip") {
+    return "Skipped";
+  }
+  if (decision === "option_4") {
+    return "Something else";
+  }
+  if (decision === "option_1" || decision === "option_2" || decision === "option_3") {
+    return `Option ${decision.slice(-1)}`;
+  }
   return "Quit";
 }
 
