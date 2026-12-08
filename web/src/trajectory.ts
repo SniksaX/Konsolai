@@ -178,6 +178,7 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
     step,
     schema: text(record["schema"]).trim().length > 0 ? text(record["schema"]).trim() : null,
     result_preview: text(record["result_preview"]).trim().length > 0 ? text(record["result_preview"]) : null,
+    ...(text(record["description"]).trim().length > 0 ? { description: text(record["description"]).trim() } : {}),
     timing: readTrajectoryTiming(record["timing"]),
     reasoning: text(record["reasoning"]).trim().length > 0 ? text(record["reasoning"]) : null,
     tool_calls: readTrajectoryToolCalls(record["tool_calls"]),
