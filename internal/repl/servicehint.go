@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 // replServiceHint decorates the REPL confirmer with the B6 local-service
@@ -19,6 +20,19 @@ type replServiceHint struct {
 // newServiceHintConfirmer wraps one confirmer with the local-service hint.
 func newServiceHintConfirmer(inner agent.Confirmer, read func(context.Context, string) (string, error)) agent.Confirmer {
 	return &replServiceHint{Confirmer: inner, read: read}
+}
+
+// AskClarification asks the model's clarifying question through the REPL's
+// terminal interactor; the REPL always has someone to answer.
+func (h *replServiceHint) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {
+	if h == nil {
+		return agent.ClarifyAnswer{NonInteractive: true}, nil
+	}
+	ask, ok := h.Confirmer.(interaction.Interactor)
+	if !ok {
+		return agent.ClarifyAnswer{NonInteractive: true}, nil
+	}
+	return agent.AskClarificationVia(context.Background(), ask, question, options)
 }
 
 // ConfirmServiceHint asks the ONE question for a check command that cannot reach
