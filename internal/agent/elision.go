@@ -369,6 +369,23 @@ func lastUserTask(msgs []llm.Message, task string) int {
 	return idx
 }
 
+// trimResultKeep is how many bytes of an older tool result survive the
+// emergency trim.
+const trimResultKeep = 400
+
+// elideToolResult shortens a tool result to about keep bytes, on a character
+// boundary, and appends how many bytes were left out.
+func elideToolResult(content string, keep int) string {
+	if len(content) <= keep {
+		return content
+	}
+	cut := keep
+	for cut > 0 && !utf8.RuneStart(content[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s\n[elided: %d bytes]", content[:cut], len(content)-cut)
+}
+
 func aggressiveTrim(msgs []llm.Message, userIdx int) []llm.Message {
 	if len(msgs) == 0 {
 		return msgs
@@ -416,13 +433,22 @@ func aggressiveTrim(msgs []llm.Message, userIdx int) []llm.Message {
 			break
 		}
 	}
+	// The newest tool result is what the model is acting on: it stays whole.
+	// Older kept results are shortened and say so.
+	newest := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleTool {
+			newest = i
+			break
+		}
+	}
 	out := make([]llm.Message, 0, len(msgs))
 	for i, m := range msgs {
 		if !keep[i] {
 			continue
 		}
-		if m.Role == llm.RoleTool && len(m.Content) > 400 {
-			m.Content = m.Content[:400]
+		if m.Role == llm.RoleTool && i != newest {
+			m.Content = elideToolResult(m.Content, trimResultKeep)
 		}
 		out = append(out, m)
 	}
