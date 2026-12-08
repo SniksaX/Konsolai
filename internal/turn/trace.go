@@ -9,6 +9,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -133,7 +134,7 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 		Model:         trace.Model,
 		StartedAt:     trace.StartedAt,
 		DurationMS:    int64(trace.Duration / time.Millisecond),
-		ReasoningText: trace.ReasoningText,
+		ReasoningText: redact.String(trace.ReasoningText),
 	}
 	if trace.HaveFirst {
 		ms := int64(trace.FirstToken / time.Millisecond)
@@ -200,7 +201,7 @@ func modelCallEvent(trace llm.CallTrace) event.ModelCall {
 		Model:      trace.Model,
 		StartedAt:  trace.StartedAt.UTC().Format(time.RFC3339),
 		DurationMS: int64(trace.Duration / time.Millisecond),
-		Reasoning:  trace.ReasoningText,
+		Reasoning:  redact.String(trace.ReasoningText),
 		ToolCalls:  toolCallBlocks(trace.ToolCalls),
 	}
 	if trace.HaveFirst {
@@ -227,10 +228,12 @@ func modelCallEvent(trace llm.CallTrace) event.ModelCall {
 }
 
 // toolCallBlocks converts the provider-returned calls to the page block shape.
+// The arguments are masked here, once, so the live frame and the stored
+// llm_calls row never carry a secret the model put in a call.
 func toolCallBlocks(calls []llm.ToolCall) []event.ToolCallBlock {
 	out := make([]event.ToolCallBlock, 0, len(calls))
 	for _, c := range calls {
-		out = append(out, event.ToolCallBlock{ID: c.ID, Name: c.Function.Name, Arguments: c.Function.Arguments})
+		out = append(out, event.ToolCallBlock{ID: c.ID, Name: c.Function.Name, Arguments: string(redact.JSON([]byte(c.Function.Arguments)))})
 	}
 	return out
 }
