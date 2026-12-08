@@ -1,3 +1,21 @@
+## v0.8.3
+
+### Added
+- Call descriptions: every built-in tool takes an optional `description`, a short plain-text label for the call such as "Inspect repo layout" (trimmed, at most 80 characters, masked like the other arguments). Every other field is still decoded strictly; MCP tools do not get it. It travels on `tool_started` and the stored action, and the web page shows it in the chat row and the Trajectory, falling back to the summary when the model gives none.
+- `ask_clarification` is offered only until the first call that changes something (a write, an edit, a mutating command or a mutating MCP tool); after that it leaves the tools array.
+- Web transcript: one shared collapsible text block for work rows, the Trajectory inspector, MCP results and question previews. The model's reasoning shows as a collapsed "Thinking" block with its first line in the header (new live frame `reasoning_delta`, masked, web only). A failed step opens itself and the turn header offers "Jump to error". Command rows show a status dot, the folder the command ran in, the command with Copy, the output, the exit code and the duration. Runs of consecutive reads, listings or searches fold into one line ("Read 4 files") that opens to each row. Edits show their diff inline, collapsed. MCP results that are JSON rows show as a table. A turn's 429 waits are one collapsed row. The Trajectory uses CodeBlock and DiffBlock and puts long text in a scroll box. Keys: j and k move between rows, Enter opens or closes one, / searches inside the turn. Running rows show a live timer.
+- To-do panel: once a plan is approved the model can report each step with the new `plan_progress(step, status)` tool (in_progress, done, failed or skipped; step is the 1-based step number, an unknown step is refused). Konsolai marks step 1 in progress on approval. The web page docks the steps above the composer with "N in progress, M pending", a spinner on the current step, done steps folded into "K done", a failed step open in red, the time per step and in total, the full text on hover and a click that jumps to the step's rows; an activity line above it names the current step and its elapsed time. At the end of the turn a step the model never closed reads "not reported", never done. The plan and its progress are in the active turn snapshot (`plan`, `plan_progress`), so the panel survives a reload and shows in a second tab. New live frame `plan_progress`.
+- Cache hit rate: when the provider sends `usage.prompt_tokens_details.cached_tokens` it is stored and shown per call in the Trajectory ("Cache hit 75%") and for the running turn on the page. `model_call` frames carry `cached_tokens` when known and the model's `context_window`.
+- Status bar under the composer on the web page: turns, steps, tokens per second, total tokens, cache hit rate and context fill (the last prompt over the context window).
+- Database migration 0020 adds one nullable column, `llm_calls.cached_tokens`, applied at start. Older rows keep it empty.
+
+### Fixed
+- `--plain` turns the spinner off.
+
+### Known limits
+- The live replay ring keeps the last 4096 frames of a turn; a page that reattaches late in a very long turn misses the earliest rows and reasoning until the turn is stored.
+- The REPL transcript does not show descriptions, reasoning or the to-do list yet.
+
 ## v0.8.2
 
 ### Added
