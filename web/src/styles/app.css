@@ -1857,6 +1857,8 @@ kbd.kbd {
 
 .inspector__body {
   overflow-x: hidden;
+  max-height: 360px;
+  overflow-y: auto;
   padding: 12px;
   color: var(--text-soft);
   background: var(--well);
