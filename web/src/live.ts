@@ -50,6 +50,8 @@ export interface LiveActivity {
   readonly path?: string;
   /** 0.7.1 A15: the process exit status reported by tool_finished. */
   readonly exitCode?: number | null;
+  /** v0.8.3: the model's short description of the call. */
+  readonly description?: string;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -1250,6 +1252,7 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
   const summary = str(data["summary"]).trim() || tool;
   const target = str(data["target"]).trim();
   const path = str(data["path"]).trim();
+  const description = str(data["description"]).trim();
   return {
     id,
     tool,
@@ -1261,6 +1264,7 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
     inPlan: data["in_plan"] === true,
     ...(target.length > 0 ? { target } : {}),
     ...(path.length > 0 ? { path } : {}),
+    ...(description.length > 0 ? { description } : {}),
   };
 }
 
@@ -1478,6 +1482,7 @@ function applyFrame(
           iso(started.startedAtMs),
         ),
         schema: activity.tool,
+        ...(activity.description !== undefined ? { description: activity.description } : {}),
       };
       return {
         ...flushed,
