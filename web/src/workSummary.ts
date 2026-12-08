@@ -111,6 +111,8 @@ export interface SummaryCommand {
   /** Formatted duration, "" when the command never ran. */
   readonly duration: string;
   readonly reason: string;
+  /** Blocked, denied or rejected before it ran: the reason is shown beside it. */
+  readonly refused?: boolean;
 }
 
 /** summaryCommands lists the turn's shell commands in order. */
@@ -124,5 +126,8 @@ export function summaryCommands(rows: readonly WorkRow[]): readonly SummaryComma
       tone: row.status === "ok" ? "ok" : row.status === "waiting" || row.status === "running" ? "muted" : "bad",
       duration: row.meta ?? "",
       reason: row.reason ?? "",
+      ...(row.status === "blocked" || row.status === "denied" || (row.status === "error" && row.exitCode === undefined && (row.reason ?? "").length > 0)
+        ? { refused: true }
+        : {}),
     }));
 }
