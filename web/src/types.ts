@@ -137,6 +137,8 @@ export interface TurnStatsDetail {
   readonly model_calls?: number;
   readonly actions?: number;
   readonly files_changed?: number;
+  /** v0.8.3: the 429 waits of the turn's model calls; absent when none. */
+  readonly rate_limits?: readonly TrajectoryRateLimit[];
 }
 
 export interface SessionAction {
@@ -172,6 +174,8 @@ export interface SessionAction {
   readonly waiting?: boolean;
   /** v0.8.3: the model's short description of the call, when it gave one. */
   readonly description?: string;
+  /** v0.8.3: the folder a shell call named; absent for the workspace root. */
+  readonly cwd?: string;
 }
 
 export interface FileChange {
@@ -608,7 +612,8 @@ export type WireEventType =
   | "tool_output"
   | "model_call"
   | "agent_started"
-  | "agent_ended";
+  | "agent_ended"
+  | "reasoning_delta";
 
 export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
 
@@ -632,9 +637,16 @@ export interface StreamEventMap {
   readonly model_call: ModelCallData;
   readonly agent_started: AgentStartedData;
   readonly agent_ended: AgentEndedData;
+  readonly reasoning_delta: ReasoningDeltaData;
   readonly question: QuestionData;
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** v0.8.3: one coalesced, masked piece of the model's reasoning. */
+export interface ReasoningDeltaData {
+  readonly delta: string;
+  readonly agent?: string;
 }
 
 /** v0.8 R13: coalesced model-call progress for one running turn. */
