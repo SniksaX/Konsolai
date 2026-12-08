@@ -757,6 +757,8 @@ export interface RegenerateInfo {
 
 export interface RegenerateRequest {
   readonly undo_files: boolean;
+  /** The composer's model for the replayed turn; omitted keeps the main model. */
+  readonly model?: string;
 }
 
 /** v0.8 R3: PATCH /api/sessions/{id} accepts either or both fields. */
