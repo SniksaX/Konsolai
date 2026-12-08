@@ -38,8 +38,15 @@ import type { SummaryCommand, SummaryFile } from "../workSummary";
 import { applyMention, mentionAt, mentionFiles, mentionSegments, readMentions } from "../mention";
 import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import "../styles.css";
-import { CodeBlock, MarkdownBlock } from "./CodeBlock";
+import { CodeBlock, CopyButton, MarkdownBlock } from "./CodeBlock";
 import { CommandResults } from "./CommandResultView";
+import { CollapsibleText } from "./CollapsibleText";
+import { DiffBlock } from "./DiffBlock";
+import { ToolResult } from "./ToolResult";
+import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
+import type { WorkRowGroup } from "../transcript";
+import { rateLimitSpanText } from "../trajectory";
+import { formatDurationShort } from "../answerView";
 import {
   IconAssistant,
   IconChevron,
@@ -51,6 +58,7 @@ import {
   IconInfo,
   IconRegenerate,
   IconRoute,
+  IconSearch,
   IconSend,
   IconStop,
   IconTool,
@@ -655,7 +663,7 @@ function QuestionCard({
       {detail.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
         <div className="question-preview">
           <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
-          <pre className="card__detail card__detail--scroll">{numbered ? numberedPreview(detail) : detail}</pre>
+          <CollapsibleText text={numbered ? numberedPreview(detail) : detail} label="preview" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} />
         </div>
       ) : null}
       {localService ? (
@@ -925,16 +933,26 @@ type OpenFile = (path: string, lineStart: number | null, lineEnd: number | null)
 
 function WorkRowLine({
   row,
+  now,
   onOpenFile,
   onFocusRunning,
 }: {
   readonly row: WorkRow;
+  /** v0.8.3: the clock for a running row's live timer. */
+  readonly now?: number;
   readonly onOpenFile?: OpenFile;
   readonly onFocusRunning?: () => void;
 }): React.ReactElement {
-  const [expanded, setExpanded] = React.useState(false);
-  const [showAll, setShowAll] = React.useState(false);
-  const detailLines = row.detail.length > 0 ? row.detail.split("\n") : [];
+  const failed = rowFailed(row);
+  // v0.8.3: an error opens itself, also when the row fails while shown.
+  const [expanded, setExpanded] = React.useState(failed);
+  const wasFailed = React.useRef(failed);
+  React.useEffect(() => {
+    if (failed && !wasFailed.current) {
+      setExpanded(true);
+    }
+    wasFailed.current = failed;
+  }, [failed]);
   if (row.narration === true) {
     return (
       <li>
@@ -942,6 +960,14 @@ function WorkRowLine({
       </li>
     );
   }
+  const hasDiff = typeof row.diff === "string" && row.diff.length > 0;
+  const expandable = row.detail.length > 0 || hasDiff;
+  const toggle = (): void => {
+    if (expandable) {
+      setExpanded((value) => !value);
+    }
+  };
+  const command = row.kind === "run";
   const linked = row.filePath !== undefined && row.filePath.length > 0 && onOpenFile !== undefined;
   const className = cx("work-row", `work-row--${row.kind}`, `work-row--${row.status}`);
   const target = linked ? (
@@ -956,14 +982,23 @@ function WorkRowLine({
     >
       {row.target}
     </button>
+  ) : command ? (
+    <code className="work-row__command">
+      <span className="work-row__target">{row.target}</span>
+    </code>
   ) : (
     <span className="work-row__target">{row.target}</span>
   );
+  const elapsed =
+    row.running && typeof row.startedAtMs === "number" && typeof now === "number" && Number.isFinite(now)
+      ? formatDurationShort(Math.max(0, now - row.startedAtMs))
+      : "";
   const facts = (
     <>
       {row.added !== undefined ? <span className="work-row__added">+{row.added}</span> : null}
       {row.removed !== undefined ? <span className="work-row__removed">−{row.removed}</span> : null}
       {row.meta !== undefined ? <span className="work-row__meta">{row.meta}</span> : null}
+      {elapsed.length > 0 ? <span className="work-row__timer">{elapsed}</span> : null}
       {row.chip !== undefined ? (
         <span className={cx("work-row__chip", `work-row__chip--${row.status}`)} title={row.reason}>
           {row.chip}
@@ -975,25 +1010,39 @@ function WorkRowLine({
       ) : null}
     </>
   );
-  const expandable = detailLines.length > 0;
   return (
     <li>
-      <div className={className}>
+      <div
+        className={className}
+        id={rowDomId(rowKey(row))}
+        data-row-nav=""
+        tabIndex={0}
+        onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+          if (event.key === "Enter" && event.target === event.currentTarget) {
+            event.preventDefault();
+            toggle();
+          }
+        }}
+      >
         {expandable ? (
           <button
             type="button"
             className="work-row__toggle"
             aria-expanded={expanded}
             aria-label={expanded ? `Hide the output of ${row.target}` : `Show the output of ${row.target}`}
-            onClick={() => {
-              setExpanded((value) => !value);
-            }}
+            onClick={toggle}
           >
             <IconChevron className={cx("chevron", expanded && "chevron--open")} />
           </button>
         ) : (
           <span className="work-row__toggle work-row__toggle--empty" aria-hidden="true" />
         )}
+        {command ? <span className={cx("work-row__dot", `work-row__dot--${row.status}`)} aria-hidden="true" /> : null}
+        {command && row.cwd !== undefined && row.cwd.length > 0 ? (
+          <span className="work-row__cwd" title={`Ran in ${row.cwd}`}>
+            <IconFolder size={11} /> {row.cwd}
+          </span>
+        ) : null}
         {row.description !== undefined ? (
           // v0.8.3: the model's description reads first; the target stays as
           // a muted hint (and the file link).
@@ -1008,25 +1057,111 @@ function WorkRowLine({
           <span className="work-row__verb">{row.verb}</span>
         )}
         {target}
+        {command && row.command.length > 0 ? <CopyButton text={row.command} label="Copy command" /> : null}
         {facts}
       </div>
-      {expanded && expandable ? (
-        <>
-          <pre className="work-row__detail">{showAll ? detailLines.join("\n") : detailLines.slice(0, 40).join("\n")}</pre>
-          {detailLines.length > 40 ? (
-            <button
-              type="button"
-              className="button button--ghost button--small"
-              onClick={() => {
-                setShowAll((value) => !value);
-              }}
-            >
-              {showAll ? "Show less" : `Show all ${detailLines.length} lines`}
-            </button>
-          ) : null}
-        </>
+      {expanded && row.detail.length > 0 ? (
+        row.mcp === true ? (
+          <ToolResult text={row.detail} bodyClassName="work-row__detail" />
+        ) : (
+          <CollapsibleText text={row.detail} label="lines" bodyClassName="work-row__detail" maxLines={40} maxChars={16000} />
+        )
+      ) : null}
+      {expanded && hasDiff ? (
+        <div className="work-row__diff">
+          <DiffBlock diff={row.diff ?? ""} path={row.filePath ?? row.target} truncated={row.diffTruncated === true} />
+        </div>
       ) : null}
     </li>
+  );
+}
+
+/** WorkGroupLine is a run of same-kind rows ("Read 4 files"), opened to show each. */
+function WorkGroupLine({
+  group,
+  now,
+  onOpenFile,
+}: {
+  readonly group: WorkRowGroup;
+  readonly now?: number;
+  readonly onOpenFile?: OpenFile;
+}): React.ReactElement {
+  const [open, setOpen] = React.useState(false);
+  const toggle = (): void => {
+    setOpen((value) => !value);
+  };
+  return (
+    <li className="work-group">
+      <div
+        className={cx("work-row", "work-row--group", `work-row--${group.kind}`)}
+        id={rowDomId(group.id)}
+        data-row-nav=""
+        tabIndex={0}
+        onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+          if (event.key === "Enter" && event.target === event.currentTarget) {
+            event.preventDefault();
+            toggle();
+          }
+        }}
+      >
+        <button type="button" className="work-row__toggle" aria-expanded={open} aria-label={open ? `Hide: ${group.label}` : `Show: ${group.label}`} onClick={toggle}>
+          <IconChevron className={cx("chevron", open && "chevron--open")} />
+        </button>
+        <span className="work-row__verb work-group__label">{group.label}</span>
+        <span className="work-row__target work-group__names">{group.rows.map((row) => row.target).join(", ")}</span>
+      </div>
+      {open ? (
+        <ul className="work-group__rows">
+          {group.rows.map((row) => (
+            <WorkRowLine key={row.id} row={row} {...(now !== undefined ? { now } : {})} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** ThinkingBlock is the live reasoning, collapsed, its first line in the header. */
+function ThinkingBlock({ text }: { readonly text: string }): React.ReactElement | null {
+  const [open, setOpen] = React.useState(false);
+  if (text.trim().length === 0) {
+    return null;
+  }
+  return (
+    <div className="thinking">
+      <button
+        type="button"
+        className="thinking__head"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((value) => !value);
+        }}
+      >
+        <IconChevron className={cx("chevron", open && "chevron--open")} />
+        <span className="thinking__label">Thinking</span>
+        <span className="thinking__line">{thinkingHeadline(text)}</span>
+      </button>
+      {open ? <CollapsibleText text={text} label="thinking" bodyClassName="thinking__body" maxLines={40} /> : null}
+    </div>
+  );
+}
+
+/** RateLimitRow is the turn's 429 waits as one collapsed row. */
+function RateLimitRow({ spans }: { readonly spans: TurnAnswerView["rateLimits"] }): React.ReactElement | null {
+  if (spans.length === 0) {
+    return null;
+  }
+  return (
+    <details className="work-limits">
+      <summary className="work-limits__summary">
+        <IconClock /> {rateLimitSummary(spans)}
+      </summary>
+      <ul className="work-limits__list">
+        {spans.map((span, index) => (
+          <li key={`${span.attempt}-${index}`}>{rateLimitSpanText(span)}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -1160,6 +1295,7 @@ export function WorkCard({
   defaultOpen,
   leading,
   children,
+  now,
 }: {
   readonly view: TurnAnswerView;
   readonly files: readonly SummaryFile[];
@@ -1174,8 +1310,30 @@ export function WorkCard({
   readonly leading?: React.ReactNode;
   /** Cards after the rows: a pending question or plan. */
   readonly children?: React.ReactNode;
+  /** v0.8.3: the clock for running rows' live timers. */
+  readonly now?: number;
 }): React.ReactElement | null {
   const [open, setOpen] = React.useState(defaultOpen ?? (view.header.running || view.header.chip === "failed"));
+  // v0.8.3: "/" opens a search inside the turn; null is closed.
+  const [query, setQuery] = React.useState<string | null>(null);
+  const sectionRef = React.useRef<HTMLElement | null>(null);
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
+  const pendingJump = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (query !== null) {
+      searchRef.current?.focus();
+    }
+  }, [query !== null]);
+  React.useEffect(() => {
+    const id = pendingJump.current;
+    if (id === null || !open) {
+      return;
+    }
+    pendingJump.current = null;
+    const target = typeof document !== "undefined" ? document.getElementById(rowDomId(id)) : null;
+    target?.scrollIntoView({ block: "center" });
+    target?.focus();
+  });
   const userToggled = React.useRef(false);
   const wasRunning = React.useRef(view.header.running);
   React.useEffect(() => {
@@ -1200,6 +1358,40 @@ export function WorkCard({
     return null;
   }
   const currentAction = view.visibleRows.some((row) => row.target === view.header.currentAction) ? "" : view.header.currentAction;
+  const failedRow = firstFailedRow(view.rows);
+  const shownRows = filterWorkRows(open && !view.header.running ? view.rows : view.visibleRows, query ?? "");
+  const items = groupWorkRows(shownRows);
+  const jumpToError = (): void => {
+    if (failedRow === null) {
+      return;
+    }
+    userToggled.current = true;
+    pendingJump.current = rowKey(failedRow);
+    setQuery(null);
+    setOpen(true);
+  };
+  const onBodyKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement | null;
+    const typing = target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+    if (typing || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key === "/") {
+      event.preventDefault();
+      setQuery((value) => value ?? "");
+      return;
+    }
+    if (event.key !== "j" && event.key !== "k") {
+      return;
+    }
+    const nav = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-row-nav]") ?? []);
+    if (nav.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    const current = nav.findIndex((element) => element === document.activeElement || element.contains(document.activeElement));
+    nav[nextNavIndex(current, nav.length, event.key)]?.focus();
+  };
   const hasSummary = (files.length > 0 || commands.length > 0) && !view.header.running;
   const summary = hasSummary ? (
     <div className="work-summary">
@@ -1215,7 +1407,8 @@ export function WorkCard({
     </div>
   ) : null;
   return (
-    <section className={cx("work", `work--${view.header.chip}`)} aria-label="Work">
+    <section className={cx("work", `work--${view.header.chip}`)} aria-label="Work" ref={sectionRef}>
+      <div className="work__head">
       <button
         type="button"
         className="work__header"
@@ -1230,9 +1423,54 @@ export function WorkCard({
         <span className={cx("work-chip", `work-chip--${view.header.chip}`)}>{chipLabel(view.header.chip)}</span>
         {currentAction.length > 0 ? <span className="work__current">{currentAction}</span> : null}
       </button>
+      {failedRow !== null ? (
+        <button type="button" className="button button--ghost button--small work__jump" onClick={jumpToError}>
+          <IconWarning /> Jump to error
+        </button>
+      ) : null}
+      {view.rows.length > 1 ? (
+        <button
+          type="button"
+          className="button button--ghost button--small work__search-toggle"
+          aria-label="Search this turn"
+          aria-pressed={query !== null}
+          title="Search this turn (/)"
+          onClick={() => {
+            if (!open) {
+              userToggled.current = true;
+              setOpen(true);
+            }
+            setQuery((value) => (value === null ? "" : null));
+          }}
+        >
+          <IconSearch />
+        </button>
+      ) : null}
+      </div>
       {/* A pending question is never hidden by a collapsed card. */}
       {open ? (
-        <div className="work__body">
+        <div className="work__body" onKeyDown={onBodyKey}>
+          {query !== null ? (
+            <input
+              ref={searchRef}
+              type="search"
+              className="work__search"
+              placeholder="Search this turn"
+              aria-label="Search this turn"
+              value={query}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                setQuery(event.target.value);
+              }}
+              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setQuery(null);
+                }
+              }}
+            />
+          ) : null}
+          <ThinkingBlock text={view.reasoning} />
+          <RateLimitRow spans={view.rateLimits} />
           {notes.map((note) => (
             <p key={note} className="work__note">
               <IconInfo /> {note}
@@ -1241,16 +1479,27 @@ export function WorkCard({
           {leading}
           {view.rows.length > 0 ? (
             <ul className="work__row-list">
-              {(open && !view.header.running ? view.rows : view.visibleRows).map((row) => (
-                <WorkRowLine
-                  key={row.id}
-                  row={row}
-                  {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-                  {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
-                />
-              ))}
+              {items.map((item) =>
+                isWorkGroup(item) ? (
+                  <WorkGroupLine
+                    key={item.id}
+                    group={item}
+                    {...(now !== undefined ? { now } : {})}
+                    {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                  />
+                ) : (
+                  <WorkRowLine
+                    key={item.id}
+                    row={item}
+                    {...(now !== undefined ? { now } : {})}
+                    {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                    {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
+                  />
+                ),
+              )}
             </ul>
           ) : null}
+          {query !== null && query.trim().length > 0 && shownRows.length === 0 ? <p className="muted work__no-match">No step matches “{query.trim()}”.</p> : null}
           {children}
           {summary}
         </div>
@@ -2107,6 +2356,7 @@ export function ChatView({
             {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
             <WorkCard
               view={turn.work}
+              now={clock}
               files={turn.files}
               commands={turn.commands}
               notes={turn.live ? [...turn.notes, ...workNotes] : turn.notes}
