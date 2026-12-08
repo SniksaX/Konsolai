@@ -61,7 +61,7 @@ func init() {
 		},
 		{
 			name: "kv",
-			re:   regexp.MustCompile(`(?i)((?:[A-Za-z0-9_.-]*(?:KEYS?|TOKENS?|SECRETS?|PASSWORDS?|PASSWDS?|PASS|CREDENTIALS?|PRIVATE)[A-Za-z0-9_.-]*|auth(?:orization)?)(?:\s*=\s*|\s*:\s+))(\S+)`),
+			re:   regexp.MustCompile(`(?i)((?:[A-Za-z0-9_.-]*(?:KEYS?|TOKENS?|SECRETS?|PASSWORDS?|PASSWDS?|PASS|CREDENTIALS?|PRIVATE)[A-Za-z0-9_.-]*|auth(?:orization)?)(?:\s*=\s*|\s*:\s+))("[^"\n]*"|'[^'\n]*'|[^\s"',;)}\]]+)`),
 			repl: "${1}[REDACTED:kv]",
 		},
 		{
@@ -159,6 +159,17 @@ func String(s string) string {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
 	return s
+}
+
+// Arguments masks a tool call's argument string. Valid JSON is masked value by
+// value and stays valid JSON; anything else (a cut or garbled string) is masked
+// as text, so it is never left unmasked and never turned into a different valid
+// document.
+func Arguments(args string) string {
+	if json.Valid([]byte(args)) {
+		return string(JSON([]byte(args)))
+	}
+	return String(args)
 }
 
 func JSON(raw []byte) []byte {
