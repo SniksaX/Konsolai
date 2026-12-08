@@ -11,6 +11,7 @@ import type {
   TrajectoryResponse,
   TrajectoryTiming,
   TrajectoryTokens,
+  TrajectoryRateLimit,
   TrajectoryToolCall,
 } from "./types.ts";
 import { formatMs, formatTimestamp, laneLabel } from "./format.ts";
@@ -74,7 +75,46 @@ export function readTrajectoryTiming(value: unknown): TrajectoryTiming | null {
   ) {
     return null;
   }
-  return timing;
+  const wait = numberOrNull(record["rate_limit_wait_ms"]);
+  return wait !== null ? { ...timing, rate_limit_wait_ms: wait } : timing;
+}
+
+/**
+ * readTrajectoryRateLimits reads the v0.8.1 [{attempt, retry_after_s,
+ * waited_ms}] 429 waits of a model call; anything else gives an empty list.
+ */
+export function readTrajectoryRateLimits(value: unknown): readonly TrajectoryRateLimit[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const spans: TrajectoryRateLimit[] = [];
+  for (const raw of value) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      continue;
+    }
+    const record = raw as Record<string, unknown>;
+    const attempt = numberOrNull(record["attempt"]);
+    if (attempt === null) {
+      continue;
+    }
+    spans.push({
+      attempt: Math.trunc(attempt),
+      retry_after_s: numberOrNull(record["retry_after_s"]) ?? 0,
+      waited_ms: numberOrNull(record["waited_ms"]) ?? 0,
+    });
+  }
+  return spans;
+}
+
+/** rateLimitSpanText is the one line of one 429 wait inside a call step. */
+export function rateLimitSpanText(span: TrajectoryRateLimit): string {
+  const after = span.retry_after_s > 0 ? `Retry-After ${span.retry_after_s} s` : "no Retry-After";
+  return `429 · attempt ${span.attempt} · ${after} · waited ${formatMs(span.waited_ms)}`;
+}
+
+/** rateLimitTotalMs is the summed wait of a call's 429 spans. */
+export function rateLimitTotalMs(spans: readonly TrajectoryRateLimit[]): number {
+  return spans.reduce((sum, span) => sum + span.waited_ms, 0);
 }
 
 /** readTrajectoryToolCalls reads the WEB-24 [{id,name,arguments}] blocks. */
@@ -144,11 +184,13 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
   };
   const exitCode = numberOrNull(record["exit_code"]);
   const decision = text(record["decision"]).trim();
+  const rateLimits = readTrajectoryRateLimits(record["rate_limits"]);
   return {
     ...event,
     ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
     ...(decision.length > 0 ? { decision } : {}),
     ...(record["legacy"] === true ? { legacy: true } : {}),
+    ...(rateLimits.length > 0 ? { rate_limits: rateLimits } : {}),
   };
 }
 
@@ -419,6 +461,12 @@ export function timingRows(event: TrajectoryEvent): readonly DetailRow[] {
   }
   if (typeof timing?.throughput_tps === "number") {
     rows.push(row("Throughput", timing.throughput_tps, (value) => `${Number(value).toFixed(Number(value) < 10 ? 1 : 0)} tok/s`));
+  }
+  // v0.8.1: the 429 wait is shown apart from the model time above.
+  const spans = event.rate_limits ?? [];
+  const wait = typeof timing?.rate_limit_wait_ms === "number" ? timing.rate_limit_wait_ms : spans.length > 0 ? rateLimitTotalMs(spans) : null;
+  if (wait !== null) {
+    rows.push(timeRow("Rate limit wait", wait));
   }
   return rows;
 }
