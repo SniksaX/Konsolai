@@ -34,14 +34,6 @@ A key typed before the child sets raw mode goes through the terminal's line disc
 
 In v0.8.0 only the main agent starts scouts, through its `scout` tool. Add a chat button (and a terminal form) that starts one scout with a task the user types, shown in the same Details rows and Trajectory lanes and stored in `agent_runs` like the others.
 
-## v0.8.1: 429 in the Trajectory
-
-Trajectory: record 429 as its own step with Retry-After and attempt number
-
-Show a 429 as a collapsed span nested in the call step it delayed, with the Retry-After value and the attempt number, in the live and the reloaded Trajectory. Today the wait appears only as the stderr line "rate limited, retrying in Ns" and in the trace.
-
-Storing the spans needs a new column on `llm_calls` (a migration after 0018), so it was left out of 0.8.1.
-
 ## v0.8.1: the model does not choose scouts on its own
 
 In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
