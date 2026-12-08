@@ -23,6 +23,7 @@ const entries = [
   ["render_v071.test.tsx", "tests/render_v071.test.tsx", "render_v071.test.mjs"],
   ["render_agents.test.tsx", "tests/render_agents.test.tsx", "render_agents.test.mjs"],
   ["render_clarify.test.tsx", "tests/render_clarify.test.tsx", "render_clarify.test.mjs"],
+  ["render_v083.test.tsx", "tests/render_v083.test.tsx", "render_v083.test.mjs"],
 ];
 
 let exitCode = 0;
