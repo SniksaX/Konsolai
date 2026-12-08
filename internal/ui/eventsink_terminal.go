@@ -36,6 +36,14 @@ type EventSinkOptions struct {
 	Trace        bool
 	ShowSummary  bool
 	HideSummary  bool
+	// Transcript turns on the TTY-only REPL transcript (transcript.go). The
+	// frontends set it only through TranscriptEnabled; every other output
+	// keeps the historical bytes.
+	Transcript bool
+	// Width and Now are test hooks for the transcript: the terminal width
+	// (default: read again on SIGWINCH) and the clock.
+	Width func() int
+	Now   func() time.Time
 }
 
 // EventSink is the terminal implementation of event.Sink.
@@ -50,13 +58,21 @@ type EventSink struct {
 	toolOut io.Writer
 	live    bool
 	print   bool
+	tr      *transcript
 }
 
 var _ event.Sink = (*EventSink)(nil)
 
 // WantsPlanEvents is false: the terminal prompt (ui.Interactor) owns the plan
-// block, so the terminal sink must never render PlanShown as well.
-func (s *EventSink) WantsPlanEvents() bool { return false }
+// block, so the terminal sink must never render PlanShown as well. The
+// transcript takes the event only for the plan step texts of its to-do block
+// and prints nothing for it.
+func (s *EventSink) WantsPlanEvents() bool { return s != nil && s.tr != nil }
+
+// WantsLiveEvents opts the transcript into the live stream (plan progress,
+// model calls, live tool output). Without the transcript the sink keeps the
+// historical event list.
+func (s *EventSink) WantsLiveEvents() bool { return s != nil && s.tr != nil }
 
 // NewEventSink returns a terminal sink. Use it from one emit goroutine.
 func NewEventSink(opts EventSinkOptions) *EventSink {
@@ -68,7 +84,11 @@ func NewEventSink(opts EventSinkOptions) *EventSink {
 	if errw == nil {
 		errw = os.Stderr
 	}
-	return &EventSink{out: out, errw: errw, opts: opts, busy: make(map[string]*Live)}
+	sink := &EventSink{out: out, errw: errw, opts: opts, busy: make(map[string]*Live)}
+	if opts.Transcript && !opts.Plain {
+		sink.tr = newTranscript(opts.Width, opts.Now)
+	}
+	return sink
 }
 
 // Emit renders one event. Nil events are ignored.
@@ -78,6 +98,9 @@ func (s *EventSink) Emit(e event.Event) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.tr != nil && s.transcriptEmit(e) {
+		return
+	}
 	switch ev := e.(type) {
 	case event.TurnStarted:
 		// The router line and turn header are core-side data for other
@@ -220,6 +243,7 @@ func (s *EventSink) toolStarted(ev event.ToolStarted) {
 // Narration renders one muted narration block from a tool-calling step. It is
 // an optional capability the core asks for by type assertion.
 func (s *EventSink) Narration(text string, block bool) {
+	defer s.trAround()()
 	BeforeOutput()
 	if block {
 		fmt.Fprintln(s.out)
@@ -233,12 +257,14 @@ func (s *EventSink) Narration(text string, block bool) {
 
 // WarnLine renders one warning line on Out.
 func (s *EventSink) WarnLine(text string) {
+	defer s.trAround()()
 	BeforeOutput()
 	fmt.Fprintln(s.out, Current().Warn(text))
 }
 
 // WarnCall renders one warning line prefixed by the tool call indent.
 func (s *EventSink) WarnCall(summary string) {
+	defer s.trAround()()
 	BeforeOutput()
 	fmt.Fprintln(s.out, Current().Warn(CallIndent+summary))
 }
@@ -297,7 +323,11 @@ func (s *EventSink) ToolOutput() io.Writer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.toolOut == nil {
-		if s.opts.Plain {
+		if s.tr != nil {
+			// The transcript shows the output tail from the live tool output
+			// frames when the step ends.
+			s.toolOut = io.Discard
+		} else if s.opts.Plain {
 			s.toolOut = s.out
 		} else {
 			s.toolOut = NewGutter(s.out)
