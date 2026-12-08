@@ -271,6 +271,19 @@ func wrapLine(line string, width int) []string {
 		if col > 0 && col+ww > width {
 			flush()
 		}
+		// v0.8.3: a word wider than the panel (a long URL or path, a table
+		// rule) is broken at the panel edge, so no row ever wraps.
+		for ww > width-col && width-col > 0 {
+			head := cutText(word, width-col)
+			if head == "" {
+				break
+			}
+			cur.WriteString(head)
+			word = word[len(head):]
+			ww = theme.DisplayWidth(word)
+			col = width
+			flush()
+		}
 		cur.WriteString(word)
 		col += ww
 		i = j
@@ -292,8 +305,9 @@ func drawAnswerPanel(title string, lines []string, width int) string {
 		}
 		return b.String()
 	}
-	titleText := p.Heading(title)
-	used := 2 + theme.VisibleWidth(titleText) + 2
+	titleText := p.Heading(theme.Truncate(title, width-6))
+	// "╭─ " + title + " " + fill + "╮" is exactly width columns.
+	used := 3 + theme.VisibleWidth(titleText) + 1 + 1
 	fill := width - used
 	if fill < 0 {
 		fill = 0
