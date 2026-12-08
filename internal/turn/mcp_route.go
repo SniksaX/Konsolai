@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -62,7 +63,7 @@ func (r *Runner) mcpRouteFloor(ctx context.Context, dec intent.Decision, text st
 	if len(enabled) == 0 {
 		return dec
 	}
-	catalog := r.MCPRuntime.WarmCatalog(ctx, text)
+	catalog := r.MCPRuntime.WarmCatalogNotify(ctx, text, r.connectingNotice)
 	perServer := map[string][]tools.MCPExposed{}
 	for _, e := range catalog {
 		perServer[e.Server] = append(perServer[e.Server], e)
@@ -142,4 +143,17 @@ func sharedWords(a, b map[string]bool) int {
 		}
 	}
 	return n
+}
+
+// connectingNotice is the one status line of a long MCP warm-up: it names the
+// servers routing is waiting for, then says they are done.
+func (r *Runner) connectingNotice(servers []string, done bool) {
+	if r.Sink == nil {
+		return
+	}
+	text := "connecting " + strings.Join(servers, ", ") + "..."
+	if done {
+		text = "connected " + strings.Join(servers, ", ")
+	}
+	r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: text})
 }
