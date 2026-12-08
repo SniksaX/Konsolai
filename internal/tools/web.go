@@ -43,12 +43,13 @@ func (t *webFetchTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "web_fetch",
 			Description: "Fetch a public HTTP(S) URL and return extracted text. Results are cached for 24 hours.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."}},"required":["url"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"url":{"type":"string","description":"Absolute http or https URL."}},"required":["url"]}`),
 		},
 	}
 }
 
 type webFetchArgs struct {
+	Described
 	URL string `json:"url"`
 }
 
