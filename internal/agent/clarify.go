@@ -24,7 +24,7 @@ const clarifyDescription = "Ask the user ONE clarifying question with exactly 3 
 	"Never ask in answer or lookup turns, never to confirm something that is already clear, and at most once per turn. " +
 	"The user can also type another answer, skip (then proceed with your best guess and state the assumption on the first line of your answer) or cancel the turn."
 
-var clarifyParameters = json.RawMessage(`{"type":"object","properties":{` +
+var clarifyParameters = tools.WithDescription(`{"type":"object","properties":{` +
 	`"question":{"type":"string","description":"the question, one sentence"},` +
 	`"options":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3,"description":"exactly 3 short, distinct readings"}},` +
 	`"required":["question","options"]}`)
@@ -100,6 +100,7 @@ func ClarifyFromAnswer(ans interaction.Answer) (ClarifyAnswer, error) {
 
 // clarifyArgs are the tool's arguments.
 type clarifyArgs struct {
+	tools.Described
 	Question string   `json:"question"`
 	Options  []string `json:"options"`
 }
@@ -149,13 +150,15 @@ func runClarify(ctx context.Context, cfg Config, state *runState, rec Recorder, 
 		return reject("ask_clarification needs a question and exactly 3 non-empty options"), nil
 	}
 	state.clarified = true
+	a.Description = tools.CleanDescription(a.Description)
 	question := strings.TrimSpace(a.Question)
 	options := make([]string, 3)
 	for i, o := range a.Options {
 		options[i] = strings.TrimSpace(o)
 	}
 	started := time.Now()
-	emit(cfg, event.ToolStarted{ID: call.ID, Tool: ClarifyToolName, Summary: question, Mode: toolModeName(tools.ReadOnly), Args: toolTraceArgs(call)})
+	emit(cfg, event.ToolStarted{ID: call.ID, Tool: ClarifyToolName, Summary: question, Mode: toolModeName(tools.ReadOnly), Args: toolTraceArgs(call),
+		Description: a.Description})
 	var ans ClarifyAnswer
 	if c, ok := cfg.Confirmer.(Clarifier); ok {
 		var err error
