@@ -8,6 +8,8 @@ import { renderToString } from "react-dom/server";
 import { ChatView, WorkCard } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { TodoPanel } from "../src/components/TodoPanel";
+import { StatusBar, fillBucket } from "../src/components/StatusBar";
+import { statusView } from "../src/status";
 import { todoView } from "../src/todo";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { buildConversation } from "../src/conversation";
@@ -269,4 +271,55 @@ test("v0.8.3 the to-do panel docks above the composer while a plan is reported",
   const composer = html.indexOf('class="composer');
   assert.ok(panel > 0 && composer > panel, "the panel sits right above the composer");
   assert.match(html, /todo__activity-text">write loader\.go<\/span><span class="todo__time">3\.0s</);
+});
+
+// --- group 4: the status line ----------------------------------------------
+
+test("v0.8.3 the status bar shows turns, steps, tok/s, tokens, cache and context fill without inline styles", () => {
+  let live = beginTurn("s1", NOW);
+  live = reduceLive(live, { id: "1", type: "model_call", data: { model: "m", started_at: NOW_ISO, duration_ms: 900, prompt_tokens: 6000, completion_tokens: 40, generation_ms: 400, cached_tokens: 4500, context_window: 8000 } }, { now: NOW });
+  const view = statusView([{ turn: 1, model_calls: 2, prompt_tokens: 1000, completion_tokens: 100, generation_ms: 1000, generation_tokens: 60 } as never], live, true);
+  const html = renderToString(React.createElement(StatusBar, { view }));
+  assert.match(html, /role="status" aria-label="Session status"/);
+  assert.match(html, />2<!-- --> turn<!-- -->s</);
+  assert.match(html, />3<!-- --> step<!-- -->s</);
+  assert.match(html, />71\.4<!-- --> tok\/s</);
+  assert.match(html, />7\.1k<!-- --> tokens</);
+  assert.match(html, /cache <!-- -->75%.*this turn <!-- -->75%/);
+  assert.match(html, /status-bar__item status-bar__context status-bar__context--high" title="6,000 of 8,000 context tokens"/);
+  assert.match(html, /status-bar__meter-fill status-bar__meter-fill--80/);
+  assert.match(html, /context <!-- -->75%/);
+  assert.doesNotMatch(html, / style="/);
+  assert.equal(fillBucket(0.04), 0);
+  assert.equal(fillBucket(0.96), 100);
+  const quiet = renderToString(React.createElement(StatusBar, { view: statusView([{ turn: 1, model_calls: 1, prompt_tokens: 10, completion_tokens: 2 } as never], null, false) }));
+  assert.doesNotMatch(quiet, /cache|context|tok\/s/);
+});
+
+test("v0.8.3 the status bar sits under the composer and the Trajectory shows each call's cache hit", () => {
+  const detail = { ...session([]), turns: [{ turn: 1, user_seq: 1, started_at: NOW_ISO, duration_ms: 1000, prompt_tokens: 10, completion_tokens: 5, model_calls: 2, model: "m", actions: 0, files_changed: 0 }] } as unknown as SessionDetail;
+  const props = {
+    bootstrap: { version: "v1", app: "0.8.3", cwd: "/work/app", history: "saved", models: [{ name: "main", model: "m", remote: false, status: "online" }], approval: "ask", capabilities: { web: true, trajectory: true, commands: true, files: true } },
+    session: detail, loading: false, messages: [], activity: [], plan: null, question: null, streamText: "", busyLabel: null, stats: null, notices: [],
+    turnActive: false, history: "saved", now: NOW,
+    onSend: () => undefined, onStop: () => undefined, onAnswer: () => undefined, onRegenerate: () => undefined, onOpenTrajectory: () => undefined,
+  } as unknown as ChatViewProps;
+  const html = renderToString(React.createElement(ChatView, props));
+  const composer = html.indexOf('class="composer"');
+  const bar = html.indexOf('class="status-bar"');
+  assert.ok(composer > 0 && bar > composer, "the status bar follows the composer");
+  const event = readTrajectoryEvent({ id: "c1", kind: "ASSISTANT", lane: "model", summary: "m call", tokens: { prompt: 1200, completion: 8, reasoning: null, cached: 900 } }, 0);
+  const trajectory = renderToString(
+    React.createElement(TrajectoryView, {
+      trajectory: { events: [event] },
+      session: session([]),
+      loading: false,
+      error: null,
+      onRefresh: () => undefined,
+      onBackToChat: () => undefined,
+      initialSelectedId: "c1",
+    } as never),
+  );
+  assert.match(trajectory, /Cache hit/);
+  assert.match(trajectory, /75% \(900 of 1,200 cached\)/);
 });
