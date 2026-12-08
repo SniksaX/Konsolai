@@ -195,6 +195,9 @@ def main() -> int:
             # v0.8 scouts: one additive migration is explicitly pinned here.
             # It only creates the agent_runs table; no existing table changes.
             "internal/store/migrations/0018_agent_runs.sql",
+            # v0.8.1: one additive, nullable migration is explicitly pinned
+            # here. It only adds llm_calls.rate_limits; nothing else changes.
+            "internal/store/migrations/0019_llm_call_rate_limits.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
