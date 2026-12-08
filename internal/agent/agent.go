@@ -397,7 +397,7 @@ const (
 // share. Run keeps the control flow; the struct only gives the state a name.
 type runState struct {
 	// clarified is set once ask_clarification asked its one question;
-	// clarifyClosed once a plan was proposed (the tool is offered no more).
+	// clarifyClosed once a plan was proposed or a mutating call ran (the tool is offered no more).
 	clarified         bool
 	clarifyClosed     bool
 	written           map[string]string
@@ -1213,7 +1213,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						}
 						emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
 							InPlan: inPlanHit, OutsidePlan: outside, Notes: true, Skipped: "duplicate",
-							Mode: toolModeName(kind), Args: toolTraceArgs(call)})
+							Mode: toolModeName(kind), Args: toolTraceArgs(call), Description: tools.DescriptionOf(call.Function.Arguments)})
 						state.printedBlock = true
 					}
 					tm := llm.Message{
@@ -1236,8 +1236,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary,
 					InPlan: inPlanHit, OutsidePlan: outside, ApprovedAll: approvedAll, Notes: true,
-					Mode: toolModeName(kind), Args: toolTraceArgs(call)})
+					Mode: toolModeName(kind), Args: toolTraceArgs(call), Description: tools.DescriptionOf(call.Function.Arguments)})
 				state.printedBlock = true
+			}
+			if kind == tools.Mutating {
+				// v0.8.3: once something changed, the clarifying question is
+				// no longer offered this turn.
+				state.clarifyClosed = true
 			}
 			start := time.Now()
 			if _, ok := action.(interface{ MCPServer() string }); ok {
