@@ -550,6 +550,9 @@ export interface ActiveTurn {
   readonly running?: boolean;
   readonly model_state?: ActiveModelState | null;
   readonly running_tools?: readonly RunningTool[];
+  /** v0.8.3: the approved plan and its reported steps, for the to-do panel. */
+  readonly plan?: { readonly summary: string; readonly steps: readonly string[] };
+  readonly plan_progress?: readonly ActivePlanStep[];
 }
 
 /** v0.8 R13: the model call phase of one running turn. */
@@ -613,7 +616,8 @@ export type WireEventType =
   | "model_call"
   | "agent_started"
   | "agent_ended"
-  | "reasoning_delta";
+  | "reasoning_delta"
+  | "plan_progress";
 
 export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
 
@@ -638,9 +642,31 @@ export interface StreamEventMap {
   readonly agent_started: AgentStartedData;
   readonly agent_ended: AgentEndedData;
   readonly reasoning_delta: ReasoningDeltaData;
+  readonly plan_progress: PlanProgressData;
   readonly question: QuestionData;
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** v0.8.3: a plan step's status; step is its 1-based index in plan.steps. */
+export type PlanStepStatus = "in_progress" | "done" | "failed" | "skipped";
+
+export interface PlanProgressData {
+  readonly step: number;
+  readonly status: PlanStepStatus;
+  /** The call's short description, masked. */
+  readonly note?: string;
+  /** The server's frame time (RFC 3339). */
+  readonly started_at?: string;
+}
+
+/** v0.8.3: one reported step in the active-turn snapshot. */
+export interface ActivePlanStep {
+  readonly step: number;
+  readonly status: PlanStepStatus;
+  readonly note?: string;
+  readonly started_at?: string;
+  readonly ended_at?: string;
 }
 
 /** v0.8.3: one coalesced, masked piece of the model's reasoning. */
