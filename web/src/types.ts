@@ -139,6 +139,12 @@ export interface TurnStatsDetail {
   readonly files_changed?: number;
   /** v0.8.3: the 429 waits of the turn's model calls; absent when none. */
   readonly rate_limits?: readonly TrajectoryRateLimit[];
+  /** v0.8.3: cached prompt tokens and the prompt tokens of the calls that
+   * reported them; generation time and its completion tokens. */
+  readonly cached_tokens?: number;
+  readonly cache_prompt_tokens?: number;
+  readonly generation_ms?: number;
+  readonly generation_tokens?: number;
 }
 
 export interface SessionAction {
@@ -253,6 +259,8 @@ export interface TrajectoryTokens {
   readonly prompt: number | null;
   readonly completion: number | null;
   readonly reasoning: number | null;
+  /** v0.8.3: prompt tokens served from the provider's cache; absent when unknown. */
+  readonly cached?: number;
 }
 
 /** WEB-25 G3: one tool-call block kept by the model call. */
@@ -696,6 +704,9 @@ export interface ModelCallData {
   readonly tool_calls?: readonly TrajectoryToolCall[];
   /** v0.8.1: the 429 waits of this call; absent when none. */
   readonly rate_limits?: readonly TrajectoryRateLimit[];
+  /** v0.8.3: prompt tokens served from the cache, and the context window. */
+  readonly cached_tokens?: number;
+  readonly context_window?: number;
 }
 
 /** v0.8 R13: one live stdout/stderr delta of a running shell tool. */
