@@ -251,6 +251,9 @@ func (rt *MCPRuntime) Close() {
 // name. A server the request names is waited for up to its own timeout.
 var mcpWarmTimeout = 10 * time.Second
 
+// mcpStatusDelay is how long routing waits for a server before it says so.
+var mcpStatusDelay = time.Second
+
 // WarmCatalog connects every enabled server at the same time and reads its tool
 // list, so the router and the tool builder see the catalog a warm session has.
 // It waits mcpWarmTimeout for a server the request does not name and the
@@ -259,6 +262,13 @@ var mcpWarmTimeout = 10 * time.Second
 // never cut off. It never prompts: with a remote main model a private server is
 // listed only after it was confirmed. It returns the tools loaded so far.
 func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.MCPExposed {
+	return rt.WarmCatalogNotify(ctx, request, nil)
+}
+
+// WarmCatalogNotify is WarmCatalog that calls notify(servers, false) once when
+// routing has waited longer than mcpStatusDelay for those servers, and
+// notify(servers, true) when the wait ends. A short wait never calls it.
+func (rt *MCPRuntime) WarmCatalogNotify(ctx context.Context, request string, notify func(servers []string, done bool)) []tools.MCPExposed {
 	if rt == nil {
 		return nil
 	}
@@ -282,6 +292,7 @@ func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.M
 		done  chan struct{}
 		bound time.Duration
 	}
+	var announced []string
 	started := map[string]warming{}
 	for _, name := range profile.MCPServerNames() {
 		server, ok := profile.MCPServer(name)
@@ -300,6 +311,35 @@ func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.M
 		}(name)
 	}
 	begun := time.Now()
+	if notify != nil {
+		all := make(chan struct{})
+		go func() {
+			for _, w := range started {
+				<-w.done
+			}
+			close(all)
+		}()
+		timer := time.NewTimer(mcpStatusDelay)
+		select {
+		case <-all:
+		case <-timer.C:
+			for name, w := range started {
+				select {
+				case <-w.done:
+				default:
+					if w.bound > mcpStatusDelay {
+						announced = append(announced, name)
+					}
+				}
+			}
+			sort.Strings(announced)
+			if len(announced) > 0 {
+				notify(announced, false)
+			}
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	}
 	for _, w := range started {
 		if left := w.bound - time.Since(begun); left > 0 {
 			t := time.NewTimer(left)
@@ -310,6 +350,9 @@ func (rt *MCPRuntime) WarmCatalog(ctx context.Context, request string) []tools.M
 			}
 			t.Stop()
 		}
+	}
+	if len(announced) > 0 {
+		notify(announced, true)
 	}
 	return bridge.CachedCatalog(ctx).Exposed
 }
