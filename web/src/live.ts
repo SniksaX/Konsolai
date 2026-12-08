@@ -10,11 +10,13 @@ import { isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type {
+  ActivePlanStep,
   ActiveTurn,
   Decision,
   NoticeData,
   NoticeLevel,
   PlanData,
+  PlanStepStatus,
   Question,
   QuestionChoice,
   QuestionKind,
@@ -109,6 +111,10 @@ export interface LiveState {
   readonly reasoning: string;
   /** v0.8.3: the next reasoning piece starts a new paragraph (a tool ran). */
   readonly reasoningBreak: boolean;
+  /** v0.8.3: the reported steps of the approved plan, for the to-do panel. */
+  readonly planProgress: readonly PlanStepProgress[];
+  /** v0.8.3: the turn that owns planProgress ended (unreported steps say so). */
+  readonly planEnded: boolean;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
@@ -193,6 +199,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "agent_started",
   "agent_ended",
   "reasoning_delta",
+  "plan_progress",
   "question",
   "context_reset",
   "stream_closed",
@@ -244,6 +251,8 @@ export function createLiveState(now = Date.now()): LiveState {
     streamText: "",
     reasoning: "",
     reasoningBreak: false,
+    planProgress: [],
+    planEnded: false,
     busyLabel: null,
     stats: null,
     notices: [],
@@ -611,6 +620,89 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
     ...(readRunningTools(value["running_tools"]).length > 0
       ? { running_tools: readRunningTools(value["running_tools"]) }
       : {}),
+    ...readActivePlan(value),
+  };
+}
+
+/** readActivePlan reads the v0.8.3 plan and plan_progress snapshot fields. */
+function readActivePlan(value: Record<string, unknown>): Pick<ActiveTurn, "plan" | "plan_progress"> {
+  const plan = value["plan"];
+  const progress = value["plan_progress"];
+  if (!isRecord(plan) || !Array.isArray(progress)) {
+    return {};
+  }
+  const steps: ActivePlanStep[] = [];
+  for (const item of progress) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const step = num(item["step"]);
+    const status = str(item["status"]);
+    if (step === null || step < 1 || !isStepStatus(status)) {
+      continue;
+    }
+    const note = str(item["note"]).trim();
+    const startedAt = str(item["started_at"]);
+    const endedAt = str(item["ended_at"]);
+    steps.push({
+      step: Math.trunc(step),
+      status,
+      ...(note.length > 0 ? { note } : {}),
+      ...(startedAt.length > 0 ? { started_at: startedAt } : {}),
+      ...(endedAt.length > 0 ? { ended_at: endedAt } : {}),
+    });
+  }
+  return steps.length > 0 ? { plan: { summary: str(plan["summary"]), steps: strArray(plan["steps"]) }, plan_progress: steps } : {};
+}
+
+/** One reported plan step in the live state (v0.8.3). */
+export interface PlanStepProgress {
+  readonly step: number;
+  readonly status: PlanStepStatus;
+  readonly note?: string;
+  readonly startedAtMs?: number;
+  readonly endedAtMs?: number;
+}
+
+function isStepStatus(value: string): value is PlanStepStatus {
+  return value === "in_progress" || value === "done" || value === "failed" || value === "skipped";
+}
+
+function readStepProgress(data: Record<string, unknown>, at: number): (PlanStepProgress & { readonly at: number }) | null {
+  const step = num(data["step"]);
+  const status = str(data["status"]);
+  if (step === null || step < 1 || !isStepStatus(status)) {
+    return null;
+  }
+  const note = str(data["note"]).trim();
+  return { step: Math.trunc(step), status, ...(note.length > 0 ? { note } : {}), at };
+}
+
+/** applyStepProgress records one report: an in-progress step keeps its first start, an end stamps it. */
+function applyStepProgress(list: readonly PlanStepProgress[], report: PlanStepProgress & { readonly at: number }): readonly PlanStepProgress[] {
+  const existing = list.find((item) => item.step === report.step);
+  const note = report.note ?? existing?.note;
+  const startedAtMs = report.status === "in_progress" ? existing?.startedAtMs ?? report.at : existing?.startedAtMs;
+  const next: PlanStepProgress = {
+    step: report.step,
+    status: report.status,
+    ...(note !== undefined ? { note } : {}),
+    ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+    ...(report.status !== "in_progress" ? { endedAtMs: report.at } : {}),
+  };
+  const rest = list.filter((item) => item.step !== report.step);
+  return [...rest, next].sort((a, b) => a.step - b.step);
+}
+
+function snapshotStepProgress(item: ActivePlanStep): PlanStepProgress {
+  const started = serverTimeMs(item.started_at);
+  const ended = serverTimeMs(item.ended_at);
+  return {
+    step: item.step,
+    status: item.status,
+    ...(item.note !== undefined ? { note: item.note } : {}),
+    ...(started !== null ? { startedAtMs: started } : {}),
+    ...(ended !== null ? { endedAtMs: ended } : {}),
   };
 }
 
@@ -1015,6 +1107,12 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
     liveMessages: 1,
     question: active.pending_question,
+    ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
+      ? {
+          plan: { summary: active.plan.summary, ...(active.plan.steps.length > 0 ? { steps: active.plan.steps } : {}) },
+          planProgress: active.plan_progress.map(snapshotStepProgress),
+        }
+      : {}),
     reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
     reattachLastEventId: parseEventId(active.last_event_id),
     notices:
@@ -1056,7 +1154,7 @@ export function abandonTurn(state: LiveState): LiveState {
  */
 export function settleStoredTurn(state: LiveState): LiveState {
   const fresh = createLiveState(state.nowMs);
-  return { ...fresh, plan: state.plan, answered: state.answered };
+  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded };
 }
 
 export function setStopping(state: LiveState, value: boolean): LiveState {
@@ -1437,6 +1535,8 @@ function applyFrame(
         narration: [],
         reasoning: "",
         reasoningBreak: false,
+        planProgress: [],
+        planEnded: false,
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
@@ -1444,6 +1544,11 @@ function applyFrame(
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
       return { ...state, busyLabel: on ? label.length > 0 ? label : "working" : null };
+    }
+    case "plan_progress": {
+      // v0.8.3: the to-do panel. Step is the 1-based index in plan.steps.
+      const progress = data !== null ? readStepProgress(data, serverTimeMs(data["started_at"]) ?? now) : null;
+      return progress === null ? state : { ...state, planProgress: applyStepProgress(state.planProgress, progress) };
     }
     case "reasoning_delta": {
       // v0.8.3: the Thinking block. A scout's reasoning never reaches it.
@@ -1658,7 +1763,8 @@ function applyFrame(
         plan.preview ?? plan.summary,
         iso(now),
       );
-      return { ...state, plan, trajectory: upsertTrajectory(state.trajectory, planEvent) };
+      // A new plan starts a fresh to-do list.
+      return { ...state, plan, planProgress: [], planEnded: false, trajectory: upsertTrajectory(state.trajectory, planEvent) };
     }
     case "confirm_required": {
       if (data === null) {
@@ -1880,6 +1986,7 @@ function applyFrame(
           reattachedPendingId: null,
           reattachLastEventId: null,
           outcome,
+          planEnded: true,
           fallbackSummary:
             data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
               ? str(data["fallback_summary"]).trim().slice(0, 8000)
