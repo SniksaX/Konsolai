@@ -26,6 +26,8 @@ import {
   rowClass,
   schemaText,
   timelineWindow,
+  rateLimitSpanText,
+  rateLimitTotalMs,
   timingRows,
   tokenRows,
   turnOptions,
@@ -113,6 +115,32 @@ function TextBlock({ label, value }: { readonly label: string; readonly value: s
   );
 }
 
+/**
+ * RateLimitSpans is the collapsed list of a model call's 429 waits, nested in
+ * the call step. A call with no 429 renders nothing.
+ */
+function RateLimitSpans({ event }: { readonly event: TrajectoryEvent }): React.ReactElement | null {
+  const spans = event.rate_limits ?? [];
+  if (spans.length === 0) {
+    return null;
+  }
+  const total = rateLimitTotalMs(spans);
+  return (
+    <details className="inspector__section inspector__rate-limits" aria-label="Rate limit waits">
+      <summary>
+        Rate limited: {spans.length} {spans.length === 1 ? "wait" : "waits"}, {formatMs(total)}
+      </summary>
+      <ul className="inspector__calls">
+        {spans.map((span, index) => (
+          <li key={`${span.attempt}-${index}`} className="inspector__rate-limit">
+            {rateLimitSpanText(span)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function Detail({
   event,
   live,
@@ -172,6 +200,7 @@ function Detail({
       <>
         <TextBlock label="Summary" value={event.summary} />
         <DetailRows rows={rows} />
+        <RateLimitSpans event={event} />
         {kind === "tool" ? (
           <>
             <TextBlock label="Result preview" value={resultText(event)} />
@@ -202,6 +231,7 @@ function Detail({
       <>
         <h4 className="inspector__section-title">Request timing</h4>
         <DetailRows rows={timing} />
+        <RateLimitSpans event={event} />
         {tokens.length > 0 ? (
           <>
             <h4 className="inspector__section-title">Tokens</h4>
@@ -234,6 +264,7 @@ function Detail({
           <>
             <h4 className="inspector__section-title">Request timing</h4>
             <DetailRows rows={timing} />
+            <RateLimitSpans event={event} />
           </>
         ) : null}
         {tokens.length > 0 ? (
