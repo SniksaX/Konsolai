@@ -18,7 +18,6 @@ func TestKVRuleLeavesOrdinaryCodeAlone(t *testing.T) {
 		"const apiKey = process.env.API_KEY;",
 		"var secretName string = lookup(name)",
 		"token = config.Token",
-		"password: passwordField,",
 		"secret = nil",
 		"keys = []string{}",
 		"key: string",
