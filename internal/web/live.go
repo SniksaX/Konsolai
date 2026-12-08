@@ -720,6 +720,11 @@ type webSink struct {
 	// streams holds the unmasked tail of each running tool's output until the
 	// next chunk or the end, so a secret split across chunks is masked.
 	streams map[string]*redact.Stream
+	// idle holds each stream's quiet-spell flush timer (streamIdleFlush).
+	idle map[string]*idleFlush
+	// emitMu orders the turn's frames with the idle flush: a held tail sent by
+	// its timer never interleaves with a frame the turn emits.
+	emitMu sync.Mutex
 }
 
 // rememberCalls records the tool calls of one model call by agent and id.
@@ -849,6 +854,8 @@ func (w *webSink) recordEnded(e event.TurnEnded) {
 }
 
 func (w *webSink) Emit(e event.Event) {
+	w.emitMu.Lock()
+	defer w.emitMu.Unlock()
 	switch typed := e.(type) {
 	case event.ToolOutput:
 		for _, masked := range w.maskToolOutput(typed) {
