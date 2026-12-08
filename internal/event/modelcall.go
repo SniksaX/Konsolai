@@ -28,6 +28,12 @@ type ModelCall struct {
 	// RateLimits are the 429 waits spent before this call answered; absent
 	// when there was none. DurationMS never includes them.
 	RateLimits []RateLimitSpan `json:"rate_limits,omitempty"`
+	// CachedTokens is the prompt tokens served from the provider's cache
+	// (v0.8.3); absent when the provider did not say.
+	CachedTokens *int `json:"cached_tokens,omitempty"`
+	// ContextWindow is the model's context window in tokens when the call
+	// ran (v0.8.3), for the page's context fill; absent when unknown.
+	ContextWindow int `json:"context_window,omitempty"`
 }
 
 // RateLimitSpan is one 429 wait of a model call: the rate-limit retry number,
