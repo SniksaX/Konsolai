@@ -46,10 +46,11 @@ export function readTrajectoryTokens(value: unknown): TrajectoryTokens | null {
   const prompt = numberOrNull(record["prompt"]);
   const completion = numberOrNull(record["completion"]);
   const reasoning = numberOrNull(record["reasoning"]);
+  const cached = numberOrNull(record["cached"]);
   if (prompt === null && completion === null && reasoning === null) {
     return null;
   }
-  return { prompt, completion, reasoning };
+  return { prompt, completion, reasoning, ...(cached !== null ? { cached } : {}) };
 }
 
 /** readTrajectoryTiming reads one timing block; null when absent. */
@@ -487,7 +488,23 @@ export function tokenRows(event: TrajectoryEvent): readonly DetailRow[] {
   if (tokens !== null && tokens.reasoning !== null) {
     rows.push(row("Reasoning tokens", tokens.reasoning));
   }
+  const hit = cacheHitText(tokens);
+  if (hit !== null) {
+    rows.push({ label: "Cache hit", value: hit, missing: false });
+  }
   return rows;
+}
+
+/**
+ * cacheHitText is a call's cache hit rate, "75% (900 of 1,200 cached)"; null
+ * when the provider did not report cached tokens or the prompt is unknown.
+ */
+export function cacheHitText(tokens: TrajectoryTokens | null): string | null {
+  if (tokens === null || typeof tokens.cached !== "number" || tokens.prompt === null || tokens.prompt <= 0) {
+    return null;
+  }
+  const rate = Math.round((Math.min(tokens.cached, tokens.prompt) / tokens.prompt) * 100);
+  return `${rate}% (${tokens.cached.toLocaleString("en-US")} of ${tokens.prompt.toLocaleString("en-US")} cached)`;
 }
 
 /** exitCodeRow is the exit status of a process tool; absent for other rows. */
