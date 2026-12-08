@@ -2,6 +2,7 @@ package web
 
 import (
 	"strings"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/redact"
@@ -26,6 +27,12 @@ func maskLiveEvent(e event.Event) event.Event {
 	return e
 }
 
+// streamIdleFlush is how long a held stream tail waits for the next chunk
+// before it is masked and sent anyway, so a short line followed by a silent
+// spell still reaches the page. A secret split across a longer pause may not
+// be masked.
+var streamIdleFlush = 500 * time.Millisecond
+
 // streamKey names one tool's output stream: the agent and the call id.
 func streamKey(agent, id string) string { return agent + "\x00" + id }
 
@@ -48,6 +55,7 @@ func (w *webSink) maskToolOutput(o event.ToolOutput) []event.ToolOutput {
 	}
 	delta := st.Write(o.Delta)
 	if !o.Truncated {
+		w.armIdleFlush(key, o.Agent, o.ID)
 		if delta == "" {
 			return nil
 		}
@@ -55,6 +63,7 @@ func (w *webSink) maskToolOutput(o event.ToolOutput) []event.ToolOutput {
 		return []event.ToolOutput{o}
 	}
 	delete(w.streams, key)
+	w.stopIdleFlush(key)
 	var out []event.ToolOutput
 	if rest := delta + st.Flush(); rest != "" {
 		out = append(out, event.ToolOutput{ID: o.ID, Agent: o.Agent, Delta: rest})
@@ -74,6 +83,7 @@ func (w *webSink) flushToolOutput(agent, id string) (event.ToolOutput, bool) {
 		return event.ToolOutput{}, false
 	}
 	delete(w.streams, key)
+	w.stopIdleFlush(key)
 	rest := st.Flush()
 	return event.ToolOutput{ID: id, Agent: agent, Delta: rest}, rest != ""
 }
@@ -85,6 +95,7 @@ func (w *webSink) flushAllToolOutput() []event.ToolOutput {
 	defer w.mu.Unlock()
 	var out []event.ToolOutput
 	for key, st := range w.streams {
+		w.stopIdleFlush(key)
 		if rest := st.Flush(); rest != "" {
 			agent, id, _ := strings.Cut(key, "\x00")
 			out = append(out, event.ToolOutput{ID: id, Agent: agent, Delta: rest})
@@ -92,4 +103,61 @@ func (w *webSink) flushAllToolOutput() []event.ToolOutput {
 	}
 	w.streams = nil
 	return out
+}
+
+// armIdleFlush (re)starts the quiet-spell timer of one stream. Each chunk bumps
+// the stream's generation, so a timer that fires after a newer chunk does
+// nothing. The caller holds w.mu.
+func (w *webSink) armIdleFlush(key, agent, id string) {
+	if w.idle == nil {
+		w.idle = map[string]*idleFlush{}
+	}
+	f := w.idle[key]
+	if f == nil {
+		f = &idleFlush{}
+		w.idle[key] = f
+	}
+	f.gen++
+	gen := f.gen
+	if f.timer != nil {
+		f.timer.Stop()
+	}
+	f.timer = time.AfterFunc(streamIdleFlush, func() { w.idleFlushFired(key, agent, id, gen) })
+}
+
+// idleFlushFired masks and sends the held tail of a stream that got no chunk
+// for streamIdleFlush. It runs under the emit lock, so it never interleaves
+// with a frame the turn emits.
+func (w *webSink) idleFlushFired(key, agent, id string, gen uint64) {
+	w.emitMu.Lock()
+	defer w.emitMu.Unlock()
+	w.mu.Lock()
+	f := w.idle[key]
+	st := w.streams[key]
+	if f == nil || f.gen != gen || st == nil {
+		w.mu.Unlock()
+		return
+	}
+	rest := st.Flush()
+	w.mu.Unlock()
+	if rest != "" {
+		w.emit(event.ToolOutput{ID: id, Agent: agent, Delta: rest})
+	}
+}
+
+// stopIdleFlush drops the quiet-spell timer of one stream. The caller holds
+// w.mu.
+func (w *webSink) stopIdleFlush(key string) {
+	if f := w.idle[key]; f != nil {
+		if f.timer != nil {
+			f.timer.Stop()
+		}
+		delete(w.idle, key)
+	}
+}
+
+// idleFlush is the quiet-spell timer of one stream.
+type idleFlush struct {
+	timer *time.Timer
+	gen   uint64
 }
