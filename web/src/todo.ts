@@ -1,6 +1,7 @@
 // v0.8.3: the to-do panel docked above the composer. A pure view of the
 // approved plan's steps and the progress the turn reported (plan_progress).
 
+import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type { PlanStepProgress } from "./live.ts";
 
 /** not_reported: the turn ended and the model never closed this step. */
@@ -114,4 +115,56 @@ export function todoView(
     parts.push(`${view.notReported} not reported`);
   }
   return { ...view, header: parts.join(", ") };
+}
+
+/** A live call the activity line can name. */
+export interface ActivityCallLike {
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: string;
+  readonly description?: string;
+  readonly target?: string;
+  readonly startedAtMs?: number | null;
+}
+
+/** The activity line: the current action and when it started. */
+export interface ActivityLineView {
+  readonly text: string;
+  readonly startedAtMs: number | null;
+}
+
+function sameText(a: string, b: string): boolean {
+  return a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * activityLine names the current action (v0.8.3): the running call's
+ * description, else its summary, with its start for the elapsed time. It is
+ * null when no call runs or when it would only repeat the step in progress.
+ */
+export function activityLine(view: TodoView | null, calls: readonly ActivityCallLike[]): ActivityLineView | null {
+  let running: ActivityCallLike | undefined;
+  for (let index = calls.length - 1; index >= 0; index--) {
+    const call = calls[index];
+    if (call !== undefined && call.status === "running" && isWorkRowTool(call.tool)) {
+      running = call;
+      break;
+    }
+  }
+  if (running === undefined) {
+    return null;
+  }
+  const description = typeof running.description === "string" ? running.description.trim() : "";
+  const summary = displayCommandText(running.summary).trim();
+  const target = typeof running.target === "string" ? running.target.trim() : "";
+  const text = description.length > 0 ? description : summary.length > 0 ? summary : target;
+  if (text.length === 0) {
+    return null;
+  }
+  const current = view?.current ?? null;
+  if (current !== null && (sameText(text, current.text) || (current.note !== undefined && sameText(text, current.note)))) {
+    return null;
+  }
+  const started = typeof running.startedAtMs === "number" && Number.isFinite(running.startedAtMs) ? running.startedAtMs : null;
+  return { text, startedAtMs: started };
 }
