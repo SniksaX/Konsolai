@@ -1719,3 +1719,73 @@ pre.file-view__md-fence {
     animation: none;
   }
 }
+
+/* v0.8.3: the status bar under the composer. */
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 4px 26px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-bar__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.status-bar__sub {
+  color: var(--faint);
+}
+
+.status-bar__context {
+  color: var(--muted);
+}
+
+.status-bar__context--high {
+  color: var(--warn);
+}
+
+.status-bar__context--full {
+  color: var(--bad);
+}
+
+.status-bar__meter {
+  display: inline-block;
+  width: 48px;
+  height: 5px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+}
+
+.status-bar__meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.status-bar__context--high .status-bar__meter-fill { background: var(--warn); }
+.status-bar__context--full .status-bar__meter-fill { background: var(--bad); }
+
+.status-bar__meter-fill--0 { width: 0%; }
+.status-bar__meter-fill--10 { width: 10%; }
+.status-bar__meter-fill--20 { width: 20%; }
+.status-bar__meter-fill--30 { width: 30%; }
+.status-bar__meter-fill--40 { width: 40%; }
+.status-bar__meter-fill--50 { width: 50%; }
+.status-bar__meter-fill--60 { width: 60%; }
+.status-bar__meter-fill--70 { width: 70%; }
+.status-bar__meter-fill--80 { width: 80%; }
+.status-bar__meter-fill--90 { width: 90%; }
+.status-bar__meter-fill--100 { width: 100%; }
