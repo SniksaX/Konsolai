@@ -86,6 +86,7 @@
       "data": {
         "data": {
           "completion_tokens": 2,
+          "context_window": 16384,
           "duration_ms": 0,
           "first_token_ms": 0,
           "generation_ms": 0,
@@ -197,6 +198,7 @@
       "data": {
         "data": {
           "completion_tokens": null,
+          "context_window": 16384,
           "duration_ms": 0,
           "first_token_ms": 0,
           "generation_ms": 0,
