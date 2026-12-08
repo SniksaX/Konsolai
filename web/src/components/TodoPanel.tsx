@@ -2,7 +2,7 @@ import * as React from "react";
 import { formatDurationShort } from "../answerView";
 import { cx } from "../format";
 import { IconCheck, IconChevron, IconWarning } from "../icons";
-import type { TodoItem, TodoView } from "../todo";
+import type { ActivityLineView, TodoItem, TodoView } from "../todo";
 import { rowDomId } from "../transcript";
 
 const STATUS_LABEL: Readonly<Record<TodoItem["status"], string>> = {
@@ -63,20 +63,31 @@ function TodoLine({ item }: { readonly item: TodoItem }): React.ReactElement {
  * TodoPanel is the approved plan as a to-do list docked above the composer:
  * a header with the counts that collapses to one line, done steps folded into
  * "K done", a spinner on the step in progress and a failed step open in red.
- * The activity line above it names the current step and its elapsed time.
+ * The activity line above it names the current action (the running call's
+ * description or summary) and its elapsed time, and is hidden when it would
+ * only repeat the step in progress.
  */
-export function TodoPanel({ view, now }: { readonly view: TodoView; readonly now: number }): React.ReactElement {
+export function TodoPanel({
+  view,
+  now,
+  activity = null,
+}: {
+  readonly view: TodoView;
+  readonly now: number;
+  /** v0.8.3: the running call; null hides the line (it would repeat the step). */
+  readonly activity?: ActivityLineView | null;
+}): React.ReactElement {
   const [open, setOpen] = React.useState(true);
   const [showDone, setShowDone] = React.useState(false);
   const doneItems = view.items.filter((item) => item.status === "done");
   const rest = view.items.filter((item) => item.status !== "done");
-  const elapsed = view.currentStartedAtMs !== null ? formatDurationShort(Math.max(0, now - view.currentStartedAtMs)) : "";
+  const elapsed = activity !== null && activity.startedAtMs !== null ? formatDurationShort(Math.max(0, now - activity.startedAtMs)) : "";
   return (
     <section className="todo" aria-label="Plan steps">
-      {view.current !== null ? (
+      {activity !== null ? (
         <p className="todo__activity" aria-live="polite">
           <span className="todo__spinner" aria-hidden="true" />
-          <span className="todo__activity-text">{view.current.note ?? view.current.text}</span>
+          <span className="todo__activity-text">{activity.text}</span>
           {elapsed.length > 0 ? <span className="todo__time">{elapsed}</span> : null}
         </p>
       ) : null}
