@@ -24,6 +24,11 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
+// ExitDoneWithWarnings is the exit code of a turn that stopped (stall rule or
+// step limit) after its most recent check passed: the work is likely done, but
+// the model never called finish.
+const ExitDoneWithWarnings = 7
+
 type ThinkMode int
 
 const (
