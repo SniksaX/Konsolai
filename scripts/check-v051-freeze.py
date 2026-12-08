@@ -198,6 +198,9 @@ def main() -> int:
             # v0.8.1: one additive, nullable migration is explicitly pinned
             # here. It only adds llm_calls.rate_limits; nothing else changes.
             "internal/store/migrations/0019_llm_call_rate_limits.sql",
+            # v0.8.3: one additive, nullable migration is explicitly pinned
+            # here. It only adds llm_calls.cached_tokens; nothing else changes.
+            "internal/store/migrations/0020_llm_call_cached_tokens.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
