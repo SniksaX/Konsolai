@@ -56,8 +56,8 @@ Exit codes of a one-shot run:
 | 1 | Error: the model was unreachable, returned no answer, or the conversation no longer fits its context |
 | 2 | Usage error |
 | 3 | Aborted: you quit at an approval prompt |
-| 4 | Max steps: the step budget ran out before the task finished |
-| 5 | Rejected: the model repeated the same rejected tool call and the turn was stopped; the task was not completed |
+| 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass |
+| 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), or answered with tool-call markup; the reason names the last check when there is one |
 | 6 | Refused: a code-running write, or a run of a file the turn wrote, was refused; the turn ended without it |
 | 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check |
 | 130 | Interrupted (Ctrl-C) |
