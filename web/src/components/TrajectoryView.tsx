@@ -198,6 +198,7 @@ function Detail({
     const result = listResultText(event);
     body = (
       <>
+        {event.description !== undefined ? <TextBlock label="Description" value={event.description} /> : null}
         <TextBlock label="Summary" value={event.summary} />
         <DetailRows rows={rows} />
         <RateLimitSpans event={event} />
@@ -514,7 +515,9 @@ export function TrajectoryView({
                   {eventKindLabel(event)}
                 </span>
                 <span className="event-row__body">
-                  <span className="event-row__summary">{event.summary}</span>
+                  <span className="event-row__summary" title={event.description !== undefined ? event.summary : undefined}>
+                    {event.description ?? event.summary}
+                  </span>
                   <span className="event-row__meta">
                     {turnStepLabel(event)} · {laneLabel(event.lane)}
                     {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
