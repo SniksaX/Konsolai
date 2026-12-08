@@ -4502,6 +4502,19 @@ kbd.kbd {
   font-size: 12px;
 }
 
+/* v0.8.1: the 429 waits of a model call, collapsed inside the call step. */
+.inspector__rate-limits > summary {
+  cursor: pointer;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.inspector__rate-limit {
+  color: var(--faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .inspector__panel {
   display: flex;
   flex-direction: column;
