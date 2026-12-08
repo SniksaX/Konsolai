@@ -52,6 +52,8 @@ export interface LiveActivity {
   readonly exitCode?: number | null;
   /** v0.8.3: the model's short description of the call. */
   readonly description?: string;
+  /** v0.8.3: the folder a shell call named (from the frame's arguments). */
+  readonly cwd?: string;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -103,6 +105,10 @@ export interface LiveState {
   readonly question: Question | null;
   readonly answered: readonly AnsweredQuestionView[];
   readonly streamText: string;
+  /** v0.8.3: the main agent's reasoning this turn (reasoning_delta), capped. */
+  readonly reasoning: string;
+  /** v0.8.3: the next reasoning piece starts a new paragraph (a tool ran). */
+  readonly reasoningBreak: boolean;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
@@ -186,6 +192,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "model_call",
   "agent_started",
   "agent_ended",
+  "reasoning_delta",
   "question",
   "context_reset",
   "stream_closed",
@@ -198,6 +205,8 @@ const ACTIVITY_LIMIT = 200;
 const MAX_REASON_LENGTH = 240;
 /** Defensive client cap for accumulated tool output (the server caps at 256 KiB). */
 export const TOOL_OUTPUT_LIMIT = 256 * 1024;
+/** v0.8.3: the reasoning kept for the Thinking block (its head). */
+const REASONING_LIMIT = 64 * 1024;
 const FILE_CHANGE_LIMIT = 100;
 
 const loggedUnknownTypes = new Set<string>();
@@ -233,6 +242,8 @@ export function createLiveState(now = Date.now()): LiveState {
     question: null,
     answered: [],
     streamText: "",
+    reasoning: "",
+    reasoningBreak: false,
     busyLabel: null,
     stats: null,
     notices: [],
@@ -1253,6 +1264,7 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
   const target = str(data["target"]).trim();
   const path = str(data["path"]).trim();
   const description = str(data["description"]).trim();
+  const cwd = tool === "run_shell" ? argumentCwd(data["arguments"]) : "";
   return {
     id,
     tool,
@@ -1265,7 +1277,25 @@ function activityFromTool(data: Record<string, unknown>): LiveActivity | null {
     ...(target.length > 0 ? { target } : {}),
     ...(path.length > 0 ? { path } : {}),
     ...(description.length > 0 ? { description } : {}),
+    ...(cwd.length > 0 ? { cwd } : {}),
   };
+}
+
+/** argumentCwd reads a shell call's own folder from the frame's arguments. */
+function argumentCwd(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    return "";
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const cwd = str((parsed as Record<string, unknown>)["cwd"]).trim();
+      return cwd === "." || cwd === "./" ? "" : cwd;
+    }
+  } catch {
+    // Capped or malformed arguments carry no folder.
+  }
+  return "";
 }
 
 /**
@@ -1405,6 +1435,8 @@ function applyFrame(
         liveFileChanges: [],
         servedModel: null,
         narration: [],
+        reasoning: "",
+        reasoningBreak: false,
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
@@ -1412,6 +1444,15 @@ function applyFrame(
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
       return { ...state, busyLabel: on ? label.length > 0 ? label : "working" : null };
+    }
+    case "reasoning_delta": {
+      // v0.8.3: the Thinking block. A scout's reasoning never reaches it.
+      const chunk = data !== null && str(data["agent"]).trim().length === 0 ? str(data["delta"]) : "";
+      if (chunk.length === 0 || state.reasoning.length >= REASONING_LIMIT) {
+        return state;
+      }
+      const joined = state.reasoning.length > 0 && state.reasoningBreak ? `${state.reasoning}\n\n${chunk.replace(/^\s+/, "")}` : state.reasoning + chunk;
+      return { ...state, reasoning: joined.slice(0, REASONING_LIMIT), reasoningBreak: false };
     }
     case "text_delta": {
       const chunk = data !== null ? str(data["text"]) : "";
@@ -1489,6 +1530,7 @@ function applyFrame(
         activity: upsertActivity(state.activity, started),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
         liveActions: state.liveActions + 1,
+        reasoningBreak: state.reasoning.length > 0,
       };
     }
     case "tool_finished": {
