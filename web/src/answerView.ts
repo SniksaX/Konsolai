@@ -479,6 +479,8 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
   // A legacy "rejected" frame without an outcome is a refused call: it reads
   // as an error row, never as a running one.
   const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : "error";
+  // A refused call that fits no class (an argument error) still shows why.
+  const rejected = item.status === "rejected";
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
@@ -505,7 +507,7 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     running: status === "running",
     ...(kind === "run" && durationMs !== null && !refused ? { meta: formatDurationShort(durationMs) } : {}),
     ...(chip.length > 0 ? { chip } : {}),
-    ...((refused || status === "timeout") && reason.length > 0 ? { reason } : {}),
+    ...((refused || rejected || status === "timeout") && reason.length > 0 ? { reason } : {}),
     ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
@@ -538,7 +540,7 @@ export function narrationRow(text: unknown, index: number): WorkRow | null {
 
 export interface WorkHeader {
   readonly title: string;
-  readonly chip: "ok" | "failed" | "cancelled" | "running";
+  readonly chip: "ok" | "failed" | "cancelled" | "running" | "warnings";
   readonly currentAction: string;
   readonly actionCount: number;
   readonly fileCount: number;
@@ -596,7 +598,16 @@ export function buildWorkHeader(input: WorkHeaderInput): WorkHeader {
   ].join(" · ");
   const failed = input.outcome !== null && (input.outcome.status === "failed" || input.outcome.status === "refused");
   const cancelled = input.outcome !== null && input.outcome.status === "aborted";
-  const chip: WorkHeader["chip"] = input.running ? "running" : failed ? "failed" : cancelled ? "cancelled" : "ok";
+  const warnings = input.outcome !== null && input.outcome.status === "done_with_warnings";
+  const chip: WorkHeader["chip"] = input.running
+    ? "running"
+    : failed
+      ? "failed"
+      : cancelled
+        ? "cancelled"
+        : warnings
+          ? "warnings"
+          : "ok";
   const title = input.running
     ? `Working for ${duration} · ${plural(input.actionCount, "action")}`
     : input.durationMs === null
