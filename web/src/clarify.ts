@@ -76,6 +76,24 @@ export function clarifyOptions(question: Pick<Question, "options">): readonly st
  * clarifyAnswerLabel is the answered card's text: the chosen option's text,
  * the typed answer, or "Skipped".
  */
+/**
+ * clarifyAnswerFromOutput reads the answer label back from a stored
+ * ask_clarification result (v0.8.3), for the answered line after a reload:
+ * the option text, the typed answer, or "Skipped".
+ */
+export function clarifyAnswerFromOutput(output: unknown): string {
+  const text = typeof output === "string" ? output.trim() : "";
+  const option = /^The user chose option [1-3]: ([\s\S]+)$/.exec(text);
+  if (option?.[1] !== undefined) {
+    return option[1].trim();
+  }
+  const typed = /^The user answered: ([\s\S]+)$/.exec(text);
+  if (typed?.[1] !== undefined) {
+    return typed[1].trim();
+  }
+  return "Skipped";
+}
+
 export function clarifyAnswerLabel(question: Pick<Question, "options">, decision: Decision, text?: string): string {
   const options = clarifyOptions(question);
   const index = ["option_1", "option_2", "option_3"].indexOf(decision);
