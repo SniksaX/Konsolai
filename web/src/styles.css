@@ -256,6 +256,7 @@
 .work-chip--failed { color: var(--bad); border-color: var(--bad); }
 .work-chip--cancelled { color: var(--warn); border-color: var(--warn); }
 .work-chip--running { color: var(--accent); border-color: var(--accent-dim); }
+.work-chip--warnings { color: var(--warn); border-color: var(--warn); }
 
 /* Answer block last: failure reason first, then markdown, then one footer. */
 .answer__failure {
@@ -273,6 +274,9 @@
   color: var(--bad);
   flex: none;
 }
+
+.answer__failure--warning { border-color: var(--warn); }
+.answer__failure--warning strong { color: var(--warn); }
 
 .answer-footer {
   display: flex;
@@ -659,6 +663,18 @@
   color: var(--meta);
   font-family: var(--mono);
   font-size: 11px;
+}
+
+/* Why a call was blocked, refused or rejected, beside its chip. */
+.work-row__reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--warn);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .work-row__chip,
