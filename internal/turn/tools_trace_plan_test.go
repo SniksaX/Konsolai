@@ -39,9 +39,9 @@ func TestBuildTurnTracesThePrePlanToolsThenTheApprovedSet(t *testing.T) {
 		matrixCall("2", "finish", `{"summary":"done"}`),
 	}}
 	sent := matrixRun(t, rec, Request{Text: "build it", Intent: "build", Yes: true, Cwd: t.TempDir(), New: true}, nil, matrixProfile())
-	assertLists(t, "build requests", sent, withClarify(matrixPlan), namesOf())
+	assertLists(t, "build requests", sent, withClarify(matrixPlan), withProgress(namesOf()))
 	traced := offeredLines(buf.String())
-	want := []string{withClarify(matrixPlan), namesOf()}
+	want := []string{withClarify(matrixPlan), withProgress(namesOf())}
 	if strings.Join(traced, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("traced tool lists:\n%s\nwant:\n%s", strings.Join(traced, "\n"), strings.Join(want, "\n"))
 	}
