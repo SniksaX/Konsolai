@@ -1451,6 +1451,24 @@ test("ApiClient sends the v0.8 running, regenerate, approval and fs requests", a
   assert.deepEqual(JSON.parse(calls[6]?.body ?? "{}"), { path: "/tmp/u/shop", name: "new-folder" });
 });
 
+test("ApiClient regenerate sends the composer model when given one", async () => {
+  const bodies: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    bodies.push(init?.body === undefined || init.body === null ? "" : String(init.body));
+    return { ok: true, status: 200, json: async () => ({}) } as Response;
+  }) as unknown as typeof fetch;
+  try {
+    const client = new ApiClient();
+    await client.regenerate("s1", { undo_files: false, model: "fast" });
+    await client.regenerate("s1", { undo_files: false });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(JSON.parse(bodies[0] ?? "{}"), { undo_files: false, model: "fast" });
+  assert.deepEqual(JSON.parse(bodies[1] ?? "{}"), { undo_files: false });
+});
+
 test("ApiClient surfaces the history error bodies as readable ApiError", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async () => ({
