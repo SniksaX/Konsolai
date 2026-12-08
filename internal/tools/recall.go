@@ -27,12 +27,13 @@ func (t *recallTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "recall",
 			Description: "Search indexed sessions, code and fetched pages for earlier decisions or implementations.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"What to look for."},"scope":{"type":"string","enum":["sessions","code","web","all"],"description":"Restrict the search. Default all."},"k":{"type":"integer","description":"How many results to return (1-10, default 6)."}},"required":["query"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"query":{"type":"string","description":"What to look for."},"scope":{"type":"string","enum":["sessions","code","web","all"],"description":"Restrict the search. Default all."},"k":{"type":"integer","description":"How many results to return (1-10, default 6)."}},"required":["query"]}`),
 		},
 	}
 }
 
 type recallArgs struct {
+	Described
 	Query string `json:"query"`
 	Scope string `json:"scope"`
 	K     int    `json:"k"`
