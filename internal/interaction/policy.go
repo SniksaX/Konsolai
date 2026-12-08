@@ -90,10 +90,15 @@ func (p *Policy) Ask(ctx context.Context, q Question) (Answer, error) {
 	if err := ctx.Err(); err != nil {
 		return Answer{}, err
 	}
-	if !q.NeverAutoAnswered() && !(p.mode() && approvalModeNeverAuto(q)) && p.auto() {
+	// The clarifying question is never auto-answered: --yes, approve-all and
+	// all_safe never pick an option for the user.
+	if q.Kind != Clarify && !q.NeverAutoAnswered() && !(p.mode() && approvalModeNeverAuto(q)) && p.auto() {
 		return Answer{Choice: ChoiceApprove}, nil
 	}
 	if p.transport == nil {
+		if q.Kind == Clarify {
+			return Answer{Choice: ChoiceSkip}, nil
+		}
 		return Answer{Choice: ChoiceReject}, nil
 	}
 	ans, err := p.transport.Ask(ctx, q)
@@ -161,6 +166,11 @@ func cancelled(err error) bool {
 // rejectTransport refuses every question. It is the non-interactive frontend.
 type rejectTransport struct{}
 
-func (rejectTransport) Ask(context.Context, Question) (Answer, error) {
+func (rejectTransport) Ask(_ context.Context, q Question) (Answer, error) {
+	if q.Kind == Clarify {
+		// Nobody can answer: the clarifying question is skipped, never
+		// answered with an option.
+		return Answer{Choice: ChoiceSkip}, nil
+	}
 	return Answer{Choice: ChoiceReject}, nil
 }
