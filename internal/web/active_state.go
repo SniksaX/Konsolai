@@ -20,9 +20,12 @@ type activeModelStateJSON struct {
 // runningToolJSON is one tool a turn is running right now. Output is the live
 // output so far, capped; Truncated says the cap was reached.
 type runningToolJSON struct {
-	ID               string `json:"id"`
-	Tool             string `json:"tool"`
-	Summary          string `json:"summary"`
+	ID      string `json:"id"`
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
+	// Description is the call's short description (v0.8.3); absent when the
+	// model gave none.
+	Description      string `json:"description,omitempty"`
 	StartedAt        string `json:"started_at"`
 	ElapsedMS        int64  `json:"elapsed_ms"`
 	WaitingForAnswer bool   `json:"waiting_for_answer"`
