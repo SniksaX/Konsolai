@@ -16,6 +16,10 @@ var r24ModelCallKeys = []string{
 	"prompt_tokens", "completion_tokens", "reasoning_tokens", "reasoning", "tool_calls",
 }
 
+// r24OptionalModelCallKeys may appear on top of the required keys: numbers
+// only, sent when known (v0.8.3 cached tokens and the context window).
+var r24OptionalModelCallKeys = map[string]bool{"cached_tokens": true, "context_window": true}
+
 // r24TrajectoryKeys is the documented F9 extended trajectory event shape.
 var r24TrajectoryKeys = []string{
 	"id", "kind", "lane", "summary", "detail", "start", "duration_ms", "tokens", "result",
@@ -83,7 +87,17 @@ func TestR24ModelCallFrameSecurity(t *testing.T) {
 					t.Fatalf("model_call data misses %q: %s", key, envelope.Data)
 				}
 			}
-			if len(data) != len(r24ModelCallKeys) {
+			optional := 0
+			for key, raw := range data {
+				if r24OptionalModelCallKeys[key] {
+					var n int
+					if err := json.Unmarshal(raw, &n); err != nil {
+						t.Fatalf("model_call %s is not a number: %s", key, raw)
+					}
+					optional++
+				}
+			}
+			if len(data)-optional != len(r24ModelCallKeys) {
 				t.Fatalf("model_call data has %d keys, want %d: %s", len(data), len(r24ModelCallKeys), envelope.Data)
 			}
 			var model string
