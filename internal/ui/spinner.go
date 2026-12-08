@@ -13,6 +13,20 @@ import (
 
 var promptHeld atomic.Bool
 
+// spinnerOff is set by --plain (v0.8.3): no spinner frame, cursor or line
+// escape is painted, the labels still reach the callers that print them.
+var spinnerOff atomic.Bool
+
+// SetSpinnerOff turns the braille spinner off (on for --plain) and returns a
+// restore func for tests.
+func SetSpinnerOff(off bool) (restore func()) {
+	prev := spinnerOff.Swap(off)
+	return func() { spinnerOff.Store(prev) }
+}
+
+// SpinnerOff reports whether --plain turned the spinner off.
+func SpinnerOff() bool { return spinnerOff.Load() }
+
 // outMu serializes every write to the terminal/line so a spinner paint cannot
 // interleave with a modal clear or a reset.
 var outMu sync.Mutex
@@ -31,7 +45,7 @@ func PromptOwned() bool { return promptOwned() }
 // PauseLive clears a painted spinner line and blocks spinner paints while a
 // modal prompt owns the terminal.
 func PauseLive() {
-	if !hookTTY() {
+	if !hookTTY() || spinnerOff.Load() {
 		return
 	}
 	outMu.Lock()
@@ -173,7 +187,7 @@ func StartAfter(label string, delay time.Duration) func() {
 }
 
 func startLiveAfter(label string, delay time.Duration) *Live {
-	if promptOwned() || !hookTTY() {
+	if promptOwned() || !hookTTY() || spinnerOff.Load() {
 		return &Live{}
 	}
 	s := &spinner{
@@ -262,7 +276,7 @@ func (s *spinner) Stop() {
 
 // ResetDisplay clears a leftover spinner line and shows the cursor.
 func ResetDisplay() {
-	if !hookTTY() {
+	if !hookTTY() || spinnerOff.Load() {
 		return
 	}
 	outMu.Lock()
