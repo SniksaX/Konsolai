@@ -186,6 +186,9 @@ func SessionStatus(code int) string {
 		// The event/API status for a refusal (a refused code-running action or a
 		// refused remote model). It is not a database status.
 		return "refused"
+	case ExitDoneWithWarnings:
+		// Not a database status either: stored as finished, with the reason.
+		return "done_with_warnings"
 	default:
 		return "failed"
 	}
@@ -558,10 +561,14 @@ func startSessionHeartbeat(ctx context.Context, mem *memory.Guard, sessionID str
 }
 
 // sessionStoreStatus maps the event status to the sessions table vocabulary
-// (active|finished|aborted|failed): a refusal is stored as failed.
+// (active|finished|aborted|failed): a refusal is stored as failed, a turn done
+// with warnings as finished (its reason is kept on the session).
 func sessionStoreStatus(code int) string {
-	if SessionStatus(code) == "refused" {
+	switch SessionStatus(code) {
+	case "refused":
 		return "failed"
+	case "done_with_warnings":
+		return "finished"
 	}
 	return SessionStatus(code)
 }
