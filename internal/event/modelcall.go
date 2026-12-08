@@ -25,6 +25,17 @@ type ModelCall struct {
 	ToolCalls        []ToolCallBlock `json:"tool_calls"`
 	// Agent is the scout id when a child agent made the call.
 	Agent string `json:"agent,omitempty"`
+	// RateLimits are the 429 waits spent before this call answered; absent
+	// when there was none. DurationMS never includes them.
+	RateLimits []RateLimitSpan `json:"rate_limits,omitempty"`
+}
+
+// RateLimitSpan is one 429 wait of a model call: the rate-limit retry number,
+// the Retry-After value in seconds (0 when none was sent) and the time waited.
+type RateLimitSpan struct {
+	Attempt     int   `json:"attempt"`
+	RetryAfterS int   `json:"retry_after_s"`
+	WaitedMS    int64 `json:"waited_ms"`
 }
 
 func (ModelCall) eventType() string { return "model_call" }
