@@ -6,6 +6,10 @@ Items found or deferred while shipping v0.7.1 and v0.8.0. None of them blocks th
 
 `POST /api/turns` accepts `workspace` as an absolute path and checks it only against the Open folder rules, so the first turn of a new project can create it. The `@` file routes now take a project id and refuse anything the server does not know. Do the same here: a new session should name a project id, and a folder becomes a project only through `POST /api/workspaces/open`. The page already registers folders that way. Needs a decision on the stored-session mismatch rule (`workspace does not match the session`) and a migration path for scripts that post a path.
 
+## v0.8.2: unattended web turns and the clarifying question
+
+The web page always counts as someone who can answer, so a `clarify` question in a web turn waits until it is answered, skipped or the turn is cancelled, even when no tab is open. The one-shot CLI and piped stdin skip it at once. There is no signal today for "no tab is watching this turn". Add one (for example no SSE subscriber for N seconds) and treat the question as skipped, with the same muted line, when it fires.
+
 ## Narration between tool calls
 
 The act loop does not stream the assistant text that comes with tool calls, so a live turn cannot show it, and a finished turn skips it so both sides read the same. Showing it needs a new server frame (a core change), then the same row on both the live and the stored side.
