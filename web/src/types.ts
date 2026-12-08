@@ -170,6 +170,8 @@ export interface SessionAction {
   readonly started_at?: string;
   /** 0.7.1: refused by the plan gate; it runs once a plan is approved. */
   readonly waiting?: boolean;
+  /** v0.8.3: the model's short description of the call, when it gave one. */
+  readonly description?: string;
 }
 
 export interface FileChange {
@@ -283,6 +285,8 @@ export interface TrajectoryEvent {
   readonly rate_limits?: readonly TrajectoryRateLimit[];
   /** v0.7.2: the row predates the recorded timing/tokens (migrations 0014/0016). */
   readonly legacy?: boolean;
+  /** v0.8.3: a tool row's short description, shown instead of the summary. */
+  readonly description?: string;
 }
 
 export interface TrajectoryResponse {
@@ -396,6 +400,8 @@ export interface ToolStartedData {
   readonly approved_all?: boolean;
   readonly skipped?: string;
   readonly notes?: boolean;
+  /** v0.8.3: the model's short description of the call, when it gave one. */
+  readonly description?: string;
 }
 
 export interface ToolFinishedData {
