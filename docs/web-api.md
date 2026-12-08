@@ -191,7 +191,7 @@ The remote-model and private MCP-server confirmations reach the page the same wa
 event: turn_started
 data: {"version":1,"type":"turn_started","data":{"session":"…","started_at":"RFC3339"}}
 ```
-Since 0.7.1 `turn_started` carries the server's `started_at`, so a page that attaches late or reattaches times the turn from its real start. `tool_started` adds `target`, `path` (as on the stored action) and `started_at`; `tool_rejected` adds `target`, `path` and `outcome` (`blocked`, `denied` or `waiting` for a plan-gate refusal).
+Since 0.7.1 `turn_started` carries the server's `started_at`, so a page that attaches late or reattaches times the turn from its real start. `tool_started` adds `target`, `path` (as on the stored action) and `started_at`; `tool_rejected` adds `target`, `path` and `outcome` (`blocked`, `denied` or `waiting` for a plan-gate refusal). Since 0.8.3 a call the user refused at the approval prompt is a `tool_rejected` frame too, with `refused: true` and the reason `approval refused` (plus the reason the user typed), and a stored refused action of any kind carries its `reason`.
 The stream keeps a per-turn ring buffer; `Last-Event-ID` resumes after that id (a missing/evicted id starts from the live tail with a `context_reset` notice). Frame ids are monotonic and never repeat, even after the ring evicts its oldest frames. The stream ends after exactly one `turn_ended` plus a final `stream_closed` frame. Comments (`: keepalive`) are sent every 20 s and are flushed immediately; a silent model call never causes the connection to close. Frames are never dropped for a slow consumer: the server replays its ring to the subscriber, so a page that stalls receives every frame when it reads again.
 `GET /events?session=<id>` serves only the active turn of that session and answers `204 No Content` otherwise, so a finished turn is never replayed on a session stream.
 `GET /events?turn=<id>` names exactly one turn: the running one, or the last finished one (which is replayed from its first frame so a reattaching page rebuilds the live state, including a pending question exactly once). An unknown turn id answers `204 No Content`; it never silently streams a different turn. Plain `GET /events` keeps the historical behaviour (active turn, else the last finished turn).
@@ -199,7 +199,7 @@ The stream keeps a per-turn ring buffer; `Last-Event-ID` resumes after that id (
 `turn_ended` carries the outcome and, for a failed or aborted turn, a short sanitized reason:
 ```
 event: turn_ended
-data: {"version":1,"type":"turn_ended","data":{"status":"finished|aborted|failed","exit_code":0,"reason":"the model server stopped responding"}}
+data: {"version":1,"type":"turn_ended","data":{"status":"finished|aborted|failed|refused|done_with_warnings","exit_code":0,"reason":"the model server stopped responding"}}
 ```
 `reason` is omitted for a finished turn (and for `refused`/exit 6, whose status already says it). It never contains a URL, a connection string, SQL, a credential or a home path; a workspace root is shown as `.`; unknown failures are flattened to one short line. Examples: `canceled by user`, `aborted`, `the model server is unreachable`, `the model server stopped responding`, `the model call timed out`, `the model returned no answer`, `the model proposed no plan`, `step limit reached (40 steps)`, `checks failed: bun test (exit 1)`, `model stopped without finishing`, `the remote model was declined`, `the session store failed`, `internal error`.
 
@@ -214,6 +214,7 @@ Exit codes (also the process exit of a one-shot turn; a web turn carries the sam
 | 4 | step limit reached: the agent stopped after the configured maximum steps (`step limit reached (N steps)`). |
 | 5 | not completed: the model stopped without finishing (the specific reason names a failing check when one exists, e.g. `checks failed: bun test (exit 1)`). |
 | 6 | refused: a safety/policy refusal (remote model consent, a refused action, etc.); no reason is attached because the status says it. |
+| 7 | done_with_warnings: the turn stopped (stall rule or step limit) right after its most recent check passed, e.g. `stopped after steps with no new result · last check passed: pytest -q (exit 0)`. The session is stored as `finished` and keeps the reason in `last_reason`. |
 
 The final `stream_closed` frame stays a plain object: `data: {"exit_code":0,"status":"finished"}`. The server publishes exactly one `turn_ended` and one `stream_closed` for every turn it accepts, then frees the active slot: `GET /api/turns/active` is `204` as soon as `stream_closed` is visible, and the next `POST /api/turns` is accepted instead of a stale `409`. A dropped client connection does not cancel a turn: it keeps running and stays discoverable through `GET /api/turns/active` until it ends or is cancelled.
 
