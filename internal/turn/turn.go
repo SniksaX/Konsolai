@@ -119,6 +119,10 @@ type Runner struct {
 	scoutMu   sync.Mutex
 	scoutTurn *scout.Turn
 	scoutLast []scout.Result
+	// scoutIssued counts the scout names each session used in this runner, for
+	// a session whose runs are not stored; scoutSession is the running turn's.
+	scoutIssued  map[string]int
+	scoutSession string
 }
 
 type Request struct {
