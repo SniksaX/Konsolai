@@ -88,6 +88,11 @@ type activeTurnJSON struct {
 	LastEventID     uint64               `json:"last_event_id"`
 	ModelState      activeModelStateJSON `json:"model_state"`
 	RunningTools    []runningToolJSON    `json:"running_tools"`
+	// Plan and PlanProgress are the approved plan and its reported steps
+	// (v0.8.3), next to pending_question, so the to-do panel survives a
+	// reload and shows in a second tab. Absent until a step was reported.
+	Plan         *activePlanJSON `json:"plan,omitempty"`
+	PlanProgress []planStepJSON  `json:"plan_progress,omitempty"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
@@ -609,8 +614,11 @@ func (lt *liveTurn) view() activeTurnJSON {
 	lastEventID := lt.nextID
 	lt.mu.Unlock()
 	now := time.Now()
-	state, tools := activeStateSnapshot(lt.progress.Load(), lt.startedAt, now)
+	progress := lt.progress.Load()
+	state, tools := activeStateSnapshot(progress, lt.startedAt, now)
+	plan, steps := progress.planSnapshot()
 	return activeTurnJSON{
+		Plan: plan, PlanProgress: steps,
 		TurnID: lt.id, SessionID: lt.session, Workspace: lt.workspace, Status: "running",
 		StartedAt: lt.startedAt.UTC().Format(time.RFC3339),
 		Intent:    lt.intent, Model: lt.model,
@@ -927,6 +935,11 @@ func (w *webSink) emit(e event.Event) {
 	case event.ToolFinished:
 		traceToolFinished(w.turn.id, typed)
 		w.turn.updateProgress(func(p *activeProgress) { p.finishTool(toolKey(typed.Agent, typed.ID)) })
+	case event.PlanShown:
+		w.turn.updateProgress(func(p *activeProgress) { p.showPlan(typed.Plan) })
+	case event.PlanProgress:
+		at := frameTime()
+		w.turn.updateProgress(func(p *activeProgress) { p.reportStep(typed, at) })
 	}
 	data, err := event.Marshal(e)
 	if err != nil {
@@ -952,7 +965,7 @@ func (w *webSink) emit(e event.Event) {
 		view := w.callView(typed.Agent, typed.ID, typed.Tool, typed.Args)
 		data = withFrameFields(data, map[string]any{"target": view.Target, "path": view.Path,
 			"outcome": refusalOutcome("", typed.Reason), "started_at": frameTime()})
-	case event.PlanShown, event.TextDelta:
+	case event.PlanShown, event.TextDelta, event.PlanProgress:
 		data = withFrameFields(data, map[string]any{"started_at": frameTime()})
 	}
 	w.turn.publish(event.Type(e), data)
