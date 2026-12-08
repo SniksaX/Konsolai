@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
 	"strconv"
 	"strings"
@@ -168,7 +169,8 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 			Timeout: timeout, TimedOut: timeout, Reason: reason,
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total,
-			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt})
+			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt,
+			Description: tools.DescriptionOf(string(a.Args))})
 	}
 	return out
 }
