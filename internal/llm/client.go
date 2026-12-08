@@ -937,7 +937,11 @@ type ChatOptions struct {
 	MaxTokens      int
 	ResponseSchema json.RawMessage
 	OnProgress     func(Progress)
-	IdleTimeout    time.Duration
+	// OnReasoning receives the model's reasoning text as it streams (the
+	// whole text once for a non-streamed reply). It is display only (v0.8.3)
+	// and never changes the call result.
+	OnReasoning func(string)
+	IdleTimeout time.Duration
 	// ToolChoice is "" (auto), "required", or a function name sent as a named tool_choice.
 	ToolChoice string
 	// ThinkingBudget is the cap for a thinking step. Servers that accept
@@ -1710,6 +1714,11 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 	if chars := reasoningContentChars(data); chars > 0 && usage.ReasoningTokens == 0 {
 		usage.ReasoningTokens = estimateReasoningTokens(chars, ratio)
 	}
+	if opts.OnReasoning != nil {
+		if text := reasoningContentText(data); text != "" {
+			opts.OnReasoning(text)
+		}
+	}
 	if opts.OnProgress != nil {
 		opts.OnProgress(Progress{
 			ReasoningTokens: usage.ReasoningTokens,
@@ -1722,6 +1731,11 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 // reasoningContentChars returns the reasoning characters of a non-streamed
 // completion. DeepSeek uses reasoning_content; some servers use reasoning.
 func reasoningContentChars(data []byte) int {
+	return len(reasoningContentText(data))
+}
+
+// reasoningContentText returns the reasoning text of a non-streamed completion.
+func reasoningContentText(data []byte) string {
 	var body struct {
 		Choices []struct {
 			Message struct {
@@ -1731,9 +1745,9 @@ func reasoningContentChars(data []byte) int {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil || len(body.Choices) == 0 {
-		return 0
+		return ""
 	}
-	return len(body.Choices[0].Message.ReasoningContent) + len(body.Choices[0].Message.Reasoning)
+	return body.Choices[0].Message.ReasoningContent + body.Choices[0].Message.Reasoning
 }
 
 func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDelta func(string) error, ratio float64, reasoningModel bool, tt traceTiming) (Message, Usage, error) {
@@ -1785,6 +1799,9 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 				acc.reasoning.WriteString(reason)
 				acc.reasonChars += len(reason)
 				prog.add(len(reason), 0)
+				if opts.OnReasoning != nil {
+					opts.OnReasoning(reason)
+				}
 			}
 			for _, tc := range d.ToolCalls {
 				acc.addTool(tc)
