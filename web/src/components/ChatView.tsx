@@ -994,7 +994,13 @@ function WorkRowLine({
         ) : (
           <span className="work-row__toggle work-row__toggle--empty" aria-hidden="true" />
         )}
-        {row.running && onFocusRunning !== undefined ? (
+        {row.description !== undefined ? (
+          // v0.8.3: the model's description reads first; the target stays as
+          // a muted hint (and the file link).
+          <span className="work-row__desc" title={`${row.verb} ${row.target}`}>
+            {row.description}
+          </span>
+        ) : row.running && onFocusRunning !== undefined ? (
           <button type="button" className="work-row__verb work-row__verb--button" onClick={onFocusRunning} aria-label="Show the running action">
             {row.verb}
           </button>
