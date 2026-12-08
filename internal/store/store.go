@@ -297,7 +297,7 @@ func storeWriteError(table, op string, err error) {
 var RequiredColumns = map[string][]string{
 	"actions":    {"started_at", "tool_call_id", "exit_code"},
 	"agent_runs": {"turn_id", "parent_action_id", "transcript"},
-	"llm_calls":  {"started_at", "duration_ms"},
+	"llm_calls":  {"started_at", "duration_ms", "rate_limits"},
 	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
 	"messages":   {"cwd"},
 	"turn_stats": {"reasoning_tokens"},
@@ -320,6 +320,8 @@ func schemaFix(table, column string) string {
 		return "0016_action_started_at.sql"
 	case (table == "actions" && column == "exit_code") || (table == "sessions" && column == "last_reason"):
 		return "0017_action_exit_and_turn_reason.sql"
+	case table == "llm_calls" && column == "rate_limits":
+		return "0019_llm_call_rate_limits.sql"
 	case table == "llm_calls":
 		return "0014_trajectory_detail.sql"
 	case table == "agent_runs":
