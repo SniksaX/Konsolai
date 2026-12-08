@@ -36,6 +36,9 @@ type trajectoryTokens struct {
 	Prompt     *int `json:"prompt"`
 	Completion *int `json:"completion"`
 	Reasoning  *int `json:"reasoning"`
+	// Cached is the prompt tokens served from the provider's cache (v0.8.3);
+	// absent when the provider did not say, so older pages see no change.
+	Cached *int `json:"cached,omitempty"`
 }
 
 // trajectoryTiming is the timing block of one model call.
@@ -508,7 +511,7 @@ func attachCall(ev *trajectoryDetailEvent, call store.LLMCall) {
 	}
 	ev.Timing = timing
 	if call.PromptTokens != nil || call.CompletionTokens != nil || call.ReasoningTokens != nil {
-		ev.Tokens = &trajectoryTokens{Prompt: call.PromptTokens, Completion: call.CompletionTokens, Reasoning: call.ReasoningTokens}
+		ev.Tokens = &trajectoryTokens{Prompt: call.PromptTokens, Completion: call.CompletionTokens, Reasoning: call.ReasoningTokens, Cached: call.CachedTokens}
 	}
 	if call.ReasoningText != "" {
 		text := call.ReasoningText
