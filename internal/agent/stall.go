@@ -16,6 +16,11 @@ var ErrStalled = errors.New("agent: three steps in a row produced no new tool re
 // stallLimit is how many consecutive steps without progress end a turn.
 const stallLimit = 3
 
+// ErrMarkupLeak ends a turn whose final answer was tool-call markup written as
+// text: the one plain line replaced it, so no answer was shown and the turn did
+// not complete. It exits like the stall stop.
+var ErrMarkupLeak = errors.New("agent: the model answered with tool-call markup, so no answer was shown")
+
 // markupNudge asks the model to use the tool interface after it printed a tool
 // call as text.
 const markupNudge = "Your last reply contained tool-call markup (<tool_call> or <function=...>) as plain text, so nothing ran. Call tools through the function-calling interface, or answer in plain text without markup."
