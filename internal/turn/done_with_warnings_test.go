@@ -1,0 +1,169 @@
+package turn
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+// scriptModel replies with one scripted call per step, then repeats the last.
+func scriptModel(t *testing.T, calls []llm.Message) *llm.Client {
+	t.Helper()
+	return scriptModelBodies(t, calls, nil)
+}
+
+// scriptModelBodies is scriptModel that also keeps every request body.
+func scriptModelBodies(t *testing.T, calls []llm.Message, bodies *[]string) *llm.Client {
+	t.Helper()
+	var mu sync.Mutex
+	step := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"test","max_model_len":32768}]}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		if bodies != nil {
+			*bodies = append(*bodies, string(body))
+		}
+		reply := calls[len(calls)-1]
+		if step < len(calls) {
+			reply = calls[step]
+		}
+		step++
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": reply}},
+			"usage":   map[string]int{"prompt_tokens": 10, "completion_tokens": 5},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	c := llm.New(srv.URL+"/v1", "test")
+	c.PinContext(32768)
+	c.SetRetry(0, 0)
+	return c
+}
+
+func shellCall(id, cmd, cwd string) llm.Message {
+	args, _ := json.Marshal(map[string]string{"cmd": cmd, "cwd": cwd})
+	return matrixCall(id, "run_shell", string(args))
+}
+
+// stallAfter runs an act turn whose model runs the given checks, then makes
+// three refused calls (no new result), so the stall rule stops it.
+func stallAfter(t *testing.T, checks ...llm.Message) (Result, []event.Event) {
+	t.Helper()
+	calls := append([]llm.Message(nil), checks...)
+	calls = append(calls,
+		shellCall("x1", "ls", "../outside-a"),
+		shellCall("x2", "ls", "../outside-b"),
+		shellCall("x3", "ls", "../outside-c"),
+	)
+	r := testRunner(t, scriptModel(t, calls), autoConfirm{})
+	sink := &event.Recorder{}
+	r.Sink = sink
+	res := r.RunTurn(context.Background(), Request{Text: "build the cli", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true})
+	return res, sink.Events()
+}
+
+func turnEnded(t *testing.T, events []event.Event) event.TurnEnded {
+	t.Helper()
+	for _, e := range events {
+		if te, ok := e.(event.TurnEnded); ok {
+			return te
+		}
+	}
+	t.Fatal("no turn_ended")
+	return event.TurnEnded{}
+}
+
+// TestStallAfterPassingCheckIsDoneWithWarnings: the hand check. An earlier
+// command failed (exit 127), the tests and a smoke test then passed, and three
+// refused retries stalled the turn. The turn ends "done with warnings", and
+// "last check" names the smoke test with its real result.
+func TestStallAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
+	res, events := stallAfter(t,
+		shellCall("c1", "exit 127", ""),
+		shellCall("c2", "echo tests passed", ""),
+		shellCall("c3", "echo smoke ok", ""),
+	)
+	if res.ExitCode != ExitDoneWithWarnings {
+		t.Fatalf("exit %d, want %d (done with warnings)", res.ExitCode, ExitDoneWithWarnings)
+	}
+	if te := turnEnded(t, events); te.Status != event.StatusDoneWithWarnings {
+		t.Fatalf("turn_ended status %q", te.Status)
+	}
+	want := "stopped after steps with no new result · last check passed: echo smoke ok (exit 0)"
+	if res.Reason != want {
+		t.Fatalf("reason %q, want %q", res.Reason, want)
+	}
+	if SessionStatus(res.ExitCode) != "done_with_warnings" || sessionStoreStatus(res.ExitCode) != "finished" {
+		t.Fatalf("status %q / stored %q", SessionStatus(res.ExitCode), sessionStoreStatus(res.ExitCode))
+	}
+}
+
+// TestStallAfterFailingCheckStaysFailed: when the most recent check failed, the
+// turn still fails and "last check" names that check, not an older one.
+func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
+	res, events := stallAfter(t,
+		shellCall("c1", "exit 127", ""),
+		shellCall("c2", "echo tests passed", ""),
+		shellCall("c3", "exit 3", ""),
+	)
+	if res.ExitCode != 5 {
+		t.Fatalf("exit %d, want 5", res.ExitCode)
+	}
+	if te := turnEnded(t, events); te.Status != event.StatusFailed {
+		t.Fatalf("turn_ended status %q", te.Status)
+	}
+	want := "stopped after steps with no new result · last check failed: exit 3 (exit 3)"
+	if res.Reason != want {
+		t.Fatalf("reason %q, want %q", res.Reason, want)
+	}
+}
+
+// TestStepLimitAfterPassingCheckIsDoneWithWarnings: the step limit counts the
+// same way as the stall rule.
+func TestStepLimitAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
+	calls := []llm.Message{shellCall("c1", "echo tests passed", "")}
+	for i := 0; i < 6; i++ {
+		calls = append(calls, shellCall("r"+string(rune('a'+i)), "echo step "+string(rune('a'+i)), ""))
+	}
+	r := testRunner(t, scriptModel(t, calls), autoConfirm{})
+	prof := r.Profile
+	prof.Agent.MaxSteps.Act = 3
+	r.Profile = prof
+	res := r.RunTurn(context.Background(), Request{Text: "build the cli", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true})
+	if res.ExitCode != ExitDoneWithWarnings {
+		t.Fatalf("exit %d, want %d", res.ExitCode, ExitDoneWithWarnings)
+	}
+	if !strings.HasPrefix(res.Reason, "step limit reached (3 steps) · last check passed: echo step") {
+		t.Fatalf("reason %q", res.Reason)
+	}
+}
+
+// TestFailureReasonNamesNewestCheck: the hand-check sequence (127, then two
+// passing checks) names the newest check, not the old failure.
+func TestFailureReasonNamesNewestCheck(t *testing.T) {
+	row := func(cmd string, code int) store.ActionRow {
+		args, _ := json.Marshal(map[string]string{"cmd": cmd})
+		return store.ActionRow{Tool: "run_shell", Args: args, ExitCode: &code}
+	}
+	checks := []store.ActionRow{row("todo --help", 127), row("pytest -q", 0), row("python todo.py add x", 0)}
+	got := failureReasonFor(agent.ErrStalled, 15, checks, "", false)
+	want := "stopped after steps with no new result · last check passed: python todo.py add x (exit 0)"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
