@@ -1187,6 +1187,17 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	// of the endpoint limiter and a 429 takes its own backoff retries.
 	lim := c.limiter()
 	rateRetries := 0
+	// waits are this call's 429 waits; the trace of the answering attempt
+	// carries them.
+	var waits []RateLimitWait
+	if trace := opts.Trace; trace != nil {
+		opts.Trace = func(ct CallTrace) {
+			if len(waits) > 0 {
+				ct.RateLimits = append([]RateLimitWait(nil), waits...)
+			}
+			trace(ct)
+		}
+	}
 	for attempt := 0; attempt <= extra; attempt++ {
 		if attempt > 0 && !skipWait {
 			wait := c.retryWait
@@ -1257,9 +1268,11 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				if c.onRateLimit != nil {
 					c.onRateLimit(int((wait + time.Second - 1) / time.Second))
 				}
+				began := time.Now()
 				if werr := c.waitRateLimit(ctx, wait); werr != nil {
 					return Message{}, Usage{}, werr
 				}
+				waits = append(waits, RateLimitWait{Attempt: rateRetries, RetryAfterS: n, WaitedMS: time.Since(began).Milliseconds()})
 				// A rate-limit retry does not use one of the normal attempts.
 				attempt--
 				skipWait = true
@@ -1279,9 +1292,11 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 					if c.onRateLimit != nil {
 						c.onRateLimit(n)
 					}
+					began := time.Now()
 					if werr := c.waitRateLimit(ctx, time.Duration(n)*time.Second); werr != nil {
 						return Message{}, Usage{}, werr
 					}
+					waits = append(waits, RateLimitWait{Attempt: rateRetries, RetryAfterS: n, WaitedMS: time.Since(began).Milliseconds()})
 					// A rate-limit retry does not use one of the normal attempts.
 					attempt--
 					skipWait = true
