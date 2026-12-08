@@ -2921,6 +2921,34 @@ test("G3 filters compose, search matches payloads and the empty state appears", 
   assert.equal(subcalls.includes('event-row__summary">Fix the retry</'), false);
 });
 
+test("v0.8.1 a model step with two 429 waits shows them collapsed; a normal step shows none", () => {
+  const limited: TrajectoryEvent = {
+    ...G3_EVENTS[1]!,
+    id: "m429",
+    timing: { ...G3_TIMING, rate_limit_wait_ms: 5003 },
+    rate_limits: [
+      { attempt: 1, retry_after_s: 2, waited_ms: 2001 },
+      { attempt: 2, retry_after_s: 3, waited_ms: 3002 },
+    ],
+  };
+  const events = [...G3_EVENTS, limited];
+  for (const tab of ["summary", "timing", "raw"]) {
+    const html = renderTrajectory({ trajectory: { events }, initialSelectedId: "m429", initialTab: tab } as never);
+    assert.match(html, /<details class="inspector__section inspector__rate-limits"/);
+    assert.equal(html.includes("<details open"), false, "the spans start collapsed");
+    assert.match(html, /Rate limited: <!-- -->2<!-- --> <!-- -->waits/);
+    assert.equal((html.match(/class="inspector__rate-limit"/g) ?? []).length, 2);
+    assert.match(html, /429 · attempt 2 · Retry-After 3 s/);
+  }
+  const timing = renderTrajectory({ trajectory: { events }, initialSelectedId: "m429", initialTab: "timing" } as never);
+  assert.match(timing, /Rate limit wait/);
+  for (const tab of ["summary", "timing", "raw"]) {
+    const normal = renderTrajectory({ trajectory: { events }, initialSelectedId: "m1", initialTab: tab } as never);
+    assert.equal(normal.includes("inspector__rate-limits"), false);
+    assert.equal(normal.includes("Rate limit wait"), false);
+  }
+});
+
 test("G3 tool detail tabs show Payload, Result, Schema, Timing and not-recorded values", () => {
   const base = { trajectory: { events: G3_EVENTS }, initialSelectedId: "t1" } as never;
   const payload = renderTrajectory({ ...base, initialTab: "payload" } as never);
