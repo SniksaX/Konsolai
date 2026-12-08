@@ -845,6 +845,7 @@ func (w *webSink) recordEnded(e event.TurnEnded) {
 }
 
 func (w *webSink) Emit(e event.Event) {
+	e = maskLiveEvent(e)
 	switch typed := e.(type) {
 	case event.TurnStarted:
 		if w.turn.session != "" {
