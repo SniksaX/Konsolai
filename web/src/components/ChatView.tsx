@@ -43,6 +43,8 @@ import { CommandResults } from "./CommandResultView";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
+import { TodoPanel } from "./TodoPanel";
+import { todoView } from "../todo";
 import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
 import { rateLimitSpanText } from "../trajectory";
@@ -2137,6 +2139,17 @@ export function ChatView({
         }
       : undefined);
   const turns = session !== null ? buildConversation({ session, live: liveState, turnActive, now: clock }) : [];
+  // v0.8.3: the approved plan's to-do panel, docked above the composer.
+  const todo =
+    liveState !== undefined && Array.isArray(liveState.planProgress)
+      ? todoView(
+          liveState.plan?.steps ?? [],
+          liveState.planProgress,
+          liveState.planEnded === true,
+          clock,
+          liveState.activity.map((item) => ({ id: item.id, startedAtMs: item.startedAtMs ?? null })),
+        )
+      : null;
   const lastTurn = turns.length > 0 ? turns[turns.length - 1] : undefined;
   const followKey = [
     turns.length,
@@ -2433,6 +2446,7 @@ export function ChatView({
           <IconChevron className="chevron chevron--open" /> Jump to latest
         </button>
       ) : null}
+      {todo !== null ? <TodoPanel view={todo} now={clock} /> : null}
       <Composer
         bootstrap={bootstrap}
         models={models ?? bootstrap.models}
