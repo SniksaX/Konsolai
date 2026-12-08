@@ -48,6 +48,7 @@ func PauseLive() {
 	if !hookTTY() || spinnerOff.Load() {
 		return
 	}
+	stickyErase()
 	outMu.Lock()
 	defer outMu.Unlock()
 	HoldPrompt(true)
@@ -291,6 +292,7 @@ func ResetDisplay() {
 // first byte of command output, narration, a confirm prompt, or a rejection.
 func BeforeOutput() {
 	ResetDisplay()
+	stickyErase()
 }
 
 func formatElapsed(d time.Duration) string {
