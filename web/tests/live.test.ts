@@ -97,6 +97,7 @@ test("reduceLive: every known frame type is accepted", () => {
     agent_started: { agent: "a1", call_id: "call-scout", task: "find main", started_at: "2026-12-06T10:00:00Z" },
     agent_ended: { agent: "a1", status: "done", summary: "found", tokens_in: 10, tokens_out: 5, duration_ms: 1000 },
     reasoning_delta: { delta: "thinking about it" },
+    plan_progress: { step: 1, status: "in_progress" },
     question: QUESTION,
     context_reset: { reason: "stream restarted" },
     stream_closed: { reason: "turn_ended" },
