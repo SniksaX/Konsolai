@@ -357,6 +357,10 @@ func (s *EventSink) toolFinished(ev event.ToolFinished) {
 }
 
 func (s *EventSink) toolRejected(ev event.ToolRejected) {
+	if ev.Refused {
+		// The approval prompt already showed the refusal; output is unchanged.
+		return
+	}
 	BeforeOutput()
 	callLine, rejectLine := RejectCall(ev.Tool, ev.Args, ev.Reason)
 	fmt.Fprintln(s.out, CallIndent+callLine)
