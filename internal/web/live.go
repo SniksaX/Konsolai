@@ -914,7 +914,7 @@ func (w *webSink) emit(e event.Event) {
 		traceToolStarted(w.turn.id, w.turn.workspace, typed)
 		w.turn.updateProgress(func(p *activeProgress) {
 			p.startTool(runningToolJSON{ID: toolKey(typed.Agent, typed.ID), Tool: typed.Tool, Summary: typed.Summary,
-				StartedAt: time.Now().UTC().Format(time.RFC3339), Agent: typed.Agent})
+				Description: typed.Description, StartedAt: time.Now().UTC().Format(time.RFC3339), Agent: typed.Agent})
 		})
 	case event.ToolOutput:
 		w.turn.updateProgress(func(p *activeProgress) {
