@@ -21,6 +21,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -716,6 +717,9 @@ type webSink struct {
 	// event, so tool_started and tool_rejected can carry the same target and
 	// link path as the stored action (0.7.1 A5).
 	calls map[string]event.ToolCallBlock
+	// streams holds the unmasked tail of each running tool's output until the
+	// next chunk or the end, so a secret split across chunks is masked.
+	streams map[string]*redact.Stream
 }
 
 // rememberCalls records the tool calls of one model call by agent and id.
@@ -845,7 +849,26 @@ func (w *webSink) recordEnded(e event.TurnEnded) {
 }
 
 func (w *webSink) Emit(e event.Event) {
-	e = maskLiveEvent(e)
+	switch typed := e.(type) {
+	case event.ToolOutput:
+		for _, masked := range w.maskToolOutput(typed) {
+			w.emit(masked)
+		}
+		return
+	case event.ToolFinished:
+		if rest, ok := w.flushToolOutput(typed.Agent, typed.ID); ok {
+			w.emit(rest)
+		}
+	case event.TurnEnded:
+		for _, rest := range w.flushAllToolOutput() {
+			w.emit(rest)
+		}
+	}
+	w.emit(maskLiveEvent(e))
+}
+
+// emit publishes one event whose free text is already masked.
+func (w *webSink) emit(e event.Event) {
 	switch typed := e.(type) {
 	case event.TurnStarted:
 		if w.turn.session != "" {
