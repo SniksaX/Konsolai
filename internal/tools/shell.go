@@ -33,6 +33,7 @@ type shellTool struct {
 	waitDelay      time.Duration
 	quiet          Quiet
 	config         configPort
+	scratch        *Scratch
 }
 
 func (t *shellTool) setConfig(p configPort) {
@@ -83,8 +84,9 @@ func (t *shellTool) Spec() llm.ToolSpec {
 			Description: "Run a bash command in a fresh process. Non-interactive only. " +
 				"Each call is a new process; do not use cd; set the cwd argument instead (relative to the current directory). " +
 				"Never start servers or watchers. " +
+				"For throwaway files (smoke tests, temporary venvs, downloads) use cwd \"scratch\": a per-turn temporary directory outside the project, for run_shell only, removed when the turn ends. " +
 				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor.",
-			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory. Defaults to the current directory."},"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
+			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory, or \"scratch\" for the per-turn temporary directory. Defaults to the current directory."},"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
 		},
 	}
 }
@@ -111,6 +113,7 @@ type shellAction struct {
 	displayLines int
 	quiet        Quiet
 	sensitive    string
+	scratchHint  string
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -307,22 +310,36 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if cwd == "" {
 		cwd = "."
 	}
-	resolved, err := t.guard.ResolvePath(cwd)
-	if err != nil {
-		var denied *safety.DeniedError
-		if errors.As(err, &denied) {
-			if denied.Detail != "" {
-				cwd = denied.Detail
-			}
-			return nil, fmt.Errorf("cwd outside the project: %s", cwd)
+	// pathGuard checks the command's paths: the project guard, plus the
+	// scratch directory when the command runs there (shell only).
+	pathGuard := t.guard
+	var resolved string
+	if strings.TrimSpace(cwd) == ScratchCwd && t.scratch != nil && t.guard != nil {
+		dir, err := t.scratch.Dir()
+		if err != nil {
+			return nil, fmt.Errorf("tools: run_shell: scratch directory: %w", err)
 		}
-		return nil, err
+		resolved = dir
+		pathGuard = t.guard.WithRoots(dir)
+	} else {
+		var err error
+		resolved, err = t.guard.ResolvePath(cwd)
+		if err != nil {
+			var denied *safety.DeniedError
+			if errors.As(err, &denied) {
+				if denied.Detail != "" {
+					cwd = denied.Detail
+				}
+				return nil, fmt.Errorf("cwd outside the project: %s%s", cwd, t.scratchHint())
+			}
+			return nil, err
+		}
 	}
 	never, sensitive := shellSensitive(t.guard, cmd, resolved, t.extra)
 	if never {
 		return nil, fmt.Errorf("tools: run_shell: %s", sensitive)
 	}
-	if err := t.guard.CheckCommandPaths(cmd, resolved); err != nil {
+	if err := pathGuard.CheckCommandPaths(cmd, resolved); err != nil {
 		return nil, err
 	}
 	if name, ok := t.config.shellProtected(cmd); ok {
@@ -336,7 +353,15 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	return &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive}, nil
+	return &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}, nil
+}
+
+// scratchHint points a cwd error at the scratch directory when the turn has one.
+func (t *shellTool) scratchHint() string {
+	if t == nil || t.scratch == nil {
+		return ""
+	}
+	return `; for throwaway files use cwd "scratch" (a temporary directory outside the project)`
 }
 
 func (a *shellAction) Summary() string { return "run: " + CommandHeadline(a.cmd) }
@@ -374,7 +399,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		}
 	}
 	if fi, err := os.Stat(a.cwd); err != nil || !fi.IsDir() {
-		msg := fmt.Sprintf("cwd does not exist: %s", a.cwd)
+		msg := fmt.Sprintf("cwd does not exist: %s%s", a.cwd, a.scratchHint)
 		if err != nil && !os.IsNotExist(err) {
 			msg = err.Error()
 		}
@@ -396,6 +421,12 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		"PAGER=cat",
 		"GIT_PAGER=cat",
 	)
+	if a.guard != nil {
+		// $OLDPWD is the directory the cwd is relative to, as a real "cd" (or
+		// the rewritten leading "cd DIR &&") leaves it; the OLDPWD Konsolai
+		// inherited from its own shell names an unrelated directory.
+		cmd.Env = append(cmd.Env, "OLDPWD="+a.guard.Base())
+	}
 	cmd.WaitDelay = a.waitDelay
 
 	var cap Capture
