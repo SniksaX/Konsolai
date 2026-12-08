@@ -50,9 +50,31 @@ type ReasoningDelta struct {
 	Agent string `json:"agent,omitempty"`
 }
 
+// Plan step statuses a PlanProgress carries (v0.8.3).
+const (
+	StepInProgress = "in_progress"
+	StepDone       = "done"
+	StepFailed     = "failed"
+	StepSkipped    = "skipped"
+)
+
+// PlanProgress reports the status of one step of the approved plan (v0.8.3).
+// Step is the step's id: its 1-based index in the plan's steps, the same list
+// the plan_shown event and the stored propose_plan arguments hold, so no new
+// storage is needed. Konsolai marks step 1 in progress on approval; the model
+// reports the rest with plan_progress. The page shows it in the to-do panel;
+// the terminal ignores it.
+type PlanProgress struct {
+	Step   int    `json:"step"`
+	Status string `json:"status"`
+	// Note is the call's short description, masked; empty when none.
+	Note string `json:"note,omitempty"`
+}
+
 func (ModelStatus) eventType() string    { return "model_status" }
 func (ToolOutput) eventType() string     { return "tool_output" }
 func (ReasoningDelta) eventType() string { return "reasoning_delta" }
+func (PlanProgress) eventType() string   { return "plan_progress" }
 
 // LiveEventSink is the optional capability of a frontend that renders the live
 // visibility stream (model status, live tool output, live file changes). The
