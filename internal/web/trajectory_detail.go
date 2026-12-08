@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
 	"sort"
 	"strconv"
@@ -78,6 +79,9 @@ type trajectoryDetailEvent struct {
 	// same reason text the chat row shows, or "denied" when none was stored.
 	// A refused row never ran, so it has no start, duration or exit code.
 	Decision string `json:"decision,omitempty"`
+	// Description is the tool call's short description (v0.8.3), shown
+	// instead of Summary when present; absent for calls without one.
+	Description string `json:"description,omitempty"`
 	// Legacy marks a row whose timing or tokens are missing only because the
 	// session was stored before they were recorded: a model row in a turn with
 	// no llm_calls row (before migration 0014) or a tool action without a start
@@ -283,6 +287,7 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 				if block, ok := blockByID[id]; ok {
 					ev.Schema = block.Name
 					ev.Summary = toolSummary(block.Name, block.Arguments, workspace)
+					ev.Description = tools.DescriptionOf(block.Arguments)
 					ev.ToolCalls = []event.ToolCallBlock{block}
 				} else {
 					ev.Summary = "tool result"
@@ -377,6 +382,7 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 			ID: "a" + strconv.Itoa(a.Seq), Kind: "TOOL", Lane: "tools",
 			Summary: toolSummary(a.Tool, string(a.Args), workspace), Detail: a.Output,
 			Turn: turn, Step: step, Schema: a.Tool, ResultPreview: previewLine(a.Output),
+			Description: tools.DescriptionOf(string(a.Args)),
 		}
 		if strings.TrimSpace(a.Output) != "" {
 			text := a.Output
