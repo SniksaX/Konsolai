@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 // serviceHintConfirmer decorates the one-shot/REPL terminal confirmer with the
@@ -18,11 +20,29 @@ type serviceHintConfirmer struct {
 	tty bool
 	in  io.Reader
 	out io.Writer
+	// clarify is true in the REPL, where someone can answer the clarifying
+	// question; a one-shot run answers it as non-interactive (skipped).
+	clarify bool
 }
 
-// withServiceHint wraps one confirmer with the local-service hint.
-func withServiceHint(inner agent.Confirmer) agent.Confirmer {
-	return &serviceHintConfirmer{Confirmer: inner, tty: stdinIsTTY(), in: os.Stdin, out: os.Stderr}
+// withServiceHint wraps one confirmer with the local-service hint. clarify
+// enables the clarifying question (the REPL only).
+func withServiceHint(inner agent.Confirmer, clarify bool) agent.Confirmer {
+	return &serviceHintConfirmer{Confirmer: inner, tty: stdinIsTTY(), in: os.Stdin, out: os.Stderr, clarify: clarify}
+}
+
+// AskClarification asks the model's clarifying question in the REPL. A one-shot
+// run, piped stdin or any run with --yes has nobody to ask: the question is
+// skipped, never answered with an option.
+func (c *serviceHintConfirmer) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {
+	if c == nil || !c.clarify || !c.tty {
+		return agent.ClarifyAnswer{NonInteractive: true}, nil
+	}
+	ask, ok := c.Confirmer.(interaction.Interactor)
+	if !ok {
+		return agent.ClarifyAnswer{NonInteractive: true}, nil
+	}
+	return agent.AskClarificationVia(context.Background(), ask, question, options)
 }
 
 // ConfirmServiceHint asks the ONE question for a check command that cannot reach
