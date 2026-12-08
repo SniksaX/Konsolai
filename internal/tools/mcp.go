@@ -263,25 +263,103 @@ func (b *MCPBridge) FindTool(ctx context.Context) (Tool, error) {
 	return b.FindToolForCatalog(c), nil
 }
 
-// Search returns the catalog entries matching every query word.
+// findMaxMatches caps how many tools one search returns.
+const findMaxMatches = 8
+
+var findStopWords = map[string]bool{
+	"a": true, "an": true, "the": true, "of": true, "to": true, "in": true, "on": true, "for": true,
+	"per": true, "by": true, "with": true, "and": true, "or": true, "is": true, "are": true,
+	"be": true, "it": true, "my": true, "me": true, "i": true, "how": true, "what": true,
+	"which": true, "that": true, "this": true, "from": true, "at": true, "as": true,
+	"do": true, "does": true, "can": true, "all": true, "any": true, "some": true,
+}
+
+// findStem lowercases a word and drops a plural s ("tickets", "queries").
+func findStem(w string) string {
+	switch {
+	case len(w) > 4 && strings.HasSuffix(w, "ies"):
+		return w[:len(w)-3] + "y"
+	case len(w) > 3 && strings.HasSuffix(w, "ses"):
+		return w[:len(w)-2]
+	case len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss"):
+		return w[:len(w)-1]
+	}
+	return w
+}
+
+// findTokens splits text into stemmed words, stop words removed when asked.
+func findTokens(text string, dropStop bool) []string {
+	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	var out []string
+	for _, f := range fields {
+		if dropStop && findStopWords[f] {
+			continue
+		}
+		out = append(out, findStem(f))
+	}
+	return out
+}
+
+// search ranks the catalog entries by how many query words they share with the
+// tool's name (worth two), server and description (worth one), best first, and
+// keeps those above a minimum score.
 func (b *MCPBridge) search(entries []MCPExposed, query string) []MCPExposed {
-	words := strings.Fields(strings.ToLower(query))
+	raw := findTokens(query, true)
+	seen := map[string]bool{}
+	var words []string
+	for _, w := range raw {
+		if !seen[w] {
+			seen[w] = true
+			words = append(words, w)
+		}
+	}
 	if len(words) == 0 {
 		return entries
 	}
-	var out []MCPExposed
-	for _, e := range entries {
+	minScore := 2
+	if len(words) == 1 {
+		minScore = 1
+	}
+	type scored struct {
+		e     MCPExposed
+		score int
+		idx   int
+	}
+	var hits []scored
+	for i, e := range entries {
+		name := map[string]bool{}
+		for _, t := range findTokens(e.MCPTool, false) {
+			name[t] = true
+		}
+		other := map[string]bool{}
+		for _, t := range findTokens(e.Server+" "+e.Tool.Spec().Function.Description, false) {
+			other[t] = true
+		}
 		hay := strings.ToLower(e.Server + " " + e.MCPTool + " " + e.Tool.Spec().Function.Description)
-		ok := true
+		score := 0
 		for _, w := range words {
-			if !strings.Contains(hay, w) {
-				ok = false
-				break
+			switch {
+			case name[w]:
+				score += 2
+			case other[w]:
+				score++
+			case len(w) >= 4 && strings.Contains(hay, w):
+				score++
 			}
 		}
-		if ok {
-			out = append(out, e)
+		if score >= minScore {
+			hits = append(hits, scored{e, score, i})
 		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	if len(hits) > findMaxMatches {
+		hits = hits[:findMaxMatches]
+	}
+	out := make([]MCPExposed, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, h.e)
 	}
 	return out
 }
