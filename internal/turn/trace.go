@@ -161,6 +161,11 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 			row.ToolCalls = raw
 		}
 	}
+	if spans := rateLimitSpans(trace.RateLimits); len(spans) > 0 {
+		if raw, err := json.Marshal(spans); err == nil {
+			row.RateLimits = raw
+		}
+	}
 	svc := t.mem.Service()
 	if svc == nil {
 		return nil
@@ -223,6 +228,20 @@ func modelCallEvent(trace llm.CallTrace) event.ModelCall {
 	if trace.Usage.ReasoningTokens > 0 {
 		n := trace.Usage.ReasoningTokens
 		out.ReasoningTokens = &n
+	}
+	out.RateLimits = rateLimitSpans(trace.RateLimits)
+	return out
+}
+
+// rateLimitSpans converts the call's 429 waits to the frame and row shape; nil
+// when the call had none.
+func rateLimitSpans(waits []llm.RateLimitWait) []event.RateLimitSpan {
+	if len(waits) == 0 {
+		return nil
+	}
+	out := make([]event.RateLimitSpan, 0, len(waits))
+	for _, w := range waits {
+		out = append(out, event.RateLimitSpan{Attempt: w.Attempt, RetryAfterS: w.RetryAfterS, WaitedMS: w.WaitedMS})
 	}
 	return out
 }
