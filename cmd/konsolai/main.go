@@ -362,7 +362,7 @@ func run() int {
 	// The frontend owns every terminal byte: the runner asks this interactor
 	// for plan answers and the terminal sink for tool progress.
 	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
-		return withServiceHint(interactor), func() {}, nil
+		return withServiceHint(interactor, isRepl), func() {}, nil
 	}
 	runner.ToolBusy = ui.ToolBusy
 	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
