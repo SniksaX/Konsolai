@@ -144,6 +144,9 @@ type ToolStarted struct {
 	// Agent is the scout id when a child agent made the call; empty for the
 	// main agent.
 	Agent string `json:"agent,omitempty"`
+	// Description is the model's optional short description of the call
+	// (v0.8.3), cleaned and masked; frontends show it instead of Summary.
+	Description string `json:"description,omitempty"`
 }
 
 // ToolFinished reports a completed tool call.
