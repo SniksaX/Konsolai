@@ -5,6 +5,8 @@
 // (run_shell {"cmd":"ls -la","timeout_ms":30000}) and must never be printed
 // verbatim in the UI. Rows always show a human command/path instead.
 
+import { isMCPTool } from "./transcript.ts";
+import type { RateLimitSpanLike } from "./transcript.ts";
 import type { SessionAction, TurnOutcome, TurnStats } from "./types.ts";
 import { isRecord } from "./read.ts";
 
@@ -191,6 +193,15 @@ export interface WorkRow {
   readonly durationMs?: number;
   /** v0.8.3: the model's short description, shown instead of verb + target. */
   readonly description?: string;
+  /** v0.8.3: the working folder a command named ("" or absent: the workspace root). */
+  readonly cwd?: string;
+  /** v0.8.3: the file diff of an edit or create row, shown collapsed inline. */
+  readonly diff?: string;
+  readonly diffTruncated?: boolean;
+  /** v0.8.3: an MCP tool call; its result shows as text or a table. */
+  readonly mcp?: boolean;
+  /** v0.8.3: wall-clock start of a running row, for its live timer. */
+  readonly startedAtMs?: number;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -362,12 +373,16 @@ export function commandOutput(text: unknown): string {
  * a stored row: a command's output, or the error of a failed non-command call.
  * A refused call has none (its reason is the chip's title).
  */
-function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string): string {
+function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string, mcp = false): string {
   if (status === "blocked" || status === "waiting" || status === "denied") {
     return "";
   }
   if (kind === "run") {
     return commandOutput(output);
+  }
+  if (mcp) {
+    // v0.8.3: an MCP result is the row's detail, shown as text or a table.
+    return output.trimEnd();
   }
   return status === "error" ? error.trim() : "";
 }
@@ -391,7 +406,7 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
     target,
     command: target,
     status,
-    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", typeof action.output === "string" ? action.output : ""),
+    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", typeof action.output === "string" ? action.output : "", isMCPTool(tool)),
     running: false,
     ...(meta.meta.length > 0 ? { meta: meta.meta } : {}),
     ...(meta.chip.length > 0 ? { chip: meta.chip } : {}),
@@ -401,6 +416,8 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
     ...(callId.length > 0 ? { callId } : {}),
     ...(typeof action.duration_ms === "number" && Number.isFinite(action.duration_ms) ? { durationMs: action.duration_ms } : {}),
     ...descriptionOf(action.description),
+    ...(typeof action.cwd === "string" && action.cwd.trim().length > 0 ? { cwd: action.cwd.trim() } : {}),
+    ...(isMCPTool(tool) ? { mcp: true } : {}),
   };
 }
 
@@ -426,6 +443,9 @@ export interface LiveActivityLike {
   readonly output?: string;
   /** v0.8.3: the model's short description of the call. */
   readonly description?: string;
+  /** v0.8.3: the folder a command named and the call's start time. */
+  readonly cwd?: string;
+  readonly startedAtMs?: number | null;
 }
 
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
@@ -459,7 +479,7 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     target,
     command: target,
     status,
-    detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason),
+    detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason, isMCPTool(tool)),
     running: status === "running",
     ...(kind === "run" && durationMs !== null && !refused ? { meta: formatDurationShort(durationMs) } : {}),
     ...(chip.length > 0 ? { chip } : {}),
@@ -469,6 +489,9 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
     ...(durationMs !== null ? { durationMs } : {}),
     ...descriptionOf(item.description),
+    ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
+    ...(isMCPTool(tool) ? { mcp: true } : {}),
+    ...(status === "running" && typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),
   };
 }
 
@@ -640,14 +663,26 @@ export interface FileChangeLike {
   readonly removed?: number;
   readonly isNew?: boolean;
   readonly isDeleted?: boolean;
+  /** v0.8.3: the unified diff, shown collapsed under its write row. */
+  readonly diff?: string;
+  readonly diffTruncated?: boolean;
 }
 
 function normaliseChangePath(path: unknown): string {
   return typeof path === "string" ? path.trim().replace(/^\.\//, "").replace(/^\/+/, "") : "";
 }
 
-function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): ReadonlyMap<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }> {
-  const merged = new Map<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }>();
+interface MergedChange {
+  added: number;
+  removed: number;
+  isNew: boolean;
+  isDeleted: boolean;
+  diff: string;
+  diffTruncated: boolean;
+}
+
+function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): ReadonlyMap<string, MergedChange> {
+  const merged = new Map<string, MergedChange>();
   for (const change of changes ?? []) {
     const path = normaliseChangePath(change.path);
     if (path.length === 0) {
@@ -661,6 +696,9 @@ function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): Read
       removed: (existing?.removed ?? 0) + removed,
       isNew: (existing?.isNew ?? true) && change.isNew === true,
       isDeleted: change.isDeleted === true,
+      // Several writes to one file keep every diff, in order.
+      diff: [existing?.diff ?? "", typeof change.diff === "string" ? change.diff : ""].filter((part) => part.length > 0).join("\n"),
+      diffTruncated: (existing?.diffTruncated ?? false) || change.diffTruncated === true,
     });
   }
   return merged;
@@ -668,8 +706,8 @@ function mergedFileChanges(changes: readonly FileChangeLike[] | undefined): Read
 
 function matchedCounts(
   row: WorkRow,
-  changes: ReadonlyMap<string, { added: number; removed: number; isNew: boolean; isDeleted: boolean }>,
-): { readonly added?: number; readonly removed?: number } {
+  changes: ReadonlyMap<string, MergedChange>,
+): { readonly added?: number; readonly removed?: number; readonly diff?: string; readonly diffTruncated?: boolean } {
   if (row.kind !== "create" && row.kind !== "edit") {
     return {};
   }
@@ -685,8 +723,13 @@ function matchedCounts(
     // Old/unrecorded turn: omit counts rather than inventing them.
     return {};
   }
-  // 0.7.1 A5: the file change attaches +N -M to its write row.
-  return { added: entry.added, ...(entry.removed > 0 || row.kind === "edit" ? { removed: entry.removed } : {}) };
+  // 0.7.1 A5: the file change attaches +N -M to its write row; v0.8.3 adds
+  // the diff, shown collapsed inline.
+  return {
+    added: entry.added,
+    ...(entry.removed > 0 || row.kind === "edit" ? { removed: entry.removed } : {}),
+    ...(entry.diff.length > 0 ? { diff: entry.diff, ...(entry.diffTruncated ? { diffTruncated: true } : {}) } : {}),
+  };
 }
 
 export interface AnswerTurnSummaryLike {
@@ -715,6 +758,9 @@ export interface AnswerViewInput {
   readonly durationMs?: number | null;
   readonly stats?: Pick<TurnStats, "prompt_tokens" | "completion_tokens"> | null;
   readonly busyLabel?: string | null;
+  /** v0.8.3: the turn's 429 waits and live reasoning. */
+  readonly rateLimits?: readonly RateLimitSpanLike[];
+  readonly reasoning?: string;
 }
 
 /** NarrationEntry places one narration line before a work row index. */
@@ -780,6 +826,10 @@ export interface TurnAnswerView {
   readonly footer: AnswerFooterFacts;
   readonly actionCount: number;
   readonly fileCount: number;
+  /** v0.8.3: the turn's 429 waits, one collapsed row in the chat. */
+  readonly rateLimits: readonly RateLimitSpanLike[];
+  /** v0.8.3: the live reasoning, the collapsed Thinking block ("" when none). */
+  readonly reasoning: string;
 }
 
 function sanitizeReason(reason: unknown): string {
@@ -882,6 +932,8 @@ export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
     rows,
     visibleRows: visibleWorkRows(rows, running),
     header,
+    rateLimits: input.rateLimits ?? [],
+    reasoning: typeof input.reasoning === "string" ? input.reasoning : "",
     open: defaultWorkOpen(running, input.outcome),
     answerMarkdown,
     failureReason: reason.length > 0 ? reason : null,
