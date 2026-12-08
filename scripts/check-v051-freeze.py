@@ -92,6 +92,21 @@ MCP_RECORDED_NEW = [
 ]
 
 
+# v0.8.3 group 5 (REPL transcript): the files re-recorded under the group's
+# approved unfreeze, each with its reason. No other testdata or recording file
+# may change.
+GROUP5_RERECORDED = {
+    "internal/ui/testdata/answerpanel_w60.golden":
+        "answer box top border was one column too wide and wrapped",
+    "internal/ui/testdata/answerpanel_w90.golden":
+        "answer box top border was one column too wide and wrapped",
+    "internal/ui/testdata/answerpanel_w140.golden":
+        "answer box top border was one column too wide and wrapped",
+    "internal/turn/recordings_terminal_data_test.go":
+        "answer-panel-colour-tty (TTY only): the 80-column box border no longer wraps",
+}
+
+
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", *args], check=True, text=True, capture_output=True
@@ -163,7 +178,7 @@ def main() -> int:
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
-    allowed_modified = set(ADDED_ONLY) | set(PAIR_ONLY) | set(CONST_FILES)
+    allowed_modified = set(ADDED_ONLY) | set(PAIR_ONLY) | set(CONST_FILES) | set(GROUP5_RERECORDED)
     for path in sorted(modified):
         if ("testdata" in path or "recordings" in path) and path not in allowed_modified:
             errors.append(f"{path}: modified testdata/recording file is not in the unfreeze list")
