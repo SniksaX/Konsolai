@@ -43,12 +43,13 @@ func (t *searchTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "search",
 			Description: "Search file contents with a RE2 regexp. Skips files over 1 MiB and binary files. Optional path prefix and glob limit the set.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"pattern":{"type":"string","description":"RE2 regular expression."},"path":{"type":"string","description":"Optional directory prefix relative to the current directory. Defaults to the current directory."},"glob":{"type":"string","description":"Optional glob; without a slash matches the base name."},"case_insensitive":{"type":"boolean"}},"required":["pattern"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"pattern":{"type":"string","description":"RE2 regular expression."},"path":{"type":"string","description":"Optional directory prefix relative to the current directory. Defaults to the current directory."},"glob":{"type":"string","description":"Optional glob; without a slash matches the base name."},"case_insensitive":{"type":"boolean"}},"required":["pattern"]}`),
 		},
 	}
 }
 
 type searchArgs struct {
+	Described
 	Pattern         string `json:"pattern"`
 	Path            string `json:"path"`
 	Glob            string `json:"glob"`
