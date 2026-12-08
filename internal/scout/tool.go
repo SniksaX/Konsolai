@@ -170,12 +170,13 @@ func (s *scoutTool) Spec() llm.ToolSpec {
 		Name: ToolName,
 		Description: fmt.Sprintf("Start read-only scouts that explore the project in parallel, each in its own context, and return short reports. "+
 			"Use it for broad searches you do not need to see step by step. Scouts cannot change anything or ask the user. At most %d scouts per turn.", s.turn.max),
-		Parameters: json.RawMessage(params),
+		Parameters: tools.WithDescription(params),
 	}}
 }
 
 func (s *scoutTool) Prepare(raw string) (tools.Action, error) {
 	var args struct {
+		tools.Described
 		Tasks []string `json:"tasks"`
 	}
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
