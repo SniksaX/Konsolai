@@ -722,6 +722,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("act", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
 		}
+		// v0.8.2: the main agent of an act or build turn may ask one clarifying
+		// question before its plan; scouts and lookup or answer turns never can.
+		cfg.Clarify = dec.Intent == intent.Act || dec.Intent == intent.Build
 		// Tools kept from this turn are named to the model: which server, how
 		// many, why, and the command that offers them.
 		if note := tools.MCPHiddenNote(mcpHidden); note != "" {
