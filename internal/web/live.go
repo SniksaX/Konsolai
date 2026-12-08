@@ -591,10 +591,14 @@ func questionPayload(p *pendingQuestion) []byte {
 	for _, c := range p.q.Choices {
 		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
 	}
-	payload, _ := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"question_id": p.id, "kind": p.q.Kind.String(), "title": p.q.Title, "detail": p.q.Detail,
 		"choices": choices, "default": string(p.q.Default),
-	})
+	}
+	if len(p.q.Options) > 0 {
+		fields["options"] = p.q.Options
+	}
+	payload, _ := json.Marshal(fields)
 	return payload
 }
 
@@ -1390,6 +1394,9 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 	var body struct {
 		QuestionID string `json:"question_id"`
 		Decision   string `json:"decision"`
+		// Text is the typed answer of a clarifying question's option_4
+		// (v0.8.2); any other question refuses it.
+		Text string `json:"text"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
 	dec.DisallowUnknownFields()
@@ -1406,7 +1413,7 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 	// An approve_all answer on a plan or per-action confirmation stores the
 	// session's all_safe mode; the answer itself is delivered unchanged below.
 	s.answerSessionApprovalMode(r.Context(), lt, body.QuestionID, body.Decision)
-	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision)})
+	status, msg := lt.answer(body.QuestionID, interaction.Answer{Choice: interaction.Choice(body.Decision), Text: body.Text})
 	if status == 204 && s.opts.AnswerBarrier != nil {
 		if barrier := s.opts.AnswerBarrier(turnID); barrier != nil {
 			select {
