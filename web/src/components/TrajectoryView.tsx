@@ -36,6 +36,11 @@ import {
 import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
 import type { AgentLane } from "../agents";
 import { AgentLanes } from "./AgentsSection";
+import { CodeBlock } from "./CodeBlock";
+import { CollapsibleText } from "./CollapsibleText";
+import { DiffBlock } from "./DiffBlock";
+import { ToolResult } from "./ToolResult";
+import { isMCPTool, prettyJson, textKind } from "../transcript";
 
 export interface TrajectoryViewProps {
   readonly trajectory: TrajectoryResponse | null;
@@ -105,14 +110,42 @@ function DetailRows({ rows }: { readonly rows: readonly DetailRow[] }): React.Re
   );
 }
 
-function TextBlock({ label, value }: { readonly label: string; readonly value: string }): React.ReactElement {
+/**
+ * TextBlock is one labelled inspector text. v0.8.3: JSON shows in a CodeBlock,
+ * a unified diff in a DiffBlock, an MCP result as text or a table, and long
+ * text in the shared collapsible block (a max-height scroll box when opened).
+ */
+function TextBlock({ label, value, mcp = false }: { readonly label: string; readonly value: string; readonly mcp?: boolean }): React.ReactElement {
   const missing = value === NOT_RECORDED;
+  const kind = missing ? "text" : textKind(value);
+  let body: React.ReactElement;
+  if (mcp && !missing) {
+    body = <ToolResult text={value} bodyClassName="inspector__body" />;
+  } else if (kind === "json") {
+    body = <CodeBlock language="json" text={prettyJson(value)} />;
+  } else if (kind === "diff") {
+    body = <DiffBlock diff={value} path={label} />;
+  } else {
+    body = (
+      <CollapsibleText
+        text={value}
+        label="text"
+        bodyClassName={cx("inspector__body", missing && "inspector__body--missing")}
+        maxLines={60}
+        maxChars={20000}
+      />
+    );
+  }
   return (
     <section className="inspector__section" aria-label={label}>
       <h4>{label}</h4>
-      <pre className={cx("inspector__body", missing && "inspector__body--missing")}>{value}</pre>
+      {body}
     </section>
   );
+}
+
+function mcpEvent(event: TrajectoryEvent): boolean {
+  return (event.tool_calls ?? []).some((call) => isMCPTool(call.name));
 }
 
 /**
@@ -204,7 +237,7 @@ function Detail({
         <RateLimitSpans event={event} />
         {kind === "tool" ? (
           <>
-            <TextBlock label="Result preview" value={resultText(event)} />
+            <TextBlock label="Result preview" value={resultText(event)} mcp={mcpEvent(event)} />
             <TextBlock label="Schema" value={schemaText(event)} />
           </>
         ) : null}
@@ -217,7 +250,7 @@ function Detail({
   } else if (activeTab === "result") {
     body = (
       <>
-        <TextBlock label="Result" value={resultText(event)} />
+        <TextBlock label="Result" value={resultText(event)} mcp={mcpEvent(event)} />
         {event.result !== null && event.result_preview !== null && event.result !== event.result_preview ? (
           <TextBlock label="Stored result" value={event.result} />
         ) : null}
@@ -255,7 +288,11 @@ function Detail({
               {calls.map((call, index) => (
                 <li key={`${call.id}-${index}`}>
                   <code className="inspector__call-name">{call.name}</code>
-                  <pre className="inspector__body">{call.arguments.length > 0 ? call.arguments : NOT_RECORDED}</pre>
+                  {call.arguments.length > 0 && textKind(call.arguments) === "json" ? (
+                    <CodeBlock language="json" text={prettyJson(call.arguments)} />
+                  ) : (
+                    <CollapsibleText text={call.arguments.length > 0 ? call.arguments : NOT_RECORDED} label="text" bodyClassName="inspector__body" maxLines={60} maxChars={20000} />
+                  )}
                 </li>
               ))}
             </ul>
