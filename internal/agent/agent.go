@@ -398,23 +398,28 @@ const (
 type runState struct {
 	// clarified is set once ask_clarification asked its one question;
 	// clarifyClosed once a plan was proposed or a mutating call ran (the tool is offered no more).
-	clarified         bool
-	clarifyClosed     bool
-	written           map[string]string
-	refused           bool
-	seenFail          map[string]struct{}
-	seenRead          map[string]struct{}
-	prepRejectKey     string
-	prepRejects       int
-	userRejectKey     string
-	userRejects       int
-	readSpans         []readSpan
-	planApproved      bool
-	planApprovedHere  bool
-	planFiles         []string
-	planTools         []string
-	planCmds          []string
-	planText          string
+	clarified        bool
+	clarifyClosed    bool
+	written          map[string]string
+	refused          bool
+	seenFail         map[string]struct{}
+	seenRead         map[string]struct{}
+	prepRejectKey    string
+	prepRejects      int
+	userRejectKey    string
+	userRejects      int
+	readSpans        []readSpan
+	planApproved     bool
+	planApprovedHere bool
+	planFiles        []string
+	planTools        []string
+	planCmds         []string
+	planText         string
+	// planSteps are the steps of the plan approved in this turn (v0.8.3); a
+	// step's id is its 1-based index.
+	planSteps []string
+	// planStatus is each reported step's last status, by step id.
+	planStatus        map[int]string
 	explore           int
 	noteSent          bool
 	forcePropose      bool
@@ -614,6 +619,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		}
 		if clarifyOffered(cfg, state) && !planForced && !state.toolsGone {
 			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), clarifySpec())
+		}
+		if planProgressOffered(state) && !planForced && !state.toolsGone && opts.ToolChoice == "" {
+			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), planProgressSpec())
 		}
 		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
 		maxTok += cfg.ReasoningHeadroom
@@ -854,6 +862,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				msgs = append(msgs, tm)
 				stepProgress = true
+				continue
+			}
+			if call.Function.Name == PlanProgressToolName {
+				tm, changed := runPlanProgress(ctx, cfg, state, rec, call)
+				msgs = append(msgs, tm)
+				stepProgress = stepProgress || changed
 				continue
 			}
 			if call.Function.Name == "propose_plan" {
@@ -1169,6 +1183,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
+							startPlanProgress(cfg, state, action)
 						}
 					case interaction.ApproveAll:
 						decision = "approved_all"
@@ -1188,6 +1203,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
+							startPlanProgress(cfg, state, action)
 						}
 					}
 				}
