@@ -189,6 +189,8 @@ export interface WorkRow {
   readonly callId?: string;
   /** 0.7.1: the call duration in milliseconds, when recorded. */
   readonly durationMs?: number;
+  /** v0.8.3: the model's short description, shown instead of verb + target. */
+  readonly description?: string;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -398,7 +400,14 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(callId.length > 0 ? { callId } : {}),
     ...(typeof action.duration_ms === "number" && Number.isFinite(action.duration_ms) ? { durationMs: action.duration_ms } : {}),
+    ...descriptionOf(action.description),
   };
+}
+
+/** descriptionOf keeps a non-empty description string, else nothing. */
+function descriptionOf(value: unknown): { readonly description?: string } {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > 0 ? { description: text } : {};
 }
 
 /** LiveActivityLike is the reducer activity shape (the component's LiveActivity). */
@@ -415,6 +424,8 @@ export interface LiveActivityLike {
   readonly exitCode?: number | null;
   /** The live output of the call (tool_output frames). */
   readonly output?: string;
+  /** v0.8.3: the model's short description of the call. */
+  readonly description?: string;
 }
 
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
@@ -457,6 +468,7 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
     ...(durationMs !== null ? { durationMs } : {}),
+    ...descriptionOf(item.description),
   };
 }
 
