@@ -44,6 +44,9 @@ type trajectoryTiming struct {
 	FirstTokenMS  *int64   `json:"first_token_ms"`
 	GenerationMS  *int64   `json:"generation_ms"`
 	ThroughputTPS *float64 `json:"throughput_tps"`
+	// RateLimitWaitMS is the total 429 wait before the call answered, apart
+	// from DurationMS (model time); absent when the call had no 429.
+	RateLimitWaitMS *int64 `json:"rate_limit_wait_ms,omitempty"`
 }
 
 // trajectoryDetailEvent is one event of the extended trajectory response. The
@@ -68,6 +71,9 @@ type trajectoryDetailEvent struct {
 	Timing        *trajectoryTiming     `json:"timing"`
 	Reasoning     *string               `json:"reasoning"`
 	ToolCalls     []event.ToolCallBlock `json:"tool_calls"`
+	// RateLimits are the 429 waits of the step's model call, shown as spans
+	// inside the step; absent when the call had none or the row predates them.
+	RateLimits []event.RateLimitSpan `json:"rate_limits,omitempty"`
 	// Decision is set on a refused tool row only: "denied: <reason>" with the
 	// same reason text the chat row shows, or "denied" when none was stored.
 	// A refused row never ran, so it has no start, duration or exit code.
@@ -503,6 +509,27 @@ func attachCall(ev *trajectoryDetailEvent, call store.LLMCall) {
 		ev.Reasoning = &text
 	}
 	ev.ToolCalls = decodedToolCalls(call.ToolCalls)
+	if spans := decodedRateLimits(call.RateLimits); len(spans) > 0 {
+		ev.RateLimits = spans
+		var waited int64
+		for _, sp := range spans {
+			waited += sp.WaitedMS
+		}
+		timing.RateLimitWaitMS = &waited
+	}
+}
+
+// decodedRateLimits decodes the stored 429 waits; NULL or unreadable data
+// yields nil, so such a row displays exactly as before.
+func decodedRateLimits(raw []byte) []event.RateLimitSpan {
+	if len(raw) == 0 {
+		return nil
+	}
+	var spans []event.RateLimitSpan
+	if err := json.Unmarshal(raw, &spans); err != nil || len(spans) == 0 {
+		return nil
+	}
+	return spans
 }
 
 // decodedToolCalls decodes the stored blocks; unreadable data yields nil.
