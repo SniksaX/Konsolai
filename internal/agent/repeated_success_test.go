@@ -1,0 +1,72 @@
+package agent
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/llm"
+)
+
+const alreadySucceeded = "this command already succeeded at step 1 with exit 0; if the task is done, call finish"
+
+// TestRepeatedSuccessfulCommandIsAnswered: a command identical (or identical
+// after whitespace) to one that already succeeded this turn does not run
+// again; the result says so and points at finish, and the row is rejected
+// with that reason.
+func TestRepeatedSuccessfulCommandIsAnswered(t *testing.T) {
+	rec := &event.Recorder{}
+	_, rep, err := setupCfg(t, []llm.Message{
+		assistant(call("1", "run_shell", `{"cmd":"echo  ok"}`)),
+		assistant(call("2", "run_shell", `{"cmd":"echo ok"}`)),
+		assistant(call("3", "run_shell", `{"cmd":" echo   ok "}`)),
+		assistant(call("4", "finish", `{"summary":"done"}`)),
+	}, nil, Config{Sink: rec, MaxSteps: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"2", "3"} {
+		if got := rep.toolContent(id); !strings.Contains(got, alreadySucceeded) {
+			t.Fatalf("call %s result %q", id, got)
+		}
+	}
+	got := rejectedEvents(rec)
+	if len(got) != 2 || got[0].Reason != alreadySucceeded {
+		t.Fatalf("tool_rejected %+v", got)
+	}
+	if strings.Contains(rep.toolContent("3"), "already failed") {
+		t.Fatalf("a repeated success reads as a failure: %q", rep.toolContent("3"))
+	}
+}
+
+// TestRepeatedCommandRunsAfterAFileChange: a write in between makes the same
+// command a new check (tests after an edit, by a tool or a shell command),
+// and a failed command may be retried as before.
+func TestRepeatedCommandRunsAfterAFileChange(t *testing.T) {
+	rec := &event.Recorder{}
+	_, rep, err := setupCfg(t, []llm.Message{
+		assistant(call("1", "run_shell", `{"cmd":"echo ok"}`)),
+		assistant(call("2", "write_file", `{"path":"a.txt","content":"x"}`)),
+		assistant(call("3", "run_shell", `{"cmd":"echo ok"}`)),
+		assistant(call("4", "run_shell", `{"cmd":"exit 1"}`)),
+		assistant(call("5", "run_shell", `{"cmd":"exit 1"}`)),
+		assistant(call("6", "run_shell", `{"cmd":"sed -i s/x/y/ a.txt"}`)),
+		assistant(call("7", "run_shell", `{"cmd":"echo ok"}`)),
+		assistant(call("8", "finish", `{"summary":"done"}`)),
+	}, nil, Config{Sink: rec, MaxSteps: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.toolContent("3"); strings.Contains(got, "already succeeded") {
+		t.Fatalf("the rerun after a write was refused: %q", got)
+	}
+	if got := rep.toolContent("5"); strings.Contains(got, "already succeeded") {
+		t.Fatalf("a failed command retry was refused: %q", got)
+	}
+	if got := rep.toolContent("7"); strings.Contains(got, "already succeeded") {
+		t.Fatalf("the rerun after a shell edit was refused: %q", got)
+	}
+	if got := rejectedEvents(rec); len(got) != 0 {
+		t.Fatalf("tool_rejected %+v", got)
+	}
+}
