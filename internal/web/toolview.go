@@ -99,6 +99,10 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 		return toolView{Target: truncateRunes(str("fact"), 120)}
 	case "propose_plan", "finish":
 		return toolView{Target: truncateRunes(firstLine(str("summary")), 120)}
+	case "ask_clarification":
+		// v0.8.3: the clarifying question's row and answered line show the
+		// question, never the tool name.
+		return toolView{Target: truncateRunes(firstLine(str("question")), 300)}
 	}
 	// MCP and unknown tools: the first file-like argument, else the first
 	// short string argument.
