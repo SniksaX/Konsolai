@@ -110,7 +110,7 @@ func sortedJoin(s string) string {
 }
 
 // withClarify adds ask_clarification, offered in act and build turns before
-// the plan is proposed (v0.8.2).
+// the plan is proposed (v0.8.2) and before the first mutating call (v0.8.3).
 func withClarify(list string) string {
 	return sortedJoin(list + " ask_clarification")
 }
@@ -171,7 +171,7 @@ func TestOfferedToolMatrix(t *testing.T) {
 	}{
 		{"answer", []llm.Message{{Role: llm.RoleAssistant, Content: "hi"}}, Request{Text: "hi", Intent: "answer", Yes: true, Cwd: dir, New: true}, []string{"escalate"}},
 		{"lookup", []llm.Message{matrixCall("1", "finish", `{"summary":"done"}`)}, Request{Text: "what files", Intent: "lookup", Yes: true, Cwd: dir, New: true}, []string{matrixLook}},
-		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(namesOf()), withClarify(namesOf())}},
+		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(namesOf()), namesOf()}},
 		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), namesOf()}},
 	}
 	for _, tc := range cases {
@@ -215,7 +215,7 @@ func TestOfferedToolMatrixWithMCP(t *testing.T) {
 		want []string
 	}{
 		{"lookup", []llm.Message{matrixCall("1", "finish", `{"summary":"done"}`)}, Request{Text: "what files", Intent: "lookup", Yes: true, Cwd: dir, New: true}, []string{lookMCP}},
-		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(withMCP), withClarify(withMCP)}},
+		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(withMCP), withMCP}},
 		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), withMCP}},
 	}
 	for _, tc := range cases {
@@ -241,7 +241,7 @@ func TestOfferedToolMatrixConfigProtection(t *testing.T) {
 	t.Setenv("KONSOLAI_CONFIG", real)
 	rec := &matrixRecorder{reps: []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}}
 	seen := matrixRun(t, rec, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: t.TempDir(), New: true}, nil, config.Profile{})
-	if len(seen) != 2 || strings.Join(seen[0], " ") != withClarify(namesOf()) || strings.Join(seen[1], " ") != withClarify(namesOf()) {
+	if len(seen) != 2 || strings.Join(seen[0], " ") != withClarify(namesOf()) || strings.Join(seen[1], " ") != namesOf() {
 		t.Fatalf("config protection changed the offered act tools: %v", seen)
 	}
 	rec = &matrixRecorder{reps: []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}}
