@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"github.com/SniksaX/Konsolai/internal/web"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // clarifyOptions are the three readings the scripted model offers.
@@ -186,10 +187,10 @@ func TestCancelWhileClarifyPending(t *testing.T) {
 	assertNoFile(t, server, "a.txt")
 }
 
-// TestClarifyTypedTextIsMasked: a fake key typed as "something else" is
-// masked like a user message in the live frames and the session history.
-func TestClarifyTypedTextIsMasked(t *testing.T) {
-	key := "sk-" + strings.Repeat("Q7", 20)
+// startClarifyPostgres is the clarify turn on a Postgres session store, so the
+// agent's messages and actions are stored as in production.
+func startClarifyPostgres(t *testing.T) (*approvalServer, *pgxpool.Pool) {
+	t.Helper()
 	st, pool := openR2PostgresStore(t)
 	svc := session.NewPostgres(st)
 	build := func(profile config.Profile, client *llm.Client, _ *testsupport.ScriptedProvider, dir string) web.StartTurn {
@@ -199,7 +200,75 @@ func TestClarifyTypedTextIsMasked(t *testing.T) {
 		})
 	}
 	tune := func(o *web.Options) { o.Sessions = svc }
-	server := startApprovalSiteTuned(t, "ask", approvalActDecision, nil, tune, build, clarifyTurn()...)
+	return startApprovalSiteTuned(t, "ask", approvalActDecision, nil, tune, build, clarifyTurn()...), pool
+}
+
+// TestTrajectoryShowsTheClarifyQuestionAndChoice: the stored turn's Trajectory
+// has one ask_clarification TOOL event whose call carries the question and the
+// three options and whose result carries the chosen option.
+func TestTrajectoryShowsTheClarifyQuestionAndChoice(t *testing.T) {
+	server, _ := startClarifyPostgres(t)
+	turnID, sessionID := server.postTurnIDs("rename it", "")
+	stream := server.openEvents()
+	defer stream.close()
+	_, frame := stream.collectUntilQuestion()
+	q := decodeClarify(t, frame.questionPayload(t))
+	server.answerQuestion(turnID, q.QuestionID, "option_3")
+	plan, _ := nextQuestion(t, stream, "plan_approval")
+	server.answerQuestion(turnID, plan.QuestionID, "approve")
+	assertTurnEnd(t, stream.collectUntilClosed(), 0, "finished")
+	server.waitTurnDone(sessionID)
+
+	status, raw := server.getRaw("/api/sessions/" + sessionID + "/trajectory")
+	if status != 200 {
+		t.Fatalf("trajectory: %d %s", status, raw)
+	}
+	var body struct {
+		Events []struct {
+			Kind      string  `json:"kind"`
+			Schema    string  `json:"schema"`
+			Result    *string `json:"result"`
+			ToolCalls []struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"tool_calls"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decode trajectory: %v", err)
+	}
+	found := 0
+	for _, ev := range body.Events {
+		if ev.Kind != "TOOL" || ev.Schema != "ask_clarification" {
+			continue
+		}
+		found++
+		args := ""
+		for _, c := range ev.ToolCalls {
+			args += c.Arguments
+		}
+		if !strings.Contains(args, "Which rename do you mean?") {
+			t.Fatalf("clarify event args %q miss the question", args)
+		}
+		for _, o := range clarifyOptions {
+			if !strings.Contains(args, o) {
+				t.Fatalf("clarify event args %q miss option %q", args, o)
+			}
+		}
+		if ev.Result == nil || !strings.Contains(*ev.Result, "option 3") || !strings.Contains(*ev.Result, clarifyOptions[2]) {
+			t.Fatalf("clarify event result %v does not carry the choice", ev.Result)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("%d ask_clarification TOOL events, want 1: %s", found, raw)
+	}
+}
+
+// TestClarifyTypedTextIsMasked: a fake key typed as "something else" is
+// masked like a user message in the live frames and the session history.
+func TestClarifyTypedTextIsMasked(t *testing.T) {
+	key := "sk-" + strings.Repeat("Q7", 20)
+	server, pool := startClarifyPostgres(t)
 	turnID, sessionID := server.postTurnIDs("rename it", "")
 	stream := server.openEvents()
 	defer stream.close()
