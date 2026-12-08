@@ -158,7 +158,7 @@ func (t *transcript) masked() []llm.Message {
 			calls := make([]llm.ToolCall, len(m.ToolCalls))
 			copy(calls, m.ToolCalls)
 			for i := range calls {
-				calls[i].Function.Arguments = redact.String(calls[i].Function.Arguments)
+				calls[i].Function.Arguments = redact.Arguments(calls[i].Function.Arguments)
 			}
 			m.ToolCalls = calls
 		}
