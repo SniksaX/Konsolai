@@ -39,6 +39,9 @@ type Turn struct {
 
 	mu      sync.Mutex
 	started int
+	// idBase is how many scout names the session already used, so a new turn
+	// continues the numbering instead of reusing a1, a2.
+	idBase  int
 	cancels map[string]context.CancelFunc
 	running map[string]Result
 	done    []Result
@@ -54,6 +57,26 @@ func NewTurn(base Config, newClient func() (*llm.Client, error), max int) *Turn 
 	}
 	return &Turn{base: base, newClient: newClient, max: max,
 		cancels: map[string]context.CancelFunc{}, running: map[string]Result{}, pending: map[string][]Result{}}
+}
+
+// SetIDBase makes this turn's first scout the one after n: with n = 2 the
+// turn names its scouts a3, a4, ... The per-turn cap still counts this turn's
+// scouts only. Call it before the first scout starts.
+func (t *Turn) SetIDBase(n int) {
+	if n < 0 {
+		n = 0
+	}
+	t.mu.Lock()
+	t.idBase = n
+	t.mu.Unlock()
+}
+
+// Issued is how many scout names the session has used so far, this turn's
+// included.
+func (t *Turn) Issued() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.idBase + t.started
 }
 
 // Tool is the main agent's scout tool for this turn.
@@ -77,7 +100,7 @@ func (t *Turn) Running() []Result {
 	defer t.mu.Unlock()
 	out := make([]Result, 0, len(t.running))
 	for i := 1; i <= t.started; i++ {
-		if r, ok := t.running[agentID(i)]; ok {
+		if r, ok := t.running[agentID(t.idBase+i)]; ok {
 			out = append(out, r)
 		}
 	}
@@ -114,7 +137,7 @@ func (t *Turn) reserve(n int) []string {
 	ids := make([]string, 0, n)
 	for i := 0; i < n; i++ {
 		t.started++
-		ids = append(ids, agentID(t.started))
+		ids = append(ids, agentID(t.idBase+t.started))
 	}
 	return ids
 }
