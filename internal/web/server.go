@@ -711,6 +711,9 @@ type actionJSON struct {
 	Path      string `json:"path,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 	Waiting   bool   `json:"waiting,omitempty"`
+	// Description is the call's short description (v0.8.3); absent when the
+	// model gave none.
+	Description string `json:"description,omitempty"`
 }
 
 type fileChangeJSON struct {
