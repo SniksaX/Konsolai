@@ -4,6 +4,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/SniksaX/Konsolai/internal/event"
 )
 
 // activeModelStateJSON is the live model progress of one active turn, as the
@@ -49,6 +51,80 @@ type activeProgress struct {
 	tokens int
 	tools  map[string]runningToolJSON
 	order  []string
+	// plan is the last plan the turn showed and steps the progress of its
+	// steps (v0.8.3); both are published only once a step was reported.
+	plan  *activePlanJSON
+	steps []planStepJSON
+}
+
+// activePlanJSON is the approved plan of an active turn, for the to-do panel
+// of a reloaded page or a second tab (v0.8.3).
+type activePlanJSON struct {
+	Summary string   `json:"summary"`
+	Steps   []string `json:"steps"`
+}
+
+// planStepJSON is one reported plan step: its id (the 1-based index in the
+// plan's steps), its status, the call's note and when it started and ended.
+type planStepJSON struct {
+	Step      int    `json:"step"`
+	Status    string `json:"status"`
+	Note      string `json:"note,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	EndedAt   string `json:"ended_at,omitempty"`
+}
+
+// showPlan records the plan the turn showed; a new plan clears the progress.
+func (p *activeProgress) showPlan(plan event.Plan) {
+	if p == nil {
+		return
+	}
+	p.plan = &activePlanJSON{Summary: plan.Summary, Steps: append([]string(nil), plan.Steps...)}
+	p.steps = nil
+}
+
+// reportStep records one plan_progress frame at the given time.
+func (p *activeProgress) reportStep(e event.PlanProgress, at string) {
+	if p == nil || e.Step < 1 {
+		return
+	}
+	for i := range p.steps {
+		if p.steps[i].Step != e.Step {
+			continue
+		}
+		step := &p.steps[i]
+		step.Status = e.Status
+		if e.Note != "" {
+			step.Note = e.Note
+		}
+		if e.Status == event.StepInProgress {
+			if step.StartedAt == "" {
+				step.StartedAt = at
+			}
+			step.EndedAt = ""
+		} else {
+			step.EndedAt = at
+		}
+		return
+	}
+	step := planStepJSON{Step: e.Step, Status: e.Status, Note: e.Note}
+	if e.Status == event.StepInProgress {
+		step.StartedAt = at
+	} else {
+		step.EndedAt = at
+	}
+	p.steps = append(p.steps, step)
+}
+
+// planSnapshot returns the plan and its step progress for one discovery view,
+// both nil until a step was reported.
+func (p *activeProgress) planSnapshot() (*activePlanJSON, []planStepJSON) {
+	if p == nil || p.plan == nil || len(p.steps) == 0 {
+		return nil, nil
+	}
+	plan := *p.plan
+	plan.Steps = append([]string(nil), p.plan.Steps...)
+	return &plan, append([]planStepJSON(nil), p.steps...)
 }
 
 // setPhase records the current model phase and streamed token count.
@@ -158,7 +234,7 @@ func (p *activeProgress) clone() *activeProgress {
 	if p == nil {
 		return &activeProgress{}
 	}
-	next := &activeProgress{phase: p.phase, tokens: p.tokens}
+	next := &activeProgress{phase: p.phase, tokens: p.tokens, plan: p.plan, steps: append([]planStepJSON(nil), p.steps...)}
 	if len(p.tools) > 0 {
 		next.tools = make(map[string]runningToolJSON, len(p.tools))
 		for id, tool := range p.tools {
