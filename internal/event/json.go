@@ -75,6 +75,9 @@ func Unmarshal(data []byte) (Event, error) {
 		"reasoning_delta": func(b []byte) (Event, error) {
 			return decodeInto[ReasoningDelta](b, "reasoning_delta")
 		},
+		"plan_progress": func(b []byte) (Event, error) {
+			return decodeInto[PlanProgress](b, "plan_progress")
+		},
 		"model_call": func(b []byte) (Event, error) { return decodeInto[ModelCall](b, "model_call") },
 		"agent_started": func(b []byte) (Event, error) {
 			return decodeInto[AgentStarted](b, "agent_started")
