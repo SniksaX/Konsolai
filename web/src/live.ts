@@ -115,6 +115,10 @@ export interface LiveState {
   readonly planProgress: readonly PlanStepProgress[];
   /** v0.8.3: the turn that owns planProgress ended (unreported steps say so). */
   readonly planEnded: boolean;
+  /** v0.8.3: the model's context window and the last call's prompt tokens,
+   * for the status bar's context fill; null until a model_call says. */
+  readonly contextWindow: number | null;
+  readonly lastPromptTokens: number | null;
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
@@ -253,6 +257,8 @@ export function createLiveState(now = Date.now()): LiveState {
     reasoningBreak: false,
     planProgress: [],
     planEnded: false,
+    contextWindow: null,
+    lastPromptTokens: null,
     busyLabel: null,
     stats: null,
     notices: [],
@@ -1154,7 +1160,7 @@ export function abandonTurn(state: LiveState): LiveState {
  */
 export function settleStoredTurn(state: LiveState): LiveState {
   const fresh = createLiveState(state.nowMs);
-  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded };
+  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
 }
 
 export function setStopping(state: LiveState, value: boolean): LiveState {
@@ -1849,6 +1855,8 @@ function applyFrame(
       const promptTokens = num(data["prompt_tokens"]);
       const completionTokens = num(data["completion_tokens"]);
       const reasoningTokens = num(data["reasoning_tokens"]);
+      const cachedTokens = num(data["cached_tokens"]);
+      const contextWindow = num(data["context_window"]);
       const reasoning = str(data["reasoning"]);
       const rawCalls = data["tool_calls"];
       const toolCalls: TrajectoryToolCall[] = [];
@@ -1879,7 +1887,7 @@ function applyFrame(
         ...trajectoryEvent(eventId, "ASSISTANT", "model", `${model} call`, "", started),
         start: started,
         duration_ms: duration,
-        tokens: { prompt: promptTokens, completion: completionTokens, reasoning: reasoningTokens },
+        tokens: { prompt: promptTokens, completion: completionTokens, reasoning: reasoningTokens, ...(cachedTokens !== null ? { cached: cachedTokens } : {}) },
         timing: {
           started_at: started,
           duration_ms: duration,
@@ -1900,6 +1908,8 @@ function applyFrame(
         liveStep: step,
         trajectory: upsertTrajectory(state.trajectory, callEvent),
         servedModel: served.length > 0 ? served : state.servedModel,
+        ...(contextWindow !== null && contextWindow > 0 ? { contextWindow } : {}),
+        ...(promptTokens !== null && promptTokens > 0 ? { lastPromptTokens: promptTokens } : {}),
       };
     }
     case "tool_output": {
