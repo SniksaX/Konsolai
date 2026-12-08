@@ -245,3 +245,14 @@ func DisplayRoots(roots []string, home string) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// WithRoots is a copy of the guard that also allows roots; the receiver is
+// unchanged. run_shell uses it for the per-turn scratch directory only.
+func (g *Guard) WithRoots(roots ...string) *Guard {
+	if g == nil {
+		return nil
+	}
+	c := *g
+	c.extra = append(append([]string(nil), g.extra...), roots...)
+	return &c
+}
