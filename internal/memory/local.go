@@ -51,7 +51,7 @@ func redactMessage(m llm.Message) llm.Message {
 	calls := make([]llm.ToolCall, len(m.ToolCalls))
 	copy(calls, m.ToolCalls)
 	for i := range calls {
-		calls[i].Function.Arguments = string(redact.JSON([]byte(calls[i].Function.Arguments)))
+		calls[i].Function.Arguments = redact.Arguments(calls[i].Function.Arguments)
 	}
 	m.ToolCalls = calls
 	return m
