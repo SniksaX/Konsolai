@@ -799,6 +799,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				continue
 			}
 			text := trimLeadingBlanks(msg.Content)
+			leaked := false
 			if strings.TrimSpace(text) == "" {
 				return ErrNoAnswer
 			}
@@ -811,6 +812,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					continue
 				}
 				text = markupLine
+				leaked = true
 			}
 			if state.printedBlock && cfg.Sink != nil {
 				fmt.Fprintln(cfg.Out)
@@ -818,6 +820,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
 			for _, claim := range UnverifiedClaims(text, state.verified) {
 				sinkWarnLine(cfg, "· not verified: "+claim)
+			}
+			if leaked {
+				return ErrMarkupLeak
 			}
 			return nil
 		}
@@ -1372,8 +1377,10 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
 				}
+				leaked := false
 				if leaksToolMarkup(text) {
 					text = markupLine
+					leaked = true
 				}
 				// The finish call's reply and the final answer are stored here: the
 				// reply keeps the tool_calls group loadable with the real summary,
@@ -1390,6 +1397,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 				if state.refused {
 					return ErrRefused
+				}
+				if leaked {
+					return ErrMarkupLeak
 				}
 				return nil
 			}
