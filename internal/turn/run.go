@@ -363,6 +363,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	r.trace = r.beginTrajectory(sessionID)
+	if r.trace != nil {
+		r.trace.window = r.LastWindow
+	}
 	defer r.endTrajectory()
 	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: r.trace,
 		onAction: r.storeScoutRuns(mem, sessionID)}
