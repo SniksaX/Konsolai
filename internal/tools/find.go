@@ -29,12 +29,13 @@ func (t *findFilesTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "find_files",
 			Description: "Find files by glob. ** matches any number of directories, * does not cross /, ? is one character. A glob without a slash matches the base name.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"glob":{"type":"string","description":"File glob."},"path":{"type":"string","description":"Optional directory prefix relative to the current directory. Defaults to the current directory."}},"required":["glob"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"glob":{"type":"string","description":"File glob."},"path":{"type":"string","description":"Optional directory prefix relative to the current directory. Defaults to the current directory."}},"required":["glob"]}`),
 		},
 	}
 }
 
 type findFilesArgs struct {
+	Described
 	Glob string `json:"glob"`
 	Path string `json:"path"`
 }
