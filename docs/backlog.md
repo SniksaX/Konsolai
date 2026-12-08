@@ -10,6 +10,14 @@ Items found or deferred while shipping v0.7.1 and v0.8.0. None of them blocks th
 
 The web page always counts as someone who can answer, so a `clarify` question in a web turn waits until it is answered, skipped or the turn is cancelled, even when no tab is open. The one-shot CLI and piped stdin skip it at once. There is no signal today for "no tab is watching this turn". Add one (for example no SSE subscriber for N seconds) and treat the question as skipped, with the same muted line, when it fires.
 
+## v0.8.3: the replay ring loses frames in very long turns
+
+The live ring keeps the last 4096 frames of a turn (`ringMax` in `internal/web/live.go`). In a very long turn (many tool calls with streamed output and reasoning) the oldest frames fall out, and a page that reattaches with an older Last-Event-ID gets `context_reset` ("history evicted") and replays only what is left, so early rows and reasoning are missing until the turn is stored. Bound the ring by turn phase or keep the structural frames (tool rows, plan, plan_progress) apart from the streamed ones.
+
+## v0.8.3: REPL transcript (group 5)
+
+The web transcript work of v0.8.3 (call descriptions, the Thinking block, grouped rows, the to-do list, the status line) is not in the REPL yet. It changes REPL recordings and golden output, so it ships on its own as group 5.
+
 ## Narration between tool calls
 
 The act loop does not stream the assistant text that comes with tool calls, so a live turn cannot show it, and a finished turn skips it so both sides read the same. Showing it needs a new server frame (a core change), then the same row on both the live and the stored side.
