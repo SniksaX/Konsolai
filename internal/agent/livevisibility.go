@@ -4,13 +4,65 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
+
+// reasoningInterval coalesces the reasoning frames of one model call to at
+// most about four per second, so a chatty model cannot flood the replay ring.
+const reasoningInterval = 250 * time.Millisecond
+
+// TrackReasoning returns the OnReasoning callback and the flush of one model
+// call for a sink that opts into live events (v0.8.3). The text is masked as a
+// stream, so a secret split between two pieces is still masked, and batched to
+// at most one reasoning_delta frame per reasoningInterval. Any other sink gets
+// a nil callback and a no-op flush.
+func TrackReasoning(sink event.Sink, now func() time.Time) (func(string), func()) {
+	if sink == nil || !event.WantsLiveEvents(sink) {
+		return nil, func() {}
+	}
+	if now == nil {
+		now = time.Now
+	}
+	var (
+		mu     sync.Mutex
+		stream redact.Stream
+		buf    strings.Builder
+		last   time.Time
+	)
+	emit := func(text string) {
+		if text != "" {
+			sink.Emit(event.ReasoningDelta{Delta: text})
+		}
+	}
+	on := func(delta string) {
+		mu.Lock()
+		defer mu.Unlock()
+		buf.WriteString(delta)
+		t := now()
+		if !last.IsZero() && t.Sub(last) < reasoningInterval {
+			return
+		}
+		last = t
+		text := stream.Write(buf.String())
+		buf.Reset()
+		emit(text)
+	}
+	flush := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		text := stream.Write(buf.String()) + stream.Flush()
+		buf.Reset()
+		emit(text)
+	}
+	return on, flush
+}
 
 // The live-visibility emission layer of the v0.8 contract. The agent owns the
 // only places where a tool runs and a model call is made from the step loop, so
@@ -54,10 +106,21 @@ func (cfg *Config) completeWithModelStatus(ctx context.Context, msgs []llm.Messa
 		}
 		progress(p)
 	}
+	onReasoning, flushReasoning := TrackReasoning(cfg.Sink, cfg.nowFunc())
+	if onReasoning != nil {
+		previousReasoning := opts.OnReasoning
+		opts.OnReasoning = func(text string) {
+			if previousReasoning != nil {
+				previousReasoning(text)
+			}
+			onReasoning(text)
+		}
+	}
 	if emitter != nil {
 		emitter.Start()
 	}
 	msg, usage, err := cfg.Client.Complete(ctx, msgs, specs, opts)
+	flushReasoning()
 	if emitter != nil {
 		emitter.Stop()
 	}
