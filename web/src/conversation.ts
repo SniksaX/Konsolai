@@ -186,6 +186,8 @@ function storedChangeLike(change: FileChange): FileChangeLike {
     ...(typeof change.removed === "number" ? { removed: change.removed } : {}),
     isNew: change.is_new === true || change.existed === false,
     isDeleted: change.is_deleted === true,
+    ...(typeof change.diff === "string" && change.diff.length > 0 ? { diff: change.diff } : {}),
+    ...(change.diff_truncated === true ? { diffTruncated: true } : {}),
   };
 }
 
@@ -246,6 +248,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     narration: narrationEntriesFromMessages(messagesForNarration, turn.actions),
     fileChanges,
     durationMs,
+    rateLimits: Array.isArray(turn.stats?.rate_limits) ? turn.stats.rate_limits : [],
   });
   const started = timeMs(turn.stats?.started_at);
   const finishedAt = started !== null && durationMs !== null ? started + durationMs : last ? timeMs(session.updated_at) : null;
@@ -301,6 +304,8 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     removed: change.linesRemoved,
     isNew: change.isNew,
     isDeleted: change.isDeleted,
+    ...(change.diff.length > 0 ? { diff: change.diff } : {}),
+    ...(change.truncated ? { diffTruncated: true } : {}),
   }));
   const work = buildAnswerView({
     sessionId,
@@ -315,6 +320,9 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
       ...(item.path !== undefined ? { path: item.path } : {}),
       ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
       ...(live.toolOutputs[item.id] !== undefined ? { output: live.toolOutputs[item.id]?.text ?? "" } : {}),
+      ...(item.description !== undefined ? { description: item.description } : {}),
+      ...(item.cwd !== undefined ? { cwd: item.cwd } : {}),
+      ...(typeof item.startedAtMs === "number" ? { startedAtMs: item.startedAtMs } : {}),
     })),
     turnActive: running,
     outcome: outcome !== null ? { status: outcome.status, exitCode: outcome.exitCode, ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}) } : null,
@@ -326,6 +334,8 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     narration: live.narration ?? [],
     currentAction: text(live.busyLabel),
     busyLabel: live.busyLabel,
+    rateLimits: live.trajectory.flatMap((event) => event.rate_limits ?? []),
+    reasoning: live.reasoning,
   });
   const streamText = text(live.streamText);
   const fallback = text(live.fallbackSummary).trim();
