@@ -1,3 +1,17 @@
+## v0.8.2
+
+### Added
+- Clarifying question: in an act or build turn, before proposing a plan, the model may call `ask_clarification` once with a question and exactly three options. It is meant only for requests with several plausible readings where a wrong guess would cost real work. The REPL and the web page show the question, options 1 to 3, option 4 "something else" (typed, trimmed, at most 500 characters), Skip and Cancel, with the keys 1 to 4, s and c. Skip tells the model to go on with its best guess and state the assumption on the first line of its answer; Cancel ends the turn like Stop. A second call in the same turn is refused with "already asked this turn, proceed". The question, the options and the answer are stored as a normal tool call, so they appear in the Trajectory and the session history, and a typed answer is masked like a user message.
+- With nobody to answer (one-shot CLI, piped stdin) the question is skipped, even with `--yes`, and one muted line "question skipped (non-interactive): <question>" is printed. `--yes`, approve-all and the page's Don't ask never pick an option. Scouts are never offered the tool.
+- Web page: the question renders inline in the chat, also in a tab opened while the question is waiting (from `pending_question`). Web API: the `clarify` question kind, an `options` array on its `question` frame and `pending_question`, and an optional `text` in the answer body, accepted only with `option_4` of a `clarify` question. See [docs/web-api.md](docs/web-api.md).
+- `scripts/eval-clarify.sh` runs the 20 labelled prompts of `testdata/eval/clarify.txt` (10 clear, 10 ambiguous) through the one-shot CLI and prints, per label, how many runs asked the question.
+
+### Fixed
+- Streamed command output on the web page: the masked tail held back at the end of a chunk is now sent after 500 ms without new output, so a command that prints a partial line and then waits no longer hides its last bytes until it prints again or ends.
+
+### Known limits
+- A secret split across a pause over 500 ms may not be masked.
+
 ## v0.8.1
 
 ### Changed
