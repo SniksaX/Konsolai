@@ -262,6 +262,12 @@ func (w webConfirmer) ConfirmRunWritten(summary, preview string) (interaction.De
 	return w.askQuestion(interaction.RunWrittenFileSummaryQuestion(summary, preview))
 }
 
+// AskClarification asks the model's clarifying question on the page. The page
+// policy never auto-answers it; Stop (or the widget's cancel) ends the turn.
+func (w webConfirmer) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {
+	return agent.AskClarificationVia(w.ctx, w.ask, question, options)
+}
+
 // ConfirmServiceHint asks the page's ONE local-service question for a failed
 // check command (B6). The answer is mapped to the core's retry/continue/stop
 // decision; the core itself never starts the missing service and the check's
