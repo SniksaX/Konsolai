@@ -31,8 +31,9 @@ export function shouldRenderQuestion(
   kind: QuestionKind | string | null | undefined,
   mode: ApprovalPolicy | string | null | undefined,
 ): boolean {
+  // v0.8.2: the clarifying question is never auto-answered, in any mode.
   if (mode === "all_safe") {
-    return isNeverAutoQuestion(kind);
+    return isNeverAutoQuestion(kind) || kind === "clarify";
   }
   return true;
 }
@@ -42,8 +43,9 @@ export function shouldRenderAnsweredQuestion(
   kind: QuestionKind | string | null | undefined,
   mode: ApprovalPolicy | string | null | undefined,
 ): boolean {
+  // v0.8.2: the clarifying question is never auto-answered, in any mode.
   if (mode === "all_safe") {
-    return isNeverAutoQuestion(kind);
+    return isNeverAutoQuestion(kind) || kind === "clarify";
   }
   return true;
 }
