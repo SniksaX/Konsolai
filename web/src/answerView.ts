@@ -268,7 +268,7 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
   return legacy ? "exit not recorded" : "";
 }
 
-const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "summary"]);
+const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "plan_progress", "summary"]);
 
 /** isWorkRowTool says whether a call is a Work row (the plan and the finish are not). */
 export function isWorkRowTool(tool: unknown): boolean {
