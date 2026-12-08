@@ -1,3 +1,22 @@
+## v0.8.1
+
+### Changed
+- Live web frames, the stored trajectory and the model's reasoning are masked like messages: tool arguments and summaries, streamed command output, the tool calls and reasoning of `model_call`, and the `llm_calls` row. File diffs in `file_changed` frames are still shown as written.
+- `mcp_find_tool` ranks tools by how many query words they share with the tool's name, server and description (stop words ignored, plural `s` ignored) and returns the best matches above a minimum score, so "count tickets per priority" finds the query tool. It is still capped at three searches.
+- When routing waits more than one second for an MCP server, a "connecting <server>..." line is shown, followed by "connected <server>" when it answers. A short wait shows nothing.
+- The redaction rule for `key = value` text masks the value only when it looks like a secret (a quoted string, or a token of six or more characters with a digit or symbol), so ordinary source such as `sessionKey: id` and `tokenCount = 0` is no longer rewritten. A short letters-only value such as `password=hunter` is no longer masked.
+
+### Fixed
+- After a reply cut by the output limit, the retry keeps the newest tool results whole and marks every cut result with "[elided: N bytes]", instead of silently cutting every read to 400 bytes.
+- Stored tool-call arguments stay valid JSON after masking, in the session history and in scout transcripts.
+- Retry and Regenerate on the web page send the composer's model again.
+- A turn whose final answer was tool-call markup written as text (shown as one plain line) now exits 5 like the stall stop instead of 0.
+- Scout names (a1, a2, ...) continue across the turns of a session, so two turns no longer reuse the same name.
+
+### Known limits
+- A 429 wait is not shown in the Trajectory yet: it needs a new `llm_calls` column, which means a database migration.
+- A secret split across two streamed `tool_output` chunks may not be masked.
+
 ## v0.8.0
 
 ### Added
