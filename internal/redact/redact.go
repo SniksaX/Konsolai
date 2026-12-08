@@ -88,12 +88,68 @@ func kvMarker(prefix string) bool {
 	return false
 }
 
+// kvSecretPrefixes are token prefixes that mark a value as a secret even when
+// the rest is letters only.
+var kvSecretPrefixes = []string{"sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "whsec_", "sk-", "ghp_", "gho_", "xox"}
+
+// kvMinSecret is the shortest value the kv rule treats as a secret.
+const kvMinSecret = 6
+
+// secretLookingValue reports whether the value after a credential-shaped key
+// looks like a secret and not like source code. Code assigns calls
+// (getKey()), compares (a == b), names other identifiers or paths
+// (config.Token, process.env.API_KEY) and types; a secret is a literal of some
+// length with digits or symbols in it. Known secret prefixes have their own
+// rules and never reach this test as plain code.
+func secretLookingValue(raw string) bool {
+	v := strings.Trim(raw, "\"'`,;")
+	if len(v) < kvMinSecret {
+		return false
+	}
+	// A comparison or arrow: the value starts with the rest of the operator.
+	if v[0] == '=' || v[0] == '>' || v[0] == '<' {
+		return false
+	}
+	// A call, an index, a block or a composite literal.
+	if strings.ContainsAny(v, "(){}") || strings.HasPrefix(v, "[") {
+		return false
+	}
+	if strings.Contains(v, "::") || strings.Contains(v, "->") || strings.Contains(v, "${") {
+		return false
+	}
+	// A vendor prefix is a secret whatever follows it.
+	for _, prefix := range kvSecretPrefixes {
+		if strings.HasPrefix(v, prefix) {
+			return true
+		}
+	}
+	// A plain identifier or dotted path (letters, underscores, dots): a name,
+	// not a literal.
+	letters := true
+	digitOrSymbol := false
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_', r == '.':
+		case r >= '0' && r <= '9':
+			letters = false
+			digitOrSymbol = true
+		default:
+			letters = false
+			digitOrSymbol = true
+		}
+	}
+	if letters {
+		return false
+	}
+	return digitOrSymbol
+}
+
 func String(s string) string {
 	for _, r := range rules {
 		if r.name == "kv" {
 			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 				sub := r.re.FindStringSubmatch(m)
-				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:")) {
+				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
 					return m
 				}
 				return r.re.ReplaceAllString(m, r.repl)
