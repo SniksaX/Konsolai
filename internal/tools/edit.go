@@ -41,12 +41,13 @@ func (t *editFileTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "edit_file",
 			Description: "Replace old_str with new_str in an existing file. old_str must be unique unless replace_all is true. Include enough surrounding context.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_str":{"type":"string"},"new_str":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_str","new_str"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"path":{"type":"string"},"old_str":{"type":"string"},"new_str":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_str","new_str"]}`),
 		},
 	}
 }
 
 type editFileArgs struct {
+	Described
 	Path       string `json:"path"`
 	OldStr     string `json:"old_str"`
 	NewStr     string `json:"new_str"`
