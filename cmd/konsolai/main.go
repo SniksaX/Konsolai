@@ -353,8 +353,15 @@ func run() int {
 		JSONMaxLines: prof.JSONMaxLines(),
 		Trace:        inv.Trace,
 		ShowSummary:  prof.ShowStatsLine(),
+		// v0.8.3: the step transcript is drawn only on a color terminal; a
+		// piped run, --plain and NO_COLOR keep the historical bytes.
+		Transcript: ui.TranscriptEnabled(inv.Plain),
 	})
 	runner.Sink = terminalSink
+	if !isRepl {
+		// The turn's own lines erase the transcript's to-do block first.
+		runner.Out = terminalSink.GuardWriter(os.Stdout)
+	}
 	// The one-shot confirmation prompt must pause a running spinner too.
 	config.SetRemoteGateHooks(ui.PauseLive, ui.ResumeLive)
 	// One-shot runs ask the remote-model and private-server questions through
