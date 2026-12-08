@@ -167,7 +167,7 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	endLevel := trace.LevelInfo
 	if end.status == "failed" {
 		endLevel = trace.LevelError
-	} else if end.status == "aborted" || end.status == "refused" {
+	} else if end.status == "aborted" || end.status == "refused" || end.status == event.StatusDoneWithWarnings {
 		endLevel = trace.LevelWarn
 	}
 	// WEB-33 footer: the wall time of the turn (start of the turn to now), never
@@ -537,6 +537,9 @@ func statusFor(code int) string {
 		return "aborted"
 	case 6:
 		return "refused"
+	case 7:
+		// Stopped after the turn's last check passed (turn.ExitDoneWithWarnings).
+		return event.StatusDoneWithWarnings
 	default:
 		return "failed"
 	}
@@ -1522,8 +1525,9 @@ type sessionReasonWriter interface {
 	SetSessionLastReason(ctx context.Context, id, reason string) error
 }
 
-// persistTurnReason stores the sanitized failure reason on the session, or clears
-// it when the turn finished successfully. A write failure is traced but never
+// persistTurnReason stores the sanitized failure reason on the session (also the
+// warning of a turn done with warnings, stored as finished), or clears it when
+// the turn finished cleanly. A write failure is traced but never
 // turns a finished turn into a failure.
 func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reason string) {
 	if s == nil || sessionID == "" || s.opts.Sessions == nil {
@@ -1534,7 +1538,7 @@ func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reaso
 		return
 	}
 	value := ""
-	if status == event.StatusFailed {
+	if status == event.StatusFailed || status == event.StatusDoneWithWarnings {
 		value = sanitizeReason(reason)
 	}
 	if err := writer.SetSessionLastReason(ctx, sessionID, value); err != nil {
