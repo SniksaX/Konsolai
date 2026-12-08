@@ -263,6 +263,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "agent_started",
   "agent_ended",
   "reasoning_delta",
+  "plan_progress",
   "question",
   "context_reset",
   "stream_closed",
