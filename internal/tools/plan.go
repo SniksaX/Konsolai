@@ -56,12 +56,13 @@ func (t *proposePlanTool) Spec() llm.ToolSpec {
 				"Include files (repo-relative paths) when the plan creates or edits files. " +
 				"Omit files when the plan only runs commands and changes no files, for example go build ./..., go vet ./..., and go test ./.... " +
 				"./... is a real Go package pattern, not a placeholder.",
-			Parameters: json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Required when the plan writes or edits files. Omit when the plan only runs commands and changes no files."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan. A plan that only calls MCP tools lists them here and omits commands and files."}},"required":["summary","steps"]}`),
+			Parameters: WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Required when the plan writes or edits files. Omit when the plan only runs commands and changes no files."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan. A plan that only calls MCP tools lists them here and omits commands and files."}},"required":["summary","steps"]}`),
 		},
 	}
 }
 
 type proposePlanArgs struct {
+	Described
 	Summary  string   `json:"summary"`
 	Steps    []string `json:"steps"`
 	Files    []string `json:"files"`
