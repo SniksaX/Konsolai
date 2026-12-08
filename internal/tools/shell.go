@@ -84,12 +84,13 @@ func (t *shellTool) Spec() llm.ToolSpec {
 				"Each call is a new process; do not use cd; set the cwd argument instead (relative to the current directory). " +
 				"Never start servers or watchers. " +
 				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor.",
-			Parameters: json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory. Defaults to the current directory."},"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
+			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory. Defaults to the current directory."},"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
 		},
 	}
 }
 
 type shellArgs struct {
+	Described
 	Cmd string `json:"cmd"`
 	// Command is the same field under the name some models emit; it is accepted
 	// as an alias so a model's argument naming never becomes a decoder error.
