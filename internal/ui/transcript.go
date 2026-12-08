@@ -602,6 +602,11 @@ func (s *EventSink) trFinishLine(ev event.ToolFinished, st *trStep, folded bool,
 	if meta == "" {
 		meta = ev.Summary
 	}
+	if !ev.OK && ev.ExitCode == nil && strings.TrimSpace(ev.Error) != "" {
+		// A call refused before it ran (approval refused, code-running write)
+		// shows why instead of its meta.
+		meta = ev.Error
+	}
 	width := s.tr.cols()
 	if st.desc == "" && !folded {
 		return cutSegs(width, seg{text: OutIndent}, seg{text: mark, style: markStyle}, seg{text: " "},
