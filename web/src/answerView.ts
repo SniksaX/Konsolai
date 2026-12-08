@@ -270,6 +270,22 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
 
 const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "plan_progress", "summary"]);
 
+/** CLARIFY_TOOL is the clarifying question's tool name (v0.8.2). */
+export const CLARIFY_TOOL = "ask_clarification";
+
+/**
+ * clarifyRowHidden says whether the Work row of a clarifying question is left
+ * out (v0.8.3): the row shows only while the question waits for its answer or
+ * when the call failed or was refused. Once answered, the answered Clarify line
+ * says it, live and after a reload.
+ */
+export function clarifyRowHidden(tool: string, status: string): boolean {
+  if (tool.trim().toLowerCase() !== CLARIFY_TOOL) {
+    return false;
+  }
+  return status !== "waiting" && status !== "error" && status !== "blocked" && status !== "denied" && status !== "timeout";
+}
+
 /** isWorkRowTool says whether a call is a Work row (the plan and the finish are not). */
 export function isWorkRowTool(tool: unknown): boolean {
   return !SKIP_ROWS.has(typeof tool === "string" ? tool.trim().toLowerCase() : "");
@@ -396,6 +412,9 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
   const kind = actionKind(tool);
   const target = rowTarget(kind, tool, action.target, displayCommandText(action.command));
   const status = rowStatus(action);
+  if (clarifyRowHidden(tool, status)) {
+    return null;
+  }
   const meta = rowMeta(action, kind, status);
   const path = rowLink(kind, action.target, action.path, target);
   const callId = typeof action.call_id === "string" ? action.call_id : "";
@@ -460,6 +479,9 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
   // A legacy "rejected" frame without an outcome is a refused call: it reads
   // as an error row, never as a running one.
   const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : "error";
+  if (clarifyRowHidden(tool, status)) {
+    return null;
+  }
   const path = rowLink(kind, item.target, item.path, target);
   const exitCode =
     typeof item.exitCode === "number" && Number.isFinite(item.exitCode) && status !== "timeout" ? Math.trunc(item.exitCode) : null;
