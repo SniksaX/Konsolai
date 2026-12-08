@@ -134,6 +134,9 @@ type Options struct {
 	// service keeps the historical internal/config behaviour for tests and
 	// frontends that never build one.
 	Config *configsvc.Service
+	// Scratch is the turn's scratch directory for run_shell cwd "scratch";
+	// nil keeps "scratch" an ordinary project path.
+	Scratch *Scratch
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -167,6 +170,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	}
 	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay).withExtraSensitive(o.ExtraSensitive)
 	shell.quiet = o.Quiet
+	shell.scratch = o.Scratch
 	export := newExportDoc(g).withExtraSensitive(o.ExtraSensitive)
 	export.busy = o.Busy
 	list := []Tool{
