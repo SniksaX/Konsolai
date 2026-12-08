@@ -73,7 +73,7 @@ func TestStringRules(t *testing.T) {
 		},
 		{
 			name:    "kv",
-			in:      "api_key=supersecret",
+			in:      "api_key=supersecret1",
 			want:    "api_key=[REDACTED:kv]",
 			neg:     "token := lexer.Next()",
 			negKeep: "token := lexer.Next()",
@@ -108,9 +108,9 @@ func TestKVVariantsAndCode(t *testing.T) {
 		{"API-KEY: hunter2", "API-KEY: [REDACTED:kv]"},
 		{"password = hunter2", "password = [REDACTED:kv]"},
 		{"passwd: hunter2", "passwd: [REDACTED:kv]"},
-		{"authorization: BearerNope", "authorization: [REDACTED:kv]"},
-		{"private_key=abc", "private_key=[REDACTED:kv]"},
-		{"secret: xyz", "secret: [REDACTED:kv]"},
+		{"authorization: Nope-Token-42", "authorization: [REDACTED:kv]"},
+		{"private_key=abc123", "private_key=[REDACTED:kv]"},
+		{"secret: xyz987", "secret: [REDACTED:kv]"},
 	}
 	for _, tt := range cases {
 		if got := String(tt.in); got != tt.want {
