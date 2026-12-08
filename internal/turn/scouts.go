@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,12 +98,14 @@ func (r *Runner) scoutBase(base scout.Config, mainServing agent.Model) scout.Con
 
 // beginScouts starts the scout bookkeeping of one turn and returns the turn,
 // or nil when agents are disabled.
-func (r *Runner) beginScouts(main *llm.Client, base scout.Config) *scout.Turn {
+func (r *Runner) beginScouts(ctx context.Context, main *llm.Client, base scout.Config, mem *memory.Guard, sessionID string) *scout.Turn {
 	if !r.Profile.AgentsOn() {
 		return nil
 	}
 	t := scout.NewTurn(base, r.scoutClientFactory(main), r.Profile.AgentsMaxPerTurn())
 	r.scoutMu.Lock()
+	t.SetIDBase(r.scoutNamesUsed(ctx, mem, sessionID))
+	r.scoutSession = sessionID
 	r.scoutTurn = t
 	r.scoutMu.Unlock()
 	if a, ok := r.Sink.(ScoutStopAttacher); ok {
@@ -119,6 +122,10 @@ func (r *Runner) endScouts() {
 		return
 	}
 	r.scoutLast = r.scoutTurn.Results()
+	if r.scoutIssued == nil {
+		r.scoutIssued = map[string]int{}
+	}
+	r.scoutIssued[r.scoutSession] = r.scoutTurn.Issued()
 	r.scoutTurn = nil
 }
 
@@ -207,4 +214,21 @@ func (t *trajectoryTrace) turnNumber(ctx context.Context) int {
 		t.turn = t.countTurnLocked(ctx)
 	}
 	return t.turn
+}
+
+// scoutNamesUsed is how many scout names (a1, a2, ...) the session has used:
+// the highest number among its stored runs, or what this runner issued when
+// nothing is stored. The caller holds scoutMu.
+func (r *Runner) scoutNamesUsed(ctx context.Context, mem *memory.Guard, sessionID string) int {
+	used := r.scoutIssued[sessionID]
+	if svc := mem.Service(); svc != nil && sessionID != "" {
+		if runs, err := svc.ListAgentRuns(ctx, sessionID); err == nil {
+			for _, run := range runs {
+				if n, err := strconv.Atoi(strings.TrimPrefix(run.Agent, "a")); err == nil && n > used {
+					used = n
+				}
+			}
+		}
+	}
+	return used
 }
