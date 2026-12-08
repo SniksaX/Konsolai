@@ -509,8 +509,11 @@ export interface NoticeData {
 }
 
 export interface TurnEndedData {
-  /** The shipped server maps exit 6 to "refused"; older adapters may not. */
-  readonly status: "finished" | "aborted" | "failed" | "refused";
+  /**
+   * The shipped server maps exit 6 to "refused" and exit 7 to
+   * "done_with_warnings" (stopped after a passing check); older adapters may not.
+   */
+  readonly status: "finished" | "aborted" | "failed" | "refused" | "done_with_warnings";
   readonly exit_code: number;
   /** Sanitized human reason, sent by the server for failed and aborted turns. */
   readonly reason?: string;
