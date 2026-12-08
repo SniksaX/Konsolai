@@ -448,7 +448,10 @@ export class ApiClient implements WebClient {
   async regenerate(sessionId: string, request: RegenerateRequest): Promise<TurnCreated> {
     return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/regenerate`, {
       method: "POST",
-      body: JSON.stringify({ undo_files: request.undo_files === true }),
+      body: JSON.stringify({
+        undo_files: request.undo_files === true,
+        ...(request.model !== undefined && request.model !== "" ? { model: request.model } : {}),
+      }),
     });
   }
 
