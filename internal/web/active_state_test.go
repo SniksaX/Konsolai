@@ -37,12 +37,17 @@ func TestActiveProgressTracksLiveEvents(t *testing.T) {
 		t.Fatalf("initial model phase %q", view.ModelState.Phase)
 	}
 
+	// v0.8.1: the last bytes of a stream are held back until the next chunk or
+	// the end so a secret split across chunks is masked; the lines before
+	// them are live.
+	more := strings.Repeat("ok   github.com/example/pkg  0.01s\n", 4)
 	sink.Emit(event.ToolOutput{ID: "t1", Delta: "hello "})
-	sink.Emit(event.ToolOutput{ID: "t1", Delta: "world"})
+	sink.Emit(event.ToolOutput{ID: "t1", Delta: "world\n" + more})
 	sink.Emit(event.ModelStatus{Phase: "thinking", Tokens: 12, ElapsedMS: 40})
 	view = turn.view()
-	if len(view.RunningTools) != 1 || view.RunningTools[0].Output != "hello world" {
-		t.Fatalf("live output %+v, want hello world", view.RunningTools)
+	if len(view.RunningTools) != 1 || !strings.HasPrefix(view.RunningTools[0].Output, "hello world\n") ||
+		!strings.HasPrefix("hello world\n"+more, view.RunningTools[0].Output) {
+		t.Fatalf("live output %+v, want the start of hello world", view.RunningTools)
 	}
 	if view.ModelState.Phase != "thinking" || view.ModelState.Tokens != 12 {
 		t.Fatalf("model state %+v in %+v", view.ModelState, view)
