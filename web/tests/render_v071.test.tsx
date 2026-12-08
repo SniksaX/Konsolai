@@ -180,7 +180,7 @@ test("v071 render: the run summary lists files and commands with their chips", (
   const commands = [...html.matchAll(/<li class="work-commands__row">([\s\S]*?)<\/li>/g)].map((match) =>
     match[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
   );
-  assert.deepEqual(commands, ["echo ok 4ms exit 0", "ls missing-dir 3ms exit 2", "sudo ls blocked", "sleep 5 1.0s timeout"]);
+  assert.deepEqual(commands, ["echo ok 4ms exit 0", "ls missing-dir 3ms exit 2", "sudo ls denied by rule privilege: sudo ls blocked", "sleep 5 1.0s timeout"]);
   assert.match(html, /work-commands__chip--ok">exit 0</);
   assert.match(html, /work-commands__chip--bad" title="denied by rule privilege: sudo ls">blocked</);
   assert.match(html, />View changes</);
