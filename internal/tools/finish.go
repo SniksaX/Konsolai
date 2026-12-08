@@ -20,12 +20,13 @@ func (t *finishTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "finish",
 			Description: "End the task. Call exactly once, after all work is done, with the final answer the user reads: a short report with a one-line result, Changes bullets, Verification bullets and Notes (plain Markdown, no emojis, no em dashes). Do not start servers; put the command to run in the summary.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user: a short Markdown report with a one-line result, Changes, Verification and Notes."}},"required":["summary"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user: a short Markdown report with a one-line result, Changes, Verification and Notes."}},"required":["summary"]}`),
 		},
 	}
 }
 
 type finishArgs struct {
+	Described
 	Summary string `json:"summary"`
 }
 
