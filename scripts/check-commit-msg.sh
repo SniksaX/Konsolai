@@ -6,16 +6,18 @@
 #        UPDATE, FIX, DELETE, MOVE, REFACTOR and the task rules name ADD,
 #        UPDATE, FIX, REMOVE, DOC)
 # SIZE:  MINOR | MEDIUM | MAJOR
-# The title is at most 72 characters.
+# The whole title line, [TYPE|SIZE] prefix included, is at most 72 characters.
 #
-# Hook mode (a new commit, the length cap always applies):
+# Hook mode (a new commit, the line cap always applies):
 #   ln -sf ../../scripts/check-commit-msg.sh .git/hooks/commit-msg
 #   Git then runs it as: .git/hooks/commit-msg <path-to-commit-message-file>
 # Range mode (history is never rewritten, so old long titles stay):
 #   check-commit-msg.sh --range [<rev-range>]     default: every commit of HEAD
-#   The 72 character cap applies only to commits after the base ref, the
-#   v0.7.0 tag unless COMMIT_TITLE_CAP_BASE names another ref. The type and
-#   size are checked on every commit in the range.
+#   The type and size are checked on every commit in the range.
+#   The whole-line cap applies to commits after COMMIT_LINE_CAP_BASE (default
+#   e2025e2, the v0.8.1 backlog commit), except the allow-listed hashes below.
+#   Commits after COMMIT_TITLE_CAP_BASE (default the v0.7.0 tag) keep the older
+#   cap of 72 characters after the [TYPE|SIZE] prefix.
 # Do not install the hook automatically.
 set -euo pipefail
 
@@ -23,42 +25,70 @@ types='ADD|UPDATE|FIX|REMOVE|DELETE|MOVE|REFACTOR|DOC'
 pattern="^\\[(${types})\\|(MINOR|MEDIUM|MAJOR)\\] .+"
 limit=72
 
-# check_line <first line> <capped: 1|0>: prints the reason and returns 1 when
-# the line breaks the convention.
+# Commits already in history whose title line is over 72 characters. They are
+# not reworded; only the line cap skips them, type and size are still checked.
+declare -A allow_long=(
+	# v0.8.3
+	[b1d71d6de683a7aa9e9e1e0050f7d8059cb3dba4]=1
+	[f5222dd61a17aa6751e4ff923318196857880583]=1
+	[28ddcc4e544244007b6cf09b6151af8661f21e0a]=1
+	[a3a31c2071002f69d74b06296ef34c24e1e88cf8]=1
+	[3b03d31059a3ceceb7519c74d93d9b4f99bf2d6a]=1
+	[cefea9a4e278370928a7018ae32e18947243b37c]=1
+	# v0.8.2
+	[55cd23f9820f630f5378f303f69a7b01d0f3d1a9]=1
+	[b183d4774ffcdf65f57b64938da08b490eabbd18]=1
+)
+
+# check_line <first line> <who> <line cap: 1|0> <title cap: 1|0>: prints the
+# reason and returns 1 when the line breaks the convention. <who> names the
+# commit in the reason.
 check_line() {
-	local msg=$1 capped=$2 title
+	local msg=$1 who=$2 line_cap=$3 title_cap=$4 title
 	if ! [[ $msg =~ $pattern ]]; then
-		echo "invalid commit message: $msg"
+		echo "$who: invalid commit message: $msg"
 		echo "expected: [TYPE|SIZE] Title in imperative mood (TYPE: ${types//|/, })"
 		return 1
 	fi
+	if [[ $line_cap == 1 && ${#msg} -gt $limit ]]; then
+		echo "$who: title line is ${#msg} characters; the limit is $limit: $msg"
+		return 1
+	fi
 	title=${msg#*] }
-	if [[ $capped == 1 && ${#title} -gt $limit ]]; then
-		echo "commit title is ${#title} characters; the limit is $limit"
+	if [[ $title_cap == 1 && ${#title} -gt $limit ]]; then
+		echo "$who: commit title is ${#title} characters; the limit is $limit: $msg"
 		return 1
 	fi
 	return 0
 }
 
-if [[ ${1:-} == --range ]]; then
-	range=${2:-HEAD}
-	base=${COMMIT_TITLE_CAP_BASE:-v0.7.0}
-	if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
-		echo "cap base ref not found: $base" >&2
+# commits_after <ref> <array name>: marks every commit after ref in the array.
+commits_after() {
+	local ref=$1 hash
+	local -n into=$2
+	if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
+		echo "cap base ref not found: $ref" >&2
 		exit 2
 	fi
-	# The commits after the base are the only ones the length cap applies to.
-	declare -A after=()
 	while read -r hash; do
-		after[$hash]=1
-	done < <(git rev-list "$base..HEAD")
+		into[$hash]=1
+	done < <(git rev-list "$ref..HEAD")
+}
+
+if [[ ${1:-} == --range ]]; then
+	range=${2:-HEAD}
+	declare -A after_line=() after_title=()
+	commits_after "${COMMIT_LINE_CAP_BASE:-e2025e2}" after_line
+	commits_after "${COMMIT_TITLE_CAP_BASE:-v0.7.0}" after_title
 	checked=0
 	failed=0
 	while read -r hash subject; do
 		checked=$((checked + 1))
-		if ! reason=$(check_line "$subject" "${after[$hash]:-0}"); then
+		line_cap=${after_line[$hash]:-0}
+		[[ -n ${allow_long[$hash]:-} ]] && line_cap=0
+		if ! reason=$(check_line "$subject" "commit ${hash:0:10}" "$line_cap" "${after_title[$hash]:-0}"); then
 			failed=$((failed + 1))
-			echo "FAIL ${hash:0:10} $(head -n 1 <<<"$reason")"
+			echo "FAIL $(head -n 1 <<<"$reason")"
 		fi
 	done < <(git log --format='%H %s' "$range")
 	echo "checked $checked commits, $failed failed"
@@ -72,7 +102,7 @@ if [[ $# -lt 1 ]]; then
 fi
 
 msg=$(head -n 1 "$1")
-if ! reason=$(check_line "$msg" 1); then
+if ! reason=$(check_line "$msg" "this commit" 1 1); then
 	echo "$reason" >&2
 	exit 1
 fi
