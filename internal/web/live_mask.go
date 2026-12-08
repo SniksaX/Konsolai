@@ -19,6 +19,7 @@ func maskLiveEvent(e event.Event) event.Event {
 	case event.ToolStarted:
 		typed.Args = redact.String(typed.Args)
 		typed.Summary = redact.String(typed.Summary)
+		typed.Description = redact.String(typed.Description)
 		return typed
 	case event.ToolRejected:
 		typed.Args = redact.String(typed.Args)
