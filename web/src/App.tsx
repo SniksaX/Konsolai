@@ -145,6 +145,8 @@ import {
 } from "./projectPrefs";
 import type { ProjectPrefsResponse } from "./types";
 import { isNoiseNotice } from "./stream";
+import { noticesOncePerSession } from "./notices";
+import type { NoticeMemory } from "./notices";
 import { retryRoute } from "./retry";
 import {
   attachActiveTurn,
@@ -492,6 +494,8 @@ export function App(): React.ReactElement {
   const [regenerateUnavailable, setRegenerateUnavailable] = React.useState(false);
 
   const selectedIdRef = React.useRef<string | null>(null);
+  // v0.8.3: per session, the frame that first showed each repeated notice.
+  const noticeMemoryRef = React.useRef<Map<string, NoticeMemory>>(new Map());
   const pendingSessionRef = React.useRef<string | null>(null);
   const skipSessionLoadRef = React.useRef<string | null>(null);
   const refreshRef = React.useRef<(sessionId: string) => void>(() => undefined);
@@ -2894,7 +2898,12 @@ export function App(): React.ReactElement {
           )
           .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
       : configuredModels;
-  const visibleNotices = live.notices.filter((notice) => !isNoiseNotice(notice.text));
+  const noticeMemory: NoticeMemory = noticeMemoryRef.current.get(selectedKey) ?? new Map();
+  noticeMemoryRef.current.set(selectedKey, noticeMemory);
+  const visibleNotices = noticesOncePerSession(
+    live.notices.filter((notice) => !isNoiseNotice(notice.text)),
+    noticeMemory,
+  );
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
   // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
