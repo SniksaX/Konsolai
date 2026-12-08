@@ -26,6 +26,10 @@ const (
 	UndoConfirm
 	SensitiveWrite
 	RunWrittenFile
+	// Clarify is the model's one clarifying question of an act or build turn:
+	// three options, a free-text fourth, skip or cancel. It is never
+	// auto-answered; with nobody to answer it is skipped.
+	Clarify
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -53,6 +57,8 @@ func (k Kind) String() string {
 		return "sensitive_write"
 	case RunWrittenFile:
 		return "run_written_file"
+	case Clarify:
+		return "clarify"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -69,7 +75,18 @@ const (
 	ChoiceQuit       Choice = "quit"
 	ChoiceYes        Choice = "yes"
 	ChoiceNo         Choice = "no"
+	// The clarifying question's answers: one of the three options, the typed
+	// fourth answer ("something else", carried in Answer.Text) or skip.
+	ChoiceOption1 Choice = "option_1"
+	ChoiceOption2 Choice = "option_2"
+	ChoiceOption3 Choice = "option_3"
+	ChoiceOption4 Choice = "option_4"
+	ChoiceSkip    Choice = "skip"
 )
+
+// ClarifyTextMax caps the typed answer of the clarifying question, in
+// characters.
+const ClarifyTextMax = 500
 
 // Label returns the human label a frontend shows for one offered choice. The
 // wire name stays the stable decision value; these labels mirror the terminal's
@@ -84,6 +101,16 @@ func (c Choice) Label() string {
 		return "Yes for all"
 	case ChoiceQuit:
 		return "Quit"
+	case ChoiceOption1:
+		return "1"
+	case ChoiceOption2:
+		return "2"
+	case ChoiceOption3:
+		return "3"
+	case ChoiceOption4:
+		return "Something else"
+	case ChoiceSkip:
+		return "Skip"
 	default:
 		return string(c)
 	}
@@ -98,6 +125,9 @@ type Question struct {
 	Detail  string
 	Choices []Choice
 	Default Choice
+	// Options are the texts of a Clarify question's three options, in the
+	// order of option_1 to option_3; empty for every other kind.
+	Options []string
 }
 
 // Answer is one typed answer. Cancelled is true when the user dismissed the
@@ -106,6 +136,9 @@ type Question struct {
 type Answer struct {
 	Choice    Choice
 	Cancelled bool
+	// Text is the typed answer of a Clarify question's option_4; empty for
+	// every other answer (ValidateText enforces it).
+	Text string
 }
 
 // Decision is the neutral meaning of an answer.
@@ -233,6 +266,35 @@ func RunWrittenFileQuestion(file, command string) Question {
 // summary). Detail is the command.
 func RunWrittenFileSummaryQuestion(summary, command string) Question {
 	return Question{Kind: RunWrittenFile, Title: summary, Detail: command, Choices: confirmChoices(), Default: ChoiceReject}
+}
+
+// ClarifyQuestion is the model's clarifying question with its three options.
+func ClarifyQuestion(question string, options []string) Question {
+	return Question{Kind: Clarify, Title: question, Options: append([]string(nil), options...),
+		Choices: []Choice{ChoiceOption1, ChoiceOption2, ChoiceOption3, ChoiceOption4, ChoiceSkip}, Default: ChoiceSkip}
+}
+
+// ValidateText checks the typed text of an answer: it is allowed only for a
+// Clarify question's option_4, where it is trimmed, capped at ClarifyTextMax
+// characters and must not be empty. It returns the text to deliver.
+func (q Question) ValidateText(c Choice, text string) (string, error) {
+	if text == "" {
+		if q.Kind == Clarify && c == ChoiceOption4 {
+			return "", fmt.Errorf("the typed answer is empty")
+		}
+		return "", nil
+	}
+	if q.Kind != Clarify || c != ChoiceOption4 {
+		return "", fmt.Errorf("text is only accepted for something else")
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", fmt.Errorf("the typed answer is empty")
+	}
+	if r := []rune(text); len(r) > ClarifyTextMax {
+		text = strings.TrimSpace(string(r[:ClarifyTextMax]))
+	}
+	return text, nil
 }
 
 // UndoConfirmQuestion asks before undoing the last answer's file changes.
