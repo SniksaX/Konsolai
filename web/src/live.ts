@@ -5,6 +5,7 @@
 // the render tests and the replay tests share.
 
 import { humanKind } from "./format.ts";
+import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
 import { isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
@@ -1693,6 +1694,7 @@ function applyFrame(
           toolCalls.push({ id: callId, name: name.length > 0 ? name : "tool", arguments: str(raw["arguments"]) });
         }
       }
+      const rateLimits = readTrajectoryRateLimits(data["rate_limits"]);
       const existing = state.trajectory.filter((event) => event.id.startsWith("live-model-call-")).length;
       const eventId = `live-model-call-${existing + 1}`;
       const started = startedAt.length > 0 ? startedAt : iso(now);
@@ -1713,11 +1715,13 @@ function applyFrame(
           first_token_ms: firstToken,
           generation_ms: generation,
           throughput_tps: throughput,
+          ...(rateLimits.length > 0 ? { rate_limit_wait_ms: rateLimitTotalMs(rateLimits) } : {}),
         },
         turn: 1,
         step,
         reasoning: reasoning.length > 0 ? reasoning : null,
         tool_calls: toolCalls.length > 0 ? toolCalls : null,
+        ...(rateLimits.length > 0 ? { rate_limits: rateLimits } : {}),
       };
       const served = str(data["model"]).trim();
       return {
