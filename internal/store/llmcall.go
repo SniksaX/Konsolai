@@ -30,6 +30,10 @@ type LLMCall struct {
 	// ([{attempt, retry_after_s, waited_ms}]); nil when there was none or the
 	// row was stored before migration 0019.
 	RateLimits []byte
+	// CachedTokens is the prompt tokens the provider served from its cache
+	// (v0.8.3); nil when the provider did not say or the row predates
+	// migration 0020.
+	CachedTokens *int
 }
 
 // RecordLLMCall appends one model call for a session. Seq is assigned
@@ -66,11 +70,11 @@ func (s *Store) RecordLLMCall(ctx context.Context, sessionID string, call LLMCal
 		INSERT INTO llm_calls (
 			session_id, seq, turn, step, model, started_at, duration_ms,
 			first_token_ms, generation_ms, prompt_tokens, completion_tokens,
-			reasoning_tokens, reasoning_text, tool_calls, rate_limits
-		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb)`,
+			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens
+		) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16)`,
 		sessionID, seq, call.Turn, call.Step, call.Model, call.StartedAt, call.DurationMS,
 		call.FirstTokenMS, call.GenerationMS, call.PromptTokens, call.CompletionTokens,
-		call.ReasoningTokens, call.ReasoningText, nullableJSON(call.ToolCalls), nullableJSON(call.RateLimits))
+		call.ReasoningTokens, call.ReasoningText, nullableJSON(call.ToolCalls), nullableJSON(call.RateLimits), call.CachedTokens)
 	if err != nil {
 		storeWriteError("llm_calls", "insert", err)
 		return 0, fmt.Errorf("store: record llm call: %w", err)
@@ -92,7 +96,7 @@ func (s *Store) ListLLMCalls(ctx context.Context, sessionID string) ([]LLMCall, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, turn, step, model, started_at, duration_ms,
 			first_token_ms, generation_ms, prompt_tokens, completion_tokens,
-			reasoning_tokens, reasoning_text, tool_calls, rate_limits
+			reasoning_tokens, reasoning_text, tool_calls, rate_limits, cached_tokens
 		FROM llm_calls WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list llm calls: %w", err)
@@ -103,7 +107,7 @@ func (s *Store) ListLLMCalls(ctx context.Context, sessionID string) ([]LLMCall, 
 		var c LLMCall
 		if err := rows.Scan(&c.Seq, &c.Turn, &c.Step, &c.Model, &c.StartedAt, &c.DurationMS,
 			&c.FirstTokenMS, &c.GenerationMS, &c.PromptTokens, &c.CompletionTokens,
-			&c.ReasoningTokens, &c.ReasoningText, &c.ToolCalls, &c.RateLimits); err != nil {
+			&c.ReasoningTokens, &c.ReasoningText, &c.ToolCalls, &c.RateLimits, &c.CachedTokens); err != nil {
 			return nil, fmt.Errorf("store: scan llm call: %w", err)
 		}
 		out = append(out, c)
