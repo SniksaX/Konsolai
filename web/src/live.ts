@@ -833,7 +833,11 @@ export function readTurnEnd(value: unknown): TurnEnd {
   const data: Record<string, unknown> | null = isRecord(value) ? value : null;
   const rawStatus = data !== null ? str(data["status"]).trim() : "";
   const status: TurnEnd["status"] =
-    rawStatus === "finished" || rawStatus === "aborted" || rawStatus === "failed" || rawStatus === "refused"
+    rawStatus === "finished" ||
+    rawStatus === "aborted" ||
+    rawStatus === "failed" ||
+    rawStatus === "refused" ||
+    rawStatus === "done_with_warnings"
       ? rawStatus
       : "failed";
   const exitCode = data !== null ? num(data["exit_code"]) : null;
@@ -863,6 +867,9 @@ export function turnEndedNotice(end: TurnEnd): NoticeData {
   }
   if (end.exitCode === 3 || end.exitCode === 130) {
     return { level: "warn", text: `aborted · exit ${end.exitCode}${reason}` };
+  }
+  if (end.status === "done_with_warnings") {
+    return { level: "warn", text: `done with warnings · exit ${end.exitCode}${reason}` };
   }
   if (end.exitCode !== 0) {
     return { level: "error", text: `failed · exit ${end.exitCode}${reason}` };
@@ -944,7 +951,12 @@ export function shouldRestartStream(phase: string): boolean {
 
 /** The exit-badge text plus the reason, for the footer. */
 export function turnOutcomeLabel(outcome: TurnOutcome): string {
-  const base = outcome.exitCode === 6 ? `refused · exit 6` : `${outcome.status} · exit ${outcome.exitCode}`;
+  const base =
+    outcome.exitCode === 6
+      ? `refused · exit 6`
+      : outcome.status === "done_with_warnings"
+        ? `done with warnings · exit ${outcome.exitCode}`
+        : `${outcome.status} · exit ${outcome.exitCode}`;
   const reason = sanitizeReason(outcome.reason);
   return reason.length > 0 ? `${base} · ${reason}` : base;
 }
@@ -1660,11 +1672,13 @@ function applyFrame(
       const exitCode = num(data["exit_code"]);
       const error = str(data["error"]).trim();
       const timedOut = !ok && (/^timed out\b/i.test(meta) || /^timed out\b/i.test(error));
+      // A code-running or written-file run the user (or auto-approve) refused.
+      const refused = !ok && !timedOut && /^(approval refused|refused:)/i.test(error);
       const activity: LiveActivity = {
         id,
         tool: existing?.tool ?? "tool",
         summary: summary.length > 0 ? summary : existing?.summary ?? "tool",
-        status: ok ? "ok" : timedOut ? "timeout" : "error",
+        status: ok ? "ok" : timedOut ? "timeout" : refused ? "denied" : "error",
         meta: meta.length > 0 ? meta : null,
         durationNs,
         // A timeout reads like the stored row: the server's "timed out 1s" meta.
