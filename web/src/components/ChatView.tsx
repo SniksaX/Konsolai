@@ -22,6 +22,7 @@ import type { CommandInfo } from "../types";
 import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
 import { createLiveState, planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, turnOutcomeLabel } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
+import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { shouldStickToBottom } from "../layout";
 import type { TurnSummary } from "../turnSummary";
@@ -127,7 +128,8 @@ export interface ChatViewProps {
   readonly history: HistoryMode;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
-  readonly onAnswer: (decision: Decision) => void;
+  /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
+  readonly onAnswer: (decision: Decision, text?: string) => void;
   readonly onRegenerate: () => void;
   /** R2: a regenerate request/dialog is in flight. */
   readonly regenerating?: boolean;
@@ -369,17 +371,194 @@ function questionUsesPlan(question: Question | null, plan: PlanData | null): boo
   return safePlan !== null && planCoversQuestion(readQuestionLoose(question), safePlan);
 }
 
+// isTypingTarget reports a key pressed inside a text field, which the clarify
+// card's shortcuts must never take over (the composer included).
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (target === null || typeof target !== "object") {
+    return false;
+  }
+  const element = target as { tagName?: unknown; isContentEditable?: unknown };
+  const tag = typeof element.tagName === "string" ? element.tagName.toLowerCase() : "";
+  return tag === "input" || tag === "textarea" || tag === "select" || element.isContentEditable === true;
+}
+
+/**
+ * v0.8.2: the clarifying question, inline in the chat with the REPL's keys:
+ * 1 to 3 pick an option, 4 types something else, s skips, c cancels the turn
+ * (the Stop path). It renders the same from a live frame or from the pending
+ * question of a reopened tab.
+ */
+export function ClarifyCard({
+  question,
+  answering,
+  onAnswer,
+  onCancel,
+  initialTyping = false,
+}: {
+  readonly question: Question;
+  readonly answering: boolean;
+  readonly onAnswer: (decision: Decision, text?: string) => void;
+  readonly onCancel: () => void;
+  readonly initialTyping?: boolean;
+}): React.ReactElement {
+  const safe = readQuestionLoose(question);
+  const title = safeText(safe.title).trim();
+  const options = clarifyOptions(question);
+  const [typing, setTyping] = React.useState(initialTyping);
+  const [draft, setDraft] = React.useState("");
+  const input = React.useRef<HTMLInputElement | null>(null);
+  const typed = clarifyText(draft);
+
+  React.useEffect(() => {
+    if (typing) {
+      input.current?.focus();
+    }
+  }, [typing]);
+
+  React.useEffect(() => {
+    if (answering) {
+      return undefined;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const action = clarifyKeyAction(
+        event.key,
+        isTypingTarget(event.target),
+        event.ctrlKey || event.metaKey || event.altKey,
+      );
+      if (action === null) {
+        return;
+      }
+      event.preventDefault();
+      if (action.kind === "option") {
+        onAnswer(action.decision);
+      } else if (action.kind === "type") {
+        setTyping(true);
+      } else if (action.kind === "skip") {
+        onAnswer("skip");
+      } else {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [answering, onAnswer, onCancel]);
+
+  const submitTyped = (): void => {
+    if (typed !== null && !answering) {
+      onAnswer("option_4", typed);
+    }
+  };
+
+  return (
+    <section className="card card--question card--pending card--clarify" role="group" aria-label="Clarifying question" aria-busy={answering}>
+      <p className="card__waiting" role="status">
+        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
+      </p>
+      <header className="card__header">
+        <span className="tag tag--ask">Clarifying question</span>
+        <h2>{title.length > 0 ? title : "Which do you mean?"}</h2>
+      </header>
+      <ol className="clarify-options">
+        {options.map((option, index) => (
+          <li key={`${index}-${option}`}>
+            <button
+              type="button"
+              className="clarify-option"
+              disabled={answering}
+              onClick={() => {
+                onAnswer(`option_${index + 1}` as Decision);
+              }}
+            >
+              <kbd className="clarify-key">{index + 1}</kbd>
+              <span>{option}</span>
+            </button>
+          </li>
+        ))}
+        <li>
+          {typing ? (
+            <form
+              className="clarify-other"
+              onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                submitTyped();
+              }}
+            >
+              <kbd className="clarify-key">4</kbd>
+              <input
+                ref={input}
+                className="clarify-other__input"
+                type="text"
+                aria-label="Something else"
+                placeholder="Something else…"
+                maxLength={CLARIFY_TEXT_MAX}
+                value={draft}
+                disabled={answering}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  setDraft(event.target.value);
+                }}
+                onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setTyping(false);
+                  }
+                }}
+              />
+              <button type="submit" className="button button--primary" disabled={answering || typed === null}>
+                {answering ? "Sending…" : "Send"}
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              className="clarify-option"
+              disabled={answering}
+              onClick={() => {
+                setTyping(true);
+              }}
+            >
+              <kbd className="clarify-key">4</kbd>
+              <span>Something else</span>
+            </button>
+          )}
+        </li>
+      </ol>
+      <div className="question-actions">
+        <button
+          type="button"
+          className="button button--outline"
+          disabled={answering}
+          onClick={() => {
+            onAnswer("skip");
+          }}
+        >
+          <kbd className="clarify-key">s</kbd> Skip
+        </button>
+        <button type="button" className="button button--ghost" disabled={answering} onClick={onCancel}>
+          <kbd className="clarify-key">c</kbd> Cancel
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function QuestionCard({
   question,
   plan,
   answering,
   onAnswer,
+  onCancel,
 }: {
   readonly question: Question;
   readonly plan: PlanData | null;
   readonly answering: boolean;
-  readonly onAnswer: (decision: Decision) => void;
+  readonly onAnswer: (decision: Decision, text?: string) => void;
+  readonly onCancel: () => void;
 }): React.ReactElement {
+  if (question.kind === "clarify") {
+    return <ClarifyCard question={question} answering={answering} onAnswer={onAnswer} onCancel={onCancel} />;
+  }
   // Defensive read: a malformed or unknown-kind question still renders a
   // generic card with a heading and its offered choices instead of throwing.
   const safe = readQuestionLoose(question);
@@ -1842,6 +2021,7 @@ export function ChatView({
             plan={plan}
             answering={answering}
             onAnswer={onAnswer}
+            onCancel={onStop}
           />,
         );
         return;
@@ -1862,7 +2042,7 @@ export function ChatView({
         }
       }
       if (question !== null && shouldRenderQuestion(question.kind, approvalMode)) {
-        nodes.push(<QuestionCard key="question" question={question} plan={plan} answering={answering} onAnswer={onAnswer} />);
+        nodes.push(<QuestionCard key="question" question={question} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} />);
       } else if (
         answeredQuestion !== null &&
         shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode) &&
