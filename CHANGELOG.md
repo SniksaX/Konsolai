@@ -28,6 +28,8 @@
 
 ## v0.8.2
 
+Not tagged separately; shipped in v0.8.3.
+
 ### Added
 - Clarifying question: in an act or build turn, before proposing a plan, the model may call `ask_clarification` once with a question and exactly three options. It is meant only for requests with several plausible readings where a wrong guess would cost real work. The REPL and the web page show the question, options 1 to 3, option 4 "something else" (typed, trimmed, at most 500 characters), Skip and Cancel, with the keys 1 to 4, s and c. Skip tells the model to go on with its best guess and state the assumption on the first line of its answer; Cancel ends the turn like Stop. A second call in the same turn is refused with "already asked this turn, proceed". The question, the options and the answer are stored as a normal tool call, so they appear in the Trajectory and the session history, and a typed answer is masked like a user message.
 - With nobody to answer (one-shot CLI, piped stdin) the question is skipped, even with `--yes`, and one muted line "question skipped (non-interactive): <question>" is printed. `--yes`, approve-all and the page's Don't ask never pick an option. Scouts are never offered the tool.
