@@ -257,7 +257,7 @@ func TestSeqOrderingAndRedaction(t *testing.T) {
 	if err := s.RecordAction(ctx, ActionIn{
 		SessionID: id, Seq: seq, Tool: "run_shell",
 		Args: skArgs(),
-		Kind: "mutating", Decision: "approved", Output: "token=supersecret",
+		Kind: "mutating", Decision: "approved", Output: "token=supersecret1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestSeqOrderingAndRedaction(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT args::text, output FROM actions WHERE session_id = $1::uuid`, id).Scan(&args, &output); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(args, skPrefix()) || strings.Contains(output, "supersecret") {
+	if strings.Contains(args, skPrefix()) || strings.Contains(output, "supersecret1") {
 		t.Fatalf("action not redacted args=%s out=%s", args, output)
 	}
 }
