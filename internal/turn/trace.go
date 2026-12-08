@@ -41,6 +41,9 @@ type trajectoryTrace struct {
 	pending *llm.CallTrace
 	turn    int
 	step    int
+	// window is the model's context window for this turn (v0.8.3), sent on
+	// each model_call frame for the page's context fill.
+	window int
 }
 
 // beginTrajectory arms the recorder for this turn. A live page sink keeps the
@@ -96,7 +99,9 @@ func (t *trajectoryTrace) onCall(trace llm.CallTrace) {
 	sink := t.sink
 	t.mu.Unlock()
 	if sink != nil && event.WantsLiveEvents(sink) {
-		sink.Emit(modelCallEvent(trace))
+		frame := modelCallEvent(trace)
+		frame.ContextWindow = t.window
+		sink.Emit(frame)
 	}
 }
 
@@ -155,6 +160,10 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 	if trace.Usage.ReasoningTokens > 0 {
 		n := trace.Usage.ReasoningTokens
 		row.ReasoningTokens = &n
+	}
+	if trace.Usage.CachedReported {
+		n := trace.Usage.CachedTokens
+		row.CachedTokens = &n
 	}
 	if blocks := toolCallBlocks(trace.ToolCalls); len(blocks) > 0 {
 		if raw, err := json.Marshal(blocks); err == nil {
@@ -228,6 +237,10 @@ func modelCallEvent(trace llm.CallTrace) event.ModelCall {
 	if trace.Usage.ReasoningTokens > 0 {
 		n := trace.Usage.ReasoningTokens
 		out.ReasoningTokens = &n
+	}
+	if trace.Usage.CachedReported {
+		n := trace.Usage.CachedTokens
+		out.CachedTokens = &n
 	}
 	out.RateLimits = rateLimitSpans(trace.RateLimits)
 	return out
