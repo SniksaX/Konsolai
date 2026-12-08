@@ -166,9 +166,10 @@ func r5ReviewPayload(t *testing.T, frame approvalFrame) map[string]any {
 }
 
 // TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage is the review's core
-// check: the secret a shell command prints is visible on the authenticated SSE
-// stream, is never written to the server log and is never stored in the session
-// (messages, actions or file changes all read back redacted).
+// check: the live stream needs the page cookie, the secret a shell command
+// prints is masked on it like in the stored session, and it is never written to
+// the server log or stored (messages, actions or file changes all read back
+// redacted).
 func TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage(t *testing.T) {
 	secret := r5ReviewSecret()
 	server := r5ReviewStart(t, r5ReviewTurn(secret)...)
@@ -183,7 +184,7 @@ func TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage(t *testing.T) {
 		t.Fatal("turn or session id missing")
 	}
 
-	// The live stream carries the raw shell output while the turn runs.
+	// The live stream carries the shell output while the turn runs, masked.
 	var streamed strings.Builder
 	toolOutputs := 0
 	for _, frame := range frames {
@@ -202,8 +203,11 @@ func TestLiveToolOutputIsStreamedOnlyToTheAuthenticatedPage(t *testing.T) {
 	if toolOutputs == 0 {
 		t.Fatal("the page stream carried no live shell output")
 	}
-	if !strings.Contains(streamed.String(), secret) {
-		t.Fatalf("live tool output %q misses the streamed secret", streamed.String())
+	if strings.Contains(streamed.String(), secret) {
+		t.Fatalf("live tool output carries the secret: %q", streamed.String())
+	}
+	if !strings.Contains(streamed.String(), "[REDACTED") {
+		t.Fatalf("live tool output %q has no mask where the secret was", streamed.String())
 	}
 
 	// Never logged server-side.
