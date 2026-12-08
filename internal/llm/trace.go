@@ -19,6 +19,19 @@ type CallTrace struct {
 	ReasoningText string
 	// ToolCalls are the provider-returned tool-call blocks, exactly as sent.
 	ToolCalls []ToolCall
+	// RateLimits are the 429 waits this call spent before the attempt that
+	// answered, in order; nil when there was none. Duration covers only the
+	// answering attempt, so a wait is never counted as model time.
+	RateLimits []RateLimitWait
+}
+
+// RateLimitWait is one 429 wait of a model call: the rate-limit retry number
+// (1-based), the Retry-After value in seconds (0 when the provider sent none)
+// and the time actually waited.
+type RateLimitWait struct {
+	Attempt     int   `json:"attempt"`
+	RetryAfterS int   `json:"retry_after_s"`
+	WaitedMS    int64 `json:"waited_ms"`
 }
 
 // callTiming collects the stream timing of one model attempt. The clock is
