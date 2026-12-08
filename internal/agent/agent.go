@@ -265,10 +265,13 @@ type Config struct {
 	MaxSteps       int
 	ThinkingPolicy ThinkingPolicy
 	RequirePlan    bool
-	Prompt         string
-	Temperature    float64
-	Recorder       Recorder
-	History        []llm.Message
+	// Clarify offers ask_clarification before the plan is proposed: the main
+	// agent of an act or build turn only, never a scout or a sub-agent.
+	Clarify     bool
+	Prompt      string
+	Temperature float64
+	Recorder    Recorder
+	History     []llm.Message
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
@@ -393,6 +396,10 @@ const (
 // runState holds the flags, counters and slices that the steps of one Run
 // share. Run keeps the control flow; the struct only gives the state a name.
 type runState struct {
+	// clarified is set once ask_clarification asked its one question;
+	// clarifyClosed once a plan was proposed (the tool is offered no more).
+	clarified         bool
+	clarifyClosed     bool
 	written           map[string]string
 	refused           bool
 	seenFail          map[string]struct{}
@@ -604,6 +611,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				stepSpecs = specs
 			}
 			opts.ToolChoice = cfg.toolChoiceFor("propose_plan")
+		}
+		if clarifyOffered(cfg, state) && !planForced && !state.toolsGone {
+			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), clarifySpec())
 		}
 		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
 		maxTok += cfg.ReasoningHeadroom
@@ -836,6 +846,18 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		for _, call := range msg.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if call.Function.Name == ClarifyToolName {
+				tm, cerr := runClarify(ctx, cfg, state, rec, call)
+				if cerr != nil {
+					return cerr
+				}
+				msgs = append(msgs, tm)
+				stepProgress = true
+				continue
+			}
+			if call.Function.Name == "propose_plan" {
+				state.clarifyClosed = true
 			}
 			tool, ok := cfg.Tools.Get(call.Function.Name)
 			args := json.RawMessage(call.Function.Arguments)
