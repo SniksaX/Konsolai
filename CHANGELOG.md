@@ -4,7 +4,11 @@
 - Live web frames, the stored trajectory and the model's reasoning are masked like messages: tool arguments and summaries, streamed command output, the tool calls and reasoning of `model_call`, and the `llm_calls` row. File diffs in `file_changed` frames are still shown as written.
 - `mcp_find_tool` ranks tools by how many query words they share with the tool's name, server and description (stop words ignored, plural `s` ignored) and returns the best matches above a minimum score, so "count tickets per priority" finds the query tool. It is still capped at three searches.
 - When routing waits more than one second for an MCP server, a "connecting <server>..." line is shown, followed by "connected <server>" when it answers. A short wait shows nothing.
-- The redaction rule for `key = value` text masks the value only when it looks like a secret (a quoted string, or a token of six or more characters with a digit or symbol), so ordinary source such as `sessionKey: id` and `tokenCount = 0` is no longer rewritten. A short letters-only value such as `password=hunter` is no longer masked.
+- The redaction rule for `key = value` text masks the value only when it looks like a secret (a quoted string, or a token of six or more characters with a digit or symbol), so ordinary source such as `sessionKey: id` and `tokenCount = 0` is no longer rewritten.
+- Redaction by key name: the value of a key named password, passwd, pwd, secret, client_secret, token, access_token, refresh_token, api_key, apikey, private_key or auth (any case, also inside a longer key such as `DB_PASSWORD` or `x-api-key`) is masked whatever its shape when it is a literal, in text and in JSON objects. A call or a reference such as `password = getPassword()` or `token := req.Token` is left alone.
+- Streamed command output on the web page is masked across chunk borders: the last 64 bytes or so of each chunk (up to the start of the line) are held until the next chunk or the end of the output, so a secret split between two chunks is masked. Output still arrives in order, a little later at the end of each chunk.
+- Trajectory: each 429 wait is shown as a collapsed span inside the model call step it delayed, with the attempt, the Retry-After value and the time waited, and the step timing shows the wait apart from the model time. Live and after a reload; steps stored before this release look as before.
+- Database migration 0019 adds one nullable column, `llm_calls.rate_limits`, applied at start.
 
 ### Fixed
 - After a reply cut by the output limit, the retry keeps the newest tool results whole and marks every cut result with "[elided: N bytes]", instead of silently cutting every read to 400 bytes.
@@ -14,8 +18,7 @@
 - Scout names (a1, a2, ...) continue across the turns of a session, so two turns no longer reuse the same name.
 
 ### Known limits
-- A 429 wait is not shown in the Trajectory yet: it needs a new `llm_calls` column, which means a database migration.
-- A secret split across two streamed `tool_output` chunks may not be masked.
+- A bare word after a secret key name is treated as a literal, so `password: passwordField` is masked too.
 
 ## v0.8.0
 
