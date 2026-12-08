@@ -599,6 +599,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	var scouts *scout.Turn
 	defer r.endScouts()
+	// The turn's scratch directory (run_shell cwd "scratch"): created on first
+	// use under the OS temp dir, removed when the turn ends.
+	scratch := tools.NewScratch()
+	defer func() { _ = scratch.Remove() }()
 	for attempt := 0; attempt < 2; attempt++ {
 		reg := r.Tools
 		opts := tools.Options{
@@ -616,6 +620,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Quiet:               r.ToolQuiet,
 			ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
 			Config:              r.Config,
+			Scratch:             scratch,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
@@ -786,13 +791,26 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			fmt.Fprintln(r.errw(), "konsolai: aborted")
 			return 3, "", tok, true
 		}
+		var lastCheck *agent.CheckRun
+		if cfg.Stats != nil {
+			lastCheck = cfg.Stats.LastCheck
+		}
+		if errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrStalled) {
+			// A stop right after a passing check is not a failure: the most
+			// recent verification succeeded, the model only never called finish.
+			if lastCheck != nil && lastCheck.ExitCode == 0 {
+				r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+				fmt.Fprintf(r.errw(), "konsolai: done with warnings: %s\n", r.lastReason)
+				return ExitDoneWithWarnings, "", tok, true
+			}
+		}
 		if errors.Is(err, agent.ErrMaxSteps) {
-			r.lastReason = stepLimitReason(cfg.MaxSteps)
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
 			return 4, "", tok, true
 		}
 		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
-			checks := lastCheckActions(ctx, mem, sessionID)
+			checks := checkRows(lastCheck, lastCheckActions(ctx, mem, sessionID))
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
@@ -1421,10 +1439,25 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 	if reason == "" {
 		return ""
 	}
-	if cmd, code, ok := lastFailedCheck(checks, cwd); ok {
-		reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
+	if cmd, code, ok := lastCheck(checks, cwd); ok {
+		if code == 0 {
+			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
+		} else {
+			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
+		}
 	}
 	return reason
+}
+
+// checkRows is the turn's own last check (from the agent's stats, turn-scoped
+// and present without a store), or else the stored actions.
+func checkRows(last *agent.CheckRun, stored []store.ActionRow) []store.ActionRow {
+	if last == nil {
+		return stored
+	}
+	args, _ := json.Marshal(map[string]string{"cmd": last.Cmd})
+	code := last.ExitCode
+	return []store.ActionRow{{Tool: "run_shell", Args: args, ExitCode: &code}}
 }
 
 // lastCheckActions reads the last stored actions of the turn so its reason can
@@ -1448,9 +1481,19 @@ func lastCheckActions(ctx context.Context, mem *memory.Guard, sessionID string) 
 // exit code and returns its display command (workspace as ".", home as "~",
 // one line) plus the code. Output text is never inspected.
 func lastFailedCheck(checks []store.ActionRow, cwd string) (string, int, bool) {
+	return newestCheck(checks, cwd, true)
+}
+
+// lastCheck is the newest run_shell action with a recorded exit code, passed
+// or failed: "last check" names the most recent check and its real result.
+func lastCheck(checks []store.ActionRow, cwd string) (string, int, bool) {
+	return newestCheck(checks, cwd, false)
+}
+
+func newestCheck(checks []store.ActionRow, cwd string, failedOnly bool) (string, int, bool) {
 	for i := len(checks) - 1; i >= 0; i-- {
 		action := checks[i]
-		if action.Tool != "run_shell" || action.ExitCode == nil || *action.ExitCode == 0 {
+		if action.Tool != "run_shell" || action.ExitCode == nil || (failedOnly && *action.ExitCode == 0) {
 			continue
 		}
 		var args struct {
