@@ -714,6 +714,9 @@ type actionJSON struct {
 	// Description is the call's short description (v0.8.3); absent when the
 	// model gave none.
 	Description string `json:"description,omitempty"`
+	// Cwd is the working folder a shell call named (v0.8.3), relative to the
+	// workspace; absent for the workspace root and for other tools.
+	Cwd string `json:"cwd,omitempty"`
 }
 
 type fileChangeJSON struct {
