@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
 	"strconv"
@@ -170,7 +172,7 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total,
 			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt,
-			Description: tools.DescriptionOf(string(a.Args))})
+			Description: tools.DescriptionOf(string(a.Args)), Cwd: shellCwd(a.Tool, a.Args)})
 	}
 	return out
 }
@@ -290,6 +292,9 @@ type turnStatsJSON struct {
 	Model            string `json:"model,omitempty"`
 	Actions          int    `json:"actions"`
 	FilesChanged     int    `json:"files_changed"`
+	// RateLimits are the 429 waits of the turn's model calls in order
+	// (v0.8.3), shown as one collapsed row in the chat; absent when none.
+	RateLimits []event.RateLimitSpan `json:"rate_limits,omitempty"`
 }
 
 // turnStatsForSession builds the per-turn footer blocks of the loaded message
@@ -317,6 +322,25 @@ func (s *Server) turnStatsForSession(ctx context.Context, id string, msgs []stor
 		}
 	}
 	return turnStatsList(msgs, firstOrdinal, calls, acts, changes)
+}
+
+// shellCwd is the working folder a run_shell call named, or "" for the
+// workspace root and every other tool.
+func shellCwd(tool string, args []byte) string {
+	if tool != "run_shell" {
+		return ""
+	}
+	var a struct {
+		Cwd string `json:"cwd"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return ""
+	}
+	cwd := strings.TrimSpace(a.Cwd)
+	if cwd == "." || cwd == "./" {
+		return ""
+	}
+	return redact.String(cwd)
 }
 
 // turnStatsList splits the page at each user message: the turn owns the
@@ -373,6 +397,12 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 			}
 			if call.Model != "" {
 				stats.Model = call.Model
+			}
+			if len(call.RateLimits) > 0 {
+				var spans []event.RateLimitSpan
+				if json.Unmarshal(call.RateLimits, &spans) == nil {
+					stats.RateLimits = append(stats.RateLimits, spans...)
+				}
 			}
 			span(call.StartedAt, call.DurationMS)
 		}
