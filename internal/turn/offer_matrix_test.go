@@ -115,6 +115,11 @@ func withClarify(list string) string {
 	return sortedJoin(list + " ask_clarification")
 }
 
+// withProgress adds plan_progress, offered once a plan is approved (v0.8.3).
+func withProgress(list string) string {
+	return sortedJoin(list + " plan_progress")
+}
+
 func namesOf(mcpNames ...string) string {
 	all := strings.Fields(matrixBase)
 	all = append(all, mcpNames...)
@@ -172,7 +177,7 @@ func TestOfferedToolMatrix(t *testing.T) {
 		{"answer", []llm.Message{{Role: llm.RoleAssistant, Content: "hi"}}, Request{Text: "hi", Intent: "answer", Yes: true, Cwd: dir, New: true}, []string{"escalate"}},
 		{"lookup", []llm.Message{matrixCall("1", "finish", `{"summary":"done"}`)}, Request{Text: "what files", Intent: "lookup", Yes: true, Cwd: dir, New: true}, []string{matrixLook}},
 		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(namesOf()), namesOf()}},
-		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), namesOf()}},
+		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), withProgress(namesOf())}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,7 +221,7 @@ func TestOfferedToolMatrixWithMCP(t *testing.T) {
 	}{
 		{"lookup", []llm.Message{matrixCall("1", "finish", `{"summary":"done"}`)}, Request{Text: "what files", Intent: "lookup", Yes: true, Cwd: dir, New: true}, []string{lookMCP}},
 		{"act low", []llm.Message{matrixCall("1", "write_file", `{"path":"a.txt","content":"hi"}`), matrixCall("2", "finish", `{"summary":"wrote"}`)}, Request{Text: "write a.txt", Intent: "act", Yes: true, Cwd: dir, New: true}, []string{withClarify(withMCP), withMCP}},
-		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), withMCP}},
+		{"build", []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}, Request{Text: "build it", Intent: "build", Yes: true, Cwd: dir, New: true}, []string{withClarify(matrixPlan), withProgress(withMCP)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,7 +251,7 @@ func TestOfferedToolMatrixConfigProtection(t *testing.T) {
 	}
 	rec = &matrixRecorder{reps: []llm.Message{matrixCall("1", "propose_plan", `{"summary":"s","steps":["a"],"commands":["go test ./..."]}`), matrixCall("2", "finish", `{"summary":"done"}`)}}
 	seen = matrixRun(t, rec, Request{Text: "build it", Intent: "build", Yes: true, Cwd: t.TempDir(), New: true}, nil, config.Profile{})
-	assertLists(t, "config protection build", seen, withClarify(matrixPlan), namesOf())
+	assertLists(t, "config protection build", seen, withClarify(matrixPlan), withProgress(namesOf()))
 }
 
 var _ = fmt.Sprintf
