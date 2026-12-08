@@ -231,6 +231,15 @@ export interface TrajectoryTiming {
   readonly first_token_ms: number | null;
   readonly generation_ms: number | null;
   readonly throughput_tps: number | null;
+  /** v0.8.1: total 429 wait before the call answered, apart from duration_ms. */
+  readonly rate_limit_wait_ms?: number;
+}
+
+/** v0.8.1: one 429 wait of a model call. */
+export interface TrajectoryRateLimit {
+  readonly attempt: number;
+  readonly retry_after_s: number;
+  readonly waited_ms: number;
 }
 
 /** WEB-25 G3: token breakdown; absent fields are "not recorded". */
@@ -269,7 +278,10 @@ export interface TrajectoryEvent {
   /** v0.7.2: the process exit status of a tool row, absent when it has none. */
   readonly exit_code?: number | null;
   /** v0.7.2: "denied: <reason>" on a refused tool row only. */
-  readonly decision?: string | null;  /** v0.7.2: the row predates the recorded timing/tokens (migrations 0014/0016). */
+  readonly decision?: string | null;
+  /** v0.8.1: the 429 waits of the step's model call; absent when none. */
+  readonly rate_limits?: readonly TrajectoryRateLimit[];
+  /** v0.7.2: the row predates the recorded timing/tokens (migrations 0014/0016). */
   readonly legacy?: boolean;
 }
 
@@ -620,6 +632,8 @@ export interface ModelCallData {
   readonly reasoning_tokens?: number | null;
   readonly reasoning?: string;
   readonly tool_calls?: readonly TrajectoryToolCall[];
+  /** v0.8.1: the 429 waits of this call; absent when none. */
+  readonly rate_limits?: readonly TrajectoryRateLimit[];
 }
 
 /** v0.8 R13: one live stdout/stderr delta of a running shell tool. */
