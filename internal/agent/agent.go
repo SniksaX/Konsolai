@@ -357,6 +357,16 @@ type Stats struct {
 	MaxStep          time.Duration
 	Pricing          Pricing
 	Serving          Model
+	// LastCheck is this turn's most recent run_shell result with an exit code,
+	// so the turn-end reason names the newest check and its real result.
+	LastCheck *CheckRun
+}
+
+// CheckRun is one run_shell command of the turn and its exit code.
+type CheckRun struct {
+	Cmd      string
+	ExitCode int
+	Step     int
 }
 
 func (s *Stats) noteModel(d time.Duration) {
@@ -450,6 +460,9 @@ type runState struct {
 	markupNudged      bool
 	stall             int
 	seenResult        map[string]struct{}
+	// shellOK maps a run_shell command that succeeded this turn (whitespace
+	// normalized, with its cwd) to its step; a file change clears it.
+	shellOK map[string]int
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -516,6 +529,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	state := &runState{
 		written:      make(map[string]string),
 		seenFail:     make(map[string]struct{}),
+		shellOK:      make(map[string]int),
 		seenRead:     make(map[string]struct{}),
 		planApproved: cfg.ResumePlan,
 		planFiles:    cfg.PlanFiles,
@@ -892,6 +906,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				continue
 			}
 			action, err := tool.Prepare(call.Function.Arguments)
+			repeatedOK := false
+			if err == nil && call.Function.Name == "run_shell" {
+				if step, dup := state.shellOK[shellOKKey(action, cfg.Guard)]; dup {
+					err = fmt.Errorf("this command already succeeded at step %d with exit 0; if the task is done, call finish", step)
+					repeatedOK = true
+				}
+			}
 			if err != nil {
 				lookupRefused := errors.Is(err, tools.ErrLookupMutating)
 				if lookupRefused && !cfg.LookupRefuseInPlace {
@@ -939,7 +960,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.prepRejectKey = failKey
 					state.prepRejects = 1
 				}
-				if _, dup := state.seenFail[failKey]; dup {
+				if _, dup := state.seenFail[failKey]; dup && !repeatedOK {
 					content += "\n\nnote: this exact call already failed with identical output. Do not retry it; inspect files or change approach."
 				} else {
 					state.seenFail[failKey] = struct{}{}
@@ -1152,6 +1173,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						msgs = append(msgs, tm)
 						_ = rec.Message(ctx, tm)
 						_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", RejectReason: reason, IsError: true, Output: tm.Content, ToolCallID: call.ID})
+						if kind != tools.Plan {
+							// A rejected plan is its own card, not a tool row.
+							emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: approvalRefusedReason(reason),
+								Args: shortArgSummary(call.Function.Arguments), Refused: true})
+						}
 						rejectKey := call.Function.Name + "\x00" + call.Function.Arguments
 						if rejectKey == state.userRejectKey {
 							state.userRejects++
@@ -1274,7 +1300,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				case cfg.AutoApprove:
 					decision = "code_running_refused"
 					state.refused = true
-					result = tools.Result{Output: "refused: " + action.Summary() + " runs code later; the user must approve this write themselves", IsError: true}
+					result = tools.Result{Output: "refused: " + action.Summary() + " runs code later; the user must approve this write themselves", IsError: true,
+						ErrorLine: "refused: runs code later; the user must approve this write"}
 				default:
 					summary := "runs code later: " + action.Summary()
 					preview := redact.String(action.Preview())
@@ -1304,7 +1331,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						if strings.TrimSpace(rejectReason) != "" {
 							msg += ": " + rejectReason
 						}
-						result = tools.Result{Output: msg, IsError: true, Meta: reason}
+						result = tools.Result{Output: msg, IsError: true, Meta: reason, ErrorLine: approvalRefusedReason(rejectReason)}
 					}
 				}
 			}
@@ -1324,7 +1351,8 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						default:
 							decision = "run_written_rejected"
 							state.refused = true
-							result = tools.Result{Output: "user rejected running " + target + " written earlier in this turn", IsError: true, Meta: target}
+							result = tools.Result{Output: "user rejected running " + target + " written earlier in this turn", IsError: true, Meta: target,
+								ErrorLine: "approval refused: running " + target + " written earlier in this turn"}
 							codeRunning = true
 						}
 					}
@@ -1367,6 +1395,24 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID,
 				ExitCode: result.ExitCode, Output: result.Output,
 			})
+			if call.Function.Name == "run_shell" && result.ExitCode != nil {
+				if cmd, ok := commandOf(action); ok {
+					st.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *result.ExitCode, Step: st.Steps}
+					if *result.ExitCode == 0 && !result.IsError {
+						if len(shellWrittenTargets(cmd)) > 0 {
+							// A command that writes files makes earlier checks new again.
+							clear(state.shellOK)
+						}
+						if _, seen := state.shellOK[shellOKKey(action, cfg.Guard)]; !seen {
+							state.shellOK[shellOKKey(action, cfg.Guard)] = st.Steps
+						}
+					}
+				}
+			}
+			if result.Change != nil && !result.IsError {
+				// A changed file makes the same command a new check.
+				clear(state.shellOK)
+			}
 			if result.Change != nil {
 				_ = rec.FileChange(ctx, *result.Change)
 				liveChange = result.Change
@@ -1720,4 +1766,20 @@ func toolTraceArgs(call llm.ToolCall) string {
 		return args.Cmd
 	}
 	return args.Command
+}
+
+// approvalRefusedReason is the row reason of a call the user refused at the
+// approval prompt, with the reason they typed when there is one.
+func approvalRefusedReason(typed string) string {
+	if typed = strings.TrimSpace(typed); typed != "" {
+		return "approval refused: " + typed
+	}
+	return "approval refused"
+}
+
+// shellOKKey identifies a run_shell call for the repeated-success rule: the
+// command with its whitespace normalized, and the directory it runs in.
+func shellOKKey(action tools.Action, g *safety.Guard) string {
+	cmd, _ := commandOf(action)
+	return strings.Join(strings.Fields(cmd), " ") + "\x00" + actionCwd(action, g)
 }
