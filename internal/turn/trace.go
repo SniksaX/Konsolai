@@ -233,7 +233,7 @@ func modelCallEvent(trace llm.CallTrace) event.ModelCall {
 func toolCallBlocks(calls []llm.ToolCall) []event.ToolCallBlock {
 	out := make([]event.ToolCallBlock, 0, len(calls))
 	for _, c := range calls {
-		out = append(out, event.ToolCallBlock{ID: c.ID, Name: c.Function.Name, Arguments: string(redact.JSON([]byte(c.Function.Arguments)))})
+		out = append(out, event.ToolCallBlock{ID: c.ID, Name: c.Function.Name, Arguments: redact.Arguments(c.Function.Arguments)})
 	}
 	return out
 }
