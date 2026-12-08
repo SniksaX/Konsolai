@@ -146,6 +146,8 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 		return i.askRemote(ctx, q)
 	case interaction.MCPPrivate:
 		return i.askMCPPrivate(ctx, q)
+	case interaction.Clarify:
+		return i.askClarify(ctx, q)
 	default:
 		return interaction.Answer{}, fmt.Errorf("ui: interactor: unknown question kind %v", q.Kind)
 	}
@@ -237,6 +239,71 @@ func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) 
 		return interaction.Answer{Choice: interaction.ChoiceYes}, nil
 	}
 	return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+}
+
+// ClarifyBlock is the terminal rendering of the clarifying question: the
+// question, options 1 to 3, option 4 "something else", then skip and cancel.
+func ClarifyBlock(q interaction.Question) string {
+	var b strings.Builder
+	b.WriteString("? " + q.Title + "\n")
+	for n, opt := range q.Options {
+		fmt.Fprintf(&b, "  %d) %s\n", n+1, opt)
+	}
+	b.WriteString("  4) something else\n")
+	b.WriteString("  [s]kip  [c]ancel\n")
+	return b.String()
+}
+
+// clarifyChoicePrompt and clarifyTextPrompt are the two line prompts.
+const (
+	clarifyChoicePrompt = "choice [1-4/s/c]: "
+	clarifyTextPrompt   = "your answer: "
+)
+
+// askClarify asks the clarifying question: keys 1 to 4, s and c. Option 4 reads
+// one line of free text; an empty text asks again. Three unreadable answers
+// skip the question; c cancels the turn like Stop.
+func (i *Interactor) askClarify(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	editor := i.lineReader() != nil
+	if editor {
+		PauseLive()
+		defer ResumeLive()
+	}
+	out := i.opts.Err
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprint(out, ClarifyBlock(q))
+	for attempt := 0; attempt < 3; attempt++ {
+		line, err := i.promptLine(ctx, clarifyChoicePrompt)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "1":
+			return interaction.Answer{Choice: interaction.ChoiceOption1}, nil
+		case "2":
+			return interaction.Answer{Choice: interaction.ChoiceOption2}, nil
+		case "3":
+			return interaction.Answer{Choice: interaction.ChoiceOption3}, nil
+		case "s", "skip":
+			return interaction.Answer{Choice: interaction.ChoiceSkip}, nil
+		case "c", "cancel":
+			return interaction.Answer{Cancelled: true}, nil
+		case "4":
+			for tries := 0; tries < 3; tries++ {
+				text, err := i.promptLine(ctx, clarifyTextPrompt)
+				if err != nil {
+					return interaction.Answer{}, err
+				}
+				if valid, verr := q.ValidateText(interaction.ChoiceOption4, text); verr == nil {
+					return interaction.Answer{Choice: interaction.ChoiceOption4, Text: valid}, nil
+				}
+			}
+			return interaction.Answer{Choice: interaction.ChoiceSkip}, nil
+		}
+	}
+	return interaction.Answer{Choice: interaction.ChoiceSkip}, nil
 }
 
 // Confirm implements agent.Confirmer so the same interactor can be handed to
