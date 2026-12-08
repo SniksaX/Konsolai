@@ -295,6 +295,17 @@ type turnStatsJSON struct {
 	// RateLimits are the 429 waits of the turn's model calls in order
 	// (v0.8.3), shown as one collapsed row in the chat; absent when none.
 	RateLimits []event.RateLimitSpan `json:"rate_limits,omitempty"`
+	// CachedTokens sums the prompt tokens served from the provider's cache
+	// over the calls that reported it, and CachePromptTokens the prompt
+	// tokens of those same calls, so the page can show a true hit rate
+	// (v0.8.3). Both absent when no call reported a cache count.
+	CachedTokens      *int `json:"cached_tokens,omitempty"`
+	CachePromptTokens int  `json:"cache_prompt_tokens,omitempty"`
+	// GenerationMS sums the generation time of the calls that recorded one
+	// and GenerationTokens their completion tokens, for tokens per second
+	// (v0.8.3). Both absent when no call recorded a generation time.
+	GenerationMS     int64 `json:"generation_ms,omitempty"`
+	GenerationTokens int   `json:"generation_tokens,omitempty"`
 }
 
 // turnStatsForSession builds the per-turn footer blocks of the loaded message
@@ -397,6 +408,20 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 			}
 			if call.Model != "" {
 				stats.Model = call.Model
+			}
+			if call.GenerationMS != nil && *call.GenerationMS > 0 && call.CompletionTokens != nil {
+				stats.GenerationMS += *call.GenerationMS
+				stats.GenerationTokens += *call.CompletionTokens
+			}
+			if call.CachedTokens != nil {
+				sum := *call.CachedTokens
+				if stats.CachedTokens != nil {
+					sum += *stats.CachedTokens
+				}
+				stats.CachedTokens = &sum
+				if call.PromptTokens != nil {
+					stats.CachePromptTokens += *call.PromptTokens
+				}
 			}
 			if len(call.RateLimits) > 0 {
 				var spans []event.RateLimitSpan
