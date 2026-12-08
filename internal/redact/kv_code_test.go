@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -50,5 +51,39 @@ func TestKVRuleStillMasksSecretLookingValues(t *testing.T) {
 		if !strings.Contains(got, "[REDACTED") {
 			t.Errorf("no mask in %q", got)
 		}
+	}
+}
+
+// TestKVRuleMasksOnlyTheValueInsideJSONText: a secret after a key inside text
+// that is itself JSON is masked without eating the quote, comma or brace that
+// follows it, so the text still parses.
+func TestKVRuleMasksOnlyTheValueInsideJSONText(t *testing.T) {
+	secret := "Zq8vL2xTn4RkB7wY"
+	for _, in := range []string{
+		`{"note": "password: ` + secret + `", "x": 1}`,
+		`{"note":"token=` + secret + `","list":["a","b"]}`,
+		`{"a": {"b": "api_key=` + secret + `"}}`,
+	} {
+		got := String(in)
+		if strings.Contains(got, secret) {
+			t.Errorf("the secret survived: %s", got)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Errorf("masking broke the JSON:\n  in:  %s\n  out: %s", in, got)
+		}
+	}
+}
+
+// TestArgumentsMaskedAsJSONWhenValidAndAsTextWhenNot: valid argument JSON stays
+// valid with the secret masked; a cut string is masked as text.
+func TestArgumentsMaskedAsJSONWhenValidAndAsTextWhenNot(t *testing.T) {
+	secret := "Zq8vL2xTn4RkB7wY"
+	valid := Arguments(`{"note": "password: ` + secret + `", "x": 1}`)
+	if !json.Valid([]byte(valid)) || strings.Contains(valid, secret) {
+		t.Errorf("valid arguments: %s", valid)
+	}
+	cut := Arguments(`{"note": "password: ` + secret)
+	if strings.Contains(cut, secret) {
+		t.Errorf("a cut argument string kept the secret: %s", cut)
 	}
 }
