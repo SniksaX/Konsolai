@@ -782,7 +782,7 @@ func (f *mcpFindTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
 		Name:        mcpFindToolName,
 		Description: "Find MCP tools by keyword; returns names and one-line descriptions, or why a server's tools are hidden. At most 3 searches per turn; a similar query is not searched twice.",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"keywords from the tool name or task"}},"required":["query"]}`),
+		Parameters:  WithDescription(`{"type":"object","properties":{"query":{"type":"string","description":"keywords from the tool name or task"}},"required":["query"]}`),
 	}}
 }
 
@@ -815,6 +815,7 @@ func (f *mcpFindTool) ResolvePlanTools(names []string) []Tool {
 
 func (f *mcpFindTool) Prepare(rawArgs string) (Action, error) {
 	var args struct {
+		Described
 		Query string `json:"query"`
 	}
 	_ = json.Unmarshal([]byte(rawArgs), &args)
