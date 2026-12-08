@@ -99,6 +99,9 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		UndoFiles bool `json:"undo_files"`
+		// Model is the composer's model for the replayed turn, checked like a
+		// new turn's; empty keeps the profile's main model.
+		Model string `json:"model"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
@@ -155,7 +158,7 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	// rules, then BeforeStart runs the undo and the tail delete before the turn
 	// is registered.
 	s.startTurn(w, r, TurnRequest{
-		Text: point.LastUserText, SessionID: id, ReuseUserMessage: true, BeforeStart: before,
+		Text: point.LastUserText, SessionID: id, Model: body.Model, ReuseUserMessage: true, BeforeStart: before,
 	})
 }
 
