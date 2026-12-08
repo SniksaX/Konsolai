@@ -523,7 +523,8 @@ func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, m
 		return false, llm.Message{}
 	}
 	summary := action.Summary()
-	emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary, Notes: true, Skipped: "already shown"})
+	emit(cfg, event.ToolStarted{ID: call.ID, Tool: call.Function.Name, Summary: summary, Notes: true, Skipped: "already shown",
+		Description: tools.DescriptionOf(call.Function.Arguments)})
 	return true, llm.Message{
 		Role:       llm.RoleTool,
 		Content:    fmt.Sprintf("%s since step %d (lines %d-%d); its content is above.", readNotePrefix, sp.step, sp.start, sp.end),
