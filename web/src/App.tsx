@@ -126,6 +126,7 @@ import {
 } from "./turns";
 import type { SessionLiveMap } from "./turns";
 import { decisionLabel } from "./format";
+import { clarifyAnswerLabel } from "./clarify";
 import { planApprovedFromLive } from "./plan";
 import { buildTurnSummary } from "./turnSummary";
 import {
@@ -2059,7 +2060,7 @@ export function App(): React.ReactElement {
   }, [stopTurnById]);
 
   const answerQuestion = React.useCallback(
-    (decision: Decision): void => {
+    (decision: Decision, text?: string): void => {
       const key = sessionKey(selectedIdRef.current);
       const answeredSessionId = selectedIdRef.current;
       const current = liveBySessionRef.current[key];
@@ -2072,11 +2073,21 @@ export function App(): React.ReactElement {
       }
       const target = current.question;
       const choiceIndex = target.choices.findIndex((choice) => choice.decision === decision);
+      // v0.8.2: a clarifying answer shows the option text, the typed answer or
+      // "Skipped"; the typed text is sent only with option_4.
       const label =
-        choiceIndex >= 0 ? target.choices[choiceIndex]?.label ?? decisionLabel(decision) : decisionLabel(decision);
+        target.kind === "clarify"
+          ? clarifyAnswerLabel(target, decision, text)
+          : choiceIndex >= 0
+            ? target.choices[choiceIndex]?.label ?? decisionLabel(decision)
+            : decisionLabel(decision);
+      const request =
+        target.kind === "clarify" && decision === "option_4" && text !== undefined
+          ? { question_id: target.question_id, decision, text }
+          : { question_id: target.question_id, decision };
       setAnswering(true);
       void client
-        .answer(current.turn.id, { question_id: target.question_id, decision })
+        .answer(current.turn.id, request)
         .then(() => {
           setAnswering(false);
           setLiveBySession((previous) =>
