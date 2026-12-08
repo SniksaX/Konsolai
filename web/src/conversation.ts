@@ -59,6 +59,8 @@ export interface TurnView {
   readonly answerGenerated: boolean;
   readonly streaming: boolean;
   readonly failureReason: string | null;
+  /** The turn stopped after its last check passed ("done with warnings"). */
+  readonly warningReason?: string | null;
   readonly files: readonly SummaryFile[];
   readonly commands: readonly SummaryCommand[];
   /** The footer under the answer; null while running and without an answer. */
@@ -244,9 +246,16 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     }
   }
   const failureReason = last && answer === null && session.status === "failed" ? sanitize(session.last_reason) || null : null;
+  // A finished session keeps a reason only when the turn ended done with
+  // warnings (stopped after its last check passed).
+  const warningReason = last && session.status === "finished" ? sanitize(session.last_reason) || null : null;
   const durationMs = numberOrNull(turn.stats?.duration_ms);
   const outcome: Pick<TurnOutcome, "status" | "exitCode" | "reason"> =
-    failureReason !== null ? { status: "failed", exitCode: 1, reason: failureReason } : { status: "finished", exitCode: 0 };
+    failureReason !== null
+      ? { status: "failed", exitCode: 1, reason: failureReason }
+      : warningReason !== null
+        ? { status: "done_with_warnings", exitCode: 7, reason: warningReason }
+        : { status: "finished", exitCode: 0 };
   const messagesForNarration = turn.messages.map((message) => ({
     seq: message.seq,
     role: message.role,
@@ -283,6 +292,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     answerGenerated,
     streaming: false,
     failureReason,
+    warningReason,
     files: mergeSummaryFiles(fileChanges.map((change) => ({ ...change }))),
     commands: summaryCommands(work.rows),
     footer: hasAnswer
@@ -361,6 +371,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const failed = outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
   const failureReason = failed ? sanitize(outcome?.reason) || `the turn ended with exit ${outcome?.exitCode ?? 1}` : null;
+  const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
   const servedModel = text(live.servedModel).trim() || text(live.stats?.serving?.id).trim() || text(live.stats?.serving?.name).trim();
   const promptTokens = typeof outcome?.promptTokens === "number" ? outcome.promptTokens : numberOrNull(live.stats?.prompt_tokens);
   const completionTokens = typeof outcome?.completionTokens === "number" ? outcome.completionTokens : numberOrNull(live.stats?.completion_tokens);
@@ -376,6 +387,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     answerGenerated: streamText.length === 0 && answerText.length > 0,
     streaming: running && streamText.length > 0,
     failureReason,
+    warningReason,
     files: mergeSummaryFiles(fileChanges.map((change) => ({ ...change }))),
     commands: summaryCommands(work.rows),
     footer:
@@ -441,6 +453,14 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
         ...lastView,
         failureReason: sanitize(outcome?.reason) || `the turn ended with exit ${outcome?.exitCode ?? 1}`,
         work: { ...lastView.work, header: { ...lastView.work.header, chip: "failed" } },
+      };
+    }
+    const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
+    if (warningReason !== null && !failed && (lastView.warningReason ?? null) === null) {
+      views[views.length - 1] = {
+        ...lastView,
+        warningReason,
+        work: { ...lastView.work, header: { ...lastView.work.header, chip: "warnings" } },
       };
     }
     return views;
