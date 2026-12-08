@@ -879,7 +879,8 @@ function StatsFooter({
             outcome.status === "finished" ||
             outcome.status === "aborted" ||
             outcome.status === "failed" ||
-            outcome.status === "refused"
+            outcome.status === "refused" ||
+            outcome.status === "done_with_warnings"
               ? outcome.status
               : "failed",
           exitCode: outcome.exitCode,
@@ -905,10 +906,21 @@ function StatsFooter({
           <>
             {" · "}
             <span
-              className={cx("badge", safeOutcome.exitCode === 0 ? "badge--ok" : safeOutcome.exitCode === 6 ? "badge--warn" : "badge--failed")}
+              className={cx(
+                "badge",
+                safeOutcome.exitCode === 0
+                  ? "badge--ok"
+                  : safeOutcome.exitCode === 6 || safeOutcome.status === "done_with_warnings"
+                    ? "badge--warn"
+                    : "badge--failed",
+              )}
               title={turnOutcomeLabel(safeOutcome)}
             >
-              {safeOutcome.exitCode === 6 ? `refused · exit ${safeOutcome.exitCode}` : `exit ${safeOutcome.exitCode}`}
+              {safeOutcome.exitCode === 6
+                ? `refused · exit ${safeOutcome.exitCode}`
+                : safeOutcome.status === "done_with_warnings"
+                  ? `done with warnings · exit ${safeOutcome.exitCode}`
+                  : `exit ${safeOutcome.exitCode}`}
             </span>
             {sanitizeReason(safeOutcome.reason).length > 0 ? (
               <span className="stats-footer__reason">{sanitizeReason(safeOutcome.reason)}</span>
@@ -930,7 +942,7 @@ function StatsFooter({
 
 
 function chipLabel(chip: TurnAnswerView["header"]["chip"]): string {
-  return chip === "ok" ? "done" : chip;
+  return chip === "ok" ? "done" : chip === "warnings" ? "done with warnings" : chip;
 }
 
 type OpenFile = (path: string, lineStart: number | null, lineEnd: number | null) => void;
@@ -1002,6 +1014,11 @@ function WorkRowLine({
       {row.added !== undefined ? <span className="work-row__added">+{row.added}</span> : null}
       {row.removed !== undefined ? <span className="work-row__removed">−{row.removed}</span> : null}
       {row.meta !== undefined ? <span className="work-row__meta">{row.meta}</span> : null}
+      {(row.status === "blocked" || row.status === "denied" || (row.status === "error" && row.exitCode === undefined)) &&
+      row.reason !== undefined &&
+      row.reason.length > 0 ? (
+        <span className="work-row__reason">{row.reason}</span>
+      ) : null}
       {elapsed.length > 0 ? <span className="work-row__timer">{elapsed}</span> : null}
       {row.chip !== undefined ? (
         <span className={cx("work-row__chip", `work-row__chip--${row.status}`)} title={row.reason}>
@@ -1257,6 +1274,7 @@ function SummaryCommands({ commands }: { readonly commands: readonly SummaryComm
           <li key={command.id} className="work-commands__row">
             <code className="work-commands__line">{command.command}</code>
             {command.duration.length > 0 ? <span className="work-commands__duration">{command.duration}</span> : null}
+            {command.refused === true && command.reason.length > 0 ? <span className="work-row__reason">{command.reason}</span> : null}
             {command.chip.length > 0 ? (
               <span className={cx("work-commands__chip", `work-commands__chip--${command.tone}`)} title={command.reason || undefined}>
                 {command.chip}
@@ -2438,6 +2456,12 @@ export function ChatView({
                     Retry
                   </button>
                 ) : null}
+              </div>
+            ) : null}
+            {turn.failureReason === null && (turn.warningReason ?? null) !== null ? (
+              <div className="answer__failure answer__failure--warning" role="status">
+                <strong>Done with warnings</strong>
+                <span>{turn.warningReason}</span>
               </div>
             ) : null}
             {turn.answerGenerated && turn.answerText.trim().length > 0 ? (
