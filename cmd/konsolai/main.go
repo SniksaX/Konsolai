@@ -236,6 +236,8 @@ func run() int {
 		fmt.Fprintln(os.Stderr, ui.Current().Muted(notice))
 	}
 	ui.ApplyUIOpts(prof.PaletteName(), prof.Appearance(), inv.Plain, prof.CodeHighlightOn(), prof.StripEmojiOn())
+	// v0.8.3: --plain also turns the spinner off.
+	ui.SetSpinnerOff(inv.Plain)
 	theme.SetCursorColor(prof.CursorColorOn())
 	docrender.SetRenderTimeout(time.Duration(prof.Docs.RenderTimeoutMS) * time.Millisecond)
 	inv.Endpoint = prof.MainEndpoint()
