@@ -32,7 +32,7 @@ import { plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
 import { buildConversation } from "../conversation";
-import type { StoredPlan } from "../conversation";
+import type { StoredClarify, StoredPlan } from "../conversation";
 import { FILE_GROUP_THRESHOLD, groupSummaryFiles } from "../workSummary";
 import type { SummaryCommand, SummaryFile } from "../workSummary";
 import { applyMention, mentionAt, mentionFiles, mentionSegments, readMentions } from "../mention";
@@ -46,7 +46,7 @@ import { ToolResult } from "./ToolResult";
 import { TodoPanel } from "./TodoPanel";
 import { StatusBar } from "./StatusBar";
 import { statusView } from "../status";
-import { todoView } from "../todo";
+import { activityLine, todoView } from "../todo";
 import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
 import { rateLimitSpanText } from "../trajectory";
@@ -1603,6 +1603,33 @@ function UserBubble({ text, onOpenMention }: { readonly text: string; readonly o
   );
 }
 
+/**
+ * storedLeading is what leads a stored turn's Work card: its plan line and
+ * (v0.8.3) the answered Clarify line, the same line the live turn showed.
+ */
+function storedLeading(plan: StoredPlan | null, clarify: StoredClarify | null): React.ReactNode {
+  if (plan === null && clarify === null) {
+    return null;
+  }
+  return (
+    <>
+      {clarify !== null ? <StoredClarifyLine clarify={clarify} /> : null}
+      {plan !== null ? <StoredPlanLine plan={plan} /> : null}
+    </>
+  );
+}
+
+/** StoredClarifyLine is the answered clarifying question of a stored turn. */
+function StoredClarifyLine({ clarify }: { readonly clarify: StoredClarify }): React.ReactElement {
+  return (
+    <p className="answered-line" aria-label="Answered: Clarify">
+      <span className="answered-line__tag">Clarify</span>
+      <span className="answered-line__title">{clarify.question}</span>
+      <span className="answered-line__answer">You answered: {clarify.answer}</span>
+    </p>
+  );
+}
+
 /** StoredPlanLine is the compact plan line of a stored turn. */
 function StoredPlanLine({ plan }: { readonly plan: StoredPlan }): React.ReactElement {
   const label = plan.decision === "approved" ? "plan approved" : plan.decision === "rejected" ? "plan rejected" : "plan";
@@ -2397,9 +2424,7 @@ export function ChatView({
               leading={
                 turn.live
                   ? liveTurnCards?.leading ?? null
-                  : turn.plan !== null && shouldRenderPlanCard(approvalMode)
-                    ? <StoredPlanLine plan={turn.plan} />
-                    : null
+                  : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null)
               }
             >
               {turn.live ? liveTurnCards?.trailing ?? null : null}
@@ -2464,7 +2489,9 @@ export function ChatView({
           <IconChevron className="chevron chevron--open" /> Jump to latest
         </button>
       ) : null}
-      {todo !== null ? <TodoPanel view={todo} now={clock} /> : null}
+      {todo !== null ? (
+        <TodoPanel view={todo} now={clock} activity={liveState !== undefined && liveState.turn !== null ? activityLine(todo, liveState.activity) : null} />
+      ) : null}
       <Composer
         bootstrap={bootstrap}
         models={models ?? bootstrap.models}
