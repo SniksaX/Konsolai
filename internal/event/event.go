@@ -32,6 +32,9 @@ const (
 	StatusFinished = "finished"
 	StatusAborted  = "aborted"
 	StatusFailed   = "failed"
+	// StatusDoneWithWarnings: the turn stopped (stall rule or step limit) after
+	// its most recent check passed. It is stored as finished with a reason.
+	StatusDoneWithWarnings = "done_with_warnings"
 )
 
 // Event is one typed stream item. The method is unexported so the set stays
@@ -175,6 +178,9 @@ type ToolRejected struct {
 	Args string `json:"args,omitempty"`
 	// Agent is the scout id when a child agent made the call.
 	Agent string `json:"agent,omitempty"`
+	// Refused marks a call the user refused at the approval prompt. The
+	// historical terminal output already shows that prompt and prints nothing.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // PlanShown carries the plan block to display.
