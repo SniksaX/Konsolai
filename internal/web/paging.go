@@ -221,7 +221,7 @@ func actionCommand(a store.ActionRow, workspace string) string {
 // argument error stays a plain error (0.7.1 A15/A16).
 func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, reason string) {
 	switch a.Decision {
-	case "gate_blocked", "rejected", "invalid", "blocked", "code_running_rejected", "code_running_refused":
+	case "gate_blocked", "rejected", "invalid", "blocked", "code_running_rejected", "code_running_refused", "run_written_rejected":
 		why := actionReason(a)
 		switch refusalOutcome(a.Decision, why) {
 		case "waiting":
@@ -234,6 +234,8 @@ func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, r
 		if a.Decision == "code_running_rejected" || a.Decision == "code_running_refused" {
 			return false, true, false, false, why
 		}
+		// Any other refused call (an argument or schema error) still shows why.
+		return false, false, false, false, why
 	}
 	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
 		return false, false, false, true, strings.TrimSpace(a.Meta)
@@ -268,6 +270,10 @@ func actionReason(a store.ActionRow) string {
 			continue
 		}
 		line = strings.TrimSpace(strings.TrimPrefix(line, "error:"))
+		if line == "user rejected:" {
+			// A "no" at the approval prompt without a typed reason.
+			return "approval refused"
+		}
 		if line != "" {
 			return truncateRunes(line, 240)
 		}
