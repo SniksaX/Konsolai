@@ -241,8 +241,14 @@ test("v0.8.3 the to-do panel: counts header, spinner, done folded, failed open i
   assert.match(html, /todo__item todo__item--failed"><button[^>]*title="write loader_test\.go with every edge case the loader has"/);
   assert.match(html, /class="todo__note">tests did not compile</);
   assert.match(html, /todo__item--in_progress"><button[^>]*>.*<span class="todo__spinner"/);
-  assert.match(html, /class="todo__activity" aria-live="polite">.*todo__activity-text">Run the tests<\/span><span class="todo__time">5\.0s</);
+  // v0.8.3: with no running call the activity line would only repeat the
+  // step in progress, so it is hidden; a running call names the action.
+  assert.doesNotMatch(html, /todo__activity/);
   assert.match(html, /todo__dot todo__dot--pending/);
+  const view = todoView(TODO_STEPS, [{ step: 3, status: "in_progress", note: "Run the tests", startedAtMs: NOW + 5000 }], false, NOW + 10_000);
+  assert.ok(view);
+  const withCall = renderToString(React.createElement(TodoPanel, { view, now: NOW + 10_000, activity: { text: "Run go test ./...", startedAtMs: NOW + 9000 } }));
+  assert.match(withCall, /class="todo__activity" aria-live="polite">.*todo__activity-text">Run go test \.\/\.\.\.<\/span><span class="todo__time">1\.0s</);
 });
 
 test("v0.8.3 the to-do panel at turn end marks unreported steps and drops the activity line", () => {
@@ -270,7 +276,11 @@ test("v0.8.3 the to-do panel docks above the composer while a plan is reported",
   const panel = html.indexOf('class="todo"');
   const composer = html.indexOf('class="composer');
   assert.ok(panel > 0 && composer > panel, "the panel sits right above the composer");
-  assert.match(html, /todo__activity-text">write loader\.go<\/span><span class="todo__time">3\.0s</);
+  // v0.8.3: no call runs yet, so the line would only repeat step 1: hidden.
+  assert.doesNotMatch(html, /todo__activity/);
+  live = reduceLive(live, { id: "4", type: "tool_started", data: { id: "c1", tool: "write_file", summary: "write_file loader.go", target: "loader.go", description: "Create the loader skeleton" } }, { now: NOW + 1000 });
+  const running = renderToString(React.createElement(ChatView, props(live)));
+  assert.match(running, /todo__activity-text">Create the loader skeleton<\/span><span class="todo__time">2\.0s</);
 });
 
 // --- group 4: the status line ----------------------------------------------
