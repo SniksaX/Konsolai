@@ -958,6 +958,11 @@ type Usage struct {
 	PromptTokens     int
 	CompletionTokens int
 	ReasoningTokens  int
+	// CachedTokens is prompt_tokens_details.cached_tokens (v0.8.3), the prompt
+	// tokens the provider served from its cache. CachedReported says the
+	// provider sent the field at all, so 0 hits is told apart from unknown.
+	CachedTokens   int
+	CachedReported bool
 }
 
 type usageJSON struct {
@@ -965,6 +970,11 @@ type usageJSON struct {
 	CompletionTokens  int                `json:"completion_tokens"`
 	ReasoningTokens   int                `json:"reasoning_tokens"`
 	CompletionDetails *completionDetails `json:"completion_tokens_details"`
+	PromptDetails     *promptDetails     `json:"prompt_tokens_details"`
+}
+
+type promptDetails struct {
+	CachedTokens *int `json:"cached_tokens"`
 }
 
 type completionDetails struct {
@@ -1056,6 +1066,10 @@ func usageOf(u *usageJSON) Usage {
 		out.ReasoningTokens = u.CompletionDetails.ReasoningTokens
 	} else if u.ReasoningTokens > 0 {
 		out.ReasoningTokens = u.ReasoningTokens
+	}
+	if u.PromptDetails != nil && u.PromptDetails.CachedTokens != nil && *u.PromptDetails.CachedTokens >= 0 {
+		out.CachedTokens = *u.PromptDetails.CachedTokens
+		out.CachedReported = true
 	}
 	return out
 }
