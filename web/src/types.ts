@@ -318,11 +318,24 @@ export type QuestionKind =
   | "run_confirm"
   | "undo_confirm"
   | "sensitive_write"
-  | "run_written_file";
+  | "run_written_file"
+  | "clarify";
 
 /** The wire answer values the core offers; yes/no cover remote and MCP
  * confirmations, which the server maps onto approve/reject. */
-export type Decision = "approve" | "reject" | "approve_all" | "quit" | "yes" | "no";
+export type Decision =
+  | "approve"
+  | "reject"
+  | "approve_all"
+  | "quit"
+  | "yes"
+  | "no"
+  // v0.8.2: the clarifying question's options 1 to 3, something else (4) and skip.
+  | "option_1"
+  | "option_2"
+  | "option_3"
+  | "option_4"
+  | "skip";
 
 export interface QuestionChoice {
   readonly label: string;
@@ -336,12 +349,16 @@ export interface Question {
   readonly detail: string;
   readonly choices: readonly QuestionChoice[];
   readonly default?: string;
+  /** v0.8.2: the clarifying question's three option texts; absent otherwise. */
+  readonly options?: readonly string[];
 }
 
 export interface AnswerRequest {
   readonly question_id: string;
   /** The stable decision id of one offered choice; the label is presentation only. */
   readonly decision: Decision;
+  /** v0.8.2: the typed answer, only with a clarifying question's option_4. */
+  readonly text?: string;
 }
 
 // Event payloads, mirroring internal/event's JSON. Durations are nanoseconds.
@@ -555,6 +572,7 @@ export interface QuestionData {
   readonly detail: string;
   readonly choices: readonly QuestionChoice[];
   readonly default?: string;
+  readonly options?: readonly string[];
 }
 
 export interface ContextResetData {
