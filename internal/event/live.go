@@ -40,8 +40,19 @@ type ToolOutput struct {
 	Agent string `json:"agent,omitempty"`
 }
 
-func (ModelStatus) eventType() string { return "model_status" }
-func (ToolOutput) eventType() string  { return "tool_output" }
+// ReasoningDelta is one coalesced, masked piece of the model's reasoning text
+// while a call runs (v0.8.3). The page shows it as a collapsed Thinking block;
+// the terminal ignores it.
+type ReasoningDelta struct {
+	Delta string `json:"delta"`
+	// Agent is the scout id when a child agent reasons; empty for the main
+	// agent.
+	Agent string `json:"agent,omitempty"`
+}
+
+func (ModelStatus) eventType() string    { return "model_status" }
+func (ToolOutput) eventType() string     { return "tool_output" }
+func (ReasoningDelta) eventType() string { return "reasoning_delta" }
 
 // LiveEventSink is the optional capability of a frontend that renders the live
 // visibility stream (model status, live tool output, live file changes). The
