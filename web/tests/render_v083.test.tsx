@@ -5,7 +5,10 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { WorkCard } from "../src/components/ChatView";
+import { ChatView, WorkCard } from "../src/components/ChatView";
+import type { ChatViewProps } from "../src/components/ChatView";
+import { TodoPanel } from "../src/components/TodoPanel";
+import { todoView } from "../src/todo";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { buildConversation } from "../src/conversation";
 import { beginTurn, reduceLive } from "../src/live";
@@ -211,4 +214,59 @@ test("v0.8.3 the Trajectory shows JSON in a CodeBlock, diffs in a DiffBlock and 
   const big = render("l");
   assert.match(big, /class="collapsible__body inspector__body collapsible__body--cut"/);
   assert.match(big, /Show more text/);
+});
+
+// --- group 3: the to-do panel --------------------------------------------
+
+const TODO_STEPS = ["write loader.go", "write loader_test.go with every edge case the loader has", "run go test", "update the docs"];
+
+function todoHTML(progress: Parameters<typeof todoView>[1], ended = false, now = NOW + 10_000): string {
+  const view = todoView(TODO_STEPS, progress, ended, now);
+  assert.ok(view);
+  return renderToString(React.createElement(TodoPanel, { view, now }));
+}
+
+test("v0.8.3 the to-do panel: counts header, spinner, done folded, failed open in red, full text on hover", () => {
+  const html = todoHTML([
+    { step: 1, status: "done", startedAtMs: NOW, endedAtMs: NOW + 2000 },
+    { step: 2, status: "failed", note: "tests did not compile", startedAtMs: NOW + 2000, endedAtMs: NOW + 5000 },
+    { step: 3, status: "in_progress", note: "Run the tests", startedAtMs: NOW + 5000 },
+  ]);
+  assert.match(html, /class="todo__title">1 in progress, 1 pending, 1 failed</);
+  assert.match(html, /class="todo__time">10\.0s</);
+  assert.match(html, /todo__done-toggle" aria-expanded="false">.*1<!-- --> done/);
+  assert.doesNotMatch(html, /title="write loader\.go"/, "done steps are folded");
+  assert.match(html, /todo__item todo__item--failed"><button[^>]*title="write loader_test\.go with every edge case the loader has"/);
+  assert.match(html, /class="todo__note">tests did not compile</);
+  assert.match(html, /todo__item--in_progress"><button[^>]*>.*<span class="todo__spinner"/);
+  assert.match(html, /class="todo__activity" aria-live="polite">.*todo__activity-text">Run the tests<\/span><span class="todo__time">5\.0s</);
+  assert.match(html, /todo__dot todo__dot--pending/);
+});
+
+test("v0.8.3 the to-do panel at turn end marks unreported steps and drops the activity line", () => {
+  const html = todoHTML([{ step: 1, status: "done", startedAtMs: NOW, endedAtMs: NOW + 1000 }, { step: 2, status: "in_progress", startedAtMs: NOW + 1000 }], true);
+  assert.match(html, /class="todo__title">0 in progress, 0 pending, 3 not reported</);
+  assert.equal((html.match(/class="todo__status">not reported</g) ?? []).length, 3);
+  assert.doesNotMatch(html, /todo__activity/);
+  assert.doesNotMatch(html, />done<\/span>/);
+});
+
+test("v0.8.3 the to-do panel docks above the composer while a plan is reported", () => {
+  let live = beginTurn("s1", NOW);
+  live = reduceLive(live, { id: "1", type: "turn_started", data: { session: "s1", intent: "build", model: "m" } }, { now: NOW });
+  live = reduceLive(live, { id: "2", type: "plan_shown", data: { plan: { summary: "add the loader", steps: TODO_STEPS } } }, { now: NOW });
+  const props = (state: typeof live): ChatViewProps =>
+    ({
+      bootstrap: { version: "v1", app: "0.8.3", cwd: "/work/app", history: "saved", models: [{ name: "main", model: "m", remote: false, status: "online" }], approval: "ask", capabilities: { web: true, trajectory: true, commands: true, files: true } },
+      session: { ...session([]), messages: [], turns: [] }, loading: false, messages: [], activity: [], plan: null, question: null, streamText: "", busyLabel: null, stats: null, notices: [],
+      turnActive: true, history: "saved", now: NOW + 3000, live: state,
+      onSend: () => undefined, onStop: () => undefined, onAnswer: () => undefined, onRegenerate: () => undefined, onOpenTrajectory: () => undefined,
+    }) as unknown as ChatViewProps;
+  assert.doesNotMatch(renderToString(React.createElement(ChatView, props(live))), /class="todo"/, "no panel before a step is reported");
+  live = reduceLive(live, { id: "3", type: "plan_progress", data: { step: 1, status: "in_progress", started_at: new Date(NOW).toISOString() } }, { now: NOW });
+  const html = renderToString(React.createElement(ChatView, props(live)));
+  const panel = html.indexOf('class="todo"');
+  const composer = html.indexOf('class="composer');
+  assert.ok(panel > 0 && composer > panel, "the panel sits right above the composer");
+  assert.match(html, /todo__activity-text">write loader\.go<\/span><span class="todo__time">3\.0s</);
 });
