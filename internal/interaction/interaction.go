@@ -126,8 +126,9 @@ type Question struct {
 	Choices []Choice
 	Default Choice
 	// Options are the texts of a Clarify question's three options, in the
-	// order of option_1 to option_3; empty for every other kind.
-	Options []string
+	// order of option_1 to option_3; empty for every other kind. omitempty
+	// keeps the confirm_required frame of every other kind as it was.
+	Options []string `json:",omitempty"`
 }
 
 // Answer is one typed answer. Cancelled is true when the user dismissed the
@@ -138,7 +139,7 @@ type Answer struct {
 	Cancelled bool
 	// Text is the typed answer of a Clarify question's option_4; empty for
 	// every other answer (ValidateText enforces it).
-	Text string
+	Text string `json:",omitempty"`
 }
 
 // Decision is the neutral meaning of an answer.
