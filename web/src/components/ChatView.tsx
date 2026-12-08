@@ -44,6 +44,8 @@ import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
 import { TodoPanel } from "./TodoPanel";
+import { StatusBar } from "./StatusBar";
+import { statusView } from "../status";
 import { todoView } from "../todo";
 import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
@@ -2139,6 +2141,22 @@ export function ChatView({
         }
       : undefined);
   const turns = session !== null ? buildConversation({ session, live: liveState, turnActive, now: clock }) : [];
+  // v0.8.3: the status bar under the composer.
+  const storedTurns = session !== null ? safeArray(session.turns) : [];
+  const status =
+    session !== null && (storedTurns.length > 0 || turnActive)
+      ? statusView(
+          storedTurns,
+          liveState !== undefined
+            ? {
+                trajectory: safeArray(liveState.trajectory),
+                contextWindow: typeof liveState.contextWindow === "number" ? liveState.contextWindow : null,
+                lastPromptTokens: typeof liveState.lastPromptTokens === "number" ? liveState.lastPromptTokens : null,
+              }
+            : null,
+          turnActive,
+        )
+      : null;
   // v0.8.3: the approved plan's to-do panel, docked above the composer.
   const todo =
     liveState !== undefined && Array.isArray(liveState.planProgress)
@@ -2474,6 +2492,7 @@ export function ChatView({
         {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
         {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
       />
+      {status !== null ? <StatusBar view={status} /> : null}
       <StatsFooter stats={stats} session={session} history={history} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
     </div>
   );
