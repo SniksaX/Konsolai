@@ -2613,7 +2613,7 @@ export function App(): React.ReactElement {
       setRegenFilesChanged(null);
       setRegenBusy(true);
       void regenApi
-        .call(client, sessionId, { undo_files: undoFiles })
+        .call(client, sessionId, { undo_files: undoFiles, model: lastModelRef.current })
         .then((created) => {
           setRegenBusy(false);
           regenSnapshotRef.current = null;
