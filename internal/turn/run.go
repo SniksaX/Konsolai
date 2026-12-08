@@ -1095,6 +1095,7 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	// status. Only a sink that opts into live events gets the frames, so the
 	// terminal and headless ordered event lists are unchanged.
 	var progress func(llm.Progress)
+	var onReasoning func(string)
 	if event.WantsLiveEvents(sink) {
 		emitter, liveProgress := agent.TrackModelStatus(sink, nil)
 		if emitter != nil {
@@ -1102,6 +1103,9 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 			defer emitter.Stop()
 		}
 		progress = liveProgress
+		var flushReasoning func()
+		onReasoning, flushReasoning = agent.TrackReasoning(sink, nil)
+		defer flushReasoning()
 	}
 	busy("thinking")
 	first := true
@@ -1137,7 +1141,8 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 	}
 	msg, usage, err := client.StreamTools(ctx, msgs, tools, llm.ChatOptions{
 		Thinking: think, ThinkingBudget: budget, Temperature: temp, TopP: topP, MaxTokens: maxTok,
-		Trace: trace,
+		Trace:       trace,
+		OnReasoning: onReasoning,
 		OnProgress: func(p llm.Progress) {
 			busySet(agent.ProgressLabel("thinking", p))
 			if progress != nil {
