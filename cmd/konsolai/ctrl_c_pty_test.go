@@ -122,7 +122,9 @@ func testOneShotCtrlC(t *testing.T, presses int, fast bool, spinner string) {
 		t.Fatal(err)
 	}
 	defer master.Close()
-	cmd := exec.Command(e2eKonsolai(t), "--plain", "hello")
+	// The spinner is the readiness signal; v0.8.3 --plain turns it off, so
+	// this run keeps the default styling.
+	cmd := exec.Command(e2eKonsolai(t), "hello")
 	cmd.Dir = t.TempDir()
 	cmd.Env = e2eChildEnv(t, xdg)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
