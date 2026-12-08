@@ -1526,3 +1526,196 @@ pre.file-view__md-fence {
   padding: 4px 8px;
   font-size: 11.5px;
 }
+
+/* v0.8.3: the to-do panel docked above the composer, and its activity line. */
+.todo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 6px 26px 0;
+}
+
+.todo__activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.todo__activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo__panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.todo__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--text-soft);
+  background: none;
+  border: none;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.todo__header:hover {
+  background: var(--panel-2);
+}
+
+.todo__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo__time {
+  flex: none;
+  color: var(--meta);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0 4px 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.todo__list--done {
+  max-height: none;
+  padding: 0 0 0 14px;
+}
+
+.todo__item,
+.todo__done {
+  min-width: 0;
+}
+
+.todo__item-button,
+.todo__done-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  color: var(--text-soft);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.todo__item-button:hover:not(:disabled),
+.todo__done-toggle:hover {
+  background: var(--panel-2);
+}
+
+.todo__item-button:disabled {
+  cursor: default;
+}
+
+.todo__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo__status {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.todo__item--done .todo__text,
+.todo__item--skipped .todo__text,
+.todo__item--not_reported .todo__text {
+  color: var(--muted);
+}
+
+.todo__item--failed .todo__text {
+  color: var(--bad);
+}
+
+.todo__item--in_progress .todo__text {
+  color: var(--text);
+}
+
+.todo__note {
+  margin: 0 0 4px 28px;
+  color: var(--bad);
+  font-size: 12px;
+}
+
+.todo__spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--accent-dim);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: work-spin 0.8s linear infinite;
+}
+
+.todo__icon {
+  flex: none;
+}
+
+.todo__icon--done { color: var(--ok); }
+.todo__icon--failed { color: var(--bad); }
+
+.todo__dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: 0 1px;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
+}
+
+.todo__dot--pending { border-color: var(--faint); }
+.todo__dot--skipped { border-style: dashed; }
+.todo__dot--not_reported { border-color: var(--warn); }
+
+@media (prefers-reduced-motion: reduce) {
+  .todo__spinner {
+    animation: none;
+  }
+}
