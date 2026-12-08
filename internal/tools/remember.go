@@ -20,12 +20,13 @@ func (t *rememberTool) Spec() llm.ToolSpec {
 		Function: llm.FunctionSpec{
 			Name:        "remember",
 			Description: "Store a fact the user explicitly asked you to remember. Never call this on your own initiative.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"fact":{"type":"string","description":"The fact to remember."},"scope":{"type":"string","description":"user or project. Default user.","enum":["user","project"]}},"required":["fact"]}`),
+			Parameters:  WithDescription(`{"type":"object","properties":{"fact":{"type":"string","description":"The fact to remember."},"scope":{"type":"string","description":"user or project. Default user.","enum":["user","project"]}},"required":["fact"]}`),
 		},
 	}
 }
 
 type rememberArgs struct {
+	Described
 	Fact  string `json:"fact"`
 	Scope string `json:"scope"`
 }
