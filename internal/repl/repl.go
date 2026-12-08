@@ -115,7 +115,15 @@ func Run(ctx context.Context, cfg Config) int {
 			JSONMaxLines: cfg.Runner.Profile.JSONMaxLines(),
 			Trace:        cfg.Runner.Profile.UI.Trace,
 			ShowSummary:  cfg.Runner.Profile.ShowStatsLine(),
+			// v0.8.3: the step transcript only on the process terminal.
+			Transcript: origOut == os.Stdout && ui.TranscriptEnabled(false),
 		})
+	}
+	if cfg.Runner != nil && cfg.Runner.Out == tracked {
+		if es, ok := cfg.Runner.Sink.(*ui.EventSink); ok {
+			// The turn's own lines erase the transcript's to-do block first.
+			cfg.Runner.Out = es.GuardWriter(tracked)
+		}
 	}
 	env := cfg.Env
 	reg := cfg.Reg
