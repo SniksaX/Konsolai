@@ -14,6 +14,7 @@ type Agents struct {
 	Depth       int    `yaml:"depth"`
 	Model       string `yaml:"model"`
 	TokenBudget int    `yaml:"token_budget"`
+	MaxParallel int    `yaml:"max_parallel"`
 }
 
 // Scout defaults. They are proposals until measured on a real model server
@@ -29,7 +30,31 @@ const (
 	// public one when models.<name>.max_concurrent is unset.
 	DefaultMaxConcurrentLocal  = 3
 	DefaultMaxConcurrentPublic = 20
+	// DefaultParallelLocal and DefaultParallelPublic size an endpoint's
+	// request limiter when agents.max_parallel is unset and the server's slot
+	// count is unknown (v0.9.0: the limit belongs to the endpoint, not a model).
+	DefaultParallelLocal  = 3
+	DefaultParallelPublic = 15
 )
+
+// AgentsMaxParallel is the explicit per-endpoint request limit
+// (agents.max_parallel); 0 means unset.
+func (c Config) AgentsMaxParallel() int {
+	if c.Agents.MaxParallel > 0 {
+		return c.Agents.MaxParallel
+	}
+	return 0
+}
+
+// ParallelDefaultFor is the endpoint limit used when agents.max_parallel is
+// unset and the server's slots are unknown: 3 for a loopback or private host,
+// 15 for a public one.
+func ParallelDefaultFor(endpoint string) int {
+	if URLIsRemote(endpoint) {
+		return DefaultParallelPublic
+	}
+	return DefaultParallelLocal
+}
 
 // AgentsOn reports whether scouts are enabled.
 func (c Config) AgentsOn() bool { return c.Agents.Enabled }
@@ -144,4 +169,12 @@ func (c Config) remoteCallErrorNoPrompt(role, model string) error {
 		return newRemoteRefusal("config: a scout never asks the remote question; model %q (%s) is refused until remote use is confirmed for this process", model, host)
 	}
 	return nil
+}
+
+// StickySlotsMode is llm.sticky_slots, auto when unset.
+func (c Config) StickySlotsMode() string {
+	if c.LLM.StickySlots == "" {
+		return "auto"
+	}
+	return c.LLM.StickySlots
 }
