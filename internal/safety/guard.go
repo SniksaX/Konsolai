@@ -6,14 +6,39 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 )
 
+// Guard is safe for concurrent use: root never changes after construction,
+// and base, the extra roots and the deny lists are read under mu. The slices
+// are copy-on-write, so a reader's snapshot never changes under it.
 type Guard struct {
 	root          string
+	mu            sync.RWMutex
 	base          string
 	extra         []string
 	extraReadDeny []string
 	extraCmdDeny  []*regexp.Regexp
+}
+
+// extras is a snapshot of the extra roots (never mutated in place).
+func (g *Guard) extras() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.extra
+}
+
+// addExtras appends roots with a fresh backing array, so earlier snapshots
+// stay valid.
+func (g *Guard) addExtras(roots []string) {
+	if len(roots) == 0 {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	next := make([]string, 0, len(g.extra)+len(roots))
+	next = append(append(next, g.extra...), roots...)
+	g.extra = next
 }
 
 func New(root string) (*Guard, error) {
@@ -63,6 +88,8 @@ func (g *Guard) InsideAllowed(p string) bool {
 }
 
 func (g *Guard) Base() string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	return g.base
 }
 
@@ -82,7 +109,9 @@ func (g *Guard) SetBase(base string) error {
 	if !containsPath(g.root, beval) {
 		return fmt.Errorf("safety: base %s is outside root %s", beval, g.root)
 	}
+	g.mu.Lock()
 	g.base = beval
+	g.mu.Unlock()
 	return nil
 }
 
@@ -132,8 +161,8 @@ func (g *Guard) SetExtraDeny(readPaths, commands []string) {
 	if g == nil {
 		return
 	}
-	g.extraReadDeny = append([]string(nil), readPaths...)
-	g.extraCmdDeny = g.extraCmdDeny[:0]
+	read := append([]string(nil), readPaths...)
+	var cmds []*regexp.Regexp
 	for _, raw := range commands {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -143,8 +172,18 @@ func (g *Guard) SetExtraDeny(readPaths, commands []string) {
 		if err != nil {
 			continue
 		}
-		g.extraCmdDeny = append(g.extraCmdDeny, re)
+		cmds = append(cmds, re)
 	}
+	g.mu.Lock()
+	g.extraReadDeny, g.extraCmdDeny = read, cmds
+	g.mu.Unlock()
+}
+
+// denyLists is a snapshot of the configured deny lists.
+func (g *Guard) denyLists() ([]string, []*regexp.Regexp) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.extraReadDeny, g.extraCmdDeny
 }
 
 func (g *Guard) ExtraReadMatch(abs string) bool {
@@ -152,7 +191,8 @@ func (g *Guard) ExtraReadMatch(abs string) bool {
 		return false
 	}
 	abs = filepath.Clean(abs)
-	for _, p := range g.extraReadDeny {
+	readDeny, _ := g.denyLists()
+	for _, p := range readDeny {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -179,7 +219,8 @@ func (g *Guard) CheckCommand(cmd string) error {
 		}
 	}
 	if g != nil {
-		for _, re := range g.extraCmdDeny {
+		_, cmdDeny := g.denyLists()
+		for _, re := range cmdDeny {
 			if re.MatchString(cmd) {
 				return &DeniedError{Rule: "extra", Detail: cmd}
 			}
@@ -189,7 +230,7 @@ func (g *Guard) CheckCommand(cmd string) error {
 }
 
 func (g *Guard) ResolvePath(p string) (string, error) {
-	return g.resolve(p, g.base)
+	return g.resolve(p, g.Base())
 }
 
 // ResolveFromRoot joins a relative path to Root (for FileLister paths).
@@ -240,7 +281,8 @@ func (g *Guard) resolve(p, joinRoot string) (string, error) {
 // otherwise "<root>/"+rel.
 func (g *Guard) Display(rootRel string) string {
 	abs := filepath.Join(g.root, filepath.FromSlash(rootRel))
-	if rel, err := filepath.Rel(g.base, abs); err == nil && containsPath(g.base, abs) {
+	base := g.Base()
+	if rel, err := filepath.Rel(base, abs); err == nil && containsPath(base, abs) {
 		return filepath.ToSlash(rel)
 	}
 	return "<root>/" + filepath.ToSlash(rootRel)
