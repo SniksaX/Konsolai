@@ -33,6 +33,20 @@ type ScoutRenameAttacher interface {
 	AttachScoutRename(rename func(agent, name string) (string, error))
 }
 
+// ScoutMessageAttacher is implemented by a sink that can send one follow-up
+// message to an agent of the running turn (the page's agent-chat route). The
+// runner hands it the sender when the scout tool is offered.
+type ScoutMessageAttacher interface {
+	AttachScoutMessage(send func(agent, text string) error)
+}
+
+// agentRunTranscriptUpdater is the optional session capability that writes a
+// resumed conversation's transcript back to its agent_runs row. It stays
+// optional so the session.Service interface and its fakes keep their contract.
+type agentRunTranscriptUpdater interface {
+	UpdateAgentRunTranscript(ctx context.Context, sessionID string, turn int, agent string, run store.AgentRun) error
+}
+
 // agentsConcurrency is the host default of the main endpoint's request limit
 // while agents are enabled, else 0 (no limiter). The configured limit
 // (endpointParallel) and the server's slot count take precedence inside the
@@ -129,6 +143,10 @@ func (r *Runner) beginScouts(ctx context.Context, main *llm.Client, base scout.C
 	t.SetIDBase(r.scoutNamesUsed(ctx, mem, sessionID))
 	names := r.agentNamesLocked(sessionID)
 	t.SetNames(names)
+	t.SetContext(ctx)
+	t.SetResumeCallback(func(res scout.Result) {
+		r.persistScoutResume(mem, sessionID, res)
+	})
 	r.scoutSession = sessionID
 	r.scoutTurn = t
 	r.scoutMu.Unlock()
@@ -138,7 +156,46 @@ func (r *Runner) beginScouts(ctx context.Context, main *llm.Client, base scout.C
 	if a, ok := r.Sink.(ScoutRenameAttacher); ok {
 		a.AttachScoutRename(names.Rename)
 	}
+	if a, ok := r.Sink.(ScoutMessageAttacher); ok {
+		a.AttachScoutMessage(r.SendAgentMessage)
+	}
 	return t
+}
+
+// SendAgentMessage sends one follow-up message to an agent of the current
+// turn: a running agent queues it and gets it at the next step boundary; a
+// finished agent resumes from its stored transcript with the same read-only
+// tools, model, effort and budget. nil means accepted (queued, resumed or
+// streaming); the typed scout errors are returned for the route's 4xx.
+func (r *Runner) SendAgentMessage(agent, text string) error {
+	if r == nil {
+		return scout.ErrNoAgent
+	}
+	r.scoutMu.Lock()
+	t := r.scoutTurn
+	r.scoutMu.Unlock()
+	if t == nil {
+		return scout.ErrNoAgent
+	}
+	return t.Send(agent, text)
+}
+
+// persistScoutResume writes a resumed conversation's merged transcript back to
+// the agent_runs row the finished scout already owns. Best-effort, like the
+// initial store: a failure never changes the turn.
+func (r *Runner) persistScoutResume(mem *memory.Guard, sessionID string, res scout.Result) {
+	if r == nil || mem == nil || sessionID == "" || res.ID == "" {
+		return
+	}
+	svc := mem.Service()
+	updater, ok := svc.(agentRunTranscriptUpdater)
+	if !ok {
+		return
+	}
+	ctx, cancel := mem.Isolated(context.Background())
+	defer cancel()
+	turnNo := r.trace.Load().turnNumber(ctx)
+	_ = updater.UpdateAgentRunTranscript(ctx, sessionID, turnNo, res.ID, agentRunRow(turnNo, res))
 }
 
 // agentNamesLocked is the session's agent name set, made on first use. The
@@ -175,6 +232,7 @@ func (r *Runner) endScouts() {
 	if r.scoutTurn == nil {
 		return
 	}
+	r.scoutTurn.Close()
 	r.scoutLast = r.scoutTurn.Results()
 	if r.scoutIssued == nil {
 		r.scoutIssued = map[string]int{}
