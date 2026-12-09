@@ -440,3 +440,18 @@ test("v0.9.0 3c agent answers use the lead file-link path with the open callback
   assert.match(html, /data-file-path="src\/main\.ts"/);
   assert.match(html, /data-line-start="12"/);
 });
+
+
+test("v0.9.0 3c the agent Composer renders only with an agent-send handler", () => {
+  const bootstrap = { approval: "ask", models: [], capabilities: { files: true, trajectory: true } } as never;
+  const withHandler = renderToString(
+    React.createElement(AgentView, {
+      agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined,
+      bootstrap, onSendToAgent: () => undefined,
+    } as never),
+  );
+  assert.match(withHandler, /class="composer"/);
+  assert.match(withHandler, /id="composer-text"/);
+  const without = renderToString(React.createElement(AgentView, { agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined } as never));
+  assert.equal(without.includes('class="composer"'), false, "no agent-chat backend, so no Composer is faked");
+});
