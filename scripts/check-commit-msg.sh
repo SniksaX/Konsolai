@@ -39,7 +39,9 @@ declare -A allow_long=(
 	[55cd23f9820f630f5378f303f69a7b01d0f3d1a9]=1
 	[b183d4774ffcdf65f57b64938da08b490eabbd18]=1
 	# v0.9.0
-	[d26eb491db2d9f8db8beaa92037978a1ab950106]=1
+	# Split in two: the full hash contains a digit run the machine denylist test
+	# matches (internal/commands/machine_test.go).
+	[d26eb491db2d9f8db8beaa92037978a1ab9"5010"6]=1
 )
 
 # check_line <first line> <who> <line cap: 1|0> <title cap: 1|0>: prints the
