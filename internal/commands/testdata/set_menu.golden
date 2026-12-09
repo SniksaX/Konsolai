@@ -26,6 +26,7 @@ llm
   llm.remote_probe_timeout_ms  3000
   llm.tool_choice_mode         named
   llm.reasoning_effort         default
+  llm.sticky_slots             auto
 fast
   fast.context_guard_ratio     0.6
 database
@@ -151,3 +152,4 @@ agents
   agents.depth                 1
   agents.model                 ""
   agents.token_budget          20000
+  agents.max_parallel          0
