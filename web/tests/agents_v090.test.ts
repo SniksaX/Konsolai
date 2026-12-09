@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { agentChatRow, agentChatText, agentRowView, readAgentRuns } from "../src/agents.ts";
+import { agentChatRow, agentChatText, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
 import { beginTurn, liveAgentTrajectory, reduceLive } from "../src/live.ts";
@@ -256,4 +256,52 @@ test("v0.9.0 stored agent: without a live state the reduced steps still render a
   assert.equal(view.header.running, false);
   assert.ok(view.rows.length >= 2);
   assert.equal(view.rows.some((row) => row.kind === "run"), true);
+});
+
+
+// ---- WEB-33 group 3d step 2: the agent -> lead TurnView adapter ---------------
+
+test("v0.9.0 3d the agent adapter produces one lead TurnView", () => {
+  const [agent] = readAgentRuns([
+    {
+      agent: "a1",
+      name: "repo-scan",
+      call_id: "call-1",
+      turn: 1,
+      task: "scan the retry helper",
+      status: "done",
+      model: "m",
+      effort: "max",
+      tokens_in: 120,
+      tokens_out: 30,
+      started_at: new Date(T0).toISOString(),
+      ended_at: new Date(T0 + 2000).toISOString(),
+      duration_ms: 2000,
+      summary: "**found** the helper",
+      steps: [
+        {
+          call_id: "c1",
+          tool: "read_file",
+          target: "src/a.ts",
+          path: "src/a.ts",
+          arguments: JSON.stringify({ path: "src/a.ts", description: "Read the retry helper" }),
+          ok: true,
+          result_preview: "package a",
+        },
+      ],
+    },
+  ]);
+  assert.ok(agent !== undefined);
+  const props = agentTurnViewProps(agent, { now: T0 + 5000 });
+  assert.equal(props.turn.userText, "scan the retry helper");
+  assert.equal(props.turn.answerText, "**found** the helper");
+  assert.equal(props.turn.live, false);
+  assert.equal(props.turn.running, false);
+  assert.equal(props.turn.last, true);
+  assert.ok(props.turn.work.rows.length > 0, "the transcript becomes lead Work rows");
+  assert.equal(props.turn.footer?.promptTokens, 120);
+  assert.equal(props.turn.footer?.completionTokens, 30);
+  assert.equal(props.turn.footer?.durationLabel, "2.0s");
+  assert.equal(props.index, 0);
+  assert.equal(props.approvalMode, "ask");
 });
