@@ -10,8 +10,7 @@ import (
 )
 
 // TestEffortCommands: /set effort sets the session preset, /effort the next
-// turn's; both refuse other values. /effort is hidden from the listings so
-// the recorded /help and the page command list stay as they were.
+// turn's; both refuse other values. /effort is listed like any command.
 func TestEffortCommands(t *testing.T) {
 	ctx := context.Background()
 	var out, errb bytes.Buffer
@@ -40,15 +39,11 @@ func TestEffortCommands(t *testing.T) {
 	if code := Default().Dispatch(ctx, env, "effort", []string{"none"}); code != 2 {
 		t.Fatalf("/effort none: %d", code)
 	}
+	listed := false
 	for _, c := range Default().All() {
-		if c.Name == "effort" {
-			t.Fatal("/effort is listed")
-		}
+		listed = listed || c.Name == "effort"
 	}
-	if Default().Lookup("effort") == nil {
-		t.Fatal("/effort is not dispatchable")
-	}
-	if strings.Contains(Default().SlashLines(), "/effort") {
-		t.Fatal("/effort reaches the model's slash list")
+	if !listed || !strings.Contains(Default().SlashLines(), "/effort: Set the effort of the next turn") {
+		t.Fatal("/effort is not listed")
 	}
 }
