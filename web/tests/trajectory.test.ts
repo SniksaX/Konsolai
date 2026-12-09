@@ -330,3 +330,74 @@ test("W29 readTrajectoryResponse keeps a provider call with no text content", ()
   assert.equal(response.events[0]?.kind, "ASSISTANT");
   assert.equal(response.events[0]?.lane, "model");
 });
+
+// ---- WEB-33 group 3c item 4: one Spawn event per scout agent -----------------
+
+import { scoutSpawnView } from "../src/trajectory_agents.ts";
+import type { SessionDetail } from "../src/types.ts";
+
+const RAW_SCOUT_RESULT = '<scout_result>{"agents":[{"agent":"a1","summary":"found it"}]}</scout_result>';
+
+function spawnFixture(): { events: readonly TrajectoryEvent[]; session: SessionDetail } {
+  const events: readonly TrajectoryEvent[] = [
+    { ...event({ id: "u1", kind: "USER", lane: "input", summary: "scan the repo" }) },
+    { ...event({ id: "m1", kind: "ASSISTANT", lane: "model", summary: "calls scout", turn: 1, step: 1 }) },
+    { ...event({ id: "a-scout", kind: "TOOL", lane: "tools", summary: 'scout {"tasks":[{"task":"scan the repo"}]}', detail: RAW_SCOUT_RESULT, result: RAW_SCOUT_RESULT, result_preview: RAW_SCOUT_RESULT, schema: "scout", turn: 1, step: 1, tool_calls: [{ id: "sc1", name: "scout", arguments: '{"tasks":[{"task":"scan the repo"}]}' }] }) },
+    { ...event({ id: "c1", kind: "ASSISTANT", lane: "model", summary: "m", turn: 1, step: 1, agent: "a1", tokens: { prompt: 100, completion: 50, reasoning: null } }) },
+    { ...event({ id: "c1t1", kind: "TOOL", lane: "tools", summary: "read_file src/a.ts", turn: 1, step: 1, agent: "a1", duration_ms: 200 }) },
+    { ...event({ id: "c2", kind: "ASSISTANT", lane: "model", summary: "done", turn: 1, step: 2 }) },
+  ];
+  const session = {
+    id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [],
+    agent_runs: [
+      { agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn: 1, task: "scan the repo", status: "done", model: "m", tokens_in: 120, tokens_out: 30, started_at: START, ended_at: START, duration_ms: 2000, summary: "found it", steps: [] },
+    ],
+  } as unknown as SessionDetail;
+  return { events, session };
+}
+
+test("WEB-33 3c: one Spawn event per agent, raw scout rows and result markup removed", () => {
+  const { events, session } = spawnFixture();
+  const view = scoutSpawnView({ events, session });
+  assert.equal(view.spawns.length, 1);
+  const spawn = view.spawns[0];
+  assert.ok(spawn !== undefined);
+  assert.equal(spawn.agent, "a1");
+  assert.equal(spawn.name, "repo-scan");
+  assert.equal(spawn.effort, "max");
+  assert.equal(spawn.task, "scan the repo");
+  assert.equal(spawn.status, "done");
+  assert.equal(spawn.tokens, 150);
+  assert.equal(spawn.elapsedMs, 2000);
+  assert.equal(spawn.outcome, "found it");
+  assert.equal(spawn.turn, 1);
+  // The raw scout TOOL row is gone and no visible field keeps the raw markup.
+  assert.equal(view.events.some((entry) => entry.id === "a-scout"), false);
+  const text = JSON.stringify(view.events);
+  assert.equal(text.includes("<scout_result"), false, "no scout_result markup reaches the view");
+  assert.equal(text.includes('scout {"tasks"'), false, "no raw scout JSON reaches the view");
+  // The agent's own events stay, tagged with its name for the row label.
+  assert.equal(view.events.some((entry) => entry.agent === "a1"), true);
+});
+
+test("WEB-33 3c: deduplicates agents across repeated scout calls and falls back to lanes", () => {
+  const { events, session } = spawnFixture();
+  const twice = scoutSpawnView({ events: [...events, ...events], session });
+  assert.equal(twice.spawns.length, 1, "two recorded scout rows still make one Spawn event per agent");
+  // Live/lane-only sessions have no agent_runs: the lane labels and the agent
+  // events still give one Spawn row with the aggregate tokens and elapsed time.
+  const live = scoutSpawnView({
+    events,
+    lanes: [{ id: "a1", label: "repo-scan · scan the repo", status: "done", summary: "found it", steps: [] }],
+    agentNames: { a1: "repo-scan" },
+  });
+  assert.equal(live.spawns.length, 1);
+  const spawn = live.spawns[0];
+  assert.ok(spawn !== undefined);
+  assert.equal(spawn.name, "repo-scan");
+  assert.equal(spawn.task, "scan the repo");
+  assert.equal(spawn.status, "done");
+  assert.equal(spawn.tokens, 150);
+  assert.ok(spawn.elapsedMs !== null && spawn.elapsedMs > 0, "the elapsed time aggregates the agent's events");
+  assert.equal(spawn.outcome, "found it");
+});
