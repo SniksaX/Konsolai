@@ -52,6 +52,9 @@ import { activityLine, todoView } from "../todo";
 import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
 import { rateLimitSpanText } from "../trajectory";
+import { agentChatRow } from "../agents";
+import type { LiveAgent } from "../agents";
+import { AgentChatLine } from "./AgentsSection";
 import { formatDurationShort } from "../answerView";
 import {
   IconAssistant,
@@ -182,6 +185,10 @@ export interface ChatViewProps {
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
   /** Opens a file picked with @ (sent message or composer chip) in the right panel. */
   readonly onOpenMention?: (path: string) => void;
+  /** v0.9.0: the session's agents (stored runs carry their turn, live ones 0), for the lead's compact row. */
+  readonly agents?: readonly LiveAgent[];
+  /** v0.9.0: open one agent's own view. */
+  readonly onOpenAgent?: (agentId: string) => void;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -2178,6 +2185,8 @@ export function ChatView({
   onOpenChanges,
   onFocusRunning,
   hasOlder = false,
+  agents = [],
+  onOpenAgent,
   loadingOlder = false,
   onLoadOlder,
   now,
@@ -2476,6 +2485,11 @@ export function ChatView({
             >
               {turn.live ? liveTurnCards?.trailing ?? null : null}
             </WorkCard>
+            {(() => {
+              // v0.9.0: the lead's compact row of the agents this turn spawned.
+              const row = agentChatRow(agents.filter((agent) => (turn.live ? agent.turn === 0 : !hasOlder && agent.turn === index + 1)));
+              return row !== null ? <AgentChatLine row={row} {...(onOpenAgent !== undefined ? { onOpen: onOpenAgent } : {})} /> : null;
+            })()}
             {turn.failureReason !== null ? (
               <div className="answer__failure" role="alert">
                 <strong>Turn failed</strong>
