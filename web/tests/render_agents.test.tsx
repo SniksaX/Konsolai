@@ -7,13 +7,18 @@ import { renderToString } from "react-dom/server";
 
 import { AgentLanes, AgentMirror, AgentPopover, AgentRows } from "../src/components/AgentsSection";
 import { RightPanel } from "../src/components/RightPanel";
-import { AgentView } from "../src/components/AgentView";
 import { answerHtmlFromMarkdown } from "../src/components/ChatView";
 import { MarkdownBlock } from "../src/components/CodeBlock";
 import { readAgentRuns } from "../src/agents";
+import { beginTurn, reduceLive } from "../src/live";
 import type { AgentLane, AgentRowView } from "../src/agents";
 import type { FileChange, SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
 import { SpawnEventRow, TrajectoryView } from "../src/components/TrajectoryView";
+import { ChatView } from "../src/components/ChatView";
+import type { ChatViewProps } from "../src/components/ChatView";
+import { TopBar } from "../src/components/TopBar";
+import { selectScopeData } from "../src/scope";
+import type { ScopeInputs } from "../src/scope";
 import type { SpawnEvent } from "../src/trajectory_agents";
 
 const T0 = Date.parse("2026-12-09T10:00:00Z");
@@ -123,69 +128,8 @@ const STORED_STEPS = [
   },
 ];
 
-test("WEB-33 agents-3b: a stored agent with no live state renders the Work rows, not AgentLanes", () => {
-  const agent = storedRun(STORED_STEPS);
-  const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  // The agent body is the lead's TurnView: turn -> user bubble -> Work -> answer -> footer.
-  assert.match(html, /class="turn(?: |")/, "the lead turn section renders");
-  assert.match(html, /class="message message--user"/);
-  assert.match(html, /class="work /);
-  assert.match(html, /class="answer(?: |")/);
-  assert.doesNotMatch(html, /agent-lane__steps/, "the reduced lane list is not what the old agent shows");
-  const summaryText = html.replace(/<[^>]*>/g, "");
-  assert.equal(summaryText.split("src/a.ts has the helper").length - 1, 1, "the final summary appears once");
-});
 
-test("WEB-33 agents-3b: an old agent row without transcript data still renders its lane list", () => {
-  const agent = storedRun([]);
-  const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  assert.match(html, /class="turn(?: |")/, "an old agent still renders the lead turn body");
-  assert.equal(html.includes("agent-lanes"), false);
-});
 
-test("WEB-33 agents-3b: Chat and Trajectory tabs, with the agent filter preset", () => {
-  const agent = storedRun(STORED_STEPS);
-  const events: readonly TrajectoryEvent[] = [
-    {
-      id: "a1:tool-1",
-      kind: "TOOL",
-      lane: "tools",
-      summary: "read_file src/a.ts",
-      detail: null,
-      start: new Date(T0).toISOString(),
-      duration_ms: 200,
-      tokens: null,
-      result: "ok",
-      agent: "a1",
-      description: "Read the retry helper",
-    },
-  ];
-  const trajectory: TrajectoryResponse = { events, total_count: events.length };
-  const chat = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  assert.match(chat, /role="tablist" aria-label="Agent views"/);
-  assert.match(chat, />\s*Chat\s*</);
-  assert.match(chat, />\s*Trajectory\s*</);
-  assert.match(chat, /class="tab tab--active"[^>]*role="tab"[^>]*aria-selected="true"[^>]*>\s*Chat/);
-  assert.doesNotMatch(chat, /trajectory__main/, "Chat does not render the trajectory");
-
-  const traj = renderToString(
-    React.createElement(AgentView, {
-      agent,
-      live: null,
-      now: T0 + 5000,
-      onBack: () => {},
-      trajectory,
-      agentNames: { a1: "repo-scan" },
-      initialTab: "trajectory",
-    }),
-  );
-  assert.match(traj, /trajectory__main/, "the Trajectory tab renders the trajectory view");
-  assert.match(traj, /class="tab tab--active"[^>]*role="tab"[^>]*aria-selected="true"[^>]*>\s*Trajectory/);
-  // The existing agent filter opens preset to this agent.
-  assert.match(traj, /value="a1"[^>]*selected/);
-  assert.match(traj, /repo-scan \(a1\)/);
-  assert.doesNotMatch(traj, /src\/a\.ts has the helper/, "the summary stays on Chat only");
-});
 
 
 // v0.9.0 3b: compact mirror, inline rename and the agent Trajectory preset.
@@ -246,21 +190,6 @@ test("v0.9.0 3b the right panel mirrors the compact popover rows", () => {
   assert.equal(html.includes("agent-list"), false, "the old full rows are replaced");
 });
 
-test("v0.9.0 3b the agent Trajectory tab presets the filter to that agent", () => {
-  const event = (id: string, agent: string, summary: string): TrajectoryEvent =>
-    ({ id, kind: "TOOL", lane: "tools", summary, detail: null, start: null, duration_ms: null, tokens: null, result: "ok", agent } as never);
-  const trajectory: TrajectoryResponse = { events: [event("e1", "a1", "AGENT_ONE_EVENT"), event("e2", "a2", "OTHER_AGENT_EVENT")] } as never;
-  const html = renderToString(
-    React.createElement(AgentView, {
-      agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined,
-      session: { id: "s", cwd: "/tmp/work", title: "shop" }, trajectory,
-      trajectoryLoading: false, trajectoryError: null, onRefreshTrajectory: () => undefined,
-      agentNames: { a1: "repo-scan", a2: "deps-check" }, initialTab: "trajectory",
-    } as never),
-  );
-  assert.match(html, /AGENT_ONE_EVENT/);
-  assert.doesNotMatch(html, /OTHER_AGENT_EVENT/);
-});
 
 // ---- WEB-33 group 3c item 4: one Spawn row per agent in the Trajectory -------
 
@@ -355,108 +284,173 @@ test("v0.9.0 3c answerHtmlFromMarkdown plus MarkdownBlock render agent markdown"
   assert.doesNotMatch(html, /```go/);
 });
 
-test("v0.9.0 3c the stored agent summary renders markdown exactly once", () => {
-  const stored = storedRun(STORED_STEPS);
-  assert.equal(stored?.summary, "src/a.ts has the helper");
-  const plain = renderToString(React.createElement(AgentView, { agent: stored, live: null, now: T0 + 5000, onBack: () => undefined } as never));
-  const plainText = plain.replace(/<[^>]*>/g, "");
-  assert.equal(plainText.split("src/a.ts has the helper").length - 1, 1, "the plain summary still appears once");
-  const summary = ["**Scanned** the `src/a.ts` helper:", "", "```go", "fmt.Println(1)", "```"].join("\n");
-  const agent = { ...stored, summary } as never;
-  const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => undefined } as never));
-  assert.match(html, /class="answer(?: |")/, "the summary renders in the lead answer block");
-  assert.match(html, /<strong>Scanned<\/strong>/);
-  assert.match(html, /<code>(?:<a[^>]*>)?src\/a\.ts/);
-  assert.match(html, /class="code-block"/);
-  assert.doesNotMatch(html, /\*\*Scanned\*\*/);
-  assert.doesNotMatch(html, /```go/);
-  assert.equal(html.split("Scanned").length - 1, 1, "the summary appears exactly once");
-});
 
 
 // ---- WEB-33 group 3c item 5: an agent's own Changes tab ----------------------
 
-test("WEB-33 3c: the agent view has Chat, Trajectory and Changes tabs; a scout's Changes is empty", () => {
-  const agent = storedRun(STORED_STEPS);
-  const chat = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  assert.match(chat, /role="tablist" aria-label="Agent views"/);
-  assert.match(chat, />\s*Chat\s*</);
-  assert.match(chat, />\s*Trajectory\s*</);
-  assert.match(chat, />\s*Changes\s*</);
-  assert.equal((chat.match(/role="tab"/g) ?? []).length, 3, "exactly three agent tabs");
 
-  const changes = renderToString(
-    React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {}, initialTab: "changes" }),
-  );
-  assert.match(changes, /class="tab tab--active"[^>]*role="tab"[^>]*aria-selected="true"[^>]*>\s*Changes/);
-  assert.match(changes, /This agent made no changes/, "a read-only scout states it changed nothing");
-  assert.doesNotMatch(changes, /change-file__path/, "the empty Changes tab invents no files");
-});
 
-test("WEB-33 3c: an agent's supplied change renders its file path on the Changes tab", () => {
-  const agent = storedRun(STORED_STEPS);
-  const change: FileChange = {
-    path: "src/agent-changed.ts",
-    existed: true,
-    before_hash: "before",
-    after_hash: "after",
-    diff: "@@ -1 +1 @@\n-old\n+new\n",
-    diff_truncated: false,
-    diff_bytes: 34,
-    seq: 1,
-    added: 1,
-    removed: 1,
+
+
+
+
+
+// ---- WEB-33 group 3e: one chat page, lead or agent scope --------------------
+
+const SCOPE_BOOTSTRAP = {
+  version: "v1", app: "0.9.0", cwd: "/tmp/demo", history: "not-saved",
+  models: [{ name: "main", model: "m", remote: false, status: "online" }],
+  approval: "ask", capabilities: { web: true, trajectory: true, commands: true, files: true },
+} as never;
+
+function scopeChatProps(overrides: Partial<ChatViewProps> = {}): ChatViewProps {
+  return {
+    bootstrap: SCOPE_BOOTSTRAP,
+    session: { id: "s1", title: "Fix the retry", status: "finished", created_at: new Date(T0).toISOString(), updated_at: new Date(T0).toISOString(), messages: [], actions: [], file_changes: [] } as never,
+    loading: false,
+    messages: [],
+    activity: [],
+    plan: null,
+    question: null,
+    streamText: "",
+    busyLabel: null,
+    stats: null,
+    notices: [],
+    turnActive: false,
+    history: "not-saved",
+    onSend: () => undefined,
+    onStop: () => undefined,
+    onAnswer: () => undefined,
+    onRegenerate: () => undefined,
+    onOpenTrajectory: () => undefined,
+    ...overrides,
+  } as ChatViewProps;
+}
+
+function scopeAgentInputs(): ScopeInputs {
+  const lead = reduceLive(beginTurn("s1", T0), { type: "turn_started", data: { session: "s1" } }, { now: T0 });
+  const live = reduceLive(lead, { type: "agent_started", data: { agent: "a1", name: "repo-scan", task: "scan the repo", started_at: new Date(T0).toISOString() } }, { now: T0 });
+  const agents = live.agents;
+  return {
+    agents,
+    agentLive: live.agentLive,
+    live,
+    session: scopeChatProps().session,
+    now: T0 + 5000,
+    turnActive: true,
+    approvalMode: "ask",
+    agentTurnId: "turn-9",
+    sendLead: () => undefined,
+    sendAgentMessage: () => Promise.resolve({}),
+    trajectory: null,
+    agentNames: { a1: "repo-scan" },
   };
-  const html = renderToString(
-    React.createElement(AgentView, {
-      agent,
-      live: null,
-      now: T0 + 5000,
-      onBack: () => {},
-      agentChanges: [change],
-      initialTab: "changes",
-    }),
-  );
-  assert.match(html, /class="changes"/, "the lead's ChangesView renders for the agent rows");
-  assert.match(html, /change-file__path[^>]*>src\/agent-changed\.ts</, "the supplied file path is rendered");
-  assert.match(html, /changed file/, "the view is scoped to this agent's rows");
-  assert.match(html, /\+1 −1/, "the agent's diff counts are shown");
-  assert.doesNotMatch(html, /This agent made no changes/);
-});
+}
 
-
-test("v0.9.0 3c agent answers use the lead file-link path with the open callback", () => {
-  const summary = "See `src/main.ts:12` for the timer.";
-  const agent = { ...LIVE_AGENT, summary } as never;
-  const opened: Array<readonly [string, number | null, number | null]> = [];
-  const html = renderToString(
-    React.createElement(AgentView, {
-      agent, live: null, now: T0, onBack: () => undefined,
-      workspaceRoot: "/tmp/work",
-      onOpenFile: (path: string, start: number | null, end: number | null) => opened.push([path, start, end]),
-    } as never),
-  );
-  assert.match(html, /class="file-link"/);
-  assert.match(html, /data-file-path="src\/main\.ts"/);
-  assert.match(html, /data-line-start="12"/);
-});
-
-
-test("v0.9.0 3d the agent view renders no Composer (no agent-chat backend)", () => {
-  const html = renderToString(React.createElement(AgentView, { agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined } as never));
-  assert.equal(html.includes('class="composer"'), false);
-  assert.equal(html.includes("composer-text"), false);
-});
-
-test("v0.9.0 3d the agent body is the lead TurnView structure", () => {
-  const stored = storedRun(STORED_STEPS);
-  const html = renderToString(React.createElement(AgentView, { agent: stored, live: null, now: T0 + 5000, onBack: () => undefined } as never));
-  const order = ['class="turn', 'class="message message--user"', 'class="work ', 'class="answer', 'class="answer-footer"'];
-  let last = -1;
-  for (const marker of order) {
-    const at = html.indexOf(marker, last + 1);
-    assert.ok(at > last, `${marker} missing or out of order`);
-    last = at;
+function stripTurnSections(html: string): string {
+  let out = html;
+  for (;;) {
+    const start = out.indexOf('<section class="turn');
+    if (start < 0) {
+      return out;
+    }
+    let depth = 0;
+    const re = /<section\b|<\/section>/g;
+    re.lastIndex = start;
+    let match: RegExpExecArray | null = null;
+    let end = out.length;
+    while ((match = re.exec(out)) !== null) {
+      depth += match[0].startsWith("</") ? -1 : 1;
+      if (depth === 0) {
+        end = match.index + match[0].length;
+        break;
+      }
+    }
+    out = out.slice(0, start) + out.slice(end);
   }
-  assert.equal(html.split("src/a.ts has the helper").length >= 1, true);
+}
+
+function classStructure(html: string): string[] {
+  const out: string[] = [];
+  for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/g)) {
+    const cls = /class="([^"]*)"/.exec(match[2] ?? "");
+    if (cls !== null) {
+      out.push(`${match[1]}.${(cls[1] ?? "").split(/\s+/).filter(Boolean).join(".")}`);
+    }
+  }
+  return out;
+}
+
+test("WEB-33 3e the agent chat is the lead TurnView structure on the one page shell", () => {
+  const data = selectScopeData({ kind: "agent", id: "a1" }, scopeAgentInputs());
+  const html = renderToString(
+    React.createElement(ChatView, scopeChatProps({
+      turnViews: data.chat.turnViews ?? undefined,
+      composerDisabled: data.chat.composerDisabled,
+      live: data.chat.live,
+    })),
+  );
+  assert.match(html, /<section class="turn turn--live" aria-label="Turn 1">/, "the agent Chat renders the lead turn wrapper");
+  assert.match(html, /class="work /, "the agent Work card is the lead Work card");
+  assert.match(html, /class="message message--user"/, "the brief is the user bubble");
+  assert.doesNotMatch(html, /agent-view/, "no separate agent page remains");
+  assert.doesNotMatch(html, /Back to lead/, "no agent header back control");
+  assert.match(html, /class="composer"/, "the one composer renders");
+});
+
+test("WEB-33 3e lead and agent scopes render the same page shell (turns aside)", () => {
+  const data = selectScopeData({ kind: "agent", id: "a1" }, scopeAgentInputs());
+  const lead = renderToString(React.createElement(ChatView, scopeChatProps({
+    messages: [
+      { seq: 0, role: "user", content: "Go", html: null, live: false },
+      { seq: 1, role: "assistant", content: "Done", html: "<p>Done</p>", live: false },
+    ],
+    session: {
+      id: "s1", title: "Fix the retry", status: "finished",
+      created_at: new Date(T0).toISOString(), updated_at: new Date(T0).toISOString(),
+      messages: [
+        { seq: 1, role: "user", content: "Go", html: null, tool_calls: null, tool_call_id: null, cwd: null },
+        { seq: 2, role: "assistant", content: "Done", html: "<p>Done</p>", tool_calls: null, tool_call_id: null, cwd: null },
+      ],
+      actions: [], file_changes: [],
+    } as never,
+  })));
+  const agent = renderToString(React.createElement(ChatView, scopeChatProps({
+    turnViews: data.chat.turnViews ?? undefined,
+    composerDisabled: data.chat.composerDisabled,
+    live: data.chat.live,
+  })));
+  // A pending-card slot belongs to the lead's conversation area, not the page
+  // shell; the shell (chat column, composer, status/footer) is identical.
+  const shell = (html: string): string[] => classStructure(stripTurnSections(html)).filter((entry) => entry !== "div.turn-cards");
+  assert.deepEqual(shell(agent), shell(lead));
+  // The top bar tabs are the same three in the same order in both scopes.
+  const tabBar = (viewedAgentId: string | null): string =>
+    renderToString(React.createElement(TopBar, {
+      bootstrap: SCOPE_BOOTSTRAP,
+      session: scopeChatProps().session,
+      tab: "chat",
+      turnActive: false,
+      viewedAgentId,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    } as never));
+  assert.deepEqual(classStructure(tabBar(null)), classStructure(tabBar("a1")));
+  const tabs = tabBar("a1");
+  assert.ok(tabs.indexOf(">Chat<") < tabs.indexOf(">Trajectory<") && tabs.indexOf(">Trajectory<") < tabs.indexOf(">Changes<"));
+});
+
+test("WEB-33 3e a stored agent scope renders a disabled composer and no agent page", () => {
+  const stored = readAgentRuns([{ agent: "a1", name: "repo-scan", turn: 2, task: "scan", status: "done", summary: "found it", steps: [] }])[0];
+  assert.ok(stored !== undefined);
+  const data = selectScopeData({ kind: "agent", id: "a1" }, { ...scopeAgentInputs(), agents: [stored], agentLive: {} });
+  const html = renderToString(React.createElement(ChatView, scopeChatProps({
+    turnViews: data.chat.turnViews ?? undefined,
+    composerDisabled: data.chat.composerDisabled,
+  })));
+  assert.equal(data.composer.disabled, true);
+  assert.match(html, /<textarea[^>]*disabled=""/, "the composer is disabled, not hidden");
+  assert.doesNotMatch(html, /agent-view/);
+  assert.doesNotMatch(html, /Back to lead/);
 });
