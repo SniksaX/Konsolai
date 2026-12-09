@@ -3553,20 +3553,6 @@ kbd.kbd {
   font-weight: 600;
 }
 
-.agent-view__task {
-  margin: 0;
-  color: var(--muted);
-}
-
-.agent-view__error {
-  margin: 0;
-}
-
-.agent-view__summary {
-  margin: 0;
-  white-space: pre-wrap;
-}
-
 .agent-chat-line {
   margin: 4px 0;
   color: var(--muted);
