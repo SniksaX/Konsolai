@@ -139,8 +139,16 @@ type Client struct {
 	state   *corestate.LLMPolicy
 	own     *corestate.LLMPolicy
 	// concurrency is the endpoint request limit while agents are enabled; 0
-	// keeps the v0.7.5 path (no limiter, the client's own transport).
+	// keeps the v0.7.5 path (no limiter, the client's own transport). It is
+	// the host default; maxParallel (agents.max_parallel) and the server's
+	// slot count take precedence, in that order.
 	concurrency int
+	maxParallel int
+	// sticky is the llm.sticky_slots mode; agentSlot marks an agent's child
+	// client, whose slot (-1 until its first request) is its own.
+	sticky    string
+	agentSlot bool
+	slot      int
 	// jitter returns the random part added to a rate-limit wait; tests pin it.
 	jitter func(time.Duration) time.Duration
 }
@@ -253,6 +261,37 @@ func (c *Client) SetConcurrency(n int) {
 	c.stateMu.Unlock()
 }
 
+// SetMaxParallel sets the explicit per-endpoint request limit
+// (agents.max_parallel); 0 leaves the server slot count or the host default.
+func (c *Client) SetMaxParallel(n int) {
+	if c == nil {
+		return
+	}
+	if n < 0 {
+		n = 0
+	}
+	c.stateMu.Lock()
+	c.maxParallel = n
+	c.stateMu.Unlock()
+}
+
+// endpointMax is the size of the endpoint limiter: agents.max_parallel when
+// set, else the server's slot count when known, else the host default. It
+// depends on the endpoint only, so every client of one endpoint (two models
+// included) agrees on one limit.
+func (c *Client) endpointMax(fallback int) int {
+	c.stateMu.Lock()
+	explicit := c.maxParallel
+	c.stateMu.Unlock()
+	if explicit > 0 {
+		return explicit
+	}
+	if slots := c.serverSlots(); slots > 0 {
+		return slots
+	}
+	return fallback
+}
+
 // Concurrency is the endpoint request limit; 0 means no limiter.
 func (c *Client) Concurrency() int {
 	if c == nil {
@@ -270,7 +309,7 @@ func (c *Client) limiter() *corestate.Limiter {
 	if n <= 0 {
 		return nil
 	}
-	return c.llmPolicy().Limiter(strings.TrimRight(c.baseURL, "/"), n)
+	return c.llmPolicy().Limiter(strings.TrimRight(c.baseURL, "/"), c.endpointMax(n))
 }
 
 // httpClient is the HTTP client for one request: the client's own while no
@@ -317,6 +356,7 @@ func (c *Client) Child() *Client {
 	window, ready, perChar, fallback, pinned, model := c.contextWindow, c.windowReady, c.tokensPerChar, c.fallbackWindow, c.windowPinned, c.model
 	c.mu.Unlock()
 	profile, traceModel := c.traceIdentity()
+	rateWait, onRateLimit := c.rateLimitHandlers()
 	child := &Client{
 		baseURL:            c.baseURL,
 		model:              model,
@@ -324,8 +364,8 @@ func (c *Client) Child() *Client {
 		http:               c.http,
 		idleTimeout:        c.idleTimeout,
 		retryWait:          c.retryWait,
-		rateWait:           c.rateWait,
-		onRateLimit:        c.onRateLimit,
+		rateWait:           rateWait,
+		onRateLimit:        onRateLimit,
 		contextWindow:      window,
 		windowReady:        ready,
 		tokensPerChar:      perChar,
@@ -344,6 +384,10 @@ func (c *Client) Child() *Client {
 		traceModel:         traceModel,
 		state:              c.llmPolicy(),
 		concurrency:        c.Concurrency(),
+		maxParallel:        c.maxParallelValue(),
+		sticky:             c.stickyMode(),
+		agentSlot:          true,
+		slot:               -1,
 		jitter:             c.jitter,
 	}
 	return child
@@ -396,8 +440,36 @@ func (c *Client) SetRateLimitHandlers(wait func(time.Duration), notice func(int)
 	if c == nil {
 		return
 	}
+	c.hookMu.Lock()
 	c.rateWait = wait
 	c.onRateLimit = notice
+	c.hookMu.Unlock()
+}
+
+// SetRateLimitNotice replaces only the 429 notice (the injected wait stays):
+// an agent's child client sends its notice through the event sink instead of
+// the parent's stderr line.
+func (c *Client) SetRateLimitNotice(notice func(int)) {
+	if c == nil {
+		return
+	}
+	c.hookMu.Lock()
+	c.onRateLimit = notice
+	c.hookMu.Unlock()
+}
+
+// rateLimitHandlers is a snapshot of the 429 wait and notice.
+func (c *Client) rateLimitHandlers() (func(time.Duration), func(int)) {
+	c.hookMu.RLock()
+	defer c.hookMu.RUnlock()
+	return c.rateWait, c.onRateLimit
+}
+
+// noteRateLimit calls the 429 notice, if any, with the wait in seconds.
+func (c *Client) noteRateLimit(n int) {
+	if _, notice := c.rateLimitHandlers(); notice != nil {
+		notice(n)
+	}
 }
 
 // SetReasoningEffort sets the top-level reasoning_effort value: none,
@@ -1010,6 +1082,7 @@ type chatRequest struct {
 	ToolChoice         json.RawMessage     `json:"tool_choice,omitempty"`
 	ResponseFormat     *responseFormat     `json:"response_format,omitempty"`
 	StreamOptions      *streamOptions      `json:"stream_options,omitempty"`
+	IDSlot             *int                `json:"id_slot,omitempty"`
 }
 
 type completeResponse struct {
@@ -1172,6 +1245,9 @@ func (c *Client) chatPayload(r chatRequest) map[string]any {
 	if r.StreamOptions != nil {
 		m["stream_options"] = r.StreamOptions
 	}
+	if r.IDSlot != nil {
+		m["id_slot"] = *r.IDSlot
+	}
 	return m
 }
 
@@ -1283,9 +1359,7 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 			if rateRetries < maxRateRetries {
 				rateRetries++
 				wait := c.rateBackoff(n, rateRetries)
-				if c.onRateLimit != nil {
-					c.onRateLimit(int((wait + time.Second - 1) / time.Second))
-				}
+				c.noteRateLimit(int((wait + time.Second - 1) / time.Second))
 				began := time.Now()
 				if werr := c.waitRateLimit(ctx, wait); werr != nil {
 					return Message{}, Usage{}, werr
@@ -1307,9 +1381,7 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				// (or on another turn of the same runtime) waits again.
 				if rateRetries < maxRateRetries {
 					rateRetries++
-					if c.onRateLimit != nil {
-						c.onRateLimit(n)
-					}
+					c.noteRateLimit(n)
 					began := time.Now()
 					if werr := c.waitRateLimit(ctx, time.Duration(n)*time.Second); werr != nil {
 						return Message{}, Usage{}, werr
@@ -1416,8 +1488,8 @@ func randomJitter(max time.Duration) time.Duration {
 // (it never sleeps); otherwise the wait ends early with the context's error
 // when the context is cancelled.
 func (c *Client) waitRateLimit(ctx context.Context, d time.Duration) error {
-	if c.rateWait != nil {
-		c.rateWait(d)
+	if wait, _ := c.rateLimitHandlers(); wait != nil {
+		wait(d)
 		return ctx.Err()
 	}
 	t := time.NewTimer(d)
@@ -1616,6 +1688,9 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 				Strict: true,
 			},
 		}
+	}
+	if slot, ok := c.idSlot(); ok {
+		reqBody.IDSlot = &slot
 	}
 	payload, err := json.Marshal(c.chatPayload(reqBody))
 	if err != nil {
@@ -2030,4 +2105,10 @@ func httpErrorKey(resp *http.Response, key string) error {
 		}
 	}
 	return he
+}
+
+func (c *Client) maxParallelValue() int {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	return c.maxParallel
 }
