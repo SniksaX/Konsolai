@@ -193,27 +193,6 @@ export function TopBar({
                   {agentCount}
                 </span>
               </button>
-              {currentRows.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  data-agent-id={row.id}
-                  className={cx(
-                    "topbar__agent-switch",
-                    viewedAgentId === row.id && "topbar__agent-switch--active",
-                    row.status === "running" && "topbar__agent-switch--running",
-                  )}
-                  aria-pressed={viewedAgentId === row.id}
-                  title={`${row.name.length > 0 ? row.name : row.id} · ${row.title}`}
-                  onClick={() => {
-                    setAgentsOpen(false);
-                    onOpenAgent?.(row.id);
-                  }}
-                >
-                  <span className={cx("agent-dot", `agent-dot--${row.status}`)} aria-hidden="true" />
-                  <span className="topbar__agent-switch-name">{row.name.length > 0 ? row.name : row.id}</span>
-                </button>
-              ))}
             </div>
             <div className="topbar__agents-anchor">
               <button
