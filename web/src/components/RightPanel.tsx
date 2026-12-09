@@ -42,6 +42,7 @@ export interface RightPanelProps {
   /** v0.8: the read-only scouts of the selected session, with Stop. */
   readonly agents?: readonly AgentRowView[];
   readonly onStopAgent?: (agentId: string) => void;
+  readonly onRenameAgent?: (agentId: string, name: string) => void;
 }
 
 /**
@@ -60,6 +61,7 @@ export function RightPanel({
   file,
   agents = [],
   onStopAgent = () => undefined,
+  onRenameAgent,
 }: RightPanelProps): React.ReactElement | null {
   if (!open) {
     return null;
@@ -131,7 +133,7 @@ export function RightPanel({
       {agents.length > 0 ? (
         <section className="right-panel__section" aria-labelledby="right-panel-agents">
           <h3 id="right-panel-agents">Scouts</h3>
-          <AgentRows rows={agents} onStop={onStopAgent} />
+          <AgentRows rows={agents} onStop={onStopAgent} onRename={onRenameAgent} />
         </section>
       ) : null}
       <section className="right-panel__section" aria-labelledby="right-panel-running">
