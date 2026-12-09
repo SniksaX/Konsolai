@@ -559,3 +559,89 @@ export function agentChatRow(agents: readonly LiveAgent[]): AgentChatRow | null 
 export function agentChatText(row: AgentChatRow): string {
   return `${row.title}: ${row.items.map((item) => item.label).join(", ")}`;
 }
+
+
+// ---------------------------------------------------------------------------
+// WEB-33 group 3d step 2: adapt one stored/live agent record to the lead's
+// exact TurnView props. Brief = user bubble, transcript = Work rows (through
+// the existing storedAgentAnswerView conversion), summary = answer markdown,
+// tokens/elapsed = footer stats. No new server fields.
+// ---------------------------------------------------------------------------
+
+import type { TurnViewProps, LinkProps } from "./components/TurnView.tsx";
+import type { TurnView as LeadTurn } from "./conversation.ts";
+import { agentAnswerView, storedAgentAnswerView } from "./conversation.ts";
+import type { LiveState } from "./live.ts";
+import { answerFooterFacts } from "./answerView.ts";
+
+export interface AgentTurnOptions {
+  readonly now: number;
+  readonly workspaceRoot?: string;
+  readonly approvalMode?: TurnViewProps["approvalMode"];
+  readonly linkProps?: LinkProps;
+  readonly onOpenTrajectory?: () => void;
+  readonly onCopy?: (value: string) => void;
+  readonly onOpenChanges?: () => void;
+  /** The agent's own live state while it runs (null for a stored run). */
+  readonly live?: LiveState | null;
+}
+
+/** agentTurnViewProps is the pure adapter: one agent record -> one lead turn. */
+export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions): TurnViewProps {
+  const now = options.now;
+  const workspace = options.workspaceRoot ?? "";
+  const running = agent.status === "running";
+  const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
+  const work = options.live !== null && options.live !== undefined ? agentAnswerView(options.live, now) : storedAgentAnswerView(agent, now, workspace);
+  const footer = answerFooterFacts({
+    model: agent.model,
+    stats: { prompt_tokens: agent.tokensIn, completion_tokens: agent.tokensOut },
+    durationMs: elapsed,
+    finishedAt: null,
+    answerMarkdown: agent.summary,
+  });
+  const failureReason =
+    agent.status === "failed" ? (agent.error.length > 0 ? agent.error : "the agent failed") : null;
+  const warningReason =
+    agent.status === "partial" ? "The agent stopped before finishing its work." : null;
+  const turn: LeadTurn = {
+    key: `agent-${agent.id}`,
+    userSeq: null,
+    userText: agent.task,
+    live: running,
+    running,
+    work,
+    answerHtml: null,
+    answerText: agent.summary,
+    answerGenerated: false,
+    streaming: running,
+    failureReason,
+    ...(warningReason !== null ? { warningReason } : {}),
+    files: [],
+    commands: [],
+    footer,
+    plan: null,
+    clarify: null,
+    notes: [],
+    last: true,
+  };
+  const linkProps: LinkProps = options.linkProps ?? (workspace.length > 0 ? { workspaceRoot: workspace } : {});
+  return {
+    turn,
+    index: 0,
+    clock: now,
+    agents: [],
+    hasOlder: false,
+    approvalMode: options.approvalMode ?? "ask",
+    regenerating: false,
+    regenerateUnavailable: true,
+    onRegenerate: () => undefined,
+    copyValue: options.onCopy ?? (() => undefined),
+    onOpenTrajectory: options.onOpenTrajectory ?? (() => undefined),
+    liveTurnCards: null,
+    storedLeading: () => null,
+    workNotes: [],
+    linkProps,
+    ...(options.onOpenChanges !== undefined ? { onOpenChanges: options.onOpenChanges } : {}),
+  };
+}
