@@ -3606,18 +3606,16 @@ test("v0.9.0 3c the switcher moves left of the tabs with the lead entry first", 
   const html = renderTopBar();
   // The whole agents block is left of the view tabs.
   assert.ok(html.indexOf("topbar__agents") < html.indexOf('class="tabs"'), "agents block is not left of the tabs");
-  // [Lead][agent chips...]: the lead entry comes before the first agent chip.
+  // [Lead] stays as-is, followed by ONE compact agents button (not chips).
   const leadAt = html.indexOf("topbar-lead-chip");
-  const firstAgentAt = html.indexOf('data-agent-id="a-running"');
   assert.ok(leadAt >= 0, "no lead entry");
-  assert.ok(firstAgentAt > leadAt, "the lead entry is not left of the agent chips");
-  assert.ok(html.indexOf('data-agent-id="a-running"') < html.indexOf('data-agent-id="a-done"'));
+  assert.ok(html.indexOf("topbar__agents-chip") > leadAt, "the agents button is not right of the lead entry");
+  assert.equal((html.match(/data-agent-id="a-/g) ?? []).length, 0, "the top bar must not list per-agent chips");
+  assert.equal(html.includes("old-scout"), false);
+  assert.match(html, /2(<!-- -->)? agents/);
   // The lead chat is the active view by default.
   assert.match(html, /id="topbar-lead-chip"[^>]*class="[^"]*topbar__agent-switch--active[^"]*"[^>]*aria-pressed="true"|class="[^"]*topbar__agent-switch--active[^"]*"[^>]*aria-pressed="true"/);
   assert.equal((html.match(/topbar__agent-switch--active/g) ?? []).length, 1);
-  // Only the current turn/session rows become chips, never the Earlier rows.
-  assert.equal((html.match(/data-agent-id="a-/g) ?? []).length, 2);
-  assert.equal(html.includes("old-scout"), false);
 });
 
 test("v0.9.0 3c the chip count and the lead row share one current-turn source", () => {
@@ -3656,11 +3654,11 @@ test("v0.9.0 3c the chip count and the lead row share one current-turn source", 
 
 test("v0.9.0 3c the active switcher entry follows the open agent view", () => {
   const viewed = renderTopBar({ viewedAgentId: "a-running" });
-  // Exactly one entry is active and it is the running agent's chip.
-  assert.equal((viewed.match(/topbar__agent-switch--active/g) ?? []).length, 1);
-  assert.match(viewed, /data-agent-id="a-running"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-agent-id="a-running"/);
-  // The lead entry is not active and does not claim aria-pressed.
+  // The top bar has no per-agent chips: the Lead entry is not active while an
+  // agent view is open; the compact agents button opens the rows/work instead.
+  assert.equal((viewed.match(/topbar__agent-switch--active/g) ?? []).length, 0);
   assert.match(viewed, /id="topbar-lead-chip"[^>]*aria-pressed="false"/);
+  assert.match(viewed, /topbar__agents-chip/);
   const lead = renderTopBar();
   assert.match(lead, /id="topbar-lead-chip"[^>]*aria-pressed="true"/);
 });
