@@ -81,6 +81,10 @@ func (m *scoutModel) client(t *testing.T) (*llm.Client, string) {
 			_, _ = w.Write([]byte(`{"data":[{"id":"test","max_model_len":32768}]}`))
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/slots") {
+			http.NotFound(w, r)
+			return
+		}
 		raw, _ := io.ReadAll(r.Body)
 		var req struct {
 			Messages []llm.Message `json:"messages"`
