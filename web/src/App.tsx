@@ -8,7 +8,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
-import { agentLanes, agentRowView, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
+import { DEFAULT_EFFORT } from "./effort";
+import type { EffortPreset } from "./effort";
+import { agentLanes, agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
@@ -414,6 +416,8 @@ export function App(): React.ReactElement {
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
+  // v0.9.0: the composer's effort preset, sent with every turn (in memory).
+  const [effort, setEffort] = React.useState<EffortPreset>(DEFAULT_EFFORT);
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
   // 0.7.1 A11: a failed send puts its text back in the composer.
@@ -1925,6 +1929,7 @@ export function App(): React.ReactElement {
           text,
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
+          effort,
           ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
         })
         .then((created) => {
@@ -1992,7 +1997,7 @@ export function App(): React.ReactElement {
           });
         });
     },
-    [client, session, approvalMode, boot],
+    [client, session, approvalMode, effort, boot],
   );
   sendTurnRef.current = (text: string, model: string): void => {
     lastModelRef.current = model;
@@ -2047,6 +2052,29 @@ export function App(): React.ReactElement {
         }
         setBanner({ message: `Could not stop the scout: ${describeError(error)}`, actions: [] });
       });
+    },
+    [client, setLiveFor],
+  );
+
+  // v0.9.0: rename one scout of the selected session's running turn; the id
+  // stays the key, the page shows the name the server stored.
+  const renameAgent = React.useCallback(
+    (agentId: string, name: string): void => {
+      const key = sessionKey(selectedIdRef.current);
+      const current = liveBySessionRef.current[key];
+      const known = current?.turn !== null && current?.turn !== undefined && current.turn.id !== "pending" ? current.turn.id : null;
+      const turnId = known ?? turnForSession(activeTurnsRef.current, selectedIdRef.current)?.turn_id ?? null;
+      if (client === null || client.renameAgent === undefined || turnId === null) {
+        return;
+      }
+      void client
+        .renameAgent(turnId, agentId, name)
+        .then((stored) => {
+          setLiveFor(key, (state) => ({ ...state, agents: markAgentRenamed(state.agents, agentId, stored) }));
+        })
+        .catch((error: unknown) => {
+          setBanner({ message: `Could not rename the scout: ${describeError(error)}`, actions: [] });
+        });
     },
     [client, setLiveFor],
   );
@@ -3149,6 +3177,8 @@ export function App(): React.ReactElement {
                   outcome={live.outcome}
                   answeredQuestion={answeredQuestion}
                   approvalMode={sessionApproval}
+                  effort={effort}
+                  onEffortChange={setEffort}
                   onApprovalChange={changeApproval}
                   onSend={(text, model) => {
                     sendTurnRef.current(text, model);
@@ -3327,6 +3357,7 @@ export function App(): React.ReactElement {
         onStop={stopTurnById}
         agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
         onStopAgent={stopAgent}
+        onRenameAgent={renameAgent}
         onClose={() => {
           setOpenFile(null);
           setPanelOpen(false);
