@@ -23,15 +23,19 @@ type AgentRun struct {
 	// ParentActionID; on read it comes back from the parent action.
 	ToolCallID string
 	Agent      string
-	Task       string
-	Status     string
-	Model      string
-	TokensIn   int
-	TokensOut  int
-	StartedAt  time.Time
-	EndedAt    *time.Time
-	Summary    string
-	Error      string
+	// Name and Effort are the agent's readable name and effort preset
+	// (v0.9.0, migration 0021); "" stores NULL.
+	Name      string
+	Effort    string
+	Task      string
+	Status    string
+	Model     string
+	TokensIn  int
+	TokensOut int
+	StartedAt time.Time
+	EndedAt   *time.Time
+	Summary   string
+	Error     string
 	// Transcript is the scout's masked message history encoded as JSON.
 	Transcript []byte
 }
@@ -51,6 +55,7 @@ func (s *Store) RecordAgentRun(ctx context.Context, sessionID string, run AgentR
 	run.Task = redact.String(run.Task)
 	run.Summary = redact.String(run.Summary)
 	run.Error = redact.String(run.Error)
+	run.Name = redact.String(run.Name)
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	if model := run.Model; len(model) > 200 {
@@ -60,16 +65,16 @@ func (s *Store) RecordAgentRun(ctx context.Context, sessionID string, run AgentR
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO agent_runs (
 			session_id, turn_id, parent_action_id, agent, task, status, model,
-			tokens_in, tokens_out, started_at, ended_at, summary, error, transcript
+			tokens_in, tokens_out, started_at, ended_at, summary, error, transcript, name, effort
 		) VALUES (
 			$1::uuid, $2,
 			(SELECT id FROM actions WHERE session_id = $1::uuid AND tool_call_id = $3 AND $3 <> ''
 				ORDER BY id DESC LIMIT 1),
-			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)
+			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, NULLIF($15, ''), NULLIF($16, ''))
 		RETURNING id`,
 		sessionID, run.Turn, run.ToolCallID, run.Agent, run.Task, run.Status, run.Model,
 		run.TokensIn, run.TokensOut, run.StartedAt, run.EndedAt, run.Summary, run.Error,
-		nullableJSON(run.Transcript)).Scan(&id)
+		nullableJSON(run.Transcript), run.Name, run.Effort).Scan(&id)
 	if err != nil {
 		storeWriteError("agent_runs", "insert", err)
 		return 0, fmt.Errorf("store: record agent run: %w", err)
@@ -88,7 +93,8 @@ func (s *Store) ListAgentRuns(ctx context.Context, sessionID string) ([]AgentRun
 	rows, err := s.pool.Query(ctx, `
 		SELECT r.id, r.turn_id, r.parent_action_id, COALESCE(a.tool_call_id, ''),
 			r.agent, r.task, r.status, r.model, r.tokens_in, r.tokens_out,
-			r.started_at, r.ended_at, r.summary, r.error, r.transcript
+			r.started_at, r.ended_at, r.summary, r.error, r.transcript,
+			COALESCE(r.name, ''), COALESCE(r.effort, '')
 		FROM agent_runs r LEFT JOIN actions a ON a.id = r.parent_action_id
 		WHERE r.session_id = $1::uuid ORDER BY r.turn_id, r.id`, sessionID)
 	if err != nil {
@@ -100,7 +106,7 @@ func (s *Store) ListAgentRuns(ctx context.Context, sessionID string) ([]AgentRun
 		var r AgentRun
 		if err := rows.Scan(&r.ID, &r.Turn, &r.ParentActionID, &r.ToolCallID,
 			&r.Agent, &r.Task, &r.Status, &r.Model, &r.TokensIn, &r.TokensOut,
-			&r.StartedAt, &r.EndedAt, &r.Summary, &r.Error, &r.Transcript); err != nil {
+			&r.StartedAt, &r.EndedAt, &r.Summary, &r.Error, &r.Transcript, &r.Name, &r.Effort); err != nil {
 			return nil, fmt.Errorf("store: scan agent run: %w", err)
 		}
 		out = append(out, r)
