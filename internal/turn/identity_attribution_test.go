@@ -208,7 +208,7 @@ func TestSystemContextCarriesTheModelFacts(t *testing.T) {
 	fastHost := fast.srv.URL[len("http://"):]
 
 	res := r.RunTurn(context.Background(), Request{
-		Text: "say hello", Intent: "answer", Effort: "low", Yes: true, Cwd: t.TempDir(), New: true,
+		Text: "say hello", Intent: "answer", RouterEffort: "low", Yes: true, Cwd: t.TempDir(), New: true,
 	})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d", res.ExitCode)
@@ -273,7 +273,7 @@ func TestFastAnswerRuleFollowsTheThreshold(t *testing.T) {
 			r, _, errb := modelRunner(t, main, fast)
 			r.Profile.Router.AnswerMainAboveTokens = tc.threshold
 			res := r.RunTurn(context.Background(), Request{
-				Text: tc.text, Intent: "answer", Effort: tc.effort, Yes: true,
+				Text: tc.text, Intent: "answer", RouterEffort: tc.effort, Yes: true,
 				Cwd: t.TempDir(), New: true, Trace: true,
 			})
 			if res.ExitCode != 0 {
@@ -320,7 +320,7 @@ func TestEndOfTurnStatsNameTheServingModel(t *testing.T) {
 	fast := newRoleServer(t, "fast-model", "from fast")
 	r, _, errb := modelRunner(t, main, fast)
 	res := r.RunTurn(context.Background(), Request{
-		Text: "hello", Intent: "answer", Effort: "none", Yes: true,
+		Text: "hello", Intent: "answer", RouterEffort: "none", Yes: true,
 		Cwd: t.TempDir(), New: true,
 	})
 	if res.ExitCode != 0 {
