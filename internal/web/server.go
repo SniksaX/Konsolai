@@ -45,10 +45,13 @@ const (
 // model name from the bootstrap list; Approval overrides the page approval mode
 // for this turn ("ask" or "all_safe").
 type TurnRequest struct {
-	Text      string
-	Intent    string
-	Model     string
-	Approval  string `json:"approval"`
+	Text     string
+	Intent   string
+	Model    string
+	Approval string `json:"approval"`
+	// Effort is the composer's effort preset (v0.9.0): low, medium or max;
+	// empty uses the runner's session preset.
+	Effort    string `json:"effort,omitempty"`
 	SessionID string `json:"session_id"`
 	// Workspace is the optional absolute directory a NEW session runs in. With
 	// a session id the stored session cwd wins and a different workspace is a
