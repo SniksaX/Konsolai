@@ -104,7 +104,7 @@ v0.9.0 effort presets: how hard a turn works.
 | `max` | as configured | on | doubled | 40000 | with `agents.enabled` |
 
 - `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
-- `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one. It is not listed by `/help`, so the recorded help output stays as it was.
+- `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
 - A turn's own preset (`effort` on `POST /api/turns`, the web composer's Effort select) wins over `/effort`, which wins over `/set effort`; without any, a turn runs at `medium`.
 - A `think` prefix on the request still turns thinking on.
 - The REPL footer shows `effort low` or `effort max` when the next turn will not run at medium; the web status line always shows the preset.
@@ -161,6 +161,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /recall | query | Search indexed memory without calling the model |
 | /remember | fact | Store a fact |
 | /facts | | List remembered facts |
+| /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the read-only scouts of the last turn |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
