@@ -8,8 +8,8 @@ import (
 )
 
 // sink is the event stream of one scout. It keeps the scout's final answer
-// (its summary) for the runner and forwards only the scout's tool and model
-// frames, tagged with the scout id, to a parent frontend that renders the live
+// (its summary) for the runner and forwards only the scout's tool, model and
+// reasoning frames, tagged with the scout id, to a parent frontend that renders the live
 // stream. Everything else (answer text, busy and status frames, stats, plan
 // and question frames) stays inside the scout: a child never shows an answer
 // or a question as the parent's, and the terminal never sees scout frames.
@@ -53,6 +53,10 @@ func (s *sink) Emit(e event.Event) {
 		typed.Agent = s.id
 		s.emit(typed)
 	case event.ModelCall:
+		typed.Agent = s.id
+		s.emit(typed)
+	case event.ReasoningDelta:
+		// Already masked as a stream where the scout's loop built it.
 		typed.Agent = s.id
 		s.emit(typed)
 	}
