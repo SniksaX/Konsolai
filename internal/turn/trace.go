@@ -44,6 +44,8 @@ type trajectoryTrace struct {
 	// window is the model's context window for this turn (v0.8.3), sent on
 	// each model_call frame for the page's context fill.
 	window int
+	// agentSteps counts each scout's stored calls of this turn (v0.9.0).
+	agentSteps map[string]int
 }
 
 // beginTrajectory arms the recorder for this turn. A live page sink keeps the
@@ -137,6 +139,46 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 	t.step++
 	turn, step := t.turn, t.step
 	t.mu.Unlock()
+	return t.store(ctx, llmCallRow(turn, step, trace))
+}
+
+// onAgentCall stores one completed model call of a scout (v0.9.0): the lead's
+// turn, a step counted per agent, and the agent column set. The scout sink
+// already sent its model_call frame, so none is sent here. Best-effort.
+func (t *trajectoryTrace) onAgentCall(ctx context.Context, agent string, trace llm.CallTrace) {
+	if t == nil || agent == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.turn == 0 {
+		t.turn = t.countTurnLocked(ctx)
+	}
+	if t.agentSteps == nil {
+		t.agentSteps = map[string]int{}
+	}
+	t.agentSteps[agent]++
+	turn, step := t.turn, t.agentSteps[agent]
+	t.mu.Unlock()
+	row := llmCallRow(turn, step, trace)
+	row.Agent = agent
+	_ = t.store(ctx, row)
+}
+
+// agentCallTrace returns the scouts' call recorder of the running turn, or nil
+// when no recorder is armed.
+func (r *Runner) agentCallTrace(ctx context.Context) func(string, llm.CallTrace) {
+	if r == nil {
+		return nil
+	}
+	trace := r.trace.Load()
+	if trace == nil {
+		return nil
+	}
+	return func(agent string, call llm.CallTrace) { trace.onAgentCall(ctx, agent, call) }
+}
+
+// llmCallRow is the stored row of one call at turn/step.
+func llmCallRow(turn, step int, trace llm.CallTrace) store.LLMCall {
 	row := store.LLMCall{
 		Turn:          turn,
 		Step:          step,
@@ -179,6 +221,11 @@ func (t *trajectoryTrace) record(ctx context.Context, trace llm.CallTrace) error
 			row.RateLimits = raw
 		}
 	}
+	return row
+}
+
+// store persists one row; no session service stores nothing.
+func (t *trajectoryTrace) store(ctx context.Context, row store.LLMCall) error {
 	svc := t.mem.Service()
 	if svc == nil {
 		return nil
