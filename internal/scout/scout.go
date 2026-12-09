@@ -118,6 +118,8 @@ type Result struct {
 	ID, CallID, Task, Model string
 	// Name is the agent's name at the time it was read (v0.9.0).
 	Name string
+	// Effort is the preset the agent ran at (v0.9.0).
+	Effort string
 	// Status is event.AgentDone, AgentPartial, AgentFailed or AgentStopped.
 	Status string
 	// Summary is capped at the summary budget and masked.
@@ -234,7 +236,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	// The model gets the task as written; every copy shown or stored (the
 	// result, the agent_started frame) is masked.
 	shownTask := redact.String(cfg.Task)
-	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, StartedAt: now()}
+	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, Effort: cfg.Effort, StartedAt: now()}
 	out := newSink(cfg.Sink, cfg.ID)
 	out.emit(event.AgentStarted{Agent: cfg.ID, Name: cfg.Names.Name(cfg.ID), CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
 		StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
