@@ -71,6 +71,9 @@ type liveTurn struct {
 	// scoutStop stops one running scout of the turn (v0.8); nil while the
 	// turn offers no scouts.
 	scoutStop func(agent string) bool
+	// scoutRename renames one agent of the session (v0.9.0); nil while the
+	// turn offers no scouts.
+	scoutRename func(agent, name string) (string, error)
 }
 
 // activeTurnJSON is the discovery view of the one running turn. It is served by
@@ -1135,6 +1138,12 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	case "", "ask", "all_safe":
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown approval mode")
+		return
+	}
+	switch req.Effort {
+	case "", turn.EffortLow, turn.EffortMedium, turn.EffortMax:
+	default:
+		writeError(w, http.StatusBadRequest, "bad_request", "unknown effort")
 		return
 	}
 	if req.Workspace != "" {
