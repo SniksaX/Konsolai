@@ -43,6 +43,8 @@ export interface RightPanelProps {
   readonly agents?: readonly AgentRowView[];
   readonly onStopAgent?: (agentId: string) => void;
   readonly onRenameAgent?: (agentId: string, name: string) => void;
+  /** v0.9.0: open one agent's own view. */
+  readonly onOpenAgent?: (agentId: string) => void;
 }
 
 /**
@@ -62,6 +64,7 @@ export function RightPanel({
   agents = [],
   onStopAgent = () => undefined,
   onRenameAgent,
+  onOpenAgent,
 }: RightPanelProps): React.ReactElement | null {
   if (!open) {
     return null;
@@ -132,8 +135,8 @@ export function RightPanel({
       ) : null}
       {agents.length > 0 ? (
         <section className="right-panel__section" aria-labelledby="right-panel-agents">
-          <h3 id="right-panel-agents">Scouts</h3>
-          <AgentRows rows={agents} onStop={onStopAgent} onRename={onRenameAgent} />
+          <h3 id="right-panel-agents">Agents</h3>
+          <AgentRows rows={agents} onStop={onStopAgent} onRename={onRenameAgent} {...(onOpenAgent !== undefined ? { onOpen: onOpenAgent } : {})} />
         </section>
       ) : null}
       <section className="right-panel__section" aria-labelledby="right-panel-running">
