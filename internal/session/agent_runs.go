@@ -71,3 +71,50 @@ func (m *Memory) ListAgentRuns(_ context.Context, sessionID string) ([]store.Age
 	copy(out, runs)
 	return out, nil
 }
+
+// UpdateAgentRunTranscript writes a resumed conversation's transcript back to
+// the newest stored run of one scout (the agent chat, group 3e). It is an
+// optional capability: callers type-assert it, so the Service interface and
+// its fakes stay unchanged.
+func (p *Postgres) UpdateAgentRunTranscript(ctx context.Context, sessionID string, turn int, agent string, run store.AgentRun) error {
+	s, err := p.store()
+	if err != nil {
+		return err
+	}
+	return s.UpdateAgentRunTranscript(ctx, sessionID, turn, agent, run)
+}
+
+// UpdateAgentRunTranscript updates one in-memory scout run in place.
+func (m *Memory) UpdateAgentRunTranscript(_ context.Context, sessionID string, turn int, agent string, run store.AgentRun) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return err
+	}
+	runs := m.agentRuns[sessionID]
+	index := -1
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].Turn == turn && runs[i].Agent == agent {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil
+	}
+	stored := runs[index]
+	stored.Transcript = append([]byte(nil), run.Transcript...)
+	stored.TokensIn, stored.TokensOut = run.TokensIn, run.TokensOut
+	stored.Status, stored.Summary, stored.Error = run.Status, run.Summary, run.Error
+	if run.EndedAt != nil {
+		stored.EndedAt = run.EndedAt
+	}
+	if run.Model != "" {
+		stored.Model = run.Model
+	}
+	if run.Effort != "" {
+		stored.Effort = run.Effort
+	}
+	runs[index] = stored
+	return nil
+}
