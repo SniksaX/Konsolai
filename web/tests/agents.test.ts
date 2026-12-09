@@ -8,9 +8,11 @@ import assert from "node:assert/strict";
 
 import {
   agentLanes,
+  agentRenameURL,
   agentRowView,
   agentStopURL,
   frameAgent,
+  markAgentRenamed,
   markAgentStopping,
   mergeAgents,
   readAgentRuns,
@@ -138,4 +140,27 @@ test("agents: malformed frames and rows are ignored", () => {
 
 test("agents: the stop route escapes its ids", () => {
   assert.equal(agentStopURL("t 1", "a1"), "/api/turns/t%201/agents/a1/cancel");
+});
+
+test("agents v0.9.0: the name from the frames shows on the row and lane, and a rename updates it", () => {
+  let agents: readonly LiveAgent[] = [];
+  agents = reduceAgents(agents, "agent_started", { agent: "a1", name: "config-loader", task: "find the config loader", started_at: "2026-12-06T10:00:00Z" }, NOW);
+  agents = reduceAgents(agents, "agent_started", { agent: "a2", task: "x" }, NOW);
+  assert.equal(agents[0]?.name, "config-loader");
+  assert.equal(agents[1]?.name, "");
+  const row = agentRowView(agents[0] as LiveAgent, NOW, true);
+  assert.equal(row.name, "config-loader");
+  assert.equal(row.canRename, true);
+  assert.equal(agentRowView(agents[0] as LiveAgent, NOW, false).canRename, false);
+  assert.equal(agentLanes(agents)[0]?.label, "config-loader · find the config loader");
+  assert.equal(agentLanes(agents)[1]?.label, "a2 · x");
+  agents = markAgentRenamed(agents, "a1", "reader");
+  assert.equal(agents[0]?.name, "reader");
+  assert.equal(markAgentRenamed(agents, "a9", "x"), agents);
+  // agent_ended carries the current name; a frame without one keeps it.
+  agents = reduceAgents(agents, "agent_ended", { agent: "a1", name: "loader", status: "done" }, NOW);
+  assert.equal(agents[0]?.name, "loader");
+  agents = reduceAgents(agents, "agent_ended", { agent: "a2", status: "done" }, NOW);
+  assert.equal(agents[1]?.name, "");
+  assert.equal(agentRenameURL("t/1", "a1"), "/api/turns/t%2F1/agents/a1/rename");
 });
