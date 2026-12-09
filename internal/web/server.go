@@ -108,6 +108,10 @@ type Options struct {
 	Token     string    // tests; empty generates one
 	Dist      fs.FS     // tests; nil uses the embedded build
 	StartTurn StartTurn // nil keeps the turn endpoints at 501
+	// StartAgentTurn runs one stored agent's follow-up on a new turn of its
+	// session (group 3f). Nil keeps POST
+	// /api/sessions/{session}/agents/{agent}/messages at 501.
+	StartAgentTurn AgentTurnFunc
 
 	// StatusProbe is the per-model probe behind GET /api/status. The entry
 	// wires it to the same endpoint probe the terminal welcome uses; a nil
@@ -741,11 +745,20 @@ type fileChangeJSON struct {
 }
 
 func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	// Group 3f: POST /api/sessions/{session}/agents/{agent}/messages resumes a
+	// stored agent on a new turn of the session.
+	if cut := strings.Index(id, "/agents/"); cut > 0 {
+		agent, action, ok := strings.Cut(id[cut+len("/agents/"):], "/")
+		if ok && action == "messages" {
+			s.agentSessionMessageHTTP(w, r, id[:cut], agent)
+			return
+		}
+	}
 	if r.Method != http.MethodGet || s.opts.Sessions == nil {
 		http.NotFound(w, r)
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
 	if strings.HasSuffix(id, "/trajectory") {
 		s.trajectory(w, r, strings.TrimSuffix(id, "/trajectory"))
 		return
