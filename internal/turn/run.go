@@ -33,6 +33,11 @@ import (
 // body keeps its historical control flow; the terminal sink is silent for these
 // two events, so the bytes are unchanged.
 func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
+	// Turns on one runner are serialized: the turn-scoped fields (Profile,
+	// the last* memory, LastWindow, the escalation flags) are written and read
+	// by the running turn only; agents run with their own state.
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
 	// One immutable profile per turn: the service snapshot is copied and the
 	// turn never re-reads the file, so a live change applies from the next turn.
 	if r.Config != nil {
@@ -179,6 +184,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			thinkMode = ThinkNever
 		}
 	}
+	// v0.9.0 effort preset: low turns thinking off, max on; an explicit
+	// think prefix below still wins.
+	plan := effortPlanFor(r.consumeEffort(req.Effort), r.Profile)
+	r.setTurnEffort(plan.preset)
+	if plan.think != ThinkAuto {
+		thinkMode = plan.think
+	}
 	if text, hard := StripThinkPrefix(req.Text); hard {
 		req.Text = text
 		thinkMode = ThinkAlways
@@ -273,7 +285,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if thinkMode == ThinkAlways {
 		dec.Effort = intent.EffortHigh
 	}
-	if effort := intent.Effort(req.Effort); req.Effort != "" {
+	if effort := intent.Effort(req.RouterEffort); req.RouterEffort != "" {
 		switch effort {
 		case intent.EffortNone, intent.EffortLow, intent.EffortHigh:
 			dec.Effort = effort
@@ -362,12 +374,13 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	stopHeartbeat := startSessionHeartbeat(ctx, mem, sessionID)
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
-	r.trace = r.beginTrajectory(sessionID)
-	if r.trace != nil {
-		r.trace.window = r.LastWindow
+	trace := r.beginTrajectory(sessionID)
+	if trace != nil {
+		trace.window = r.LastWindow
 	}
+	r.trace.Store(trace)
 	defer r.endTrajectory()
-	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: r.trace,
+	tap := &sessionTap{inner: rec, msgs: append([]llm.Message(nil), history...), trace: trace,
 		onAction: r.storeScoutRuns(mem, sessionID)}
 	if len(tap.msgs) > 20 {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
@@ -523,6 +536,7 @@ func loadSessionByID(ctx context.Context, mem *memory.Guard, id string, cands []
 }
 
 func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx.Snapshot, facts string, history []llm.Message, rec agent.Recorder, mem *memory.Guard, sessionID string, projectID *int64, req Request, cwd string, confirmer agent.Confirmer, dec *intent.Decision, routerTime time.Duration, thinkMode ThinkMode, storedText string) (int, string, int, bool) {
+	plan := effortPlanFor(r.TurnEffort(), r.Profile)
 	if dec == nil {
 		return 1, "", 0, true
 	}
@@ -541,9 +555,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		answerClient := client
 		answerRole := "main"
-		if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
-			answerClient = fc
-			answerRole = "fast"
+		// The low preset keeps answers on the main model.
+		if !plan.mainOnly {
+			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
+				answerClient = fc
+				answerRole = "fast"
+			}
 		}
 		snap.Model = r.modelFacts(answerRole)
 		think := answerThink(dec, r.Profile.AnswerThinking(), thinkMode)
@@ -652,13 +669,15 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		// agents.enabled is true. A scout gets the parent's guard, files, web
 		// cache and tool options, and only the MCP tools this turn already
 		// passed through the parent's gates.
-		if scouts == nil && r.Profile.AgentsOn() {
-			scouts = r.beginScouts(ctx, client, r.scoutBase(scout.Config{
+		if scouts == nil && r.Profile.AgentsOn() && plan.agents {
+			base := r.scoutBase(scout.Config{
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
 				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent,
-			}, r.servingModel(ctx, client, "main")), mem, sessionID)
+			}, r.servingModel(ctx, client, "main"))
+			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
 		}
 		var scoutNames []string
 		if scouts != nil {
@@ -713,12 +732,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		case intent.Lookup:
 			cfg.Tools = reg.Named(append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)...)
 			cfg.Prompt = agent.LookupPrompt + "\n" + lang + sub
-			cfg.MaxSteps = r.Profile.MaxStepsFor("lookup")
+			cfg.MaxSteps = plan.steps(r.Profile, "lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
 		case intent.Build:
 			cfg.Prompt = agent.CodePrompt + "\n" + lang + "\n" + agent.ScopeRule + sub
-			cfg.MaxSteps = r.Profile.MaxStepsFor("build")
+			cfg.MaxSteps = plan.steps(r.Profile, "build")
 			cfg.RequirePlan = r.Profile.NeedPlan("build", false)
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("build", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteBuild
@@ -726,7 +745,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		default:
 			cfg.Prompt = agent.ActPrompt + "\n" + lang + "\n" + agent.ScopeRule + sub
 			cfg.RequirePlan = r.Profile.NeedPlan("act", dec.EffectiveEffort() == intent.EffortHigh)
-			cfg.MaxSteps = r.Profile.MaxStepsFor("act")
+			cfg.MaxSteps = plan.steps(r.Profile, "act")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("act", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
 		}
