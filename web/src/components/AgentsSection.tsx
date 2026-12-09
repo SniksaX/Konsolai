@@ -2,11 +2,13 @@ import * as React from "react";
 import type { AgentLane, AgentRowView } from "../agents";
 import { cx, formatTokens } from "../format";
 import { formatElapsed } from "../turns";
-import { IconStop } from "../icons";
+import { IconEdit, IconStop } from "../icons";
 
 export interface AgentRowsProps {
   readonly rows: readonly AgentRowView[];
   readonly onStop: (agentId: string) => void;
+  /** v0.9.0: rename one agent of the running turn; no handler, no Rename. */
+  readonly onRename?: (agentId: string, name: string) => void;
 }
 
 /**
@@ -14,7 +16,9 @@ export interface AgentRowsProps {
  * row per scout with its status, time, tokens and steps, and Stop while it
  * runs. Stopping one scout leaves the main agent and the other scouts going.
  */
-export function AgentRows({ rows, onStop }: AgentRowsProps): React.ReactElement | null {
+export function AgentRows({ rows, onStop, onRename }: AgentRowsProps): React.ReactElement | null {
+  const [editing, setEditing] = React.useState<string | null>(null);
+  const [draft, setDraft] = React.useState("");
   if (rows.length === 0) {
     return null;
   }
@@ -34,6 +38,34 @@ export function AgentRows({ rows, onStop }: AgentRowsProps): React.ReactElement 
           <span className="agent-row__body">
             <span className="agent-row__head">
               <span className="agent-row__id">{row.id}</span>
+              {editing === row.id && onRename !== undefined ? (
+                <input
+                  className="agent-row__name-input"
+                  aria-label={`New name for scout ${row.id}`}
+                  value={draft}
+                  maxLength={32}
+                  autoFocus
+                  onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                    setDraft(event.target.value);
+                  }}
+                  onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (draft.trim().length > 0) {
+                        onRename(row.id, draft.trim());
+                      }
+                      setEditing(null);
+                    } else if (event.key === "Escape") {
+                      setEditing(null);
+                    }
+                  }}
+                  onBlur={() => {
+                    setEditing(null);
+                  }}
+                />
+              ) : row.name.length > 0 ? (
+                <span className="agent-row__name">{row.name}</span>
+              ) : null}
               <span className="agent-row__task">{row.title}</span>
             </span>
             <span className="agent-row__meta">
@@ -43,6 +75,20 @@ export function AgentRows({ rows, onStop }: AgentRowsProps): React.ReactElement 
               <span>{row.steps === 1 ? "1 step" : `${row.steps} steps`}</span>
             </span>
           </span>
+          {row.canRename && onRename !== undefined && editing !== row.id ? (
+            <button
+              type="button"
+              className="icon-button agent-row__rename"
+              onClick={() => {
+                setDraft(row.name);
+                setEditing(row.id);
+              }}
+              aria-label={`Rename scout ${row.id}`}
+              title="Rename this scout"
+            >
+              <IconEdit />
+            </button>
+          ) : null}
           {row.canStop || row.stopping ? (
             <button
               type="button"
