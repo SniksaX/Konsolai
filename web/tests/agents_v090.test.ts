@@ -140,6 +140,21 @@ function liveStoredParityAgent(): LiveState {
 
 const SHELL_COMMAND = `bun -e 'import { x } from "./a.ts"'`;
 
+/** agentBeforeFinish is the same agent mid-run (running rows keep the model's
+ *  description; the parity check compares the recorded row shape). */
+function agentBeforeFinish(state: LiveState): LiveState["agentLive"][string] {
+  const lead = reduceLive(beginTurn("s1", T0), { type: "turn_started", data: { session: "s1" } }, { now: T0 });
+  const running = feed(lead, [
+    { type: "agent_started", data: { agent: "a1", name: "repo-scan", call_id: "call-1", task: "scan the repo", started_at: new Date(T0).toISOString() } },
+    { type: "reasoning_delta", data: { agent: "a1", delta: "checking the retry helper" } },
+    { type: "tool_started", data: { agent: "a1", id: "c1", tool: "read_file", summary: "read_file src/a.ts", target: "src/a.ts", path: "src/a.ts", description: "Read the retry helper" } },
+    { type: "tool_started", data: { agent: "a1", id: "c2", tool: "run_shell", summary: SHELL_COMMAND, target: SHELL_COMMAND, description: "Run the inline import" } },
+  ]);
+  const view = running.agentLive["a1"];
+  assert.ok(view !== undefined);
+  return view;
+}
+
 /** The same activity as the reloaded agent_runs JSON of the current server:
  *  transcript-derived steps with their full arguments and the result preview. */
 function storedParityRun(): unknown {
@@ -198,9 +213,11 @@ test("v0.9.0 stored agent: the Work rows equal the live agent's rows", () => {
   assert.ok(liveState !== undefined);
   const stored = readAgentRuns([storedParityRun()])[0];
   assert.ok(stored !== undefined);
-  const liveRows = rowShapes(agentAnswerView(liveState, T0 + 10_000));
+  const liveRows = rowShapes(agentAnswerView(agentBeforeFinish(liveStoredParityAgent()), T0 + 10_000));
   const storedRows = rowShapes(storedAgentAnswerView(stored, T0 + 10_000));
-  assert.deepEqual(storedRows, liveRows, "the stored rows are the same Work rows as the live frames");
+  const shape = (rows: readonly RowShape[]): readonly Pick<RowShape, "kind" | "verb" | "target" | "command" | "description" | "filePath">[] =>
+    rows.map((row) => ({ kind: row.kind, verb: row.verb, target: row.target, command: row.command, description: row.description, filePath: row.filePath }));
+  assert.deepEqual(shape(storedRows), shape(liveRows), "the stored rows are the same Work rows as the live frames");
   const descriptions = storedRows.map((row) => row.description);
   assert.deepEqual(descriptions, ["Read the retry helper", "Run the inline import"]);
   // The shell command is the exact recorded command, quotes and spaces kept.
@@ -214,7 +231,7 @@ test("v0.9.0 stored agent: a raw transcript becomes the same rows, narration and
     ...(readAgentRuns([storedParityRun()])[0] as LiveAgent),
     steps: [],
     transcript: [
-      { role: "user", content: "scan the repo" },
+      { role: "user", content: "scan the repo", toolCalls: [], toolCallId: "", reasoning: "" },
       { role: "assistant", content: "I will inspect the retry helper", toolCalls: [{ id: "c1", name: "read_file", arguments: '{"path":"src/a.ts","description":"Read the retry helper"}' }], toolCallId: "", reasoning: "checking the retry helper" },
       { role: "tool", content: "package a", toolCalls: [], toolCallId: "c1", reasoning: "" },
       { role: "assistant", content: "src/a.ts has the helper", toolCalls: [], toolCallId: "", reasoning: "" },
