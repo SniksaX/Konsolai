@@ -10,7 +10,8 @@ import { formatTokens } from "../format";
 import { formatElapsed } from "../turns";
 import { IconStop } from "../icons";
 import { AgentLanes } from "./AgentsSection";
-import { WorkCard } from "./ChatView";
+import { answerHtmlFromMarkdown, WorkCard } from "./ChatView";
+import { MarkdownBlock } from "./CodeBlock";
 import { TrajectoryView } from "./TrajectoryView";
 
 /** AgentViewTab is the two views inside one agent's own page. */
@@ -189,7 +190,13 @@ function AgentViewBody({
             <p className="error-line agent-view__error">{agent.error}</p>
           ) : null}
           {/* The run's final summary appears exactly once, on Chat. */}
-          {agent.summary.length > 0 ? <p className="agent-view__summary">{agent.summary}</p> : null}
+          {/* The run's final summary appears exactly once, on Chat, rendered
+              through the lead Answer's markdown path. */}
+          {agent.summary.length > 0 ? (
+            <div className="agent-view__summary markdown">
+              <MarkdownBlock html={answerHtmlFromMarkdown(agent.summary)} />
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="trajectory">
