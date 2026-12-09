@@ -322,7 +322,7 @@ func (a *scoutAction) runOne(ctx context.Context, cfg Config) Result {
 		if err != nil {
 			msg = "scout: " + redact.String(err.Error())
 		}
-		r := Run(ctx, Config{ID: cfg.ID, Names: cfg.Names, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, Sink: cfg.Sink, Depth: cfg.Depth, Now: cfg.Now})
+		r := Run(ctx, Config{ID: cfg.ID, Names: cfg.Names, Effort: cfg.Effort, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, Sink: cfg.Sink, Depth: cfg.Depth, Now: cfg.Now})
 		r.Err = msg
 		return r
 	}
