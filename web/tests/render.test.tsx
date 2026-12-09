@@ -4,9 +4,8 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
@@ -3558,7 +3557,20 @@ function renderTopBar(overrides: Record<string, unknown> = {}): string {
   );
 }
 
-const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+function findWebRoot(): string {
+  // The SSR bundle lives in a temp dir, so walk up from the runner's cwd (web)
+  // until the stylesheet entry is found.
+  let dir = process.cwd();
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (existsSync(join(dir, "src", "styles.css"))) {
+      return dir;
+    }
+    dir = dirname(dir);
+  }
+  return process.cwd();
+}
+
+const WEB_ROOT = findWebRoot();
 
 /** cssRule returns the concatenated declaration body of a top-level rule (or a
  * rule nested in a media query) from web/src/styles.css. */
