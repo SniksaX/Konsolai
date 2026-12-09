@@ -26,13 +26,21 @@ type ScoutStopAttacher interface {
 	AttachScoutStop(stop func(agent string) bool)
 }
 
-// agentsConcurrency is the endpoint request limit of the main client: the
-// main model's max_concurrent while agents are enabled, else 0 (no limiter).
+// ScoutRenameAttacher is implemented by a sink that can rename one agent of
+// the session (the web page's rename route). The runner hands it the rename
+// function when the scout tool is offered.
+type ScoutRenameAttacher interface {
+	AttachScoutRename(rename func(agent, name string) (string, error))
+}
+
+// agentsConcurrency is the host default of the main endpoint's request limit
+// while agents are enabled, else 0 (no limiter). agents.max_parallel and the
+// server's slot count take precedence inside the client.
 func (r *Runner) agentsConcurrency() int {
 	if !r.Profile.AgentsOn() {
 		return 0
 	}
-	return r.Profile.MaxConcurrentFor(strings.TrimSpace(r.Profile.Roles.Main))
+	return config.ParallelDefaultFor(r.Profile.MainEndpoint())
 }
 
 // scoutClientFactory builds each scout's own client. The main model reuses the
@@ -60,7 +68,10 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 		}
 		c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 		c.SetRuntime(r.Runtime)
-		c.SetConcurrency(prof.MaxConcurrentFor(name))
+		c.SetConcurrency(config.ParallelDefaultFor(m.Endpoint))
+		c.SetMaxParallel(prof.AgentsMaxParallel())
+		c.SetStickySlots(prof.StickySlotsMode())
+		c.AsAgent()
 		return c, nil
 	}
 }
@@ -105,13 +116,45 @@ func (r *Runner) beginScouts(ctx context.Context, main *llm.Client, base scout.C
 	t := scout.NewTurn(base, r.scoutClientFactory(main), r.Profile.AgentsMaxPerTurn())
 	r.scoutMu.Lock()
 	t.SetIDBase(r.scoutNamesUsed(ctx, mem, sessionID))
+	names := r.agentNamesLocked(sessionID)
+	t.SetNames(names)
 	r.scoutSession = sessionID
 	r.scoutTurn = t
 	r.scoutMu.Unlock()
 	if a, ok := r.Sink.(ScoutStopAttacher); ok {
 		a.AttachScoutStop(t.Stop)
 	}
+	if a, ok := r.Sink.(ScoutRenameAttacher); ok {
+		a.AttachScoutRename(names.Rename)
+	}
 	return t
+}
+
+// agentNamesLocked is the session's agent name set, made on first use. The
+// caller holds scoutMu.
+func (r *Runner) agentNamesLocked(sessionID string) *scout.AgentNames {
+	if r.scoutNames == nil {
+		r.scoutNames = map[string]*scout.AgentNames{}
+	}
+	n := r.scoutNames[sessionID]
+	if n == nil {
+		n = scout.NewAgentNames()
+		r.scoutNames[sessionID] = n
+	}
+	return n
+}
+
+// RenameScout renames one agent of the current (or last) session: /agents
+// rename. The name is slugged and must be unique in the session; the id
+// stays the key. Names live in memory only.
+func (r *Runner) RenameScout(id, name string) (string, error) {
+	if r == nil {
+		return "", scout.ErrNoAgent
+	}
+	r.scoutMu.Lock()
+	n := r.scoutNames[r.scoutSession]
+	r.scoutMu.Unlock()
+	return n.Rename(id, name)
 }
 
 // endScouts keeps the finished turn's results for /agents and drops the turn.
@@ -152,7 +195,12 @@ func (r *Runner) Scouts() (running, finished []scout.Result) {
 	if r.scoutTurn != nil {
 		return r.scoutTurn.Running(), r.scoutTurn.Results()
 	}
-	return nil, append([]scout.Result(nil), r.scoutLast...)
+	last := append([]scout.Result(nil), r.scoutLast...)
+	names := r.scoutNames[r.scoutSession]
+	for i := range last {
+		last[i].Name = names.Name(last[i].ID)
+	}
+	return nil, last
 }
 
 // storeScoutRuns persists the scouts behind one stored parent "scout" action.
@@ -174,7 +222,7 @@ func (r *Runner) storeScoutRuns(mem *memory.Guard, sessionID string) func(contex
 		if svc == nil || sessionID == "" || len(results) == 0 {
 			return
 		}
-		turnNo := r.trace.turnNumber(ctx)
+		turnNo := r.trace.Load().turnNumber(ctx)
 		ictx, cancel := mem.Isolated(ctx)
 		defer cancel()
 		for _, res := range results {
