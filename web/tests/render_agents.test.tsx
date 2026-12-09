@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { AgentLanes, AgentRows } from "../src/components/AgentsSection";
+import { AgentLanes, AgentMirror, AgentPopover, AgentRows } from "../src/components/AgentsSection";
+import { RightPanel } from "../src/components/RightPanel";
 import { AgentView } from "../src/components/AgentView";
 import { readAgentRuns } from "../src/agents";
 import type { AgentLane, AgentRowView } from "../src/agents";
@@ -179,4 +180,79 @@ test("WEB-33 agents-3b: Chat and Trajectory tabs, with the agent filter preset",
   assert.match(traj, /value="a1"[^>]*selected/);
   assert.match(traj, /repo-scan \(a1\)/);
   assert.doesNotMatch(traj, /src\/a\.ts has the helper/, "the summary stays on Chat only");
+});
+
+
+// v0.9.0 3b: compact mirror, inline rename and the agent Trajectory preset.
+const LIVE_AGENT = {
+  id: "a1", name: "repo-scan", task: "scan the repo for retry timers", effort: "high", status: "done",
+  stopping: false, durationMs: 3000, tokensIn: 1200, tokensOut: 300, startedAtMs: null,
+  error: "", summary: "found 2 timers", steps: [], transcript: [],
+} as never;
+
+test("v0.9.0 3b the popover row renames the agent inline via the existing action", () => {
+  const rows: readonly AgentRowView[] = [{ ...(ROWS[0] as AgentRowView), name: "repo-scan", canRename: true, tokens: 12000, elapsedMs: 388000 }];
+  const editing = renderToString(
+    React.createElement(AgentPopover, {
+      groups: [{ key: "live", label: "This turn", rows }],
+      onOpen: () => undefined, onStop: () => undefined, onRename: () => undefined, initialRenameId: "a1",
+    } as never),
+  );
+  assert.match(editing, /agent-popover-row__rename-input/);
+  assert.match(editing, /value="repo-scan"/);
+  assert.match(editing, /aria-label="Save agent name"/);
+  assert.match(editing, /aria-label="Cancel agent rename"/);
+  const closed = renderToString(
+    React.createElement(AgentPopover, {
+      groups: [{ key: "live", label: "This turn", rows }],
+      onOpen: () => undefined, onStop: () => undefined, onRename: () => undefined,
+    } as never),
+  );
+  assert.match(closed, /aria-label="Rename agent repo-scan"/);
+  assert.equal(closed.includes("agent-popover-row__rename-input"), false);
+  const locked = renderToString(
+    React.createElement(AgentMirror, {
+      rows: [{ ...(ROWS[0] as AgentRowView), canRename: false, name: "locked" }],
+      onStop: () => undefined, onRename: () => undefined, onOpen: () => undefined,
+    } as never),
+  );
+  assert.equal(locked.includes("agent-popover-row__rename"), false);
+});
+
+test("v0.9.0 3b the right panel mirrors the compact popover rows", () => {
+  const agents: readonly AgentRowView[] = [
+    { ...(ROWS[0] as AgentRowView), name: "repo-scan", tokens: 12000, elapsedMs: 388000, step: "read src/db.ts" },
+    { ...(ROWS[1] as AgentRowView), name: "deps-check", status: "running", statusLabel: "running", canStop: true, tokens: 300, elapsedMs: 900 },
+  ];
+  const html = renderToString(
+    React.createElement(RightPanel, {
+      open: true, plan: null, live: undefined, views: [], agents,
+      onFocus: () => undefined, onStop: () => undefined, onStopAgent: () => undefined,
+      onRenameAgent: () => undefined, onOpenAgent: () => undefined, onClose: () => undefined,
+    } as never),
+  );
+  assert.match(html, /agent-mirror/);
+  assert.match(html, /agent-popover-row/);
+  assert.match(html, /agent-dot--running/);
+  assert.match(html, /agent-popover-row__tokens/);
+  assert.match(html, /agent-popover-row__time/);
+  assert.match(html, /agent-popover-row__chevron/);
+  assert.equal((html.match(/aria-label="Stop agent/g) ?? []).length, 1, "Stop only on the running row");
+  assert.equal(html.includes("agent-list"), false, "the old full rows are replaced");
+});
+
+test("v0.9.0 3b the agent Trajectory tab presets the filter to that agent", () => {
+  const event = (id: string, agent: string, summary: string): TrajectoryEvent =>
+    ({ id, kind: "TOOL", lane: "tools", summary, detail: null, start: null, duration_ms: null, tokens: null, result: "ok", agent } as never);
+  const trajectory: TrajectoryResponse = { events: [event("e1", "a1", "AGENT_ONE_EVENT"), event("e2", "a2", "OTHER_AGENT_EVENT")] } as never;
+  const html = renderToString(
+    React.createElement(AgentView, {
+      agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined,
+      session: { id: "s", cwd: "/tmp/work", title: "shop" }, trajectory,
+      trajectoryLoading: false, trajectoryError: null, onRefreshTrajectory: () => undefined,
+      agentNames: { a1: "repo-scan", a2: "deps-check" }, initialTab: "trajectory",
+    } as never),
+  );
+  assert.match(html, /AGENT_ONE_EVENT/);
+  assert.doesNotMatch(html, /OTHER_AGENT_EVENT/);
 });
