@@ -846,6 +846,45 @@ function AnswerPanel({
   );
 }
 
+
+/** answerHtmlFromMarkdown renders agent-owned plain markdown (final summary,
+ *  generated answer, warning text) as the same sanitised HTML shape the lead
+ *  Answer panel consumes: escaped text, paragraphs, fenced code blocks, inline
+ *  code and bold. Lead answers keep their server markdown HTML unchanged. */
+export function answerHtmlFromMarkdown(text: unknown): string {
+  const value = typeof text === "string" ? text : "";
+  if (value.trim().length === 0) {
+    return "";
+  }
+  const escape = (part: string): string =>
+    part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = (part: string): string =>
+    escape(part)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br/>");
+  const blocks = value.split("```");
+  const out: string[] = [];
+  blocks.forEach((block, index) => {
+    if (index % 2 === 1) {
+      const newline = block.indexOf("\n");
+      const language = newline >= 0 ? block.slice(0, newline).trim() : "";
+      const code = newline >= 0 ? block.slice(newline + 1) : block;
+      const languageClass = language.length > 0 ? ` class="language-${escape(language)}"` : "";
+      out.push(`<pre><code${languageClass}>${escape(code.replace(/\n$/, ""))}</code></pre>`);
+      return;
+    }
+    for (const paragraph of block.split(/\n{2,}/)) {
+      const trimmed = paragraph.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      out.push(`<p>${inline(trimmed)}</p>`);
+    }
+  });
+  return out.join("");
+}
+
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
   const items = safeArray(notices).filter(
     (notice): notice is NoticeData => notice !== null && typeof notice === "object" && safeText(notice.text).length > 0,
@@ -1548,9 +1587,10 @@ export function WorkCard({
   );
 }
 
-function AnswerFooter({
+export function AnswerFooter({
   facts,
-  last,
+  last = false,
+  generated = false,
   onCopy,
   onRegenerate,
   regenerating = false,
@@ -1558,13 +1598,20 @@ function AnswerFooter({
   onOpenTrajectory,
 }: {
   readonly facts: AnswerFooterFacts;
-  readonly last: boolean;
+  readonly last?: boolean;
+  /** A generated fallback summary: never show a fake zero provider-stats line. */
+  readonly generated?: boolean;
   readonly onCopy: (value: string) => void;
   readonly onRegenerate: () => void;
   readonly regenerating?: boolean;
   readonly regenerateUnavailable?: boolean;
   readonly onOpenTrajectory: () => void;
 }): React.ReactElement {
+  const noProviderCall =
+    (facts.promptTokens === null || facts.promptTokens === 0) &&
+    (facts.completionTokens === null || facts.completionTokens === 0) &&
+    (facts.durationLabel === "0ms" || facts.durationLabel === "");
+  const showProviderStats = !(generated && noProviderCall);
   return (
     <footer className="answer-footer" aria-label="Answer details">
       <button type="button" className="button button--ghost button--small" onClick={() => onCopy(facts.markdownSource)}>
@@ -1587,9 +1634,13 @@ function AnswerFooter({
       </button>
       <span className="answer-footer__facts">
         {facts.model.length > 0 ? <span className="answer-footer__model">{facts.model}</span> : null}
-        {facts.promptTokens !== null ? <span>{formatTokens(facts.promptTokens)} prompt</span> : null}
-        {facts.completionTokens !== null ? <span>{formatTokens(facts.completionTokens)} completion</span> : null}
-        <span>{facts.durationLabel}</span>
+        {showProviderStats ? (
+          <>
+            {facts.promptTokens !== null ? <span>{formatTokens(facts.promptTokens)} prompt</span> : null}
+            {facts.completionTokens !== null ? <span>{formatTokens(facts.completionTokens)} completion</span> : null}
+            <span>{facts.durationLabel}</span>
+          </>
+        ) : null}
         {facts.time.length > 0 ? <span>{facts.time}</span> : null}
       </span>
     </footer>
@@ -2516,7 +2567,7 @@ export function ChatView({
                 regenerateUnavailable={regenerateUnavailable}
                 turnActive={turn.running}
                 text={turn.answerHtml !== null ? plainText(turn.answerHtml) : turn.answerText}
-                html={turn.answerHtml}
+                html={turn.answerHtml !== null ? turn.answerHtml : turn.answerGenerated ? answerHtmlFromMarkdown(turn.answerText) : null}
                 streaming={turn.streaming}
                 onCopy={copyValue}
                 onRegenerate={onRegenerate}
@@ -2528,6 +2579,7 @@ export function ChatView({
               <AnswerFooter
                 facts={turn.footer}
                 last={turn.last && !turn.answerGenerated}
+                generated={turn.answerGenerated}
                 onCopy={copyValue}
                 onRegenerate={onRegenerate}
                 regenerating={regenerating}
