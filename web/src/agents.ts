@@ -523,6 +523,11 @@ export function agentRenameURL(turnId: string, agentId: string): string {
   return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/rename`;
 }
 
+/** agentMessageURL is the agent-chat follow-up route (group 3e; backend TBD). */
+export function agentMessageURL(turnId: string, agentId: string): string {
+  return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/messages`;
+}
+
 /** One clickable agent in the lead's chat row (v0.9.0). */
 export interface AgentChatItem {
   readonly id: string;
