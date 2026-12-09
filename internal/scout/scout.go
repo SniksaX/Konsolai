@@ -100,6 +100,12 @@ type Config struct {
 	MaxSteps      int
 	SummaryTokens int
 	Temperature   float64
+	// History is a resumed conversation before Task: the agent chat continues
+	// a finished agent by replaying its stored transcript.
+	History []llm.Message
+	// Inbox returns user messages queued while the scout runs (the agent
+	// chat's follow-ups); the loop delivers them at the next step boundary.
+	Inbox func() []string
 	// ToolChoiceMode is the model's forced tool mode (named, required, auto).
 	ToolChoiceMode string
 	Serving        agent.Model
@@ -312,28 +318,30 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		prompt += "\n" + cfg.Lang
 	}
 	acfg := agent.Config{
-		Client:         client,
-		Tools:          Registry(cfg),
-		Confirmer:      &Confirmer{},
-		Out:            io.Discard,
-		Err:            io.Discard,
-		MaxSteps:       steps,
-		ThinkingPolicy: agent.ThinkOff,
-		Prompt:         prompt,
-		Temperature:    cfg.Temperature,
-		Recorder:       rec,
-		AutoApprove:    false,
-		Approve:        "ask",
-		Intent:         "lookup",
-		HideStats:      true,
-		Plain:          true,
-		Guard:          cfg.Guard,
-		Sink:           out,
-		CallTrace:      callTrace,
-		ToolChoiceMode: cfg.ToolChoiceMode,
-		Serving:        cfg.Serving,
-		Stats:          &agent.Stats{},
-		Now:            cfg.Now,
+		Client:          client,
+		Tools:           Registry(cfg),
+		Confirmer:       &Confirmer{},
+		Out:             io.Discard,
+		Err:             io.Discard,
+		MaxSteps:        steps,
+		ThinkingPolicy:  agent.ThinkOff,
+		Prompt:          prompt,
+		Temperature:     cfg.Temperature,
+		History:         cfg.History,
+		PendingMessages: cfg.Inbox,
+		Recorder:        rec,
+		AutoApprove:     false,
+		Approve:         "ask",
+		Intent:          "lookup",
+		HideStats:       true,
+		Plain:           true,
+		Guard:           cfg.Guard,
+		Sink:            out,
+		CallTrace:       callTrace,
+		ToolChoiceMode:  cfg.ToolChoiceMode,
+		Serving:         cfg.Serving,
+		Stats:           &agent.Stats{},
+		Now:             cfg.Now,
 	}
 	err := agent.Run(ctx, acfg, cfg.System, cfg.Task)
 	_, _, overBudget := use.totals()
