@@ -14,13 +14,18 @@ export function fillBucket(fill: number): number {
  * turn's too) and how full the context is. A value nobody reported is left
  * out rather than shown as zero.
  */
-export function StatusBar({ view }: { readonly view: StatusView }): React.ReactElement {
+export function StatusBar({ view, effort }: { readonly view: StatusView; readonly effort?: string }): React.ReactElement {
   const fill = view.contextFill;
   return (
     <div className="status-bar" role="status" aria-label="Session status">
       <span className="status-bar__item">
         {view.turns} turn{view.turns === 1 ? "" : "s"}
       </span>
+      {effort !== undefined && effort.length > 0 ? (
+        <span className="status-bar__item status-bar__effort" title="Effort preset of the next turn (v0.9.0)">
+          effort {effort}
+        </span>
+      ) : null}
       <span className="status-bar__item">
         {view.steps} step{view.steps === 1 ? "" : "s"}
       </span>
