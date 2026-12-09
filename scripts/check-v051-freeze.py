@@ -9,9 +9,11 @@ line or the schema 9 -> 11 pin:
   internal/commands/testdata/set_menu.golden
   internal/config/recordings_batch3_data_test.go
   internal/store/report_test.go
-No other testdata or recording file may be modified, and migrations 0001-0009
-must be untouched (only the additive 0010 and 0011 may be added). v0.8.0 also
-pins the agents.* setting lines in the same files.
+No other testdata or recording file may be modified except the re-recorded
+files listed below with their reason. The base has 9 migrations: 0001-0009
+must be untouched, and the 12 later ones (0010-0021, 21 in all) may only be
+added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
+agents.* setting lines in the same files.
 """
 import re
 import subprocess
@@ -239,6 +241,11 @@ def main() -> int:
             # v0.8.3: one additive, nullable migration is explicitly pinned
             # here. It only adds llm_calls.cached_tokens; nothing else changes.
             "internal/store/migrations/0020_llm_call_cached_tokens.sql",
+            # v0.9.0 agents: one additive migration is explicitly pinned here.
+            # It creates agent_tasks and adds three nullable text columns
+            # (agent_runs.name, agent_runs.effort, llm_calls.agent); no
+            # existing column changes.
+            "internal/store/migrations/0021_agent_tasks.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
