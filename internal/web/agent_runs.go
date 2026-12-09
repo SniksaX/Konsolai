@@ -33,7 +33,11 @@ type agentStepJSON struct {
 }
 
 type agentRunJSON struct {
-	Agent      string          `json:"agent"`
+	Agent string `json:"agent"`
+	// Name and Effort are the agent's name and preset (v0.9.0); absent on
+	// rows stored before them.
+	Name       string          `json:"name,omitempty"`
+	Effort     string          `json:"effort,omitempty"`
 	CallID     string          `json:"call_id"`
 	Turn       int             `json:"turn"`
 	Task       string          `json:"task"`
@@ -59,7 +63,7 @@ func agentRunRows(runs []store.AgentRun, workspace string) []agentRunJSON {
 		row := agentRunJSON{
 			// Masked again on the way out: a row stored before the task was
 			// masked at write time must not reach the page raw.
-			Agent: run.Agent, CallID: run.ToolCallID, Turn: run.Turn, Task: redact.String(run.Task),
+			Agent: run.Agent, Name: redact.String(run.Name), Effort: run.Effort, CallID: run.ToolCallID, Turn: run.Turn, Task: redact.String(run.Task),
 			Status: run.Status, Model: run.Model, TokensIn: run.TokensIn, TokensOut: run.TokensOut,
 			StartedAt: run.StartedAt.UTC().Format(time.RFC3339Nano),
 			Summary:   redact.String(run.Summary), Error: redact.String(run.Error),
