@@ -29,6 +29,7 @@ import { readThemes } from "../src/theme";
 import { ErrorBoundary, ErrorCard } from "../src/components/ErrorBoundary";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
+import { agentPopoverKeyAction, nextAgentPopoverIndex } from "../src/components/AgentsSection";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { ApiClient, ApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "../src/api";
 import { readCommandResult } from "../src/commands";
@@ -3510,4 +3511,97 @@ test("WEB-33b both exact commands survive into the real Work and Commands text",
   // The expected texts kept the outer single quotes and the $var exactly.
   assert.equal(bun, `bun -e 'import { x } from "./a.ts"'`);
   assert.equal(tmp, `TMPROOT="$tmp" bun x`);
+});
+
+
+// ---------------------------------------------------------------------------
+// v0.9.0 3b part A: top-bar agents chip and popover.
+// ---------------------------------------------------------------------------
+
+const AGENT_RUNNING = {
+  id: "a-running", name: "repo-scan", title: "scan the repo for retry timers", effort: "high",
+  step: "reading internal/upload/worker.go", status: "running", statusLabel: "running",
+  elapsedMs: 388_000, tokens: 12_000, steps: 4, canStop: true, stopping: false, canRename: true,
+} as const;
+const AGENT_DONE = {
+  id: "a-done", name: "deps-check", title: "check dependency versions", effort: "",
+  step: "done: no changes", status: "done", statusLabel: "done",
+  elapsedMs: 61_000, tokens: 3_400, steps: 2, canStop: false, stopping: false, canRename: false,
+} as const;
+const AGENT_OLD = {
+  id: "a-old", name: "old-scout", title: "older audit", effort: "",
+  step: "recorded earlier", status: "failed", statusLabel: "failed",
+  elapsedMs: 5_000, tokens: 100, steps: 1, canStop: false, stopping: false, canRename: false,
+} as const;
+
+function renderTopBar(overrides: Record<string, unknown> = {}): string {
+  return renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: true,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+      agentGroups: [
+        { key: "live", label: "This turn", rows: [AGENT_RUNNING, AGENT_DONE] },
+        { key: "earlier", label: "Earlier", rows: [AGENT_OLD] },
+      ],
+      onOpenAgent: () => undefined,
+      onStopAgent: () => undefined,
+      ...overrides,
+    } as never),
+  );
+}
+
+test("v0.9.0 the agents chip shows the count and a spinner only with agents", () => {
+  const without = renderToString(
+    React.createElement(TopBar, {
+      bootstrap: BOOTSTRAP,
+      session: SESSION,
+      tab: "chat",
+      turnActive: false,
+      onTab: () => undefined,
+      onToggleSidebar: () => undefined,
+      onNewSession: () => undefined,
+    } as never),
+  );
+  assert.equal(without.includes("topbar__agents-chip"), false);
+  const chip = renderTopBar();
+  assert.match(chip, /3(<!-- -->)? agents/);
+  assert.match(chip, /topbar__agents-spinner/);
+  const idle = renderTopBar({ agentGroups: [{ key: "live", label: "This turn", rows: [AGENT_DONE] }] });
+  assert.match(idle, /1(<!-- -->)? agent/);
+  assert.equal(idle.includes("topbar__agents-spinner"), false);
+});
+
+test("v0.9.0 the agents popover lists newest-first rows with dots, tokens, time and Stop", () => {
+  const html = renderTopBar({ initialAgentsOpen: true });
+  assert.match(html, /role="listbox"[^>]*aria-label="Agents"/);
+  assert.match(html, /role="option"/);
+  assert.ok(html.indexOf("a-running") < html.indexOf("a-done"), "newest row first");
+  for (const dot of ["agent-dot--running", "agent-dot--done"]) {
+    assert.ok(html.includes(dot), dot);
+  }
+  assert.match(html, /12k/);
+  assert.match(html, /6m 28s/);
+  assert.equal((html.match(/aria-label="Stop agent/g) ?? []).length, 1, "Stop only on the running row");
+  // Older turns stay under the collapsed Earlier group.
+  assert.match(html, /Earlier \(1\)/);
+  assert.equal(html.includes("old-scout"), false);
+  // The chip is the popover's focus return target.
+  assert.match(html, /aria-controls="topbar-agents-popover"/);
+});
+
+test("v0.9.0 the agents popover keyboard helpers wrap and open", () => {
+  assert.equal(agentPopoverKeyAction("ArrowDown"), "next");
+  assert.equal(agentPopoverKeyAction("ArrowUp"), "previous");
+  assert.equal(agentPopoverKeyAction("Enter"), "open");
+  assert.equal(agentPopoverKeyAction("Escape"), "none");
+  assert.equal(nextAgentPopoverIndex(-1, 3, "next"), 0);
+  assert.equal(nextAgentPopoverIndex(2, 3, "next"), 0);
+  assert.equal(nextAgentPopoverIndex(0, 3, "previous"), 2);
+  assert.equal(nextAgentPopoverIndex(-1, 0, "next"), -1);
+  assert.equal(nextAgentPopoverIndex(1, 3, "open"), 1);
 });
