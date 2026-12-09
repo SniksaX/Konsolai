@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
+import { AgentView } from "./components/AgentView";
 import { DEFAULT_EFFORT } from "./effort";
 import type { EffortPreset } from "./effort";
 import { agentLanes, agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
@@ -171,6 +172,7 @@ import {
   settleStoredTurn,
   tickLive,
   visibleTrajectory,
+  liveAgentTrajectory,
 } from "./live";
 import type { LiveState } from "./live";
 import { isRecord } from "./live";
@@ -372,6 +374,8 @@ export function App(): React.ReactElement {
   const [trajectoryLoading, setTrajectoryLoading] = React.useState(false);
   const [trajectoryError, setTrajectoryError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>("chat");
+  // v0.9.0: the agent whose own view replaces the lead's chat; null is the lead.
+  const [agentViewId, setAgentViewId] = React.useState<string | null>(null);
   // WEB-27 P1: above the breakpoint the in-flow sidebar starts open unless the
   // user explicitly closed it; at/below it starts closed as the overlay.
   const [sidebarOpen, setSidebarOpen] = React.useState(() =>
@@ -624,6 +628,16 @@ export function App(): React.ReactElement {
   // v0.8: the session's stored scouts plus the running turn's live scouts.
   const storedAgents = React.useMemo(() => readAgentRuns(session?.agent_runs), [session]);
   const agents = React.useMemo(() => mergeAgents(storedAgents, live.agents), [storedAgents, live.agents]);
+  const agentNames = React.useMemo(() => Object.fromEntries(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  const viewedAgent = agentViewId !== null ? [...agents].reverse().find((agent) => agent.id === agentViewId) ?? null : null;
+  React.useEffect(() => {
+    // Another session has other agents: its chat opens on the lead.
+    setAgentViewId(null);
+  }, [selectedId]);
+  const openAgent = React.useCallback((agentId: string) => {
+    setAgentViewId(agentId);
+    setTab("chat");
+  }, []);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
 
   // WEB-24 F11 / WEB-27 P5: the attention palette comes from the theme's CSS
@@ -2967,7 +2981,7 @@ export function App(): React.ReactElement {
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
-    events: visibleTrajectory(storedEvents, live.trajectory, live.turn !== null),
+    events: visibleTrajectory(storedEvents, [...live.trajectory, ...liveAgentTrajectory(live)], live.turn !== null),
   };
   // WEB-24 F12: the stored turn summary card data (no invented values).
   const turnSummary = buildTurnSummary({
@@ -3137,8 +3151,20 @@ export function App(): React.ReactElement {
                     setPickerOpen(true);
                   }}
                 />
+              ) : viewedAgent !== null ? (
+                <AgentView
+                  agent={viewedAgent}
+                  live={viewedAgent.turn === 0 ? live.agentLive[viewedAgent.id] ?? null : null}
+                  now={clock}
+                  onBack={() => {
+                    setAgentViewId(null);
+                  }}
+                  {...(turnActive ? { onStop: stopAgent } : {})}
+                />
               ) : (
                 <ChatView
+                  agents={agents}
+                  onOpenAgent={openAgent}
                   {...(selectedId === null && draftWorkspace !== null
                     ? {
                         draftWorkspace: { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
@@ -3243,6 +3269,7 @@ export function App(): React.ReactElement {
                 live={live.turn !== null}
                 now={live.turn !== null ? clock : null}
                 agentLanes={agentLanes(agents)}
+                agentNames={agentNames}
                 onRefresh={refreshTrajectory}
                 onBackToChat={() => {
                   setTab("chat");
@@ -3358,6 +3385,7 @@ export function App(): React.ReactElement {
         agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
         onStopAgent={stopAgent}
         onRenameAgent={renameAgent}
+        onOpenAgent={openAgent}
         onClose={() => {
           setOpenFile(null);
           setPanelOpen(false);
