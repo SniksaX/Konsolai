@@ -8,7 +8,7 @@ import type { FetchFile } from "./FileView";
 import { RunningList } from "./RunningIndicator";
 import { IconCheck, IconClose } from "../icons";
 import type { AgentRowView } from "../agents";
-import { AgentRows } from "./AgentsSection";
+import { AgentMirror } from "./AgentsSection";
 
 /**
  * RightPanelFile is the file view the page opens in place of the Details
@@ -136,7 +136,7 @@ export function RightPanel({
       {agents.length > 0 ? (
         <section className="right-panel__section" aria-labelledby="right-panel-agents">
           <h3 id="right-panel-agents">Agents</h3>
-          <AgentRows rows={agents} onStop={onStopAgent} onRename={onRenameAgent} {...(onOpenAgent !== undefined ? { onOpen: onOpenAgent } : {})} />
+          <AgentMirror rows={agents} onStop={onStopAgent} {...(onRenameAgent !== undefined ? { onRename: onRenameAgent } : {})} {...(onOpenAgent !== undefined ? { onOpen: onOpenAgent } : {})} />
         </section>
       ) : null}
       <section className="right-panel__section" aria-labelledby="right-panel-running">
