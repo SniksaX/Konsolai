@@ -26,8 +26,11 @@ func WantsPlanEvents(s Sink) bool {
 	return false
 }
 
-// Sink consumes one typed event stream. Implementations must be safe for the
-// single core goroutine that emits; concurrent frontends should fan out.
+// Sink consumes one typed event stream. Implementations must be safe for
+// several emitting goroutines at once: the lead and each of its agents emit
+// from their own goroutine. Events of one goroutine keep their order; events
+// of different goroutines may interleave, and frames carry Agent to tell them
+// apart.
 type Sink interface {
 	Emit(Event)
 }
