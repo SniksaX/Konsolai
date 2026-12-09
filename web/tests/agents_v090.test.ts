@@ -6,7 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { agentChatRow, agentChatText, agentRowView, readAgentRuns } from "../src/agents.ts";
-import { agentAnswerView } from "../src/conversation.ts";
+import type { LiveAgent } from "../src/agents.ts";
+import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
 import { beginTurn, liveAgentTrajectory, reduceLive } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 import { agentFilterOptions, filterEvents, DEFAULT_TRAJECTORY_FILTERS, readTrajectoryEvent } from "../src/trajectory.ts";
@@ -118,4 +119,124 @@ test("v0.9.0 a reloaded run keeps its name, effort and turn", () => {
   assert.equal(run?.step, "read_file go.mod");
   const [bad] = readAgentRuns([{ agent: "a4", effort: "turbo" }]);
   assert.equal(bad?.effort, "");
+});
+
+// ---- WEB-33 agents-3b B: stored agent Work rows -----------------------------
+
+/** The live agent view of one read and one shell call, with narration and
+ *  Thinking, as the server frames build it. */
+function liveStoredParityAgent(): LiveState {
+  const lead = reduceLive(beginTurn("s1", T0), { type: "turn_started", data: { session: "s1" } }, { now: T0 });
+  return feed(lead, [
+    { type: "agent_started", data: { agent: "a1", name: "repo-scan", call_id: "call-1", task: "scan the repo", started_at: new Date(T0).toISOString() } },
+    { type: "reasoning_delta", data: { agent: "a1", delta: "checking the retry helper" } },
+    { type: "tool_started", data: { agent: "a1", id: "c1", tool: "read_file", summary: "read_file src/a.ts", target: "src/a.ts", path: "src/a.ts", description: "Read the retry helper" } },
+    { type: "tool_finished", data: { agent: "a1", id: "c1", ok: true, duration_ns: 1.2e9 } },
+    { type: "tool_started", data: { agent: "a1", id: "c2", tool: "run_shell", summary: "bun -e 'import { x } from \"./a.ts\"'", target: "bun -e 'import { x } from \"./a.ts\"'", description: "Run the inline import" } },
+    { type: "tool_finished", data: { agent: "a1", id: "c2", ok: false, exit_code: 1, duration_ns: 5e8, error: "exit 1" } },
+    { type: "agent_ended", data: { agent: "a1", status: "done", summary: "src/a.ts has the helper", tokens_in: 10, tokens_out: 5, duration_ms: 2000 } },
+  ]);
+}
+
+const SHELL_COMMAND = `bun -e 'import { x } from "./a.ts"'`;
+
+/** The same activity as the reloaded agent_runs JSON of the current server:
+ *  transcript-derived steps with their full arguments and the result preview. */
+function storedParityRun(): unknown {
+  return {
+    agent: "a1",
+    name: "repo-scan",
+    call_id: "call-1",
+    turn: 1,
+    task: "scan the repo",
+    status: "done",
+    model: "m",
+    tokens_in: 10,
+    tokens_out: 5,
+    started_at: new Date(T0).toISOString(),
+    ended_at: new Date(T0 + 2000).toISOString(),
+    duration_ms: 2000,
+    summary: "src/a.ts has the helper",
+    steps: [
+      { call_id: "c1", tool: "read_file", target: "src/a.ts", path: "src/a.ts", arguments: '{"path":"src/a.ts","description":"Read the retry helper"}', ok: true, result_preview: "package a" },
+      { call_id: "c2", tool: "run_shell", target: SHELL_COMMAND, path: "", arguments: JSON.stringify({ cmd: SHELL_COMMAND, description: "Run the inline import" }), ok: false, result_preview: "exit_code: 1" },
+    ],
+  };
+}
+
+interface RowShape {
+  readonly kind: string;
+  readonly verb: string;
+  readonly target: string;
+  readonly command: string;
+  readonly status: string;
+  readonly description: string;
+  readonly chip: string;
+  readonly reason: string;
+  readonly exitCode: number | null;
+  readonly filePath: string;
+}
+
+function rowShapes(view: { readonly rows: readonly { readonly kind: string; readonly verb: string; readonly target: string; readonly command: string; readonly status: string; readonly description?: string; readonly chip?: string; readonly reason?: string; readonly exitCode?: number | null; readonly filePath?: string }[] }): readonly RowShape[] {
+  return view.rows.map((row) => ({
+    kind: row.kind,
+    verb: row.verb,
+    target: row.target,
+    command: row.command,
+    status: row.status,
+    description: row.description ?? "",
+    chip: row.chip ?? "",
+    reason: row.reason ?? "",
+    exitCode: row.exitCode ?? null,
+    filePath: row.filePath ?? "",
+  }));
+}
+
+test("v0.9.0 stored agent: the Work rows equal the live agent's rows", () => {
+  const live = liveStoredParityAgent();
+  const liveState = live.agentLive["a1"];
+  assert.ok(liveState !== undefined);
+  const stored = readAgentRuns([storedParityRun()])[0];
+  assert.ok(stored !== undefined);
+  const liveRows = rowShapes(agentAnswerView(liveState, T0 + 10_000));
+  const storedRows = rowShapes(storedAgentAnswerView(stored, T0 + 10_000));
+  assert.deepEqual(storedRows, liveRows, "the stored rows are the same Work rows as the live frames");
+  const descriptions = storedRows.map((row) => row.description);
+  assert.deepEqual(descriptions, ["Read the retry helper", "Run the inline import"]);
+  // The shell command is the exact recorded command, quotes and spaces kept.
+  assert.equal(storedRows[1]?.command, SHELL_COMMAND);
+  assert.equal(storedRows[1]?.exitCode, 1);
+  assert.equal(storedRows[1]?.status, "error");
+});
+
+test("v0.9.0 stored agent: a raw transcript becomes the same rows, narration and Thinking", () => {
+  const stored: LiveAgent = {
+    ...(readAgentRuns([storedParityRun()])[0] as LiveAgent),
+    steps: [],
+    transcript: [
+      { role: "user", content: "scan the repo" },
+      { role: "assistant", content: "I will inspect the retry helper", toolCalls: [{ id: "c1", name: "read_file", arguments: '{"path":"src/a.ts","description":"Read the retry helper"}' }], toolCallId: "", reasoning: "checking the retry helper" },
+      { role: "tool", content: "package a", toolCalls: [], toolCallId: "c1", reasoning: "" },
+      { role: "assistant", content: "src/a.ts has the helper", toolCalls: [], toolCallId: "", reasoning: "" },
+    ],
+  };
+  const view = storedAgentAnswerView(stored, T0 + 10_000);
+  const toolRows = view.rows.filter((row) => row.narration !== true);
+  assert.equal(toolRows.length, 1);
+  assert.equal(toolRows[0]?.kind, "read");
+  assert.equal(toolRows[0]?.target, "src/a.ts");
+  assert.equal(toolRows[0]?.description, "Read the retry helper");
+  const narration = view.rows.filter((row) => row.narration === true).map((row) => row.target);
+  assert.deepEqual(narration, ["I will inspect the retry helper"], "only the intermediate text is narration");
+  assert.equal(narration.includes("src/a.ts has the helper"), false, "the final report is not narration");
+  assert.match(view.reasoning, /checking the retry helper/);
+});
+
+test("v0.9.0 stored agent: without a live state the reduced steps still render as Work rows", () => {
+  const stored = readAgentRuns([storedParityRun()])[0];
+  assert.ok(stored !== undefined);
+  const view = storedAgentAnswerView(stored, T0 + 10_000);
+  assert.equal(view.header.running, false);
+  assert.ok(view.rows.length >= 2);
+  assert.equal(view.rows.some((row) => row.kind === "run"), true);
 });
