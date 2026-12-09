@@ -18,6 +18,10 @@
 import type { ApprovalPolicy, SessionDetail, TrajectoryResponse } from "./types.ts";
 import type { AgentLane, LiveAgent } from "./agents.ts";
 import { agentTurnViewProps } from "./agents.ts";
+import { answerFooterFacts } from "./answerView.ts";
+import { storedAgentAnswerView } from "./conversation.ts";
+import type { TurnView as LeadTurn } from "./conversation.ts";
+import { answerHtmlFromMarkdown, previewText } from "./markdown.ts";
 import type { LinkProps, TurnViewProps } from "./components/TurnView.tsx";
 import type { LiveFileChange, LiveState } from "./live.ts";
 
@@ -41,6 +45,10 @@ export interface ScopeInputs {
   readonly agentTurnId: string | null;
   readonly sendLead: (text: string, model?: string) => void;
   readonly sendAgentMessage?: (turnId: string, agentId: string, text: string) => Promise<unknown>;
+  /** Group 3f: resume a finished/reloaded agent via the session route. */
+  readonly resumeAgentMessage?: (sessionId: string, agentId: string, text: string) => Promise<unknown>;
+  /** Group 3f: report a send failure (409 another turn, 404, ...) to the page. */
+  readonly onSendError?: (error: unknown) => void;
   readonly trajectory: TrajectoryResponse | null;
   readonly agentNames: Readonly<Record<string, string>>;
   readonly copy?: (value: string) => void;
@@ -135,6 +143,67 @@ function agentScopeChanges(inputs: ScopeInputs): ScopeChangesData {
   return { session, liveChanges: [], streaming: false };
 }
 
+/** agentFollowUpTurns turns the resumed exchanges in a stored transcript into
+ *  extra lead-equivalent turns: the follow-up user message is the bubble, its
+ *  tool calls/results the Work rows and its last assistant text the Answer (the
+ *  same markdown path as the lead). The first user message is the scout brief,
+ *  already the first turn. */
+function agentFollowUpTurns(agent: LiveAgent, base: TurnViewProps, now: number, workspace: string): readonly TurnViewProps[] {
+  const messages = agent.transcript ?? [];
+  if (messages.length === 0) {
+    return [];
+  }
+  const userIndexes: number[] = [];
+  messages.forEach((message, index) => {
+    if (message.role === "user") {
+      userIndexes.push(index);
+    }
+  });
+  if (userIndexes.length <= 1) {
+    return [];
+  }
+  return userIndexes.slice(1).map((start, order) => {
+    const userMessage = messages[start];
+    const nextUser = userIndexes[userIndexes.indexOf(start) + 1] ?? messages.length;
+    const segment = messages.slice(start, nextUser);
+    let answer = "";
+    for (const message of segment) {
+      if (message.role === "assistant" && message.content.trim().length > 0) {
+        answer = message.content.trim();
+      }
+    }
+    const synthetic: LiveAgent = { ...agent, transcript: segment, steps: [], summary: answer, status: "done" };
+    const work = storedAgentAnswerView(synthetic, now, workspace);
+    const footer =
+      answer.length > 0
+        ? answerFooterFacts({ model: agent.model, stats: {}, durationMs: null, finishedAt: null, answerMarkdown: answer })
+        : null;
+    const { warningReason: _warning, ...rest } = base.turn;
+    const turn: LeadTurn = {
+      ...rest,
+      key: `agent-${agent.id}-msg-${order + 1}`,
+      userSeq: null,
+      userText: previewText(userMessage?.content ?? "", 400),
+      live: false,
+      running: false,
+      work,
+      answerHtml: answer.length > 0 ? answerHtmlFromMarkdown(answer) : null,
+      answerText: answer,
+      answerGenerated: false,
+      streaming: false,
+      failureReason: null,
+      files: [],
+      commands: [],
+      footer,
+      plan: null,
+      clarify: null,
+      notes: [],
+      last: false,
+    };
+    return { ...base, turn, index: order + 1, liveTurnCards: null, workNotes: [] };
+  });
+}
+
 /**
  * selectScopeData returns the exact shapes the page widgets need for one scope.
  * Pure: it only reads ScopeInputs and calls the existing pure adapters.
@@ -173,13 +242,19 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
   // The App's selected turn id is the parent turn the agent belongs to; the
   // agent's own live turn id is only a fallback for a reattached run.
   const messageTurnId = inputs.agentTurnId ?? liveTurnId;
-  const canSend = agent !== null && running && messageTurnId !== null && inputs.sendAgentMessage !== undefined;
-  const turnViews: readonly TurnViewProps[] =
+  const sessionId = inputs.session !== null && inputs.session.id.length > 0 ? inputs.session.id : null;
+  // Group 3f: a running agent takes the turn route; a finished/reloaded agent
+  // resumes through the session route. The composer is disabled only when
+  // another (lead) turn already runs, because that resume would 409.
+  const canSendRunning = running && messageTurnId !== null && inputs.sendAgentMessage !== undefined;
+  const canResume = !running && sessionId !== null && inputs.resumeAgentMessage !== undefined;
+  const otherTurnRunning = inputs.turnActive && !running;
+  const canSend = agent !== null && !otherTurnRunning && (canSendRunning || canResume);
+  const baseTurnView =
     agent === null
-      ? []
-      : [
-          {
-            ...agentTurnViewProps(agent, {
+      ? null
+      : {
+          ...agentTurnViewProps(agent, {
             now: inputs.now,
             ...(inputs.workspaceRoot !== undefined ? { workspaceRoot: inputs.workspaceRoot } : {}),
             approvalMode: inputs.approvalMode,
@@ -187,11 +262,13 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
             ...(inputs.openTrajectory !== undefined ? { onOpenTrajectory: inputs.openTrajectory } : {}),
             ...(inputs.copy !== undefined ? { onCopy: inputs.copy } : {}),
             ...(inputs.openChanges !== undefined ? { onOpenChanges: inputs.openChanges } : {}),
-              live: agentLive,
-            }),
-            ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
-          },
-        ];
+            live: agentLive,
+          }),
+          ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
+        };
+  const followUps = agent !== null && baseTurnView !== null ? agentFollowUpTurns(agent, baseTurnView, inputs.now, inputs.workspaceRoot ?? "") : [];
+  const base = baseTurnView === null ? null : { ...baseTurnView, turn: { ...baseTurnView.turn, last: followUps.length === 0 } };
+  const turnViews: readonly TurnViewProps[] = base === null ? [] : [base, ...followUps];
   return {
     scope,
     agent,
@@ -210,10 +287,22 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
     changes: agentScopeChanges(inputs),
     composer: {
       send: (text: string) => {
-        if (!canSend || messageTurnId === null || inputs.sendAgentMessage === undefined) {
+        if (!canSend || agent === null) {
           return;
         }
-        void inputs.sendAgentMessage(messageTurnId, scope.id, text);
+        try {
+          const result =
+            canSendRunning && messageTurnId !== null && inputs.sendAgentMessage !== undefined
+              ? inputs.sendAgentMessage(messageTurnId, scope.id, text)
+              : inputs.resumeAgentMessage !== undefined && sessionId !== null
+                ? inputs.resumeAgentMessage(sessionId, scope.id, text)
+                : Promise.resolve();
+          Promise.resolve(result).catch((error: unknown) => {
+            inputs.onSendError?.(error);
+          });
+        } catch (error: unknown) {
+          inputs.onSendError?.(error);
+        }
       },
       disabled: !canSend,
       agentId: scope.id,
