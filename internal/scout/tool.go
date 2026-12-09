@@ -39,6 +39,13 @@ type Turn struct {
 
 	mu      sync.Mutex
 	started int
+	// ctx is the parent turn's context: a resumed conversation stops with it.
+	ctx context.Context
+	// inbox holds the queued follow-up messages of each running agent.
+	inbox map[string][]string
+	// onResume is called once a resumed conversation finishes (the turn
+	// persists its transcript back to agent_runs); nil ignores persistence.
+	onResume func(Result)
 	// idBase is how many scout names the session already used, so a new turn
 	// continues the numbering instead of reusing a1, a2.
 	idBase  int
@@ -57,6 +64,7 @@ func NewTurn(base Config, newClient func() (*llm.Client, error), max int) *Turn 
 		max = 1
 	}
 	return &Turn{base: base, newClient: newClient, max: max,
+		inbox:   map[string][]string{},
 		cancels: map[string]context.CancelFunc{}, running: map[string]Result{}, pending: map[string][]Result{}}
 }
 
@@ -259,6 +267,7 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 		cfg.ID, cfg.CallID, cfg.Task, cfg.Depth = id, callID, a.tasks[i], depth
 		cfg.Names = a.turn.namesSet()
 		cfg.Names.Assign(id, cfg.Task)
+		cfg.Inbox = a.turn.inboxPoller(id)
 		// Running() shows the tokens spent so far, call by call.
 		prev, sid := cfg.OnUsage, id
 		cfg.OnUsage = func(u llm.Usage) {
