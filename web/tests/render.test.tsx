@@ -3699,8 +3699,9 @@ test("v0.9.0 3c App wires the lead chip back to the lead chat", () => {
   const topbar = readFileSync(join(WEB_ROOT, "src", "components", "TopBar.tsx"), "utf8");
   assert.match(topbar, /readonly onOpenLead\?: \(\) => void/);
   assert.match(topbar, /readonly viewedAgentId\?: string \| null/);
-  assert.match(app, /viewedAgentId=\{agentViewId\}/);
-  assert.match(app, /onOpenLead=\{\(\) => \{\s*setAgentViewId\(null\);\s*setTab\("chat"\);\s*\}\}/);
+  assert.match(app, /viewedAgentId=\{viewedAgentId\}/);
+  assert.match(app, /onOpenLead=\{\(\) => \{\s*setScope\(\{ kind: "lead" \}\);\s*setTab\("chat"\);\s*\}\}/);
+  assert.doesNotMatch(app, /AgentView/);
 });
 
 test("v0.9.0 the agents popover lists newest-first rows with dots, tokens, time and Stop", () => {
