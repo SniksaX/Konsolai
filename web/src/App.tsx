@@ -3044,6 +3044,16 @@ export function App(): React.ReactElement {
     ...(client?.sendAgentMessage !== undefined
       ? { sendAgentMessage: (turnId: string, agentId: string, text: string) => client.sendAgentMessage!(turnId, agentId, text) }
       : {}),
+    ...(client?.resumeAgentMessage !== undefined
+      ? { resumeAgentMessage: (sessionId: string, agentId: string, text: string) => client.resumeAgentMessage!(sessionId, agentId, text) }
+      : {}),
+    onSendError: (error: unknown) => {
+      const message =
+        error instanceof ApiError && error.code === "conflict"
+          ? "Another turn is running in this session."
+          : describeApiError(error);
+      setBanner({ message, actions: [] });
+    },
     trajectory: trajectoryForView,
     agentNames,
     copy: (value: string) => {
