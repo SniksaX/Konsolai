@@ -21,7 +21,7 @@ func (s *renameSink) AttachScoutRename(fn func(agent, name string) (string, erro
 // the rename function. The id stays the key.
 func TestScoutNamesPerSession(t *testing.T) {
 	model := &scoutModel{}
-	r, _, dir := scoutRunner(t, model, &countConfirm{}, true)
+	r, svc, dir := scoutRunner(t, model, &countConfirm{}, true)
 	sink := &renameSink{}
 	r.Sink = sink
 	res := r.RunTurn(context.Background(), Request{Text: "map the project with scouts", Intent: "act", Cwd: dir, New: true})
@@ -35,6 +35,16 @@ func TestScoutNamesPerSession(t *testing.T) {
 	for _, f := range finished {
 		if f.Name == "" {
 			t.Fatalf("scout %s has no name", f.ID)
+		}
+	}
+	// The stored runs carry the name and effort they ran with (0021).
+	stored, err := svc.ListAgentRuns(context.Background(), res.SessionID)
+	if err != nil || len(stored) != 2 {
+		t.Fatalf("stored runs %+v err %v", stored, err)
+	}
+	for _, run := range stored {
+		if run.Name == "" || run.Effort != "medium" {
+			t.Fatalf("stored run %s name %q effort %q", run.Agent, run.Name, run.Effort)
 		}
 	}
 	if sink.rename == nil {
