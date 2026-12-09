@@ -5,7 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { agentChatRow, agentChatText, agentMessageURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
+import { agentChatRow, agentChatText, agentMessageURL, agentResumeURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
+import { answerHtmlFromMarkdown, previewText } from "../src/markdown.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
 import { beginTurn, createLiveState, liveAgentTrajectory, reduceLive } from "../src/live.ts";
@@ -435,4 +436,139 @@ test("WEB-33 3e switching scope changes the page data and keeps one agent view",
   assert.equal(missing.agent, null);
   assert.deepEqual(missing.chat.turnViews, []);
   assert.equal(missing.composer.disabled, true);
+});
+
+// ---- WEB-33 group 3f: resumed agent chat + markdown everywhere ---------------
+
+function agentWithTranscript(status: string, turn: number, transcript: readonly unknown[]): LiveAgent {
+  const runs = readAgentRuns([
+    {
+      agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn, task: "scan **the repo**",
+      status, model: "m", tokens_in: 10, tokens_out: 5,
+      started_at: new Date(T0).toISOString(), ended_at: new Date(T0 + 2000).toISOString(),
+      duration_ms: 2000, summary: "found it", transcript,
+    },
+  ]);
+  const agent = runs[0];
+  assert.ok(agent !== undefined);
+  return agent;
+}
+
+function resumeScopeInputs(agent: LiveAgent, overrides: Partial<ScopeInputs> = {}): ScopeInputs {
+  return {
+    agents: [agent],
+    agentLive: {},
+    live: createLiveState(T0),
+    session: { id: "s1", title: "t", status: "finished", messages: [], actions: [], file_changes: [] } as unknown as SessionDetail,
+    now: T0 + 5000,
+    turnActive: false,
+    approvalMode: "ask",
+    agentTurnId: null,
+    sendLead: () => undefined,
+    resumeAgentMessage: () => Promise.resolve({}),
+    trajectory: null,
+    agentNames: { a1: "repo-scan" },
+    ...overrides,
+  };
+}
+
+test("WEB-33 3f previewText strips markdown markers from every one-line label", () => {
+  const text = previewText("## Build **done** with `code`\n\n- first\n- [link](https://x)\n![img](a.png)");
+  assert.equal(text, "Build done with code first link img");
+  assert.doesNotMatch(text, /\*|`|#|\]|\[/);
+  assert.ok(previewText("x".repeat(200), 20).endsWith("…"));
+  assert.equal(previewText(""), "");
+});
+
+test("WEB-33 3f the full agent answer uses the lead markdown path", () => {
+  const html = answerHtmlFromMarkdown("**Bold** and `code`\n\n# Heading\n\n- one\n- two");
+  assert.match(html, /<strong>Bold<\/strong>/);
+  assert.match(html, /<code>code<\/code>/);
+  assert.match(html, /<h3>Heading<\/h3>/);
+  assert.match(html, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
+  assert.doesNotMatch(html, /\*\*|# Heading/);
+});
+
+test("WEB-33 3f a finished agent scope composer is enabled and resumes via the session route", () => {
+  const agent = agentWithTranscript("done", 2, []);
+  const resumed: Array<[string, string, string]> = [];
+  const data = selectScopeData({ kind: "agent", id: "a1" }, resumeScopeInputs(agent, {
+    resumeAgentMessage: (sessionId, agentId, text) => { resumed.push([sessionId, agentId, text]); return Promise.resolve({}); },
+  }));
+  assert.equal(data.agent?.turn, 2);
+  assert.equal(data.composer.disabled, false, "a finished agent can be resumed");
+  data.composer.send("why twice?");
+  assert.deepEqual(resumed, [["s1", "a1", "why twice?"]]);
+  assert.equal(agentResumeURL("s1", "a1"), "/api/sessions/s1/agents/a1/messages");
+});
+
+test("WEB-33 3f a running agent still uses the turn route and reports a 409", () => {
+  const agent: LiveAgent = { ...(readAgentRuns([scopeAgentRun(0, "running")])[0] as LiveAgent), status: "running" };
+  const errors: unknown[] = [];
+  const sent: Array<[string, string, string]> = [];
+  const inputs = scopeInputs({
+    agents: [agent],
+    agentTurnId: "turn-9",
+    sendAgentMessage: (turnId, agentId, text) => {
+      sent.push([turnId, agentId, text]);
+      return Promise.reject(Object.assign(new Error("another turn is running"), { code: "conflict" }));
+    },
+    onSendError: (error) => errors.push(error),
+  });
+  const data = selectScopeData({ kind: "agent", id: "a1" }, inputs);
+  assert.equal(data.composer.disabled, false);
+  data.composer.send("next");
+  return Promise.resolve().then(() => {
+    assert.deepEqual(sent, [["turn-9", "a1", "next"]]);
+    assert.equal(errors.length, 1, "the 409 reaches the page's existing error state");
+  });
+});
+
+test("WEB-33 3f another lead turn disables the finished agent composer", () => {
+  const agent = agentWithTranscript("done", 2, []);
+  const data = selectScopeData({ kind: "agent", id: "a1" }, resumeScopeInputs(agent, { turnActive: true }));
+  assert.equal(data.composer.disabled, true);
+});
+
+test("WEB-33 3f a reloaded resumed exchange becomes a second agent chat turn", () => {
+  const transcript = [
+    { role: "user", content: "scan **the repo**" },
+    { role: "assistant", content: "starting", tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"src/a.ts","description":"Read the file"}' } }] },
+    { role: "tool", content: "package a", tool_call_id: "c1" },
+    { role: "assistant", content: "**found** the helper" },
+    { role: "user", content: "why **twice**?" },
+    { role: "assistant", content: "Because **the timer** arms early.\n\n## Fix\n\n- one step\n- `code` step" },
+  ];
+  const agent = agentWithTranscript("done", 2, transcript);
+  const data = selectScopeData({ kind: "agent", id: "a1" }, resumeScopeInputs(agent));
+  assert.equal(data.chat.turnViews?.length, 2, "the resumed exchange is its own turn");
+  const followUp = data.chat.turnViews?.[1]?.turn;
+  assert.ok(followUp !== undefined);
+  assert.equal(followUp.userText, "why twice?");
+  assert.match(followUp.answerText, /\*\*the timer\*\*/, "the raw markdown stays for Copy answer");
+  assert.match(followUp.answerHtml ?? "", /<strong>the timer<\/strong>/);
+  assert.match(followUp.answerHtml ?? "", /<h3>Fix<\/h3>/);
+  assert.match(followUp.answerHtml ?? "", /<ul><li>one step<\/li>/);
+  assert.equal(followUp.last, false);
+  assert.equal(data.chat.turnViews?.[0]?.turn.last, false);
+});
+
+test("WEB-33 3f narrations and row previews never carry raw markdown", () => {
+  const agent = agentWithTranscript("done", 2, [
+    { role: "user", content: "scan" },
+    { role: "assistant", content: "**looking** at `src/a.ts`", tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"src/a.ts"}' } }] },
+    { role: "tool", content: "package a", tool_call_id: "c1" },
+    { role: "assistant", content: "done" },
+  ]);
+  const data = selectScopeData({ kind: "agent", id: "a1" }, resumeScopeInputs(agent));
+  const work = data.chat.turnViews?.[0]?.turn.work;
+  assert.ok(work !== undefined);
+  const narration = work.rows.filter((row) => row.narration === true).map((row) => row.target);
+  assert.equal(narration.length > 0, true);
+  for (const line of narration) {
+    assert.doesNotMatch(line, /\*\*|`/);
+  }
+  const row = agentRowView(agent, T0, false);
+  assert.doesNotMatch(row.title, /\*\*/);
+  assert.doesNotMatch(row.step, /\*\*|`/);
 });
