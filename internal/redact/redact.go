@@ -82,7 +82,10 @@ func kvMarker(prefix string) bool {
 		return false
 	}
 	switch strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(p, ":"))) {
-	case "PASS", "FAIL", "SKIP":
+	case "PASS", "PASSED", "PASSING", "FAIL", "FAILED", "FAILING", "SKIP", "SKIPPED":
+		// Test-runner status words ("last check passed: python3 …") are prose,
+		// not a PASS credential key; without this the kv rule masks the command
+		// that follows the status word.
 		return true
 	}
 	return false
