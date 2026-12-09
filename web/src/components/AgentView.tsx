@@ -3,7 +3,7 @@ import type { LiveAgent } from "../agents";
 import { agentLanes } from "../agents";
 import { agentAnswerView, storedAgentAnswerView } from "../conversation";
 import type { LiveState } from "../live";
-import type { SessionDetail, TrajectoryResponse } from "../types";
+import type { FileChange, SessionDetail, TrajectoryResponse } from "../types";
 import { DEFAULT_TRAJECTORY_FILTERS } from "../trajectory";
 import type { TrajectoryFilters } from "../trajectory";
 import { formatTokens } from "../format";
@@ -12,10 +12,11 @@ import { IconStop } from "../icons";
 import { AgentLanes } from "./AgentsSection";
 import { answerHtmlFromMarkdown, WorkCard } from "./ChatView";
 import { MarkdownBlock } from "./CodeBlock";
+import { ChangesView } from "./ChangesView";
 import { TrajectoryView } from "./TrajectoryView";
 
-/** AgentViewTab is the two views inside one agent's own page. */
-export type AgentViewTab = "chat" | "trajectory";
+/** AgentViewTab is the three views inside one agent's own page. */
+export type AgentViewTab = "chat" | "trajectory" | "changes";
 
 export interface AgentViewProps {
   readonly agent: LiveAgent;
@@ -37,7 +38,17 @@ export interface AgentViewProps {
   readonly onRefreshTrajectory?: () => void;
   /** v0.9.0: agent names by id, for the Trajectory's agent filter labels. */
   readonly agentNames?: Readonly<Record<string, string>>;
-  /** Test/SSR seam: open on Chat (default) or Trajectory. */
+  /**
+   * WEB-33 group 3c: the files THIS agent changed, shown on its Changes tab.
+   * Read-only scouts have none, so the tab shows a clear empty state; a writer
+   * agent passes its own stored rows here and they render through the lead's
+   * ChangesView (same expansion and diff rendering) without any other change.
+   * Defaults to none, so existing callers keep compiling.
+   */
+  readonly agentChanges?: readonly FileChange[];
+  /** Refresh handler for the agent changes (the same seam the lead's Changes view has). */
+  readonly onRefreshAgentChanges?: () => void;
+  /** Test/SSR seam: open on Chat (default), Trajectory or Changes. */
   readonly initialTab?: AgentViewTab;
 }
 
@@ -59,7 +70,7 @@ function storedWorkAvailable(agent: LiveAgent): boolean {
  * once (Chat only) and preset the Trajectory agent filter to this agent.
  */
 export function AgentView(props: AgentViewProps): React.ReactElement {
-  const { agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false, trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat" } = props;
+  const { agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false, trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat", agentChanges = [], onRefreshAgentChanges } = props;
   const running = agent.status === "running";
   const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
   const tokens = agent.tokensIn + agent.tokensOut;
@@ -99,6 +110,8 @@ export function AgentView(props: AgentViewProps): React.ReactElement {
         trajectoryError={trajectoryError}
         onRefreshTrajectory={onRefreshTrajectory}
         agentNames={agentNames}
+        agentChanges={agentChanges}
+        onRefreshAgentChanges={onRefreshAgentChanges}
         initialTab={initialTab}
       />
     </section>
@@ -117,6 +130,8 @@ function AgentViewBody({
   trajectoryError,
   onRefreshTrajectory,
   agentNames,
+  agentChanges,
+  onRefreshAgentChanges,
   initialTab,
 }: {
   readonly agent: LiveAgent;
@@ -128,6 +143,8 @@ function AgentViewBody({
   readonly trajectoryError: string | null;
   readonly onRefreshTrajectory: (() => void) | undefined;
   readonly agentNames: Readonly<Record<string, string>>;
+  readonly agentChanges: readonly FileChange[];
+  readonly onRefreshAgentChanges: (() => void) | undefined;
   readonly initialTab: AgentViewTab;
 }): React.ReactElement {
   const [tab, setTab] = React.useState<AgentViewTab>(initialTab);
@@ -139,6 +156,19 @@ function AgentViewBody({
   const showWork = live !== null || storedView !== null;
   const names = { ...agentNames, [agent.id]: agent.name.length > 0 ? agent.name : agent.id };
   const filters: TrajectoryFilters = { ...DEFAULT_TRAJECTORY_FILTERS, agent: agent.id };
+  // The Changes tab reuses the lead's ChangesView with the session's metadata
+  // but THIS agent's file rows, so its header names the agent and only that
+  // agent's files can appear.
+  const agentChangesSession: SessionDetail = {
+    id: session?.id ?? agent.id,
+    title: agent.name.length > 0 ? agent.name : agent.id,
+    status: session?.status ?? "finished",
+    created_at: session?.created_at ?? "",
+    updated_at: session?.updated_at ?? "",
+    messages: session?.messages ?? [],
+    actions: session?.actions ?? [],
+    file_changes: agentChanges,
+  };
   return (
     <>
       <div className="tabs tabs--small" role="tablist" aria-label="Agent views">
@@ -163,6 +193,17 @@ function AgentViewBody({
           }}
         >
           Trajectory
+        </button>
+        <button
+          type="button"
+          className={tab === "changes" ? "tab tab--active" : "tab"}
+          role="tab"
+          aria-selected={tab === "changes"}
+          onClick={() => {
+            setTab("changes");
+          }}
+        >
+          Changes
         </button>
       </div>
       {tab === "chat" ? (
@@ -198,7 +239,7 @@ function AgentViewBody({
             </div>
           ) : null}
         </>
-      ) : (
+      ) : tab === "trajectory" ? (
         <div className="trajectory">
           {trajectory !== null || onRefreshTrajectory !== undefined ? (
             <TrajectoryView
@@ -219,6 +260,22 @@ function AgentViewBody({
             </p>
           )}
         </div>
+      ) : agentChanges.length === 0 ? (
+        // Scouts are read-only: their Changes tab states that plainly instead of
+        // inventing a file list.
+        <div className="empty-state empty-state--inline">
+          <h3>This agent made no changes</h3>
+          <p className="muted">Read-only scouts never write files. A writer agent&apos;s files appear here.</p>
+        </div>
+      ) : (
+        // The same Changes view the lead uses, scoped to this agent's rows only.
+        <ChangesView
+          session={agentChangesSession}
+          onRefresh={onRefreshAgentChanges ?? (() => {})}
+          onBackToChat={() => {
+            setTab("chat");
+          }}
+        />
       )}
     </>
   );
