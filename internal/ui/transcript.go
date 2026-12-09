@@ -758,10 +758,12 @@ func (s *EventSink) trStats(ev event.StatsReady) {
 // trAround brackets a write from a sink helper outside Emit (narration,
 // warnings) in transcript mode; the returned func ends it.
 func (s *EventSink) trAround() func() {
-	if s.tr == nil {
-		return func() {}
-	}
 	s.mu.Lock()
+	if s.tr == nil {
+		// The lock alone: the lead's direct calls never interleave with an
+		// agent's frame mid-line.
+		return s.mu.Unlock
+	}
 	s.trBefore(false)
 	return func() {
 		s.trAfter()
