@@ -43,6 +43,7 @@ export interface TopBarProps {
   readonly agentGroups?: readonly AgentPopoverGroup[];
   readonly onOpenAgent?: (agentId: string) => void;
   readonly onStopAgent?: (agentId: string) => void;
+  readonly onRenameAgent?: (agentId: string, name: string) => void;
   /** Test seam: render the agents popover already open. */
   readonly initialAgentsOpen?: boolean;
 }
@@ -80,6 +81,7 @@ export function TopBar({
   agentGroups,
   onOpenAgent,
   onStopAgent,
+  onRenameAgent,
   initialAgentsOpen = false,
 }: TopBarProps): React.ReactElement {
   const [agentsOpen, setAgentsOpen] = React.useState(initialAgentsOpen === true);
@@ -228,6 +230,7 @@ export function TopBar({
                   onOpenAgent(agentId);
                 }}
                 {...(onStopAgent !== undefined ? { onStop: onStopAgent } : {})}
+                {...(onRenameAgent !== undefined ? { onRename: onRenameAgent } : {})}
                 onClose={() => {
                   setAgentsOpen(false);
                   agentsChip.current?.focus?.();
