@@ -3496,8 +3496,19 @@ kbd.kbd {
   text-transform: lowercase;
 }
 
-.agent-row__stop {
+.agent-row__stop,
+.agent-row__rename {
   flex: none;
+}
+
+.agent-row__name {
+  font-weight: 600;
+}
+
+.agent-row__name-input {
+  min-width: 0;
+  max-width: 16ch;
+  font: inherit;
 }
 
 .agent-lanes {
