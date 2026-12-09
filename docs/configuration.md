@@ -84,6 +84,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | top_p | \<x\> | llm.top_p |
 | tool_choice | named \| required \| auto | llm.tool_choice_mode |
 | reasoning | default \| none \| minimal \| low \| medium \| high | llm.reasoning_effort |
+| sticky_slots | auto \| on \| off | llm.sticky_slots |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
@@ -219,9 +220,10 @@ Scouts are read-only child agents the main agent may start with the `scout` tool
 | `agents.depth` | `1` | Fixed at 1: a scout cannot start scouts. Any other value is refused. |
 | `agents.model` | empty (the main model) | Configured model name the scouts use. |
 | `agents.token_budget` | `20000` | Tokens (prompt plus completion) one scout may spend. The budget is checked before each model call; a scout over it stops and returns a summary marked partial, and it can end one call over the budget. |
-| `models.<name>.max_concurrent` | `3` for a loopback or private host, `20` for a public host | Concurrent requests to that model's endpoint while scouts are enabled. |
+| `agents.max_parallel` | `0` | Concurrent model requests per endpoint while scouts are enabled. 0 uses the server's slot count when `/slots` answers, else 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit. |
+| `llm.sticky_slots` | `auto` | Give each agent its own llama.cpp slot (`id_slot`), the main agent slot 0. `auto` reads `/slots` once per endpoint and sends nothing when it does not answer; `on` always sends a slot within the endpoint limit; `off` never does. |
 
-Every key applies from the next turn. `/set model add` stores `max_concurrent` with the host default, and `/set model concurrency <name> <n>` changes it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. The values 3, 20 and 20000 were checked on one local server; the results and the public host default that was not measured are in [performance.md](performance.md).
+Every key applies from the next turn. Since v0.9.0 the limit is per endpoint, and `models.<name>.max_concurrent` no longer sets it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. The values 3 and 20000 were checked on one local server (v0.8); the public host default is not measured. The results are in [performance.md](performance.md).
 
 The scout model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts scouts, so a hand-edited file cannot route scouts to a host the remote consent did not cover. A scout never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
