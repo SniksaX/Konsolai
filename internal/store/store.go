@@ -295,12 +295,13 @@ func storeWriteError(table, op string, err error) {
 // schema check verifies them after migrations so a partially upgraded database
 // fails loudly instead of disabling the store at runtime.
 var RequiredColumns = map[string][]string{
-	"actions":    {"started_at", "tool_call_id", "exit_code"},
-	"agent_runs": {"turn_id", "parent_action_id", "transcript"},
-	"llm_calls":  {"started_at", "duration_ms", "rate_limits", "cached_tokens"},
-	"sessions":   {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
-	"messages":   {"cwd"},
-	"turn_stats": {"reasoning_tokens"},
+	"actions":     {"started_at", "tool_call_id", "exit_code"},
+	"agent_runs":  {"turn_id", "parent_action_id", "transcript", "name", "effort"},
+	"agent_tasks": {"turn_id", "task_key", "title", "brief", "targets", "depends_on", "agent_run_id", "updated_at"},
+	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent"},
+	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
+	"messages":    {"cwd"},
+	"turn_stats":  {"reasoning_tokens"},
 }
 
 // SchemaError names one missing column and the migration that adds it.
@@ -324,6 +325,9 @@ func schemaFix(table, column string) string {
 		return "0019_llm_call_rate_limits.sql"
 	case table == "llm_calls" && column == "cached_tokens":
 		return "0020_llm_call_cached_tokens.sql"
+	case table == "agent_tasks", table == "llm_calls" && column == "agent",
+		table == "agent_runs" && (column == "name" || column == "effort"):
+		return "0021_agent_tasks.sql"
 	case table == "llm_calls":
 		return "0014_trajectory_detail.sql"
 	case table == "agent_runs":
