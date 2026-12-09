@@ -3,7 +3,7 @@ import type { LiveAgent } from "../agents";
 import { agentLanes } from "../agents";
 import { agentAnswerView, storedAgentAnswerView } from "../conversation";
 import type { LiveState } from "../live";
-import type { FileChange, SessionDetail, TrajectoryResponse } from "../types";
+import type { ApprovalPolicy, Bootstrap, FileChange, ModelInfo, SessionDetail, TrajectoryResponse } from "../types";
 import type { FileLinkResolver } from "../markdown";
 import { DEFAULT_TRAJECTORY_FILTERS } from "../trajectory";
 import type { TrajectoryFilters } from "../trajectory";
@@ -11,7 +11,7 @@ import { formatTokens } from "../format";
 import { formatElapsed } from "../turns";
 import { IconStop } from "../icons";
 import { AgentLanes } from "./AgentsSection";
-import { answerHtmlFromMarkdown, WorkCard } from "./ChatView";
+import { answerHtmlFromMarkdown, Composer, WorkCard } from "./ChatView";
 import { MarkdownBlock } from "./CodeBlock";
 import { ChangesView } from "./ChangesView";
 import { TrajectoryView } from "./TrajectoryView";
@@ -55,6 +55,16 @@ export interface AgentViewProps {
   readonly workspaceRoot?: string;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   readonly resolveFileLinks?: FileLinkResolver;
+  /**
+   * B) The lead's Composer is rendered at the bottom ONLY when a handler is
+   * provided. There is no agent-chat backend route today (see report), so the
+   * app does not pass one and nothing is faked.
+   */
+  readonly onSendToAgent?: (agentId: string, text: string) => void;
+  /** Needed to render the lead Composer (models/approval come from here). */
+  readonly bootstrap?: Bootstrap;
+  readonly models?: readonly ModelInfo[];
+  readonly approvalMode?: ApprovalPolicy;
 }
 
 /** storedWorkAvailable is true when the stored run carries anything to rebuild
@@ -78,7 +88,7 @@ export function AgentView(props: AgentViewProps): React.ReactElement {
   const {
     agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false,
     trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat", agentChanges = [],
-    onRefreshAgentChanges, workspaceRoot = "", onOpenFile, resolveFileLinks,
+    onRefreshAgentChanges, workspaceRoot = "", onOpenFile, resolveFileLinks, onSendToAgent,
   } = props;
   const running = agent.status === "running";
   const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
@@ -126,6 +136,21 @@ export function AgentView(props: AgentViewProps): React.ReactElement {
         {...(onOpenFile !== undefined ? { onOpenFile } : {})}
         {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
       />
+      {onSendToAgent !== undefined && props.bootstrap !== undefined ? (
+        <Composer
+          bootstrap={props.bootstrap}
+          {...(props.models !== undefined ? { models: props.models } : {})}
+          disabled={false}
+          active={false}
+          stopping={false}
+          approvalMode={props.approvalMode ?? props.bootstrap.approval}
+          onApprovalChange={() => undefined}
+          onSend={(text: string) => {
+            onSendToAgent(agent.id, text);
+          }}
+          onStop={() => undefined}
+        />
+      ) : null}
     </section>
   );
 }
