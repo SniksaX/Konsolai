@@ -16,7 +16,7 @@ func (g *Guard) CheckReadInside(cmd, dir string) error {
 		return nil
 	}
 	if dir == "" {
-		dir = g.base
+		dir = g.Base()
 	}
 	for _, seg := range SplitSegments(cmd) {
 		for _, p := range readTargets(seg) {
