@@ -3107,7 +3107,12 @@ export function App(): React.ReactElement {
             requestDetailsPanel("toggle");
           }}
           agentGroups={agentGroups}
+          viewedAgentId={agentViewId}
           {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
+          onOpenLead={() => {
+            setAgentViewId(null);
+            setTab("chat");
+          }}
           {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
           {...(renameAgent !== undefined ? { onRenameAgent: renameAgent } : {})}
         />
