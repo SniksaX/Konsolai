@@ -314,29 +314,16 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   };
 }
 
-function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean, sessionId: string): TurnView {
-  const running = turnActive || live.turn !== null;
-  const outcome = running ? null : live.outcome;
-  const started = live.turnStartedAt;
-  const durationMs = running
-    ? started !== null
-      ? Math.max(0, Math.max(now, live.nowMs) - started)
-      : null
-    : typeof outcome?.durationMs === "number"
-      ? outcome.durationMs
-      : started !== null
-        ? Math.max(0, live.nowMs - started)
-        : null;
-  const fileChanges: FileChangeLike[] = live.liveFileChanges.map((change) => ({
-    path: change.path,
-    added: change.linesAdded,
-    removed: change.linesRemoved,
-    isNew: change.isNew,
-    isDeleted: change.isDeleted,
-    ...(change.diff.length > 0 ? { diff: change.diff } : {}),
-    ...(change.truncated ? { diffTruncated: true } : {}),
-  }));
-  const work = buildAnswerView({
+/** liveWorkView is the Work card view of one live state (the lead's turn, or an agent's own run). */
+function liveWorkView(
+  live: LiveState,
+  running: boolean,
+  outcome: LiveState["outcome"],
+  fileChanges: FileChangeLike[],
+  durationMs: number | null,
+  sessionId: string,
+): TurnAnswerView {
+  return buildAnswerView({
     sessionId,
     liveActivity: live.activity.map((item) => ({
       id: item.id,
@@ -366,6 +353,51 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     rateLimits: live.trajectory.flatMap((event) => event.rate_limits ?? []),
     reasoning: live.reasoning,
   });
+}
+
+/**
+ * agentAnswerView is one agent's own Work view (v0.9.0): its tool rows,
+ * command blocks, Thinking and errors from the agent's live state only.
+ */
+export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
+  const running = live.turn !== null;
+  const outcome = running ? null : live.outcome;
+  const started = live.turnStartedAt;
+  const durationMs = running
+    ? started !== null
+      ? Math.max(0, Math.max(now, live.nowMs) - started)
+      : null
+    : typeof outcome?.durationMs === "number"
+      ? outcome.durationMs
+      : started !== null
+        ? Math.max(0, live.nowMs - started)
+        : null;
+  return liveWorkView(live, running, outcome, [], durationMs, "");
+}
+
+function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean, sessionId: string): TurnView {
+  const running = turnActive || live.turn !== null;
+  const outcome = running ? null : live.outcome;
+  const started = live.turnStartedAt;
+  const durationMs = running
+    ? started !== null
+      ? Math.max(0, Math.max(now, live.nowMs) - started)
+      : null
+    : typeof outcome?.durationMs === "number"
+      ? outcome.durationMs
+      : started !== null
+        ? Math.max(0, live.nowMs - started)
+        : null;
+  const fileChanges: FileChangeLike[] = live.liveFileChanges.map((change) => ({
+    path: change.path,
+    added: change.linesAdded,
+    removed: change.linesRemoved,
+    isNew: change.isNew,
+    isDeleted: change.isDeleted,
+    ...(change.diff.length > 0 ? { diff: change.diff } : {}),
+    ...(change.truncated ? { diffTruncated: true } : {}),
+  }));
+  const work = liveWorkView(live, running, outcome, fileChanges, durationMs, sessionId);
   const streamText = text(live.streamText);
   const fallback = text(live.fallbackSummary).trim();
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
