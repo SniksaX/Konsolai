@@ -142,7 +142,7 @@ func TestCutNoticeAndContinue(t *testing.T) {
 	wireTestSink(r, true, false)
 	cwd := t.TempDir()
 	res := r.RunTurn(context.Background(), Request{
-		Text: "how to use types", Intent: "answer", Effort: "low", Yes: true, Cwd: cwd, New: true,
+		Text: "how to use types", Intent: "answer", RouterEffort: "low", Yes: true, Cwd: cwd, New: true,
 	})
 	if res.ExitCode != 0 {
 		t.Fatalf("cut exit %d %s", res.ExitCode, out.String())
