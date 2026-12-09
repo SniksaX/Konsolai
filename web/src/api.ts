@@ -28,7 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
-import { agentMessageURL, agentRenameURL, agentStopURL } from "./agents";
+import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -204,6 +204,8 @@ export interface WebClient {
   renameAgent?(turnId: string, agentId: string, name: string): Promise<string>;
   /** group 3e: send a follow-up message to one agent; streamed like a turn. */
   sendAgentMessage?(turnId: string, agentId: string, text: string): Promise<TurnCreated>;
+  /** Group 3f: resume a finished/reloaded agent from its stored transcript. */
+  resumeAgentMessage?(sessionId: string, agentId: string, text: string): Promise<TurnCreated>;
   answer(turnId: string, request: AnswerRequest): Promise<void>;
   openEvents(target: StreamTarget, handlers: StreamHandlers): () => void;
 }
@@ -219,6 +221,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "busy" ||
     value === "not_found" ||
     value === "bad_request" ||
+    value === "conflict" ||
     value === "internal"
   );
 }
@@ -737,6 +740,16 @@ export class ApiClient implements WebClient {
     // agent id attribution; the page then consumes them through the normal
     // live-event path. No server route exists yet (only cancel/rename do).
     return this.request<TurnCreated>(agentMessageURL(turnId, agentId), {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  async resumeAgentMessage(sessionId: string, agentId: string, text: string): Promise<TurnCreated> {
+    // Group 3f contract: POST /api/sessions/{session}/agents/{agent}/messages
+    // with {"text"} returns the same TurnCreated body as POST /api/turns and
+    // the resumed exchange streams on the session SSE with agent attribution.
+    return this.request<TurnCreated>(agentResumeURL(sessionId, agentId), {
       method: "POST",
       body: JSON.stringify({ text }),
     });
