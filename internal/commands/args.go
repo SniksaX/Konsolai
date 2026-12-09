@@ -100,6 +100,7 @@ var friendlyPaths = map[string]string{
 	"top_p":         "llm.top_p",
 	"tool_choice":   "llm.tool_choice_mode",
 	"reasoning":     "llm.reasoning_effort",
+	"sticky_slots":  "llm.sticky_slots",
 	"approve":       "agent.approve",
 	"plan":          "agent.plan.act_low",
 	"trace":         "ui.trace",
