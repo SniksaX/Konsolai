@@ -99,9 +99,9 @@ v0.9.0 effort presets: how hard a turn works.
 
 | preset | model | thinking | step limit | scout token budget | scouts |
 | --- | --- | --- | --- | --- | --- |
-| `low` | main model only (no fast model) | off | the lookup limit, for every intent | 10000 | not offered |
+| `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (10000) | not offered |
 | `medium` | as before presets | as configured | as configured | `agents.token_budget` (20000) | with `agents.enabled` |
-| `max` | as configured | on | doubled | 40000 | with `agents.enabled` |
+| `max` | as configured | on | doubled | double `agents.token_budget` (40000) | with `agents.enabled` |
 
 - `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
 - `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
