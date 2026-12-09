@@ -37,6 +37,7 @@ import "../styles.css";
 import { CommandResults } from "./CommandResultView";
 import { CollapsibleText } from "./CollapsibleText";
 import { TurnView } from "./TurnView";
+import type { TurnViewProps } from "./TurnView";
 import { TodoPanel } from "./TodoPanel";
 import { StatusBar } from "./StatusBar";
 import { statusView } from "../status";
@@ -176,6 +177,11 @@ export interface ChatViewProps {
   readonly agents?: readonly LiveAgent[];
   /** v0.9.0: open one agent's own view. */
   readonly onOpenAgent?: (agentId: string) => void;
+  /** WEB-33 group 3e: a scope-fed turn list (agent scope) replaces the lead's
+   *  conversation builder; null/absent keeps the lead's normal turns. */
+  readonly turnViews?: readonly TurnViewProps[] | undefined;
+  /** WEB-33 group 3e: the one composer's disabled state (a stored agent run). */
+  readonly composerDisabled?: boolean | undefined;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -1421,6 +1427,8 @@ export function ChatView({
   hasOlder = false,
   agents = [],
   onOpenAgent,
+  turnViews,
+  composerDisabled,
   loadingOlder = false,
   onLoadOlder,
   now,
@@ -1673,14 +1681,14 @@ export function ChatView({
           setAtBottom(bottom);
         }}
       >
-        {hasOlder && onLoadOlder !== undefined ? (
+        {turnViews === undefined && hasOlder && onLoadOlder !== undefined ? (
           <div className="chat__older">
             <button type="button" className="button button--ghost button--small" onClick={onLoadOlder} disabled={loadingOlder} aria-busy={loadingOlder}>
               {loadingOlder ? "Loading older messages…" : "Load older messages"}
             </button>
           </div>
         ) : null}
-        {turns.length === 0 ? (
+        {turnViews === undefined && turns.length === 0 ? (
           <div className="session-intro">
             <h2>{title}</h2>
             <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
@@ -1699,7 +1707,9 @@ export function ChatView({
             ) : null}
           </div>
         ) : null}
-        {turns.map((turn, index) => (
+        {turnViews !== undefined
+          ? turnViews.map((props) => <TurnView key={props.turn.key} {...props} />)
+          : turns.map((turn, index) => (
           <TurnView
             key={turn.key}
             turn={turn}
@@ -1724,8 +1734,8 @@ export function ChatView({
             {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
             {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
           />
-        ))}
-        {!turns.some((turn) => turn.live) ? (
+          ))}
+        {turnViews === undefined && !turns.some((turn) => turn.live) ? (
           // A pending question without a live turn (an older server or a
           // reattach before the replay) is still answerable.
           <div className="turn-cards">
@@ -1750,7 +1760,7 @@ export function ChatView({
       <Composer
         bootstrap={bootstrap}
         models={models ?? bootstrap.models}
-        disabled={turnActive}
+        disabled={composerDisabled ?? turnActive}
         active={turnActive}
         stopping={stopping}
         approvalMode={approvalMode}
