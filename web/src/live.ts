@@ -6,7 +6,7 @@
 
 import { humanKind } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
-import { isAgentFrame, reduceAgents } from "./agents.ts";
+import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
 import type {
@@ -172,6 +172,12 @@ export interface LiveState {
    * and never reach the main Work rows, the step counter or the trajectory.
    */
   readonly agents: readonly LiveAgent[];
+  /**
+   * v0.9.0: each agent's own live state, keyed by agent id: its model calls,
+   * tool rows, command output and reasoning, fed from the frames that carry
+   * its id, so the page can show one agent's activity like a turn's.
+   */
+  readonly agentLive: Readonly<Record<string, LiveState>>;
 }
 
 export interface ReduceOptions {
@@ -278,6 +284,7 @@ export function createLiveState(now = Date.now()): LiveState {
     servedModel: null,
     narration: [],
     agents: [],
+    agentLive: {},
   };
 }
 
@@ -1494,10 +1501,11 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
   // v0.8: a scout's frames feed its own row and lane only.
   if (isAgentFrame(type, data)) {
     const agents = reduceAgents(base.agents, type, data, at);
-    if (agents === base.agents && base === state) {
+    const agentLive = reduceAgentLive(base.agentLive, type, data, at);
+    if (agents === base.agents && agentLive === base.agentLive && base === state) {
       return state;
     }
-    return { ...base, agents, reconnecting: false, nowMs: at };
+    return { ...base, agents, agentLive, reconnecting: false, nowMs: at };
   }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
@@ -2052,4 +2060,95 @@ export function replayFrames(
     state = reduceLive(state, frame, options);
   }
   return state;
+}
+
+/** The most agent views one turn keeps (oldest dropped), like the agent rows. */
+const AGENT_LIVE_LIMIT = 50;
+
+/** agentEndStatus maps agent_ended's status to the turn status its view shows. */
+function agentEndStatus(status: string): { readonly status: string; readonly exitCode: number } {
+  switch (status) {
+    case "done":
+      return { status: "finished", exitCode: 0 };
+    case "partial":
+      return { status: "done_with_warnings", exitCode: 7 };
+    case "stopped":
+      return { status: "aborted", exitCode: 3 };
+    default:
+      return { status: "failed", exitCode: 1 };
+  }
+}
+
+function startAgentLive(startedAt: unknown, now: number): LiveState {
+  return reduceLive(beginTurn("", now), { type: "turn_started", data: { started_at: startedAt } }, { now });
+}
+
+/**
+ * reduceAgentLive feeds one agent frame to that agent's own live state
+ * (v0.9.0): agent_started opens it as a turn, agent_ended closes it, and every
+ * other frame is applied without its agent id, so the agent's model calls,
+ * tool rows, command output and reasoning build the same view a turn does.
+ */
+export function reduceAgentLive(
+  map: Readonly<Record<string, LiveState>>,
+  type: string,
+  data: Record<string, unknown> | null,
+  now: number,
+): Readonly<Record<string, LiveState>> {
+  const id = frameAgent(data);
+  if (id === "" || data === null) {
+    return map;
+  }
+  const current = map[id];
+  let next: LiveState;
+  if (type === "agent_started") {
+    next = startAgentLive(data["started_at"], now);
+  } else if (type === "agent_ended") {
+    if (current === undefined) {
+      return map;
+    }
+    const end = agentEndStatus(str(data["status"]).trim());
+    const reason = str(data["error"]).trim();
+    const duration = num(data["duration_ms"]);
+    next = reduceLive(
+      current,
+      {
+        type: "turn_ended",
+        data: { status: end.status, exit_code: end.exitCode, ...(reason.length > 0 ? { reason } : {}), ...(duration !== null ? { duration_ms: duration } : {}) },
+      },
+      { now },
+    );
+  } else {
+    const { agent: _agent, ...rest } = data;
+    next = reduceLive(current ?? startAgentLive(null, now), { type, data: rest }, { now });
+  }
+  if (next === current) {
+    return map;
+  }
+  const out: Record<string, LiveState> = { ...map, [id]: next };
+  const keys = Object.keys(out);
+  if (keys.length > AGENT_LIVE_LIMIT) {
+    for (const key of keys.slice(0, keys.length - AGENT_LIVE_LIMIT)) {
+      delete out[key];
+    }
+  }
+  return out;
+}
+
+/**
+ * liveAgentTrajectory is the agents' live model and tool events (v0.9.0),
+ * each tagged with its agent and given an id unique across agents, for the
+ * Trajectory page's agent filter.
+ */
+export function liveAgentTrajectory(state: LiveState): readonly TrajectoryEvent[] {
+  const out: TrajectoryEvent[] = [];
+  for (const [agent, sub] of Object.entries(state.agentLive)) {
+    for (const event of sub.trajectory) {
+      if (event.id === "live-turn-start" || event.id === "live-turn-end") {
+        continue;
+      }
+      out.push({ ...event, id: `${agent}:${event.id}`, agent });
+    }
+  }
+  return out;
 }
