@@ -46,6 +46,8 @@ func runSet(ctx context.Context, env *Env, args []string) int {
 		return 0
 	}
 	switch rest[0] {
+	case "effort":
+		return setEffort(env, rest[1:])
 	case "model":
 		return setModel(ctx, env, rest[1:], session)
 	case "mcp":
