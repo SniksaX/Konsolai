@@ -25,6 +25,8 @@ export interface AgentStep {
 /** One scout of a turn, live or stored. */
 export interface LiveAgent {
   readonly id: string;
+  /** v0.9.0: the readable name ("" when the frames carry none); the id stays the key. */
+  readonly name: string;
   readonly callId: string;
   readonly task: string;
   readonly model: string;
@@ -78,6 +80,14 @@ function readStatus(value: unknown): AgentStatus {
   return text === "done" || text === "partial" || text === "failed" || text === "stopped" ? text : "failed";
 }
 
+const NAME_LIMIT = 64;
+
+/** readName is a frame's agent name, or the current one when the frame has none. */
+function readName(value: unknown, current: string): string {
+  const name = readTrimmed(value);
+  return name.length === 0 ? current : name.slice(0, NAME_LIMIT);
+}
+
 function timeMs(value: unknown): number | null {
   const text = readTrimmed(value);
   if (text.length === 0) {
@@ -99,6 +109,7 @@ function count(value: unknown): number {
 function newAgent(id: string): LiveAgent {
   return {
     id,
+    name: "",
     callId: "",
     task: "",
     model: "",
@@ -153,6 +164,7 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
     case "agent_started":
       return updateAgent(agents, id, (agent) => ({
         ...agent,
+        name: readName(data["name"], agent.name),
         callId: readTrimmed(data["call_id"]),
         task: clip(readTrimmed(data["task"])),
         model: readTrimmed(data["model"]),
@@ -162,6 +174,7 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
     case "agent_ended":
       return updateAgent(agents, id, (agent) => ({
         ...agent,
+        name: readName(data["name"], agent.name),
         status: readStatus(data["status"]),
         summary: clip(readTrimmed(data["summary"])),
         error: clip(readTrimmed(data["error"])),
@@ -244,6 +257,14 @@ export function markAgentStopping(agents: readonly LiveAgent[], id: string, stop
   return updateAgent(agents, id, (agent) => ({ ...agent, stopping }));
 }
 
+/** markAgentRenamed shows a rename the server accepted (POST .../rename). */
+export function markAgentRenamed(agents: readonly LiveAgent[], id: string, name: string): readonly LiveAgent[] {
+  if (!agents.some((agent) => agent.id === id)) {
+    return agents;
+  }
+  return updateAgent(agents, id, (agent) => ({ ...agent, name: readName(name, agent.name) }));
+}
+
 /** readAgentRuns reads the session detail's agent_runs (a reload). */
 export function readAgentRuns(value: unknown): readonly LiveAgent[] {
   const out: LiveAgent[] = [];
@@ -273,6 +294,7 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
     }
     out.push({
       id,
+      name: "",
       callId: readTrimmed(raw["call_id"]),
       task: clip(readTrimmed(raw["task"])),
       model: readTrimmed(raw["model"]),
@@ -306,6 +328,7 @@ export function mergeAgents(stored: readonly LiveAgent[], live: readonly LiveAge
 /** The Details row of one scout. */
 export interface AgentRowView {
   readonly id: string;
+  readonly name: string;
   readonly title: string;
   readonly status: AgentStatus;
   readonly statusLabel: string;
@@ -314,6 +337,8 @@ export interface AgentRowView {
   readonly steps: number;
   readonly canStop: boolean;
   readonly stopping: boolean;
+  /** v0.9.0: the rename route needs the turn still running. */
+  readonly canRename: boolean;
 }
 
 const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
@@ -330,6 +355,7 @@ export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean
   const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
   return {
     id: agent.id,
+    name: agent.name,
     title: agent.task.length > 0 ? agent.task : "scout",
     status: agent.status,
     statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
@@ -338,6 +364,7 @@ export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean
     steps: agent.steps.length,
     canStop: running && turnRunning && !agent.stopping,
     stopping: agent.stopping,
+    canRename: turnRunning,
   };
 }
 
@@ -354,7 +381,7 @@ export interface AgentLane {
 export function agentLanes(agents: readonly LiveAgent[]): readonly AgentLane[] {
   return agents.map((agent) => ({
     id: agent.id,
-    label: agent.task.length > 0 ? `${agent.id} · ${agent.task}` : agent.id,
+    label: agent.task.length > 0 ? `${agent.name || agent.id} · ${agent.task}` : agent.name || agent.id,
     status: agent.status,
     summary: agent.status === "failed" && agent.error.length > 0 ? agent.error : agent.summary,
     steps: agent.steps,
@@ -364,4 +391,9 @@ export function agentLanes(agents: readonly LiveAgent[]): readonly AgentLane[] {
 /** agentStopURL is the per-scout stop route of a running turn. */
 export function agentStopURL(turnId: string, agentId: string): string {
   return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/cancel`;
+}
+
+/** agentRenameURL is the per-scout rename route of a running turn (v0.9.0). */
+export function agentRenameURL(turnId: string, agentId: string): string {
+  return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/rename`;
 }
