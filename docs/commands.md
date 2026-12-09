@@ -89,8 +89,8 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 
 ## Scouts
 
-- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout of this process has a name.
-- `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. Names are kept in memory only; the id stays the key in frames, storage and the stop route.
+- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout has a name, also for stored runs, and a running scout's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's scout row.
+- `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. A finished scout's name is stored with its run; the id stays the key in frames, storage and the stop route.
 - Stop one running scout from the web page's Details panel; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
 
 ## Effort
