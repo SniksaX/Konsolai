@@ -84,8 +84,8 @@ export function previewText(value: unknown, limit = 120): string {
   text = text.replace(/^\s{0,3}>\s?/gm, "");
   text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "");
   text = text.replace(/^\s*[-*_]{3,}\s*$/gm, "");
-  text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
-  text = text.replace(/(\*|_)(.*?)\1/g, "$2");
+  text = text.replace(/(?<![A-Za-z0-9])(\*\*|__)(.*?)\1(?![A-Za-z0-9])/g, "$2");
+  text = text.replace(/(?<![A-Za-z0-9])(\*|_)(.*?)\1(?![A-Za-z0-9])/g, "$2");
   text = text.replace(/~~(.*?)~~/g, "$1");
   text = text.replace(/`([^`]*)`/g, "$1");
   text = text.replace(/\s+/g, " ").trim();
@@ -516,9 +516,9 @@ export function answerHtmlFromMarkdown(text: unknown): string {
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/(\*\*|__)([^*_]+)\1/g, "<strong>$2</strong>")
+      .replace(/(?<![A-Za-z0-9])(\*\*|__)([^*_]+)\1(?![A-Za-z0-9])/g, "<strong>$2</strong>")
       .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-      .replace(/(\*|_)([^*_]+)\1/g, "<em>$2</em>")
+      .replace(/(?<![A-Za-z0-9])(\*|_)([^*_]+)\1(?![A-Za-z0-9])/g, "<em>$2</em>")
       .replace(/\n/g, "<br/>");
   const lines = value.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
