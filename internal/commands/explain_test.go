@@ -23,7 +23,7 @@ func TestExplainCapturedFailure(t *testing.T) {
 	if code := runExplain(context.Background(), env, nil); code != 0 {
 		t.Fatalf("%d %s %s", code, out.String(), errb.String())
 	}
-	if got.Intent != "answer" || got.Effort != "high" {
+	if got.Intent != "answer" || got.RouterEffort != "high" {
 		t.Fatalf("%+v", got)
 	}
 	for _, want := range []string{"Command: false", "Exit code: 1", "boom", "Explain why it failed and give the fix."} {
@@ -75,7 +75,7 @@ func TestExplainHistfileFallback(t *testing.T) {
 	if !strings.Contains(got.Text, "ls missing") || !strings.Contains(got.Text, "Explain why it failed and give the fix.") {
 		t.Fatalf("%q", got.Text)
 	}
-	if got.Intent != "answer" || got.Effort != "high" {
+	if got.Intent != "answer" || got.RouterEffort != "high" {
 		t.Fatalf("%+v", got)
 	}
 }
