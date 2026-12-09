@@ -58,7 +58,10 @@ func (s *sink) Emit(e event.Event) {
 	}
 }
 
-// emit sends one frame to a live parent only.
+// emit sends one frame to a live parent only. Every scout runs in its own
+// goroutine and forwards here at the same time; forward and parent never
+// change after newSink and the parent sink is safe for many emitters (the
+// event.Sink contract), so no lock is taken here.
 func (s *sink) emit(e event.Event) {
 	if s.forward && s.parent != nil {
 		s.parent.Emit(e)
