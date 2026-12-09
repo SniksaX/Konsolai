@@ -206,11 +206,13 @@ func runWebCommand(args []string) int {
 		modelClients[name] = c
 		return c, nil
 	}
-	startTurn := app.WebStarter(app.WebStarterOptions{
+	webStarterOptions := app.WebStarterOptions{
 		Profile: profile, Config: configSvc, Client: client, FastClient: fastClient, Mem: mem,
 		Runtime: rt, MCPRuntime: mcpRT, ModelClient: modelClient,
 		Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
-	})
+	}
+	startTurn := app.WebStarter(webStarterOptions)
+	startAgentTurn := app.AgentStarter(webStarterOptions)
 	// The page command API runs only Data-class commands from the same registry
 	// the terminal dispatches. The Env writers are discarded and the interactor
 	// is the non-interactive policy: a command question is refused instead of
@@ -288,9 +290,10 @@ func runWebCommand(args []string) int {
 			ProjectID: func(ctx context.Context, dir string) *int64 {
 				return turn.UpsertProject(ctx, mem, dir)
 			},
-			Port:      *port,
-			MaxTurns:  *maxTurns,
-			StartTurn: startTurn,
+			Port:           *port,
+			MaxTurns:       *maxTurns,
+			StartTurn:      startTurn,
+			StartAgentTurn: startAgentTurn,
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()
