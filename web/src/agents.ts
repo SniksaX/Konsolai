@@ -20,6 +20,29 @@ export interface AgentStep {
   readonly startedAtMs: number | null;
   readonly durationMs: number | null;
   readonly result: string;
+  /** WEB-33 agents-3b: the stored call's full JSON arguments (the reloaded
+   *  agent_runs step carries them; a live step has none). */
+  readonly arguments?: string;
+}
+
+/** One tool call of a stored agent transcript (the llm.Message tool_calls). */
+export interface AgentTranscriptToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: string;
+}
+
+/**
+ * One message of a stored agent transcript (agent_runs.transcript, the masked
+ * llm.Message history of the scout). The page rebuilds the same v0.8.3 Work
+ * rows from it that the lead's finished turns build from their actions.
+ */
+export interface AgentTranscriptMessage {
+  readonly role: string;
+  readonly content: string;
+  readonly toolCalls: readonly AgentTranscriptToolCall[];
+  readonly toolCallId: string;
+  readonly reasoning: string;
 }
 
 /** One scout of a turn, live or stored. */
@@ -44,6 +67,9 @@ export interface LiveAgent {
   readonly tokensIn: number;
   readonly tokensOut: number;
   readonly steps: readonly AgentStep[];
+  /** WEB-33 agents-3b: the stored transcript (empty for a live scout or an old
+   *  row recorded before the transcript reached the page). */
+  readonly transcript?: readonly AgentTranscriptMessage[];
   /** The page asked to stop it and the scout has not ended yet. */
   readonly stopping: boolean;
 }
@@ -326,6 +352,7 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
         startedAtMs: null,
         durationMs: null,
         result: clip(readTrimmed(rawStep["result_preview"])),
+        arguments: readTrimmed(rawStep["arguments"]),
       });
     }
     const turn = readNumber(raw["turn"]);
@@ -346,10 +373,62 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
       tokensIn: count(raw["tokens_in"]),
       tokensOut: count(raw["tokens_out"]),
       steps: steps.slice(0, STEP_LIMIT),
+      transcript: readTranscript(raw["transcript"]),
       stopping: false,
     });
   }
   return out.slice(Math.max(0, out.length - AGENT_LIMIT));
+}
+
+/** transcriptMessageLimit bounds the messages read from one stored transcript. */
+const TRANSCRIPT_MESSAGE_LIMIT = 400;
+
+function readTranscriptToolCalls(value: unknown): readonly AgentTranscriptToolCall[] {
+  const calls: AgentTranscriptToolCall[] = [];
+  for (const raw of readArray(value)) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    const fn = raw["function"];
+    if (!isRecord(fn)) {
+      continue;
+    }
+    const name = readTrimmed(fn["name"]);
+    if (name === "") {
+      continue;
+    }
+    calls.push({
+      id: readTrimmed(raw["id"]),
+      name,
+      arguments: readTrimmed(fn["arguments"]),
+    });
+  }
+  return calls;
+}
+
+/**
+ * readTranscript reads agent_runs.transcript (the stored llm.Message array).
+ * The messages are masked on the server; the page keeps only the fields the
+ * Work-row conversion needs and the existing caps.
+ */
+export function readTranscript(value: unknown): readonly AgentTranscriptMessage[] {
+  const messages: AgentTranscriptMessage[] = [];
+  for (const raw of readArray(value)) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    messages.push({
+      role: readTrimmed(raw["role"]),
+      content: clip(readTrimmed(raw["content"])),
+      toolCalls: readTranscriptToolCalls(raw["tool_calls"]),
+      toolCallId: readTrimmed(raw["tool_call_id"]),
+      reasoning: clip(readTrimmed(raw["reasoning_content"])),
+    });
+    if (messages.length >= TRANSCRIPT_MESSAGE_LIMIT) {
+      break;
+    }
+  }
+  return messages;
 }
 
 /**
