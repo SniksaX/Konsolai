@@ -19,7 +19,10 @@ package ui
 //     the reasoning text;
 //   - after a plan is approved the plan steps are a compact to-do block kept
 //     under the transcript and redrawn in place; it is printed once in its
-//     final state when the answer starts or the turn ends.
+//     final state when the answer starts or the turn ends;
+//   - the turn's agents (v0.9.0) are a compact block the same way: one line
+//     per agent with its name, status, current step, tokens and time. An
+//     agent's own steps and output never reach the lead's transcript.
 
 import (
 	"fmt"
@@ -35,6 +38,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
@@ -136,6 +140,19 @@ type transcript struct {
 	// Footer data of the turn (main agent only).
 	promptTok int
 	cachedTok int
+
+	// agents is the turn's agents block (v0.9.0), in start order.
+	agents     []*trAgent
+	agentsDone bool
+}
+
+// trAgent is one line of the agents block.
+type trAgent struct {
+	id, name, status, step string
+	tokens                 int
+	start                  time.Time
+	took                   time.Duration
+	ended                  bool
 }
 
 func newTranscript(width func() int, now func() time.Time) *transcript {
@@ -335,10 +352,18 @@ func (s *EventSink) trBefore(keepFold bool) {
 	}
 }
 
-// trAfter redraws the to-do block while a plan runs.
+// trAfter redraws the sticky blocks: the to-do block while a plan runs, then
+// the agents block while the turn's agents are shown.
 func (s *EventSink) trAfter() {
+	var lines []string
 	if s.tr.planOn && !s.tr.planDone {
-		stickyDraw(s.out, s.todoLines(false))
+		lines = s.todoLines(false)
+	}
+	if len(s.tr.agents) > 0 && !s.tr.agentsDone {
+		lines = append(lines, s.agentLines(false)...)
+	}
+	if len(lines) > 0 {
+		stickyDraw(s.out, lines)
 	}
 }
 
@@ -346,6 +371,9 @@ func (s *EventSink) trAfter() {
 // did; an unhandled event takes the historical path.
 func (s *EventSink) transcriptEmit(e event.Event) bool {
 	t := s.tr
+	if s.trAgentEvent(e) {
+		return true
+	}
 	switch ev := e.(type) {
 	case event.ToolStarted:
 		if ev.Agent != "" {
@@ -424,12 +452,14 @@ func (s *EventSink) transcriptEmit(e event.Event) bool {
 		s.trFlushThinking()
 		t.answered = true
 		s.trCommitPlan()
+		s.trCommitAgents()
 		s.trBefore(false)
 		return false
 	case event.AnswerEnded:
 		s.trFlushThinking()
 		t.answered = true
 		s.trCommitPlan()
+		s.trCommitAgents()
 		s.trBefore(false)
 		return false
 	case event.Notice:
@@ -445,6 +475,7 @@ func (s *EventSink) transcriptEmit(e event.Event) bool {
 	case event.TurnEnded:
 		s.trFlushThinking()
 		s.trCommitPlan()
+		s.trCommitAgents()
 		s.trBefore(false)
 		s.trReset()
 	case event.ConfirmRequired, event.FileChanged, event.AgentStarted, event.AgentEnded:
@@ -463,6 +494,7 @@ func (s *EventSink) trReset() {
 	t.thinkFrom, t.thinkSeen, t.answered = time.Time{}, false, false
 	t.planSteps, t.planStatus, t.planOn, t.planDone = nil, nil, false, false
 	t.promptTok, t.cachedTok = 0, 0
+	t.agents, t.agentsDone = nil, false
 }
 
 // trFlushThinking prints the pending thinking line.
@@ -731,6 +763,7 @@ func (s *EventSink) trStats(ev event.StatsReady) {
 	}
 	s.trFlushThinking()
 	s.trCommitPlan()
+	s.trCommitAgents()
 	s.trBefore(false)
 	line := formatEventSummary(ev.Stats)
 	if line == "" {
@@ -790,4 +823,183 @@ func (g guardWriter) Write(p []byte) (int, error) {
 	defer g.s.mu.Unlock()
 	g.s.trBefore(false)
 	return g.w.Write(p)
+}
+
+// --- agents block (v0.9.0) -------------------------------------------------
+
+// trAgentEvent updates the agents block from one agent frame and reports
+// whether the frame was an agent's: those never print in the transcript.
+func (s *EventSink) trAgentEvent(e event.Event) bool {
+	t := s.tr
+	switch ev := e.(type) {
+	case event.AgentStarted:
+		if ev.Agent == "" {
+			return false
+		}
+		if t.agentsDone {
+			// A new batch after the block was committed starts a new block.
+			t.agents, t.agentsDone = nil, false
+		}
+		a := t.agent(ev.Agent)
+		a.name, a.status, a.ended = redact.String(ev.Name), "running", false
+		a.start = t.now()
+		if at, err := time.Parse(time.RFC3339Nano, ev.StartedAt); err == nil {
+			a.start = at
+		}
+	case event.AgentEnded:
+		if ev.Agent == "" {
+			return false
+		}
+		a := t.agent(ev.Agent)
+		if name := redact.String(ev.Name); name != "" {
+			a.name = name
+		}
+		a.status, a.ended = ev.Status, true
+		if n := ev.TokensIn + ev.TokensOut; n > 0 {
+			a.tokens = n
+		}
+		a.took = time.Duration(ev.DurationMS) * time.Millisecond
+	case event.ModelCall:
+		if ev.Agent == "" {
+			return false
+		}
+		a := t.agent(ev.Agent)
+		if !a.ended {
+			if ev.PromptTokens != nil {
+				a.tokens += *ev.PromptTokens
+			}
+			if ev.CompletionTokens != nil {
+				a.tokens += *ev.CompletionTokens
+			}
+		}
+	case event.ToolStarted:
+		if ev.Agent == "" {
+			return false
+		}
+		step := strings.TrimSpace(ev.Description)
+		if step == "" {
+			step = strings.TrimSpace(ev.Summary)
+		}
+		if step == "" {
+			step = ev.Tool
+		}
+		t.agent(ev.Agent).step = redact.String(step)
+	case event.ToolFinished:
+		return ev.Agent != ""
+	case event.ToolRejected:
+		return ev.Agent != ""
+	case event.ToolOutput:
+		return ev.Agent != ""
+	case event.ReasoningDelta:
+		if ev.Agent == "" {
+			return false
+		}
+		if a := t.agent(ev.Agent); a.step == "" {
+			a.step = "thinking"
+		}
+	default:
+		return false
+	}
+	if !t.agentsDone {
+		s.trBefore(true)
+		s.trAfter()
+	}
+	return true
+}
+
+// agent is the block line of one agent, added when first seen.
+func (t *transcript) agent(id string) *trAgent {
+	for _, a := range t.agents {
+		if a.id == id {
+			return a
+		}
+	}
+	a := &trAgent{id: id, status: "running", start: t.now()}
+	t.agents = append(t.agents, a)
+	return a
+}
+
+// agentTokens is the short token count of an agent line.
+func agentTokens(n int) string {
+	return formatEventTok(n) + " tok"
+}
+
+// agentLines is the agents block: one line per agent, its step description
+// cut so the name, status, tokens and time always fit the terminal width.
+func (s *EventSink) agentLines(final bool) []string {
+	t := s.tr
+	p := Current()
+	width := t.cols()
+	frame := braille[int(t.now().UnixNano()/int64(100*time.Millisecond))%len(braille)]
+	lines := make([]string, 0, len(t.agents))
+	for _, a := range t.agents {
+		var mark seg
+		switch a.status {
+		case "running":
+			if final {
+				mark = seg{text: "·", style: p.Muted}
+			} else {
+				mark = seg{text: frame, style: func(x string) string { return theme.Style(theme.Accent, x) }}
+			}
+		case event.AgentDone:
+			mark = seg{text: "✓", style: p.Success}
+		case event.AgentFailed:
+			mark = seg{text: "✗", style: p.Error}
+		case event.AgentStopped:
+			mark = seg{text: "–", style: p.Muted}
+		default:
+			mark = seg{text: "!", style: p.Warn}
+		}
+		name := a.name
+		if name == "" {
+			name = a.id
+		}
+		took := a.took
+		if !a.ended {
+			took = t.now().Sub(a.start)
+			if took < 0 {
+				took = 0
+			}
+		}
+		head := []seg{{text: CallIndent}, mark, {text: " "}, {text: name, style: func(x string) string { return theme.Style(theme.Primary, x) }},
+			{text: " · ", style: p.Muted}, {text: a.status, style: p.Muted}}
+		var tail []seg
+		if a.tokens > 0 {
+			tail = append(tail, seg{text: " · ", style: p.Muted}, seg{text: agentTokens(a.tokens), style: p.Muted})
+		}
+		tail = append(tail, seg{text: " · ", style: p.Muted}, seg{text: formatEventDuration(took), style: p.Muted})
+		used := 0
+		for _, sg := range append(append([]seg(nil), head...), tail...) {
+			used += theme.DisplayWidth(sg.text)
+		}
+		segs := head
+		if step := strings.Join(strings.Fields(a.step), " "); step != "" {
+			// " · " plus at least a few columns of the step, else no step.
+			if room := width - used - 3; room >= 4 {
+				if theme.DisplayWidth(step) > room {
+					step = cutText(step, room-1) + "…"
+				}
+				segs = append(segs, seg{text: " · ", style: p.Muted}, seg{text: step, style: func(x string) string { return theme.Style(theme.Meta, x) }})
+			}
+		}
+		segs = append(segs, tail...)
+		lines = append(lines, cutSegs(width, segs...))
+	}
+	return lines
+}
+
+// trCommitAgents prints the agents block once in its final state and stops
+// redrawing it.
+func (s *EventSink) trCommitAgents() {
+	t := s.tr
+	if len(t.agents) == 0 || t.agentsDone {
+		return
+	}
+	stickyErase()
+	BeforeOutput()
+	for _, line := range s.agentLines(true) {
+		fmt.Fprintln(s.out, line)
+	}
+	t.agentsDone = true
+	t.fold, t.startedRows = nil, 0
 }
