@@ -18,16 +18,16 @@ func TestCachedTokensReachTheRowAndTheFrame(t *testing.T) {
 	r, svc, id, sink := traceFixture(t)
 	ctx := context.Background()
 	appendTraceMessage(t, svc, id, "user", "question")
-	r.trace = r.beginTrajectory(id)
-	r.trace.window = 32768
-	tap := &sessionTap{trace: r.trace}
+	r.trace.Store(r.beginTrajectory(id))
+	r.trace.Load().window = 32768
+	tap := &sessionTap{trace: r.trace.Load()}
 	started := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	r.trace.onCall(llm.CallTrace{Model: "m", StartedAt: started, Duration: 900 * time.Millisecond,
+	r.trace.Load().onCall(llm.CallTrace{Model: "m", StartedAt: started, Duration: 900 * time.Millisecond,
 		Usage: llm.Usage{PromptTokens: 1200, CompletionTokens: 10, CachedTokens: 900, CachedReported: true}})
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "cached"}); err != nil {
 		t.Fatal(err)
 	}
-	r.trace.onCall(llm.CallTrace{Model: "m", StartedAt: started.Add(time.Minute), Duration: 400 * time.Millisecond,
+	r.trace.Load().onCall(llm.CallTrace{Model: "m", StartedAt: started.Add(time.Minute), Duration: 400 * time.Millisecond,
 		Usage: llm.Usage{PromptTokens: 1300, CompletionTokens: 10}})
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "unknown"}); err != nil {
 		t.Fatal(err)
