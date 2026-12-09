@@ -10,7 +10,9 @@ import { RightPanel } from "../src/components/RightPanel";
 import { AgentView } from "../src/components/AgentView";
 import { readAgentRuns } from "../src/agents";
 import type { AgentLane, AgentRowView } from "../src/agents";
-import type { TrajectoryEvent, TrajectoryResponse } from "../src/types";
+import type { SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
+import { SpawnEventRow, TrajectoryView } from "../src/components/TrajectoryView";
+import type { SpawnEvent } from "../src/trajectory_agents";
 
 const T0 = Date.parse("2026-12-09T10:00:00Z");
 
@@ -255,4 +257,86 @@ test("v0.9.0 3b the agent Trajectory tab presets the filter to that agent", () =
   );
   assert.match(html, /AGENT_ONE_EVENT/);
   assert.doesNotMatch(html, /OTHER_AGENT_EVENT/);
+});
+
+// ---- WEB-33 group 3c item 4: one Spawn row per agent in the Trajectory -------
+
+function spawnTrajectory(): { events: readonly TrajectoryEvent[]; session: SessionDetail } {
+  const rawResult = '<scout_result>{"agents":[{"agent":"a1","summary":"found it"}]}</scout_result>';
+  const event = (base: Partial<TrajectoryEvent> & Pick<TrajectoryEvent, "id" | "kind" | "lane" | "summary">): TrajectoryEvent => ({
+    detail: null,
+    start: new Date(T0).toISOString(),
+    duration_ms: 100,
+    tokens: null,
+    result: null,
+    ...base,
+  });
+  const events: readonly TrajectoryEvent[] = [
+    event({ id: "u1", kind: "USER", lane: "input", summary: "scan the repo" }),
+    event({ id: "m1", kind: "ASSISTANT", lane: "model", summary: "calls scout", turn: 1, step: 1 }),
+    event({
+      id: "a-scout",
+      kind: "TOOL",
+      lane: "tools",
+      summary: 'scout {"tasks":[{"task":"scan the repo"}]}',
+      detail: rawResult,
+      result: rawResult,
+      result_preview: rawResult,
+      schema: "scout",
+      turn: 1,
+      step: 1,
+      tool_calls: [{ id: "sc1", name: "scout", arguments: '{"tasks":[{"task":"scan the repo"}]}' }],
+    }),
+    event({ id: "c1", kind: "ASSISTANT", lane: "model", summary: "m", turn: 1, step: 2, schema: "m", agent: "a1", tokens: { prompt: 120, completion: 30, reasoning: null } }),
+    event({ id: "c1t1", kind: "TOOL", lane: "tools", summary: "read_file src/a.ts", turn: 1, step: 2, schema: "read_file", agent: "a1" }),
+    event({ id: "c2", kind: "ASSISTANT", lane: "model", summary: "done", turn: 1, step: 3 }),
+  ];
+  const session = {
+    id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [],
+    agent_runs: [
+      { agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn: 1, task: "scan the repo", status: "done", model: "m", tokens_in: 120, tokens_out: 30, started_at: new Date(T0).toISOString(), ended_at: new Date(T0 + 2000).toISOString(), duration_ms: 2000, summary: "found it", steps: [] },
+    ],
+  } as unknown as SessionDetail;
+  return { events, session };
+}
+
+test("WEB-33 3c: the Trajectory shows one Spawn row per agent and no raw scout rows", () => {
+  const { events, session } = spawnTrajectory();
+  const html = renderToString(
+    React.createElement(TrajectoryView, {
+      trajectory: { events, total_count: events.length },
+      session,
+      loading: false,
+      error: null,
+      onRefresh: () => {},
+      onBackToChat: () => {},
+      agentNames: { a1: "repo-scan" },
+      onOpenAgent: () => {},
+    }),
+  );
+  assert.equal((html.match(/data-spawn-agent="a1"/g) ?? []).length, 1, "exactly one Spawn row for the agent");
+  assert.match(html, /SPAWN/);
+  assert.match(html, /repo-scan/);
+  assert.match(html, /max/);
+  assert.match(html, /scan the repo/);
+  assert.match(html, /done/);
+  assert.match(html, /150 tokens/);
+  assert.match(html, /2\.0 s/);
+  assert.match(html, /found it/);
+  assert.doesNotMatch(html, /scout \{/i, "no raw scout JSON");
+  assert.doesNotMatch(html, /scout_result/i, "no scout_result markup");
+  assert.doesNotMatch(html, /agent-lanes/, "the old Scouts block is gone");
+  assert.doesNotMatch(html, /"tasks"/, "no raw scout arguments JSON");
+});
+
+test("WEB-33 3c: clicking a Spawn row opens that agent", () => {
+  const spawn: SpawnEvent = {
+    id: "spawn-a1", agent: "a1", name: "repo-scan", effort: "max", task: "scan the repo",
+    status: "done", tokens: 150, elapsedMs: 2000, outcome: "found it", turn: 1,
+  };
+  const opened: string[] = [];
+  const tree = SpawnEventRow({ spawn, onOpen: (agentId) => opened.push(agentId) });
+  const buttons = React.Children.toArray(tree.props.children) as React.ReactElement<{ onClick: () => void }>[];
+  buttons[0]?.props.onClick();
+  assert.deepEqual(opened, ["a1"]);
 });
