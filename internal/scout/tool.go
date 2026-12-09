@@ -42,6 +42,7 @@ type Turn struct {
 	// idBase is how many scout names the session already used, so a new turn
 	// continues the numbering instead of reusing a1, a2.
 	idBase  int
+	names   *AgentNames
 	cancels map[string]context.CancelFunc
 	running map[string]Result
 	done    []Result
@@ -68,6 +69,14 @@ func (t *Turn) SetIDBase(n int) {
 	}
 	t.mu.Lock()
 	t.idBase = n
+	t.mu.Unlock()
+}
+
+// SetNames gives the turn the session's agent names: each scout gets its
+// default name from its task when it starts. Call it before the first scout.
+func (t *Turn) SetNames(n *AgentNames) {
+	t.mu.Lock()
+	t.names = n
 	t.mu.Unlock()
 }
 
@@ -101,6 +110,7 @@ func (t *Turn) Running() []Result {
 	out := make([]Result, 0, len(t.running))
 	for i := 1; i <= t.started; i++ {
 		if r, ok := t.running[agentID(t.idBase+i)]; ok {
+			r.Name = t.names.Name(r.ID)
 			out = append(out, r)
 		}
 	}
@@ -111,7 +121,11 @@ func (t *Turn) Running() []Result {
 func (t *Turn) Results() []Result {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return append([]Result(nil), t.done...)
+	out := append([]Result(nil), t.done...)
+	for i := range out {
+		out[i].Name = t.names.Name(out[i].ID)
+	}
+	return out
 }
 
 // TakeResults returns and forgets the finished scouts started by one tool
@@ -147,6 +161,23 @@ func (t *Turn) begin(id string, cancel context.CancelFunc, r Result) {
 	t.cancels[id] = cancel
 	t.running[id] = r
 	t.mu.Unlock()
+}
+
+// addTokens adds one model call's usage to a running scout's row.
+func (t *Turn) namesSet() *AgentNames {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.names
+}
+
+func (t *Turn) addTokens(id string, u llm.Usage) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if r, ok := t.running[id]; ok {
+		r.TokensIn += u.PromptTokens
+		r.TokensOut += u.CompletionTokens
+		t.running[id] = r
+	}
 }
 
 func (t *Turn) end(r Result) {
@@ -226,6 +257,16 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 	for i, id := range ids {
 		cfg := a.turn.base
 		cfg.ID, cfg.CallID, cfg.Task, cfg.Depth = id, callID, a.tasks[i], depth
+		cfg.Names = a.turn.namesSet()
+		cfg.Names.Assign(id, cfg.Task)
+		// Running() shows the tokens spent so far, call by call.
+		prev, sid := cfg.OnUsage, id
+		cfg.OnUsage = func(u llm.Usage) {
+			a.turn.addTokens(sid, u)
+			if prev != nil {
+				prev(u)
+			}
+		}
 		childCtx, cancel := context.WithCancel(withDepth(ctx, depth+1))
 		a.turn.begin(id, cancel, Result{ID: id, CallID: callID, Task: redact.String(cfg.Task), Model: cfg.Model})
 		wg.Add(1)
@@ -281,7 +322,7 @@ func (a *scoutAction) runOne(ctx context.Context, cfg Config) Result {
 		if err != nil {
 			msg = "scout: " + redact.String(err.Error())
 		}
-		r := Run(ctx, Config{ID: cfg.ID, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, Sink: cfg.Sink, Depth: cfg.Depth, Now: cfg.Now})
+		r := Run(ctx, Config{ID: cfg.ID, Names: cfg.Names, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, Sink: cfg.Sink, Depth: cfg.Depth, Now: cfg.Now})
 		r.Err = msg
 		return r
 	}
