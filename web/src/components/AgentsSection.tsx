@@ -303,6 +303,188 @@ function firstWords(text: string, words = 6): string {
   return parts.slice(0, words).join(" ");
 }
 
+export interface AgentPopoverRowProps {
+  readonly row: AgentRowView;
+  readonly older?: boolean;
+  readonly active?: boolean;
+  readonly onOpen: (agentId: string) => void;
+  readonly onStop?: (agentId: string) => void;
+  /** Same rename action/API as the Details row; disabled when not renameable. */
+  readonly onRename?: (agentId: string, name: string) => void;
+  /** Test seam: start with the inline name editor open. */
+  readonly initialEditing?: boolean;
+  readonly onEditingChange?: (editing: boolean) => void;
+}
+
+/**
+ * AgentPopoverRow is ONE compact agent row: status dot, name (inline rename
+ * when allowed), task, current step/summary line, tokens, elapsed, chevron and
+ * a Stop while running. The popover and the RightPanel mirror share it.
+ */
+export function AgentPopoverRow({
+  row,
+  older = false,
+  active = false,
+  onOpen,
+  onStop,
+  onRename,
+  initialEditing = false,
+  onEditingChange,
+}: AgentPopoverRowProps): React.ReactElement {
+  const [editing, setEditing] = React.useState(initialEditing);
+  const [draft, setDraft] = React.useState(row.name);
+  const running = row.status === "running";
+  const line = running && row.step.length > 0 ? row.step : firstWords(row.step.length > 0 ? row.step : row.title, 8);
+  const setEditingState = (next: boolean): void => {
+    setEditing(next);
+    if (next) {
+      setDraft(row.name);
+    }
+    onEditingChange?.(next);
+  };
+  const commit = (): void => {
+    const name = draft.trim();
+    setEditingState(false);
+    if (onRename !== undefined && name.length > 0 && name !== row.name) {
+      onRename(row.id, name);
+    }
+  };
+  return (
+    <div
+      role="option"
+      aria-selected={active}
+      tabIndex={-1}
+      className={cx(
+        "agent-popover-row",
+        `agent-popover-row--${row.status}`,
+        older && "agent-popover-row--older",
+        active && "agent-popover-row--active",
+      )}
+      data-agent-id={row.id}
+      data-agent-status={row.status}
+      onClick={() => {
+        onOpen(row.id);
+      }}
+    >
+      <span
+        className={cx("agent-dot", `agent-dot--${row.status}`, running && "agent-dot--spinning")}
+        aria-label={row.statusLabel}
+        title={row.statusLabel}
+      />
+      {editing ? (
+        <form
+          className="agent-popover-row__rename-form"
+          onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            commit();
+          }}
+          onClick={(event: React.MouseEvent<HTMLFormElement>) => {
+            event.stopPropagation();
+          }}
+        >
+          <input
+            className="agent-popover-row__rename-input"
+            value={draft}
+            maxLength={48}
+            aria-label={`Rename agent ${row.name.length > 0 ? row.name : row.id}`}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+              setDraft(event.target.value);
+            }}
+            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setEditingState(false);
+              }
+            }}
+          />
+          <button type="submit" className="button button--ghost button--small agent-popover-row__rename-save" aria-label="Save agent name">
+            Save
+          </button>
+          <button
+            type="button"
+            className="button button--ghost button--small agent-popover-row__rename-cancel"
+            aria-label="Cancel agent rename"
+            onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+              event.stopPropagation();
+              setEditingState(false);
+            }}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <span className="agent-popover-row__name">{row.name.length > 0 ? row.name : row.id}</span>
+      )}
+      {row.canRename && onRename !== undefined && !editing ? (
+        <button
+          type="button"
+          className="icon-button agent-popover-row__rename"
+          aria-label={`Rename agent ${row.name.length > 0 ? row.name : row.id}`}
+          title="Rename this agent"
+          onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+            event.stopPropagation();
+            setEditingState(true);
+          }}
+        >
+          <IconEdit />
+        </button>
+      ) : null}
+      <span className="agent-popover-row__task">{firstWords(row.title, 5)}</span>
+      <span className="agent-popover-row__line" title={line}>
+        {line}
+      </span>
+      {row.tokens > 0 ? <span className="agent-popover-row__tokens">{formatTokens(row.tokens)}</span> : null}
+      {row.elapsedMs !== null ? <span className="agent-popover-row__time">{formatElapsed(row.elapsedMs)}</span> : null}
+      {running && onStop !== undefined ? (
+        <button
+          type="button"
+          className="icon-button agent-popover-row__stop"
+          disabled={row.stopping}
+          aria-label={`Stop agent ${row.name.length > 0 ? row.name : row.id}`}
+          title="Stop this agent"
+          onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+            event.stopPropagation();
+            onStop(row.id);
+          }}
+        >
+          <IconStop />
+        </button>
+      ) : null}
+      <IconChevron className="chevron agent-popover-row__chevron" />
+    </div>
+  );
+}
+
+export interface AgentMirrorProps {
+  readonly rows: readonly AgentRowView[];
+  readonly onStop: (agentId: string) => void;
+  readonly onRename?: (agentId: string, name: string) => void;
+  readonly onOpen?: (agentId: string) => void;
+}
+
+/** AgentMirror is the RightPanel's compact mirror of the popover rows. */
+export function AgentMirror({ rows, onStop, onRename, onOpen }: AgentMirrorProps): React.ReactElement | null {
+  if (rows.length === 0) {
+    return null;
+  }
+  return (
+    <div className="agent-mirror">
+      <div className="agent-mirror__list" role="list" aria-label="Agents">
+        {[...rows].reverse().map((row) => (
+          <AgentPopoverRow
+            key={row.id}
+            row={row}
+            onOpen={onOpen ?? (() => undefined)}
+            onStop={onStop}
+            {...(onRename !== undefined ? { onRename } : {})}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export interface AgentPopoverProps {
   readonly groups: readonly AgentPopoverGroup[];
   readonly onOpen: (agentId: string) => void;
@@ -311,6 +493,10 @@ export interface AgentPopoverProps {
   readonly onClose: () => void;
   readonly labelledBy?: string;
   readonly id?: string;
+  /** Test seam: open the inline rename editor on this row. */
+  readonly initialRenameId?: string;
+  /** Same rename action/API as the Details row. */
+  readonly onRename?: (agentId: string, name: string) => void;
 }
 
 /**
@@ -320,11 +506,10 @@ export interface AgentPopoverProps {
  * name/task, current step (or brief line), tokens, elapsed time, a Stop while
  * running and a chevron.
  */
-export function AgentPopover({ groups, onOpen, onStop, onClose, labelledBy, id }: AgentPopoverProps): React.ReactElement {
+export function AgentPopover({ groups, onOpen, onStop, onRename, onClose, labelledBy, id, initialRenameId }: AgentPopoverProps): React.ReactElement {
   const [active, setActive] = React.useState(-1);
   const [earlierOpen, setEarlierOpen] = React.useState(false);
   const list = React.useRef<HTMLDivElement | null>(null);
-  const rowRefs = React.useRef<Array<HTMLDivElement | null>>([]);
   React.useEffect(() => {
     list.current?.focus();
   }, []);
@@ -336,9 +521,7 @@ export function AgentPopover({ groups, onOpen, onStop, onClose, labelledBy, id }
     ...(earlierOpen ? earlierRows : []).map((row) => ({ row, older: true })),
   ];
   const focusRow = (index: number): void => {
-    const next = Math.max(0, Math.min(visible.length - 1, index));
-    setActive(next);
-    rowRefs.current[next]?.focus?.();
+    setActive(Math.max(0, Math.min(visible.length - 1, index)));
   };
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
@@ -364,62 +547,18 @@ export function AgentPopover({ groups, onOpen, onStop, onClose, labelledBy, id }
     }
     focusRow(nextAgentPopoverIndex(active, visible.length, action));
   };
-  const renderRow = (entry: { readonly row: AgentRowView; readonly older: boolean }, index: number): React.ReactElement => {
-    const row = entry.row;
-    const running = row.status === "running";
-    const line = running && row.step.length > 0 ? row.step : firstWords(row.step.length > 0 ? row.step : row.title, 8);
-    return (
-      <div
-        key={row.id}
-        ref={(node: HTMLDivElement | null) => {
-          rowRefs.current[index] = node;
-        }}
-        role="option"
-        aria-selected={index === active}
-        tabIndex={-1}
-        className={cx(
-          "agent-popover-row",
-          `agent-popover-row--${row.status}`,
-          entry.older && "agent-popover-row--older",
-          index === active && "agent-popover-row--active",
-        )}
-        data-agent-id={row.id}
-        data-agent-status={row.status}
-        onClick={() => {
-          onOpen(row.id);
-        }}
-      >
-        <span
-          className={cx("agent-dot", `agent-dot--${row.status}`, running && "agent-dot--spinning")}
-          aria-label={row.statusLabel}
-          title={row.statusLabel}
-        />
-        <span className="agent-popover-row__name">{row.name.length > 0 ? row.name : row.id}</span>
-        <span className="agent-popover-row__task">{firstWords(row.title, 5)}</span>
-        <span className="agent-popover-row__line" title={line}>
-          {line}
-        </span>
-        {row.tokens > 0 ? <span className="agent-popover-row__tokens">{formatTokens(row.tokens)}</span> : null}
-        {row.elapsedMs !== null ? <span className="agent-popover-row__time">{formatElapsed(row.elapsedMs)}</span> : null}
-        {running && onStop !== undefined ? (
-          <button
-            type="button"
-            className="icon-button agent-popover-row__stop"
-            disabled={row.stopping}
-            aria-label={`Stop agent ${row.name.length > 0 ? row.name : row.id}`}
-            title="Stop this agent"
-            onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-              event.stopPropagation();
-              onStop(row.id);
-            }}
-          >
-            <IconStop />
-          </button>
-        ) : null}
-        <IconChevron className="chevron agent-popover-row__chevron" />
-      </div>
-    );
-  };
+  const renderRow = (entry: { readonly row: AgentRowView; readonly older: boolean }, index: number): React.ReactElement => (
+    <AgentPopoverRow
+      key={entry.row.id}
+      row={entry.row}
+      older={entry.older}
+      active={index === active}
+      initialEditing={initialRenameId === entry.row.id}
+      onOpen={onOpen}
+      {...(onStop !== undefined ? { onStop } : {})}
+      {...(onRename !== undefined ? { onRename } : {})}
+    />
+  );
   return (
     <div className="agents-popover" role="presentation" aria-labelledby={labelledBy} id={id}>
       <div className="agents-popover__list" role="listbox" aria-label="Agents" tabIndex={-1} ref={list} onKeyDown={onKeyDown}>
