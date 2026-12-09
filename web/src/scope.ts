@@ -169,14 +169,17 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
   const agent = agentByName(inputs.agents, scope.id);
   const agentLive = agent === null ? null : scopeAgentLive(inputs, scope.id, agent);
   const running = agent !== null && agent.status === "running";
-  const runningTurnId = agentLive?.turn?.id !== undefined && agentLive.turn.id.length > 0 ? agentLive.turn.id : null;
-  const messageTurnId = runningTurnId ?? inputs.agentTurnId;
+  const liveTurnId = agentLive?.turn?.id !== undefined && agentLive.turn.id.length > 0 && agentLive.turn.id !== "pending" ? agentLive.turn.id : null;
+  // The App's selected turn id is the parent turn the agent belongs to; the
+  // agent's own live turn id is only a fallback for a reattached run.
+  const messageTurnId = inputs.agentTurnId ?? liveTurnId;
   const canSend = agent !== null && running && messageTurnId !== null && inputs.sendAgentMessage !== undefined;
   const turnViews: readonly TurnViewProps[] =
     agent === null
       ? []
       : [
-          agentTurnViewProps(agent, {
+          {
+            ...agentTurnViewProps(agent, {
             now: inputs.now,
             ...(inputs.workspaceRoot !== undefined ? { workspaceRoot: inputs.workspaceRoot } : {}),
             approvalMode: inputs.approvalMode,
@@ -184,8 +187,10 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
             ...(inputs.openTrajectory !== undefined ? { onOpenTrajectory: inputs.openTrajectory } : {}),
             ...(inputs.copy !== undefined ? { onCopy: inputs.copy } : {}),
             ...(inputs.openChanges !== undefined ? { onOpenChanges: inputs.openChanges } : {}),
-            live: agentLive,
-          }),
+              live: agentLive,
+            }),
+            ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
+          },
         ];
   return {
     scope,
@@ -198,7 +203,7 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
     },
     trajectory: {
       trajectory: filterAgentTrajectory(inputs.trajectory, scope.id),
-      live: agentLive?.turn !== null && agentLive?.turn !== undefined,
+      live: running && agentLive !== null,
       agentNames: agent === null ? {} : { [scope.id]: agent.name.length > 0 ? agent.name : agent.id },
       agentLanes: [],
     },
