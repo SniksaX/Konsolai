@@ -62,6 +62,25 @@ func (w *webSink) AttachScoutRename(rename func(agent, name string) (string, err
 	w.turn.mu.Unlock()
 }
 
+// AttachScoutMessage keeps the agent-chat sender of the turn, so the page can
+// send one follow-up message to an agent (group 3e).
+func (w *webSink) AttachScoutMessage(send func(agent, text string) error) {
+	w.turn.mu.Lock()
+	w.turn.scoutMessage = send
+	w.turn.mu.Unlock()
+}
+
+// sendScoutMessage sends one follow-up message to an agent of the turn.
+func (lt *liveTurn) sendScoutMessage(agent, text string) error {
+	lt.mu.Lock()
+	send := lt.scoutMessage
+	lt.mu.Unlock()
+	if send == nil {
+		return scout.ErrTurnEnded
+	}
+	return send(agent, text)
+}
+
 // stopScout stops one running scout of the turn; false when none runs.
 func (lt *liveTurn) stopScout(agent string) bool {
 	lt.mu.Lock()
@@ -81,6 +100,10 @@ func (s *Server) stopAgentHTTP(w http.ResponseWriter, r *http.Request, turnID, r
 	agent, action, ok := strings.Cut(strings.TrimPrefix(rest, "agents/"), "/")
 	if ok && action == "rename" && agentIDPattern.MatchString(agent) {
 		s.renameAgentHTTP(w, r, turnID, agent)
+		return
+	}
+	if ok && action == "messages" && agentIDPattern.MatchString(agent) {
+		s.agentMessageHTTP(w, r, turnID, agent)
 		return
 	}
 	if !ok || action != "cancel" || !agentIDPattern.MatchString(agent) {
@@ -140,4 +163,57 @@ func (s *Server) renameAgentHTTP(w http.ResponseWriter, r *http.Request, turnID,
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"agent": agent, "name": redact.String(name)})
+}
+
+// maxAgentMessageBody caps the agent-chat request body.
+const maxAgentMessageBody = 8 << 10
+
+// agentMessageHTTP serves POST /api/turns/{id}/agents/{agent}/messages with
+// {"text": "..."}: 201 with the same {"turn_id", "session_id"} body as starting
+// a turn, because the agent's frames stream on that turn's SSE. The message is
+// queued for a running agent (delivered at its next step boundary) or resumes a
+// finished agent from its stored transcript. Errors: 400 for a bad/empty body,
+// 404 for an unknown turn or an agent the turn/session never started, 409 when
+// the agent's token budget is exhausted.
+func (s *Server) agentMessageHTTP(w http.ResponseWriter, r *http.Request, turnID, agent string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	lt := s.activeTurnByID(turnID)
+	if lt == nil {
+		writeError(w, http.StatusNotFound, "not_found", "turn not running")
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAgentMessageBody)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "body must be {\"text\": \"...\"}")
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "message is empty")
+		return
+	}
+	err := lt.sendScoutMessage(agent, text)
+	switch {
+	case errors.Is(err, scout.ErrEmptyMessage):
+		writeError(w, http.StatusBadRequest, "bad_request", "message is empty")
+		return
+	case errors.Is(err, scout.ErrNoAgent):
+		writeError(w, http.StatusNotFound, "not_found", "agent not found")
+		return
+	case errors.Is(err, scout.ErrBudgetExhausted):
+		writeError(w, http.StatusConflict, "conflict", "agent budget exhausted")
+		return
+	case errors.Is(err, scout.ErrTurnEnded):
+		writeError(w, http.StatusNotFound, "not_found", "turn not running")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "internal", "could not send the message")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"turn_id": lt.id, "session_id": lt.session})
 }
