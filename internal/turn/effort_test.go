@@ -39,10 +39,13 @@ func TestEffortPresetsMapExactly(t *testing.T) {
 		t.Fatal("max steps must be doubled")
 	}
 
-	// medium keeps a configured agents.token_budget (today's behaviour).
+	// The budgets follow agents.token_budget: low half, medium as set, max
+	// double.
 	prof.Agents.TokenBudget = 30000
-	if got := effortPlanFor(EffortMedium, prof).agentBudget; got != 30000 {
-		t.Fatalf("medium budget %d with agents.token_budget 30000", got)
+	for preset, want := range map[string]int{EffortLow: 15000, EffortMedium: 30000, EffortMax: 60000} {
+		if got := effortPlanFor(preset, prof).agentBudget; got != want {
+			t.Fatalf("%s budget %d with agents.token_budget 30000, want %d", preset, got, want)
+		}
 	}
 }
 
