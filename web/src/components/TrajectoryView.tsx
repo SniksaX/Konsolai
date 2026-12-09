@@ -36,7 +36,8 @@ import {
 } from "../trajectory";
 import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
 import type { AgentLane } from "../agents";
-import { AgentLanes } from "./AgentsSection";
+import { scoutSpawnView } from "../trajectory_agents";
+import type { SpawnEvent } from "../trajectory_agents";
 import { CodeBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
@@ -56,6 +57,8 @@ export interface TrajectoryViewProps {
   readonly agentLanes?: readonly AgentLane[];
   /** v0.9.0: agent names by id, for the agent filter and row labels. */
   readonly agentNames?: Readonly<Record<string, string>>;
+  /** v0.9.0: open one agent's own view from its Spawn row in the event list. */
+  readonly onOpenAgent?: (agentId: string) => void;
   /** Test/SSR seams: open with a selected event, tab, filters or zoom. */
   readonly initialSelectedId?: string | null;
   readonly initialTab?: DetailTab;
@@ -450,14 +453,21 @@ export function TrajectoryView({
   onBackToChat,
   agentLanes = [],
   agentNames = {},
+  onOpenAgent,
   initialSelectedId = null,
   initialTab = "summary",
   initialFilters,
   initialZoom = 1,
 }: TrajectoryViewProps): React.ReactElement {
   const response = readTrajectoryResponse(trajectory);
-  const events = response.events;
-  const totalCount = response.total_count !== undefined && response.total_count >= events.length ? response.total_count : events.length;
+  // WEB-33 group 3c: the raw scout TOOL call/result rows become one Spawn event
+  // per agent; the events the view renders carry no raw markup or JSON.
+  const spawnView = scoutSpawnView({ events: response.events, session, lanes: agentLanes, agentNames });
+  const spawns = spawnView.spawns;
+  const events = spawnView.events;
+  const hiddenEvents = response.events.length - events.length;
+  const rawTotal = response.total_count !== undefined && response.total_count >= response.events.length ? response.total_count : response.events.length;
+  const totalCount = Math.max(events.length, rawTotal - hiddenEvents);
   const nowMs = typeof now === "number" && Number.isFinite(now) ? now : null;
   const [selectedId, setSelectedId] = React.useState<string | null>(initialSelectedId);
   const [filters, setFilters] = React.useState<TrajectoryFilters>(initialFilters ?? DEFAULT_TRAJECTORY_FILTERS);
@@ -524,47 +534,46 @@ export function TrajectoryView({
           </div>
         </header>
         <Filters filters={filters} turns={turnOptions(events)} agents={agentFilterOptions(events, agentNames)} onChange={setFilters} />
-        {events.length === 0 ? (
+        {events.length === 0 && spawns.length === 0 ? (
           <div className="empty-state empty-state--inline">
             <h3>No trajectory recorded for this session</h3>
             <p className="muted">Run a turn and the input, model and tool events appear here.</p>
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="empty-state empty-state--inline" role="status">
-            <h3>No events match these filters</h3>
-            <p className="muted">Adjust the duration, turn, calls, subcalls or search filter.</p>
-          </div>
         ) : (
-          <div className="timeline" role="group" aria-label="Trajectory timeline: input, model and tools lanes">
-            {lanes.map((lane) => (
-              <div key={lane.lane} className="timeline__lane" data-lane={lane.lane} aria-label={`${lane.label} lane`}>
-                <span className="timeline__lane-label">{lane.label}</span>
-                <div className="timeline__track">
-                  {lane.bars.map((bar) => (
-                    <button
-                      key={bar.event.id}
-                      type="button"
-                      className={cx(
-                        "timeline__bar",
-                        `timeline__bar--${bar.event.kind.toLowerCase()}`,
-                        bandClass(bar.event),
-                        selected?.id === bar.event.id && "timeline__bar--selected",
-                      )}
-                      style={{ left: `${bar.left * 100}%`, width: `${Math.max(0.8, bar.width * 100)}%` }}
-                      title={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
-                      aria-label={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
-                      aria-pressed={selected?.id === bar.event.id}
-                      onClick={() => setSelectedId(bar.event.id)}
-                    />
-                  ))}
-                </div>
+          <>
+            {filtered.length > 0 ? (
+              <div className="timeline" role="group" aria-label="Trajectory timeline: input, model and tools lanes">
+                {lanes.map((lane) => (
+                  <div key={lane.lane} className="timeline__lane" data-lane={lane.lane} aria-label={`${lane.label} lane`}>
+                    <span className="timeline__lane-label">{lane.label}</span>
+                    <div className="timeline__track">
+                      {lane.bars.map((bar) => (
+                        <button
+                          key={bar.event.id}
+                          type="button"
+                          className={cx(
+                            "timeline__bar",
+                            `timeline__bar--${bar.event.kind.toLowerCase()}`,
+                            bandClass(bar.event),
+                            selected?.id === bar.event.id && "timeline__bar--selected",
+                          )}
+                          style={{ left: `${bar.left * 100}%`, width: `${Math.max(0.8, bar.width * 100)}%` }}
+                          title={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                          aria-label={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                          aria-pressed={selected?.id === bar.event.id}
+                          onClick={() => setSelectedId(bar.event.id)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
-        <AgentLanes lanes={agentLanes} />
-        <ul className="event-list" aria-label="Events">
-          {filtered.map((event) => (
+            ) : null}
+            <ul className="event-list" aria-label="Events">
+              {spawns.map((spawn) => (
+                <SpawnEventRow key={spawn.id} spawn={spawn} onOpen={onOpenAgent} />
+              ))}
+              {filtered.map((event) => (
             <li key={event.id}>
               <button
                 type="button"
@@ -590,11 +599,62 @@ export function TrajectoryView({
                 {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
               </button>
             </li>
-          ))}
-        </ul>
+              ))}
+              {filtered.length === 0 ? (
+                <li className="muted">No events match these filters</li>
+              ) : null}
+            </ul>
+          </>
+        )}
       </div>
       <Detail event={selected} live={live} now={nowMs} initialTab={initialTab} />
     </div>
+  );
+}
+
+/**
+ * SpawnEventRow is one scout agent's single "Spawn" row in the Trajectory: the
+ * agent name, effort, task, status, tokens, elapsed time and short outcome,
+ * clickable to open that agent's view. It replaces the old Scouts block and the
+ * raw scout call/result rows (WEB-33 group 3c item 4).
+ */
+export function SpawnEventRow({
+  spawn,
+  onOpen,
+}: {
+  readonly spawn: SpawnEvent;
+  readonly onOpen?: ((agentId: string) => void) | undefined;
+}): React.ReactElement {
+  const meta: string[] = [];
+  if (spawn.effort.length > 0) {
+    meta.push(spawn.effort);
+  }
+  if (spawn.status.length > 0) {
+    meta.push(spawn.status);
+  }
+  if (spawn.tokens > 0) {
+    meta.push(`${formatTokens(spawn.tokens)} tokens`);
+  }
+  if (spawn.elapsedMs !== null) {
+    meta.push(formatMs(spawn.elapsedMs));
+  }
+  return (
+    <li data-spawn-agent={spawn.agent}>
+      <button
+        type="button"
+        className="event-row"
+        aria-label={`Spawn ${spawn.name} · open agent`}
+        onClick={() => onOpen?.(spawn.agent)}
+      >
+        <span className="kind-tag">SPAWN</span>
+        <span className="event-row__body">
+          <span className="event-row__summary">{spawn.name}</span>
+          <span className="event-row__meta">{meta.join(" · ")}</span>
+          {spawn.task.length > 0 ? <span className="event-row__result">{spawn.task}</span> : null}
+          {spawn.outcome.length > 0 ? <span className="event-row__result">{spawn.outcome}</span> : null}
+        </span>
+      </button>
+    </li>
   );
 }
 
