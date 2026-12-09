@@ -272,6 +272,10 @@ type Config struct {
 	Temperature float64
 	Recorder    Recorder
 	History     []llm.Message
+	// PendingMessages returns user messages queued while the run is going (the
+	// agent chat's follow-ups). The loop delivers them at the next step
+	// boundary, before the model call; nil ignores the queue.
+	PendingMessages func() []string
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
@@ -556,6 +560,16 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	}()
 
 	for step := 0; step < analysisLimit(cfg, state.sourceReads); step++ {
+		if cfg.PendingMessages != nil {
+			for _, text := range cfg.PendingMessages() {
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				queued := llm.Message{Role: llm.RoleUser, Content: text}
+				msgs = append(msgs, queued)
+				_ = rec.Message(ctx, queued)
+			}
+		}
 		think := cfg.ThinkingPolicy.enabled(state.planApproved, state.shellFail, state.consecFail)
 		if cfg.ThinkingPolicy == ThinkPlanStep && state.planRejected && !state.planApproved {
 			think = true
