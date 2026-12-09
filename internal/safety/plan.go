@@ -55,7 +55,9 @@ func (g *Guard) AllowPlanFiles(files []string) {
 		return
 	}
 	home, _ := os.UserHomeDir()
+	base := g.Base()
 	seen := map[string]bool{}
+	var add []string
 	for _, f := range files {
 		f = strings.TrimSpace(f)
 		if f == "" {
@@ -71,16 +73,17 @@ func (g *Guard) AllowPlanFiles(files []string) {
 		} else if filepath.IsAbs(f) {
 			abs = filepath.Clean(f)
 		} else {
-			abs = filepath.Clean(filepath.Join(g.base, f))
+			abs = filepath.Clean(filepath.Join(base, f))
 		}
 		for _, p := range planWriteRoots(abs, home) {
 			if seen[p] {
 				continue
 			}
 			seen[p] = true
-			g.extra = append(g.extra, p)
+			add = append(add, p)
 		}
 	}
+	g.addExtras(add)
 }
 
 func planWriteRoots(abs, home string) []string {
