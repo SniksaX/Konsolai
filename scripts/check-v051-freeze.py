@@ -28,13 +28,19 @@ AGENTS_LINES = [
     "  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)",
     '  model: ""   # model name scouts use; empty uses the main model',
     "  token_budget: 20000   # tokens one scout may spend before it must summarize",
+    # v0.9.0: the per-endpoint request limit.
+    "  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default",
 ]
+# v0.9.0 adds one llm key, llm.sticky_slots, pinned the same way.
+STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off"
 ADDED_ONLY = {
     "config.example.yaml": [
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
+        "  " + STICKY_LINE,
     ] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
+        STICKY_LINE,
     ] + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -44,6 +50,8 @@ ADDED_ONLY = {
         "  agents.depth                 1",
         '  agents.model                 ""',
         "  agents.token_budget          20000",
+        "  agents.max_parallel          0",
+        "  llm.sticky_slots             auto",
     ],
 }
 PAIR_ONLY = {
@@ -63,6 +71,10 @@ AGENTS_INSERT = re.compile(
     r"\1  depth: 1   # scout depth; fixed at 1 \(a scout cannot start scouts\)\\n"
     r'\1  model: \\"\\"   # model name scouts use; empty uses the main model\\n'
     r"\1  token_budget: 20000   # tokens one scout may spend before it must summarize\\n"
+    r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
+)
+STICKY_INSERT = re.compile(
+    r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
 CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
@@ -175,6 +187,7 @@ def main() -> int:
                 continue
             stripped = CONST_INSERT.sub("", new, count=1)
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
+            stripped = STICKY_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
