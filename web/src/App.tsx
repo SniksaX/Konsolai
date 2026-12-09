@@ -3109,6 +3109,7 @@ export function App(): React.ReactElement {
           agentGroups={agentGroups}
           {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
           {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
+          {...(renameAgent !== undefined ? { onRenameAgent: renameAgent } : {})}
         />
         {boot.phase === "ready" && typeof boot.bootstrap.store_warning === "string" && boot.bootstrap.store_warning.trim().length > 0 ? (
           <div className="banner banner--error" role="status" aria-label="Memory store disabled">
@@ -3180,6 +3181,12 @@ export function App(): React.ReactElement {
                     setAgentViewId(null);
                   }}
                   {...(turnActive ? { onStop: stopAgent } : {})}
+                  session={session}
+                  trajectory={trajectory}
+                  trajectoryLoading={trajectoryLoading}
+                  trajectoryError={trajectoryError}
+                  onRefreshTrajectory={refreshTrajectory}
+                  agentNames={agentNames}
                 />
               ) : (
                 <ChatView
