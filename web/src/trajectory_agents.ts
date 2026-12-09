@@ -12,6 +12,7 @@
 // frame type or API field is added.
 
 import { readAgentRuns } from "./agents.ts";
+import { previewText } from "./markdown.ts";
 import type { AgentLane } from "./agents.ts";
 import type { SessionDetail, TrajectoryEvent, TrajectoryTokens } from "./types.ts";
 
@@ -249,13 +250,13 @@ export function scoutSpawnView(input: {
     }
     const draft = ensure(run.id);
     draft.fromRun = true;
-    draft.name = oneLine(run.name, NAME_MAX);
+    draft.name = previewText(run.name, NAME_MAX);
     draft.effort = oneLine(run.effort, NAME_MAX);
-    draft.task = oneLine(run.task);
+    draft.task = previewText(run.task);
     draft.status = oneLine(run.status, NAME_MAX);
     draft.tokens = run.tokensIn + run.tokensOut;
     draft.elapsedMs = run.durationMs;
-    draft.outcome = oneLine(run.error.length > 0 ? run.error : run.summary);
+    draft.outcome = previewText(run.error.length > 0 ? run.error : run.summary);
     draft.turn = run.turn > 0 ? run.turn : null;
   }
 
@@ -271,13 +272,13 @@ export function scoutSpawnView(input: {
       draft.name = parts.name;
     }
     if (draft.task.length === 0) {
-      draft.task = oneLine(parts.task);
+      draft.task = previewText(parts.task);
     }
     if (draft.status.length === 0) {
       draft.status = oneLine(lane.status, NAME_MAX);
     }
     if (draft.outcome.length === 0) {
-      draft.outcome = oneLine(lane.summary);
+      draft.outcome = previewText(lane.summary);
     }
   }
 
@@ -286,7 +287,7 @@ export function scoutSpawnView(input: {
     const draft = drafts.get(agent) as SpawnDraft;
     const totals = aggregate.get(agent);
     if (draft.name.length === 0) {
-      draft.name = oneLine(names[agent] ?? "", NAME_MAX) || agent;
+      draft.name = previewText(names[agent] ?? "", NAME_MAX) || agent;
     }
     if (draft.tokens === 0 && totals !== undefined) {
       draft.tokens = totals.tokens;
