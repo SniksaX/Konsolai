@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -10,15 +11,23 @@ import (
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // agentsTaskWidth caps the task column of /agents.
 const agentsTaskWidth = 60
 
+// agentsRenameUsage is the /agents rename usage line.
+const agentsRenameUsage = "usage: /agents rename <id> <name>"
+
 // agentsData lists the read-only scouts (v0.8) of the current or last turn of
 // this process; without any, the scouts of the latest turn of the most recent
-// session. It only reads: stopping a scout is the page's per-agent Stop.
-func agentsData(ctx context.Context, env *Env, _ []string) (result.Result, error) {
+// session. Stopping a scout is the page's per-agent Stop. "/agents rename
+// <id> <name>" (v0.9.0) renames one agent of the session, in memory.
+func agentsData(ctx context.Context, env *Env, args []string) (result.Result, error) {
+	if len(args) > 0 {
+		return agentsRename(env, args)
+	}
 	rows := runnerAgentRows(env)
 	if len(rows) == 0 {
 		rows = storedAgentRows(ctx, env)
@@ -30,20 +39,62 @@ func agentsData(ctx context.Context, env *Env, _ []string) (result.Result, error
 		}
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: text}}}, nil
 	}
-	table := result.Table{Columns: []result.Column{
-		{Header: "AGENT"}, {Header: "STATUS"}, {Header: "TOKENS", Align: "right"}, {Header: "TIME", Align: "right"}, {Header: "TASK"},
-	}}
-	for _, row := range rows {
-		table.Rows = append(table.Rows, []result.Cell{
-			{Text: row.id}, {Text: row.status}, {Text: fmt.Sprint(row.tokens)}, {Text: row.elapsed}, {Text: clipTask(redact.String(row.task))},
-		})
+	return result.Result{Items: []result.Item{agentsTable(rows)}}, nil
+}
+
+// agentsRename serves /agents rename <id> <name>; the name may be several
+// words, it is slugged.
+func agentsRename(env *Env, args []string) (result.Result, error) {
+	if len(args) < 3 || args[0] != "rename" || !agentIDArg.MatchString(args[1]) {
+		return result.Result{Items: []result.Item{result.Error{Text: agentsRenameUsage}}, ExitCode: 2}, nil
 	}
-	return result.Result{Items: []result.Item{table}}, nil
+	var runner *turn.Runner
+	if env != nil {
+		runner = env.Runner
+	}
+	name, err := runner.RenameScout(args[1], strings.Join(args[2:], " "))
+	if err != nil {
+		return result.Result{Items: []result.Item{result.Error{Text: "konsolai: " + redact.String(err.Error())}}, ExitCode: 1}, nil
+	}
+	return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: args[1] + " is now " + name}}}, nil
+}
+
+// agentIDArg is the shape of an agent id ("a1", "a2", ...).
+var agentIDArg = regexp.MustCompile(`^a[0-9]{1,4}$`)
+
+// agentsTable is the /agents table. The NAME column (v0.9.0) shows only when
+// a row has a name, so stored rows list exactly as before.
+func agentsTable(rows []agentRow) result.Table {
+	named := false
+	for _, row := range rows {
+		named = named || row.name != ""
+	}
+	cols := []result.Column{{Header: "AGENT"}}
+	if named {
+		cols = append(cols, result.Column{Header: "NAME"})
+	}
+	cols = append(cols, result.Column{Header: "STATUS"}, result.Column{Header: "TOKENS", Align: "right"},
+		result.Column{Header: "TIME", Align: "right"}, result.Column{Header: "TASK"})
+	table := result.Table{Columns: cols}
+	for _, row := range rows {
+		cells := []result.Cell{{Text: row.id}}
+		if named {
+			name := row.name
+			if name == "" {
+				name = "-"
+			}
+			cells = append(cells, result.Cell{Text: redact.String(name)})
+		}
+		cells = append(cells, result.Cell{Text: row.status}, result.Cell{Text: fmt.Sprint(row.tokens)},
+			result.Cell{Text: row.elapsed}, result.Cell{Text: clipTask(redact.String(row.task))})
+		table.Rows = append(table.Rows, cells)
+	}
+	return table
 }
 
 type agentRow struct {
-	id, status, task, elapsed string
-	tokens                    int
+	id, name, status, task, elapsed string
+	tokens                          int
 }
 
 // runnerAgentRows are the running scouts, then the finished ones, of this
@@ -55,7 +106,7 @@ func runnerAgentRows(env *Env) []agentRow {
 	running, finished := env.Runner.Scouts()
 	out := make([]agentRow, 0, len(running)+len(finished))
 	for _, r := range running {
-		out = append(out, agentRow{id: r.ID, status: "running", task: r.Task, elapsed: since(r.StartedAt, time.Time{}), tokens: r.TokensIn + r.TokensOut})
+		out = append(out, agentRow{id: r.ID, name: r.Name, status: "running", task: r.Task, elapsed: since(r.StartedAt, time.Time{}), tokens: r.TokensIn + r.TokensOut})
 	}
 	for _, r := range finished {
 		out = append(out, resultRow(r))
@@ -64,7 +115,7 @@ func runnerAgentRows(env *Env) []agentRow {
 }
 
 func resultRow(r scout.Result) agentRow {
-	return agentRow{id: r.ID, status: r.Status, task: r.Task, elapsed: since(r.StartedAt, r.EndedAt), tokens: r.TokensIn + r.TokensOut}
+	return agentRow{id: r.ID, name: r.Name, status: r.Status, task: r.Task, elapsed: since(r.StartedAt, r.EndedAt), tokens: r.TokensIn + r.TokensOut}
 }
 
 // storedAgentRows are the scouts of the latest turn of the most recent session
