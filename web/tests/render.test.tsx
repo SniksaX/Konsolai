@@ -4,10 +4,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ChatView, Composer, WorkCard } from "../src/components/ChatView";
+import { AnswerFooter, answerHtmlFromMarkdown, ChatView, Composer, WorkCard } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { ChangesView } from "../src/components/ChangesView";
 import { RunningIndicator, RunningList } from "../src/components/RunningIndicator";
@@ -3555,7 +3558,75 @@ function renderTopBar(overrides: Record<string, unknown> = {}): string {
   );
 }
 
-test("v0.9.0 the agents chip shows the count and a spinner only with agents", () => {
+const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** cssRule returns the concatenated declaration body of a top-level rule (or a
+ * rule nested in a media query) from web/src/styles.css. */
+function cssRule(css: string, selector: string): string {
+  const bodies: string[] = [];
+  let index = 0;
+  while (index < css.length) {
+    const at = css.indexOf(selector, index);
+    if (at < 0) {
+      break;
+    }
+    const before = css[at - 1] ?? "";
+    const after = css[at + selector.length] ?? "";
+    if (!/[\s,{}>+~]/.test(before) || !/[\s,{>+~]/.test(after)) {
+      index = at + selector.length;
+      continue;
+    }
+    const open = css.indexOf("{", at + selector.length);
+    const close = open < 0 ? -1 : css.indexOf("}", open);
+    if (open < 0 || close < 0) {
+      break;
+    }
+    const head = css.slice(css.lastIndexOf("}", at) + 1, open);
+    if (head.includes(selector)) {
+      bodies.push(css.slice(open + 1, close));
+    }
+    index = close + 1;
+  }
+  return bodies.join("\n");
+}
+
+test("v0.9.0 3c the switcher moves left of the tabs with the lead entry first", () => {
+  const html = renderTopBar();
+  // The whole agents block is left of the view tabs.
+  assert.ok(html.indexOf("topbar__agents") < html.indexOf('class="tabs"'), "agents block is not left of the tabs");
+  // [Lead][agent chips...]: the lead entry comes before the first agent chip.
+  const leadAt = html.indexOf("topbar-lead-chip");
+  const firstAgentAt = html.indexOf('data-agent-id="a-running"');
+  assert.ok(leadAt >= 0, "no lead entry");
+  assert.ok(firstAgentAt > leadAt, "the lead entry is not left of the agent chips");
+  assert.ok(html.indexOf('data-agent-id="a-running"') < html.indexOf('data-agent-id="a-done"'));
+  // The lead chat is the active view by default.
+  assert.match(html, /id="topbar-lead-chip"[^>]*class="[^"]*topbar__agent-switch--active[^"]*"[^>]*aria-pressed="true"|class="[^"]*topbar__agent-switch--active[^"]*"[^>]*aria-pressed="true"/);
+  assert.equal((html.match(/topbar__agent-switch--active/g) ?? []).length, 1);
+  // Only the current turn/session rows become chips, never the Earlier rows.
+  assert.equal((html.match(/data-agent-id="a-/g) ?? []).length, 2);
+  assert.equal(html.includes("old-scout"), false);
+});
+
+test("v0.9.0 3c the chip count and the lead row share one current-turn source", () => {
+  const html = renderTopBar();
+  // 2 current-turn rows; the Earlier row (a-old) is counted separately.
+  assert.match(html, /2(<!-- -->)? agents/);
+  assert.equal(/3(<!-- -->)? agents/.test(html), false);
+  assert.match(html, /title="Lead · 2 agents"/);
+  const open = renderTopBar({ initialAgentsOpen: true });
+  assert.match(open, /Earlier \(1\)/);
+  assert.equal(open.includes("old-scout"), false);
+  // A stored session without a live turn uses its own rows as the one source.
+  const stored = renderTopBar({
+    agentGroups: [{ key: "stored", label: "This session", rows: [AGENT_DONE] }],
+  });
+  assert.match(stored, /1(<!-- -->)? agent/);
+  assert.match(stored, /title="Lead · 1 agent"/);
+  // Spinner only while a current-turn agent runs.
+  assert.match(html, /topbar__agents-spinner/);
+  assert.equal(stored.includes("topbar__agents-spinner"), false);
+  // No agents, no switcher.
   const without = renderToString(
     React.createElement(TopBar, {
       bootstrap: BOOTSTRAP,
@@ -3567,13 +3638,55 @@ test("v0.9.0 the agents chip shows the count and a spinner only with agents", ()
       onNewSession: () => undefined,
     } as never),
   );
+  assert.equal(without.includes("topbar__agent-switcher"), false);
   assert.equal(without.includes("topbar__agents-chip"), false);
-  const chip = renderTopBar();
-  assert.match(chip, /3(<!-- -->)? agents/);
-  assert.match(chip, /topbar__agents-spinner/);
-  const idle = renderTopBar({ agentGroups: [{ key: "live", label: "This turn", rows: [AGENT_DONE] }] });
-  assert.match(idle, /1(<!-- -->)? agent/);
-  assert.equal(idle.includes("topbar__agents-spinner"), false);
+});
+
+test("v0.9.0 3c the active switcher entry follows the open agent view", () => {
+  const viewed = renderTopBar({ viewedAgentId: "a-running" });
+  // Exactly one entry is active and it is the running agent's chip.
+  assert.equal((viewed.match(/topbar__agent-switch--active/g) ?? []).length, 1);
+  assert.match(viewed, /data-agent-id="a-running"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-agent-id="a-running"/);
+  // The lead entry is not active and does not claim aria-pressed.
+  assert.match(viewed, /id="topbar-lead-chip"[^>]*aria-pressed="false"/);
+  const lead = renderTopBar();
+  assert.match(lead, /id="topbar-lead-chip"[^>]*aria-pressed="true"/);
+});
+
+test("v0.9.0 3c the popover is anchored under its chip, stacked and scrolls inside", () => {
+  // DOM: the open listbox lives inside the anchored agents block, after the chip.
+  const html = renderTopBar({ initialAgentsOpen: true });
+  assert.match(html, /class="topbar topbar--agents-open"|class="topbar--agents-open"/);
+  const anchorAt = html.indexOf("topbar__agents-anchor");
+  const chipAt = html.indexOf('id="topbar-agents-chip"');
+  const popoverAt = html.indexOf('id="topbar-agents-popover"');
+  assert.ok(anchorAt >= 0, "no popover anchor");
+  assert.ok(chipAt > anchorAt, "the chip is not inside the anchor");
+  assert.ok(popoverAt > chipAt, "the popover does not render under its chip");
+  // CSS: absolute under the chip with a bounded, internally scrolling surface.
+  const css = readFileSync(join(WEB_ROOT, "src", "styles.css"), "utf8");
+  const popover = cssRule(css, ".agents-popover");
+  assert.match(popover, /position:\s*absolute/);
+  assert.match(popover, /top:\s*calc\(100% \+ 6px\)/);
+  assert.match(popover, /max-height:\s*min\(60vh, 420px\)/);
+  assert.match(popover, /overflow-y:\s*auto/);
+  assert.match(popover, /z-index:\s*60/);
+  const openTopbar = cssRule(css, ".topbar--agents-open");
+  assert.match(openTopbar, /position:\s*relative/);
+  // Above the narrow right panel (50) and below settings (55)/menus (60).
+  assert.match(openTopbar, /z-index:\s*54/);
+  const switcher = cssRule(css, ".topbar__agent-switcher");
+  assert.match(switcher, /overflow-x:\s*auto/);
+  assert.match(switcher, /max-width:\s*min\(42vw, 460px\)/);
+});
+
+test("v0.9.0 3c App wires the lead chip back to the lead chat", () => {
+  const app = readFileSync(join(WEB_ROOT, "src", "App.tsx"), "utf8");
+  const topbar = readFileSync(join(WEB_ROOT, "src", "components", "TopBar.tsx"), "utf8");
+  assert.match(topbar, /readonly onOpenLead\?: \(\) => void/);
+  assert.match(topbar, /readonly viewedAgentId\?: string \| null/);
+  assert.match(app, /viewedAgentId=\{agentViewId\}/);
+  assert.match(app, /onOpenLead=\{\(\) => \{\s*setAgentViewId\(null\);\s*setTab\("chat"\);\s*\}\}/);
 });
 
 test("v0.9.0 the agents popover lists newest-first rows with dots, tokens, time and Stop", () => {
@@ -3604,4 +3717,37 @@ test("v0.9.0 the agents popover keyboard helpers wrap and open", () => {
   assert.equal(nextAgentPopoverIndex(0, 3, "previous"), 2);
   assert.equal(nextAgentPopoverIndex(-1, 0, "next"), -1);
   assert.equal(nextAgentPopoverIndex(1, 3, "open"), 1);
+});
+
+
+// v0.9.0 3c: agent text renders through the lead answer markdown shape and a
+// generated summary never shows a fake zero provider-stats line.
+test("v0.9.0 3c answerHtmlFromMarkdown renders bold, inline code and fenced code", () => {
+  const summary = ["**Scanned** the `src/a.ts` helper:", "", "```go", "fmt.Println(1)", "```"].join("\n");
+  const html = answerHtmlFromMarkdown(summary);
+  assert.match(html, /<strong>Scanned<\/strong>/);
+  assert.match(html, /<code>src\/a\.ts<\/code>/);
+  assert.match(html, /<pre><code class="language-go">fmt\.Println\(1\)<\/code><\/pre>/);
+});
+
+test("v0.9.0 3c the generated footer hides zero provider stats and shows real ones", () => {
+  const zero = { model: "m", promptTokens: 0, completionTokens: 0, durationLabel: "0ms", time: "", markdownSource: "" } as never;
+  const generated = renderToString(
+    React.createElement(AnswerFooter, { facts: zero, generated: true, onCopy: () => undefined, onRegenerate: () => undefined, onOpenTrajectory: () => undefined } as never),
+  );
+  assert.doesNotMatch(generated, /0 prompt/);
+  assert.doesNotMatch(generated, /0 completion/);
+  assert.doesNotMatch(generated, /0ms/);
+  const real = renderToString(
+    React.createElement(AnswerFooter, {
+      facts: { ...zero, promptTokens: 1200, completionTokens: 300, durationLabel: "4.2s" },
+      generated: true, onCopy: () => undefined, onRegenerate: () => undefined, onOpenTrajectory: () => undefined,
+    } as never),
+  );
+  assert.match(real, /1\.2k(<!-- -->)? prompt/);
+  assert.match(real, /4\.2s/);
+  const normal = renderToString(
+    React.createElement(AnswerFooter, { facts: zero, onCopy: () => undefined, onRegenerate: () => undefined, onOpenTrajectory: () => undefined } as never),
+  );
+  assert.match(normal, /0ms/, "normal turns keep the old footer behaviour");
 });
