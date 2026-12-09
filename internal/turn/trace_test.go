@@ -72,13 +72,13 @@ func TestTrajectoryTraceRecordsCalls(t *testing.T) {
 	r, svc, id, sink := traceFixture(t)
 	ctx := context.Background()
 	appendTraceMessage(t, svc, id, "user", "first question")
-	r.trace = r.beginTrajectory(id)
-	if r.trace == nil {
+	r.trace.Store(r.beginTrajectory(id))
+	if r.trace.Load() == nil {
 		t.Fatal("recorder not armed")
 	}
 
 	started := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	r.trace.onCall(llm.CallTrace{
+	r.trace.Load().onCall(llm.CallTrace{
 		Model: "test-model", StartedAt: started, Duration: 1200 * time.Millisecond,
 		FirstToken: 300 * time.Millisecond, Generation: 800 * time.Millisecond,
 		HaveFirst: true, HaveGeneration: true,
@@ -86,7 +86,7 @@ func TestTrajectoryTraceRecordsCalls(t *testing.T) {
 		ReasoningText: "the provider returned this",
 		ToolCalls:     []llm.ToolCall{{ID: "call-1", Function: llm.FunctionCall{Name: "write_file", Arguments: `{"path":"a.txt"}`}}},
 	})
-	tap := &sessionTap{trace: r.trace}
+	tap := &sessionTap{trace: r.trace.Load()}
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "the answer"}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +118,8 @@ func TestTrajectoryTraceRecordsCalls(t *testing.T) {
 
 	// A failed/discarded call completes but stores nothing: its pending trace is
 	// replaced by the next accepted call, which becomes step 2.
-	r.trace.onCall(llm.CallTrace{Model: "discarded", StartedAt: started})
-	r.trace.onCall(llm.CallTrace{Model: "second", StartedAt: started.Add(time.Second)})
+	r.trace.Load().onCall(llm.CallTrace{Model: "discarded", StartedAt: started})
+	r.trace.Load().onCall(llm.CallTrace{Model: "second", StartedAt: started.Add(time.Second)})
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "second answer"}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +136,9 @@ func TestTrajectoryTraceRecordsCalls(t *testing.T) {
 
 	// The next turn restarts the step counter.
 	appendTraceMessage(t, svc, id, "user", "second question")
-	r.trace = r.beginTrajectory(id)
-	r.trace.onCall(llm.CallTrace{Model: "third", StartedAt: started.Add(2 * time.Second)})
-	if err := (&sessionTap{trace: r.trace}).Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "third answer"}); err != nil {
+	r.trace.Store(r.beginTrajectory(id))
+	r.trace.Load().onCall(llm.CallTrace{Model: "third", StartedAt: started.Add(2 * time.Second)})
+	if err := (&sessionTap{trace: r.trace.Load()}).Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "third answer"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = svc.ListLLMCalls(ctx, id)
