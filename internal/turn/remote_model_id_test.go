@@ -69,7 +69,7 @@ func TestRemoteEmptyIDFailsBeforeTheConfirmationPrompt(t *testing.T) {
 	fast := localFastServer(t)
 	r, errb, prompts := remoteIDRunner(t, fast)
 	res := r.RunTurn(context.Background(), Request{
-		Text: "explain this stack trace error", Intent: "answer", Effort: "low",
+		Text: "explain this stack trace error", Intent: "answer", RouterEffort: "low",
 		Yes: true, Cwd: t.TempDir(), New: true,
 	})
 	if res.ExitCode != 1 {
@@ -90,7 +90,7 @@ func TestLocalGreetingIgnoresTheRemoteEmptyID(t *testing.T) {
 	fast := localFastServer(t)
 	r, errb, prompts := remoteIDRunner(t, fast)
 	res := r.RunTurn(context.Background(), Request{
-		Text: "hello", Intent: "answer", Effort: "none", Yes: true, Cwd: t.TempDir(), New: true,
+		Text: "hello", Intent: "answer", RouterEffort: "none", Yes: true, Cwd: t.TempDir(), New: true,
 	})
 	if res.ExitCode != 0 {
 		t.Fatalf("exit %d: %s", res.ExitCode, errb.String())
