@@ -591,6 +591,7 @@ func sessionFooter(st *session, cfg Config) string {
 	if name, mode := commands.ActiveInputMode(); mode != nil {
 		info.Mode = name
 	}
+	info.Effort = footerEffort(cfg)
 	if cfg.Env != nil {
 		p := cfg.Env.Profile
 		info.GitQuery = p.GitQueryTimeout()
@@ -908,4 +909,12 @@ func flushWarns(w io.Writer, st *session) {
 	for _, m := range msgs {
 		fmt.Fprintln(w, m)
 	}
+}
+
+// footerEffort is the preset the next turn will run at, for the footer.
+func footerEffort(cfg Config) string {
+	if cfg.Runner == nil {
+		return ""
+	}
+	return cfg.Runner.EffectiveEffort("")
 }
