@@ -8,6 +8,8 @@ import { renderToString } from "react-dom/server";
 import { AgentLanes, AgentMirror, AgentPopover, AgentRows } from "../src/components/AgentsSection";
 import { RightPanel } from "../src/components/RightPanel";
 import { AgentView } from "../src/components/AgentView";
+import { answerHtmlFromMarkdown } from "../src/components/ChatView";
+import { MarkdownBlock } from "../src/components/CodeBlock";
 import { readAgentRuns } from "../src/agents";
 import type { AgentLane, AgentRowView } from "../src/agents";
 import type { SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
@@ -129,7 +131,8 @@ test("WEB-33 agents-3b: a stored agent with no live state renders the Work rows,
   assert.match(html, /Run the inline import/);
   assert.match(html, /src\/a\.ts/);
   assert.doesNotMatch(html, /agent-lane__steps/, "the reduced lane list is not what the old agent shows");
-  assert.equal(html.split("src/a.ts has the helper").length - 1, 1, "the final summary appears once");
+  const summaryText = html.replace(/<[^>]*>/g, "");
+  assert.equal(summaryText.split("src/a.ts has the helper").length - 1, 1, "the final summary appears once");
 });
 
 test("WEB-33 agents-3b: an old agent row without transcript data still renders its lane list", () => {
@@ -339,4 +342,33 @@ test("WEB-33 3c: clicking a Spawn row opens that agent", () => {
   const buttons = React.Children.toArray(tree.props.children) as React.ReactElement<{ onClick: () => void }>[];
   buttons[0]?.props.onClick();
   assert.deepEqual(opened, ["a1"]);
+});
+
+
+test("v0.9.0 3c answerHtmlFromMarkdown plus MarkdownBlock render agent markdown", () => {
+  const summary = ["**Scanned** the `src/a.ts` helper:", "", "```go", "fmt.Println(1)", "```"].join("\n");
+  const html = renderToString(React.createElement(MarkdownBlock, { html: answerHtmlFromMarkdown(summary) } as never));
+  assert.match(html, /<strong>Scanned<\/strong>/);
+  assert.match(html, /<code>(?:<a[^>]*>)?src\/a\.ts/);
+  assert.match(html, /class="code-block"/);
+  assert.doesNotMatch(html, /\*\*Scanned\*\*/);
+  assert.doesNotMatch(html, /```go/);
+});
+
+test("v0.9.0 3c the stored agent summary renders markdown exactly once", () => {
+  const stored = storedRun(STORED_STEPS);
+  assert.equal(stored?.summary, "src/a.ts has the helper");
+  const plain = renderToString(React.createElement(AgentView, { agent: stored, live: null, now: T0 + 5000, onBack: () => undefined } as never));
+  const plainText = plain.replace(/<[^>]*>/g, "");
+  assert.equal(plainText.split("src/a.ts has the helper").length - 1, 1, "the plain summary still appears once");
+  const summary = ["**Scanned** the `src/a.ts` helper:", "", "```go", "fmt.Println(1)", "```"].join("\n");
+  const agent = { ...stored, summary } as never;
+  const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => undefined } as never));
+  assert.match(html, /agent-view__summary/, "the summary block exists");
+  assert.match(html, /<strong>Scanned<\/strong>/);
+  assert.match(html, /<code>(?:<a[^>]*>)?src\/a\.ts/);
+  assert.match(html, /class="code-block"/);
+  assert.doesNotMatch(html, /\*\*Scanned\*\*/);
+  assert.doesNotMatch(html, /```go/);
+  assert.equal(html.split("Scanned").length - 1, 1, "the summary appears exactly once");
 });
