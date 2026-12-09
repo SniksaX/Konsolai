@@ -27,6 +27,12 @@ func maskLiveEvent(e event.Event) event.Event {
 	case event.PlanProgress:
 		typed.Note = redact.String(typed.Note)
 		return typed
+	case event.AgentStarted:
+		typed.Name = redact.String(typed.Name)
+		return typed
+	case event.AgentEnded:
+		typed.Name = redact.String(typed.Name)
+		return typed
 	}
 	return e
 }
