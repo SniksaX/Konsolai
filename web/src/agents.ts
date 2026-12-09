@@ -5,6 +5,7 @@
 // a reload shows the same rows and lanes as the live turn.
 
 import { isRecord, readArray, readBool, readNumber, readTrimmed } from "./read.ts";
+import { answerHtmlFromMarkdown, previewText } from "./markdown.ts";
 
 export type AgentStatus = "running" | "done" | "partial" | "failed" | "stopped";
 
@@ -479,9 +480,9 @@ export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean
   return {
     id: agent.id,
     name: agent.name,
-    title: agent.task.length > 0 ? agent.task : "scout",
+    title: agent.task.length > 0 ? previewText(agent.task, 120) : "scout",
     effort: agent.effort,
-    step: agent.step,
+    step: previewText(agent.step, 120),
     status: agent.status,
     statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
     elapsedMs: elapsed,
@@ -506,9 +507,9 @@ export interface AgentLane {
 export function agentLanes(agents: readonly LiveAgent[]): readonly AgentLane[] {
   return agents.map((agent) => ({
     id: agent.id,
-    label: agent.task.length > 0 ? `${agent.name || agent.id} · ${agent.task}` : agent.name || agent.id,
+    label: agent.task.length > 0 ? previewText(`${agent.name || agent.id} · ${agent.task}`, 160) : previewText(agent.name || agent.id, 64),
     status: agent.status,
-    summary: agent.status === "failed" && agent.error.length > 0 ? agent.error : agent.summary,
+    summary: previewText(agent.status === "failed" && agent.error.length > 0 ? agent.error : agent.summary, 160),
     steps: agent.steps,
   }));
 }
@@ -526,6 +527,13 @@ export function agentRenameURL(turnId: string, agentId: string): string {
 /** agentMessageURL is the agent-chat follow-up route (group 3e; backend TBD). */
 export function agentMessageURL(turnId: string, agentId: string): string {
   return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/messages`;
+}
+
+/** agentResumeURL is the finished/reloaded agent chat route (group 3f): it
+ *  POSTs {"text"} to the session's agent and returns the same TurnCreated body
+ *  as starting a turn, so the resumed exchange streams on the session's SSE. */
+export function agentResumeURL(sessionId: string, agentId: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/messages`;
 }
 
 /** One clickable agent in the lead's chat row (v0.9.0). */
@@ -554,7 +562,7 @@ export function agentChatRow(agents: readonly LiveAgent[]): AgentChatRow | null 
     title: agents.length === 1 ? "1 agent" : `${agents.length} agents`,
     items: agents.map((agent) => ({
       id: agent.id,
-      label: `${agent.name || agent.id} ${agent.stopping ? "stopping" : STATUS_LABEL[agent.status]}`,
+      label: `${previewText(agent.name || agent.id, 48)} ${agent.stopping ? "stopping" : STATUS_LABEL[agent.status]}`,
       status: agent.status,
     })),
   };
@@ -612,11 +620,13 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
   const turn: LeadTurn = {
     key: `agent-${agent.id}`,
     userSeq: null,
-    userText: agent.task,
+    userText: previewText(agent.task, 400),
     live: running,
     running,
     work,
-    answerHtml: null,
+    // Full agent answers use the same markdown path as the lead Answer panel
+    // (the raw markdown stays in answerText for Copy answer).
+    answerHtml: agent.summary.trim().length > 0 ? answerHtmlFromMarkdown(agent.summary) : null,
     answerText: agent.summary,
     answerGenerated: false,
     streaming: running,
