@@ -14,6 +14,8 @@ const (
 // of the scout carry the same Agent id.
 type AgentStarted struct {
 	Agent string `json:"agent"`
+	// Name is the agent's readable name (v0.9.0); the id stays the key.
+	Name string `json:"name,omitempty"`
 	// CallID is the main agent's scout tool call that started this scout.
 	CallID    string `json:"call_id,omitempty"`
 	Task      string `json:"task"`
@@ -25,6 +27,7 @@ type AgentStarted struct {
 // stopped), the masked summary it returned, its tokens and its wall time.
 type AgentEnded struct {
 	Agent      string `json:"agent"`
+	Name       string `json:"name,omitempty"`
 	Status     string `json:"status"`
 	Summary    string `json:"summary,omitempty"`
 	Error      string `json:"error,omitempty"`
