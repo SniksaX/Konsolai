@@ -1,18 +1,15 @@
 import * as React from "react";
 import type { LiveAgent } from "../agents";
-import { agentLanes } from "../agents";
-import { agentAnswerView, storedAgentAnswerView } from "../conversation";
+import { agentTurnViewProps } from "../agents";
 import type { LiveState } from "../live";
-import type { ApprovalPolicy, Bootstrap, FileChange, ModelInfo, SessionDetail, TrajectoryResponse } from "../types";
+import type { FileChange, SessionDetail, TrajectoryResponse } from "../types";
 import type { FileLinkResolver } from "../markdown";
 import { DEFAULT_TRAJECTORY_FILTERS } from "../trajectory";
 import type { TrajectoryFilters } from "../trajectory";
 import { formatTokens } from "../format";
 import { formatElapsed } from "../turns";
 import { IconStop } from "../icons";
-import { AgentLanes } from "./AgentsSection";
-import { answerHtmlFromMarkdown, Composer, WorkCard } from "./ChatView";
-import { MarkdownBlock } from "./CodeBlock";
+import { answerHtmlFromMarkdown, TurnView } from "./TurnView";
 import { ChangesView } from "./ChangesView";
 import { TrajectoryView } from "./TrajectoryView";
 
@@ -55,22 +52,6 @@ export interface AgentViewProps {
   readonly workspaceRoot?: string;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   readonly resolveFileLinks?: FileLinkResolver;
-  /**
-   * B) The lead's Composer is rendered at the bottom ONLY when a handler is
-   * provided. There is no agent-chat backend route today (see report), so the
-   * app does not pass one and nothing is faked.
-   */
-  readonly onSendToAgent?: (agentId: string, text: string) => void;
-  /** Needed to render the lead Composer (models/approval come from here). */
-  readonly bootstrap?: Bootstrap;
-  readonly models?: readonly ModelInfo[];
-  readonly approvalMode?: ApprovalPolicy;
-}
-
-/** storedWorkAvailable is true when the stored run carries anything to rebuild
- *  Work rows from: the raw transcript, or the transcript-derived steps. */
-function storedWorkAvailable(agent: LiveAgent): boolean {
-  return (agent.transcript?.length ?? 0) > 0 || agent.steps.length > 0;
 }
 
 /**
@@ -86,9 +67,9 @@ function storedWorkAvailable(agent: LiveAgent): boolean {
  */
 export function AgentView(props: AgentViewProps): React.ReactElement {
   const {
-    agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false,
+    agent, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false,
     trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat", agentChanges = [],
-    onRefreshAgentChanges, workspaceRoot = "", onOpenFile, resolveFileLinks, onSendToAgent,
+    onRefreshAgentChanges, onOpenFile, resolveFileLinks, live,
   } = props;
   const running = agent.status === "running";
   const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
@@ -132,25 +113,9 @@ export function AgentView(props: AgentViewProps): React.ReactElement {
         agentChanges={agentChanges}
         onRefreshAgentChanges={onRefreshAgentChanges}
         initialTab={initialTab}
-        workspaceRoot={workspaceRoot}
         {...(onOpenFile !== undefined ? { onOpenFile } : {})}
         {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
       />
-      {onSendToAgent !== undefined && props.bootstrap !== undefined ? (
-        <Composer
-          bootstrap={props.bootstrap}
-          {...(props.models !== undefined ? { models: props.models } : {})}
-          disabled={false}
-          active={false}
-          stopping={false}
-          approvalMode={props.approvalMode ?? props.bootstrap.approval}
-          onApprovalChange={() => undefined}
-          onSend={(text: string) => {
-            onSendToAgent(agent.id, text);
-          }}
-          onStop={() => undefined}
-        />
-      ) : null}
     </section>
   );
 }
@@ -170,7 +135,6 @@ function AgentViewBody({
   agentChanges,
   onRefreshAgentChanges,
   initialTab,
-  workspaceRoot = "",
   onOpenFile,
   resolveFileLinks,
 }: {
@@ -186,17 +150,28 @@ function AgentViewBody({
   readonly agentChanges: readonly FileChange[];
   readonly onRefreshAgentChanges: (() => void) | undefined;
   readonly initialTab: AgentViewTab;
-  readonly workspaceRoot?: string;
   readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
   readonly resolveFileLinks?: FileLinkResolver;
 }): React.ReactElement {
   const [tab, setTab] = React.useState<AgentViewTab>(initialTab);
   const workspace = typeof session?.cwd === "string" ? session.cwd : "";
-  const storedView = React.useMemo(
-    () => (live === null && storedWorkAvailable(agent) ? storedAgentAnswerView(agent, now, workspace) : null),
-    [agent, live, now, workspace],
-  );
-  const showWork = live !== null || storedView !== null;
+  const turnProps = agentTurnViewProps(agent, {
+    now,
+    live,
+    workspaceRoot: workspace,
+    linkProps: {
+      ...(workspace.length > 0 ? { workspaceRoot: workspace } : {}),
+      ...(onOpenFile !== undefined ? { onOpenFile } : {}),
+      ...(resolveFileLinks !== undefined ? { resolveFileLinks } : {}),
+    },
+    onOpenTrajectory: () => {
+      setTab("trajectory");
+    },
+  });
+  const agentTurn = {
+    ...turnProps.turn,
+    answerHtml: agent.summary.length > 0 ? answerHtmlFromMarkdown(agent.summary) : null,
+  };
   const names = { ...agentNames, [agent.id]: agent.name.length > 0 ? agent.name : agent.id };
   const filters: TrajectoryFilters = { ...DEFAULT_TRAJECTORY_FILTERS, agent: agent.id };
   // The Changes tab reuses the lead's ChangesView with the session's metadata
@@ -250,52 +225,7 @@ function AgentViewBody({
         </button>
       </div>
       {tab === "chat" ? (
-        <>
-          {agent.task.length > 0 ? <p className="agent-view__task">{agent.task}</p> : null}
-          {showWork ? (
-            live !== null ? (
-              <WorkCard
-                view={agentAnswerView(live, now)}
-                now={now}
-                files={[]}
-                commands={[]}
-                notes={[]}
-                defaultOpen
-                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-              />
-            ) : (
-              <WorkCard
-                view={storedView as NonNullable<typeof storedView>}
-                now={now}
-                files={[]}
-                commands={[]}
-                notes={[]}
-                defaultOpen
-                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-              />
-            )
-          ) : (
-            // An old row predating the transcript/steps still shows its lane
-            // list, so an old-turn agent always renders something.
-            <AgentLanes lanes={agentLanes([agent])} />
-          )}
-          {agent.status === "failed" && agent.error.length > 0 ? (
-            <p className="error-line agent-view__error">{agent.error}</p>
-          ) : null}
-          {/* The run's final summary appears exactly once, on Chat. */}
-          {/* The run's final summary appears exactly once, on Chat, rendered
-              through the lead Answer's markdown path. */}
-          {agent.summary.length > 0 ? (
-            <div className="agent-view__summary markdown">
-              <MarkdownBlock
-                html={answerHtmlFromMarkdown(agent.summary)}
-                {...(workspaceRoot.length > 0 ? { workspaceRoot } : {})}
-                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-                {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
-              />
-            </div>
-          ) : null}
-        </>
+        <TurnView {...turnProps} turn={agentTurn} />
       ) : tab === "trajectory" ? (
         <div className="trajectory">
           {trajectory !== null || onRefreshTrajectory !== undefined ? (
