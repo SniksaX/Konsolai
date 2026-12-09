@@ -28,7 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
-import { agentStopURL } from "./agents";
+import { agentRenameURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -200,6 +200,8 @@ export interface WebClient {
   cancelTurn(turnId: string): Promise<void>;
   /** v0.8: stop one read-only scout of a running turn. */
   cancelAgent?(turnId: string, agentId: string): Promise<void>;
+  /** v0.9.0: rename one agent of a running turn; resolves to the stored name. */
+  renameAgent?(turnId: string, agentId: string, name: string): Promise<string>;
   answer(turnId: string, request: AnswerRequest): Promise<void>;
   openEvents(target: StreamTarget, handlers: StreamHandlers): () => void;
 }
@@ -716,6 +718,14 @@ export class ApiClient implements WebClient {
 
   async cancelAgent(turnId: string, agentId: string): Promise<void> {
     await this.requestEmpty(agentStopURL(turnId, agentId), { method: "POST" });
+  }
+
+  async renameAgent(turnId: string, agentId: string, name: string): Promise<string> {
+    const out = await this.request<{ agent?: unknown; name?: unknown }>(agentRenameURL(turnId, agentId), {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    return typeof out.name === "string" ? out.name : name;
   }
 
   async answer(turnId: string, request: AnswerRequest): Promise<void> {
