@@ -148,7 +148,7 @@ func storedRow(run store.AgentRun) agentRow {
 	if run.EndedAt != nil {
 		ended = *run.EndedAt
 	}
-	return agentRow{id: run.Agent, status: run.Status, task: run.Task, elapsed: since(run.StartedAt, ended), tokens: run.TokensIn + run.TokensOut}
+	return agentRow{id: run.Agent, name: run.Name, status: run.Status, task: run.Task, elapsed: since(run.StartedAt, ended), tokens: run.TokensIn + run.TokensOut}
 }
 
 // since is the wall time of a scout: to its end, or to now while it runs.
