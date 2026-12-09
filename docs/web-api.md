@@ -393,6 +393,21 @@ Additive. `agent_started` and `agent_ended` carry `name`, the scout's readable n
 ```
 data: {"version":1,"type":"agent_started","data":{"agent":"a1","name":"config-loader-reads","call_id":"…","task":"…","model":"…","started_at":"RFC3339"}}
 ```
-The default name comes from the task: its first two or three telling words, lowercased and joined with `-` (at most 32 bytes), made unique in the session with `-2`, `-3`; a task with fewer than two such words gets the id (`a3`). The task is masked before the name is made, and `name` passes through the live masking like the other free-text fields. `agent_ended` carries the name at the time the scout ends, so a rename while it runs shows there. The id stays the key everywhere: frames, `agent_runs`, the stop route and the rename route. Names are kept in memory only; `agent_runs` has no name.
+The default name comes from the task: its first two or three telling words, lowercased and joined with `-` (at most 32 bytes), made unique in the session with `-2`, `-3`; a task with fewer than two such words gets the id (`a3`). The task is masked before the name is made, and `name` passes through the live masking like the other free-text fields. `agent_ended` carries the name at the time the scout ends, so a rename while it runs shows there. The id stays the key everywhere: frames, `agent_runs`, the stop route and the rename route. Since migration 0021 a finished scout's name (masked) and effort are stored with its run, and the session detail's `agent_runs` entries carry `name` and `effort` (omitted when empty, as on rows stored before).
 
 `POST /api/turns/{id}/agents/{agent}/rename` with body `{"name": "…"}` → `200 {"agent": "a1", "name": "config-reader"}`, the name as stored (slugged). `400 {"error":{"code":"bad_request","message":"…"}}` for a bad body or a refused name (empty after slugging, shaped like another scout's id, or taken by another scout of the session). `404 {"error":{"code":"not_found","message":"turn not found"|"agent not found"}}` for an unknown or finished turn, a malformed agent id, or an id the session never started; any other method answers `405`. The route needs the turn to be running; the page shows the returned name and no frame is sent.
+
+## Agents panel (v0.9.0)
+
+Additive; with `agents.enabled` false nothing here appears.
+
+Agent frames are forwarded. Every frame a scout produces that the page needs reaches it tagged with `agent`: `model_call`, `tool_started`, `tool_output`, `tool_finished`, `tool_rejected` and, new for scouts, `reasoning_delta`. The reasoning text is masked as a stream where the scout's loop builds it, like the main agent's. The page feeds each agent's frames to that agent's row (live tokens from `model_call`, current step from `tool_started`'s `description`) and to its own view; none of them reach the main agent's rows, step counter or reasoning.
+
+`agent_started` adds `effort` (`low`, `medium` or `max`), omitted when unknown, masked like the other free-text fields:
+```
+data: {"version":1,"type":"agent_started","data":{"agent":"a1","name":"repo-scan","call_id":"…","task":"…","model":"…","effort":"max","started_at":"RFC3339"}}
+```
+
+Rename. `POST /api/turns/{id}/agents/{agent}/rename` (see Agent names above) is what the panel's inline edit calls; the stop route is unchanged.
+
+Model calls. A scout's completed model calls are stored in `llm_calls` with `agent` set to its id (migration `0021_agent_tasks.sql` adds the nullable column; the main agent's rows keep it NULL). Their `turn` is the main agent's turn and their `step` counts that agent's calls. `GET /api/sessions/{id}/trajectory` never joins them to the main agent's steps: each is its own `ASSISTANT` event with `"agent":"a1"`, followed by one `TOOL` event per tool call it made (id `c<seq>t<n>`, `agent` set, `result` from the scout's masked transcript), placed after the main agent's events of the same turn. The main agent's events have no `agent` key, so older pages see no change.
