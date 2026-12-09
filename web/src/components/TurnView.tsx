@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { ApprovalPolicy } from "../types";
 import { cx, formatTokens } from "../format";
-import { plainText } from "../markdown";
+import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
 import { formatDurationShort } from "../answerView";
@@ -33,6 +33,9 @@ import {
   IconUser,
   IconWarning,
 } from "../icons";
+
+// Public re-exports kept for existing imports (ChatView re-exports too).
+export { answerHtmlFromMarkdown } from "../markdown";
 
 // WEB-33 group 3d step 1: the lead turn renderer, extracted verbatim from
 // ChatView. ChatView keeps building the turns, cards and notes; this component
@@ -118,43 +121,7 @@ function AnswerPanel({
 }
 
 
-/** answerHtmlFromMarkdown renders agent-owned plain markdown (final summary,
- *  generated answer, warning text) as the same sanitised HTML shape the lead
- *  Answer panel consumes: escaped text, paragraphs, fenced code blocks, inline
- *  code and bold. Lead answers keep their server markdown HTML unchanged. */
-export function answerHtmlFromMarkdown(text: unknown): string {
-  const value = typeof text === "string" ? text : "";
-  if (value.trim().length === 0) {
-    return "";
-  }
-  const escape = (part: string): string =>
-    part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const inline = (part: string): string =>
-    escape(part)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\n/g, "<br/>");
-  const blocks = value.split("```");
-  const out: string[] = [];
-  blocks.forEach((block, index) => {
-    if (index % 2 === 1) {
-      const newline = block.indexOf("\n");
-      const language = newline >= 0 ? block.slice(0, newline).trim() : "";
-      const code = newline >= 0 ? block.slice(newline + 1) : block;
-      const languageClass = language.length > 0 ? ` class="language-${escape(language)}"` : "";
-      out.push(`<pre><code${languageClass}>${escape(code.replace(/\n$/, ""))}</code></pre>`);
-      return;
-    }
-    for (const paragraph of block.split(/\n{2,}/)) {
-      const trimmed = paragraph.trim();
-      if (trimmed.length === 0) {
-        continue;
-      }
-      out.push(`<p>${inline(trimmed)}</p>`);
-    }
-  });
-  return out.join("");
-}
+
 
 
 function chipLabel(chip: TurnAnswerView["header"]["chip"]): string {
