@@ -12,6 +12,8 @@ import { AgentView } from "./components/AgentView";
 import { DEFAULT_EFFORT } from "./effort";
 import type { EffortPreset } from "./effort";
 import { agentLanes, agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
+import type { AgentRowView } from "./agents";
+import type { LiveAgent } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
 import type { SettingsSection } from "./components/SettingsPage";
@@ -629,6 +631,21 @@ export function App(): React.ReactElement {
   const storedAgents = React.useMemo(() => readAgentRuns(session?.agent_runs), [session]);
   const agents = React.useMemo(() => mergeAgents(storedAgents, live.agents), [storedAgents, live.agents]);
   const agentNames = React.useMemo(() => Object.fromEntries(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  // v0.9.0 3b part A: the top-bar chip popover groups the rows newest-first;
+  // the running turn's agents are the latest group, stored runs are "Earlier".
+  const agentGroups = React.useMemo(() => {
+    const newestFirst = (list: readonly LiveAgent[]): readonly AgentRowView[] =>
+      [...list].reverse().map((agent) => agentRowView(agent, clock, turnActive));
+    const liveRows = newestFirst(live.agents);
+    const storedRows = newestFirst(storedAgents);
+    if (liveRows.length > 0) {
+      return [
+        { key: "live", label: "This turn", rows: liveRows },
+        ...(storedRows.length > 0 ? [{ key: "earlier", label: "Earlier", rows: storedRows }] : []),
+      ];
+    }
+    return storedRows.length > 0 ? [{ key: "stored", label: "This session", rows: storedRows }] : [];
+  }, [live.agents, storedAgents, clock, turnActive]);
   const viewedAgent = agentViewId !== null ? [...agents].reverse().find((agent) => agent.id === agentViewId) ?? null : null;
   React.useEffect(() => {
     // Another session has other agents: its chat opens on the lead.
@@ -3089,6 +3106,9 @@ export function App(): React.ReactElement {
           onTogglePanel={() => {
             requestDetailsPanel("toggle");
           }}
+          agentGroups={agentGroups}
+          {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
+          {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
         />
         {boot.phase === "ready" && typeof boot.bootstrap.store_warning === "string" && boot.bootstrap.store_warning.trim().length > 0 ? (
           <div className="banner banner--error" role="status" aria-label="Memory store disabled">
