@@ -12,7 +12,7 @@ import { answerHtmlFromMarkdown } from "../src/components/ChatView";
 import { MarkdownBlock } from "../src/components/CodeBlock";
 import { readAgentRuns } from "../src/agents";
 import type { AgentLane, AgentRowView } from "../src/agents";
-import type { SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
+import type { FileChange, SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
 import { SpawnEventRow, TrajectoryView } from "../src/components/TrajectoryView";
 import type { SpawnEvent } from "../src/trajectory_agents";
 
@@ -371,4 +371,55 @@ test("v0.9.0 3c the stored agent summary renders markdown exactly once", () => {
   assert.doesNotMatch(html, /\*\*Scanned\*\*/);
   assert.doesNotMatch(html, /```go/);
   assert.equal(html.split("Scanned").length - 1, 1, "the summary appears exactly once");
+});
+
+
+// ---- WEB-33 group 3c item 5: an agent's own Changes tab ----------------------
+
+test("WEB-33 3c: the agent view has Chat, Trajectory and Changes tabs; a scout's Changes is empty", () => {
+  const agent = storedRun(STORED_STEPS);
+  const chat = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
+  assert.match(chat, /role="tablist" aria-label="Agent views"/);
+  assert.match(chat, />\s*Chat\s*</);
+  assert.match(chat, />\s*Trajectory\s*</);
+  assert.match(chat, />\s*Changes\s*</);
+  assert.equal((chat.match(/role="tab"/g) ?? []).length, 3, "exactly three agent tabs");
+
+  const changes = renderToString(
+    React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {}, initialTab: "changes" }),
+  );
+  assert.match(changes, /class="tab tab--active"[^>]*role="tab"[^>]*aria-selected="true"[^>]*>\s*Changes/);
+  assert.match(changes, /This agent made no changes/, "a read-only scout states it changed nothing");
+  assert.doesNotMatch(changes, /change-file__path/, "the empty Changes tab invents no files");
+});
+
+test("WEB-33 3c: an agent's supplied change renders its file path on the Changes tab", () => {
+  const agent = storedRun(STORED_STEPS);
+  const change: FileChange = {
+    path: "src/agent-changed.ts",
+    existed: true,
+    before_hash: "before",
+    after_hash: "after",
+    diff: "@@ -1 +1 @@\n-old\n+new\n",
+    diff_truncated: false,
+    diff_bytes: 34,
+    seq: 1,
+    added: 1,
+    removed: 1,
+  };
+  const html = renderToString(
+    React.createElement(AgentView, {
+      agent,
+      live: null,
+      now: T0 + 5000,
+      onBack: () => {},
+      agentChanges: [change],
+      initialTab: "changes",
+    }),
+  );
+  assert.match(html, /class="changes"/, "the lead's ChangesView renders for the agent rows");
+  assert.match(html, /change-file__path[^>]*>src\/agent-changed\.ts</, "the supplied file path is rendered");
+  assert.match(html, /changed file/, "the view is scoped to this agent's rows");
+  assert.match(html, /\+1 −1/, "the agent's diff counts are shown");
+  assert.doesNotMatch(html, /This agent made no changes/);
 });
