@@ -1814,6 +1814,104 @@ pre.file-view__md-fence {
 /* v0.9.0 3b: top-bar agents chip and popover (theme variables only). */
 .topbar__agents {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* v0.9.0 3c: the [Lead][agent chips...] switcher left of the view tabs. The
+   chips scroll inside their own strip so many agents never widen the top bar. */
+.topbar__agent-switcher {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(42vw, 460px);
+  padding: 1px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.topbar__agent-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  color: var(--text-soft);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar__agent-switch:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.topbar__agent-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.topbar__agent-switch--lead {
+  font-weight: 600;
+}
+
+.topbar__agent-switch--active {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.topbar__agent-switch--active:hover {
+  color: var(--accent-contrast);
+  background: var(--accent);
+}
+
+.topbar__agent-switch--running .agent-dot {
+  animation: agent-dot-pulse 900ms ease-in-out infinite;
+}
+
+.topbar__agent-switch-name {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar__agent-switch-count {
+  padding: 0 5px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel-3) 70%, transparent);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar__agent-switch--active .topbar__agent-switch-count {
+  color: var(--accent-contrast);
+  background: color-mix(in srgb, var(--accent-contrast) 18%, transparent);
+}
+
+/* The popover anchors to the chip, not to the whole switcher. */
+.topbar__agents-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* While the popover is open the top bar leaves the flow stacking context so the
+   surface paints above the narrow right panel (50) and stays below Settings
+   (55) and the menu/dialog layer (60). */
+.topbar--agents-open {
+  position: relative;
+  z-index: 54;
 }
 
 .topbar__agents-chip {
@@ -1864,9 +1962,13 @@ pre.file-view__md-fence {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 70;
+  z-index: 60;
   width: min(460px, 86vw);
+  max-width: calc(100vw - 24px);
+  max-height: min(60vh, 420px);
   padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1877,8 +1979,8 @@ pre.file-view__md-fence {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 320px;
-  overflow-y: auto;
+  max-height: none;
+  overflow-y: visible;
   outline: none;
 }
 
