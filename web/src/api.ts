@@ -28,7 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
-import { agentRenameURL, agentStopURL } from "./agents";
+import { agentMessageURL, agentRenameURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -202,6 +202,8 @@ export interface WebClient {
   cancelAgent?(turnId: string, agentId: string): Promise<void>;
   /** v0.9.0: rename one agent of a running turn; resolves to the stored name. */
   renameAgent?(turnId: string, agentId: string, name: string): Promise<string>;
+  /** group 3e: send a follow-up message to one agent; streamed like a turn. */
+  sendAgentMessage?(turnId: string, agentId: string, text: string): Promise<TurnCreated>;
   answer(turnId: string, request: AnswerRequest): Promise<void>;
   openEvents(target: StreamTarget, handlers: StreamHandlers): () => void;
 }
@@ -726,6 +728,18 @@ export class ApiClient implements WebClient {
       body: JSON.stringify({ name }),
     });
     return typeof out.name === "string" ? out.name : name;
+  }
+
+  async sendAgentMessage(turnId: string, agentId: string, text: string): Promise<TurnCreated> {
+    // Expected backend contract (group 3e): POST
+    // /api/turns/{turn}/agents/{agent}/messages with {"text"} returns the same
+    // TurnCreated body as POST /api/turns, and the turn's SSE frames carry the
+    // agent id attribution; the page then consumes them through the normal
+    // live-event path. No server route exists yet (only cancel/rename do).
+    return this.request<TurnCreated>(agentMessageURL(turnId, agentId), {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
   }
 
   async answer(turnId: string, request: AnswerRequest): Promise<void> {
