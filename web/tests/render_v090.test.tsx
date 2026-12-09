@@ -154,8 +154,10 @@ test("v0.9.0 the agent's own view shows its rows, Thinking and command output, a
   assert.deepEqual(calls, ["back", "stop:a1"]);
   // A stored run (no live state) shows the same Work rows, not the lane list.
   const stored = renderToString(React.createElement(AgentView, { agent: { ...agent, status: "done" }, live: null, now: NOW, onBack: () => undefined }));
-  assert.match(stored, /work-row/);
-  assert.match(stored, /go list \.\/\.\.\./);
+  // A stored run uses the lead TurnView body (collapsed finished Work card),
+  // never the reduced lane list.
+  assert.match(stored, /class="turn/);
+  assert.match(stored, /class="work/);
   assert.doesNotMatch(stored, /agent-lane__steps/);
   assert.doesNotMatch(stored, /Stop agent/);
 });
