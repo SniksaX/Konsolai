@@ -46,6 +46,8 @@ import { ToolResult } from "./ToolResult";
 import { TodoPanel } from "./TodoPanel";
 import { StatusBar } from "./StatusBar";
 import { statusView } from "../status";
+import { DEFAULT_EFFORT, EFFORT_PRESETS, effortLabel, effortTooltip, readEffort } from "../effort";
+import type { EffortPreset } from "../effort";
 import { activityLine, todoView } from "../todo";
 import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
@@ -137,6 +139,9 @@ export interface ChatViewProps {
   readonly answeredQuestion?: AnsweredQuestionView | null;
   readonly approvalMode?: ApprovalPolicy;
   readonly onApprovalChange?: (mode: ApprovalPolicy) => void;
+  /** v0.9.0: the composer's effort preset; no handler, no select. */
+  readonly effort?: EffortPreset;
+  readonly onEffortChange?: (effort: EffortPreset) => void;
   readonly history: HistoryMode;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
@@ -1717,6 +1722,8 @@ export function Composer({
   approvalMode,
   commands,
   onApprovalChange,
+  effort,
+  onEffortChange,
   onSend,
   onStop,
   onRunCommand,
@@ -1736,6 +1743,8 @@ export function Composer({
   readonly approvalMode: ApprovalPolicy;
   readonly commands?: readonly CommandInfo[];
   readonly onApprovalChange: (mode: ApprovalPolicy) => void;
+  readonly effort?: EffortPreset;
+  readonly onEffortChange?: (effort: EffortPreset) => void;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
   readonly onRunCommand?: (name: string, args: readonly string[]) => void;
@@ -2089,6 +2098,24 @@ export function Composer({
             <option value="all_safe">Don&apos;t ask</option>
           </select>
         </label>
+        {onEffortChange !== undefined ? (
+          <label className="field" title={effortTooltip(effort ?? DEFAULT_EFFORT)} aria-label="Turn effort">
+            <span>Effort</span>
+            <select
+              value={effort ?? DEFAULT_EFFORT}
+              onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+                onEffortChange(readEffort(event.target.value));
+              }}
+              disabled={disabled}
+            >
+              {EFFORT_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {effortLabel(preset)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <span className="composer__spacer" />
         <span className="composer__hint">
           <kbd className="kbd">Enter</kbd> send · <kbd className="kbd">Shift+Enter</kbd> newline
@@ -2133,6 +2160,8 @@ export function ChatView({
   answeredQuestion = null,
   approvalMode = bootstrap.approval,
   onApprovalChange,
+  effort,
+  onEffortChange,
   history,
   onSend,
   onStop,
@@ -2524,6 +2553,7 @@ export function ChatView({
         stopping={stopping}
         approvalMode={approvalMode}
         onApprovalChange={onApprovalChange ?? (() => undefined)}
+        {...(onEffortChange !== undefined ? { onEffortChange, effort: effort ?? DEFAULT_EFFORT } : {})}
         onSend={(text: string, model: string) => {
           stickToBottom.current = true;
           setAtBottom(true);
@@ -2543,7 +2573,7 @@ export function ChatView({
         {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
         {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
       />
-      {status !== null ? <StatusBar view={status} /> : null}
+      {status !== null ? <StatusBar view={status} {...(onEffortChange !== undefined ? { effort: effort ?? DEFAULT_EFFORT } : {})} /> : null}
       <StatsFooter stats={stats} session={session} history={history} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
     </div>
   );
