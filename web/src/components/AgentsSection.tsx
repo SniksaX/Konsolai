@@ -254,3 +254,192 @@ export function AgentChatLine({ row, onOpen }: AgentChatLineProps): React.ReactE
     </p>
   );
 }
+
+
+// ---------------------------------------------------------------------------
+// v0.9.0 3b part A: the top-bar agents popover rows (also the compact mirror).
+// ---------------------------------------------------------------------------
+
+export interface AgentPopoverGroup {
+  readonly key: string;
+  readonly label: string;
+  /** Newest first, as the lead computes them. */
+  readonly rows: readonly AgentRowView[];
+}
+
+export type AgentPopoverKeyAction = "previous" | "next" | "open" | "none";
+
+/** agentPopoverKeyAction maps one key to the popover list movement. */
+export function agentPopoverKeyAction(key: string): AgentPopoverKeyAction {
+  if (key === "ArrowUp") {
+    return "previous";
+  }
+  if (key === "ArrowDown") {
+    return "next";
+  }
+  if (key === "Enter" || key === " ") {
+    return "open";
+  }
+  return "none";
+}
+
+/** nextAgentPopoverIndex wraps the active row for ArrowUp/ArrowDown (no wrap is
+ * allowed to leave the list; -1 means "no active row yet"). */
+export function nextAgentPopoverIndex(current: number, count: number, action: AgentPopoverKeyAction): number {
+  if (count <= 0) {
+    return -1;
+  }
+  if (action === "next") {
+    return current < 0 ? 0 : (current + 1) % count;
+  }
+  if (action === "previous") {
+    return current < 0 ? count - 1 : (current - 1 + count) % count;
+  }
+  return current < 0 ? 0 : Math.min(count - 1, current);
+}
+
+function firstWords(text: string, words = 6): string {
+  const parts = text.trim().split(/\s+/).filter((part) => part.length > 0);
+  return parts.slice(0, words).join(" ");
+}
+
+export interface AgentPopoverProps {
+  readonly groups: readonly AgentPopoverGroup[];
+  readonly onOpen: (agentId: string) => void;
+  readonly onStop?: (agentId: string) => void;
+  /** Close + return focus to the chip (TopBar owns the focus return). */
+  readonly onClose: () => void;
+  readonly labelledBy?: string;
+  readonly id?: string;
+}
+
+/**
+ * AgentPopover is the chip's listbox: newest-first rows for the latest turn
+ * that had agents, older turns under a collapsed Earlier group. Arrow keys move
+ * the active row, Enter opens it, Escape closes. Every row shows the status dot,
+ * name/task, current step (or brief line), tokens, elapsed time, a Stop while
+ * running and a chevron.
+ */
+export function AgentPopover({ groups, onOpen, onStop, onClose, labelledBy, id }: AgentPopoverProps): React.ReactElement {
+  const [active, setActive] = React.useState(-1);
+  const [earlierOpen, setEarlierOpen] = React.useState(false);
+  const list = React.useRef<HTMLDivElement | null>(null);
+  const rowRefs = React.useRef<Array<HTMLDivElement | null>>([]);
+  React.useEffect(() => {
+    list.current?.focus();
+  }, []);
+  const latest = groups[0];
+  const earlier = groups.slice(1);
+  const earlierRows = earlier.flatMap((group) => group.rows);
+  const visible: readonly { readonly row: AgentRowView; readonly older: boolean }[] = [
+    ...(latest?.rows ?? []).map((row) => ({ row, older: false })),
+    ...(earlierOpen ? earlierRows : []).map((row) => ({ row, older: true })),
+  ];
+  const focusRow = (index: number): void => {
+    const next = Math.max(0, Math.min(visible.length - 1, index));
+    setActive(next);
+    rowRefs.current[next]?.focus?.();
+  };
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    const action = agentPopoverKeyAction(event.key);
+    if (action === "none") {
+      return;
+    }
+    event.preventDefault();
+    if (action === "open") {
+      const row = visible[nextAgentPopoverIndex(active, visible.length, action)]?.row;
+      if (row !== undefined) {
+        onOpen(row.id);
+      }
+      return;
+    }
+    if (visible.length === 0) {
+      return;
+    }
+    focusRow(nextAgentPopoverIndex(active, visible.length, action));
+  };
+  const renderRow = (entry: { readonly row: AgentRowView; readonly older: boolean }, index: number): React.ReactElement => {
+    const row = entry.row;
+    const running = row.status === "running";
+    const line = running && row.step.length > 0 ? row.step : firstWords(row.step.length > 0 ? row.step : row.title, 8);
+    return (
+      <div
+        key={row.id}
+        ref={(node: HTMLDivElement | null) => {
+          rowRefs.current[index] = node;
+        }}
+        role="option"
+        aria-selected={index === active}
+        tabIndex={-1}
+        className={cx(
+          "agent-popover-row",
+          `agent-popover-row--${row.status}`,
+          entry.older && "agent-popover-row--older",
+          index === active && "agent-popover-row--active",
+        )}
+        data-agent-id={row.id}
+        data-agent-status={row.status}
+        onClick={() => {
+          onOpen(row.id);
+        }}
+      >
+        <span
+          className={cx("agent-dot", `agent-dot--${row.status}`, running && "agent-dot--spinning")}
+          aria-label={row.statusLabel}
+          title={row.statusLabel}
+        />
+        <span className="agent-popover-row__name">{row.name.length > 0 ? row.name : row.id}</span>
+        <span className="agent-popover-row__task">{firstWords(row.title, 5)}</span>
+        <span className="agent-popover-row__line" title={line}>
+          {line}
+        </span>
+        {row.tokens > 0 ? <span className="agent-popover-row__tokens">{formatTokens(row.tokens)}</span> : null}
+        {row.elapsedMs !== null ? <span className="agent-popover-row__time">{formatElapsed(row.elapsedMs)}</span> : null}
+        {running && onStop !== undefined ? (
+          <button
+            type="button"
+            className="icon-button agent-popover-row__stop"
+            disabled={row.stopping}
+            aria-label={`Stop agent ${row.name.length > 0 ? row.name : row.id}`}
+            title="Stop this agent"
+            onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+              event.stopPropagation();
+              onStop(row.id);
+            }}
+          >
+            <IconStop />
+          </button>
+        ) : null}
+        <IconChevron className="chevron agent-popover-row__chevron" />
+      </div>
+    );
+  };
+  return (
+    <div className="agents-popover" role="presentation" aria-labelledby={labelledBy} id={id}>
+      <div className="agents-popover__list" role="listbox" aria-label="Agents" tabIndex={-1} ref={list} onKeyDown={onKeyDown}>
+        {visible.map(renderRow)}
+        {visible.length === 0 ? <p className="agents-popover__empty muted">No agents in this turn.</p> : null}
+      </div>
+      {earlierRows.length > 0 ? (
+        <button
+          type="button"
+          className="agents-popover__earlier"
+          aria-expanded={earlierOpen}
+          onClick={() => {
+            setEarlierOpen((value) => !value);
+            setActive(-1);
+          }}
+        >
+          <IconChevron className={cx("chevron", earlierOpen && "chevron--open")} />
+          <span>{earlierOpen ? "Earlier" : `Earlier (${earlierRows.length})`}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
