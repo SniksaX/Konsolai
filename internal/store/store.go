@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -36,6 +37,11 @@ type Store struct {
 	queryTimeout   time.Duration
 	migrateTimeout time.Duration
 	closed         bool
+
+	// deadMu guards deadCursor, where a capped CloseDeadOwnedSessions pass
+	// stopped (nil: start from the oldest row).
+	deadMu     sync.Mutex
+	deadCursor *deadCursor
 }
 
 // OpenOptions carries store deadlines. Zero values keep the built-in limits.
