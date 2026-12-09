@@ -45,7 +45,7 @@ func sensitiveReplies() []llm.Message {
 func TestRunAfterWriteRefusedExitCode(t *testing.T) {
 	client := fakeLLM(t, writeRunReplies())
 	r := testRunner(t, client, refusedConfirm{})
-	res := r.RunTurn(context.Background(), Request{Text: "write and run", Intent: "act", Effort: "low", Cwd: t.TempDir(), New: true})
+	res := r.RunTurn(context.Background(), Request{Text: "write and run", Intent: "act", RouterEffort: "low", Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 6 {
 		t.Fatalf("exit %d, want 6", res.ExitCode)
 	}
@@ -54,14 +54,14 @@ func TestRunAfterWriteRefusedExitCode(t *testing.T) {
 func TestCodeRunningWriteRefusedExitCode(t *testing.T) {
 	t.Run("yes refuses", func(t *testing.T) {
 		r := testRunner(t, fakeLLM(t, sensitiveReplies()), refusedConfirm{})
-		res := r.RunTurn(context.Background(), Request{Text: "write a script", Intent: "act", Effort: "low", Yes: true, Cwd: t.TempDir(), New: true})
+		res := r.RunTurn(context.Background(), Request{Text: "write a script", Intent: "act", RouterEffort: "low", Yes: true, Cwd: t.TempDir(), New: true})
 		if res.ExitCode != 6 {
 			t.Fatalf("exit %d, want 6", res.ExitCode)
 		}
 	})
 	t.Run("user no", func(t *testing.T) {
 		r := testRunner(t, fakeLLM(t, sensitiveReplies()), refusedConfirm{sensitiveReject: true})
-		res := r.RunTurn(context.Background(), Request{Text: "write a script", Intent: "act", Effort: "low", Cwd: t.TempDir(), New: true})
+		res := r.RunTurn(context.Background(), Request{Text: "write a script", Intent: "act", RouterEffort: "low", Cwd: t.TempDir(), New: true})
 		if res.ExitCode != 6 {
 			t.Fatalf("exit %d, want 6", res.ExitCode)
 		}
@@ -70,7 +70,7 @@ func TestCodeRunningWriteRefusedExitCode(t *testing.T) {
 
 func TestRunAfterWriteRefusedByYesExitCode(t *testing.T) {
 	r := testRunner(t, fakeLLM(t, writeRunReplies()), refusedConfirm{})
-	res := r.RunTurn(context.Background(), Request{Text: "write and run", Intent: "act", Effort: "low", Yes: true, Cwd: t.TempDir(), New: true})
+	res := r.RunTurn(context.Background(), Request{Text: "write and run", Intent: "act", RouterEffort: "low", Yes: true, Cwd: t.TempDir(), New: true})
 	if res.ExitCode != 6 {
 		t.Fatalf("exit %d, want 6", res.ExitCode)
 	}
