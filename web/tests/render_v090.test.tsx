@@ -151,9 +151,11 @@ test("v0.9.0 the agent's own view shows its rows, Thinking and command output, a
   (findAll(tree, (element) => element.props["className"] === "button button--ghost agent-view__back")[0]?.props["onClick"] as () => void)();
   (findAll(tree, byLabel("Stop agent repo-scan"))[0]?.props["onClick"] as () => void)();
   assert.deepEqual(calls, ["back", "stop:a1"]);
-  // A stored run (no live state) shows its recorded steps.
+  // A stored run (no live state) shows the same Work rows, not the lane list.
   const stored = renderToString(React.createElement(AgentView, { agent: { ...agent, status: "done" }, live: null, now: NOW, onBack: () => undefined }));
-  assert.match(stored, /run_shell/);
+  assert.match(stored, /work-row/);
+  assert.match(stored, /go list \.\/\.\.\./);
+  assert.doesNotMatch(stored, /agent-lane__steps/);
   assert.doesNotMatch(stored, /Stop agent/);
 });
 
