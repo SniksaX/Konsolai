@@ -245,7 +245,7 @@ func (r *Runner) storeScoutRuns(mem *memory.Guard, sessionID string) func(contex
 // agentRunRow is the stored row of one scout result.
 func agentRunRow(turnNo int, res scout.Result) store.AgentRun {
 	row := store.AgentRun{
-		Turn: turnNo, ToolCallID: res.CallID, Agent: res.ID, Task: res.Task,
+		Turn: turnNo, ToolCallID: res.CallID, Agent: res.ID, Name: res.Name, Effort: res.Effort, Task: res.Task,
 		Status: res.Status, Model: res.Model, TokensIn: res.TokensIn, TokensOut: res.TokensOut,
 		StartedAt: res.StartedAt, Summary: res.Summary, Error: res.Err,
 	}
