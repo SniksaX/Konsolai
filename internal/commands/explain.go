@@ -45,7 +45,7 @@ func explainHist(cmd string) string {
 
 func explainTurn(ctx context.Context, env *Env, text string) int {
 	req := turn.Request{
-		Text: text, Intent: "answer", Effort: "high", Yes: env.Yes, Plain: env.Plain, Cwd: env.Cwd,
+		Text: text, Intent: "answer", RouterEffort: "high", Yes: env.Yes, Plain: env.Plain, Cwd: env.Cwd,
 	}
 	if env.RunTurn != nil {
 		return env.RunTurn(ctx, req).ExitCode
