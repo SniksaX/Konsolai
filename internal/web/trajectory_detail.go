@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -91,6 +93,9 @@ type trajectoryDetailEvent struct {
 	// time or exit code (before 0016). The page shows
 	// one neutral label instead of a "not recorded" per field.
 	Legacy bool `json:"legacy,omitempty"`
+	// Agent is the scout id of an agent's model call or tool event (v0.9.0);
+	// absent for the lead's events.
+	Agent string `json:"agent,omitempty"`
 }
 
 // messageStart is the stored row time of a message, nil when unknown.
@@ -144,7 +149,8 @@ func (s *Server) trajectoryDetail(w http.ResponseWriter, r *http.Request) {
 	msgs, _ := svc.LoadMessages(r.Context(), id)
 	acts, _ := svc.ListActions(r.Context(), id)
 	calls, _ := svc.ListLLMCalls(r.Context(), id)
-	events := buildTrajectoryAt(msgs, acts, calls, sess.CWD)
+	runs, _ := svc.ListAgentRuns(r.Context(), id)
+	events := withAgentEvents(buildTrajectoryAt(msgs, acts, calls, sess.CWD), calls, runs, sess.CWD)
 	// No event cap exists in this adapter: every stored model/tool event is
 	// returned and total_count states the real size, so the page can never
 	// present a cut-off list as complete.
@@ -172,6 +178,9 @@ func buildTrajectoryAt(msgs []store.Message, acts []store.ActionRow, calls []sto
 	byStep := make(map[[2]int][]store.LLMCall, len(calls))
 	callUsed := make(map[int]bool, len(calls))
 	turnHasCalls := make(map[int]bool, len(calls))
+	// An agent's calls (v0.9.0) never join the lead's steps: withAgentEvents
+	// lists them on their own.
+	calls = leadCalls(calls)
 	for _, call := range calls {
 		key := [2]int{call.Turn, call.Step}
 		byStep[key] = append(byStep[key], call)
@@ -594,4 +603,94 @@ func previewLine(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:maxResultPreviewRunes-1]) + "…"
+}
+
+// leadCalls drops the agents' calls (v0.9.0), keeping the lead's in order.
+func leadCalls(calls []store.LLMCall) []store.LLMCall {
+	out := make([]store.LLMCall, 0, len(calls))
+	for _, call := range calls {
+		if call.Agent == "" {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// withAgentEvents adds the agents' stored model calls (v0.9.0) to the lead's
+// trajectory: one ASSISTANT event per call and one TOOL event per tool call
+// it made, each carrying the agent, the tool result read from the scout's
+// masked transcript. An agent's events follow the lead's events of the same
+// turn, before the next turn starts.
+func withAgentEvents(lead []trajectoryDetailEvent, calls []store.LLMCall, runs []store.AgentRun, workspace string) []trajectoryDetailEvent {
+	results := map[string]map[string]string{}
+	for _, run := range runs {
+		var msgs []llm.Message
+		if len(run.Transcript) == 0 || json.Unmarshal(run.Transcript, &msgs) != nil {
+			continue
+		}
+		for _, m := range msgs {
+			if m.Role != llm.RoleTool || m.ToolCallID == "" {
+				continue
+			}
+			if results[run.Agent] == nil {
+				results[run.Agent] = map[string]string{}
+			}
+			results[run.Agent][m.ToolCallID] = redact.String(m.Content)
+		}
+	}
+	byTurn := map[int][]trajectoryDetailEvent{}
+	var turns []int
+	for _, call := range calls {
+		if call.Agent == "" {
+			continue
+		}
+		summary := strings.TrimSpace(call.Model)
+		if summary == "" {
+			summary = "model call"
+		}
+		ev := trajectoryDetailEvent{
+			ID: "c" + strconv.Itoa(call.Seq), Kind: "ASSISTANT", Lane: "model",
+			Turn: call.Turn, Step: call.Step, Summary: summary, Agent: call.Agent,
+		}
+		attachCall(&ev, call)
+		if _, seen := byTurn[call.Turn]; !seen {
+			turns = append(turns, call.Turn)
+		}
+		group := append(byTurn[call.Turn], ev)
+		for i, block := range ev.ToolCalls {
+			if block.Name == "finish" {
+				continue
+			}
+			tool := trajectoryDetailEvent{
+				ID: "c" + strconv.Itoa(call.Seq) + "t" + strconv.Itoa(i+1), Kind: "TOOL", Lane: "tools",
+				Turn: call.Turn, Step: call.Step, Schema: block.Name, Agent: call.Agent,
+				Summary:     toolSummary(block.Name, block.Arguments, workspace),
+				Description: tools.DescriptionOf(block.Arguments),
+				ToolCalls:   []event.ToolCallBlock{block},
+			}
+			if text, ok := results[call.Agent][block.ID]; ok && strings.TrimSpace(text) != "" {
+				tool.Result, tool.Detail, tool.ResultPreview = &text, text, previewLine(text)
+			}
+			group = append(group, tool)
+		}
+		byTurn[call.Turn] = group
+	}
+	if len(turns) == 0 {
+		return lead
+	}
+	sort.Ints(turns)
+	out := make([]trajectoryDetailEvent, 0, len(lead)+len(calls))
+	next := 0
+	flush := func(before int) {
+		for next < len(turns) && turns[next] < before {
+			out = append(out, byTurn[turns[next]]...)
+			next++
+		}
+	}
+	for _, ev := range lead {
+		flush(ev.Turn)
+		out = append(out, ev)
+	}
+	flush(int(^uint(0) >> 1))
+	return out
 }
