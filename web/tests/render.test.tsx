@@ -3688,8 +3688,12 @@ test("v0.9.0 3c the popover is anchored under its chip, stacked and scrolls insi
   // Above the narrow right panel (50) and below settings (55)/menus (60).
   assert.match(openTopbar, /z-index:\s*54/);
   const switcher = cssRule(css, ".topbar__agent-switcher");
-  assert.match(switcher, /overflow-x:\s*auto/);
+  // The chip strip wraps in place (no horizontal page scroller), so a long
+  // agent list can never widen the top bar; the popover itself scrolls.
+  assert.match(switcher, /flex-wrap:\s*wrap/);
   assert.match(switcher, /max-width:\s*min\(42vw, 460px\)/);
+  assert.match(switcher, /max-height:\s*calc\(var\(--control-h\) \* 2 \+ 8px\)/);
+  assert.doesNotMatch(switcher, /overflow-x:\s*auto/);
 });
 
 test("v0.9.0 3c App wires the lead chip back to the lead chat", () => {
