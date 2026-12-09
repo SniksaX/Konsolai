@@ -43,6 +43,7 @@ import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
 import { isMCPTool, prettyJson, textKind } from "../transcript";
+import { previewText as previewMarkdown } from "../markdown";
 
 export interface TrajectoryViewProps {
   readonly trajectory: TrajectoryResponse | null;
@@ -648,10 +649,10 @@ export function SpawnEventRow({
       >
         <span className="kind-tag">SPAWN</span>
         <span className="event-row__body">
-          <span className="event-row__summary">{spawn.name}</span>
+          <span className="event-row__summary">{previewMarkdown(spawn.name, 64)}</span>
           <span className="event-row__meta">{meta.join(" · ")}</span>
-          {spawn.task.length > 0 ? <span className="event-row__result">{spawn.task}</span> : null}
-          {spawn.outcome.length > 0 ? <span className="event-row__result">{spawn.outcome}</span> : null}
+          {spawn.task.length > 0 ? <span className="event-row__result">{previewMarkdown(spawn.task, 160)}</span> : null}
+          {spawn.outcome.length > 0 ? <span className="event-row__result">{previewMarkdown(spawn.outcome, 160)}</span> : null}
         </span>
       </button>
     </li>
