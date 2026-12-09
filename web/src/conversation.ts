@@ -15,8 +15,10 @@ import {
   narrationEntriesFromMessages,
 } from "./answerView.ts";
 import { clarifyAnswerFromOutput } from "./clarify.ts";
-import type { AnswerFooterFacts, FileChangeLike, TurnAnswerView } from "./answerView.ts";
+import type { AnswerFooterFacts, FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
+import { TOOL_OUTPUT_LIMIT } from "./live.ts";
 import type { LiveState } from "./live.ts";
+import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnOutcome, TurnStatsDetail } from "./types.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
 import { mergeSummaryFiles, summaryCommands } from "./workSummary.ts";
@@ -506,4 +508,373 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
   const views = before.map((turn, index) => storedTurnView(session, turn, index, false));
   views.push(liveTurnView(live, sameTurn ? lastStored : null, input.turnActive, input.now, true, text(session.id)));
   return views;
+}
+
+// ---- WEB-33 agents-3b B: the stored agent Work rows -------------------------
+//
+// A finished (or old-turn) scout has no live state, but its stored transcript
+// still has the tool calls and tool results. These helpers rebuild the SAME
+// v0.8.3 Work rows the lead's finished turns build: the stored calls become
+// LiveActivityLike items and go through buildAnswerView, so kinds, verbs,
+// targets, descriptions, command blocks, grouped reads and errors are one code
+// path. The reloaded agent_runs steps are the transcript-derived tool calls and
+// result previews; a raw transcript, when the row carries one, is preferred.
+
+/** STORED_DESCRIPTION_MAX mirrors the server's tools.DescriptionMax. */
+const STORED_DESCRIPTION_MAX = 80;
+/** STORED_TARGET_MAX mirrors the server's toolCallView caps. */
+const STORED_TARGET_MAX = 120;
+const STORED_NARRATION_MAX = 400;
+const STORED_REASON_MAX = 240;
+const STORED_REASONING_LIMIT = 64 * 1024;
+
+function storedText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** storedCleanDescription mirrors tools.CleanDescription: one line, 80 chars. */
+function storedCleanDescription(value: unknown): string {
+  const text = storedText(value).replace(/\s+/g, " ").trim();
+  return text.length <= STORED_DESCRIPTION_MAX ? text : text.slice(0, STORED_DESCRIPTION_MAX).trimEnd();
+}
+
+function storedArgs(raw: unknown): Record<string, unknown> {
+  const text = storedText(raw).trim();
+  if (text.length === 0) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Capped or malformed arguments carry no display fields.
+  }
+  return {};
+}
+
+function storedArg(args: Record<string, unknown>, key: string): string {
+  return typeof args[key] === "string" ? (args[key] as string).trim() : "";
+}
+
+/** storedCapTarget caps a display target like the server's truncateRunes. */
+function storedCapTarget(text: string): string {
+  const runes = Array.from(text);
+  if (runes.length <= STORED_TARGET_MAX) {
+    return text;
+  }
+  return `${runes.slice(0, STORED_TARGET_MAX - 1).join("")}…`;
+}
+
+const STORED_FILE_ARGS = ["path", "file", "file_path", "filename", "filepath", "source", "destination", "target"];
+const STORED_STRING_ARGS = ["query", "pattern", "url", "name", "command", "cmd"];
+
+/** storedFileLink is the workspace-relative link path of a stored call: an
+ *  absolute path outside the known workspace is shown but not linked. */
+function storedFileLink(path: string, workspace: string): string {
+  const value = path.trim();
+  if (value === "" || value.startsWith("/") || value.startsWith("~")) {
+    if (workspace !== "" && value.startsWith(workspace + "/")) {
+      return value.slice(workspace.length + 1);
+    }
+    return "";
+  }
+  return value.replace(/^\.\//, "");
+}
+
+/** storedDisplayCommand mirrors the server display command: workspace root as
+ *  ".", one line, the 120-rune cap; quotes, $vars and spaces stay exact. */
+function storedDisplayCommand(command: string, workspace: string): string {
+  let text = command.trim();
+  if (text === "") {
+    return "";
+  }
+  if (workspace !== "" && workspace !== "/") {
+    text = text.split(workspace).join(".");
+  }
+  return storedCapTarget(text);
+}
+
+/** storedToolView is the display form of one stored tool call (the subset of
+ *  the server's toolCallView the read-only scouts use). */
+function storedToolView(tool: string, args: Record<string, unknown>, workspace: string): { target: string; path: string } {
+  const str = (key: string): string => storedArg(args, key);
+  switch (tool) {
+    case "run_shell": {
+      const command = str("cmd") || str("command");
+      return { target: storedDisplayCommand(command, workspace), path: "" };
+    }
+    case "read_file": {
+      const path = str("path");
+      const link = storedFileLink(path, workspace);
+      let target = link.length > 0 ? link : path;
+      const start = typeof args["start_line"] === "number" ? Math.trunc(args["start_line"]) : 0;
+      const end = typeof args["end_line"] === "number" ? Math.trunc(args["end_line"]) : 0;
+      if (start > 0 || end > 0) {
+        if (start > 0 && end > 0) {
+          target += `:${start}-${end}`;
+        } else if (start > 0) {
+          target += `:${start}`;
+        } else {
+          target += `:1-${end}`;
+        }
+      }
+      return { target: storedCapTarget(target), path: link };
+    }
+    case "write_file":
+    case "edit_file":
+    case "outline":
+    case "export_doc": {
+      const path = str("path");
+      const link = storedFileLink(path, workspace);
+      return { target: storedCapTarget(link.length > 0 ? link : path), path: link };
+    }
+    case "list_dir": {
+      const path = storedFileLink(str("path"), workspace);
+      return { target: storedCapTarget(path.length > 0 ? path : "."), path: "" };
+    }
+    case "search": {
+      const pattern = str("pattern") || str("query");
+      const dir = storedFileLink(str("path"), workspace);
+      return { target: storedCapTarget(dir.length > 0 && dir !== "." ? `${pattern} in ${dir}` : pattern), path: "" };
+    }
+    case "find_files": {
+      const glob = str("glob") || str("pattern");
+      const dir = storedFileLink(str("path"), workspace);
+      return { target: storedCapTarget(dir.length > 0 && dir !== "." ? `${glob} in ${dir}` : glob), path: "" };
+    }
+    case "web_fetch":
+      return { target: storedCapTarget(str("url")), path: "" };
+    case "recall":
+      return { target: storedCapTarget(str("query")), path: "" };
+    case "remember":
+      return { target: storedCapTarget(storedText(args["fact"])), path: "" };
+    default: {
+      for (const key of STORED_FILE_ARGS) {
+        const value = str(key);
+        if (value !== "") {
+          const link = storedFileLink(value, workspace);
+          return { target: storedCapTarget(link.length > 0 ? link : value), path: link };
+        }
+      }
+      for (const key of STORED_STRING_ARGS) {
+        const value = str(key);
+        if (value !== "") {
+          return { target: storedCapTarget(value), path: "" };
+        }
+      }
+      return { target: "", path: "" };
+    }
+  }
+}
+
+const STORED_SKIP_TOOLS: ReadonlySet<string> = new Set(["finish", "final", "scout", "propose_plan", "plan_progress", "summary"]);
+
+/** storedShellOutcome reads a shell result preview: its exit code, error line
+ *  and timeout marker (the page shows the same chips as a stored lead row). */
+function storedShellOutcome(result: string): { exitCode: number | null; status: "ok" | "error" | "timeout"; reason: string } {
+  const text = result.trim();
+  const exitMatch = /(?:^|\n)exit_code:\s*(-?\d+)/.exec(text);
+  const exitCode = exitMatch !== null ? Number.parseInt(exitMatch[1] as string, 10) : null;
+  const timedOut = /^timed out\b/i.test(text) || /\btimed out\b/i.test(text.split("\n")[0] ?? "");
+  const firstLine = text.split("\n").find((line) => line.trim().length > 0) ?? "";
+  const reason = firstLine.replace(/^error:\s*/i, "").trim().slice(0, STORED_REASON_MAX);
+  if (timedOut) {
+    return { exitCode, status: "timeout", reason: reason || "timed out" };
+  }
+  const ok = exitCode === null ? true : exitCode === 0;
+  return { exitCode, status: ok ? "ok" : "error", reason: ok ? "" : reason };
+}
+
+/** storedActivityFromStep converts one reloaded agent_runs step (a tool call
+ *  plus its result preview) into the activity shape the row builder reads. */
+function storedActivityFromStep(step: AgentStep, workspace: string, agentRunning: boolean): LiveActivityLike | null {
+  const tool = step.tool.trim();
+  if (tool === "" || STORED_SKIP_TOOLS.has(tool.toLowerCase())) {
+    return null;
+  }
+  const args = storedArgs(step.arguments);
+  const view = storedToolView(tool, args, workspace);
+  const target = step.target.trim().length > 0 ? step.target.trim() : view.target;
+  const path = step.path.trim().length > 0 ? step.path.trim() : view.path;
+  const result = step.result.slice(0, TOOL_OUTPUT_LIMIT);
+  const shell = storedShellOutcome(result);
+  // A step that never finished when the run ended is an error, exactly like
+  // agent_ended marks a still-running scout step.
+  const stepStatus = step.status === "running" && !agentRunning ? "error" : step.status;
+  const status: LiveActivityLike["status"] =
+    stepStatus === "running" ? "running" : stepStatus === "rejected" ? "denied" : shell.status === "ok" ? "ok" : shell.status;
+  const cwd = storedArg(args, "cwd");
+  return {
+    id: step.id.length > 0 ? step.id : `stored-${tool}`,
+    tool,
+    summary: target.length > 0 ? target : tool,
+    status,
+    durationNs: step.durationMs !== null ? Math.max(0, step.durationMs) * 1_000_000 : null,
+    reason: shell.status === "ok" ? null : shell.reason,
+    target,
+    ...(path.length > 0 ? { path } : {}),
+    ...(shell.exitCode !== null ? { exitCode: shell.exitCode } : {}),
+    ...(result.length > 0 ? { output: result } : {}),
+    ...(storedCleanDescription(args["description"]).length > 0 ? { description: storedCleanDescription(args["description"]) } : {}),
+    ...(tool === "run_shell" && cwd !== "" && cwd !== "." && cwd !== "./" ? { cwd } : {}),
+    ...(step.startedAtMs !== null ? { startedAtMs: step.startedAtMs } : {}),
+  };
+}
+
+interface StoredAgentActivity {
+  readonly activity: readonly LiveActivityLike[];
+  readonly narration: readonly NarrationEntry[];
+  readonly reasoning: string;
+}
+
+/** storedAgentActivityFromSteps is the current agent_runs path: the reduced
+ *  steps still carry the tool call (arguments) and the result preview, so the
+ *  page can build the full Work rows instead of the old lane list. */
+function storedAgentActivityFromSteps(agent: LiveAgent, workspace: string): StoredAgentActivity {
+  const activity: LiveActivityLike[] = [];
+  const agentRunning = agent.status === "running";
+  for (const step of agent.steps) {
+    const item = storedActivityFromStep(step, workspace, agentRunning);
+    if (item !== null) {
+      activity.push(item);
+    }
+  }
+  return { activity: activity.slice(-200), narration: [], reasoning: "" };
+}
+
+/** storedAgentActivityFromTranscript converts the raw stored transcript: each
+ *  assistant tool call is one running row and its tool message closes it; the
+ *  intermediate assistant text is narration and the reasoning_content is the
+ *  Thinking block. The scout's finish call and final report are not rows. */
+function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMessage[], workspace: string): StoredAgentActivity {
+  const activity: LiveActivityLike[] = [];
+  const byCall = new Map<string, number>();
+  const narration: NarrationEntry[] = [];
+  const reasoningParts: string[] = [];
+  const lastIndex = messages.length - 1;
+  messages.forEach((message, index) => {
+    if (message.reasoning.trim().length > 0 && reasoningParts.join("").length < STORED_REASONING_LIMIT) {
+      reasoningParts.push(message.reasoning.trim());
+    }
+    if (message.role === "assistant") {
+      const text = message.content.trim();
+      // The final content message is the scout's report (shown once as the
+      // summary), never narration; any earlier text is the model's narration.
+      if (text.length > 0 && index !== lastIndex) {
+        narration.push({ text: text.slice(0, STORED_NARRATION_MAX), beforeRow: activity.length });
+      }
+      for (const call of message.toolCalls) {
+        const tool = call.name.trim();
+        if (tool === "" || STORED_SKIP_TOOLS.has(tool.toLowerCase())) {
+          continue;
+        }
+        const args = storedArgs(call.arguments);
+        const view = storedToolView(tool, args, workspace);
+        const indexInActivity = activity.length;
+        if (call.id.length > 0) {
+          byCall.set(call.id, indexInActivity);
+        }
+        const cwd = storedArg(args, "cwd");
+        activity.push({
+          id: call.id.length > 0 ? call.id : `stored-${activity.length}`,
+          tool,
+          summary: view.target.length > 0 ? view.target : tool,
+          status: "running",
+          durationNs: null,
+          reason: null,
+          ...(view.target.length > 0 ? { target: view.target } : {}),
+          ...(view.path.length > 0 ? { path: view.path } : {}),
+          ...(storedCleanDescription(args["description"]).length > 0
+            ? { description: storedCleanDescription(args["description"]) }
+            : {}),
+          ...(tool === "run_shell" && cwd !== "" && cwd !== "." && cwd !== "./" ? { cwd } : {}),
+        });
+      }
+      return;
+    }
+    if (message.role === "tool") {
+      const at = byCall.get(message.toolCallId);
+      if (at === undefined) {
+        return;
+      }
+      const result = message.content.slice(0, TOOL_OUTPUT_LIMIT);
+      const shell = storedShellOutcome(result);
+      const current = activity[at] as LiveActivityLike;
+      activity[at] = {
+        ...current,
+        status: shell.status,
+        reason: shell.status === "ok" ? null : shell.reason,
+        ...(result.trim().length > 0 ? { output: result } : {}),
+        ...(shell.exitCode !== null ? { exitCode: shell.exitCode } : {}),
+      };
+    }
+  });
+  return {
+    activity: activity.slice(0, 200),
+    narration,
+    reasoning: reasoningParts.join("\n\n").slice(0, STORED_REASONING_LIMIT),
+  };
+}
+
+/** storedAgentActivity reads the stored activity of one scout, preferring the
+ *  raw transcript over the reduced steps when the row carries one. */
+export function storedAgentActivity(agent: LiveAgent, workspace = ""): StoredAgentActivity {
+  const transcript = agent.transcript ?? [];
+  if (transcript.length > 0) {
+    return storedAgentActivityFromTranscript(transcript, workspace);
+  }
+  return storedAgentActivityFromSteps(agent, workspace);
+}
+
+/** storedAgentOutcome is the Work header outcome of a stored scout run. */
+function storedAgentOutcome(agent: LiveAgent): Pick<TurnOutcome, "status" | "exitCode"> | null {
+  switch (agent.status) {
+    case "done":
+      return { status: "finished", exitCode: 0 };
+    case "partial":
+      return { status: "done_with_warnings", exitCode: 7 };
+    case "stopped":
+      return { status: "aborted", exitCode: 3 };
+    case "failed":
+      return { status: "failed", exitCode: 1 };
+    default:
+      return null;
+  }
+}
+
+/**
+ * storedAgentAnswerView is one stored scout's own Work view (v0.9.0 + WEB-33
+ * agents-3b B): the same rows, Thinking, command blocks and errors a live
+ * scout's view shows, rebuilt from the stored transcript/tool steps. The run's
+ * final summary stays the separate agent-view summary (the Work view never
+ * carries it as an answer, so it is not duplicated).
+ */
+export function storedAgentAnswerView(agent: LiveAgent, now: number, workspace = ""): TurnAnswerView {
+  const running = agent.status === "running";
+  const outcome = running ? null : storedAgentOutcome(agent);
+  const source = storedAgentActivity(agent, workspace);
+  const durationMs =
+    agent.durationMs !== null
+      ? agent.durationMs
+      : running && agent.startedAtMs !== null
+        ? Math.max(0, now - agent.startedAtMs)
+        : null;
+  return buildAnswerView({
+    sessionId: "",
+    liveActivity: source.activity,
+    turnActive: running,
+    outcome,
+    turnSummary: null,
+    model: "",
+    finishedAt: null,
+    fileChanges: [],
+    durationMs,
+    narration: source.narration,
+    currentAction: "",
+    busyLabel: null,
+    rateLimits: [],
+    reasoning: source.reasoning,
+  });
 }
