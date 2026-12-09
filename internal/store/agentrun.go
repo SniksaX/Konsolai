@@ -125,3 +125,42 @@ func deleteAgentRunsFromTurn(ctx context.Context, tx pgx.Tx, sessionID string, f
 	}
 	return nil
 }
+
+// UpdateAgentRunTranscript replaces the stored transcript (and the additive
+// follow-up facts) of one scout run: the agent chat's resumed conversation
+// writes back to the same agent_runs row, so a reload shows the whole
+// transcript. The newest row for the session/turn/agent is updated; an unknown
+// row is a no-op (the caller treats a missing run as a gap, never an error).
+func (s *Store) UpdateAgentRunTranscript(ctx context.Context, sessionID string, turn int, agent string, run AgentRun) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("store: update agent run: no pool")
+	}
+	if sessionID == "" {
+		return fmt.Errorf("store: update agent run: empty session")
+	}
+	run.Summary = redact.String(run.Summary)
+	run.Error = redact.String(run.Error)
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE agent_runs SET
+			transcript = $4::jsonb,
+			tokens_in = $5, tokens_out = $6,
+			status = $7, summary = $8, error = $9,
+			ended_at = COALESCE($10, ended_at),
+			model = CASE WHEN $11 <> '' THEN $11 ELSE model END,
+			effort = COALESCE(NULLIF($12, ''), effort)
+		WHERE id = (
+			SELECT id FROM agent_runs
+			WHERE session_id = $1::uuid AND turn_id = $2 AND agent = $3
+			ORDER BY id DESC LIMIT 1
+		)`,
+		sessionID, turn, agent, nullableJSON(run.Transcript),
+		run.TokensIn, run.TokensOut, run.Status, run.Summary, run.Error, run.EndedAt, run.Model, run.Effort)
+	if err != nil {
+		storeWriteError("agent_runs", "update", err)
+		return fmt.Errorf("store: update agent run: %w", err)
+	}
+	_ = tag
+	return nil
+}
