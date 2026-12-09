@@ -131,9 +131,12 @@ func TestCloseDeadOwnedSessions(t *testing.T) {
 	}
 }
 
-// TestCloseDeadOwnedSessionsIsBounded proves one startup closes at most
-// DeadSessionScanLimit rows and a following startup finishes the rest.
+// TestCloseDeadOwnedSessionsIsBounded proves one pass closes at most
+// one pass's cap of rows and the next pass continues where it stopped.
 func TestCloseDeadOwnedSessionsIsBounded(t *testing.T) {
+	old := deadSessionPassRows
+	deadSessionPassRows = DeadSessionScanLimit
+	t.Cleanup(func() { deadSessionPassRows = old })
 	s := openTest(t)
 	ctx := context.Background()
 	me := CurrentOwner()
@@ -187,5 +190,73 @@ func TestSetSessionOwner(t *testing.T) {
 	}
 	if time.Since(sess.LastActivity) > time.Minute {
 		t.Fatalf("owner update did not refresh activity: %v", sess.LastActivity)
+	}
+}
+
+// TestCloseDeadOwnedSessionsPassesStaleLiveRows: more than one page of older
+// active rows that must never be closed (a live local owner, another host)
+// do not hide an abandoned row behind them.
+func TestCloseDeadOwnedSessionsPassesStaleLiveRows(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	me := CurrentOwner()
+	var dead string
+	for i := 0; i < DeadSessionScanLimit+20; i++ {
+		id := seedSession(t, s, "live")
+		backdateSession(t, s, id, 3*time.Hour)
+		owner := me
+		if i%2 == 1 {
+			owner = Owner{Host: "another-host.example", PID: 1}
+		}
+		if err := s.SetSessionOwner(ctx, id, owner); err != nil {
+			t.Fatal(err)
+		}
+		backdateSession(t, s, id, 3*time.Hour)
+	}
+	dead = seedSession(t, s, "dead")
+	if err := s.SetSessionOwner(ctx, dead, Owner{Host: me.Host, PID: deadPID}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.CloseDeadOwnedSessions(ctx, me, 24*time.Hour)
+	if err != nil || got != 1 {
+		t.Fatalf("closed %d err=%v, want the one dead row behind %d live ones", got, err, DeadSessionScanLimit+20)
+	}
+	row, err := s.SessionByID(ctx, dead)
+	if err != nil || row.Status != "aborted" {
+		t.Fatalf("dead row %+v err=%v", row, err)
+	}
+	var active int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE title = 'live' AND status = 'active'`).Scan(&active); err != nil || active != DeadSessionScanLimit+20 {
+		t.Fatalf("live rows still active %d err=%v", active, err)
+	}
+}
+
+// TestCloseDeadOwnedSessionsCappedPassContinues: a pass that hits its row cap
+// remembers where it stopped, so the next pass reaches the rows behind it.
+func TestCloseDeadOwnedSessionsCappedPassContinues(t *testing.T) {
+	old := deadSessionPassRows
+	deadSessionPassRows = DeadSessionScanLimit
+	t.Cleanup(func() { deadSessionPassRows = old })
+	s := openTest(t)
+	ctx := context.Background()
+	me := CurrentOwner()
+	for i := 0; i < DeadSessionScanLimit+10; i++ {
+		id := seedSession(t, s, "live")
+		if err := s.SetSessionOwner(ctx, id, me); err != nil {
+			t.Fatal(err)
+		}
+		backdateSession(t, s, id, 3*time.Hour)
+	}
+	dead := seedSession(t, s, "dead")
+	if err := s.SetSessionOwner(ctx, dead, Owner{Host: me.Host, PID: deadPID}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.CloseDeadOwnedSessions(ctx, me, 24*time.Hour)
+	if err != nil || first != 0 {
+		t.Fatalf("first pass closed %d err=%v, want 0 (capped before the dead row)", first, err)
+	}
+	second, err := s.CloseDeadOwnedSessions(ctx, me, 24*time.Hour)
+	if err != nil || second != 1 {
+		t.Fatalf("second pass closed %d err=%v, want the dead row", second, err)
 	}
 }
