@@ -108,6 +108,8 @@ type LLM struct {
 	ToolChoiceMode string `yaml:"tool_choice_mode"`
 	// ReasoningEffort is the built-in reasoning_effort when a model sets none.
 	ReasoningEffort string `yaml:"reasoning_effort"`
+	// StickySlots pins each agent to its own llama.cpp slot: auto, on or off.
+	StickySlots string `yaml:"sticky_slots"`
 }
 
 // Temperatures are sampling temperatures per intent.
