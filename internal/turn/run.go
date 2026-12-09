@@ -674,7 +674,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
 				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
-				ModelCall: modelCallEvent,
+				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx),
 			}, r.servingModel(ctx, client, "main"))
 			base.Budget, base.Effort = plan.agentBudget, plan.preset
 			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
