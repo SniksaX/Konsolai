@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -96,8 +97,13 @@ type Runner struct {
 	Tools *tools.Registry
 	// ToolBusy and ToolQuiet are the frontend's tool progress hooks. Nil
 	// draws nothing, so the core never imports the terminal adapter.
-	ToolBusy      tools.Busy
-	ToolQuiet     tools.Quiet
+	ToolBusy  tools.Busy
+	ToolQuiet tools.Quiet
+	// runMu serializes turns on this runner; the fields below up to statMu
+	// belong to the running turn.
+	runMu sync.Mutex
+	// shellMu guards shellOut: the REPL's /output reads it between turns.
+	shellMu       sync.Mutex
 	shellOut      []string
 	lastCode      int
 	lastIntent    intent.Intent
@@ -117,8 +123,9 @@ type Runner struct {
 	statIntent    string
 	statSession   string
 	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
-	// records nothing; it is created after the session id is known.
-	trace *trajectoryTrace
+	// records nothing; it is created after the session id is known. It is
+	// read from the store hooks and client callbacks, hence atomic.
+	trace atomic.Pointer[trajectoryTrace]
 	// scoutMu guards the current turn's scouts and the last turn's results
 	// (v0.8): the web stop route and /agents read them from other goroutines.
 	scoutMu   sync.Mutex
@@ -128,6 +135,14 @@ type Runner struct {
 	// a session whose runs are not stored; scoutSession is the running turn's.
 	scoutIssued  map[string]int
 	scoutSession string
+	// scoutNames holds each session's agent names (v0.9.0), in memory only.
+	scoutNames map[string]*scout.AgentNames
+	// sessionEffort is the /set effort preset (v0.9.0), in memory; "" is
+	// medium. effort is the running turn's preset, for the status line.
+	effortMu      sync.Mutex
+	sessionEffort string
+	nextEffort    string
+	effort        string
 }
 
 type Request struct {
@@ -138,11 +153,16 @@ type Request struct {
 	// turn. Empty keeps the profile's configured main role. The frontend owns
 	// building the matching client (see turn.Runner.Client); the core only uses
 	// the name for attribution and the remote gate.
-	Model  string
+	Model string
+	// Effort is this turn's effort preset (v0.9.0): low, medium or max.
+	// Empty uses the session's (/set effort), else medium.
 	Effort string
-	Yes    bool
-	Trace  bool
-	Plain  bool
+	// RouterEffort overrides the router's reasoning effort (none, low or
+	// high) for this turn; /explain asks for high.
+	RouterEffort string
+	Yes          bool
+	Trace        bool
+	Plain        bool
 	// NoBadge suppresses the intent/status badge. A frontend whose stdout is
 	// not a TTY sets it so a pipe/redirect sees plain text only (B2).
 	NoBadge       bool
@@ -233,6 +253,8 @@ func (r *Runner) client() *llm.Client {
 	// The endpoint limiter and shared transport run only while agents are
 	// enabled (decision Q5); 0 keeps the v0.7.5 request path.
 	r.Client.SetConcurrency(r.agentsConcurrency())
+	r.Client.SetMaxParallel(r.Profile.AgentsMaxParallel())
+	r.Client.SetStickySlots(r.Profile.StickySlotsMode())
 	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.AllowRemote, r.Runtime)
 	r.attachStats(r.Client)
 	return r.Client
@@ -441,6 +463,8 @@ func (r *Runner) RememberShell(output string) {
 		return
 	}
 	output = clipBytes(output, maxShellBytes)
+	r.shellMu.Lock()
+	defer r.shellMu.Unlock()
 	r.shellOut = append(r.shellOut, output)
 	if len(r.shellOut) > maxShellKept {
 		r.shellOut = append([]string(nil), r.shellOut[len(r.shellOut)-maxShellKept:]...)
@@ -448,7 +472,12 @@ func (r *Runner) RememberShell(output string) {
 }
 
 func (r *Runner) ShellOutput(n int) (string, bool) {
-	if r == nil || n < 0 || n >= len(r.shellOut) {
+	if r == nil {
+		return "", false
+	}
+	r.shellMu.Lock()
+	defer r.shellMu.Unlock()
+	if n < 0 || n >= len(r.shellOut) {
 		return "", false
 	}
 	return r.shellOut[len(r.shellOut)-1-n], true
