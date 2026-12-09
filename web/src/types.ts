@@ -299,6 +299,8 @@ export interface TrajectoryEvent {
   readonly legacy?: boolean;
   /** v0.8.3: a tool row's short description, shown instead of the summary. */
   readonly description?: string;
+  /** v0.9.0: the agent id of an agent's model call or tool event; absent for the lead. */
+  readonly agent?: string;
 }
 
 export interface TrajectoryResponse {
