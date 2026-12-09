@@ -9,6 +9,7 @@
 - REPL agents block, on a color terminal only: one line per agent (name, status, current step, tokens, time) kept under the transcript and redrawn in place during the turn, printed once in its final state when the answer starts or the turn ends, cut to the terminal width. A piped run, `--plain` and `NO_COLOR` print exactly what they printed before (only the lead's scout row).
 - Database migration 0021 (additive, applied at start): a new `agent_tasks` table (one row per planned agent task: key, title, brief, owner, effort, targets, dependencies, acceptance, status and the run it became; title, brief and acceptance are masked; deleted with the session and on regenerate), and nullable columns `agent_runs.name`, `agent_runs.effort` and `llm_calls.agent`. Older rows keep them empty.
 - `llm.sticky_slots: auto|on|off` (default `auto`): each agent's client keeps its own llama.cpp slot (`id_slot` in the request body; the main agent uses slot 0), so its prompt cache survives between its calls. `auto` reads `/slots` once per endpoint and sends nothing when it does not answer.
+- Session detail `agent_runs` rows now carry the stored masked `transcript` (bounded to the newest 200 messages, 8 KiB bodies and 256 KiB total; omitted when empty), so an older or finished agent's own view rebuilds the same v0.8.3 Work rows as the live turn after a reload.
 
 ### Changed
 - The request limit is per endpoint. `models.<name>.max_concurrent` is deprecated in favour of `agents.max_parallel`: it still applies when that is unset, and the trace log notes it once per process.
