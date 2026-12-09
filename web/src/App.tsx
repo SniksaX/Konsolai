@@ -3182,7 +3182,7 @@ export function App(): React.ReactElement {
                   }}
                   {...(turnActive ? { onStop: stopAgent } : {})}
                   session={session}
-                  trajectory={trajectory}
+                  trajectory={trajectoryForView}
                   trajectoryLoading={trajectoryLoading}
                   trajectoryError={trajectoryError}
                   onRefreshTrajectory={refreshTrajectory}
