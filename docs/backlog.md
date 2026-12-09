@@ -53,3 +53,7 @@ The remote-model consent is one decision per process (`corestate.RemoteDecision`
 ## v0.9: writer agents
 
 Scouts are read-only. Agents that edit files or run mutating commands need conflict handling between agents, per-agent undo, and routing of each agent's approval questions to the user; none of that is in v0.8.0 (see `docs/design/agents-v0.8.md`).
+
+## v0.9.0: persist the effort preset per session
+
+`/set effort` and the web composer's Effort select are kept in memory: a restart, `/new` in another process or a reloaded page starts again at `medium`. Store the preset on the session row (a new nullable column, so a migration), return it in the session detail, and let the page and the REPL restore it when a session is continued. Agent names (`/agents rename`) are in memory too and could be stored on `agent_runs` the same way.
