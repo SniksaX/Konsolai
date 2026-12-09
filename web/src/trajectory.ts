@@ -183,6 +183,7 @@ export function readTrajectoryEvent(value: unknown, index: number): TrajectoryEv
     timing: readTrajectoryTiming(record["timing"]),
     reasoning: text(record["reasoning"]).trim().length > 0 ? text(record["reasoning"]) : null,
     tool_calls: readTrajectoryToolCalls(record["tool_calls"]),
+    ...(AGENT_ID.test(text(record["agent"]).trim()) ? { agent: text(record["agent"]).trim() } : {}),
   };
   const exitCode = numberOrNull(record["exit_code"]);
   const decision = text(record["decision"]).trim();
@@ -251,6 +252,8 @@ export interface TrajectoryFilters {
   /** Show only events with tool-call blocks/subcalls. */
   readonly subcallsOnly: boolean;
   readonly search: string;
+  /** v0.9.0: "all" (or absent), "lead", or one agent id. */
+  readonly agent?: string;
 }
 
 export const DEFAULT_TRAJECTORY_FILTERS: TrajectoryFilters = {
@@ -305,6 +308,12 @@ export function filterEvents(events: readonly TrajectoryEvent[], filters: Trajec
         return false;
       }
     }
+    if (filters.agent !== undefined && filters.agent !== "all") {
+      const owner = event.agent ?? "";
+      if (filters.agent === "lead" ? owner !== "" : owner !== filters.agent) {
+        return false;
+      }
+    }
     if (filters.subcallsOnly && !hasSubcalls(event)) {
       return false;
     }
@@ -313,6 +322,37 @@ export function filterEvents(events: readonly TrajectoryEvent[], filters: Trajec
     }
     return true;
   });
+}
+
+const AGENT_ID = /^a[0-9]{1,4}$/;
+
+/** One choice of the Trajectory agent filter (v0.9.0). */
+export interface AgentFilterOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * agentFilterOptions is the agent filter: All, Lead, then each agent seen in
+ * the events, labelled with its name when the page knows it. Empty when no
+ * event carries an agent, so the filter stays hidden.
+ */
+export function agentFilterOptions(events: readonly TrajectoryEvent[], names: Readonly<Record<string, string>> = {}): readonly AgentFilterOption[] {
+  const ids: string[] = [];
+  for (const event of events) {
+    if (event.agent !== undefined && !ids.includes(event.agent)) {
+      ids.push(event.agent);
+    }
+  }
+  if (ids.length === 0) {
+    return [];
+  }
+  ids.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+  return [
+    { value: "all", label: "All" },
+    { value: "lead", label: "Lead" },
+    ...ids.map((id) => ({ value: id, label: names[id] !== undefined && names[id] !== "" ? `${names[id]} (${id})` : id })),
+  ];
 }
 
 /** turnOptions lists the recorded turns for the Turns filter. */
