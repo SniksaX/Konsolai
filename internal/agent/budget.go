@@ -6,26 +6,6 @@ import (
 	"strings"
 )
 
-func ExploreBudgetFor(intent, task string) int {
-	switch intent {
-	case "lookup":
-		if task == "analysis" {
-			return 10
-		}
-		return 6
-	case "build":
-		switch task {
-		case "docs":
-			return 16
-		case "analysis":
-			return 12
-		}
-		return 8
-	default:
-		return 6
-	}
-}
-
 func ProfileCap(intent string) int {
 	if intent == "build" {
 		return 12288
