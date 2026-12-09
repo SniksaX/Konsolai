@@ -8,10 +8,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
 import { RegenerateDialog } from "./components/RegenerateDialog";
 import { RightPanel } from "./components/RightPanel";
-import { AgentView } from "./components/AgentView";
 import { DEFAULT_EFFORT } from "./effort";
 import type { EffortPreset } from "./effort";
-import { agentLanes, agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
+import { agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
 import type { AgentRowView } from "./agents";
 import type { LiveAgent } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
@@ -36,6 +35,9 @@ import {
 } from "./commands";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
+import { selectScopeData } from "./scope";
+import type { Scope } from "./scope";
+import { copyText } from "./clipboard";
 import {
   escAction,
   initialSidebarOpen,
@@ -377,7 +379,7 @@ export function App(): React.ReactElement {
   const [trajectoryError, setTrajectoryError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<ViewTab>("chat");
   // v0.9.0: the agent whose own view replaces the lead's chat; null is the lead.
-  const [agentViewId, setAgentViewId] = React.useState<string | null>(null);
+  const [scope, setScope] = React.useState<Scope>({ kind: "lead" });
   // WEB-27 P1: above the breakpoint the in-flow sidebar starts open unless the
   // user explicitly closed it; at/below it starts closed as the overlay.
   const [sidebarOpen, setSidebarOpen] = React.useState(() =>
@@ -646,13 +648,13 @@ export function App(): React.ReactElement {
     }
     return storedRows.length > 0 ? [{ key: "stored", label: "This session", rows: storedRows }] : [];
   }, [live.agents, storedAgents, clock, turnActive]);
-  const viewedAgent = agentViewId !== null ? [...agents].reverse().find((agent) => agent.id === agentViewId) ?? null : null;
+  const viewedAgentId = scope.kind === "agent" ? scope.id : null;
   React.useEffect(() => {
     // Another session has other agents: its chat opens on the lead.
-    setAgentViewId(null);
+    setScope({ kind: "lead" });
   }, [selectedId]);
   const openAgent = React.useCallback((agentId: string) => {
-    setAgentViewId(agentId);
+    setScope({ kind: "agent", id: agentId });
     setTab("chat");
   }, []);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
@@ -3008,6 +3010,53 @@ export function App(): React.ReactElement {
     stats: live.stats,
   });
 
+  const agentScope = scope.kind === "agent";
+  // WEB-33 group 3e: one chat page, scoped to the lead or one agent. The pure
+  // selector returns the exact data for the ChatView, Trajectory, Changes,
+  // composer and status bar below; no agent page is rendered anywhere.
+  const scopeData = selectScopeData(scope, {
+    agents,
+    agentLive: live.agentLive,
+    live,
+    session,
+    now: clock,
+    turnActive,
+    ...(linkWorkspaceRoot.length > 0 ? { workspaceRoot: linkWorkspaceRoot } : {}),
+    approvalMode: sessionApproval,
+    linkProps: {
+      ...(linkWorkspaceRoot.length > 0 ? { workspaceRoot: linkWorkspaceRoot } : {}),
+      resolveFileLinks: (reference) => {
+        const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
+        return resolvedLinks.get(key) ?? null;
+      },
+      onOpenFile: (path: string, lineStart: number | null, lineEnd: number | null) => {
+        if (session === null) {
+          return;
+        }
+        setOpenFile({ path, lineStart, lineEnd, project: null });
+        setPanelOpen(true);
+      },
+    },
+    agentTurnId: selectedTurnId,
+    sendLead: (text: string, model?: string) => {
+      sendTurnRef.current(text, model ?? lastModelRef.current);
+    },
+    ...(client?.sendAgentMessage !== undefined
+      ? { sendAgentMessage: (turnId: string, agentId: string, text: string) => client.sendAgentMessage!(turnId, agentId, text) }
+      : {}),
+    trajectory: trajectoryForView,
+    agentNames,
+    copy: (value: string) => {
+      void copyText(value);
+    },
+    openTrajectory: () => {
+      setTab("trajectory");
+    },
+    openChanges: () => {
+      setTab("changes");
+    },
+  });
+
 
   return (
     <div className={shellClass(sidebarOpen, panelOpen)} style={shellStyle}>
@@ -3107,10 +3156,10 @@ export function App(): React.ReactElement {
             requestDetailsPanel("toggle");
           }}
           agentGroups={agentGroups}
-          viewedAgentId={agentViewId}
+          viewedAgentId={viewedAgentId}
           {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
           onOpenLead={() => {
-            setAgentViewId(null);
+            setScope({ kind: "lead" });
             setTab("chat");
           }}
           {...(stopAgent !== undefined ? { onStopAgent: stopAgent } : {})}
@@ -3177,38 +3226,12 @@ export function App(): React.ReactElement {
                     setPickerOpen(true);
                   }}
                 />
-              ) : viewedAgent !== null ? (
-                <AgentView
-                  agent={viewedAgent}
-                  live={viewedAgent.turn === 0 ? live.agentLive[viewedAgent.id] ?? null : null}
-                  now={clock}
-                  onBack={() => {
-                    setAgentViewId(null);
-                  }}
-                  {...(turnActive ? { onStop: stopAgent } : {})}
-                  workspaceRoot={linkWorkspaceRoot}
-                  resolveFileLinks={(reference) => {
-                    const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
-                    return resolvedLinks.get(key) ?? null;
-                  }}
-                  onOpenFile={(path, lineStart, lineEnd) => {
-                    if (session === null) {
-                      return;
-                    }
-                    setOpenFile({ path, lineStart, lineEnd, project: null });
-                    setPanelOpen(true);
-                  }}
-                  session={session}
-                  trajectory={trajectoryForView}
-                  trajectoryLoading={trajectoryLoading}
-                  trajectoryError={trajectoryError}
-                  onRefreshTrajectory={refreshTrajectory}
-                  agentNames={agentNames}
-                />
               ) : (
                 <ChatView
-                  agents={agents}
+                  agents={agentScope ? [] : agents}
                   onOpenAgent={openAgent}
+                  turnViews={scopeData.chat.turnViews ?? undefined}
+                  {...(agentScope ? { composerDisabled: scopeData.chat.composerDisabled } : {})}
                   {...(selectedId === null && draftWorkspace !== null
                     ? {
                         draftWorkspace: { name: draftChoice?.name ?? basename(draftWorkspace), path: draftWorkspace },
@@ -3231,44 +3254,52 @@ export function App(): React.ReactElement {
                   session={session}
                   loading={sessionLoading}
                   messages={displayMessages}
-                  activity={live.activity}
-                  plan={live.plan}
-                  question={live.question}
-                  streamText={live.streamText}
-                  busyLabel={live.busyLabel}
-                  stats={live.stats}
-                  liveCounts={liveTurnCounts(live)}
-                  notices={visibleNotices}
-                  turnActive={turnActive}
+                  activity={agentScope ? [] : live.activity}
+                  plan={agentScope ? null : live.plan}
+                  question={agentScope ? null : live.question}
+                  streamText={agentScope ? "" : live.streamText}
+                  busyLabel={agentScope ? null : live.busyLabel}
+                  stats={agentScope ? scopeData.chat.live.stats : live.stats}
+                  liveCounts={agentScope ? null : liveTurnCounts(live)}
+                  notices={agentScope ? [] : visibleNotices}
+                  turnActive={agentScope ? scopeData.agent?.status === "running" : turnActive}
                   history={bootstrap.history}
-                  answering={answering}
-                  stopping={selectedStopping || live.stopping}
-                  regenerateUnavailable={regenerateUnavailable}
-                  outcome={live.outcome}
-                  answeredQuestion={answeredQuestion}
+                  answering={agentScope ? false : answering}
+                  stopping={agentScope ? false : selectedStopping || live.stopping}
+                  regenerateUnavailable={agentScope ? true : regenerateUnavailable}
+                  outcome={agentScope ? scopeData.chat.live.outcome : live.outcome}
+                  answeredQuestion={agentScope ? null : answeredQuestion}
                   approvalMode={sessionApproval}
                   effort={effort}
                   onEffortChange={setEffort}
                   onApprovalChange={changeApproval}
                   onSend={(text, model) => {
+                    if (agentScope) {
+                      scopeData.composer.send(text);
+                      return;
+                    }
                     sendTurnRef.current(text, model);
                   }}
                   now={clock}
                   {...(composerDraft !== undefined ? { draft: composerDraft } : {})}
-                  onRetry={(text) => {
-                    // A failed turn whose user message is already stored is
-                    // replayed through regenerate: no second user message.
-                    const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
-                    if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
-                      regenerate();
-                      return;
-                    }
-                    sendTurnRef.current(text, lastModelRef.current);
-                  }}
+                  {...(agentScope
+                    ? {}
+                    : {
+                        onRetry: (text: string) => {
+                          // A failed turn whose user message is already stored is
+                          // replayed through regenerate: no second user message.
+                          const stored = session !== null && session.id === selectedIdRef.current ? session.messages : null;
+                          if (client?.regenerate !== undefined && retryRoute(stored, text) === "regenerate") {
+                            regenerate();
+                            return;
+                          }
+                          sendTurnRef.current(text, lastModelRef.current);
+                        },
+                      })}
                   onStop={stopTurn}
-                  onAnswer={answerQuestion}
-                  onRegenerate={regenerate}
-                  regenerating={regenBusy}
+                  onAnswer={agentScope ? () => undefined : answerQuestion}
+                  onRegenerate={agentScope ? () => undefined : regenerate}
+                  regenerating={agentScope ? false : regenBusy}
                   workspaceRoot={linkWorkspaceRoot}
                   resolveFileLinks={(reference) => {
                     const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
@@ -3290,30 +3321,30 @@ export function App(): React.ReactElement {
                   onDismissCommandRun={dismissCommandRun}
                   onTerminalCommand={handleTerminalCommand}
                   onUnknownCommand={handleUnknownCommand}
-                  live={live}
-                  turnSummary={turnSummary}
-                  planApproved={planApprovedFromLive(live) === true}
+                  live={agentScope ? scopeData.chat.live : live}
+                  turnSummary={agentScope ? null : turnSummary}
+                  planApproved={agentScope ? false : planApprovedFromLive(live) === true}
                   onOpenChanges={() => {
                     setTab("changes");
                   }}
                   onFocusRunning={() => {
                     setPanelOpen(true);
                   }}
-                  hasOlder={canLoadOlder(session)}
-                  loadingOlder={olderLoading}
-                  onLoadOlder={loadOlderMessages}
+                  hasOlder={agentScope ? false : canLoadOlder(session)}
+                  loadingOlder={agentScope ? false : olderLoading}
+                  {...(agentScope ? {} : { onLoadOlder: loadOlderMessages })}
                 />
               )
             ) : tab === "trajectory" ? (
               <TrajectoryView
-                trajectory={trajectoryForView}
+                trajectory={scopeData.trajectory.trajectory}
                 session={session}
                 loading={trajectoryLoading}
                 error={trajectoryError}
-                live={live.turn !== null}
-                now={live.turn !== null ? clock : null}
-                agentLanes={agentLanes(agents)}
-                agentNames={agentNames}
+                live={scopeData.trajectory.live}
+                now={scopeData.trajectory.live ? clock : null}
+                agentLanes={scopeData.trajectory.agentLanes}
+                agentNames={scopeData.trajectory.agentNames}
                 onOpenAgent={openAgent}
                 onRefresh={refreshTrajectory}
                 onBackToChat={() => {
@@ -3322,9 +3353,9 @@ export function App(): React.ReactElement {
               />
             ) : (
               <ChangesView
-                session={session}
-                liveChanges={live.liveFileChanges}
-                streaming={turnActive}
+                session={scopeData.changes.session}
+                liveChanges={scopeData.changes.liveChanges}
+                streaming={scopeData.changes.streaming}
                 loading={sessionLoading}
                 error={sessionError}
                 onRefresh={refreshSession}
