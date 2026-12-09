@@ -34,13 +34,24 @@ type ScoutRenameAttacher interface {
 }
 
 // agentsConcurrency is the host default of the main endpoint's request limit
-// while agents are enabled, else 0 (no limiter). agents.max_parallel and the
-// server's slot count take precedence inside the client.
+// while agents are enabled, else 0 (no limiter). The configured limit
+// (endpointParallel) and the server's slot count take precedence inside the
+// client.
 func (r *Runner) agentsConcurrency() int {
 	if !r.Profile.AgentsOn() {
 		return 0
 	}
 	return config.ParallelDefaultFor(r.Profile.MainEndpoint())
+}
+
+// endpointParallel is the main endpoint's configured limit while agents are
+// enabled (agents.max_parallel, else the smallest max_concurrent there); 0
+// with agents off, so the deprecation note is only logged when it applies.
+func (r *Runner) endpointParallel() int {
+	if !r.Profile.AgentsOn() {
+		return 0
+	}
+	return r.Profile.EndpointParallel(r.Profile.MainEndpoint())
 }
 
 // scoutClientFactory builds each scout's own client. The main model reuses the
@@ -69,7 +80,7 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 		c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 		c.SetRuntime(r.Runtime)
 		c.SetConcurrency(config.ParallelDefaultFor(m.Endpoint))
-		c.SetMaxParallel(prof.AgentsMaxParallel())
+		c.SetMaxParallel(prof.EndpointParallel(m.Endpoint))
 		c.SetStickySlots(prof.StickySlotsMode())
 		c.AsAgent()
 		return c, nil
