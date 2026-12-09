@@ -8,10 +8,12 @@ import assert from "node:assert/strict";
 import { agentChatRow, agentChatText, agentMessageURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
-import { beginTurn, liveAgentTrajectory, reduceLive } from "../src/live.ts";
+import { beginTurn, createLiveState, liveAgentTrajectory, reduceLive } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 import { agentFilterOptions, filterEvents, DEFAULT_TRAJECTORY_FILTERS, readTrajectoryEvent } from "../src/trajectory.ts";
-import type { TrajectoryEvent } from "../src/types.ts";
+import type { TrajectoryEvent, TrajectoryResponse, SessionDetail } from "../src/types.ts";
+import { selectScopeData } from "../src/scope.ts";
+import type { ScopeInputs } from "../src/scope.ts";
 
 const T0 = Date.parse("2026-12-09T10:00:00Z");
 
@@ -313,4 +315,124 @@ test("v0.9.0 3e the agent message route matches the expected contract", () => {
     "/api/turns/turn%201/agents/a%2F1/messages",
     "the follow-up route is /api/turns/{turn}/agents/{agent}/messages",
   );
+});
+
+// ---- WEB-33 group 3e: one chat page, lead or agent scope --------------------
+
+function scopeEvent(base: Partial<TrajectoryEvent> & Pick<TrajectoryEvent, "id" | "kind" | "lane" | "summary">): TrajectoryEvent {
+  return { detail: null, start: new Date(T0).toISOString(), duration_ms: 100, tokens: null, result: null, ...base };
+}
+
+function scopeAgentRun(turn: number, status: string): unknown {
+  return {
+    agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn,
+    task: "scan the repo", status, model: "m", tokens_in: 120, tokens_out: 30,
+    started_at: new Date(T0).toISOString(), ended_at: new Date(T0 + 2000).toISOString(),
+    duration_ms: 2000, summary: "found it", steps: [],
+  };
+}
+
+function scopeInputs(overrides: Partial<ScopeInputs> = {}): ScopeInputs {
+  const main = createLiveState(T0);
+  const lead = reduceLive(beginTurn("s1", T0), { type: "turn_started", data: { session: "s1" } }, { now: T0 });
+  const withAgent = feed(lead, [
+    { type: "agent_started", data: { agent: "a1", name: "repo-scan", task: "scan the repo", started_at: new Date(T0).toISOString() } },
+  ]);
+  const events: readonly TrajectoryEvent[] = [
+    scopeEvent({ id: "u1", kind: "USER", lane: "input", summary: "go" }),
+    scopeEvent({ id: "c1", kind: "ASSISTANT", lane: "model", summary: "m", agent: "a1", tokens: { prompt: 100, completion: 20, reasoning: null } }),
+    scopeEvent({ id: "c1t1", kind: "TOOL", lane: "tools", summary: "read_file src/a.ts", agent: "a1" }),
+    scopeEvent({ id: "m2", kind: "ASSISTANT", lane: "model", summary: "lead call" }),
+  ];
+  const trajectory: TrajectoryResponse = { events, total_count: events.length };
+  const session = { id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [{ path: "a.go", existed: true, diff: "+x" }] } as unknown as SessionDetail;
+  return {
+    agents: withAgent.agents,
+    agentLive: withAgent.agentLive,
+    live: main,
+    session,
+    now: T0 + 5000,
+    turnActive: true,
+    approvalMode: "ask",
+    agentTurnId: "turn-9",
+    sendLead: () => undefined,
+    sendAgentMessage: () => Promise.resolve({}),
+    trajectory,
+    agentNames: { a1: "repo-scan" },
+    ...overrides,
+  };
+}
+
+test("WEB-33 3e lead scope passes the lead data through unchanged", () => {
+  const sent: string[] = [];
+  const inputs = scopeInputs({ sendLead: (text) => sent.push(text) });
+  const data = selectScopeData({ kind: "lead" }, inputs);
+  assert.equal(data.scope.kind, "lead");
+  assert.equal(data.agent, null);
+  assert.equal(data.chat.turnViews, null, "the lead keeps its own conversation builder");
+  assert.equal(data.chat.agents, inputs.agents);
+  assert.equal(data.trajectory.trajectory, inputs.trajectory);
+  assert.equal(data.changes.session, inputs.session);
+  data.composer.send("hello");
+  assert.deepEqual(sent, ["hello"]);
+  assert.equal(data.status.agentId, null);
+  assert.equal(data.status.regenerateDisabled, false);
+});
+
+test("WEB-33 3e agent scope turns the run into one lead TurnView turn", () => {
+  const sent: Array<[string, string, string]> = [];
+  const inputs = scopeInputs({ sendAgentMessage: (turnId, agentId, text) => { sent.push([turnId, agentId, text]); return Promise.resolve({}); } });
+  const data = selectScopeData({ kind: "agent", id: "a1" }, inputs);
+  assert.equal(data.agent?.id, "a1");
+  assert.equal(data.chat.turnViews?.length, 1);
+  const turn = data.chat.turnViews?.[0]?.turn;
+  assert.equal(turn?.userText, "scan the repo", "the brief is the user bubble");
+  assert.equal(turn?.running, true, "the running agent turn uses the lead TurnView shape");
+  assert.equal(data.chat.agents.length, 0);
+  // The trajectory keeps only this agent's attributed events.
+  assert.equal(data.trajectory.trajectory?.events.length, 2);
+  assert.equal(data.trajectory.trajectory?.events.every((event) => event.agent === "a1"), true);
+  assert.equal(data.trajectory.live, true);
+  // Scout Changes stay the normal empty state.
+  assert.deepEqual(data.changes.session?.file_changes, []);
+  assert.deepEqual(data.changes.liveChanges, []);
+  assert.equal(data.changes.streaming, false);
+  // The composer sends through the agent route with the turn and agent id.
+  assert.equal(data.composer.disabled, false);
+  data.composer.send("go on");
+  assert.deepEqual(sent, [["turn-9", "a1", "go on"]]);
+  // Regenerate is disabled via the existing disabled state, not hidden.
+  assert.equal(data.status.regenerateDisabled, true);
+  assert.equal(data.status.agentId, "a1");
+});
+
+test("WEB-33 3e a stored agent has a disabled composer and no agent send", () => {
+  let called = 0;
+  const inputs = scopeInputs({
+    agents: readAgentRuns([scopeAgentRun(2, "done")]),
+    agentLive: {},
+    sendAgentMessage: () => { called += 1; return Promise.resolve({}); },
+  });
+  const data = selectScopeData({ kind: "agent", id: "a1" }, inputs);
+  assert.equal(data.agent?.turn, 2);
+  assert.equal(data.composer.disabled, true);
+  data.composer.send("ignored");
+  assert.equal(called, 0);
+  assert.equal(data.chat.composerDisabled, true);
+});
+
+test("WEB-33 3e switching scope changes the page data and keeps one agent view", () => {
+  const inputs = scopeInputs();
+  const lead = selectScopeData({ kind: "lead" }, inputs);
+  const agent = selectScopeData({ kind: "agent", id: "a1" }, inputs);
+  assert.equal(lead.scope.kind, "lead");
+  assert.equal(agent.scope.kind, "agent");
+  assert.equal(agent.scope.id, "a1");
+  assert.deepEqual(lead.trajectory.trajectory?.events.length, 4);
+  assert.deepEqual(agent.trajectory.trajectory?.events.length, 2);
+  // Unknown ids keep the page alive with one empty agent shell.
+  const missing = selectScopeData({ kind: "agent", id: "zz" }, inputs);
+  assert.equal(missing.agent, null);
+  assert.deepEqual(missing.chat.turnViews, []);
+  assert.equal(missing.composer.disabled, true);
 });
