@@ -31,6 +31,7 @@ import {
   timingRows,
   tokenRows,
   turnOptions,
+  agentFilterOptions,
   turnStepLabel,
 } from "../trajectory";
 import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
@@ -53,6 +54,8 @@ export interface TrajectoryViewProps {
   readonly onBackToChat: () => void;
   /** v0.8: one lane per read-only scout, live or stored. */
   readonly agentLanes?: readonly AgentLane[];
+  /** v0.9.0: agent names by id, for the agent filter and row labels. */
+  readonly agentNames?: Readonly<Record<string, string>>;
   /** Test/SSR seams: open with a selected event, tab, filters or zoom. */
   readonly initialSelectedId?: string | null;
   readonly initialTab?: DetailTab;
@@ -207,6 +210,7 @@ function Detail({
   if (activeTab === "summary") {
     const rows: DetailRow[] = [
       { label: "Turn / step", value: turnStepLabel(event), missing: false },
+      ...(event.agent !== undefined ? [{ label: "Agent", value: event.agent, missing: false }] : []),
       { label: "Lane", value: laneLabel(event.lane), missing: false },
       { label: "Kind", value: eventKindLabel(event), missing: false },
     ];
@@ -347,10 +351,13 @@ function Detail({
 function Filters({
   filters,
   turns,
+  agents,
   onChange,
 }: {
   readonly filters: TrajectoryFilters;
   readonly turns: readonly number[];
+  /** v0.9.0: the agent filter's choices; empty hides it. */
+  readonly agents: readonly { readonly value: string; readonly label: string }[];
   readonly onChange: (filters: TrajectoryFilters) => void;
 }): React.ReactElement {
   return (
@@ -382,6 +389,22 @@ function Filters({
           ))}
         </select>
       </label>
+      {agents.length > 0 ? (
+        <label className="field">
+          <span>Agent</span>
+          <select
+            aria-label="Agent"
+            value={filters.agent ?? "all"}
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => onChange({ ...filters, agent: event.target.value })}
+          >
+            {agents.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <label className="field">
         <span>Calls</span>
         <select
@@ -426,6 +449,7 @@ export function TrajectoryView({
   onRefresh,
   onBackToChat,
   agentLanes = [],
+  agentNames = {},
   initialSelectedId = null,
   initialTab = "summary",
   initialFilters,
@@ -499,7 +523,7 @@ export function TrajectoryView({
             </button>
           </div>
         </header>
-        <Filters filters={filters} turns={turnOptions(events)} onChange={setFilters} />
+        <Filters filters={filters} turns={turnOptions(events)} agents={agentFilterOptions(events, agentNames)} onChange={setFilters} />
         {events.length === 0 ? (
           <div className="empty-state empty-state--inline">
             <h3>No trajectory recorded for this session</h3>
@@ -556,6 +580,7 @@ export function TrajectoryView({
                     {event.description ?? event.summary}
                   </span>
                   <span className="event-row__meta">
+                    {event.agent !== undefined ? `${agentNames[event.agent] || event.agent} · ` : ""}
                     {turnStepLabel(event)} · {laneLabel(event.lane)}
                     {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
                   </span>
