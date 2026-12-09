@@ -26,3 +26,17 @@ func TestAgentNameIsMasked(t *testing.T) {
 		t.Fatalf("plain name %q", plain.Name)
 	}
 }
+
+// TestAgentEffortIsMasked: the effort on agent_started (v0.9.0) is free text
+// on the frame, so it goes through maskLiveEvent too.
+func TestAgentEffortIsMasked(t *testing.T) {
+	key := "sk-" + strings.Repeat("Q7", 20)
+	started, ok := maskLiveEvent(event.AgentStarted{Agent: "a1", Effort: key}).(event.AgentStarted)
+	if !ok || strings.Contains(started.Effort, key) {
+		t.Fatalf("agent_started %+v", started)
+	}
+	plain, _ := maskLiveEvent(event.AgentStarted{Agent: "a1", Effort: "max"}).(event.AgentStarted)
+	if plain.Effort != "max" {
+		t.Fatalf("plain effort %q", plain.Effort)
+	}
+}
