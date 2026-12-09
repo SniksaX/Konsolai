@@ -71,10 +71,14 @@ func (r *Runner) beginTrajectory(sessionID string) *trajectoryTrace {
 // callTrace returns the client callback of the running turn, or nil when no
 // recorder is armed.
 func (r *Runner) callTrace() func(llm.CallTrace) {
-	if r == nil || r.trace == nil {
+	if r == nil {
 		return nil
 	}
-	return r.trace.onCall
+	trace := r.trace.Load()
+	if trace == nil {
+		return nil
+	}
+	return trace.onCall
 }
 
 // endTrajectory drops the recorder; a pending trace of a discarded final call
@@ -83,7 +87,7 @@ func (r *Runner) endTrajectory() {
 	if r == nil {
 		return
 	}
-	r.trace = nil
+	r.trace.Store(nil)
 }
 
 // onCall receives one completed model call from the client trace callback.
