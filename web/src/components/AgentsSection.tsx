@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { AgentChatRow, AgentLane, AgentRowView } from "../agents";
 import { cx, formatTokens } from "../format";
+import { previewText } from "../markdown";
 import { formatElapsed } from "../turns";
 import { IconChevron, IconEdit, IconStop } from "../icons";
 
@@ -115,9 +116,9 @@ export function AgentRowItem({ row, editing, draft, onStop, onRename, onOpen, on
           ) : row.name.length > 0 ? (
             <span className="agent-row__name">{row.name}</span>
           ) : null}
-          <span className="agent-row__task">{row.title}</span>
+          <span className="agent-row__task">{previewText(row.title, 120)}</span>
         </span>
-        {row.step.length > 0 ? <span className="agent-row__step">{row.step}</span> : null}
+        {row.step.length > 0 ? <span className="agent-row__step">{previewText(row.step, 120)}</span> : null}
         <span className="agent-row__meta">
           <span className="tag agent-row__status">{row.statusLabel}</span>
           {row.effort.length > 0 ? <span className="tag agent-row__effort">{row.effort}</span> : null}
@@ -334,7 +335,7 @@ export function AgentPopoverRow({
   const [editing, setEditing] = React.useState(initialEditing);
   const [draft, setDraft] = React.useState(row.name);
   const running = row.status === "running";
-  const line = running && row.step.length > 0 ? row.step : firstWords(row.step.length > 0 ? row.step : row.title, 8);
+  const line = running && row.step.length > 0 ? previewText(row.step, 120) : previewText(firstWords(row.step.length > 0 ? row.step : row.title, 8), 120);
   const setEditingState = (next: boolean): void => {
     setEditing(next);
     if (next) {
@@ -430,7 +431,7 @@ export function AgentPopoverRow({
           <IconEdit />
         </button>
       ) : null}
-      <span className="agent-popover-row__task">{firstWords(row.title, 5)}</span>
+      <span className="agent-popover-row__task">{previewText(firstWords(row.title, 5), 80)}</span>
       <span className="agent-popover-row__line" title={line}>
         {line}
       </span>
