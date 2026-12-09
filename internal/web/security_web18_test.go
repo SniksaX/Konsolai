@@ -1947,6 +1947,16 @@ func TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions(t *testing.T) {
 
 	profile := e2eUniqueName("q2-owner")
 	dir := t.TempDir()
+	// Every row this test creates is deleted when it ends, also when it fails:
+	// owned active rows left behind would pile up in the shared test database.
+	var seeded []string
+	t.Cleanup(func() {
+		for _, id := range seeded {
+			if _, err := svc.DeleteSession(context.Background(), profile, id); err != nil {
+				t.Logf("cleanup of session %s: %v", id, err)
+			}
+		}
+	})
 	seed := func(t *testing.T, title string, owner store.Owner) string {
 		t.Helper()
 		id, err := svc.CreateSession(ctx, store.NewSession{
@@ -1955,6 +1965,7 @@ func TestSecurityPostgresCleanupCannotCloseLiveOrForeignSessions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %q: %v", title, err)
 		}
+		seeded = append(seeded, id)
 		seq, err := svc.NextSeq(ctx, id)
 		if err != nil {
 			t.Fatalf("seed %q seq: %v", title, err)
