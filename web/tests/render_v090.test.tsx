@@ -103,14 +103,15 @@ test("v0.9.0 the Agents section: name, effort, status, current step, live tokens
     agents: rows, onStopAgent: () => undefined, onRenameAgent: () => undefined, onOpenAgent: () => undefined,
   } as unknown as Parameters<typeof RightPanel>[0]));
   assert.match(html, /id="right-panel-agents"[^>]*>Agents</);
-  assert.match(html, /agent-row__name[^>]*>repo-scan</);
-  assert.match(html, /agent-row__effort[^>]*>max</);
-  assert.match(html, /agent-row__step[^>]*>List the packages</);
-  assert.match(html, /1\.5k tokens|1,500 tokens|1500 tokens/);
-  assert.match(html, /aria-label="Stop scout a1"/);
-  assert.match(html, /aria-label="Rename scout a1"/);
-  assert.match(html, /aria-label="Open agent repo-scan"/);
-  assert.doesNotMatch(html, /aria-label="Stop scout a2"/, "a finished agent has no Stop");
+  assert.match(html, /agent-popover-row/);
+  assert.match(html, /agent-popover-row__name[^>]*>repo-scan</);
+  assert.match(html, /List the packages/);
+  assert.match(html, /1\.5k/);
+  assert.match(html, /agent-dot--running/);
+  assert.match(html, /aria-label="Stop agent repo-scan"/);
+  assert.match(html, /aria-label="Rename agent repo-scan"/);
+  assert.match(html, /data-agent-id="a1"/);
+  assert.doesNotMatch(html, /aria-label="Stop agent deps-check"/, "a finished agent has no Stop");
   assert.doesNotMatch(html, /style=/, "no inline style under the strict CSP");
 });
 
