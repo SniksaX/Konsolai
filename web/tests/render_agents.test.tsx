@@ -423,3 +423,20 @@ test("WEB-33 3c: an agent's supplied change renders its file path on the Changes
   assert.match(html, /\+1 −1/, "the agent's diff counts are shown");
   assert.doesNotMatch(html, /This agent made no changes/);
 });
+
+
+test("v0.9.0 3c agent answers use the lead file-link path with the open callback", () => {
+  const summary = "See `src/main.ts:12` for the timer.";
+  const agent = { ...LIVE_AGENT, summary } as never;
+  const opened: Array<readonly [string, number | null, number | null]> = [];
+  const html = renderToString(
+    React.createElement(AgentView, {
+      agent, live: null, now: T0, onBack: () => undefined,
+      workspaceRoot: "/tmp/work",
+      onOpenFile: (path: string, start: number | null, end: number | null) => opened.push([path, start, end]),
+    } as never),
+  );
+  assert.match(html, /class="file-link"/);
+  assert.match(html, /data-file-path="src\/main\.ts"/);
+  assert.match(html, /data-line-start="12"/);
+});
