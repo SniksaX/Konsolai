@@ -106,6 +106,10 @@ type Config struct {
 	// ModelCall converts one call trace to the live model_call frame; nil
 	// sends no model frames.
 	ModelCall func(llm.CallTrace) event.ModelCall
+	// CallTrace receives every completed model call of the scout with its
+	// id, so the turn stores it in llm_calls with the agent column; nil
+	// stores nothing.
+	CallTrace func(agent string, trace llm.CallTrace)
 	// Depth is the depth of the agent that starts this scout (0 for the main
 	// agent). A scout at MaxDepth cannot start another.
 	Depth int
@@ -239,7 +243,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, Effort: cfg.Effort, StartedAt: now()}
 	out := newSink(cfg.Sink, cfg.ID)
 	out.emit(event.AgentStarted{Agent: cfg.ID, Name: cfg.Names.Name(cfg.ID), CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
-		StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
+		Effort: cfg.Effort, StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
 	rec := &transcript{}
 	use := &usage{budget: cfg.Budget}
 	defer func() {
@@ -289,8 +293,15 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		}
 	})
 	var callTrace func(llm.CallTrace)
-	if cfg.ModelCall != nil {
-		callTrace = func(t llm.CallTrace) { out.Emit(cfg.ModelCall(t)) }
+	if cfg.ModelCall != nil || cfg.CallTrace != nil {
+		callTrace = func(t llm.CallTrace) {
+			if cfg.ModelCall != nil {
+				out.Emit(cfg.ModelCall(t))
+			}
+			if cfg.CallTrace != nil {
+				cfg.CallTrace(cfg.ID, t)
+			}
+		}
 	}
 	steps := cfg.MaxSteps
 	if steps <= 0 {
