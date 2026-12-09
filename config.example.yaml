@@ -46,6 +46,7 @@ defaults:
     remote_probe_timeout_ms: 3000   # timeout for one remote model probe
     tool_choice_mode: named   # how a forced tool is requested: named, required or auto
     reasoning_effort: default   # default built-in reasoning_effort: default, none, minimal, low, medium or high
+    sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off
   fast:
     context_guard_ratio: 0.6   # skip fast when the prompt fills past this fraction of its window
   database:
@@ -181,6 +182,7 @@ defaults:
     depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)
     model: ""   # model name scouts use; empty uses the main model
     token_budget: 20000   # tokens one scout may spend before it must summarize
+    max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default
   mcp:
     max_inline_tools: 15   # inline MCP tool cap; larger catalogs are listed on demand
     servers: {}
