@@ -253,7 +253,7 @@ func (r *Runner) client() *llm.Client {
 	// The endpoint limiter and shared transport run only while agents are
 	// enabled (decision Q5); 0 keeps the v0.7.5 request path.
 	r.Client.SetConcurrency(r.agentsConcurrency())
-	r.Client.SetMaxParallel(r.Profile.AgentsMaxParallel())
+	r.Client.SetMaxParallel(r.endpointParallel())
 	r.Client.SetStickySlots(r.Profile.StickySlotsMode())
 	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.AllowRemote, r.Runtime)
 	r.attachStats(r.Client)
