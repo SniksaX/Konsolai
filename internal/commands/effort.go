@@ -63,3 +63,12 @@ func envRunner(env *Env) *turn.Runner {
 	}
 	return env.Runner
 }
+
+// effortTree completes /effort with the three presets.
+func effortTree(*Env) []Choice {
+	return []Choice{
+		{Value: "low", Description: "main model, no thinking, fewer steps, no scouts", Terminal: true},
+		{Value: "medium", Description: "the default behaviour", Terminal: true},
+		{Value: "max", Description: "thinking on, twice the steps, larger scout budget", Terminal: true},
+	}
+}
