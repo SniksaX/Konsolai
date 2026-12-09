@@ -194,6 +194,8 @@ var keyTable = []Key{
 		func(c *Config, v string) { c.LLM.ToolChoiceMode = v }, func(c Config) string { return c.LLM.ToolChoiceMode }).allowed("named", "required", "auto").when(ApplyNext),
 	ks("llm.reasoning_effort", "default built-in reasoning_effort: default, none, minimal, low, medium or high", "", "default",
 		func(c *Config, v string) { c.LLM.ReasoningEffort = v }, func(c Config) string { return c.LLM.ReasoningEffort }).allowed("default", "none", "minimal", "low", "medium", "high").when(ApplyNext),
+	ks("llm.sticky_slots", "give each agent its own server slot: auto (when /slots answers), on or off", "", "auto",
+		func(c *Config, v string) { c.LLM.StickySlots = v }, func(c Config) string { return c.LLM.StickySlots }).allowed("auto", "on", "off").when(ApplyNext),
 
 	kf("fast.context_guard_ratio", "skip fast when the prompt fills past this fraction of its window", 0.60,
 		func(c *Config, v float64) { c.Fast.ContextGuardRatio = v }, func(c Config) float64 { return c.Fast.ContextGuardRatio }),
@@ -429,6 +431,8 @@ var keyTable = []Key{
 		func(c *Config, v string) { c.Agents.Model = v }, func(c Config) string { return c.Agents.Model }).when(ApplyNext),
 	ki("agents.token_budget", "tokens one scout may spend before it must summarize", DefaultAgentsTokenBudget,
 		func(c *Config, v int) { c.Agents.TokenBudget = v }, func(c Config) int { return c.Agents.TokenBudget }).when(ApplyNext),
+	knn("agents.max_parallel", "concurrent model requests per endpoint; 0 uses the server slots or the host default", 0,
+		func(c *Config, v int) { c.Agents.MaxParallel = v }, func(c Config) int { return c.Agents.MaxParallel }).when(ApplyNext),
 }
 
 type trieNode struct {
