@@ -175,7 +175,7 @@ func runStrictTurn(t *testing.T, r *Runner, budget time.Duration) Result {
 	done := make(chan outcome, 1)
 	go func() {
 		res := r.RunTurn(ctx, Request{
-			Text: "create a.txt and finish", Intent: "act", Effort: "high",
+			Text: "create a.txt and finish", Intent: "act", RouterEffort: "high",
 			Yes: true, Cwd: t.TempDir(), New: true,
 		})
 		done <- outcome{res: res}
