@@ -4,6 +4,7 @@ import { agentLanes } from "../agents";
 import { agentAnswerView, storedAgentAnswerView } from "../conversation";
 import type { LiveState } from "../live";
 import type { FileChange, SessionDetail, TrajectoryResponse } from "../types";
+import type { FileLinkResolver } from "../markdown";
 import { DEFAULT_TRAJECTORY_FILTERS } from "../trajectory";
 import type { TrajectoryFilters } from "../trajectory";
 import { formatTokens } from "../format";
@@ -50,6 +51,10 @@ export interface AgentViewProps {
   readonly onRefreshAgentChanges?: () => void;
   /** Test/SSR seam: open on Chat (default), Trajectory or Changes. */
   readonly initialTab?: AgentViewTab;
+  /** The lead's file-link path: workspace root, resolver and open callback. */
+  readonly workspaceRoot?: string;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly resolveFileLinks?: FileLinkResolver;
 }
 
 /** storedWorkAvailable is true when the stored run carries anything to rebuild
@@ -70,7 +75,11 @@ function storedWorkAvailable(agent: LiveAgent): boolean {
  * once (Chat only) and preset the Trajectory agent filter to this agent.
  */
 export function AgentView(props: AgentViewProps): React.ReactElement {
-  const { agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false, trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat", agentChanges = [], onRefreshAgentChanges } = props;
+  const {
+    agent, live, now, onBack, onStop, session = null, trajectory = null, trajectoryLoading = false,
+    trajectoryError = null, onRefreshTrajectory, agentNames = {}, initialTab = "chat", agentChanges = [],
+    onRefreshAgentChanges, workspaceRoot = "", onOpenFile, resolveFileLinks,
+  } = props;
   const running = agent.status === "running";
   const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
   const tokens = agent.tokensIn + agent.tokensOut;
@@ -113,6 +122,9 @@ export function AgentView(props: AgentViewProps): React.ReactElement {
         agentChanges={agentChanges}
         onRefreshAgentChanges={onRefreshAgentChanges}
         initialTab={initialTab}
+        workspaceRoot={workspaceRoot}
+        {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+        {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
       />
     </section>
   );
@@ -133,6 +145,9 @@ function AgentViewBody({
   agentChanges,
   onRefreshAgentChanges,
   initialTab,
+  workspaceRoot = "",
+  onOpenFile,
+  resolveFileLinks,
 }: {
   readonly agent: LiveAgent;
   readonly live: LiveState | null;
@@ -146,6 +161,9 @@ function AgentViewBody({
   readonly agentChanges: readonly FileChange[];
   readonly onRefreshAgentChanges: (() => void) | undefined;
   readonly initialTab: AgentViewTab;
+  readonly workspaceRoot?: string;
+  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly resolveFileLinks?: FileLinkResolver;
 }): React.ReactElement {
   const [tab, setTab] = React.useState<AgentViewTab>(initialTab);
   const workspace = typeof session?.cwd === "string" ? session.cwd : "";
@@ -211,7 +229,15 @@ function AgentViewBody({
           {agent.task.length > 0 ? <p className="agent-view__task">{agent.task}</p> : null}
           {showWork ? (
             live !== null ? (
-              <WorkCard view={agentAnswerView(live, now)} now={now} files={[]} commands={[]} notes={[]} defaultOpen />
+              <WorkCard
+                view={agentAnswerView(live, now)}
+                now={now}
+                files={[]}
+                commands={[]}
+                notes={[]}
+                defaultOpen
+                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+              />
             ) : (
               <WorkCard
                 view={storedView as NonNullable<typeof storedView>}
@@ -220,6 +246,7 @@ function AgentViewBody({
                 commands={[]}
                 notes={[]}
                 defaultOpen
+                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
               />
             )
           ) : (
@@ -235,7 +262,12 @@ function AgentViewBody({
               through the lead Answer's markdown path. */}
           {agent.summary.length > 0 ? (
             <div className="agent-view__summary markdown">
-              <MarkdownBlock html={answerHtmlFromMarkdown(agent.summary)} />
+              <MarkdownBlock
+                html={answerHtmlFromMarkdown(agent.summary)}
+                {...(workspaceRoot.length > 0 ? { workspaceRoot } : {})}
+                {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+                {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
+              />
             </div>
           ) : null}
         </>
