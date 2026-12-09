@@ -3186,6 +3186,18 @@ export function App(): React.ReactElement {
                     setAgentViewId(null);
                   }}
                   {...(turnActive ? { onStop: stopAgent } : {})}
+                  workspaceRoot={linkWorkspaceRoot}
+                  resolveFileLinks={(reference) => {
+                    const key = `${reference.path}|${reference.lineStart ?? ""}|${reference.lineEnd ?? ""}`;
+                    return resolvedLinks.get(key) ?? null;
+                  }}
+                  onOpenFile={(path, lineStart, lineEnd) => {
+                    if (session === null) {
+                      return;
+                    }
+                    setOpenFile({ path, lineStart, lineEnd, project: null });
+                    setPanelOpen(true);
+                  }}
                   session={session}
                   trajectory={trajectoryForView}
                   trajectoryLoading={trajectoryLoading}
