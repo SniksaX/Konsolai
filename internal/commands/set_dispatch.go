@@ -67,7 +67,7 @@ func setUsesData(_ context.Context, env *Env, args []string) bool {
 	case "steps", "budget", "think", "temperature", "plan", "elide", "ctx",
 		"timeout", "web", "embed", "rerank", "database", "emoji":
 		return setGroupUsesData(rest[0], a)
-	case "key", "model", "mcp", "default":
+	case "key", "model", "mcp", "default", "effort":
 		return false
 	}
 	k, _, ok := config.MatchKey(rest[0])
