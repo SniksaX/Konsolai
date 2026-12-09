@@ -1759,6 +1759,11 @@ pre.file-view__md-fence {
   white-space: nowrap;
 }
 
+/* v0.9.0: the effort preset of the next turn. */
+.status-bar__effort {
+  text-transform: lowercase;
+}
+
 .status-bar__sub {
   color: var(--faint);
 }
