@@ -3765,3 +3765,136 @@ test("v0.9.0 3c the generated footer hides zero provider stats and shows real on
   );
   assert.match(normal, /0ms/, "normal turns keep the old footer behaviour");
 });
+
+// WEB-33 group 3d step 1: pin the lead turn DOM structure. The turn renderer
+// moved to TurnView.tsx; this fails on any accidental markup or class change
+// (a normalized tag.class list and the ordered visible text are compared).
+function turnSection(html: string): string {
+  const start = html.indexOf('<section class="turn');
+  if (start < 0) {
+    throw new Error("no lead turn section in the rendered chat");
+  }
+  let depth = 0;
+  const re = /<section\b|<\/section>/g;
+  re.lastIndex = start;
+  let match: RegExpExecArray | null = null;
+  while ((match = re.exec(html)) !== null) {
+    depth += match[0].startsWith("</") ? -1 : 1;
+    if (depth === 0) {
+      return html.slice(start, match.index + match[0].length);
+    }
+  }
+  return html.slice(start);
+}
+
+function turnStructure(html: string): string[] {
+  const out: string[] = [];
+  for (const match of html.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/g)) {
+    const tag = match[1] ?? "";
+    const attrs = match[2] ?? "";
+    const cls = /class="([^"]*)"/.exec(attrs);
+    if (cls === null) {
+      continue;
+    }
+    out.push(`${tag}.${(cls[1] ?? "").split(/\s+/).filter(Boolean).join(".")}`);
+  }
+  return out;
+}
+
+function turnTexts(html: string): string[] {
+  return (html.match(/>[^<>]{3,}</g) ?? [])
+    .map((text) => text.slice(1, -1).trim())
+    .filter((text) => text.length > 0);
+}
+
+test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extraction", () => {
+  const workSession = {
+    ...SESSION,
+    actions: [
+      { seq: 2, tool: "run_shell", kind: "mutating", decision: "auto", is_error: false, duration_ms: 120, output: "ok", command: "go test ./...", exit_code: 0 },
+    ],
+    file_changes: [{ seq: 3, path: "src/a.ts", existed: true, diff: "+added", before_hash: null, after_hash: "h", diff_truncated: false }],
+  } as unknown as SessionDetail;
+  const storedTurn = turnSection(renderChat());
+  // A stored turn: user bubble then the Answer and its footer.
+  assert.deepEqual(turnStructure(storedTurn), [
+    "section.turn",
+    "article.message.message--user",
+    "div.message__avatar",
+    "div.message__body",
+    "section.answer",
+    "div.answer__body",
+    "div.markdown",
+    "div.markdown__segment",
+    "footer.answer-footer",
+    "button.button.button--ghost.button--small",
+    "button.button.button--ghost.button--small",
+    "svg.regenerate-icon",
+    "button.button.button--ghost.button--small",
+    "span.answer-footer__facts",
+  ]);
+  // The same turn with recorded work adds the one Work card, before the Answer.
+  const workTurn = turnSection(renderChat({ session: workSession }));
+  assert.deepEqual(turnStructure(workTurn), [
+    "section.turn",
+    "article.message.message--user",
+    "div.message__avatar",
+    "div.message__body",
+    "section.work.work--ok",
+    "div.work__head",
+    "button.work__header",
+    "svg.chevron",
+    "span.work__title",
+    "span.work-chip.work-chip--ok",
+    "div.work__body",
+    "div.work-summary",
+    "div.work-summary__section",
+    "h3.work-summary__title",
+    "table.work-files",
+    "tr.work-files__row",
+    "td.work-files__path",
+    "td.work-files__added",
+    "td.work-files__removed",
+    "td.work-files__badge",
+    "div.work-summary__section",
+    "h3.work-summary__title",
+    "ul.work-commands",
+    "li.work-commands__row",
+    "code.work-commands__line",
+    "span.work-commands__duration",
+    "span.work-commands__chip.work-commands__chip--ok",
+    "section.answer",
+    "div.answer__body",
+    "div.markdown",
+    "div.markdown__segment",
+    "footer.answer-footer",
+    "button.button.button--ghost.button--small",
+    "button.button.button--ghost.button--small",
+    "svg.regenerate-icon",
+    "button.button.button--ghost.button--small",
+    "span.answer-footer__facts",
+  ]);
+  assert.deepEqual(turnTexts(workTurn), [
+    "Why does the retry fire twice?",
+    "1 action · 1 file · 1 command",
+    "done",
+    "Files",
+    "src/a.ts",
+    "Commands",
+    "go test ./...",
+    "120ms",
+    "exit 0",
+    "The timer is armed before the outcome is recorded.",
+    "Copy answer",
+    "Regenerate",
+    "View trajectory",
+    "0ms",
+    "2023-11-14 22:13",
+  ]);
+  // The section wrapper and the landmark labels stay identical.
+  assert.match(workTurn, /^<section class="turn" aria-label="Turn 1">/);
+  assert.match(workTurn, /<article class="message message--user">/);
+  assert.match(workTurn, /<section class="work work--ok" aria-label="Work">/);
+  assert.match(workTurn, /<section class="answer" aria-label="Answer">/);
+  assert.match(workTurn, /<footer class="answer-footer" aria-label="Answer details">/);
+});
