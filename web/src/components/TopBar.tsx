@@ -41,7 +41,11 @@ export interface TopBarProps {
   readonly onTogglePanel?: () => void;
   /** v0.9.0 3b: the session's agents, newest first, grouped by turn. */
   readonly agentGroups?: readonly AgentPopoverGroup[];
+  /** v0.9.0 3c: the agent whose own view is open, or null for the lead chat. */
+  readonly viewedAgentId?: string | null;
   readonly onOpenAgent?: (agentId: string) => void;
+  /** v0.9.0 3c: clicking the Lead entry returns to the lead's chat. */
+  readonly onOpenLead?: () => void;
   readonly onStopAgent?: (agentId: string) => void;
   readonly onRenameAgent?: (agentId: string, name: string) => void;
   /** Test seam: render the agents popover already open. */
@@ -79,7 +83,9 @@ export function TopBar({
   onStop,
   onTogglePanel,
   agentGroups,
+  viewedAgentId = null,
   onOpenAgent,
+  onOpenLead,
   onStopAgent,
   onRenameAgent,
   initialAgentsOpen = false,
@@ -136,12 +142,17 @@ export function TopBar({
       onTab(next.id);
     }
   };
-  const agentRows = (agentGroups ?? []).flatMap((group) => group.rows);
-  const agentCount = agentRows.length;
-  const anyAgentRunning = agentRows.some((row) => row.status === "running");
+  // v0.9.0 3c: ONE source for the switcher and the chip count - the agents of
+  // the current turn/session (the newest group). Older turns are counted only
+  // by the popover's own "Earlier (N)" group and never inflate this number.
+  const currentRows = agentGroups?.[0]?.rows ?? [];
+  const agentCount = currentRows.length;
+  const agentCountLabel = `${agentCount} agent${agentCount === 1 ? "" : "s"}`;
+  const anyAgentRunning = currentRows.some((row) => row.status === "running");
+  const showAgents = agentCount > 0 && onOpenAgent !== undefined;
   const status = waitingForAnswer ? "waiting for you" : turnActive ? "running" : null;
   return (
-    <header className="topbar">
+    <header className={cx("topbar", agentsOpen && "topbar--agents-open")}>
       <div className="topbar__leading">
         <button type="button" className="icon-button topbar__menu" onClick={onToggleSidebar} aria-label="Open sessions">
           <IconMenu />
@@ -159,6 +170,95 @@ export function TopBar({
       </div>
 
       <div className="topbar__trailing">
+        {showAgents ? (
+          <div className="topbar__agents" ref={agentsBox}>
+            <div className="topbar__agent-switcher" role="group" aria-label="Switch between the lead chat and its agents">
+              <button
+                type="button"
+                id="topbar-lead-chip"
+                className={cx(
+                  "topbar__agent-switch",
+                  "topbar__agent-switch--lead",
+                  viewedAgentId === null && "topbar__agent-switch--active",
+                )}
+                aria-pressed={viewedAgentId === null}
+                title={`Lead · ${agentCountLabel}`}
+                onClick={() => {
+                  setAgentsOpen(false);
+                  onOpenLead?.();
+                }}
+              >
+                <span className="topbar__agent-switch-name">Lead</span>
+                <span className="topbar__agent-switch-count" aria-hidden="true">
+                  {agentCount}
+                </span>
+              </button>
+              {currentRows.map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  data-agent-id={row.id}
+                  className={cx(
+                    "topbar__agent-switch",
+                    viewedAgentId === row.id && "topbar__agent-switch--active",
+                    row.status === "running" && "topbar__agent-switch--running",
+                  )}
+                  aria-pressed={viewedAgentId === row.id}
+                  title={`${row.name.length > 0 ? row.name : row.id} · ${row.title}`}
+                  onClick={() => {
+                    setAgentsOpen(false);
+                    onOpenAgent?.(row.id);
+                  }}
+                >
+                  <span className={cx("agent-dot", `agent-dot--${row.status}`)} aria-hidden="true" />
+                  <span className="topbar__agent-switch-name">{row.name.length > 0 ? row.name : row.id}</span>
+                </button>
+              ))}
+            </div>
+            <div className="topbar__agents-anchor">
+              <button
+                type="button"
+                id="topbar-agents-chip"
+                ref={agentsChip}
+                className={cx("topbar__agents-chip", agentsOpen && "topbar__agents-chip--open")}
+                aria-haspopup="listbox"
+                aria-expanded={agentsOpen}
+                aria-controls="topbar-agents-popover"
+                onClick={() => {
+                  setAgentsOpen((value) => !value);
+                }}
+                onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setAgentsOpen(false);
+                  }
+                }}
+              >
+                {anyAgentRunning ? <span className="topbar__agents-spinner" aria-hidden="true" /> : null}
+                <span className="topbar__agents-count">{agentCountLabel}</span>
+                <IconChevron className={cx("chevron", agentsOpen && "chevron--open")} />
+              </button>
+              {agentsOpen && agentGroups !== undefined ? (
+                <AgentPopover
+                  id="topbar-agents-popover"
+                  labelledBy="topbar-agents-chip"
+                  groups={agentGroups}
+                  onOpen={(agentId: string) => {
+                    setAgentsOpen(false);
+                    onOpenAgent(agentId);
+                  }}
+                  {...(onStopAgent !== undefined ? { onStop: onStopAgent } : {})}
+                  {...(onRenameAgent !== undefined ? { onRename: onRenameAgent } : {})}
+                  onClose={() => {
+                    setAgentsOpen(false);
+                    agentsChip.current?.focus?.();
+                  }}
+                />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         {connection !== null ? (
           <span className={cx("badge", connection === "offline" ? "badge--failed" : "badge--warn")} title={`event stream ${connection}`}>
             {connection}
@@ -195,50 +295,6 @@ export function TopBar({
             </button>
           ))}
         </div>
-
-        {agentCount > 0 && onOpenAgent !== undefined ? (
-          <div className="topbar__agents" ref={agentsBox}>
-            <button
-              type="button"
-              id="topbar-agents-chip"
-              ref={agentsChip}
-              className={cx("topbar__agents-chip", agentsOpen && "topbar__agents-chip--open")}
-              aria-haspopup="listbox"
-              aria-expanded={agentsOpen}
-              aria-controls="topbar-agents-popover"
-              onClick={() => {
-                setAgentsOpen((value) => !value);
-              }}
-              onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setAgentsOpen(false);
-                }
-              }}
-            >
-              {anyAgentRunning ? <span className="topbar__agents-spinner" aria-hidden="true" /> : null}
-              <span className="topbar__agents-count">{`${agentCount} agent${agentCount === 1 ? "" : "s"}`}</span>
-              <IconChevron className={cx("chevron", agentsOpen && "chevron--open")} />
-            </button>
-            {agentsOpen && agentGroups !== undefined ? (
-              <AgentPopover
-                id="topbar-agents-popover"
-                labelledBy="topbar-agents-chip"
-                groups={agentGroups}
-                onOpen={(agentId: string) => {
-                  setAgentsOpen(false);
-                  onOpenAgent(agentId);
-                }}
-                {...(onStopAgent !== undefined ? { onStop: onStopAgent } : {})}
-                {...(onRenameAgent !== undefined ? { onRename: onRenameAgent } : {})}
-                onClose={() => {
-                  setAgentsOpen(false);
-                  agentsChip.current?.focus?.();
-                }}
-              />
-            ) : null}
-          </div>
-        ) : null}
 
         {runningViews.length > 0 && onTogglePanel !== undefined ? (
           <RunningIndicator views={runningViews} open={panelOpen} onToggle={onTogglePanel} />
