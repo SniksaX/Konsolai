@@ -29,6 +29,7 @@ func maskLiveEvent(e event.Event) event.Event {
 		return typed
 	case event.AgentStarted:
 		typed.Name = redact.String(typed.Name)
+		typed.Effort = redact.String(typed.Effort)
 		return typed
 	case event.AgentEnded:
 		typed.Name = redact.String(typed.Name)
