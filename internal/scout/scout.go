@@ -56,9 +56,16 @@ Keep the report short: the main agent reads it as background data. Finish with t
 type Config struct {
 	// ID names the scout in events and storage ("a1", "a2", ...).
 	ID string
+	// Names is the session's agent names; Run reads the scout's name from it
+	// for each frame, so a rename while it runs shows on agent_ended. Nil
+	// sends no name.
+	Names *AgentNames
 	// CallID is the main agent's scout tool call that started this scout.
 	CallID string
 	Task   string
+	// Effort is the agent's effort preset (low, medium or max), from its
+	// parent turn (v0.9.0).
+	Effort string
 	// Model is the configured model name the scout uses (for display).
 	Model string
 	// Client is the scout's own client (llm.Client.Child or a fresh client
@@ -109,6 +116,8 @@ type Config struct {
 // Result is one finished scout.
 type Result struct {
 	ID, CallID, Task, Model string
+	// Name is the agent's name at the time it was read (v0.9.0).
+	Name string
 	// Status is event.AgentDone, AgentPartial, AgentFailed or AgentStopped.
 	Status string
 	// Summary is capped at the summary budget and masked.
@@ -227,7 +236,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	shownTask := redact.String(cfg.Task)
 	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, StartedAt: now()}
 	out := newSink(cfg.Sink, cfg.ID)
-	out.emit(event.AgentStarted{Agent: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
+	out.emit(event.AgentStarted{Agent: cfg.ID, Name: cfg.Names.Name(cfg.ID), CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
 		StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
 	rec := &transcript{}
 	use := &usage{budget: cfg.Budget}
@@ -240,7 +249,8 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		res.EndedAt = now()
 		res.TokensIn, res.TokensOut, _ = use.totals()
 		res.Transcript = rec.masked()
-		out.emit(event.AgentEnded{Agent: cfg.ID, Status: res.Status, Summary: res.Summary, Error: res.Err,
+		res.Name = cfg.Names.Name(cfg.ID)
+		out.emit(event.AgentEnded{Agent: cfg.ID, Name: res.Name, Status: res.Status, Summary: res.Summary, Error: res.Err,
 			TokensIn: res.TokensIn, TokensOut: res.TokensOut, DurationMS: res.EndedAt.Sub(res.StartedAt).Milliseconds()})
 	}()
 	if cfg.Depth >= MaxDepth {
@@ -269,6 +279,13 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		}
 	})
 	client.SetCallObserver(nil)
+	// A 429 wait is announced through the event sink, naming the scout: never
+	// the parent's raw stderr line, which another goroutine may be writing.
+	client.SetRateLimitNotice(func(n int) {
+		if cfg.Sink != nil {
+			cfg.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: fmt.Sprintf("%s: rate limited, retrying in %ds", cfg.ID, n)})
+		}
+	})
 	var callTrace func(llm.CallTrace)
 	if cfg.ModelCall != nil {
 		callTrace = func(t llm.CallTrace) { out.Emit(cfg.ModelCall(t)) }
