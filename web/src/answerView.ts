@@ -5,6 +5,7 @@
 // (run_shell {"cmd":"ls -la","timeout_ms":30000}) and must never be printed
 // verbatim in the UI. Rows always show a human command/path instead.
 
+import { previewText } from "./markdown.ts";
 import { isMCPTool } from "./transcript.ts";
 import type { RateLimitSpanLike } from "./transcript.ts";
 import type { SessionAction, TurnOutcome, TurnStats } from "./types.ts";
@@ -521,7 +522,7 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
 
 /** narrationRow wraps model narration for the Work card, never the answer. */
 export function narrationRow(text: unknown, index: number): WorkRow | null {
-  const value = typeof text === "string" ? text.trim() : "";
+  const value = previewText(text, 400);
   if (value.length === 0) {
     return null;
   }
