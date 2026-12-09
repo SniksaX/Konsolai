@@ -12,11 +12,13 @@ import (
 	"time"
 )
 
-// DeadSessionScanLimit bounds how many open sessions one startup cleanup
-// examines. A startup never scans the whole table: an abandoned database with
-// tens of thousands of old rows still opens quickly, and the next startup
-// continues the work.
+// DeadSessionScanLimit is the page size of the startup cleanup: it reads open
+// sessions this many at a time, up to deadSessionPassRows per pass.
 const DeadSessionScanLimit = 500
+
+// deadSessionPassRows is the most rows one cleanup pass reads (a variable so a
+// test can lower it). The next pass continues where this one stopped.
+var deadSessionPassRows = 5000
 
 // Owner identifies the process that currently works on a session row. Start is
 // an opaque process-start marker: a pid alone is not enough, because the same
@@ -247,32 +249,75 @@ func (s *Store) SetSessionOwner(ctx context.Context, id string, o Owner) error {
 	return nil
 }
 
-// CloseDeadOwnedSessions closes as aborted the active sessions whose recorded
-// owner process is dead. It never closes a live owner's session: another host
-// is not observable, and a same-host pid is checked against its process-start
-// marker so a reused pid is detected. A row without any owner (created before
-// the owner columns existed) is closed only when its activity is older than
-// unknownOlderThan, a deliberately conservative threshold.
+// CloseDeadOwnedSessions closes the active sessions whose recorded owner
+// process is provably dead, or whose owner is unknown and stale for longer than
+// unknownOlderThan, and returns how many it closed.
 //
-// The scan is bounded by DeadSessionScanLimit rows per call, ordered by oldest
-// activity, so startup stays fast on an old database.
+// Only rows that can be abandoned are read: a row owned by another host is
+// never closed here, so it never takes a place in the scan. The scan pages
+// through the rows by (last activity, id), DeadSessionScanLimit rows per page,
+// and stops after deadSessionPassRows rows so startup stays fast on an old
+// database. A pass that stops early remembers where, and the next pass
+// continues from there; a pass that reaches the end starts over next time. Rows
+// that are never closed (a live local owner, a recent unknown owner) therefore
+// cannot hide an abandoned row behind them, however many there are.
 func (s *Store) CloseDeadOwnedSessions(ctx context.Context, me Owner, unknownOlderThan time.Duration) (int64, error) {
-	ctx, cancel := s.withTimeout(ctx)
-	defer cancel()
 	if unknownOlderThan <= 0 {
 		return 0, fmt.Errorf("store: close dead owned sessions: unknown-owner threshold must be positive")
 	}
+	s.deadMu.Lock()
+	defer s.deadMu.Unlock()
+	var closed int64
+	scanned := 0
+	for scanned < deadSessionPassRows {
+		n, last, page, err := s.closeDeadPage(ctx, me, unknownOlderThan)
+		closed += n
+		if err != nil {
+			return closed, err
+		}
+		scanned += page
+		if page < DeadSessionScanLimit {
+			s.deadCursor = nil
+			return closed, nil
+		}
+		s.deadCursor = last
+	}
+	return closed, nil
+}
+
+// deadCursor is where the last capped pass stopped.
+type deadCursor struct {
+	lastActivity time.Time
+	id           string
+}
+
+// closeDeadPage reads and closes one page after the stored cursor. It returns
+// the rows closed, the cursor of the page's last row and the rows read.
+func (s *Store) closeDeadPage(ctx context.Context, me Owner, unknownOlderThan time.Duration) (int64, *deadCursor, int, error) {
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
 	now := time.Now()
+	var after *time.Time
+	var afterID *string
+	if s.deadCursor != nil {
+		after, afterID = &s.deadCursor.lastActivity, &s.deadCursor.id
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, owner_host, owner_pid, owner_start, last_activity_at
 		FROM sessions
 		WHERE status = 'active'
-		ORDER BY last_activity_at
-		LIMIT $1`, DeadSessionScanLimit)
+		  AND (owner_host = '' OR owner_host = $1)
+		  AND ($2::timestamptz IS NULL OR (last_activity_at, id) > ($2::timestamptz, $3::uuid))
+		ORDER BY last_activity_at, id
+		LIMIT $4`, me.Host, after, afterID, DeadSessionScanLimit)
 	if err != nil {
-		return 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
+		return 0, nil, 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
 	}
-	var dead []string
+	var (
+		dead []string
+		last *deadCursor
+		page int
+	)
 	for rows.Next() {
 		var (
 			id           string
@@ -282,26 +327,28 @@ func (s *Store) CloseDeadOwnedSessions(ctx context.Context, me Owner, unknownOld
 		)
 		if err := rows.Scan(&id, &host, &pid, &start, &lastActivity); err != nil {
 			rows.Close()
-			return 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
+			return 0, nil, 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
 		}
+		page++
+		last = &deadCursor{lastActivity: lastActivity, id: id}
 		if IsAbandoned(me, Owner{Host: host, PID: pid, Start: start}, lastActivity, now, unknownOlderThan) {
 			dead = append(dead, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
+		return 0, nil, 0, fmt.Errorf("store: scan dead owned sessions: %w", err)
 	}
 	rows.Close()
 	if len(dead) == 0 {
-		return 0, nil
+		return 0, last, page, nil
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE sessions
 		SET status = 'aborted', ended_at = now(), last_activity_at = now()
 		WHERE status = 'active' AND id = ANY($1::uuid[])`, dead)
 	if err != nil {
-		return 0, fmt.Errorf("store: close dead owned sessions: %w", err)
+		return 0, nil, 0, fmt.Errorf("store: close dead owned sessions: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return tag.RowsAffected(), last, page, nil
 }
