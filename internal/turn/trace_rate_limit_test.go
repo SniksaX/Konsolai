@@ -17,15 +17,15 @@ func TestRateLimitWaitsReachTheRowAndTheFrame(t *testing.T) {
 	r, svc, id, sink := traceFixture(t)
 	ctx := context.Background()
 	appendTraceMessage(t, svc, id, "user", "question")
-	r.trace = r.beginTrajectory(id)
-	tap := &sessionTap{trace: r.trace}
+	r.trace.Store(r.beginTrajectory(id))
+	tap := &sessionTap{trace: r.trace.Load()}
 	started := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	r.trace.onCall(llm.CallTrace{Model: "m", StartedAt: started, Duration: 900 * time.Millisecond,
+	r.trace.Load().onCall(llm.CallTrace{Model: "m", StartedAt: started, Duration: 900 * time.Millisecond,
 		RateLimits: []llm.RateLimitWait{{Attempt: 1, RetryAfterS: 2, WaitedMS: 2001}, {Attempt: 2, RetryAfterS: 3, WaitedMS: 3002}}})
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "after the waits"}); err != nil {
 		t.Fatal(err)
 	}
-	r.trace.onCall(llm.CallTrace{Model: "m", StartedAt: started.Add(time.Minute), Duration: 400 * time.Millisecond})
+	r.trace.Load().onCall(llm.CallTrace{Model: "m", StartedAt: started.Add(time.Minute), Duration: 400 * time.Millisecond})
 	if err := tap.Message(ctx, llm.Message{Role: llm.RoleAssistant, Content: "normal"}); err != nil {
 		t.Fatal(err)
 	}
