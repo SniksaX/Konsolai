@@ -3511,6 +3511,93 @@ kbd.kbd {
   font: inherit;
 }
 
+/* v0.9.0: the agents section, the agent's own view and the lead's chat row. */
+.agent-row__step {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agent-row__effort {
+  text-transform: lowercase;
+}
+
+.agent-row__open {
+  flex: none;
+}
+
+.agent-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+}
+
+.agent-view__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-view__back {
+  flex: none;
+}
+
+.agent-view__name {
+  font-weight: 600;
+}
+
+.agent-view__task {
+  margin: 0;
+  color: var(--muted);
+}
+
+.agent-view__error {
+  margin: 0;
+}
+
+.agent-view__summary {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.agent-chat-line {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.agent-chat-line__title {
+  font-weight: 600;
+}
+
+.agent-chat-line__item {
+  color: var(--text);
+}
+
+.agent-chat-line__button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.agent-chat-line__item--running {
+  color: var(--accent);
+}
+
+.agent-chat-line__item--failed {
+  color: var(--bad);
+}
+
 .agent-lanes {
   display: flex;
   flex-direction: column;
