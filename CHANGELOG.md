@@ -3,11 +3,11 @@
 ### Added
 - Agent names: `agent_started` and `agent_ended` carry `name` (omitted when empty). A scout's default name comes from its task (two or three words, slug style, unique in the session, masked first), else its id. Rename one with `/agents rename <id> <name>` or `POST /api/turns/{id}/agents/{agent}/rename`; names are kept in memory only and the id stays the key everywhere. `/agents` adds a NAME column when a scout has a name.
 - Effort presets `low`, `medium` and `max`. low: main model, thinking off, the lookup step limit for every intent, a 10000-token scout budget, no scouts. medium: the behaviour before presets (scout budget `agents.token_budget`, 20000 by default). max: thinking on, twice the step limit, a 40000-token scout budget, scouts allowed (still only with `agents.enabled`). Set it with `/set effort low|medium|max` for the session (in memory), `/effort` for the next turn only, or the web composer's Effort select (`effort` on `POST /api/turns`). The web status line shows it, and the REPL footer shows it when it is not medium.
-- `agents.max_parallel`: concurrent model requests per endpoint. 0 (the default) uses the server's slot count when `/slots` answers, else 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit.
+- `agents.max_parallel`: concurrent model requests per endpoint. When 0 (the default) the limit is the smallest `models.<name>.max_concurrent` among the endpoint's models, then the server's slot count when `/slots` answers, then 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit.
 - `llm.sticky_slots: auto|on|off` (default `auto`): each agent's client keeps its own llama.cpp slot (`id_slot` in the request body; the main agent uses slot 0), so its prompt cache survives between its calls. `auto` reads `/slots` once per endpoint and sends nothing when it does not answer.
 
 ### Changed
-- The request limit is per endpoint: `models.<name>.max_concurrent` no longer sets it.
+- The request limit is per endpoint. `models.<name>.max_concurrent` is deprecated in favour of `agents.max_parallel`: it still applies when that is unset, and the trace log notes it once per process.
 - The duplicate hard-coded explore budget in `internal/agent` is gone; `agent.explore_budget.*` is the one source.
 
 ### Fixed
