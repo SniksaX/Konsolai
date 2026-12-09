@@ -3302,6 +3302,7 @@ export function App(): React.ReactElement {
                 now={live.turn !== null ? clock : null}
                 agentLanes={agentLanes(agents)}
                 agentNames={agentNames}
+                onOpenAgent={openAgent}
                 onRefresh={refreshTrajectory}
                 onBackToChat={() => {
                   setTab("chat");
