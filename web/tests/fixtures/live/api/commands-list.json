@@ -220,6 +220,13 @@
             "summary": "List remembered facts"
           },
           {
+            "args_usage": "effort [low|medium|max]",
+            "class": "terminal_only",
+            "name": "effort",
+            "runnable": false,
+            "summary": "Set the effort of the next turn"
+          },
+          {
             "args_usage": "agents",
             "class": "data",
             "name": "agents",
