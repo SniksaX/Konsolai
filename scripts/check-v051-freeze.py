@@ -117,6 +117,16 @@ GROUP5_RERECORDED = {
     "internal/turn/recordings_terminal_data_test.go":
         "answer-panel-colour-tty (TTY only): the 80-column box border no longer wraps",
 }
+# v0.9.0 follow-up: /effort is listed by /help and the page command list. Each
+# file gains exactly the one /effort row; nothing else in them changes.
+V090_RERECORDED = {
+    "internal/commands/recording_b2_replindexhelptheme_test.go":
+        "/help lists /effort [preset] (help-plain and help-repl)",
+    "internal/commands/step0_result_path_test.go":
+        "/help lists /effort [preset] (one shot and REPL data path)",
+    "web/tests/fixtures/live/api/commands-list.json":
+        "the page command list has the /effort entry (terminal_only)",
+}
 
 
 def git(*args: str) -> str:
@@ -191,7 +201,7 @@ def main() -> int:
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
-    allowed_modified = set(ADDED_ONLY) | set(PAIR_ONLY) | set(CONST_FILES) | set(GROUP5_RERECORDED)
+    allowed_modified = set(ADDED_ONLY) | set(PAIR_ONLY) | set(CONST_FILES) | set(GROUP5_RERECORDED) | set(V090_RERECORDED)
     for path in sorted(modified):
         if ("testdata" in path or "recordings" in path) and path not in allowed_modified:
             errors.append(f"{path}: modified testdata/recording file is not in the unfreeze list")
