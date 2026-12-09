@@ -89,8 +89,25 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 
 ## Scouts
 
-- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too.
+- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout of this process has a name.
+- `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. Names are kept in memory only; the id stays the key in frames, storage and the stop route.
 - Stop one running scout from the web page's Details panel; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
+
+## Effort
+
+v0.9.0 effort presets: how hard a turn works.
+
+| preset | model | thinking | step limit | scout token budget | scouts |
+| --- | --- | --- | --- | --- | --- |
+| `low` | main model only (no fast model) | off | the lookup limit, for every intent | 10000 | not offered |
+| `medium` | as before presets | as configured | as configured | `agents.token_budget` (20000) | with `agents.enabled` |
+| `max` | as configured | on | doubled | 40000 | with `agents.enabled` |
+
+- `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
+- `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one. It is not listed by `/help`, so the recorded help output stays as it was.
+- A turn's own preset (`effort` on `POST /api/turns`, the web composer's Effort select) wins over `/effort`, which wins over `/set effort`; without any, a turn runs at `medium`.
+- A `think` prefix on the request still turns thinking on.
+- The REPL footer shows `effort low` or `effort max` when the next turn will not run at medium; the web status line always shows the preset.
 
 ## Export
 
