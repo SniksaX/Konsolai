@@ -20,6 +20,7 @@ import { TOOL_OUTPUT_LIMIT } from "./live.ts";
 import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnOutcome, TurnStatsDetail } from "./types.ts";
+import { previewText } from "./markdown.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
 import { mergeSummaryFiles, summaryCommands } from "./workSummary.ts";
 import type { SummaryCommand, SummaryFile } from "./workSummary.ts";
@@ -763,7 +764,7 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
       // The final content message is the scout's report (shown once as the
       // summary), never narration; any earlier text is the model's narration.
       if (text.length > 0 && index !== lastIndex) {
-        narration.push({ text: text.slice(0, STORED_NARRATION_MAX), beforeRow: activity.length });
+        narration.push({ text: previewText(text, STORED_NARRATION_MAX), beforeRow: activity.length });
       }
       for (const call of message.toolCalls) {
         const tool = call.name.trim();
