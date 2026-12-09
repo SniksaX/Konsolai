@@ -22,6 +22,12 @@ const agentRunsMax = 50
 // agentResultPreview caps the one-line result preview of one step.
 const agentResultPreview = 200
 
+// agentTranscriptMax bounds the transcript block of one agent run in the API
+// view: the newest DefaultMessagePage messages with their bodies capped like the
+// message page, then the oldest messages are dropped until the block fits. The
+// stored row is never changed.
+const agentTranscriptMax = 256 << 10
+
 type agentStepJSON struct {
 	CallID    string `json:"call_id"`
 	Tool      string `json:"tool"`
@@ -51,6 +57,11 @@ type agentRunJSON struct {
 	Summary    string          `json:"summary"`
 	Error      string          `json:"error,omitempty"`
 	Steps      []agentStepJSON `json:"steps"`
+	// Transcript is the stored masked scout transcript (the llm.Message array),
+	// so a reloaded page rebuilds the agent's v0.8.3 Work rows from the same tool
+	// calls and results as the live turn. Omitted when the row has none; masked
+	// and bounded on the way out.
+	Transcript json.RawMessage `json:"transcript,omitempty"`
 }
 
 // agentRunRows converts the stored runs, newest agentRunsMax, in turn order.
@@ -67,7 +78,8 @@ func agentRunRows(runs []store.AgentRun, workspace string) []agentRunJSON {
 			Status: run.Status, Model: run.Model, TokensIn: run.TokensIn, TokensOut: run.TokensOut,
 			StartedAt: run.StartedAt.UTC().Format(time.RFC3339Nano),
 			Summary:   redact.String(run.Summary), Error: redact.String(run.Error),
-			Steps: agentSteps(run.Transcript, workspace),
+			Steps:      agentSteps(run.Transcript, workspace),
+			Transcript: agentTranscriptJSON(run.Transcript),
 		}
 		if run.EndedAt != nil {
 			ended := run.EndedAt.UTC().Format(time.RFC3339Nano)
@@ -99,17 +111,20 @@ func agentSteps(raw []byte, workspace string) []agentStepJSON {
 				if call.Function.Name == "finish" || call.Function.Name == scout.ToolName {
 					continue
 				}
-				view := toolCallView(call.Function.Name, []byte(call.Function.Arguments), workspace)
+				// Mask again on the way out: a row stored before arguments were
+				// masked must not leak its call text or the display parsed from it.
+				arguments := redact.Arguments(call.Function.Arguments)
+				view := toolCallView(call.Function.Name, []byte(arguments), workspace)
 				index[call.ID] = len(steps)
 				steps = append(steps, agentStepJSON{CallID: call.ID, Tool: call.Function.Name,
-					Target: view.Target, Path: view.Path, Arguments: frameArguments(call.Function.Arguments)})
+					Target: view.Target, Path: view.Path, Arguments: frameArguments(arguments)})
 			}
 		case llm.RoleTool:
 			i, ok := index[m.ToolCallID]
 			if !ok {
 				continue
 			}
-			text := strings.TrimSpace(m.Content)
+			text := redact.String(strings.TrimSpace(m.Content))
 			steps[i].OK = !strings.HasPrefix(text, "error: ")
 			if line, _, _ := strings.Cut(text, "\n"); line != "" {
 				steps[i].Result = truncateRunes(line, agentResultPreview)
@@ -117,4 +132,48 @@ func agentSteps(raw []byte, workspace string) []agentStepJSON {
 		}
 	}
 	return steps
+}
+
+// agentTranscriptJSON is the API view of one stored agent transcript: the same
+// llm.Message array shape the page's stored-agent adapter reads, masked again
+// (a row stored before masking must not leak), with the message-page caps
+// (DefaultMessagePage newest messages, ToolContentCap bodies, frameArguments
+// call arguments) and the whole block bounded to agentTranscriptMax by dropping
+// the oldest messages. Empty or malformed JSON is omitted.
+func agentTranscriptJSON(raw []byte) json.RawMessage {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return nil
+	}
+	var messages []llm.Message
+	if err := json.Unmarshal(raw, &messages); err != nil || len(messages) == 0 {
+		return nil
+	}
+	if len(messages) > DefaultMessagePage {
+		messages = messages[len(messages)-DefaultMessagePage:]
+	}
+	for i := range messages {
+		content, _, _ := capText("content", redact.String(messages[i].Content), ToolContentCap)
+		messages[i].Content = content
+		if messages[i].ReasoningContent != "" {
+			reasoning, _, _ := capText("reasoning", redact.String(messages[i].ReasoningContent), ToolContentCap)
+			messages[i].ReasoningContent = reasoning
+		}
+		for j := range messages[i].ToolCalls {
+			messages[i].ToolCalls[j].Function.Arguments = frameArguments(redact.Arguments(messages[i].ToolCalls[j].Function.Arguments))
+		}
+	}
+	out, err := json.Marshal(messages)
+	if err != nil {
+		return nil
+	}
+	// The page caps bound each message; a very long transcript is bounded
+	// further by keeping the newest messages (never dropping the newest one).
+	for len(out) > agentTranscriptMax && len(messages) > 1 {
+		messages = messages[1:]
+		out, err = json.Marshal(messages)
+		if err != nil {
+			return nil
+		}
+	}
+	return out
 }
