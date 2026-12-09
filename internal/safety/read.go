@@ -77,7 +77,7 @@ func (g *Guard) resolveAny(p string) (string, error) {
 	if filepath.IsAbs(p) {
 		abs = filepath.Clean(p)
 	} else {
-		abs = filepath.Clean(filepath.Join(g.base, p))
+		abs = filepath.Clean(filepath.Join(g.Base(), p))
 	}
 	resolved, err := evalDeepest(abs)
 	if err != nil {
