@@ -30,6 +30,12 @@ export interface LiveAgent {
   readonly callId: string;
   readonly task: string;
   readonly model: string;
+  /** v0.9.0: the effort preset (low, medium or max; "" when unknown). */
+  readonly effort: string;
+  /** v0.9.0: what the agent is doing now: its latest step's description. */
+  readonly step: string;
+  /** v0.9.0: the stored turn of a reloaded run (0 for a live one). */
+  readonly turn: number;
   readonly status: AgentStatus;
   readonly startedAtMs: number | null;
   readonly durationMs: number | null;
@@ -51,6 +57,7 @@ export const AGENT_FRAME_TYPES: ReadonlySet<string> = new Set([
   "tool_rejected",
   "tool_output",
   "model_call",
+  "reasoning_delta",
 ]);
 
 const AGENT_ID = /^a[0-9]{1,4}$/;
@@ -113,6 +120,9 @@ function newAgent(id: string): LiveAgent {
     callId: "",
     task: "",
     model: "",
+    effort: "",
+    step: "",
+    turn: 0,
     status: "running",
     startedAtMs: null,
     durationMs: null,
@@ -168,6 +178,7 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
         callId: readTrimmed(data["call_id"]),
         task: clip(readTrimmed(data["task"])),
         model: readTrimmed(data["model"]),
+        effort: readEffort(data["effort"]),
         status: "running",
         startedAtMs: timeMs(data["started_at"]) ?? now,
       }));
@@ -178,8 +189,10 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
         status: readStatus(data["status"]),
         summary: clip(readTrimmed(data["summary"])),
         error: clip(readTrimmed(data["error"])),
-        tokensIn: count(data["tokens_in"]),
-        tokensOut: count(data["tokens_out"]),
+        // The server's totals replace the live sums; a frame without them
+        // keeps what the model_call frames added.
+        tokensIn: count(data["tokens_in"]) || agent.tokensIn,
+        tokensOut: count(data["tokens_out"]) || agent.tokensOut,
         durationMs: readNumber(data["duration_ms"]),
         stopping: false,
         steps: agent.steps.map((step) => (step.status === "running" ? { ...step, status: "error" } : step)),
@@ -189,9 +202,10 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
       if (stepId === "") {
         return agents;
       }
+      const description = readTrimmed(data["description"]);
       return updateAgent(agents, id, (agent) =>
         updateStep(
-          agent,
+          { ...agent, step: clip(description || `${readTrimmed(data["tool"])} ${readTrimmed(data["target"])}`.trim()) },
           stepId,
           (step) => ({
             ...step,
@@ -244,9 +258,31 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
         ),
       );
     }
+    case "model_call": {
+      // v0.9.0: live tokens, summed per call until agent_ended gives totals.
+      const prompt = count(data["prompt_tokens"]);
+      const completion = count(data["completion_tokens"]);
+      if (prompt === 0 && completion === 0) {
+        return agents;
+      }
+      return updateAgent(agents, id, (agent) =>
+        agent.status === "running" ? { ...agent, tokensIn: agent.tokensIn + prompt, tokensOut: agent.tokensOut + completion } : agent,
+      );
+    }
+    case "reasoning_delta":
+      // The text itself feeds the agent's own view (live.ts agentLive).
+      return updateAgent(agents, id, (agent) => (agent.step === "" && agent.status === "running" ? { ...agent, step: "thinking" } : agent));
     default:
       return agents;
   }
+}
+
+const EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "max"]);
+
+/** readEffort is a known effort preset, or "". */
+function readEffort(value: unknown): string {
+  const text = readTrimmed(value);
+  return EFFORTS.has(text) ? text : "";
 }
 
 /** markAgentStopping flags one running scout after the page asked to stop it. */
@@ -292,12 +328,16 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
         result: clip(readTrimmed(rawStep["result_preview"])),
       });
     }
+    const turn = readNumber(raw["turn"]);
     out.push({
       id,
-      name: "",
+      name: readName(raw["name"], ""),
       callId: readTrimmed(raw["call_id"]),
       task: clip(readTrimmed(raw["task"])),
       model: readTrimmed(raw["model"]),
+      effort: readEffort(raw["effort"]),
+      step: steps.length > 0 ? `${steps[steps.length - 1]?.tool ?? ""} ${steps[steps.length - 1]?.target ?? ""}`.trim() : "",
+      turn: turn === null || turn < 0 ? 0 : Math.trunc(turn),
       status: readStatus(raw["status"]),
       startedAtMs: timeMs(raw["started_at"]),
       durationMs: readNumber(raw["duration_ms"]),
@@ -330,6 +370,10 @@ export interface AgentRowView {
   readonly id: string;
   readonly name: string;
   readonly title: string;
+  /** v0.9.0: the effort preset, "" when unknown. */
+  readonly effort: string;
+  /** v0.9.0: the current (or last) step's description. */
+  readonly step: string;
   readonly status: AgentStatus;
   readonly statusLabel: string;
   readonly elapsedMs: number | null;
@@ -357,6 +401,8 @@ export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean
     id: agent.id,
     name: agent.name,
     title: agent.task.length > 0 ? agent.task : "scout",
+    effort: agent.effort,
+    step: agent.step,
     status: agent.status,
     statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
     elapsedMs: elapsed,
@@ -396,4 +442,41 @@ export function agentStopURL(turnId: string, agentId: string): string {
 /** agentRenameURL is the per-scout rename route of a running turn (v0.9.0). */
 export function agentRenameURL(turnId: string, agentId: string): string {
   return `/api/turns/${encodeURIComponent(turnId)}/agents/${encodeURIComponent(agentId)}/rename`;
+}
+
+/** One clickable agent in the lead's chat row (v0.9.0). */
+export interface AgentChatItem {
+  readonly id: string;
+  readonly label: string;
+  readonly status: AgentStatus;
+}
+
+/** The lead's compact chat row of the agents it spawned (v0.9.0). */
+export interface AgentChatRow {
+  /** "2 agents", the lead-in before the items. */
+  readonly title: string;
+  readonly items: readonly AgentChatItem[];
+}
+
+/**
+ * agentChatRow is the lead's compact row ("2 agents: repo-scan running,
+ * deps-check done"), or null when the turn spawned none.
+ */
+export function agentChatRow(agents: readonly LiveAgent[]): AgentChatRow | null {
+  if (agents.length === 0) {
+    return null;
+  }
+  return {
+    title: agents.length === 1 ? "1 agent" : `${agents.length} agents`,
+    items: agents.map((agent) => ({
+      id: agent.id,
+      label: `${agent.name || agent.id} ${agent.stopping ? "stopping" : STATUS_LABEL[agent.status]}`,
+      status: agent.status,
+    })),
+  };
+}
+
+/** agentChatText is the row as one line of text. */
+export function agentChatText(row: AgentChatRow): string {
+  return `${row.title}: ${row.items.map((item) => item.label).join(", ")}`;
 }
