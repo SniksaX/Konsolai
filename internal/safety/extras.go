@@ -14,12 +14,14 @@ var deniedHomeSubs = []string{
 }
 
 func (g *Guard) AllowRoots(roots []string) {
+	var add []string
 	for _, r := range roots {
 		if r == "" {
 			continue
 		}
-		g.extra = append(g.extra, r)
+		add = append(add, r)
 	}
+	g.addExtras(add)
 }
 
 // ancestorHint explains a refusal when the path is the parent of an approved
@@ -28,7 +30,7 @@ func (g *Guard) ancestorHint(abs string) string {
 	if g == nil {
 		return ""
 	}
-	for _, e := range g.extra {
+	for _, e := range g.extras() {
 		re := ResolvePhysical(e)
 		if re == "" || re == abs {
 			continue
@@ -50,7 +52,7 @@ func (g *Guard) InsideExtra(p string) bool {
 	if p == "" || containsPath(g.root, p) {
 		return false
 	}
-	for _, e := range g.extra {
+	for _, e := range g.extras() {
 		if re := ResolvePhysical(e); re != "" {
 			e = re
 		}
@@ -65,7 +67,7 @@ func (g *Guard) allowedAbs(abs string) bool {
 	if containsPath(g.root, abs) {
 		return true
 	}
-	for _, e := range g.extra {
+	for _, e := range g.extras() {
 		if containsPath(e, abs) {
 			return true
 		}
@@ -252,7 +254,13 @@ func (g *Guard) WithRoots(roots ...string) *Guard {
 	if g == nil {
 		return nil
 	}
-	c := *g
-	c.extra = append(append([]string(nil), g.extra...), roots...)
-	return &c
+	readDeny, cmdDeny := g.denyLists()
+	extra := g.extras()
+	return &Guard{
+		root:          g.root,
+		base:          g.Base(),
+		extra:         append(append([]string(nil), extra...), roots...),
+		extraReadDeny: readDeny,
+		extraCmdDeny:  cmdDeny,
+	}
 }
