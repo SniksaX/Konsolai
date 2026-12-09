@@ -6,10 +6,11 @@ import * as React from "react";
 import { renderToString } from "react-dom/server";
 
 import { AgentLanes, AgentMirror, AgentPopover, AgentRows } from "../src/components/AgentsSection";
+import { previewText } from "../src/markdown";
 import { RightPanel } from "../src/components/RightPanel";
 import { answerHtmlFromMarkdown } from "../src/components/ChatView";
 import { MarkdownBlock } from "../src/components/CodeBlock";
-import { readAgentRuns } from "../src/agents";
+import { agentChatRow, readAgentRuns } from "../src/agents";
 import { beginTurn, reduceLive } from "../src/live";
 import type { AgentLane, AgentRowView } from "../src/agents";
 import type { FileChange, SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
@@ -453,4 +454,111 @@ test("WEB-33 3e a stored agent scope renders a disabled composer and no agent pa
   assert.match(html, /<textarea[^>]*disabled=""/, "the composer is disabled, not hidden");
   assert.doesNotMatch(html, /agent-view/);
   assert.doesNotMatch(html, /Back to lead/);
+});
+
+// ---- WEB-33 group 3f: markdown never leaks into one-line agent surfaces ------
+
+const MARKDOWN_TASK = "scan **the repo** with `rg`\n\n- one\n- two";
+const MARKDOWN_STEP = "**Reading** `src/a.ts`";
+const MARKDOWN_OUTCOME = "**Found** the `helper`\n\n## Notes\n\n- one";
+
+function hasRawMarkers(html: string): boolean {
+  return html.includes("**") || html.includes("##") || /`[^`]+`/.test(html);
+}
+
+test("WEB-33 3f the Details/Docs popover rows never show raw markdown", () => {
+  const row: AgentRowView = {
+    id: "a1", name: "repo-scan", title: MARKDOWN_TASK, status: "done", statusLabel: "done",
+    elapsedMs: 2000, tokens: 150, steps: 2, canStop: false, stopping: false, canRename: false,
+    effort: "max", step: MARKDOWN_STEP,
+  };
+  const details = renderToString(React.createElement(AgentRows, { rows: [row], onStop: () => {} }));
+  const mirror = renderToString(React.createElement(AgentMirror, { rows: [row], onStop: () => {} }));
+  const popover = renderToString(
+    React.createElement(AgentPopover, { groups: [{ key: "stored", label: "This session", rows: [row] }], onOpen: () => {}, onClose: () => {} }),
+  );
+  for (const html of [details, mirror, popover]) {
+    assert.doesNotMatch(html, /\*\*|##|`code`/, "raw markdown leaked into a one-line agent row");
+  }
+  assert.match(details, /scan the repo with rg/);
+  assert.match(popover, /Reading src\/a\.ts/);
+});
+
+test("WEB-33 3f the Spawn trajectory row strips markdown from its task and outcome", () => {
+  const event = (base: Partial<TrajectoryEvent> & Pick<TrajectoryEvent, "id" | "kind" | "lane" | "summary">): TrajectoryEvent => ({
+    detail: null, start: new Date(T0).toISOString(), duration_ms: 100, tokens: null, result: null, ...base,
+  });
+  const events: readonly TrajectoryEvent[] = [event({ id: "u1", kind: "USER", lane: "input", summary: "go" })];
+  const session = {
+    id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [],
+    agent_runs: [
+      { agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn: 1, task: MARKDOWN_TASK, status: "done", model: "m", tokens_in: 10, tokens_out: 5, started_at: new Date(T0).toISOString(), duration_ms: 2000, summary: MARKDOWN_OUTCOME, steps: [] },
+    ],
+  } as unknown as SessionDetail;
+  const html = renderToString(
+    React.createElement(TrajectoryView, {
+      trajectory: { events, total_count: events.length },
+      session,
+      loading: false,
+      error: null,
+      onRefresh: () => {},
+      onBackToChat: () => {},
+      agentNames: { a1: "repo-scan" },
+    }),
+  );
+  assert.match(html, /data-spawn-agent="a1"/);
+  assert.doesNotMatch(html, /\*\*|##|`helper`/, "raw markdown leaked into the Spawn row");
+  assert.match(html, /Found the helper/);
+  assert.match(html, /Notes/);
+});
+
+test("WEB-33 3f the agent Chat answer renders markdown and the brief is preview-clean", () => {
+  const transcript = [
+    { role: "user", content: MARKDOWN_TASK },
+    { role: "assistant", content: "**Found** the `helper`.\n\n## The fix\n\n- one step\n- `code` step" },
+  ];
+  const agents = readAgentRuns([{
+    agent: "a1", name: "repo-scan", effort: "max", call_id: "call-1", turn: 2, task: MARKDOWN_TASK,
+    status: "done", model: "m", tokens_in: 10, tokens_out: 5,
+    started_at: new Date(T0).toISOString(), duration_ms: 2000,
+    summary: "**Found** the `helper`.\n\n## The fix\n\n- one step\n- `code` step",
+    transcript,
+  }]);
+  const data = selectScopeData({ kind: "agent", id: "a1" }, {
+    agents,
+    agentLive: {},
+    live: reduceLive(beginTurn("s1", T0), { type: "turn_started", data: { session: "s1" } }, { now: T0 }),
+    session: scopeChatProps().session,
+    now: T0 + 5000,
+    turnActive: false,
+    approvalMode: "ask",
+    agentTurnId: null,
+    sendLead: () => undefined,
+    resumeAgentMessage: () => Promise.resolve({}),
+    trajectory: null,
+    agentNames: { a1: "repo-scan" },
+  });
+  const html = renderToString(React.createElement(ChatView, scopeChatProps({
+    turnViews: data.chat.turnViews ?? undefined,
+    composerDisabled: data.chat.composerDisabled,
+  })));
+  assert.match(html, /<strong>Found<\/strong>/);
+  assert.match(html, /<code>helper<\/code>/);
+  assert.match(html, /<h3>The fix<\/h3>/);
+  assert.match(html, /<ul><li>one step<\/li>/);
+  assert.doesNotMatch(html, /\*\*Found\*\*|## The fix/, "full answer shows no raw markers");
+  assert.doesNotMatch(html, /scan \*\*the repo\*\*/, "the agent brief is preview-clean");
+});
+
+test("WEB-33 3f the lead agent line and chip labels stay markdown-free", () => {
+  const stored = readAgentRuns([{ agent: "a1", name: "repo-**scan**", turn: 1, task: "t", status: "done", summary: "", steps: [] }])[0];
+  assert.ok(stored !== undefined);
+  const row = agentChatRow([{ ...stored, name: "repo-**scan**" }]);
+  assert.ok(row !== null);
+  assert.equal(row.title, "1 agent");
+  for (const item of row.items) {
+    assert.doesNotMatch(item.label, /\*\*|`/);
+  }
+  const line = renderToString(React.createElement(AgentLanes, { lanes: [] }));
+  assert.equal(hasRawMarkers(line), false);
 });
