@@ -3,7 +3,9 @@ import type { Bootstrap, SessionDetail } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx } from "../format";
 import { RunningIndicator } from "./RunningIndicator";
-import { IconChat, IconDiff, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconRoute, IconStop } from "../icons";
+import { AgentPopover } from "./AgentsSection";
+import type { AgentPopoverGroup } from "./AgentsSection";
+import { IconChat, IconChevron, IconDiff, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconRoute, IconStop } from "../icons";
 import { menuKeyAction, SETTINGS_MENU_LABEL } from "../layout";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
@@ -37,6 +39,12 @@ export interface TopBarProps {
   /** R8: stop the selected session's turn. */
   readonly onStop?: () => void;
   readonly onTogglePanel?: () => void;
+  /** v0.9.0 3b: the session's agents, newest first, grouped by turn. */
+  readonly agentGroups?: readonly AgentPopoverGroup[];
+  readonly onOpenAgent?: (agentId: string) => void;
+  readonly onStopAgent?: (agentId: string) => void;
+  /** Test seam: render the agents popover already open. */
+  readonly initialAgentsOpen?: boolean;
 }
 
 function safeText(value: unknown): string {
@@ -69,7 +77,37 @@ export function TopBar({
   onNewSession,
   onStop,
   onTogglePanel,
+  agentGroups,
+  onOpenAgent,
+  onStopAgent,
+  initialAgentsOpen = false,
 }: TopBarProps): React.ReactElement {
+  const [agentsOpen, setAgentsOpen] = React.useState(initialAgentsOpen === true);
+  const agentsBox = React.useRef<HTMLDivElement | null>(null);
+  const agentsChip = React.useRef<HTMLButtonElement | null>(null);
+  React.useEffect(() => {
+    if (!agentsOpen) {
+      return;
+    }
+    const onMouseDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null;
+      if (agentsBox.current !== null && target !== null && !agentsBox.current.contains(target)) {
+        setAgentsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setAgentsOpen(false);
+        agentsChip.current?.focus?.();
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [agentsOpen]);
   const sessionTitle = session !== null ? safeText(session.title).trim() : "";
   const title = sessionTitle.length > 0 ? sessionTitle : safeText(titleOverride).trim().length > 0 ? safeText(titleOverride) : "Konsolai";
   const capabilities = (bootstrap as unknown as { capabilities?: { trajectory?: boolean; files?: boolean } })?.capabilities;
@@ -96,6 +134,9 @@ export function TopBar({
       onTab(next.id);
     }
   };
+  const agentRows = (agentGroups ?? []).flatMap((group) => group.rows);
+  const agentCount = agentRows.length;
+  const anyAgentRunning = agentRows.some((row) => row.status === "running");
   const status = waitingForAnswer ? "waiting for you" : turnActive ? "running" : null;
   return (
     <header className="topbar">
@@ -152,6 +193,49 @@ export function TopBar({
             </button>
           ))}
         </div>
+
+        {agentCount > 0 && onOpenAgent !== undefined ? (
+          <div className="topbar__agents" ref={agentsBox}>
+            <button
+              type="button"
+              id="topbar-agents-chip"
+              ref={agentsChip}
+              className={cx("topbar__agents-chip", agentsOpen && "topbar__agents-chip--open")}
+              aria-haspopup="listbox"
+              aria-expanded={agentsOpen}
+              aria-controls="topbar-agents-popover"
+              onClick={() => {
+                setAgentsOpen((value) => !value);
+              }}
+              onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setAgentsOpen(false);
+                }
+              }}
+            >
+              {anyAgentRunning ? <span className="topbar__agents-spinner" aria-hidden="true" /> : null}
+              <span className="topbar__agents-count">{`${agentCount} agent${agentCount === 1 ? "" : "s"}`}</span>
+              <IconChevron className={cx("chevron", agentsOpen && "chevron--open")} />
+            </button>
+            {agentsOpen && agentGroups !== undefined ? (
+              <AgentPopover
+                id="topbar-agents-popover"
+                labelledBy="topbar-agents-chip"
+                groups={agentGroups}
+                onOpen={(agentId: string) => {
+                  setAgentsOpen(false);
+                  onOpenAgent(agentId);
+                }}
+                {...(onStopAgent !== undefined ? { onStop: onStopAgent } : {})}
+                onClose={() => {
+                  setAgentsOpen(false);
+                  agentsChip.current?.focus?.();
+                }}
+              />
+            ) : null}
+          </div>
+        ) : null}
 
         {runningViews.length > 0 && onTogglePanel !== undefined ? (
           <RunningIndicator views={runningViews} open={panelOpen} onToggle={onTogglePanel} />
