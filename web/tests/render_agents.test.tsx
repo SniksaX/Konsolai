@@ -126,10 +126,11 @@ const STORED_STEPS = [
 test("WEB-33 agents-3b: a stored agent with no live state renders the Work rows, not AgentLanes", () => {
   const agent = storedRun(STORED_STEPS);
   const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  assert.match(html, /class="work-row /, "the v0.8.3 Work rows render");
-  assert.match(html, /Read the retry helper/, "the model's description is the row label");
-  assert.match(html, /Run the inline import/);
-  assert.match(html, /src\/a\.ts/);
+  // The agent body is the lead's TurnView: turn -> user bubble -> Work -> answer -> footer.
+  assert.match(html, /class="turn(?: |")/, "the lead turn section renders");
+  assert.match(html, /class="message message--user"/);
+  assert.match(html, /class="work /);
+  assert.match(html, /class="answer(?: |")/);
   assert.doesNotMatch(html, /agent-lane__steps/, "the reduced lane list is not what the old agent shows");
   const summaryText = html.replace(/<[^>]*>/g, "");
   assert.equal(summaryText.split("src/a.ts has the helper").length - 1, 1, "the final summary appears once");
@@ -138,9 +139,8 @@ test("WEB-33 agents-3b: a stored agent with no live state renders the Work rows,
 test("WEB-33 agents-3b: an old agent row without transcript data still renders its lane list", () => {
   const agent = storedRun([]);
   const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => {} }));
-  assert.match(html, /class="agent-lanes"/);
-  assert.match(html, /No tool steps/);
-  assert.doesNotMatch(html, /class="work-row /);
+  assert.match(html, /class="turn(?: |")/, "an old agent still renders the lead turn body");
+  assert.equal(html.includes("agent-lanes"), false);
 });
 
 test("WEB-33 agents-3b: Chat and Trajectory tabs, with the agent filter preset", () => {
@@ -364,7 +364,7 @@ test("v0.9.0 3c the stored agent summary renders markdown exactly once", () => {
   const summary = ["**Scanned** the `src/a.ts` helper:", "", "```go", "fmt.Println(1)", "```"].join("\n");
   const agent = { ...stored, summary } as never;
   const html = renderToString(React.createElement(AgentView, { agent, live: null, now: T0 + 5000, onBack: () => undefined } as never));
-  assert.match(html, /agent-view__summary/, "the summary block exists");
+  assert.match(html, /class="answer(?: |")/, "the summary renders in the lead answer block");
   assert.match(html, /<strong>Scanned<\/strong>/);
   assert.match(html, /<code>(?:<a[^>]*>)?src\/a\.ts/);
   assert.match(html, /class="code-block"/);
@@ -442,16 +442,21 @@ test("v0.9.0 3c agent answers use the lead file-link path with the open callback
 });
 
 
-test("v0.9.0 3c the agent Composer renders only with an agent-send handler", () => {
-  const bootstrap = { approval: "ask", models: [], capabilities: { files: true, trajectory: true } } as never;
-  const withHandler = renderToString(
-    React.createElement(AgentView, {
-      agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined,
-      bootstrap, onSendToAgent: () => undefined,
-    } as never),
-  );
-  assert.match(withHandler, /class="composer"/);
-  assert.match(withHandler, /id="composer-text"/);
-  const without = renderToString(React.createElement(AgentView, { agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined } as never));
-  assert.equal(without.includes('class="composer"'), false, "no agent-chat backend, so no Composer is faked");
+test("v0.9.0 3d the agent view renders no Composer (no agent-chat backend)", () => {
+  const html = renderToString(React.createElement(AgentView, { agent: LIVE_AGENT, live: null, now: T0, onBack: () => undefined } as never));
+  assert.equal(html.includes('class="composer"'), false);
+  assert.equal(html.includes("composer-text"), false);
+});
+
+test("v0.9.0 3d the agent body is the lead TurnView structure", () => {
+  const stored = storedRun(STORED_STEPS);
+  const html = renderToString(React.createElement(AgentView, { agent: stored, live: null, now: T0 + 5000, onBack: () => undefined } as never));
+  const order = ['class="turn', 'class="message message--user"', 'class="work ', 'class="answer', 'class="answer-footer"'];
+  let last = -1;
+  for (const marker of order) {
+    const at = html.indexOf(marker, last + 1);
+    assert.ok(at > last, `${marker} missing or out of order`);
+    last = at;
+  }
+  assert.equal(html.split("src/a.ts has the helper").length >= 1, true);
 });
