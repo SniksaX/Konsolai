@@ -315,6 +315,8 @@ export interface TurnRequest {
   readonly session_id?: string;
   /** Per-turn approval mode: ask, or all_safe to auto-approve safe questions. */
   readonly approval?: ApprovalPolicy;
+  /** v0.9.0: the turn's effort preset (low, medium or max). */
+  readonly effort?: "low" | "medium" | "max";
   /** v0.8 R5/R8: absolute workspace directory for a NEW session. */
   readonly workspace?: string;
 }
@@ -722,6 +724,8 @@ export interface ToolOutputData {
 /** v0.8: one read-only scout started inside the turn. */
 export interface AgentStartedData {
   readonly agent: string;
+  /** v0.9.0: the agent's readable name; the id stays the key. */
+  readonly name?: string;
   readonly call_id?: string;
   readonly task: string;
   readonly model?: string;
@@ -731,6 +735,7 @@ export interface AgentStartedData {
 /** v0.8: one scout ended (done, partial, failed or stopped). */
 export interface AgentEndedData {
   readonly agent: string;
+  readonly name?: string;
   readonly status: string;
   readonly summary?: string;
   readonly error?: string;
