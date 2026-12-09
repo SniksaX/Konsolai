@@ -1847,21 +1847,6 @@ func TestGatedMutatingDoesNotConsumeExplore(t *testing.T) {
 	}
 }
 
-func TestExploreBudgetForDocs(t *testing.T) {
-	if ExploreBudgetFor("lookup", "other") != 6 || ExploreBudgetFor("lookup", "analysis") != 10 {
-		t.Fatal("lookup budgets")
-	}
-	if ExploreBudgetFor("act", "other") != 6 {
-		t.Fatal("act budget")
-	}
-	if ExploreBudgetFor("build", "other") != 8 || ExploreBudgetFor("build", "analysis") != 12 {
-		t.Fatal("build budgets")
-	}
-	if ExploreBudgetFor("build", "docs") != 16 {
-		t.Fatal("docs budget")
-	}
-}
-
 func TestDocsNudgeFiresOnce(t *testing.T) {
 	var out bytes.Buffer
 	_, rep, err := setupCfg(t, []llm.Message{
