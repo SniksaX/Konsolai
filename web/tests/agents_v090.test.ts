@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { agentChatRow, agentChatText, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
+import { agentChatRow, agentChatText, agentMessageURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
 import { beginTurn, liveAgentTrajectory, reduceLive } from "../src/live.ts";
@@ -304,4 +304,13 @@ test("v0.9.0 3d the agent adapter produces one lead TurnView", () => {
   assert.equal(props.turn.footer?.durationLabel, "2.0s");
   assert.equal(props.index, 0);
   assert.equal(props.approvalMode, "ask");
+});
+
+
+test("v0.9.0 3e the agent message route matches the expected contract", () => {
+  assert.equal(
+    agentMessageURL("turn 1", "a/1"),
+    "/api/turns/turn%201/agents/a%2F1/messages",
+    "the follow-up route is /api/turns/{turn}/agents/{agent}/messages",
+  );
 });
