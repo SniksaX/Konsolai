@@ -1647,11 +1647,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 		}
 	}
-	// The step-limit note stays a user-role message: the frozen Batch-2 terminal
-	// recording pins the model request bytes for the max-steps scenario.
-	note := llm.Message{Role: llm.RoleUser, Content: MaxStepsNote}
-	msgs = append(msgs, note)
-	_ = rec.Message(ctx, note)
+	// Group 3c/6b: the step-limit note is an internal instruction, not the
+	// user's words. The model request keeps the historical user-role message
+	// (the frozen Batch-2 terminal recording pins those bytes), but the stored
+	// transcript carries it as a SYSTEM note, so the web and REPL render it as
+	// a system note and no user message/count is invented.
+	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: MaxStepsNote})
+	_ = rec.Message(ctx, llm.Message{Role: llm.RoleSystem, Content: MaxStepsNote})
 	_, maxTok, elide, prepErr := PrepareCall(cfg.Client, msgs, nil, cfg.Intent)
 	if prepErr != nil {
 		return prepErr
