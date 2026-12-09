@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
@@ -299,4 +300,51 @@ func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision,
 		return interaction.Cancelled, "", err
 	}
 	return ans.Decision(), "", nil
+}
+
+// AgentStarter returns the function the web server needs for
+// POST /api/sessions/{session}/agents/{agent}/messages (group 3f): it validates
+// one stored-agent follow-up and returns a runnable that continues the agent on
+// its stored transcript. The run keeps the scout's read-only tools, stored
+// model/effort and remaining budget, streams its frames through the turn sink
+// (the page's normal SSE) and writes the merged transcript back to agent_runs.
+// The lead conversation is never written to.
+func AgentStarter(o WebStarterOptions) web.AgentTurnFunc {
+	runner := newWebRunner(o)
+	return func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
+		profile := o.Profile
+		if !profile.AgentsOn() {
+			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: "agents are disabled in this profile"}
+		}
+		if budget := profile.AgentsTokenBudget(); budget > 0 && req.Run.TokensIn+req.Run.TokensOut >= budget {
+			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusConflict, Code: "conflict", Message: "agent budget exhausted"}
+		}
+		model := strings.TrimSpace(req.Run.Model)
+		if model == "" {
+			model = profile.AgentsModel()
+		}
+		if model != strings.TrimSpace(profile.Roles.Main) {
+			if _, ok := profile.Models[model]; !ok {
+				return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: "the agent's model is no longer configured"}
+			}
+		}
+		cwd := req.CWD
+		if strings.TrimSpace(cwd) == "" {
+			cwd = o.CWD
+		}
+		return web.AgentTurn{Run: func(ctx context.Context, sink event.Sink) turn.Result {
+			res, err := runner.ResumeStoredAgent(ctx, req.SessionID, cwd, req.Run, req.Text, sink)
+			result := turn.Result{SessionID: req.SessionID, Intent: "lookup", Answer: res.Summary}
+			if err != nil {
+				result.ExitCode = 1
+				result.Reason = err.Error()
+				return result
+			}
+			if res.Status == event.AgentFailed {
+				result.ExitCode = 1
+				result.Reason = res.Err
+			}
+			return result
+		}}, nil
+	}
 }
