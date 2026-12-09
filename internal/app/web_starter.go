@@ -150,7 +150,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
 		req2 := turn.Request{
-			Text: req.Text, Intent: req.Intent, Model: req.Model, Cwd: cwd,
+			Text: req.Text, Intent: req.Intent, Model: req.Model, Effort: req.Effort, Cwd: cwd,
 			Plain: true, New: true, UpdateRouting: req.UpdateRouting,
 			// The page supplies the whole conversation: no pasted previous
 			// exchange, no previous-turn routing context and no local-file
