@@ -15,12 +15,6 @@ const (
 	EffortMax    = "max"
 )
 
-// Agent token budgets of the presets; medium keeps agents.token_budget.
-const (
-	effortLowAgentBudget = 10000
-	effortMaxAgentBudget = 40000
-)
-
 // ParseEffort reads an effort preset: low, medium or max.
 func ParseEffort(s string) (string, bool) {
 	switch v := strings.ToLower(strings.TrimSpace(s)); v {
@@ -45,19 +39,21 @@ type effortPlan struct {
 	stepsFactor int
 }
 
-// effortPlanFor maps a preset exactly:
+// effortPlanFor maps a preset exactly. The agent token budget follows
+// agents.token_budget (20000 by default):
 //
-//	low:    main model, thinking off, steps = the lookup limit, agent budget 10000, no agents
-//	medium: today's behaviour, agent budget agents.token_budget (20000)
-//	max:    thinking on, steps doubled, agent budget 40000, agents allowed
+//	low:    main model, thinking off, steps = the lookup limit, agent budget half, no agents
+//	medium: today's behaviour, agent budget as set
+//	max:    thinking on, steps doubled, agent budget double, agents allowed
 func effortPlanFor(preset string, prof config.Config) effortPlan {
+	budget := prof.AgentsTokenBudget()
 	switch preset {
 	case EffortLow:
-		return effortPlan{preset: EffortLow, think: ThinkNever, mainOnly: true, agentBudget: effortLowAgentBudget, stepsLookup: true, stepsFactor: 1}
+		return effortPlan{preset: EffortLow, think: ThinkNever, mainOnly: true, agentBudget: budget / 2, stepsLookup: true, stepsFactor: 1}
 	case EffortMax:
-		return effortPlan{preset: EffortMax, think: ThinkAlways, agents: true, agentBudget: effortMaxAgentBudget, stepsFactor: 2}
+		return effortPlan{preset: EffortMax, think: ThinkAlways, agents: true, agentBudget: budget * 2, stepsFactor: 2}
 	}
-	return effortPlan{preset: EffortMedium, think: ThinkAuto, agents: true, agentBudget: prof.AgentsTokenBudget(), stepsFactor: 1}
+	return effortPlan{preset: EffortMedium, think: ThinkAuto, agents: true, agentBudget: budget, stepsFactor: 1}
 }
 
 // steps is the step limit of one intent under the preset.
