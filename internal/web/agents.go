@@ -1,11 +1,16 @@
 package web
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/scout"
 )
 
 // v0.8 read-only scouts on the page: the per-agent Stop route and the frame
@@ -49,6 +54,14 @@ func (w *webSink) AttachScoutStop(stop func(agent string) bool) {
 	w.turn.mu.Unlock()
 }
 
+// AttachScoutRename keeps the session's agent rename function, so the page
+// can rename one agent by id.
+func (w *webSink) AttachScoutRename(rename func(agent, name string) (string, error)) {
+	w.turn.mu.Lock()
+	w.turn.scoutRename = rename
+	w.turn.mu.Unlock()
+}
+
 // stopScout stops one running scout of the turn; false when none runs.
 func (lt *liveTurn) stopScout(agent string) bool {
 	lt.mu.Lock()
@@ -66,6 +79,10 @@ func (s *Server) stopAgentHTTP(w http.ResponseWriter, r *http.Request, turnID, r
 		return
 	}
 	agent, action, ok := strings.Cut(strings.TrimPrefix(rest, "agents/"), "/")
+	if ok && action == "rename" && agentIDPattern.MatchString(agent) {
+		s.renameAgentHTTP(w, r, turnID, agent)
+		return
+	}
 	if !ok || action != "cancel" || !agentIDPattern.MatchString(agent) {
 		writeError(w, http.StatusNotFound, "not_found", "agent not found")
 		return
@@ -80,4 +97,47 @@ func (s *Server) stopAgentHTTP(w http.ResponseWriter, r *http.Request, turnID, r
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// maxRenameBody caps the rename request body.
+const maxRenameBody = 4 << 10
+
+// renameAgentHTTP serves POST /api/turns/{id}/agents/{agent}/rename with
+// {"name": "..."}: 200 with {"agent", "name"} (the name as stored, slugged),
+// 400 for a bad body or a refused name, 404 when the turn or the agent is
+// unknown. Names live in memory; the id stays the key.
+func (s *Server) renameAgentHTTP(w http.ResponseWriter, r *http.Request, turnID, agent string) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
+		return
+	}
+	lt := s.activeTurnByID(turnID)
+	if lt == nil {
+		writeError(w, http.StatusNotFound, "not_found", "turn not found")
+		return
+	}
+	lt.mu.Lock()
+	rename := lt.scoutRename
+	lt.mu.Unlock()
+	if rename == nil {
+		writeError(w, http.StatusNotFound, "not_found", "agent not found")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRenameBody)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "body must be {\"name\": \"...\"}")
+		return
+	}
+	name, err := rename(agent, body.Name)
+	if errors.Is(err, scout.ErrNoAgent) {
+		writeError(w, http.StatusNotFound, "not_found", "agent not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", redact.String(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"agent": agent, "name": redact.String(name)})
 }
