@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
@@ -139,6 +140,9 @@ type footerInfo struct {
 	CtxHot    int
 	CtxCells  int
 	CtxNarrow int
+	// Effort is the next turn's effort preset (v0.9.0); medium, the default,
+	// is not shown.
+	Effort string
 }
 
 var (
@@ -213,6 +217,9 @@ func formatFooter(f footerInfo) string {
 	if f.Remote && !f.Shell && f.Mode == "" {
 		// The same marker /set model and the welcome append to a remote row.
 		model += " " + theme.Style(theme.Warn, "remote")
+	}
+	if f.Effort != "" && f.Effort != turn.EffortMedium {
+		model += " " + sep + " " + theme.Style(theme.Muted, "effort "+f.Effort)
 	}
 	ctx := ""
 	if f.ShowCtx {
