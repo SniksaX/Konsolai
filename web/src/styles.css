@@ -1824,14 +1824,14 @@ pre.file-view__md-fence {
    chips scroll inside their own strip so many agents never widen the top bar. */
 .topbar__agent-switcher {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
   max-width: min(42vw, 460px);
+  max-height: calc(var(--control-h) * 2 + 8px);
   padding: 1px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
+  overflow: hidden;
 }
 
 .topbar__agent-switch {
