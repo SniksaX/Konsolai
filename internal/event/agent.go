@@ -17,9 +17,11 @@ type AgentStarted struct {
 	// Name is the agent's readable name (v0.9.0); the id stays the key.
 	Name string `json:"name,omitempty"`
 	// CallID is the main agent's scout tool call that started this scout.
-	CallID    string `json:"call_id,omitempty"`
-	Task      string `json:"task"`
-	Model     string `json:"model,omitempty"`
+	CallID string `json:"call_id,omitempty"`
+	Task   string `json:"task"`
+	Model  string `json:"model,omitempty"`
+	// Effort is the agent's effort preset (low, medium or max), v0.9.0.
+	Effort    string `json:"effort,omitempty"`
 	StartedAt string `json:"started_at"`
 }
 
