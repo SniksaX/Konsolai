@@ -74,7 +74,7 @@ func (s *EventSink) WantsPlanEvents() bool { return s != nil && s.tr != nil }
 // historical event list.
 func (s *EventSink) WantsLiveEvents() bool { return s != nil && s.tr != nil }
 
-// NewEventSink returns a terminal sink. Use it from one emit goroutine.
+// NewEventSink returns a terminal sink, safe for several emitting goroutines.
 func NewEventSink(opts EventSinkOptions) *EventSink {
 	out := opts.Out
 	if out == nil {
@@ -91,7 +91,9 @@ func NewEventSink(opts EventSinkOptions) *EventSink {
 	return sink
 }
 
-// Emit renders one event. Nil events are ignored.
+// Emit renders one event. Nil events are ignored. Emit and every other
+// method are safe to call from several goroutines (the lead and its agents):
+// one mutex serializes them, so lines never interleave.
 func (s *EventSink) Emit(e event.Event) {
 	if s == nil || e == nil {
 		return
@@ -271,6 +273,8 @@ func (s *EventSink) WarnCall(summary string) {
 
 // Badge renders the intent badge for a non-answer turn.
 func (s *EventSink) Badge(name string, escalated, plain bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if plain {
 		suffix := ""
 		if escalated {
@@ -284,11 +288,15 @@ func (s *EventSink) Badge(name string, escalated, plain bool) {
 
 // ContinueLine renders the muted resume line.
 func (s *EventSink) ContinueLine(title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	fmt.Fprintln(s.out, Dim("↻ continuing session: "+title))
 }
 
 // Compacted renders the muted compaction line on Out (or Err when errStream).
 func (s *EventSink) Compacted(n, beforeTok, afterTok, window int, errStream bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	line := CompactedLine(n, beforeTok, afterTok, window)
 	if errStream {
 		fmt.Fprintln(s.errw, line)
@@ -310,11 +318,15 @@ func CompactedLine(n, beforeTok, afterTok, window int) string {
 
 // Attached renders one muted attachment line.
 func (s *EventSink) Attached(display string, size int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	fmt.Fprintln(s.out, Current().Muted(fmt.Sprintf("attached %s (%s)", display, formatEventAttachSize(size))))
 }
 
 // PlainErr renders one plain line on Err, for trace and router data.
 func (s *EventSink) PlainErr(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	fmt.Fprintln(s.errw, text)
 }
 
@@ -328,12 +340,25 @@ func (s *EventSink) ToolOutput() io.Writer {
 			// frames when the step ends.
 			s.toolOut = io.Discard
 		} else if s.opts.Plain {
-			s.toolOut = s.out
+			s.toolOut = lockedWriter{mu: &s.mu, w: s.out}
 		} else {
-			s.toolOut = NewGutter(s.out)
+			s.toolOut = lockedWriter{mu: &s.mu, w: NewGutter(s.out)}
 		}
 	}
 	return s.toolOut
+}
+
+// lockedWriter serializes live tool output with the sink's own lines, so
+// another goroutine's frame never lands inside a half-written chunk.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 func formatEventAttachSize(n int64) string {
