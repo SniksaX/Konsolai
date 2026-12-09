@@ -33,7 +33,11 @@ type Command struct {
 	Args     []Arg
 	Tree     func(*Env) []Choice
 	ReplOnly bool
-	Run      func(ctx context.Context, env *Env, args []string) int
+	// Hidden keeps a command out of /help, the page list, completion and the
+	// model's slash list; it still dispatches (v0.9.0 /effort, so the recorded
+	// listings stay as they were).
+	Hidden bool
+	Run    func(ctx context.Context, env *Env, args []string) int
 	// RunResult is the data path. When set, Dispatch renders the returned
 	// result through the terminal frontend and returns its exit code; the
 	// legacy Run stays for commands that are not migrated yet.
@@ -145,12 +149,24 @@ func (r *Registry) SlashLines() string {
 	}
 	var b strings.Builder
 	for _, c := range r.cmds {
+		if c.Hidden {
+			continue
+		}
 		fmt.Fprintf(&b, "/%s: %s\n", c.Name, c.Summary)
 	}
 	return b.String()
 }
 
-func (r *Registry) All() []Command { return r.cmds }
+// All lists the commands people see; hidden ones are left out.
+func (r *Registry) All() []Command {
+	out := make([]Command, 0, len(r.cmds))
+	for _, c := range r.cmds {
+		if !c.Hidden {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 func (r *Registry) Lookup(name string) *Command {
 	name = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(name)), "/")
@@ -212,6 +228,9 @@ func (r *Registry) suggest(name string) string {
 	best := ""
 	bestD := 3
 	for _, c := range r.cmds {
+		if c.Hidden {
+			continue
+		}
 		d := editDist(name, c.Name)
 		if d < bestD {
 			bestD = d
@@ -360,6 +379,8 @@ func Default() *Registry {
 		Command{Name: "remember", Usage: "remember [--project] \"<fact>\"", Summary: "Store a fact",
 			Args: []Arg{{Name: "fact", Help: "the fact to store", Required: true}}, Tree: rememberTree, Example: "/remember \"use gofmt\"", Run: runRemember, RunResult: rememberData},
 		Command{Name: "facts", Usage: "facts", Summary: "List remembered facts", Example: "/facts", RunResult: factsData},
+		Command{Name: "effort", Usage: "effort [low|medium|max]", Summary: "Set the effort of the next turn",
+			Example: "/effort max", ReplOnly: true, Hidden: true, Run: runEffort},
 		Command{Name: "agents", Usage: "agents", Summary: "List the read-only scouts of the last turn", Example: "/agents", RunResult: agentsData},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
 			Args: []Arg{{Name: "scope", Help: "user or project", Required: true}, {Name: "id", Help: "fact id", Required: true}},
