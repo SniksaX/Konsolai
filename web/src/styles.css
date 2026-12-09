@@ -1810,3 +1810,229 @@ pre.file-view__md-fence {
 .status-bar__meter-fill--80 { width: 80%; }
 .status-bar__meter-fill--90 { width: 90%; }
 .status-bar__meter-fill--100 { width: 100%; }
+
+/* v0.9.0 3b: top-bar agents chip and popover (theme variables only). */
+.topbar__agents {
+  position: relative;
+}
+
+.topbar__agents-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: var(--text-soft);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.topbar__agents-chip:hover,
+.topbar__agents-chip--open {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.topbar__agents-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.topbar__agents-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--accent-dim);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: agents-spin 900ms linear infinite;
+}
+
+@keyframes agents-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.topbar__agents-count {
+  white-space: nowrap;
+}
+
+.agents-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 70;
+  width: min(460px, 86vw);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.agents-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 320px;
+  overflow-y: auto;
+  outline: none;
+}
+
+.agents-popover__empty {
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+}
+
+.agents-popover__earlier {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 8px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.agents-popover__earlier:hover {
+  color: var(--text-soft);
+}
+
+.agent-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  color: var(--text-soft);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.agent-popover-row:hover,
+.agent-popover-row--older {
+  opacity: 0.85;
+}
+
+.agent-popover-row--active {
+  color: var(--text);
+  background: var(--panel-2);
+  border-color: var(--border-soft);
+}
+
+.agent-popover-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.agent-popover-row__name {
+  flex: none;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agent-popover-row__task,
+.agent-popover-row__line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.agent-popover-row__task {
+  flex: 0 1 auto;
+}
+
+.agent-popover-row__line {
+  flex: 1 1 40%;
+}
+
+.agent-popover-row__tokens,
+.agent-popover-row__time {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-popover-row__stop {
+  flex: none;
+  display: none;
+}
+
+.agent-popover-row:hover .agent-popover-row__stop,
+.agent-popover-row--active .agent-popover-row__stop,
+.agent-popover-row__stop:focus-visible {
+  display: inline-flex;
+}
+
+.agent-popover-row__chevron {
+  flex: none;
+  color: var(--faint);
+}
+
+.agent-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.agent-dot--running {
+  background: var(--accent);
+}
+
+.agent-dot--done {
+  background: var(--ok);
+}
+
+.agent-dot--failed {
+  background: var(--bad);
+}
+
+.agent-dot--stopped {
+  background: var(--muted);
+}
+
+.agent-dot--partial {
+  background: var(--warn);
+}
+
+.agent-dot--spinning {
+  animation: agent-dot-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes agent-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topbar__agents-spinner,
+  .agent-dot--spinning {
+    animation: none;
+  }
+}
