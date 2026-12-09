@@ -3529,30 +3529,6 @@ kbd.kbd {
   flex: none;
 }
 
-.agent-view {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 16px;
-}
-
-.agent-view__head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-view__back {
-  flex: none;
-}
-
-.agent-view__name {
-  font-weight: 600;
-}
-
 .agent-chat-line {
   margin: 4px 0;
   color: var(--muted);
