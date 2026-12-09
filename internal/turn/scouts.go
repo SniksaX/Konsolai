@@ -3,14 +3,19 @@ package turn
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
@@ -348,4 +353,135 @@ func (r *Runner) scoutNamesUsed(ctx context.Context, mem *memory.Guard, sessionI
 		}
 	}
 	return used
+}
+
+// ResumeStoredAgent runs one stored agent's follow-up on a fresh turn of its
+// session (group 3f). It replays the stored masked transcript, appends the new
+// user message, keeps the read-only scout tools, the stored model/effort and
+// the remaining token budget, and writes the merged transcript back to the
+// agent_runs row. The lead conversation is not touched: the caller runs it on
+// its own turn sink and the only store write is the agent-run update.
+func (r *Runner) ResumeStoredAgent(ctx context.Context, sessionID, cwd string, run store.AgentRun, text string, sink event.Sink) (scout.Result, error) {
+	if r == nil {
+		return scout.Result{}, errors.New("no runner")
+	}
+	prof := r.Profile
+	if !prof.AgentsOn() {
+		return scout.Result{}, errors.New("agents are disabled in this profile")
+	}
+	budget := prof.AgentsTokenBudget()
+	used := run.TokensIn + run.TokensOut
+	if budget > 0 && used >= budget {
+		return scout.Result{}, scout.ErrBudgetExhausted
+	}
+	modelName := strings.TrimSpace(run.Model)
+	if modelName == "" {
+		modelName = prof.AgentsModel()
+	}
+	client, err := r.storedAgentClient(modelName)
+	if err != nil {
+		return scout.Result{}, err
+	}
+	root, base := repo.Root(cwd), cwd
+	guard, err := safety.NewAt(root, base)
+	if err != nil {
+		return scout.Result{}, err
+	}
+	history, _ := unmarshalTranscript(run.Transcript)
+	cfg := r.scoutBase(scout.Config{
+		Guard:       guard,
+		Files:       func(ctx context.Context) ([]string, error) { return repo.Files(ctx, root) },
+		Sink:        sink,
+		MaxSteps:    prof.MaxStepsFor("lookup"),
+		Temperature: prof.TemperatureFor("lookup"),
+		History:     history,
+		ID:          run.Agent,
+		Task:        text,
+		Model:       modelName,
+		Effort:      run.Effort,
+	}, agent.Model{Name: modelName, ID: modelName, Role: "main", Remote: prof.ModelRemote(modelName)})
+	cfg.Budget = budget - used
+	if budget <= 0 {
+		cfg.Budget = 0
+	}
+	cfg.Client = client
+	res := scout.Run(ctx, cfg)
+
+	// The follow-up adds to the stored run: merge transcript and tokens, keep
+	// the row's original start, then update the existing row (best-effort).
+	res.Transcript = append(append([]llm.Message(nil), history...), res.Transcript...)
+	res.TokensIn += run.TokensIn
+	res.TokensOut += run.TokensOut
+	res.StartedAt = run.StartedAt
+	if res.ID == "" {
+		res.ID = run.Agent
+	}
+	if res.CallID == "" {
+		res.CallID = run.ToolCallID
+	}
+	r.updateStoredAgentRun(ctx, sessionID, run.Turn, res)
+	return res, nil
+}
+
+// storedAgentClient builds the client of the model one stored agent ran on.
+func (r *Runner) storedAgentClient(name string) (*llm.Client, error) {
+	prof := r.Profile
+	if name == "" {
+		name = prof.AgentsModel()
+	}
+	if name == strings.TrimSpace(prof.Roles.Main) && r.Client != nil {
+		return r.Client.Child(), nil
+	}
+	m, ok := prof.Models[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown model %s", name)
+	}
+	c := llm.New(m.Endpoint, m.Model)
+	applyModelOptions(c, prof, name)
+	c.SetIdleTimeout(time.Duration(prof.LLM.IdleTimeoutSeconds) * time.Second)
+	c.SetThinkKwargs(m.ThinkingKwargs)
+	if m.Context > 0 {
+		c.PinContext(m.Context)
+	}
+	c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
+	c.SetRuntime(r.Runtime)
+	c.SetConcurrency(config.ParallelDefaultFor(m.Endpoint))
+	c.SetMaxParallel(prof.EndpointParallel(m.Endpoint))
+	c.SetStickySlots(prof.StickySlotsMode())
+	c.AsAgent()
+	return c, nil
+}
+
+// updateStoredAgentRun writes the merged transcript back to agent_runs through
+// the optional session capability; a failure never changes the live run.
+func (r *Runner) updateStoredAgentRun(ctx context.Context, sessionID string, turnNo int, res scout.Result) {
+	if r.Mem == nil || sessionID == "" {
+		return
+	}
+	svc := r.Mem.Service()
+	updater, ok := svc.(agentRunTranscriptUpdater)
+	if !ok {
+		return
+	}
+	ictx, cancel := r.Mem.Isolated(ctx)
+	defer cancel()
+	row := agentRunRow(turnNo, res)
+	if len(res.Transcript) > 0 {
+		if raw, err := json.Marshal(res.Transcript); err == nil {
+			row.Transcript = raw
+		}
+	}
+	_ = updater.UpdateAgentRunTranscript(ictx, sessionID, turnNo, res.ID, row)
+}
+
+// unmarshalTranscript decodes one stored masked transcript.
+func unmarshalTranscript(raw []byte) ([]llm.Message, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out []llm.Message
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
