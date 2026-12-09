@@ -298,7 +298,7 @@ func TestAnswerResumeDropsUnansweredToolCalls(t *testing.T) {
 		{Role: "assistant", Content: "Writing now.", ToolCalls: toolCallJSON(t, fakeCall("call_1", "write_file", `{"path":"a.txt","content":"a"}`))},
 		{Role: "tool", Content: "wrote a.txt", ToolCallID: "call_1"},
 	})
-	res := r.RunTurn(ctx, Request{Text: "why did that fail?", Intent: "answer", Effort: "low", Yes: true, Cwd: cwd, ResumeSession: sid})
+	res := r.RunTurn(ctx, Request{Text: "why did that fail?", Intent: "answer", RouterEffort: "low", Yes: true, Cwd: cwd, ResumeSession: sid})
 	if len(fd.violations) > 0 {
 		t.Fatalf("the answer turn sent assistant tool_calls without replies:\n%s", fd.evidence())
 	}
