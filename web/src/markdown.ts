@@ -64,6 +64,37 @@ export function stripTags(value: string): string {
   return value.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "");
 }
 
+/**
+ * previewText is the ONE one-line preview of markdown-ish text (WEB-33 group
+ * 3f): it strips the markers that must never leak into a one-line label or
+ * tooltip (**, *, __, _, `, #, blockquotes, list dashes and numbers, images and
+ * link targets), collapses whitespace and truncates with an ellipsis. Full
+ * answers still go through answerHtmlFromMarkdown/MarkdownBlock.
+ */
+export function previewText(value: unknown, limit = 120): string {
+  let text = typeof value === "string" ? value : "";
+  if (text.trim().length === 0) {
+    return "";
+  }
+  text = text.replace(/\r\n?/g, "\n");
+  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  text = text.replace(/```[A-Za-z0-9_+-]*\n?/g, "");
+  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, "");
+  text = text.replace(/^\s{0,3}>\s?/gm, "");
+  text = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "");
+  text = text.replace(/^\s*[-*_]{3,}\s*$/gm, "");
+  text = text.replace(/(\*\*|__)(.*?)\1/g, "$2");
+  text = text.replace(/(\*|_)(.*?)\1/g, "$2");
+  text = text.replace(/~~(.*?)~~/g, "$1");
+  text = text.replace(/`([^`]*)`/g, "$1");
+  text = text.replace(/\s+/g, " ").trim();
+  if (text.length <= limit) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
+}
+
 /** plainText converts sanitized answer HTML to the text a Copy button sends. */
 export function plainText(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) {
@@ -467,4 +498,96 @@ export function linkifyFileRefsInHtml(html: unknown, root: unknown, resolve?: Fi
   }
   output = tokens.join("");
   return output;
+}
+
+/** answerHtmlFromMarkdown renders agent-owned plain markdown (final summary,
+ *  generated answer, warning text) as the same sanitised HTML shape the lead
+ *  Answer panel consumes: escaped text, paragraphs, fenced code blocks, inline
+ *  code and bold. Lead answers keep their server markdown HTML unchanged. */
+export function answerHtmlFromMarkdown(text: unknown): string {
+  const value = typeof text === "string" ? text : "";
+  if (value.trim().length === 0) {
+    return "";
+  }
+  const escape = (part: string): string =>
+    part.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = (part: string): string =>
+    escape(part)
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/(\*\*|__)([^*_]+)\1/g, "<strong>$2</strong>")
+      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/(\*|_)([^*_]+)\1/g, "<em>$2</em>")
+      .replace(/\n/g, "<br/>");
+  const lines = value.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let paragraph: string[] = [];
+  const flushParagraph = (): void => {
+    if (paragraph.length === 0) {
+      return;
+    }
+    const body = paragraph.join(" ").trim();
+    if (body.length > 0) {
+      out.push(`<p>${inline(body)}</p>`);
+    }
+    paragraph = [];
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] as string;
+    const fence = /^\s*```([A-Za-z0-9_+-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      flushParagraph();
+      const code: string[] = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index] as string)) {
+        code.push(lines[index] as string);
+        index += 1;
+      }
+      const language = fence[1] ?? "";
+      const languageClass = language.length > 0 ? ` class="language-${escape(language)}"` : "";
+      out.push(`<pre><code${languageClass}>${escape(code.join("\n"))}</code></pre>`);
+      continue;
+    }
+    const heading = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(line);
+    if (heading !== null) {
+      flushParagraph();
+      out.push(`<h3>${inline((heading[2] ?? "").trim())}</h3>`);
+      continue;
+    }
+    if (/^\s{0,3}([-*_])\1{2,}\s*$/.test(line)) {
+      flushParagraph();
+      out.push("<hr/>");
+      continue;
+    }
+    if (/^\s{0,3}>\s?/.test(line)) {
+      flushParagraph();
+      const quote: string[] = [];
+      while (index < lines.length && /^\s{0,3}>\s?/.test(lines[index] as string)) {
+        quote.push((lines[index] as string).replace(/^\s{0,3}>\s?/, ""));
+        index += 1;
+      }
+      index -= 1;
+      out.push(`<blockquote>${inline(quote.join(" "))}</blockquote>`);
+      continue;
+    }
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) {
+      flushParagraph();
+      const items: string[] = [];
+      while (index < lines.length && /^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[index] as string)) {
+        items.push((lines[index] as string).replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""));
+        index += 1;
+      }
+      index -= 1;
+      out.push(`<ul>${items.map((item) => `<li>${inline(item.trim())}</li>`).join("")}</ul>`);
+      continue;
+    }
+    if (line.trim().length === 0) {
+      flushParagraph();
+      continue;
+    }
+    paragraph.push(line.trim());
+  }
+  flushParagraph();
+  return out.join("");
 }
