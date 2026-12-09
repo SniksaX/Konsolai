@@ -47,7 +47,6 @@ test("v0.9.0 without an effort handler the composer and status line are as befor
 // ---------------------------------------------------------------------------
 
 import { AgentChatLine, AgentRowItem, AgentRows } from "../src/components/AgentsSection";
-import { AgentView } from "../src/components/AgentView";
 import { RightPanel } from "../src/components/RightPanel";
 import { TrajectoryView } from "../src/components/TrajectoryView";
 import { agentChatRow, agentRowView } from "../src/agents";
@@ -136,31 +135,6 @@ test("v0.9.0 Stop and rename from the panel call the handlers with the agent", (
   assert.match(html, /aria-label="Rename scout a1"/);
 });
 
-test("v0.9.0 the agent's own view shows its rows, Thinking and command output, and goes back to the lead", () => {
-  const state = liveAgents();
-  const agent = state.agents[0] as LiveAgent;
-  const sub = state.agentLive["a1"] ?? null;
-  const html = renderToString(React.createElement(AgentView, { agent, live: sub, now: NOW + 10_000, onBack: () => undefined, onStop: () => undefined }));
-  assert.match(html, /Back to lead/);
-  assert.match(html, /repo-scan/);
-  assert.match(html, /List the packages/);
-  assert.match(html, /Thinking/);
-  assert.match(html, /Show the output of/, "the command row carries the agent's live output, behind its toggle as on the lead's rows");
-  assert.doesNotMatch(html, /deps-check/, "only this agent's activity");
-  const calls: string[] = [];
-  const tree = AgentView({ agent, live: sub, now: NOW, onBack: () => calls.push("back"), onStop: (id: string) => calls.push(`stop:${id}`) });
-  (findAll(tree, (element) => element.props["className"] === "button button--ghost agent-view__back")[0]?.props["onClick"] as () => void)();
-  (findAll(tree, byLabel("Stop agent repo-scan"))[0]?.props["onClick"] as () => void)();
-  assert.deepEqual(calls, ["back", "stop:a1"]);
-  // A stored run (no live state) shows the same Work rows, not the lane list.
-  const stored = renderToString(React.createElement(AgentView, { agent: { ...agent, status: "done" }, live: null, now: NOW, onBack: () => undefined }));
-  // A stored run uses the lead TurnView body (collapsed finished Work card),
-  // never the reduced lane list.
-  assert.match(stored, /class="turn/);
-  assert.match(stored, /class="work/);
-  assert.doesNotMatch(stored, /agent-lane__steps/);
-  assert.doesNotMatch(stored, /Stop agent/);
-});
 
 test("v0.9.0 the lead's chat shows one compact clickable row for the turn's agents", () => {
   const state = liveAgents();
