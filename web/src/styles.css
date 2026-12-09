@@ -2036,3 +2036,53 @@ pre.file-view__md-fence {
     animation: none;
   }
 }
+
+
+/* v0.9.0 3b: RightPanel's compact mirror of the popover rows, plus inline rename. */
+.agent-mirror {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agent-mirror__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agent-popover-row__rename {
+  flex: none;
+  display: none;
+}
+
+.agent-popover-row:hover .agent-popover-row__rename,
+.agent-popover-row--active .agent-popover-row__rename,
+.agent-popover-row__rename:focus-visible {
+  display: inline-flex;
+}
+
+.agent-popover-row__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-popover-row__rename-input {
+  width: 9ch;
+  min-width: 0;
+  padding: 2px 5px;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.agent-popover-row__rename-save,
+.agent-popover-row__rename-cancel {
+  flex: none;
+}
