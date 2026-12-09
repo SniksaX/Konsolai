@@ -187,6 +187,9 @@ func (s *Store) DeleteRegenerateTail(ctx context.Context, profile, id string) (R
 	if err := deleteAgentRunsFromTurn(ctx, tx, sessionID, lastTurn); err != nil {
 		return RegenerateCounts{}, err
 	}
+	if err := deleteAgentTasksFromTurn(ctx, tx, sessionID, lastTurn); err != nil {
+		return RegenerateCounts{}, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return RegenerateCounts{}, fmt.Errorf("store: regenerate tail: commit: %w", err)
