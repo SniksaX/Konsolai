@@ -74,6 +74,9 @@ type liveTurn struct {
 	// scoutRename renames one agent of the session (v0.9.0); nil while the
 	// turn offers no scouts.
 	scoutRename func(agent, name string) (string, error)
+	// scoutMessage sends one follow-up message to an agent of this turn (the
+	// agent chat, group 3e); nil while the turn offers no scouts.
+	scoutMessage func(agent, text string) error
 }
 
 // activeTurnJSON is the discovery view of the one running turn. It is served by
