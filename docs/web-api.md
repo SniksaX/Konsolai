@@ -381,9 +381,13 @@ Session detail. `GET /api/sessions/{id}` adds `agent_runs` when the session has 
 "agent_runs": [{"agent": "a1", "call_id": "…", "turn": 1, "task": "…", "status": "done", "model": "…",
   "tokens_in": 0, "tokens_out": 0, "started_at": "RFC3339", "ended_at": "RFC3339", "duration_ms": 0,
   "summary": "…", "error": "…",
-  "steps": [{"call_id": "…", "tool": "search", "target": "…", "path": "…", "arguments": "…", "ok": true, "result_preview": "…"}]}]
+  "steps": [{"call_id": "…", "tool": "search", "target": "…", "path": "…", "arguments": "…", "ok": true, "result_preview": "…"}],
+  "transcript": [{"role": "user", "content": "…"}, {"role": "assistant", "content": "…",
+    "tool_calls": [{"id": "…", "type": "function", "function": {"name": "read_file", "arguments": "…"}}]},
+    {"role": "tool", "content": "…", "tool_call_id": "…"}]}]
 ```
-`ended_at` and `duration_ms` are `null` while unknown; `error` is omitted when empty. `steps` are built from the stored scout transcript with the same target and path rules as live rows, so a reloaded page shows the same Details rows and Trajectory lanes as the live turn. Scout runs are stored in the `agent_runs` table (migration `0018_agent_runs.sql`), one row per scout, linked to the session and turn. They never appear in `messages`, `actions`, `turns` or `turn_stats`, are not resumed and are not touched by `/undo`; the main agent's `scout` call is an ordinary action. Deleting or clearing a session deletes its scout runs, and regenerating a turn deletes the scout runs of that turn and later ones.
+`ended_at` and `duration_ms` are `null` while unknown; `error` is omitted when empty. `steps` are built from the stored scout transcript with the same target and path rules as live rows, so a reloaded page shows the same Details rows and Trajectory lanes as the live turn.
+`transcript` (additive, v0.9.0) is the stored masked `llm.Message` array of the scout run, so a reloaded page rebuilds the same v0.8.3 Work rows (tool calls, tool results, narration and command blocks) the live turn showed; it is omitted when the run stored no transcript. The block is masked again on the way out and bounded with the session-detail caps: at most the newest 200 messages, 8 KiB per message body, 4 KiB per tool-call arguments, and the whole block at most 256 KiB (the oldest messages are dropped beyond that, the newest message is always kept). The stored row is not changed. Scout runs are stored in the `agent_runs` table (migration `0018_agent_runs.sql`), one row per scout, linked to the session and turn. They never appear in `messages`, `actions`, `turns` or `turn_stats`, are not resumed and are not touched by `/undo`; the main agent's `scout` call is an ordinary action. Deleting or clearing a session deletes its scout runs, and regenerating a turn deletes the scout runs of that turn and later ones.
 
 Commands. `/agents` is a Data command: it lists the scouts of the running turn, or of the latest turn of the most recent session when none runs, with status, tokens, time and task.
 
