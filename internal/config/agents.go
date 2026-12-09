@@ -3,6 +3,9 @@ package config
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
+
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // Agents configures read-only scout agents (v0.8). Scouts are off by default:
@@ -44,6 +47,35 @@ func (c Config) AgentsMaxParallel() int {
 		return c.Agents.MaxParallel
 	}
 	return 0
+}
+
+// maxConcurrentNoted is set once the deprecation of
+// models.<name>.max_concurrent has been logged in this process.
+var maxConcurrentNoted atomic.Bool
+
+// EndpointParallel is the configured request limit of one endpoint:
+// agents.max_parallel when set, else the smallest models.<name>.max_concurrent
+// among the models on that endpoint (deprecated: one trace line per process
+// says so). 0 leaves the limit to the server's slot count, then the host
+// default (ParallelDefaultFor).
+func (c Config) EndpointParallel(endpoint string) int {
+	if n := c.AgentsMaxParallel(); n > 0 {
+		return n
+	}
+	want := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	least := 0
+	for _, m := range c.Models {
+		if m.MaxConcurrent <= 0 || strings.TrimRight(strings.TrimSpace(m.Endpoint), "/") != want {
+			continue
+		}
+		if least == 0 || m.MaxConcurrent < least {
+			least = m.MaxConcurrent
+		}
+	}
+	if least > 0 && maxConcurrentNoted.CompareAndSwap(false, true) {
+		trace.Warn("config", "models.<name>.max_concurrent is deprecated; set agents.max_parallel", "limit", least)
+	}
+	return least
 }
 
 // ParallelDefaultFor is the endpoint limit used when agents.max_parallel is
