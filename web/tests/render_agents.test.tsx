@@ -9,8 +9,8 @@ import { AgentLanes, AgentRows } from "../src/components/AgentsSection";
 import type { AgentLane, AgentRowView } from "../src/agents";
 
 const ROWS: readonly AgentRowView[] = [
-  { id: "a1", name: "", title: "find main", status: "done", statusLabel: "done", elapsedMs: 2000, tokens: 150, steps: 2, canStop: false, stopping: false, canRename: false },
-  { id: "a2", name: "", title: "list files", status: "running", statusLabel: "running", elapsedMs: 900, tokens: 0, steps: 1, canStop: true, stopping: false, canRename: false },
+  { id: "a1", name: "", title: "find main", status: "done", statusLabel: "done", elapsedMs: 2000, tokens: 150, steps: 2, canStop: false, stopping: false, canRename: false, effort: "", step: "" },
+  { id: "a2", name: "", title: "list files", status: "running", statusLabel: "running", elapsedMs: 900, tokens: 0, steps: 1, canStop: true, stopping: false, canRename: false, effort: "", step: "" },
 ];
 
 test("v0.8 AgentRows: one row per scout, Stop only on the running one", () => {
