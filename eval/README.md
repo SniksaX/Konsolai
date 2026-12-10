@@ -61,7 +61,7 @@ paths, every expected path exists in the fetched corpus, allowed strata
 when fewer than 10 candidate files exist in a query's top-level scope (that
 query is then trivially easy to retrieve). It exits non-zero on any error.
 
-\`go run ./cmd/eval-validate -final\` requires exactly 50 rows and at least two
+`go run ./cmd/eval-validate -final` requires exactly 50 rows and at least two
 test rows in every stratum.
 
 ## Honesty notes
