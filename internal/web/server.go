@@ -797,10 +797,17 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		"approval_mode": sess.ApprovalMode,
 		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
+
 		"actions": pageActionRows(acts, sess.CWD), "file_changes": pageFileChangeRows(changes),
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
+	// Group 4: the additive agent task board is present only for a session
+	// that actually spawned agents, so old session details (and the frozen
+	// live-API fixtures) keep their exact bytes.
+	if tasks := s.sessionAgentTasks(r.Context(), id); len(tasks) > 0 {
+		detail["agent_tasks"] = tasks
+	}
 	if reason := strings.TrimSpace(sess.LastReason); reason != "" {
 		detail["last_reason"] = reason
 	}
