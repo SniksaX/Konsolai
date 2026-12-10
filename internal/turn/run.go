@@ -703,7 +703,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			scoutNames = []string{scout.ToolName}
 		}
 		if board != nil {
-			scoutNames = append(scoutNames, scout.SpawnToolName, scout.WaitToolName)
+			// Group 4: the blocking scout is replaced in the offered list by the
+			// non-blocking agent tools; it stays registered (hidden from the
+			// specs below) so recorded scout calls/tests still decode.
+			scoutNames = []string{scout.SpawnToolName, scout.WaitToolName}
 		}
 		cfg := agent.Config{
 			Client:            client,
@@ -752,7 +755,17 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		switch dec.Intent {
 		case intent.Lookup:
-			cfg.Tools = reg.Named(append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)...)
+			// Group 4: include the legacy scout in the registry so an old
+			// recorded call still decodes, but hide it from the offered specs
+			// when the board replaced it.
+			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)
+			if board != nil {
+				names = append(names, scout.ToolName)
+			}
+			cfg.Tools = reg.Named(names...)
+			if board != nil {
+				cfg.Tools = cfg.Tools.Hide(scout.ToolName)
+			}
 			cfg.Prompt = agent.LookupPrompt + "\n" + lang + sub
 			cfg.MaxSteps = plan.steps(r.Profile, "lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
@@ -770,6 +783,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.MaxSteps = plan.steps(r.Profile, "act")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("act", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
+		}
+		// Group 4: on every intent the legacy blocking scout is hidden from the
+		// offered specs while the non-blocking board tools take its place.
+		if board != nil && dec.Intent != intent.Lookup {
+			cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 		}
 		// v0.8.2: the main agent of an act or build turn may ask one clarifying
 		// question before its plan; scouts and lookup or answer turns never can.
