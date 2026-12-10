@@ -639,6 +639,13 @@ export function SpawnEventRow({
   if (spawn.elapsedMs !== null) {
     meta.push(formatMs(spawn.elapsedMs));
   }
+  // v0.10.0: the task the agent worked and the tasks it waited for.
+  if (spawn.taskId.length > 0) {
+    meta.push(`task ${previewMarkdown(spawn.taskId, 24)}`);
+  }
+  if (spawn.dependsOn.length > 0) {
+    meta.push(`after ${previewMarkdown(spawn.dependsOn.join(", "), 60)}`);
+  }
   return (
     <li data-spawn-agent={spawn.agent}>
       <button
