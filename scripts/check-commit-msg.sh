@@ -42,6 +42,8 @@ declare -A allow_long=(
 	# Split in two: the full hash contains a digit run the machine denylist test
 	# matches (internal/commands/machine_test.go).
 	[d26eb491db2d9f8db8beaa92037978a1ab9"5010"6]=1
+	# a73bd27: 75-char title, kept for history (append-only, no amend).
+	[a73bd27ba9272f50f1cc5b28a478b2957469155d]=1
 )
 
 # check_line <first line> <who> <line cap: 1|0> <title cap: 1|0>: prints the
