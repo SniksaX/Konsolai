@@ -280,6 +280,27 @@ func (r *Registry) Map(fn func(Tool) Tool) *Registry {
 	return &Registry{tools: list, byName: byName}
 }
 
+// Hide keeps the named tool callable but removes it from the offered specs
+// (group 4: the legacy blocking scout stays decodable for old calls, yet the
+// model no longer sees it when the non-blocking agent tools are offered).
+func (r *Registry) Hide(name string) *Registry {
+	if r == nil {
+		return r
+	}
+	list := make([]Tool, 0, len(r.tools))
+	for _, t := range r.tools {
+		if t.Spec().Function.Name == name {
+			continue
+		}
+		list = append(list, t)
+	}
+	byName := make(map[string]Tool, len(r.byName))
+	for k, v := range r.byName {
+		byName[k] = v
+	}
+	return &Registry{tools: list, byName: byName}
+}
+
 // Replace swaps the named tool, keeping its place in the offered order (no
 // tool is added: a missing name is a no-op). It is used to wrap finish with the
 // lead's agent-task guard.
