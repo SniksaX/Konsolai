@@ -221,6 +221,8 @@ export interface SessionDetail {
   readonly turn_stats?: TurnStatsDetail | null;
   /** v0.8: the session's stored read-only scouts (read with readAgentRuns). */
   readonly agent_runs?: readonly unknown[];
+  /** v0.10.0 group 4: the session's task board (read with readAgentTasks). */
+  readonly agent_tasks?: readonly unknown[];
   /** 0.7.1: stats of every loaded turn, keyed by user_seq. */
   readonly turns?: readonly TurnStatsDetail[];
   /**
@@ -631,6 +633,8 @@ export type WireEventType =
   | "model_call"
   | "agent_started"
   | "agent_ended"
+  | "agent_spawn"
+  | "agent_wait"
   | "reasoning_delta"
   | "plan_progress";
 
@@ -656,6 +660,8 @@ export interface StreamEventMap {
   readonly model_call: ModelCallData;
   readonly agent_started: AgentStartedData;
   readonly agent_ended: AgentEndedData;
+  readonly agent_spawn: AgentSpawnData;
+  readonly agent_wait: AgentWaitData;
   readonly reasoning_delta: ReasoningDeltaData;
   readonly plan_progress: PlanProgressData;
   readonly question: QuestionData;
@@ -666,11 +672,29 @@ export interface StreamEventMap {
 /** v0.8.3: a plan step's status; step is its 1-based index in plan.steps. */
 export type PlanStepStatus = "in_progress" | "done" | "failed" | "skipped";
 
+/** v0.10.0 group 4: an agent_spawn frame (additive; the board data itself is
+ *  read from the session-detail agent_tasks rows). */
+export interface AgentSpawnData {
+  readonly agent?: string;
+  readonly task?: string;
+  readonly depends_on?: readonly string[];
+}
+
+/** v0.10.0 group 4: an agent_wait frame (a task waiting on a dependency). */
+export interface AgentWaitData {
+  readonly agent?: string;
+  readonly task?: string;
+  readonly on?: string;
+}
+
 export interface PlanProgressData {
   readonly step: number;
   readonly status: PlanStepStatus;
   /** The call's short description, masked. */
   readonly note?: string;
+  /** v0.10.0: the agent/task id that worked this plan step (additive). */
+  readonly agent?: string;
+  readonly task?: string;
   /** The server's frame time (RFC 3339). */
   readonly started_at?: string;
 }
@@ -680,6 +704,9 @@ export interface ActivePlanStep {
   readonly step: number;
   readonly status: PlanStepStatus;
   readonly note?: string;
+  /** v0.10.0 additive: the agent/task id that worked this plan step. */
+  readonly agent?: string;
+  readonly task?: string;
   readonly started_at?: string;
   readonly ended_at?: string;
 }
@@ -1040,4 +1067,36 @@ export interface AboutResponse {
   readonly state_path: string;
   readonly secrets_path: string;
   readonly database_url_set: boolean;
+}
+
+/** One task of the v0.10.0 agent task board (session-detail agent_tasks row). */
+export type AgentTaskStatus = "pending" | "running" | "done" | "failed" | "blocked" | "cancelled";
+
+export interface AgentTask {
+  /** The stored row id. */
+  readonly id: number;
+  /** The short task key ("t1") the board and plan steps name. */
+  readonly key: string;
+  /** The lead turn that created the task. */
+  readonly turn: number;
+  readonly title: string;
+  readonly brief: string;
+  /** The owning agent id ("a1"). */
+  readonly owner: string;
+  readonly effort: string;
+  readonly targets: readonly string[];
+  /** Keys of the tasks this one waits for ("t1"). */
+  readonly dependsOn: readonly string[];
+  readonly acceptance: string;
+  readonly status: AgentTaskStatus;
+  /** The agent_runs row that worked the task, when linked. */
+  readonly agentRunID: number | null;
+  /** Prompt + completion tokens of the owner's run, when the server reports it. */
+  readonly tokens: number;
+}
+
+/** One optional task attribution a plan_progress report may carry (additive). */
+export interface PlanProgressTaskLink {
+  readonly agent?: string;
+  readonly task?: string;
 }
