@@ -99,7 +99,7 @@ func TestEffortGatesScouts(t *testing.T) {
 			t.Fatal("no main call")
 		}
 		for _, name := range model.mainTools[0] {
-			if name == "scout" {
+			if name == "agent_spawn" {
 				return true
 			}
 		}
