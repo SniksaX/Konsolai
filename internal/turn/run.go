@@ -615,6 +615,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return rag.SearchTune(ctx, mem.Store(), r.Embed, r.Embed, r.Profile.Name, projectID, query, scope, k, rag.TuneFrom(r.Profile))
 	}
 	var scouts *scout.Turn
+	var board *scout.Board
 	defer r.endScouts()
 	// The turn's scratch directory (run_shell cwd "scratch"): created on first
 	// use under the OS temp dir, removed when the turn ends.
@@ -679,10 +680,30 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			base.Budget, base.Effort = plan.agentBudget, plan.preset
 			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
 		}
+		// Group 4: the non-blocking task board runs alongside the legacy scout
+		// turn; it adds agent_spawn/agent_wait and guards finish, so the lead
+		// keeps working while its agents do.
+		if board == nil && r.Profile.AgentsOn() && plan.agents {
+			base := r.scoutBase(scout.Config{
+				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
+				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx),
+			}, r.servingModel(ctx, client, "main"))
+			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			board = r.beginTaskBoard(ctx, base, mem, sessionID)
+			reg = reg.Add(board.Tools()...)
+			if finish, ok := reg.Get("finish"); ok {
+				reg = reg.Replace("finish", scout.FinishTool(finish, board))
+			}
+		}
 		var scoutNames []string
 		if scouts != nil {
 			reg = reg.Add(scouts.Tool())
 			scoutNames = []string{scout.ToolName}
+		}
+		if board != nil {
+			scoutNames = append(scoutNames, scout.SpawnToolName, scout.WaitToolName)
 		}
 		cfg := agent.Config{
 			Client:            client,
@@ -704,6 +725,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Err:               r.errw(),
 			Plain:             req.Plain,
 			HideStats:         !r.Profile.ShowStatsLine(),
+			StepHandoff:       stepHandoff(board),
 			Sink:              r.Sink,
 			Task:              string(dec.Task),
 			Stats:             &agent.Stats{},
