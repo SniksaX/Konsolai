@@ -1,0 +1,7 @@
+{
+  "url": "https://github.com/prometheus/client_golang.git",
+  "tag": "v1.25.0",
+  "commit": "d143d67c2269edf5bd657ce5960b1196a914864c",
+  "license": "Apache-2.0",
+  "date": "2026-12-10"
+}
