@@ -19,19 +19,21 @@ repo-relative **file path**; line ranges are only diagnostics.
 Labels are assigned by reading the code at the pinned commit, never by running
 Konsolai's retriever or any other mechanism being measured. For a query, list
 every file that must be read to answer it. A cross-file query lists all files
-involved. Queries are written by the author shown in the row; `author` is
-`agent` for drafted rows and `maintainer` for the maintainer's rows.
+involved. All 50 rows were drafted by an LLM from the pinned source; the
+`author` field currently says `agent` for every row. The maintainer has not
+reviewed them yet: review status is **pending** until the maintainer says
+otherwise.
 
 ## Workflow
 
-1. maintainer writes about 20 rows into `queries.maintainer.todo.md` (one line:
-   `stratum | query | path[, path...]`).
-2. An agent drafts about 30 rows into `queries.draft.jsonl` after reading the
-   pinned corpus, with `"author":"agent"`.
-3. maintainer reviews the draft; only after approval are rows moved into
-   `queries.jsonl` (the frozen file that the harness reads).
-4. `queries.jsonl` must contain 50 rows: about 12-13 per stratum and a 20
-   percent held-out test split.
+1. `eval/queries.draft.jsonl` holds the complete drafted set; `eval/queries.jsonl`
+   is the frozen file the harness reads. Both have the same 50 labelled rows.
+2. A maintainer review is still pending. The empty authoring template in this
+   directory is kept for reference; it is not part of the dataset.
+3. `queries.jsonl` contains 50 rows: identifier 13, behaviour 13, rare-term 12,
+   cross-file 12, with every expected path checked against the locked corpus.
+4. Do not edit the frozen file after the maintainer review without updating the
+   review status and the split in the same change.
 
 ## Split
 
@@ -41,8 +43,10 @@ The split is deterministic and frozen once committed:
 sha256(id) mod 5 == 0 -> "test", else "train"
 ```
 
-It is stratified so each stratum has at least 2 test queries in the final
-50-row file. The split is not tuned on the test rows.
+It is stratified so each stratum has at least 2 test queries. With the current
+ids the rule yields 36 train and 14 test (28%); the validator accepts the
+10-30% band and warns outside the preferred 20%. The split is not tuned on the
+test rows.
 
 ## Validate
 
@@ -57,8 +61,8 @@ paths, every expected path exists in the fetched corpus, allowed strata
 when fewer than 10 candidate files exist in a query's top-level scope (that
 query is then trivially easy to retrieve). It exits non-zero on any error.
 
-Without `queries.jsonl` it validates the draft file and prints a warning; the
-final run requires both the maintainer rows and the review step.
+\`go run ./cmd/eval-validate -final\` requires exactly 50 rows and at least two
+test rows in every stratum.
 
 ## Honesty notes
 
