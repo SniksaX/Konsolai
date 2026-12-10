@@ -17,6 +17,10 @@ export interface TodoItem {
   readonly durationMs: number | null;
   /** The tool call id of the first row the step ran, for the jump. */
   readonly firstCallId?: string;
+  /** v0.10.0 additive: the agent id that worked this plan step. */
+  readonly agent?: string;
+  /** v0.10.0 additive: the task key/id that worked this plan step. */
+  readonly task?: string;
 }
 
 export interface TodoView {
@@ -87,6 +91,8 @@ export function todoView(
       text,
       status,
       ...(report?.note !== undefined ? { note: report.note } : {}),
+      ...(report?.agent !== undefined ? { agent: report.agent } : {}),
+      ...(report?.task !== undefined ? { task: report.task } : {}),
       durationMs,
       ...(first !== undefined ? { firstCallId: first.id } : {}),
     };
