@@ -279,3 +279,26 @@ func (r *Registry) Map(fn func(Tool) Tool) *Registry {
 	}
 	return &Registry{tools: list, byName: byName}
 }
+
+// Replace swaps the named tool, keeping its place in the offered order (no
+// tool is added: a missing name is a no-op). It is used to wrap finish with the
+// lead's agent-task guard.
+func (r *Registry) Replace(name string, tool Tool) *Registry {
+	if r == nil || tool == nil {
+		return r
+	}
+	list := make([]Tool, len(r.tools))
+	copy(list, r.tools)
+	byName := make(map[string]Tool, len(r.byName))
+	for k, v := range r.byName {
+		byName[k] = v
+	}
+	for i, existing := range list {
+		if existing.Spec().Function.Name == name {
+			list[i] = tool
+			byName[name] = tool
+			return &Registry{tools: list, byName: byName}
+		}
+	}
+	return r
+}
