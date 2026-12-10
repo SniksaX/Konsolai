@@ -265,7 +265,9 @@ func TestScoutOfferedForLookup(t *testing.T) {
 	if len(model.mainTools) == 0 {
 		t.Fatal("no main call")
 	}
-	want := sortedJoin(matrixLook + " scout")
+	// Group 4: the lookup list also offers the non-blocking agent task tools
+	// while the legacy scout tool stays readable for old sessions.
+	want := sortedJoin(matrixLook + " scout agent_spawn agent_wait")
 	if got := strings.Join(model.mainTools[0], " "); got != want {
 		t.Fatalf("lookup tools\n got %q\nwant %q", got, want)
 	}
