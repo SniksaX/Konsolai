@@ -1,4 +1,4 @@
-# Siraj's query authoring sheet
+# maintainer's query authoring sheet
 
 Write about 20 hand-labelled queries, one per line as plain text:
 
