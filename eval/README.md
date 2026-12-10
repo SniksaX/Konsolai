@@ -20,15 +20,15 @@ Labels are assigned by reading the code at the pinned commit, never by running
 Konsolai's retriever or any other mechanism being measured. For a query, list
 every file that must be read to answer it. A cross-file query lists all files
 involved. Queries are written by the author shown in the row; `author` is
-`agent` for drafted rows and `siraj` for the maintainer's rows.
+`agent` for drafted rows and `maintainer` for the maintainer's rows.
 
 ## Workflow
 
-1. Siraj writes about 20 rows into `queries.siraj.todo.md` (one line:
+1. maintainer writes about 20 rows into `queries.maintainer.todo.md` (one line:
    `stratum | query | path[, path...]`).
 2. An agent drafts about 30 rows into `queries.draft.jsonl` after reading the
    pinned corpus, with `"author":"agent"`.
-3. Siraj reviews the draft; only after approval are rows moved into
+3. maintainer reviews the draft; only after approval are rows moved into
    `queries.jsonl` (the frozen file that the harness reads).
 4. `queries.jsonl` must contain 50 rows: about 12-13 per stratum and a 20
    percent held-out test split.
@@ -58,7 +58,7 @@ when fewer than 10 candidate files exist in a query's top-level scope (that
 query is then trivially easy to retrieve). It exits non-zero on any error.
 
 Without `queries.jsonl` it validates the draft file and prints a warning; the
-final run requires both the Siraj rows and the review step.
+final run requires both the maintainer rows and the review step.
 
 ## Honesty notes
 
