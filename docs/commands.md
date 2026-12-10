@@ -108,6 +108,7 @@ v0.9.0 effort presets: how hard a turn works.
 - A turn's own preset (`effort` on `POST /api/turns`, the web composer's Effort select) wins over `/effort`, which wins over `/set effort`; without any, a turn runs at `medium`.
 - A `think` prefix on the request still turns thinking on.
 - The REPL footer shows `effort low` or `effort max` when the next turn will not run at medium; the web status line always shows the preset.
+- On the web page, selecting an agent keeps the lead session preset; a follow-up sent to a finished or reloaded agent runs at that agent's stored effort with the same read-only tools and remaining budget.
 
 ## Export
 
