@@ -188,8 +188,8 @@ func validate(queries []Query, corpus string, final bool) ([]string, []string) {
 		if expected := expectedSplit(q.ID); q.Split != "" && q.Split != expected {
 			problems = append(problems, fmt.Sprintf("%s: split %q does not match sha256 rule %q", where, q.Split, expected))
 		}
-		if q.Author != "" && q.Author != "agent" && q.Author != "siraj" {
-			problems = append(problems, fmt.Sprintf("%s: author must be agent or siraj, got %q", where, q.Author))
+		if q.Author != "" && q.Author != "agent" && q.Author != "maintainer" {
+			problems = append(problems, fmt.Sprintf("%s: author must be agent or maintainer, got %q", where, q.Author))
 		}
 		if len(q.Expected) > 0 {
 			if candidates := scopeFiles(corpus, q.Expected[0]); candidates < minPerScope {
