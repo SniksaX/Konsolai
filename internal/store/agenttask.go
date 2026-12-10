@@ -102,3 +102,26 @@ func deleteAgentTasksFromTurn(ctx context.Context, tx pgx.Tx, sessionID string, 
 	}
 	return nil
 }
+
+// UpdateAgentTask updates the mutable scheduler fields of one task by its key
+// (status, agent run id, updated_at). No schema change: the columns already
+// exist in migration 0021. An unknown task is a no-op.
+func (s *Store) UpdateAgentTask(ctx context.Context, sessionID string, task AgentTask) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("store: update agent task: no pool")
+	}
+	if sessionID == "" || task.Key == "" {
+		return nil
+	}
+	ctx, cancel := s.withTimeout(ctx)
+	defer cancel()
+	_, err := s.pool.Exec(ctx, `
+		UPDATE agent_tasks SET status = $3, agent_run_id = $4, updated_at = now()
+		WHERE session_id = $1::uuid AND task_key = $2 AND turn_id = $5`,
+		sessionID, task.Key, task.Status, task.AgentRunID, task.Turn)
+	if err != nil {
+		storeWriteError("agent_tasks", "update", err)
+		return fmt.Errorf("store: update agent task: %w", err)
+	}
+	return nil
+}
