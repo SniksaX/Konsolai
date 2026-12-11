@@ -64,6 +64,22 @@ query is then trivially easy to retrieve). It exits non-zero on any error.
 `go run ./cmd/eval-validate -final` requires exactly 50 rows and at least two
 test rows in every stratum.
 
+## Limits of the dataset
+
+- The identifier and rare-term strata are template-shaped and lexically easy:
+  an exact symbol or error string is likely to be matched by the lexical half
+  of the retriever, so they measure less than the behaviour and cross-file
+  strata.
+- Test counts per stratum are small (2 to 5 rows), so per-stratum numbers are
+  descriptive only; do not rank strategies on a single stratum.
+- The frozen sha256(id) mod 5 rule gives 35 train and 15 test rows (30%),
+  above the preferred 20%; this is a property of the fixed rule and ids, not a
+  tuning choice. The split must not be changed after this pass.
+- q016 (push/push.go) and q024 (promauto/auto.go) live in small scopes (fewer
+  than 10 candidate files); treat their retrieval scores as close to trivial.
+- All 50 rows are LLM-drafted with `author:"agent"`; maintainer review is
+  still pending. Do not claim human review until it is recorded here.
+
 ## Honesty notes
 
 - No number here comes from the retriever; labels come from the pinned source.
