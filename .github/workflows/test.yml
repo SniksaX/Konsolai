@@ -265,7 +265,7 @@ jobs:
           --rerun-fails=2 --rerun-fails-max-failures=5
           --rerun-fails-abort-on-data-race
           --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
-          --packages="./internal/agent/... ./internal/llm/... ./internal/memory/... ./internal/session/... ./internal/store/... ./internal/turn/..."
+          --packages="./internal/scout/... ./internal/turn/... ./internal/web/... ./internal/store/... ./internal/rag/... ./cmd/eval/..."
           -- -race -count=1 -timeout 45m
 
       - name: Report retried tests
