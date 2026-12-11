@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/SniksaX/Konsolai/releases"><img alt="version" src="https://img.shields.io/github/v/release/SniksaX/Konsolai?label=version&color=blue"></a>
-  <a href="https://github.com/SniksaX/Konsolai/actions/workflows/test.yml"><img alt="CI" src="https://github.com/SniksaX/Konsolai/actions/workflows/test.yml/badge.svg?branch=dev"></a>
+  <a href="https://github.com/SniksaX/Konsolai/actions/workflows/test.yml"><img alt="CI" src="https://github.com/SniksaX/Konsolai/actions/workflows/test.yml/badge.svg?branch=prod"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/SniksaX/Konsolai?color=green"></a>
   <img alt="go" src="https://img.shields.io/github/go-mod/go-version/SniksaX/Konsolai?color=00ADD8">
   <img alt="models" src="https://img.shields.io/badge/models-OpenAI--compatible-orange">
