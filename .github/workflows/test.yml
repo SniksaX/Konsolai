@@ -204,14 +204,23 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            range="origin/${BASE_REF}..HEAD"
+            range="origin/${BASE_REF}..${HEAD_SHA}"
+          elif [ -z "${BEFORE_SHA:-}" ] || [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git merge-base --is-ancestor "$BEFORE_SHA" "$HEAD_SHA"; then
+            if git rev-parse --verify --quiet "${HEAD_SHA}^" >/dev/null; then
+              range="${HEAD_SHA}^..${HEAD_SHA}"
+            else
+              range="$HEAD_SHA"
+            fi
           else
-            range="HEAD^..HEAD"
+            range="${BEFORE_SHA}..${HEAD_SHA}"
           fi
+          echo "checking commit range: $range"
           scripts/check-commit-msg.sh --range "$range"
 
       - name: v0.5.1 merge freeze
