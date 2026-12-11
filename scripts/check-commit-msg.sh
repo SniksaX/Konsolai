@@ -68,6 +68,16 @@ check_line() {
 	return 0
 }
 
+# is_merge_commit reports a commit with more than one parent. Such synthetic
+# GitHub merge commits ("Merge <sha> into <sha>", "Merge pull request #N ...")
+# are not authored by a submitter and carry no [TYPE|SIZE] convention.
+is_merge_commit() {
+	local parents
+	parents=$(git rev-list --parents -n 1 "$1")
+	set -- $parents
+	[[ $# -gt 2 ]]
+}
+
 # commits_after <ref> <array name>: marks every commit after ref in the array.
 commits_after() {
 	local ref=$1 hash
@@ -88,7 +98,12 @@ if [[ ${1:-} == --range ]]; then
 	commits_after "${COMMIT_TITLE_CAP_BASE:-v0.7.0}" after_title
 	checked=0
 	failed=0
+	skipped=0
 	while read -r hash subject; do
+		if is_merge_commit "$hash"; then
+			skipped=$((skipped + 1))
+			continue
+		fi
 		checked=$((checked + 1))
 		line_cap=${after_line[$hash]:-0}
 		[[ -n ${allow_long[$hash]:-} ]] && line_cap=0
@@ -97,7 +112,13 @@ if [[ ${1:-} == --range ]]; then
 			echo "FAIL $(head -n 1 <<<"$reason")"
 		fi
 	done < <(git log --format='%H %s' "$range")
+	if [[ $checked -eq 0 && $skipped -eq 0 ]]; then
+		echo "no commits to check in range $range"
+	fi
 	echo "checked $checked commits, $failed failed"
+	if [[ $skipped -gt 0 ]]; then
+		echo "skipped $skipped merge commit(s)"
+	fi
 	[[ $failed -eq 0 ]]
 	exit
 fi
@@ -108,6 +129,10 @@ if [[ $# -lt 1 ]]; then
 fi
 
 msg=$(head -n 1 "$1")
+if [[ $msg =~ ^Merge(\ |$) ]]; then
+	echo "skipping merge commit"
+	exit 0
+fi
 if ! reason=$(check_line "$msg" "this commit" 1 1); then
 	echo "$reason" >&2
 	exit 1
