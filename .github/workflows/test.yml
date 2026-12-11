@@ -7,7 +7,6 @@ on:
     branches: [dev, prod]
   push:
     branches: [prod]
-    tags: ["v*"]
 
 permissions:
   contents: read
