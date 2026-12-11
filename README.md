@@ -130,7 +130,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 - Local models by default; cloud models with API keys behind a one-time confirmation per process.
 - An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
 - Separate confirmations for files that run code later and for running a file written earlier in the turn.
-- Optional read-only scouts (`/set agents on`): the main agent sends parallel child agents to search the project and gets their summaries back.
+- Optional read-only scouts, off by default (`/set agents on`): the main agent sends parallel child agents to search the project and gets their summaries back. Each has a readable name you can rename, an effort preset (`low`, `medium`, `max`) and a per-agent token budget. The page shows a Lead / N agents switcher, one chat page for the lead and each selected agent, and a follow-up chat with a finished agent.
 - Folders you name in a request become writable roots, for file tools and shell commands alike.
 - One command registry for the REPL and one-shot use, with `/` completion and an inline help screen.
 - Six palettes and three welcome layouts, applied without restarting.
@@ -201,6 +201,18 @@ Readable answers (v0.7.1): a finished turn collapses its tool work into one Work
 
 Troubleshooting with `--trace`: start the page with `konsolai web --trace` (or set `KONSOLAI_TRACE=1`) to write one redacted line per HTTP request, SSE frame, turn, provider call, tool and store migration/write to stderr and to a log under the state directory; the path is printed once at start. Use it to see why a turn failed, then remove it for normal use.
 
+## Evaluation
+
+Konsolai measures the retrieval quality of its RAG path on a pinned public Go corpus (`eval/corpus.lock`) with 50 labelled queries and a frozen 80/20 train/test split. The queries were drafted by an LLM from the pinned source and reviewed by the maintainer; labels were assigned by reading the source, never by running the retriever.
+
+- `make eval` runs the available modes.
+- `go run ./cmd/eval --mode lexical` runs the eval-only lexical baseline. It needs no database.
+- `go run ./cmd/eval --mode ci` runs the real product pipeline with a deterministic hash embedder for CI.
+- `go run ./cmd/eval --mode default` uses the configured embedding and reranking services.
+- `go run ./cmd/eval -check eval/baseline.json` is the quality gate, `-compare a.json b.json` reports paired deltas, and `-render results.json` prints Markdown tables.
+
+The CI eval job runs a reproducible mode with `-check`: it fails when the overall MRR@10, hit@5 or recall@5 drops by more than 0.02 absolute versus `eval/baseline.json`, or when the corpus SHA or the queries file hash changes. Latency is measured but never gated. The test split is for the final reported number only, never for tuning. See [eval/README.md](eval/README.md) for modes, baseline updates and the dataset freeze.
+
 ## Safety
 
 By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question. After plan approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. Scouts, when enabled, only read inside the project and never ask a question; each has a name you can rename, an effort preset and a token budget, and the page shows them in a Lead / N agents switcher with the same chat page for the lead and each agent. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
@@ -223,7 +235,7 @@ Leaves do not import `konsolai/internal`. The TTY side is `ui`, `banner`, `repl`
 
 The core packages import no terminal code; they emit typed events and ask questions through one interaction port, and the terminal renders both. [docs/architecture.md](docs/architecture.md) lists the ports and the rules.
 
-Commits go to `dev` only, one commit per file, with `[TYPE|SIZE] Title`. The working rules and the decisions that must not regress are in [AGENTS.md](AGENTS.md).
+The contributor workflow is: branch from `dev`; make one commit per file with a `[TYPE|SIZE] Title` line, where TYPE is one of ADD, UPDATE, FIX, REMOVE, DELETE, MOVE, REFACTOR or DOC and SIZE is MINOR, MEDIUM or MAJOR; then open a pull request into `dev`. The required checks are `go`, `web`, `hygiene`, `eval` and `docker`; the `race` check is informational. Validate before pushing with `scripts/check-commit-msg.sh --range dev..HEAD` and `scripts/check-v051-freeze.py`. Release by pull request from `dev` to `prod`, then a `v*` tag. Dependabot is enabled for Go modules, the web npm package and GitHub Actions.
 
 ## License
 
