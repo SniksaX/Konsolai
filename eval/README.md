@@ -99,6 +99,45 @@ without timing noise.
   (fewer than 10 candidate files) and are close to trivial. The lexical baseline
   is a reference, not a product feature.
 
+## K4 gate and modes
+
+`cmd/eval` has three modes:
+
+- `default`: the product pipeline with the configured product embed service and
+  the profile tune (raises the local copy of the candidate pools to the
+  requested depth). It needs `roles.embed`, a reachable service and
+  `KONSOLAI_TEST_DATABASE_URL`; it is the manual/local measurement.
+- `ci`: the same product ranking pipeline (real `rag.IndexTune`,
+  `rag.SearchTuneDepth`, RRF, text search and chunking) against the real
+  pgvector test database, with a deterministic local hash embedder
+  (`hash-embedder:local:1024`, integer token hashes, 1024 dimensions, rerank
+  off) and a throwaway schema that is dropped afterwards. It needs only
+  `KONSOLAI_TEST_DATABASE_URL` (the database name must contain "test"). This is
+  the gate mode: it is run-to-run deterministic (verified byte-identical
+  quality tables) and is the only mode CI gates on.
+- `lexical`: the no-database `baseline-lexical-eval-only` BM25 reference.
+
+Every mode reports the main depth@40 metrics and a **product view**: the first
+6 ranked chunks collapsed to unique files, the depth the product actually feeds
+the model, with its own hit/recall@1,5,10 rows in the JSON and quality table.
+`-render <results.json>` prints the markdown tables for docs; it never runs a
+retrieval mode. `-compare a.json b.json` prints the paired bootstrap
+(seed 42, 1000 resamples over query ids, delta = b - a) 95% intervals for
+mrr@10/hit@5/recall@5 overall and per split, only for intervals that exclude
+zero.
+
+The committed gate is `eval/baseline.json`: mode `ci`, corpus SHA-256, queries
+SHA-256, Go version and the overall/per-stratum metrics rounded to 4 decimals.
+`go run ./cmd/eval --mode ci --check eval/baseline.json` fails (exit 1) when a
+dataset hash changed or an overall mrr@10/hit@5/recall@5 metric dropped by more
+than **0.02 absolute**; latency is never gated. `-update-baseline` writes a new
+baseline from a `ci` or `lexical` run and is refused in CI; baselines are
+updated locally by a maintainer in the same change as the measured retrieval
+change, never by CI itself. CI's `eval` job caches `eval/corpus` by the SHA-256
+of `eval/corpus.lock`, fetches the pinned corpus and runs the `ci` gate.
+
+The dataset and split remain frozen. Do not tune retrieval on the `test` split;
+use the `train` rows, and report both splits with their small per-stratum n.
 ## Limits of the dataset
 
 - The identifier and rare-term strata are template-shaped and lexically easy:
