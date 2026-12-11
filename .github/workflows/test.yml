@@ -106,6 +106,52 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  eval:
+    # K4 retrieval gate: deterministic ci mode over the frozen corpus, in a
+    # throwaway schema of the pgvector test database. The committed baseline is
+    # never updated here; a metric drop over the threshold fails the PR.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KONSOLAI_TEST_TIMEOUT_SCALE: "5"
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17-trixie@sha256:7a7e9f22015b67edb4bef5c59daeebcd7e74bfa570df6ce60ae01237c8648a84
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ktest
+          POSTGRES_DB: konsolai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d konsolai_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache eval corpus
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: eval/corpus
+          key: eval-corpus-${{ hashFiles('eval/corpus.lock') }}
+
+      - name: Fetch eval corpus
+        run: ./eval/fetch-corpus.sh
+
+      - name: Eval gate
+        env:
+          KONSOLAI_TEST_DATABASE_URL: postgres://postgres:ktest@localhost:5432/konsolai_test?sslmode=disable
+        run: go run ./cmd/eval --mode ci --check eval/baseline.json
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 30
