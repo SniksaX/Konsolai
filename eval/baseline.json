@@ -1,0 +1,112 @@
+{
+  "mode": "ci",
+  "corpus_sha256": "06b2b9c27937b5466a0b815c2865e4fe926a005a98e656b9b1e95c8e752ac08a",
+  "queries_sha256": "9f8893e736da7f76eebb7132568ef72cf7d45158c83e026c5727388743ff9e95",
+  "go_version": "go1.27.4-X:nodwarf5",
+  "chunk_depth": 40,
+  "top_files": 10,
+  "overall": {
+    "n": 50,
+    "hit_1": 0.34,
+    "hit_5": 0.66,
+    "hit_10": 0.68,
+    "recall_1": 0.2633,
+    "recall_5": 0.5733,
+    "recall_10": 0.5933,
+    "mrr_10": 0.4615,
+    "candidate_files_mean": 88.08
+  },
+  "per_stratum": {
+    "behaviour": {
+      "n": 13,
+      "hit_1": 0.4615,
+      "hit_5": 0.7692,
+      "hit_10": 0.7692,
+      "recall_1": 0.4103,
+      "recall_5": 0.7436,
+      "recall_10": 0.7436,
+      "mrr_10": 0.5603,
+      "candidate_files_mean": 80.6923
+    },
+    "cross-file": {
+      "n": 12,
+      "hit_1": 0.4167,
+      "hit_5": 0.6667,
+      "hit_10": 0.75,
+      "recall_1": 0.1944,
+      "recall_5": 0.5,
+      "recall_10": 0.5417,
+      "mrr_10": 0.5536,
+      "candidate_files_mean": 58.5
+    },
+    "identifier": {
+      "n": 13,
+      "hit_1": 0.2308,
+      "hit_5": 0.4615,
+      "hit_10": 0.4615,
+      "recall_1": 0.1923,
+      "recall_5": 0.3846,
+      "recall_10": 0.4231,
+      "mrr_10": 0.291,
+      "candidate_files_mean": 98.1538
+    },
+    "rare-term": {
+      "n": 12,
+      "hit_1": 0.25,
+      "hit_5": 0.75,
+      "hit_10": 0.75,
+      "recall_1": 0.25,
+      "recall_5": 0.6667,
+      "recall_10": 0.6667,
+      "mrr_10": 0.4472,
+      "candidate_files_mean": 114.75
+    }
+  },
+  "product_overall": {
+    "n": 50,
+    "hit_1": 0.34,
+    "hit_5": 0.66,
+    "hit_10": 0.66,
+    "recall_1": 0.2633,
+    "recall_5": 0.5733,
+    "recall_10": 0.5733
+  },
+  "product_per_stratum": {
+    "behaviour": {
+      "n": 13,
+      "hit_1": 0.4615,
+      "hit_5": 0.7692,
+      "hit_10": 0.7692,
+      "recall_1": 0.4103,
+      "recall_5": 0.7436,
+      "recall_10": 0.7436
+    },
+    "cross-file": {
+      "n": 12,
+      "hit_1": 0.4167,
+      "hit_5": 0.6667,
+      "hit_10": 0.6667,
+      "recall_1": 0.1944,
+      "recall_5": 0.5,
+      "recall_10": 0.5
+    },
+    "identifier": {
+      "n": 13,
+      "hit_1": 0.2308,
+      "hit_5": 0.4615,
+      "hit_10": 0.4615,
+      "recall_1": 0.1923,
+      "recall_5": 0.3846,
+      "recall_10": 0.3846
+    },
+    "rare-term": {
+      "n": 12,
+      "hit_1": 0.25,
+      "hit_5": 0.75,
+      "hit_10": 0.75,
+      "recall_1": 0.25,
+      "recall_5": 0.6667,
+      "recall_10": 0.6667
+    }
+  }
+}
