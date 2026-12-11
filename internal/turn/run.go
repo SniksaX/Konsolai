@@ -615,6 +615,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		return rag.SearchTune(ctx, mem.Store(), r.Embed, r.Embed, r.Profile.Name, projectID, query, scope, k, rag.TuneFrom(r.Profile))
 	}
 	var scouts *scout.Turn
+	var board *scout.Board
 	defer r.endScouts()
 	// The turn's scratch directory (run_shell cwd "scratch"): created on first
 	// use under the OS temp dir, removed when the turn ends.
@@ -679,10 +680,33 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			base.Budget, base.Effort = plan.agentBudget, plan.preset
 			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
 		}
+		// Group 4: the non-blocking task board runs alongside the legacy scout
+		// turn; it adds agent_spawn/agent_wait and guards finish, so the lead
+		// keeps working while its agents do.
+		if board == nil && r.Profile.AgentsOn() && plan.agents {
+			base := r.scoutBase(scout.Config{
+				Guard: sg, Files: lister, WebCache: memory.NewWebCache(mem), Options: opts,
+				RAG: r.Profile.RAGEnabled(), MCP: mcpTools, Sink: r.Sink, System: snap.String(), Lang: lang,
+				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
+				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx),
+			}, r.servingModel(ctx, client, "main"))
+			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			board = r.beginTaskBoard(ctx, base, mem, sessionID)
+			reg = reg.Add(board.Tools()...)
+			if finish, ok := reg.Get("finish"); ok {
+				reg = reg.Replace("finish", scout.FinishTool(finish, board))
+			}
+		}
 		var scoutNames []string
 		if scouts != nil {
 			reg = reg.Add(scouts.Tool())
 			scoutNames = []string{scout.ToolName}
+		}
+		if board != nil {
+			// Group 4: the blocking scout is replaced in the offered list by the
+			// non-blocking agent tools; it stays registered (hidden from the
+			// specs below) so recorded scout calls/tests still decode.
+			scoutNames = []string{scout.SpawnToolName, scout.WaitToolName}
 		}
 		cfg := agent.Config{
 			Client:            client,
@@ -704,6 +728,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Err:               r.errw(),
 			Plain:             req.Plain,
 			HideStats:         !r.Profile.ShowStatsLine(),
+			StepHandoff:       stepHandoff(board),
 			Sink:              r.Sink,
 			Task:              string(dec.Task),
 			Stats:             &agent.Stats{},
@@ -730,7 +755,17 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		switch dec.Intent {
 		case intent.Lookup:
-			cfg.Tools = reg.Named(append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)...)
+			// Group 4: include the legacy scout in the registry so an old
+			// recorded call still decodes, but hide it from the offered specs
+			// when the board replaced it.
+			names := append(append(lookupToolNames(r.Profile.RAGEnabled()), mcpOffered...), scoutNames...)
+			if board != nil {
+				names = append(names, scout.ToolName)
+			}
+			cfg.Tools = reg.Named(names...)
+			if board != nil {
+				cfg.Tools = cfg.Tools.Hide(scout.ToolName)
+			}
 			cfg.Prompt = agent.LookupPrompt + "\n" + lang + sub
 			cfg.MaxSteps = plan.steps(r.Profile, "lookup")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("lookup", string(dec.Task))
@@ -748,6 +783,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			cfg.MaxSteps = plan.steps(r.Profile, "act")
 			cfg.ExploreBudget = r.Profile.ExploreBudgetFor("act", string(dec.Task))
 			cfg.ExploreNote = agent.ExploreNoteLookup
+		}
+		// Group 4: on every intent the legacy blocking scout is hidden from the
+		// offered specs while the non-blocking board tools take its place.
+		if board != nil && dec.Intent != intent.Lookup {
+			cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 		}
 		// v0.8.2: the main agent of an act or build turn may ask one clarifying
 		// question before its plan; scouts and lookup or answer turns never can.

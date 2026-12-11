@@ -15,6 +15,10 @@ import { beginTurn, reduceLive } from "../src/live";
 import type { AgentLane, AgentRowView } from "../src/agents";
 import type { FileChange, SessionDetail, TrajectoryEvent, TrajectoryResponse } from "../src/types";
 import { SpawnEventRow, TrajectoryView } from "../src/components/TrajectoryView";
+import { AgentTaskBoardRow } from "../src/components/AgentsSection";
+import { agentTaskRows, readAgentTasks } from "../src/tasks";
+import { TodoPanel } from "../src/components/TodoPanel";
+import { todoView } from "../src/todo";
 import { ChatView } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { TopBar } from "../src/components/TopBar";
@@ -266,6 +270,7 @@ test("WEB-33 3c: clicking a Spawn row opens that agent", () => {
   const spawn: SpawnEvent = {
     id: "spawn-a1", agent: "a1", name: "repo-scan", effort: "max", task: "scan the repo",
     status: "done", tokens: 150, elapsedMs: 2000, outcome: "found it", turn: 1,
+    taskId: "", dependsOn: [],
   };
   const opened: string[] = [];
   const tree = SpawnEventRow({ spawn, onOpen: (agentId) => opened.push(agentId) });
@@ -561,4 +566,130 @@ test("WEB-33 3f the lead agent line and chip labels stay markdown-free", () => {
   }
   const line = renderToString(React.createElement(AgentLanes, { lanes: [] }));
   assert.equal(hasRawMarkers(line), false);
+});
+
+// ---- WEB-33 group 4: the agent task board ----------------------------------
+
+const GROUP4_BOARD = [
+  { id: 1, key: "t1", turn: 1, title: "Inspect the repo", owner: "a1", effort: "max", targets: [], depends_on: [], acceptance: "", status: "done", agent_run_id: 7, tokens: 120 },
+  { id: 2, key: "t2", turn: 1, title: "Fix the retry", owner: "a2", effort: "low", targets: [], depends_on: ["t1"], acceptance: "", status: "running", tokens: 30 },
+  { id: 3, key: "t3", turn: 1, title: "Write docs", owner: "a1", effort: "max", targets: [], depends_on: ["t1", "t2"], acceptance: "", status: "pending", tokens: 0 },
+  { id: 4, key: "t4", turn: 1, title: "Blocked docs", owner: "a2", effort: "low", targets: [], depends_on: ["t3"], acceptance: "", status: "blocked", tokens: 0 },
+];
+
+function group4Rows(): readonly ReturnType<typeof agentTaskRows>[number][] {
+  const agents = readAgentRuns([
+    { agent: "a1", name: "repo-scan", turn: 1, task: "scan", status: "done", summary: "", steps: [] },
+    { agent: "a2", name: "fixer", turn: 1, task: "fix", status: "running", summary: "", steps: [] },
+  ]);
+  return agentTaskRows(readAgentTasks(GROUP4_BOARD), agents);
+}
+
+function group4RunRow(): AgentRowView {
+  return {
+    id: "a1", name: "repo-scan", title: "scan the repo", status: "done", statusLabel: "done",
+    elapsedMs: 2000, tokens: 150, steps: 1, canStop: false, stopping: false, canRename: false, effort: "max", step: "",
+  };
+}
+
+test("WEB-33 4 the popover task board shows title, owner, status, dependency and tokens", () => {
+  const rows = group4Rows();
+  const html = renderToString(
+    React.createElement(AgentPopover, {
+      groups: [{ key: "stored", label: "This session", rows: [group4RunRow()] }],
+      tasks: rows,
+      onOpen: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.match(html, /aria-label="Task board"/);
+  assert.equal((html.match(/data-task-id=/g) ?? []).length, 4, "one row per task");
+  for (const status of ["done", "running", "pending", "blocked"]) {
+    assert.match(html, new RegExp(`agent-task-dot--${status}`), `missing the ${status} dot`);
+    assert.match(html, new RegExp(`data-task-status="${status}"`));
+  }
+  assert.match(html, /Inspect the repo/);
+  assert.match(html, /repo-scan/, "the owner agent name");
+  assert.match(html, /after t1, t2/);
+  assert.match(html, /150|120/, "tokens show");
+  assert.match(html, /All tasks/);
+  assert.match(html, /Pending/);
+  assert.match(html, /Running/);
+});
+
+test("WEB-33 4 the task board filters and opens the owner agent", () => {
+  const rows = group4Rows();
+  const running = renderToString(
+    React.createElement(AgentPopover, {
+      groups: [{ key: "stored", label: "This session", rows: [group4RunRow()] }],
+      tasks: rows,
+      initialTaskFilter: "running",
+      onOpen: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.equal((running.match(/data-task-id=/g) ?? []).length, 1);
+  assert.match(running, /data-task-id="t2"/);
+  assert.doesNotMatch(running, /data-task-id="t1"/);
+  const opened: string[] = [];
+  const tree = AgentTaskBoardRow({ row: rows[0] as never, onOpen: (id) => opened.push(id) });
+  const element = tree as unknown as { props: { onClick: () => void } };
+  element.props.onClick();
+  assert.deepEqual(opened, ["a1"]);
+  // An old session without tasks keeps the agents-only popover unchanged.
+  const old = renderToString(
+    React.createElement(AgentPopover, {
+      groups: [{ key: "stored", label: "This session", rows: [group4RunRow()] }],
+      onOpen: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.doesNotMatch(old, /agent-task-board/);
+  assert.match(old, /repo-scan/);
+});
+
+test("WEB-33 4 the Spawn row shows its task id and dependencies", () => {
+  const event = (base: Partial<TrajectoryEvent> & Pick<TrajectoryEvent, "id" | "kind" | "lane" | "summary">): TrajectoryEvent => ({
+    detail: null, start: new Date(T0).toISOString(), duration_ms: 100, tokens: null, result: null, ...base,
+  });
+  const events: readonly TrajectoryEvent[] = [event({ id: "u1", kind: "USER", lane: "input", summary: "go" })];
+  const session = {
+    id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [],
+    agent_runs: [{ agent: "a1", name: "repo-scan", effort: "max", call_id: "c1", turn: 1, task: "scan", status: "done", model: "m", tokens_in: 120, tokens_out: 30, started_at: new Date(T0).toISOString(), duration_ms: 2000, summary: "found it", steps: [] }],
+    agent_tasks: GROUP4_BOARD,
+  } as unknown as SessionDetail;
+  const html = renderToString(
+    React.createElement(TrajectoryView, {
+      trajectory: { events, total_count: events.length },
+      session,
+      loading: false,
+      error: null,
+      onRefresh: () => {},
+      onBackToChat: () => {},
+      agentNames: { a1: "repo-scan" },
+    }),
+  );
+  assert.match(html, /data-spawn-agent="a1"/);
+  assert.match(html, /task t1/);
+  assert.match(html, /repo-scan/);
+});
+
+test("WEB-33 4 a plan step names the agent and task id that worked it", () => {
+  const view = todoView([{ ...({} as never) } as never] as never, [], false, T0);
+  assert.equal(view, null);
+  const session = { id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [] } as unknown as SessionDetail;
+  const withTask = todoView(
+    ["Write the fix"],
+    [{ step: 1, status: "in_progress", agent: "a1", task: "t2" }],
+    false,
+    T0,
+  );
+  assert.ok(withTask !== null);
+  const html = renderToString(React.createElement(TodoPanel, { view: withTask, now: T0 }));
+  assert.match(html, /a1 · t2/);
+  const old = todoView(["Write the fix"], [{ step: 1, status: "in_progress" }], false, T0);
+  assert.ok(old !== null);
+  const oldHtml = renderToString(React.createElement(TodoPanel, { view: old, now: T0 }));
+  assert.doesNotMatch(oldHtml, /a1 · t2/);
+  void session;
 });

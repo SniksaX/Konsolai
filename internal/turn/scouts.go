@@ -17,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -484,4 +485,121 @@ func unmarshalTranscript(raw []byte) ([]llm.Message, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// Group 4: the non-blocking agent task board. The lead keeps working while its
+// agents run; agent_spawn/agent_wait replace the old blocking scout tool in the
+// offered list, and a finish call cannot hide unfinished spawned tasks.
+
+// agentTaskStore is the optional session capability for the agent_tasks table
+// (migration 0021 already exists; only inserts/updates are added here).
+type agentTaskStore interface {
+	RecordAgentTask(ctx context.Context, sessionID string, task store.AgentTask) (int64, error)
+	UpdateAgentTask(ctx context.Context, sessionID string, task store.AgentTask) error
+}
+
+// beginTaskBoard builds the per-turn scheduler from the same scout base config
+// the old scout turn used.
+func (r *Runner) beginTaskBoard(ctx context.Context, base scout.Config, mem *memory.Guard, sessionID string) *scout.Board {
+	prof := r.Profile
+	maxPerTurn := prof.AgentsMaxPerTurn()
+	parallel := r.endpointParallel()
+	if parallel < 1 {
+		parallel = maxPerTurn
+	}
+	turnNo := r.trace.Load().turnNumber(ctx)
+	var tasks agentTaskStore
+	if svc := mem.Service(); svc != nil {
+		tasks, _ = svc.(agentTaskStore)
+	}
+	var svc session.Service
+	if mem != nil {
+		svc = mem.Service()
+	}
+	leadDigest := func() string { return base.System }
+	board := scout.NewBoard(scout.BoardConfig{
+		Base: base, NewClient: r.scoutClientFactory(r.Client),
+		MaxPerTurn: maxPerTurn, MaxParallel: parallel,
+		Budget: base.Budget, Turn: turnNo, SessionID: sessionID,
+		LeadDigest: leadDigest,
+		Persist: func(task scout.Task) int64 {
+			if tasks == nil {
+				return 0
+			}
+			targets, _ := json.Marshal(task.Targets)
+			deps, _ := json.Marshal(task.DependsOn)
+			id, err := tasks.RecordAgentTask(ctx, sessionID, store.AgentTask{
+				Turn: turnNo, Key: task.Key, Title: task.Name, Brief: task.Brief, Owner: task.Agent,
+				Effort: task.Effort, Targets: targets, DependsOn: deps, Acceptance: task.Acceptance, Status: task.Status,
+			})
+			if err != nil {
+				return 0
+			}
+			return id
+		},
+		PersistAgent: func(res scout.Result) int64 {
+			if svc == nil || sessionID == "" {
+				return 0
+			}
+			ictx, cancel := mem.Isolated(ctx)
+			defer cancel()
+			id, _ := svc.RecordAgentRun(ictx, sessionID, agentRunRow(turnNo, res))
+			return id
+		},
+		Update: func(task scout.Task) {
+			if tasks == nil {
+				return
+			}
+			row := store.AgentTask{Turn: turnNo, Key: task.Key, Status: task.Status}
+			if task.AgentRunID > 0 {
+				id := task.AgentRunID
+				row.AgentRunID = &id
+			}
+			_ = tasks.UpdateAgentTask(ctx, sessionID, row)
+		},
+		LoadHistory: func(agent string) ([]llm.Message, int, int, bool) {
+			if svc == nil || sessionID == "" {
+				return nil, 0, 0, false
+			}
+			runs, err := svc.ListAgentRuns(ctx, sessionID)
+			if err != nil {
+				return nil, 0, 0, false
+			}
+			for i := len(runs) - 1; i >= 0; i-- {
+				if runs[i].Agent != agent {
+					continue
+				}
+				var history []llm.Message
+				if len(runs[i].Transcript) > 0 {
+					_ = json.Unmarshal(runs[i].Transcript, &history)
+				}
+				return history, runs[i].TokensIn, runs[i].TokensOut, true
+			}
+			return nil, 0, 0, false
+		},
+	})
+	r.scoutMu.Lock()
+	r.scoutBoard = board
+	r.scoutMu.Unlock()
+	return board
+}
+
+// TaskBoard returns the current turn's agent task board (nil when agents are
+// disabled or the board has not started).
+func (r *Runner) TaskBoard() *scout.Board {
+	if r == nil {
+		return nil
+	}
+	r.scoutMu.Lock()
+	defer r.scoutMu.Unlock()
+	return r.scoutBoard
+}
+
+// stepHandoff returns the bounded task-board handoff hook for the lead loop
+// (nil when agents are disabled).
+func stepHandoff(board *scout.Board) func() string {
+	if board == nil {
+		return nil
+	}
+	return board.Handoff
 }

@@ -96,6 +96,8 @@ test("reduceLive: every known frame type is accepted", () => {
     tool_output: { id: "call1", delta: "out", truncated: false },
     agent_started: { agent: "a1", call_id: "call-scout", task: "find main", started_at: "2026-12-06T10:00:00Z" },
     agent_ended: { agent: "a1", status: "done", summary: "found", tokens_in: 10, tokens_out: 5, duration_ms: 1000 },
+    agent_spawn: { agent: "a1", task: "t1", depends_on: [] },
+    agent_wait: { agent: "a1", task: "t2", on: "t1" },
     reasoning_delta: { delta: "thinking about it" },
     plan_progress: { step: 1, status: "in_progress" },
     question: QUESTION,

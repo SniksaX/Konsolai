@@ -71,6 +71,13 @@ export interface LiveAgent {
   /** WEB-33 agents-3b: the stored transcript (empty for a live scout or an old
    *  row recorded before the transcript reached the page). */
   readonly transcript?: readonly AgentTranscriptMessage[];
+  /** v0.10.0 additive: the stored run id when the row carries one (the task
+   *  board's agent_run_id links to it). */
+  readonly runID?: number;
+  /** v0.10.0 additive: the task key this run worked, when the run row carries it. */
+  readonly taskKey?: string;
+  /** v0.10.0 additive: the task keys this run waited on. */
+  readonly dependsOn?: readonly string[];
   /** The page asked to stop it and the scout has not ended yet. */
   readonly stopping: boolean;
 }
@@ -375,6 +382,19 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
       tokensOut: count(raw["tokens_out"]),
       steps: steps.slice(0, STEP_LIMIT),
       transcript: readTranscript(raw["transcript"]),
+      ...(readNumber(raw["agent_run_id"]) !== null
+        ? { runID: Math.max(0, Math.trunc(readNumber(raw["agent_run_id"]) as number)) }
+        : readNumber(raw["id"]) !== null
+          ? { runID: Math.max(0, Math.trunc(readNumber(raw["id"]) as number)) }
+          : {}),
+      ...(readTrimmed(raw["task_key"]).length > 0
+        ? { taskKey: readTrimmed(raw["task_key"]) }
+        : readTrimmed(raw["task_id"]).length > 0
+          ? { taskKey: readTrimmed(raw["task_id"]) }
+          : {}),
+      ...(readArray(raw["depends_on"]).length > 0
+        ? { dependsOn: readArray(raw["depends_on"]).map((item) => readTrimmed(item)).filter((item): item is string => item.length > 0) }
+        : {}),
       stopping: false,
     });
   }

@@ -69,6 +69,10 @@ type PlanProgress struct {
 	Status string `json:"status"`
 	// Note is the call's short description, masked; empty when none.
 	Note string `json:"note,omitempty"`
+	// Agent and TaskID are additive (group 4): the agent/task that did the
+	// step, when the plan step references one.
+	Agent  string `json:"agent,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
 }
 
 func (ModelStatus) eventType() string    { return "model_status" }

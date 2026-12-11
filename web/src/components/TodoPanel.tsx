@@ -51,6 +51,11 @@ function TodoLine({ item }: { readonly item: TodoItem }): React.ReactElement {
       >
         <TodoIcon status={item.status} />
         <span className="todo__text">{item.text}</span>
+        {item.task !== undefined || item.agent !== undefined ? (
+          <span className="todo__status" title="The agent and task that worked this step">
+            {[item.agent, item.task].filter((part): part is string => part !== undefined && part.length > 0).join(" · ")}
+          </span>
+        ) : null}
         {item.status === "not_reported" || item.status === "skipped" ? <span className="todo__status">{STATUS_LABEL[item.status]}</span> : null}
         {item.durationMs !== null ? <span className="todo__time">{formatDurationShort(item.durationMs)}</span> : null}
       </button>

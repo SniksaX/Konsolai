@@ -35,6 +35,10 @@ type planProgressArgs struct {
 	tools.Described
 	Step   int    `json:"step"`
 	Status string `json:"status"`
+	// Agent and TaskID optionally name the agent task that did this step
+	// (group 4 additive; old calls parse unchanged).
+	Agent  string `json:"agent,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
 }
 
 func validStepStatus(status string) bool {
@@ -101,8 +105,17 @@ func runPlanProgress(ctx context.Context, cfg Config, state *runState, rec Recor
 		state.planStatus = map[int]string{}
 	}
 	state.planStatus[a.Step] = status
+	note := redact.String(tools.CleanDescription(a.Description))
 	if event.WantsLiveEvents(cfg.Sink) {
-		cfg.Sink.Emit(event.PlanProgress{Step: a.Step, Status: status, Note: redact.String(tools.CleanDescription(a.Description))})
+		cfg.Sink.Emit(event.PlanProgress{Step: a.Step, Status: status, Note: note,
+			Agent: redact.String(strings.TrimSpace(a.Agent)), TaskID: redact.String(strings.TrimSpace(a.TaskID))})
 	}
-	return reply(fmt.Sprintf("step %d %s", a.Step, status), "auto", false), changed
+	done := fmt.Sprintf("step %d %s", a.Step, status)
+	if a.TaskID != "" {
+		done += " (task " + strings.TrimSpace(a.TaskID) + ")"
+	}
+	if a.Agent != "" {
+		done += " (agent " + strings.TrimSpace(a.Agent) + ")"
+	}
+	return reply(done, "auto", false), changed
 }

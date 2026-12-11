@@ -13,6 +13,8 @@
 
 import { readAgentRuns } from "./agents.ts";
 import { previewText } from "./markdown.ts";
+import { readAgentTasks, spawnTaskFields, taskForAgent } from "./tasks.ts";
+import type { AgentTask } from "./types.ts";
 import type { AgentLane } from "./agents.ts";
 import type { SessionDetail, TrajectoryEvent, TrajectoryTokens } from "./types.ts";
 
@@ -32,6 +34,10 @@ export interface SpawnEvent {
   /** The short outcome (error when failed, else the summary), one line. */
   readonly outcome: string;
   readonly turn: number | null;
+  /** v0.10.0 additive: the task key this agent worked ("t1"), "" when unknown. */
+  readonly taskId: string;
+  /** v0.10.0 additive: task keys this task waited for ("t1"). */
+  readonly dependsOn: readonly string[];
 }
 
 export interface SpawnView {
@@ -193,10 +199,12 @@ interface SpawnDraft {
   outcome: string;
   turn: number | null;
   fromRun: boolean;
+  taskId: string;
+  dependsOn: readonly string[];
 }
 
 function emptyDraft(agent: string): SpawnDraft {
-  return { agent, name: "", effort: "", task: "", status: "", tokens: 0, elapsedMs: null, outcome: "", turn: null, fromRun: false };
+  return { agent, name: "", effort: "", task: "", status: "", tokens: 0, elapsedMs: null, outcome: "", turn: null, fromRun: false, taskId: "", dependsOn: [] };
 }
 
 /**
@@ -209,11 +217,14 @@ export function scoutSpawnView(input: {
   readonly session?: SessionDetail | null;
   readonly lanes?: readonly AgentLane[];
   readonly agentNames?: Readonly<Record<string, string>>;
+  /** v0.10.0 additive: the session task board (defaults to the session rows). */
+  readonly tasks?: readonly AgentTask[];
 }): SpawnView {
   const events = visibleTrajectoryEvents(input.events);
   const names = input.agentNames ?? {};
   const lanes = input.lanes ?? [];
   const runs = input.session !== null && input.session !== undefined ? readAgentRuns(input.session.agent_runs) : [];
+  const board = input.tasks ?? (input.session !== null && input.session !== undefined ? readAgentTasks(input.session.agent_tasks) : []);
   const drafts = new Map<string, SpawnDraft>();
   const order: string[] = [];
   const ensure = (agent: string): SpawnDraft => {
@@ -258,6 +269,14 @@ export function scoutSpawnView(input: {
     draft.elapsedMs = run.durationMs;
     draft.outcome = previewText(run.error.length > 0 ? run.error : run.summary);
     draft.turn = run.turn > 0 ? run.turn : null;
+    // v0.10.0: the task board row this run worked (the run's own additive
+    // fields win; otherwise match the board by owner and turn).
+    const task = run.taskKey !== undefined && run.taskKey.length > 0 ? null : taskForAgent(board, run);
+    const fields = run.taskKey !== undefined && run.taskKey.length > 0
+      ? { taskId: run.taskKey, dependsOn: run.dependsOn ?? [] }
+      : spawnTaskFields(task);
+    draft.taskId = fields.taskId;
+    draft.dependsOn = fields.dependsOn;
   }
 
   // Lanes fill a live/lane-only session (and any field a stored run lacks).
@@ -306,6 +325,8 @@ export function scoutSpawnView(input: {
       elapsedMs: draft.elapsedMs !== null && draft.elapsedMs >= 0 ? Math.trunc(draft.elapsedMs) : null,
       outcome: draft.outcome,
       turn: draft.turn,
+      taskId: draft.taskId,
+      dependsOn: draft.dependsOn,
     });
   }
   return { spawns, events };

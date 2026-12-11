@@ -72,6 +72,9 @@ type planStepJSON struct {
 	Note      string `json:"note,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 	EndedAt   string `json:"ended_at,omitempty"`
+	// Agent and TaskID are additive (group 4): which agent task did the step.
+	Agent  string `json:"agent,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
 }
 
 // showPlan records the plan the turn showed; a new plan clears the progress.
@@ -97,6 +100,12 @@ func (p *activeProgress) reportStep(e event.PlanProgress, at string) {
 		if e.Note != "" {
 			step.Note = e.Note
 		}
+		if e.Agent != "" {
+			step.Agent = e.Agent
+		}
+		if e.TaskID != "" {
+			step.TaskID = e.TaskID
+		}
 		if e.Status == event.StepInProgress {
 			if step.StartedAt == "" {
 				step.StartedAt = at
@@ -107,7 +116,7 @@ func (p *activeProgress) reportStep(e event.PlanProgress, at string) {
 		}
 		return
 	}
-	step := planStepJSON{Step: e.Step, Status: e.Status, Note: e.Note}
+	step := planStepJSON{Step: e.Step, Status: e.Status, Note: e.Note, Agent: e.Agent, TaskID: e.TaskID}
 	if e.Status == event.StepInProgress {
 		step.StartedAt = at
 	} else {

@@ -11,6 +11,7 @@ import { RightPanel } from "./components/RightPanel";
 import { DEFAULT_EFFORT } from "./effort";
 import type { EffortPreset } from "./effort";
 import { agentRowView, markAgentRenamed, markAgentStopping, mergeAgents, readAgentRuns } from "./agents";
+import { agentTaskRows, readAgentTasks } from "./tasks";
 import type { AgentRowView } from "./agents";
 import type { LiveAgent } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
@@ -633,6 +634,8 @@ export function App(): React.ReactElement {
   const storedAgents = React.useMemo(() => readAgentRuns(session?.agent_runs), [session]);
   const agents = React.useMemo(() => mergeAgents(storedAgents, live.agents), [storedAgents, live.agents]);
   const agentNames = React.useMemo(() => Object.fromEntries(agents.map((agent) => [agent.id, agent.name])), [agents]);
+  // v0.10.0 group 4: the session-detail task board rows (empty on old servers).
+  const agentTaskBoard = React.useMemo(() => agentTaskRows(readAgentTasks(session?.agent_tasks), agents), [session, agents]);
   // v0.9.0 3b part A: the top-bar chip popover groups the rows newest-first;
   // the running turn's agents are the latest group, stored runs are "Earlier".
   const agentGroups = React.useMemo(() => {
@@ -3166,6 +3169,7 @@ export function App(): React.ReactElement {
             requestDetailsPanel("toggle");
           }}
           agentGroups={agentGroups}
+          agentTasks={agentTaskBoard}
           viewedAgentId={viewedAgentId}
           {...(openAgent !== undefined ? { onOpenAgent: openAgent } : {})}
           onOpenLead={() => {

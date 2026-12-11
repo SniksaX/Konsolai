@@ -91,6 +91,9 @@ type Runner struct {
 	// Sink is the typed frontend stream; the entry supplies it. Nil keeps the
 	// legacy writer path for tests that have not wired a sink yet.
 	Sink event.Sink
+	// scoutBoard is the current turn's non-blocking agent task board (group
+	// 4); nil while agents are disabled.
+	scoutBoard *scout.Board
 	// Tools overrides the tool registry for an embedder or a test. Nil builds
 	// the default registry from the profile, so production behavior is
 	// unchanged.

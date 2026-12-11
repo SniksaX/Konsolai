@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Tests for check-commit-msg.sh merge handling. Uses a temporary git repository.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+check="$root/scripts/check-commit-msg.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+git -C "$tmp" init -q
+git -C "$tmp" config user.email test@example.test
+git -C "$tmp" config user.name Test
+git -C "$tmp" config commit.gpgsign false
+
+commit() {
+	filename="$1"
+	message="$2"
+	printf '%s\n' "$message" >"$tmp/$filename"
+	git -C "$tmp" add "$filename"
+	git -C "$tmp" commit -q -m "$message"
+}
+
+failures=0
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1"; failures=$((failures + 1)); }
+
+commit a.txt "[ADD|MINOR] Add a test file"
+base="$(git -C "$tmp" rev-parse HEAD)"
+
+git -C "$tmp" checkout -q -b side
+commit side.txt "[UPDATE|MINOR] Change the side file"
+git -C "$tmp" checkout -q master
+
+commit main.txt "[UPDATE|MINOR] Change the main file"
+git -C "$tmp" merge -q --no-ff side -m "Merge branch side" >/dev/null
+
+if git -C "$tmp" rev-list --parents -n 1 HEAD | awk 'NF > 2 { found=1 } END { exit !found }'; then
+	pass "the fixture HEAD is a real merge commit"
+else
+	fail "the fixture HEAD is not a merge commit"
+fi
+
+run_range() {
+	(cd "$tmp" && COMMIT_LINE_CAP_BASE="$base" COMMIT_TITLE_CAP_BASE="$base" "$check" --range "$1" 2>&1)
+}
+
+if out=$(run_range "$base..HEAD"); then
+	if grep -q "skipped 1 merge commit" <<<"$out" && grep -q "checked 2 commits, 0 failed" <<<"$out"; then
+		pass "range mode skips a merge commit and checks the real commits"
+	else
+		fail "range mode output: $out"
+	fi
+else
+	fail "range mode failed on merge commit: $out"
+fi
+
+printf 'bad\n' >"$tmp/msg"
+git -C "$tmp" add msg
+git -C "$tmp" commit -q -m "bad commit message"
+run_range() {
+	(cd "$tmp" && COMMIT_LINE_CAP_BASE="$base" COMMIT_TITLE_CAP_BASE="$base" "$check" --range "$1" 2>&1)
+}
+
+if out=$(run_range "$base..HEAD"); then
+	fail "range mode accepted an invalid real commit"
+else
+	grep -q "FAIL" <<<"$out" && pass "range mode still rejects an invalid real commit" || fail "range mode failure output: $out"
+fi
+
+if ! out=$(run_range "$base..$base"); then
+	fail "empty range failed: $out"
+else
+	grep -q "no commits to check" <<<"$out" && pass "empty range exits 0 with a clear message" || fail "empty range output: $out"
+fi
+
+printf 'Merge branch side\n\nmerge\n' >"$tmp/merge-msg"
+if ! out=$("$check" "$tmp/merge-msg" 2>&1); then
+	fail "single-mode merge message failed: $out"
+else
+	grep -q "skipping merge commit" <<<"$out" && pass "single mode skips a merge message" || fail "single mode merge output: $out"
+fi
+
+printf '[ADD|MINOR] Add a valid title\n' >"$tmp/valid-msg"
+"$check" "$tmp/valid-msg" && pass "single mode accepts a valid message" || fail "single mode rejected a valid message"
+
+printf 'not a conventional title\n' >"$tmp/invalid-msg"
+if "$check" "$tmp/invalid-msg" >/dev/null 2>&1; then
+	fail "single mode accepted an invalid message"
+else
+	pass "single mode rejects an invalid message"
+fi
+
+if [[ $failures -ne 0 ]]; then
+	echo "$failures test(s) failed"
+	exit 1
+fi
+echo "all commit-message tests passed"

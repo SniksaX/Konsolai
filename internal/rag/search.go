@@ -21,7 +21,9 @@ const (
 	maxK        = 10
 	rerankFloor = 0.1
 	contentCap  = 1200
-	memoryNote  = "Retrieved from past sessions; may be outdated."
+	// maxEvalK is the eval-only depth cap; SearchTune keeps maxK.
+	maxEvalK   = 64
+	memoryNote = "Retrieved from past sessions; may be outdated."
 )
 
 var _ SearchBackend = (*store.Store)(nil)
@@ -49,6 +51,21 @@ func Search(ctx context.Context, st SearchBackend, emb Embedder, rerank Reranker
 }
 
 func SearchTune(ctx context.Context, st SearchBackend, emb Embedder, rerank Reranker, profile string, projectID *int64, query, scope string, k int, tune Tune) ([]Hit, error) {
+	return searchTune(ctx, st, emb, rerank, profile, projectID, query, scope, k, tune, maxK)
+}
+
+// SearchTuneDepth is the eval-only deep variant of SearchTune: it runs exactly
+// the same ranking pipeline (vector + text + RRF + rerank floor) but caps k at
+// maxEvalK instead of maxK, so a harness can receive ~40 ranked chunks. The
+// product path and every existing caller stay on SearchTune (maxK); the eval
+// must pass a Tune with VectorTop/TextTop/RerankTop large enough for its depth.
+func SearchTuneDepth(ctx context.Context, st SearchBackend, emb Embedder, rerank Reranker, profile string, projectID *int64, query, scope string, k int, tune Tune) ([]Hit, error) {
+	return searchTune(ctx, st, emb, rerank, profile, projectID, query, scope, k, tune, maxEvalK)
+}
+
+// searchTune is the one ranking pipeline; cap selects the public (maxK) or the
+// eval-only (maxEvalK) depth limit.
+func searchTune(ctx context.Context, st SearchBackend, emb Embedder, rerank Reranker, profile string, projectID *int64, query, scope string, k int, tune Tune, cap int) ([]Hit, error) {
 	if st == nil || emb == nil || !st.RAGAvailable(ctx) || ragBlocked(nil) {
 		return nil, nil
 	}
@@ -64,8 +81,8 @@ func SearchTune(ctx context.Context, st SearchBackend, emb Embedder, rerank Rera
 	if k < 1 {
 		k = defK
 	}
-	if k > maxK {
-		k = maxK
+	if k > cap {
+		k = cap
 	}
 	vecs, err := emb.Embed(ctx, []string{query})
 	if err != nil || len(vecs) == 0 || len(vecs[0]) == 0 {

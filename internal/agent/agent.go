@@ -276,6 +276,10 @@ type Config struct {
 	// agent chat's follow-ups). The loop delivers them at the next step
 	// boundary, before the model call; nil ignores the queue.
 	PendingMessages func() []string
+	// StepHandoff returns one bounded system note about finished background
+	// agent tasks; the loop appends it at the next step boundary. nil keeps no
+	// note (agents disabled).
+	StepHandoff func() string
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
@@ -568,6 +572,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				queued := llm.Message{Role: llm.RoleUser, Content: text}
 				msgs = append(msgs, queued)
 				_ = rec.Message(ctx, queued)
+			}
+		}
+		if cfg.StepHandoff != nil {
+			if note := strings.TrimSpace(cfg.StepHandoff()); note != "" {
+				handoff := llm.Message{Role: llm.RoleSystem, Content: note}
+				msgs = append(msgs, handoff)
+				_ = rec.Message(ctx, handoff)
 			}
 		}
 		think := cfg.ThinkingPolicy.enabled(state.planApproved, state.shellFail, state.consecFail)

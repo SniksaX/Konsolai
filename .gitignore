@@ -6,3 +6,8 @@
 .cursor/
 /config.yaml
 web/node_modules/
+
+# K1 eval corpus checkout (pinned by eval/corpus.lock)
+eval/corpus/
+# K2 eval harness result files
+eval/results/

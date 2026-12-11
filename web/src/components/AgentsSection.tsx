@@ -1,5 +1,7 @@
 import * as React from "react";
 import type { AgentChatRow, AgentLane, AgentRowView } from "../agents";
+import { filterAgentTaskRows, TASK_FILTERS } from "../tasks";
+import type { AgentTaskRow, TaskFilter } from "../tasks";
 import { cx, formatTokens } from "../format";
 import { previewText } from "../markdown";
 import { formatElapsed } from "../turns";
@@ -457,6 +459,55 @@ export function AgentPopoverRow({
   );
 }
 
+/** AgentTaskBoardRow is one task-board row: title, owner agent name, status,
+ *  dependency ("after t1") and tokens. Clicking an owned task opens its agent
+ *  scope through the existing popover open callback. */
+export function AgentTaskBoardRow({
+  row,
+  onOpen,
+}: {
+  readonly row: AgentTaskRow;
+  readonly onOpen?: (agentId: string) => void;
+}): React.ReactElement {
+  const canOpen = row.ownerAgentId.length > 0 && onOpen !== undefined;
+  return (
+    <div
+      className="agent-task-row"
+      data-task-id={row.key}
+      data-task-status={row.status}
+      role={canOpen ? "button" : "listitem"}
+      tabIndex={canOpen ? 0 : -1}
+      aria-label={`Task ${row.key}: ${row.title}, ${row.statusLabel}${row.ownerName.length > 0 ? `, ${row.ownerName}` : ""}`}
+      onClick={() => {
+        if (canOpen) {
+          onOpen(row.ownerAgentId);
+        }
+      }}
+      onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (!canOpen) {
+          return;
+        }
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen(row.ownerAgentId);
+        }
+      }}
+    >
+      <span className={cx("agent-task-dot", `agent-task-dot--${row.status}`)} aria-label={row.statusLabel} title={row.statusLabel} />
+      <span className="agent-task-row__body">
+        <span className="agent-task-row__title">{row.title}</span>
+        <span className="agent-task-row__meta">
+          <span className="agent-task-row__owner">{row.ownerName.length > 0 ? row.ownerName : "unassigned"}</span>
+          <span className="agent-task-row__status">{row.statusLabel}</span>
+          {row.dependsLabel.length > 0 ? <span className="agent-task-row__dep">{row.dependsLabel}</span> : null}
+          {row.tokens > 0 ? <span className="agent-task-row__tokens">{formatTokens(row.tokens)}</span> : null}
+        </span>
+      </span>
+      {canOpen ? <IconChevron className="chevron agent-task-row__chevron" /> : null}
+    </div>
+  );
+}
+
 export interface AgentMirrorProps {
   readonly rows: readonly AgentRowView[];
   readonly onStop: (agentId: string) => void;
@@ -496,6 +547,10 @@ export interface AgentPopoverProps {
   readonly id?: string;
   /** Test seam: open the inline rename editor on this row. */
   readonly initialRenameId?: string;
+  /** v0.10.0 group 4: the session's task board rows. */
+  readonly tasks?: readonly AgentTaskRow[];
+  /** Test seam: the task board opens on this filter. */
+  readonly initialTaskFilter?: TaskFilter;
   /** Same rename action/API as the Details row. */
   readonly onRename?: (agentId: string, name: string) => void;
 }
@@ -507,9 +562,10 @@ export interface AgentPopoverProps {
  * name/task, current step (or brief line), tokens, elapsed time, a Stop while
  * running and a chevron.
  */
-export function AgentPopover({ groups, onOpen, onStop, onRename, onClose, labelledBy, id, initialRenameId }: AgentPopoverProps): React.ReactElement {
+export function AgentPopover({ groups, onOpen, onStop, onRename, onClose, labelledBy, id, initialRenameId, tasks = [], initialTaskFilter = "all" }: AgentPopoverProps): React.ReactElement {
   const [active, setActive] = React.useState(-1);
   const [earlierOpen, setEarlierOpen] = React.useState(false);
+  const [taskFilter, setTaskFilter] = React.useState<TaskFilter>(initialTaskFilter);
   const list = React.useRef<HTMLDivElement | null>(null);
   React.useEffect(() => {
     list.current?.focus();
@@ -566,6 +622,34 @@ export function AgentPopover({ groups, onOpen, onStop, onRename, onClose, labell
         {visible.map(renderRow)}
         {visible.length === 0 ? <p className="agents-popover__empty muted">No agents in this turn.</p> : null}
       </div>
+      {tasks.length > 0 ? (
+        <section className="agent-task-board" aria-label="Task board">
+          <div className="tabs tabs--small" role="tablist" aria-label="Task filters">
+            {TASK_FILTERS.map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                className={cx("tab", taskFilter === filter && "tab--active")}
+                role="tab"
+                aria-selected={taskFilter === filter}
+                onClick={() => {
+                  setTaskFilter(filter);
+                }}
+              >
+                {filter === "all" ? "All tasks" : filter === "done" ? "Done" : filter === "pending" ? "Pending" : "Running"}
+              </button>
+            ))}
+          </div>
+          <div className="agent-task-board__list" role="list" aria-label="Task board rows">
+            {filterAgentTaskRows(tasks, taskFilter).map((row) => (
+              <AgentTaskBoardRow key={row.key} row={row} onOpen={onOpen} />
+            ))}
+            {filterAgentTaskRows(tasks, taskFilter).length === 0 ? (
+              <p className="agents-popover__empty muted">No tasks match this filter.</p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
       {earlierRows.length > 0 ? (
         <button
           type="button"

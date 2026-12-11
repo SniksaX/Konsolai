@@ -121,7 +121,8 @@ func TestLookupTurnWithAgentsOffHasNoScout(t *testing.T) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.mainTools) == 0 || strings.Contains(strings.Join(m.mainTools[0], " "), "scout") {
+	offered := strings.Join(m.mainTools[0], " ")
+	if len(m.mainTools) == 0 || strings.Contains(offered, "scout") || strings.Contains(offered, "agent_spawn") {
 		t.Fatalf("tools offered %v", m.mainTools)
 	}
 }

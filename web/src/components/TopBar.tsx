@@ -5,6 +5,7 @@ import { cx } from "../format";
 import { RunningIndicator } from "./RunningIndicator";
 import { AgentPopover } from "./AgentsSection";
 import type { AgentPopoverGroup } from "./AgentsSection";
+import type { AgentTaskRow } from "../tasks";
 import { IconChat, IconChevron, IconDiff, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconRoute, IconStop } from "../icons";
 import { menuKeyAction, SETTINGS_MENU_LABEL } from "../layout";
 
@@ -41,6 +42,8 @@ export interface TopBarProps {
   readonly onTogglePanel?: () => void;
   /** v0.9.0 3b: the session's agents, newest first, grouped by turn. */
   readonly agentGroups?: readonly AgentPopoverGroup[];
+  /** v0.10.0 group 4: the session's task board rows for the popover. */
+  readonly agentTasks?: readonly AgentTaskRow[];
   /** v0.9.0 3c: the agent whose own view is open, or null for the lead chat. */
   readonly viewedAgentId?: string | null;
   readonly onOpenAgent?: (agentId: string) => void;
@@ -83,6 +86,7 @@ export function TopBar({
   onStop,
   onTogglePanel,
   agentGroups,
+  agentTasks = [],
   viewedAgentId = null,
   onOpenAgent,
   onOpenLead,
@@ -222,6 +226,7 @@ export function TopBar({
                   id="topbar-agents-popover"
                   labelledBy="topbar-agents-chip"
                   groups={agentGroups}
+                  tasks={agentTasks}
                   onOpen={(agentId: string) => {
                     setAgentsOpen(false);
                     onOpenAgent(agentId);

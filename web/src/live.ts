@@ -208,6 +208,8 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "model_call",
   "agent_started",
   "agent_ended",
+  "agent_spawn",
+  "agent_wait",
   "reasoning_delta",
   "plan_progress",
   "question",
@@ -657,10 +659,14 @@ function readActivePlan(value: Record<string, unknown>): Pick<ActiveTurn, "plan"
     const note = str(item["note"]).trim();
     const startedAt = str(item["started_at"]);
     const endedAt = str(item["ended_at"]);
+    const agent = str(item["agent"]).trim();
+    const task = str(item["task"]).trim() || str(item["task_id"]).trim();
     steps.push({
       step: Math.trunc(step),
       status,
       ...(note.length > 0 ? { note } : {}),
+      ...(agent.length > 0 ? { agent } : {}),
+      ...(task.length > 0 ? { task } : {}),
       ...(startedAt.length > 0 ? { started_at: startedAt } : {}),
       ...(endedAt.length > 0 ? { ended_at: endedAt } : {}),
     });
@@ -673,6 +679,10 @@ export interface PlanStepProgress {
   readonly step: number;
   readonly status: PlanStepStatus;
   readonly note?: string;
+  /** v0.10.0 additive: the agent id that worked this step. */
+  readonly agent?: string;
+  /** v0.10.0 additive: the task key/id that worked this step. */
+  readonly task?: string;
   readonly startedAtMs?: number;
   readonly endedAtMs?: number;
 }
@@ -688,18 +698,31 @@ function readStepProgress(data: Record<string, unknown>, at: number): (PlanStepP
     return null;
   }
   const note = str(data["note"]).trim();
-  return { step: Math.trunc(step), status, ...(note.length > 0 ? { note } : {}), at };
+  const agent = str(data["agent"]).trim();
+  const task = (str(data["task"]).trim() || str(data["task_id"]).trim());
+  return {
+    step: Math.trunc(step),
+    status,
+    ...(note.length > 0 ? { note } : {}),
+    ...(agent.length > 0 ? { agent } : {}),
+    ...(task.length > 0 ? { task } : {}),
+    at,
+  };
 }
 
 /** applyStepProgress records one report: an in-progress step keeps its first start, an end stamps it. */
 function applyStepProgress(list: readonly PlanStepProgress[], report: PlanStepProgress & { readonly at: number }): readonly PlanStepProgress[] {
   const existing = list.find((item) => item.step === report.step);
   const note = report.note ?? existing?.note;
+  const agent = report.agent ?? existing?.agent;
+  const task = report.task ?? existing?.task;
   const startedAtMs = report.status === "in_progress" ? existing?.startedAtMs ?? report.at : existing?.startedAtMs;
   const next: PlanStepProgress = {
     step: report.step,
     status: report.status,
     ...(note !== undefined ? { note } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(task !== undefined ? { task } : {}),
     ...(startedAtMs !== undefined ? { startedAtMs } : {}),
     ...(report.status !== "in_progress" ? { endedAtMs: report.at } : {}),
   };
@@ -714,6 +737,8 @@ function snapshotStepProgress(item: ActivePlanStep): PlanStepProgress {
     step: item.step,
     status: item.status,
     ...(item.note !== undefined ? { note: item.note } : {}),
+    ...(item.agent !== undefined ? { agent: item.agent } : {}),
+    ...(item.task !== undefined ? { task: item.task } : {}),
     ...(started !== null ? { startedAtMs: started } : {}),
     ...(ended !== null ? { endedAtMs: ended } : {}),
   };

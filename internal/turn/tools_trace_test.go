@@ -86,12 +86,16 @@ func TestTurnTracesOfferedToolNames(t *testing.T) {
 		if strings.Join(got, " ") != strings.Join(sent, " ") {
 			t.Fatalf("agents=%v traced %v, model got %v", enabled, got, sent)
 		}
-		hasScout := false
+		hasScout, hasSpawn := false, false
 		for _, name := range got {
 			hasScout = hasScout || name == "scout"
+			hasSpawn = hasSpawn || name == "agent_spawn"
 		}
-		if hasScout != enabled {
-			t.Fatalf("agents=%v scout traced=%v", enabled, hasScout)
+		if hasScout {
+			t.Fatalf("the blocking scout must not be offered: %v", got)
+		}
+		if hasSpawn != enabled {
+			t.Fatalf("agents=%v agent_spawn traced=%v", enabled, hasSpawn)
 		}
 		if out := buf.String(); strings.Contains(out, "parameters") || strings.Contains(out, `"type"`) {
 			t.Fatalf("trace carries a schema:\n%s", out)

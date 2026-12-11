@@ -64,7 +64,7 @@ func (m *clarifyModel) client(t *testing.T) (*llm.Client, string) {
 			reply = matrixCall("f1", "finish", `{"summary":"main.go defines main"}`)
 		case !asked && slices.Contains(names, agent.ClarifyToolName):
 			reply = matrixCall("c1", agent.ClarifyToolName, `{"question":"Which rename?","options":["the file","the function","both"]}`)
-		case !scouted && slices.Contains(names, "scout"):
+		case !scouted && (slices.Contains(names, "scout") || slices.Contains(names, "agent_spawn")):
 			reply = matrixCall("call-scout", "scout", `{"tasks":["find main"]}`)
 		default:
 			reply = matrixCall("fin", "finish", `{"summary":"done"}`)

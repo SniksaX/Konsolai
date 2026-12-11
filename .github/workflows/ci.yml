@@ -1,5 +1,8 @@
 name: ci
 
+# The test suite runs directly from test.yml on pull requests, pushes to prod
+# and release tags. This workflow keeps only the docker base-image check so a
+# pull request or dev push does not start a second test run.
 on:
   push:
     branches: [dev, prod]
@@ -10,11 +13,6 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/test.yml
-
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30

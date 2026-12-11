@@ -4766,3 +4766,129 @@ kbd.kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* v0.10.0 group 4: the agent task board inside the Agents popover. Theme
+   variables only; rows reuse the popover's compact one-line shape. */
+.agent-task-board {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.agent-task-board__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  outline: none;
+}
+
+.agent-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  color: var(--text-soft);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.agent-task-row[role="listitem"] {
+  cursor: default;
+}
+
+.agent-task-row:hover,
+.agent-task-row:focus-visible {
+  color: var(--text);
+  background: var(--panel-2);
+  border-color: var(--border-soft);
+  outline: none;
+}
+
+.agent-task-row__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agent-task-row__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.agent-task-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-task-row__owner {
+  overflow: hidden;
+  max-width: 40%;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-task-row__status {
+  color: var(--text-soft);
+}
+
+.agent-task-row__dep {
+  color: var(--warn);
+}
+
+.agent-task-row__tokens {
+  color: var(--faint);
+}
+
+.agent-task-row__chevron {
+  flex: none;
+  color: var(--faint);
+}
+
+.agent-task-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.agent-task-dot--pending {
+  background: var(--faint);
+}
+
+.agent-task-dot--running {
+  background: var(--accent);
+}
+
+.agent-task-dot--done {
+  background: var(--ok);
+}
+
+.agent-task-dot--failed {
+  background: var(--bad);
+}
+
+.agent-task-dot--blocked {
+  background: var(--warn);
+}
+
+.agent-task-dot--cancelled {
+  background: var(--muted);
+}

@@ -14,6 +14,9 @@ import type { LiveState } from "../src/live.ts";
 import { agentFilterOptions, filterEvents, DEFAULT_TRAJECTORY_FILTERS, readTrajectoryEvent } from "../src/trajectory.ts";
 import type { TrajectoryEvent, TrajectoryResponse, SessionDetail } from "../src/types.ts";
 import { selectScopeData } from "../src/scope.ts";
+import { agentTaskRows, filterAgentTaskRows, readAgentTasks, spawnTaskFields, taskForAgent } from "../src/tasks.ts";
+import { scoutSpawnView } from "../src/trajectory_agents.ts";
+import { todoView } from "../src/todo.ts";
 import type { ScopeInputs } from "../src/scope.ts";
 
 const T0 = Date.parse("2026-12-09T10:00:00Z");
@@ -571,4 +574,90 @@ test("WEB-33 3f narrations and row previews never carry raw markdown", () => {
   const row = agentRowView(agent, T0, false);
   assert.doesNotMatch(row.title, /\*\*/);
   assert.doesNotMatch(row.step, /\*\*|`/);
+});
+
+// ---- WEB-33 group 4: the agent task board ----------------------------------
+
+const TASK_BOARD = [
+  { id: 1, key: "t1", turn: 1, title: "Inspect **the repo**", brief: "b", owner: "a1", effort: "max", targets: ["src"], depends_on: [], acceptance: "", status: "done", agent_run_id: 7, tokens: 120 },
+  { id: 2, key: "t2", turn: 1, title: "Fix the retry", brief: "b", owner: "a2", effort: "low", targets: [], depends_on: ["t1"], acceptance: "", status: "running", tokens: 30 },
+  { id: 3, key: "t3", turn: 1, title: "Write docs", brief: "b", owner: "a1", effort: "max", targets: [], depends_on: ["t1", "t2"], acceptance: "", status: "pending", tokens: 0 },
+  { id: 4, key: "t4", turn: 1, title: "Blocked task", brief: "b", owner: "a2", effort: "low", targets: [], depends_on: ["t3"], acceptance: "", status: "blocked", tokens: 0 },
+];
+
+test("WEB-33 4 readAgentTasks tolerates missing, partial and old session data", () => {
+  assert.deepEqual(readAgentTasks(undefined), []);
+  assert.deepEqual(readAgentTasks(null), []);
+  assert.deepEqual(readAgentTasks([null, 3, "x"]), []);
+  const partial = readAgentTasks([{ title: "only a title" }, { id: 9, key: "t9", status: "weird" }]);
+  assert.equal(partial.length, 2);
+  assert.equal(partial[0]?.key, "1", "a row without a key gets its id");
+  assert.equal(partial[0]?.status, "pending", "an unknown status never invents a new one");
+  assert.equal(partial[1]?.status, "pending");
+});
+
+test("WEB-33 4 the task board rows name the owner, status, deps and tokens", () => {
+  const tasks = readAgentTasks(TASK_BOARD);
+  const agents = readAgentRuns([
+    { agent: "a1", name: "repo-scan", turn: 1, task: "scan", status: "done", summary: "", steps: [] },
+    { agent: "a2", name: "fixer", turn: 1, task: "fix", status: "running", summary: "", steps: [] },
+  ]);
+  const rows = agentTaskRows(tasks, agents);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0]?.title, "Inspect the repo", "markdown markers are stripped");
+  assert.equal(rows[0]?.ownerName, "repo-scan");
+  assert.equal(rows[0]?.statusLabel, "done");
+  assert.equal(rows[0]?.tokens, 120);
+  assert.equal(rows[1]?.dependsLabel, "after t1");
+  assert.equal(rows[2]?.dependsLabel, "after t1, t2");
+  assert.equal(rows[0]?.ownerAgentId, "a1", "clicking opens that agent");
+  assert.equal(rows[1]?.ownerAgentId, "a2");
+  assert.equal(filterAgentTaskRows(rows, "all").length, 4);
+  assert.deepEqual(filterAgentTaskRows(rows, "running").map((row) => row.key), ["t2"]);
+  assert.deepEqual(filterAgentTaskRows(rows, "pending").map((row) => row.key), ["t3"]);
+  assert.deepEqual(filterAgentTaskRows(rows, "done").map((row) => row.key), ["t1", "t4"]);
+});
+
+test("WEB-33 4 a spawn row carries its task id and dependencies", () => {
+  const session = {
+    id: "s1", title: "t", status: "done", messages: [], actions: [], file_changes: [],
+    agent_runs: [
+      { agent: "a1", name: "repo-scan", effort: "max", call_id: "c1", turn: 1, task: "scan", status: "done", model: "m", tokens_in: 120, tokens_out: 30, started_at: new Date(T0).toISOString(), duration_ms: 2000, summary: "found it", steps: [] },
+    ],
+    agent_tasks: TASK_BOARD,
+  } as unknown as SessionDetail;
+  const view = scoutSpawnView({ events: [], session, agentNames: { a1: "repo-scan" } });
+  assert.equal(view.spawns.length, 1);
+  assert.equal(view.spawns[0]?.taskId, "t1");
+  const withDep = readAgentTasks([TASK_BOARD[2]]);
+  const spawn = scoutSpawnView({ events: [], session: { ...session, agent_runs: [{ ...(session.agent_runs as unknown[])[0] as object, turn: 1 }] } as unknown as SessionDetail, agentNames: { a1: "repo-scan" } });
+  assert.deepEqual(withDep[0]?.dependsOn, ["t1", "t2"]);
+  assert.equal(spawnTaskFields(withDep[0] ?? null).taskId, "t3");
+  assert.deepEqual(spawn.spawns[0]?.dependsOn, []);
+});
+
+test("WEB-33 4 an agent run's own additive task fields win over the board", () => {
+  const agents = readAgentRuns([{ agent: "a1", name: "repo-scan", turn: 1, task: "scan", status: "done", summary: "", steps: [], task_key: "t7", depends_on: ["t5", "t6"] }]);
+  assert.equal(agents[0]?.taskKey, "t7");
+  assert.deepEqual(agents[0]?.dependsOn, ["t5", "t6"]);
+  const tasks = readAgentTasks(TASK_BOARD);
+  const match = taskForAgent(tasks, { id: "a2", name: "fixer", turn: 1 });
+  assert.equal(match?.key, "t4");
+});
+
+test("WEB-33 4 a plan step shows the agent and task id from plan_progress", () => {
+  let state = createLiveState(T0);
+  state = reduceLive(state, { type: "plan_progress", data: { step: 1, status: "in_progress", agent: "a1", task: "t2" } }, { now: T0 + 1000 });
+  assert.equal(state.planProgress[0]?.agent, "a1");
+  assert.equal(state.planProgress[0]?.task, "t2");
+  const view = todoView(["do it"], state.planProgress, false, T0 + 2000);
+  assert.ok(view !== null);
+  assert.equal(view.items[0]?.agent, "a1");
+  assert.equal(view.items[0]?.task, "t2");
+  // Old frames without the additive fields still render exactly as before.
+  const old = reduceLive(createLiveState(T0), { type: "plan_progress", data: { step: 1, status: "done" } }, { now: T0 + 1000 });
+  const oldView = todoView(["do it"], old.planProgress, false, T0 + 2000);
+  assert.ok(oldView !== null);
+  assert.equal(oldView.items[0]?.agent, undefined);
+  assert.equal(oldView.items[0]?.task, undefined);
 });

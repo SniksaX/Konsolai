@@ -102,11 +102,34 @@ jobs:
           build-args: |
             VERSION=${{ github.ref_name }}
 
-      - name: Attach binaries
+      - name: Check release notes file
+        id: release_notes
+        run: |
+          set -euo pipefail
+          if [ -f "docs/releases/${GITHUB_REF_NAME}.md" ]; then
+            echo "has_file=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_file=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attach binaries with the release notes file
+        if: steps.release_notes.outputs.has_file == 'true'
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           body_path: docs/releases/${{ github.ref_name }}.md
           generate_release_notes: false
+          files: |
+            dist/konsolai-linux-amd64
+            dist/konsolai-linux-arm64
+            dist/konsolai-darwin-amd64
+            dist/konsolai-darwin-arm64
+            dist/SHA256SUMS
+
+      - name: Attach binaries with generated release notes
+        if: steps.release_notes.outputs.has_file != 'true'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          generate_release_notes: true
           files: |
             dist/konsolai-linux-amd64
             dist/konsolai-linux-arm64
