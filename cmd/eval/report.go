@@ -34,7 +34,7 @@ func printReport(out io.Writer, report *Report) {
 	if report.Mode == "default" {
 		fmt.Fprintf(out, "embed: %s health %d in %dms rerank=%t\n", report.Embed.HealthGET, report.Embed.HealthCode, report.Embed.HealthMS, report.Embed.Rerank)
 	}
-	fmt.Fprintf(out, "build: %dms for %d queries\n\n", report.BuildMS, report.Aggregates.Overall.N)
+	fmt.Fprintln(out)
 
 	fmt.Fprintln(out, "stratum           n   hit@1   hit@5  hit@10 recall@1 recall@5 recall@10   mrr@10 cand_mean")
 	printMetricsRow(out, "overall", report.Aggregates.Overall)
