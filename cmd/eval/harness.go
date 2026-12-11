@@ -21,6 +21,9 @@ const (
 	splitRule         = "sha256(id) mod 5 == 0 -> test, else train"
 	defaultChunkDepth = 40
 	defaultTopFiles   = 10
+	// productChunkDepth is the number of ranked chunks the product really shows
+	// the model; the product-view metrics collapse these to files.
+	productChunkDepth = 6
 	smallScopeFiles   = 10
 	bootstrapRounds   = 1000
 	bootstrapSeed     = 42
@@ -38,23 +41,32 @@ type Query struct {
 
 // QueryResult is one query's recorded result.
 type QueryResult struct {
-	ID          string   `json:"id"`
-	Stratum     string   `json:"stratum"`
-	Split       string   `json:"split"`
-	Expected    []string `json:"expected"`
-	TopFiles    []string `json:"top_files"`
-	Ranks       []int    `json:"ranks"`
-	Hit1        bool     `json:"hit_1"`
-	Hit5        bool     `json:"hit_5"`
-	Hit10       bool     `json:"hit_10"`
-	Recall1     float64  `json:"recall_1"`
-	Recall5     float64  `json:"recall_5"`
-	Recall10    float64  `json:"recall_10"`
-	MRR10       float64  `json:"mrr_10"`
-	CandidateN  int      `json:"candidate_files"`
-	CandidateLT bool     `json:"candidate_set_lt_k"`
-	SmallScope  bool     `json:"small_scope"`
-	LatencyMS   int64    `json:"latency_ms"`
+	ID       string   `json:"id"`
+	Stratum  string   `json:"stratum"`
+	Split    string   `json:"split"`
+	Expected []string `json:"expected"`
+	TopFiles []string `json:"top_files"`
+	Ranks    []int    `json:"ranks"`
+	Hit1     bool     `json:"hit_1"`
+	Hit5     bool     `json:"hit_5"`
+	Hit10    bool     `json:"hit_10"`
+	Recall1  float64  `json:"recall_1"`
+	Recall5  float64  `json:"recall_5"`
+	Recall10 float64  `json:"recall_10"`
+	MRR10    float64  `json:"mrr_10"`
+	// Product view: the first 6 ranked chunks collapsed to files, the depth the
+	// product really shows the model.
+	ProductTopFiles []string `json:"product_top_files"`
+	ProductHit1     bool     `json:"product_hit_1"`
+	ProductHit5     bool     `json:"product_hit_5"`
+	ProductHit10    bool     `json:"product_hit_10"`
+	ProductRecall1  float64  `json:"product_recall_1"`
+	ProductRecall5  float64  `json:"product_recall_5"`
+	ProductRecall10 float64  `json:"product_recall_10"`
+	CandidateN      int      `json:"candidate_files"`
+	CandidateLT     bool     `json:"candidate_set_lt_k"`
+	SmallScope      bool     `json:"small_scope"`
+	LatencyMS       int64    `json:"latency_ms"`
 }
 
 // Metrics are the aggregate retrieval metrics of one group.
@@ -68,6 +80,18 @@ type Metrics struct {
 	Recall10       float64 `json:"recall_10"`
 	MRR10          float64 `json:"mrr_10"`
 	CandidateNMean float64 `json:"candidate_files_mean"`
+}
+
+// ProductMetrics are the hit/recall metrics of the product view (first 6
+// chunks collapsed to files, the depth the model actually receives).
+type ProductMetrics struct {
+	N        int     `json:"n"`
+	Hit1     float64 `json:"hit_1"`
+	Hit5     float64 `json:"hit_5"`
+	Hit10    float64 `json:"hit_10"`
+	Recall1  float64 `json:"recall_1"`
+	Recall5  float64 `json:"recall_5"`
+	Recall10 float64 `json:"recall_10"`
 }
 
 // CI is one bootstrap percentile interval.
@@ -111,6 +135,10 @@ type Aggregates struct {
 	Overall    Metrics            `json:"overall"`
 	PerStratum map[string]Metrics `json:"per_stratum"`
 	PerSplit   map[string]Metrics `json:"per_split"`
+	// Product view aggregates (first 6 chunks collapsed to files).
+	ProductOverall    ProductMetrics            `json:"product_overall"`
+	ProductPerStratum map[string]ProductMetrics `json:"product_per_stratum"`
+	ProductPerSplit   map[string]ProductMetrics `json:"product_per_split"`
 }
 
 // Report is one results JSON file.
@@ -282,6 +310,40 @@ func expectedRecall(top, expected []string) float64 {
 	return float64(got) / float64(len(expected))
 }
 
+// productScore is the product-view result of one query.
+type productScore struct {
+	top      []string
+	hit1     bool
+	hit5     bool
+	hit10    bool
+	recall1  float64
+	recall5  float64
+	recall10 float64
+}
+
+// scoreProductView collapses the first productDepth ranked chunks to unique
+// files (the product shows the model its top chunks, not 40) and scores it.
+func scoreProductView(q Query, chunkPaths []string, topFiles, productDepth int) productScore {
+	chunks := chunkPaths
+	if len(chunks) > productDepth {
+		chunks = chunks[:productDepth]
+	}
+	top := collapseFiles(chunks, topFiles)
+	rank := rankOfExpected(top, q.Expected)
+	return productScore{top: top,
+		hit1: rank <= 1 && rank > 0, hit5: rank <= 5 && rank > 0, hit10: rank <= 10 && rank > 0,
+		recall1:  expectedRecall(top[:minInt(1, len(top))], q.Expected),
+		recall5:  expectedRecall(top[:minInt(5, len(top))], q.Expected),
+		recall10: expectedRecall(top[:minInt(10, len(top))], q.Expected)}
+}
+
+// applyProduct fills the product-view fields of one result.
+func applyProduct(res *QueryResult, ps productScore) {
+	res.ProductTopFiles = ps.top
+	res.ProductHit1, res.ProductHit5, res.ProductHit10 = ps.hit1, ps.hit5, ps.hit10
+	res.ProductRecall1, res.ProductRecall5, res.ProductRecall10 = ps.recall1, ps.recall5, ps.recall10
+}
+
 // scoreQuery fills one query's metrics and trivial-scope flags. candidates is
 // the number of corpus files in the scope of the first expected file.
 func scoreQuery(q Query, top []string, candidates, chunkDepth int) QueryResult {
@@ -354,8 +416,40 @@ func metricsOf(results []QueryResult) Metrics {
 	return m
 }
 
+// productMetricsOf aggregates the product-view fields.
+func productMetricsOf(results []QueryResult) ProductMetrics {
+	var m ProductMetrics
+	if len(results) == 0 {
+		return m
+	}
+	m.N = len(results)
+	n := float64(m.N)
+	for _, r := range results {
+		if r.ProductHit1 {
+			m.Hit1++
+		}
+		if r.ProductHit5 {
+			m.Hit5++
+		}
+		if r.ProductHit10 {
+			m.Hit10++
+		}
+		m.Recall1 += r.ProductRecall1
+		m.Recall5 += r.ProductRecall5
+		m.Recall10 += r.ProductRecall10
+	}
+	m.Hit1 /= n
+	m.Hit5 /= n
+	m.Hit10 /= n
+	m.Recall1 /= n
+	m.Recall5 /= n
+	m.Recall10 /= n
+	return m
+}
+
 func aggregate(results []QueryResult) Aggregates {
-	out := Aggregates{Overall: metricsOf(results), PerStratum: map[string]Metrics{}, PerSplit: map[string]Metrics{}}
+	out := Aggregates{Overall: metricsOf(results), PerStratum: map[string]Metrics{}, PerSplit: map[string]Metrics{},
+		ProductOverall: productMetricsOf(results), ProductPerStratum: map[string]ProductMetrics{}, ProductPerSplit: map[string]ProductMetrics{}}
 	byStratum := map[string][]QueryResult{}
 	bySplit := map[string][]QueryResult{}
 	for _, r := range results {
@@ -364,9 +458,11 @@ func aggregate(results []QueryResult) Aggregates {
 	}
 	for name, group := range byStratum {
 		out.PerStratum[name] = metricsOf(group)
+		out.ProductPerStratum[name] = productMetricsOf(group)
 	}
 	for name, group := range bySplit {
 		out.PerSplit[name] = metricsOf(group)
+		out.ProductPerSplit[name] = productMetricsOf(group)
 	}
 	return out
 }

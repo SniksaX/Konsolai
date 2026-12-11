@@ -66,8 +66,10 @@ func lexicalMode(opts options) (*Report, error) {
 		t0 := time.Now()
 		ranked := index.rank(q.Query, opts.depth)
 		top := collapseFiles(ranked, opts.topFiles)
+		candidates := candidateCounts[scopeOf(q.Expected[0])]
 		latency := time.Since(t0).Milliseconds()
-		res := scoreQuery(q, top, candidateCounts[scopeOf(q.Expected[0])], opts.depth)
+		res := scoreQuery(q, top, candidates, opts.depth)
+		applyProduct(&res, scoreProductView(q, ranked, opts.topFiles, productChunkDepth))
 		res.LatencyMS = latency
 		results = append(results, res)
 	}

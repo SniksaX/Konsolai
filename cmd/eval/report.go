@@ -31,8 +31,8 @@ func tuneInfo(tune rag.Tune) TuneInfo {
 func printReport(out io.Writer, report *Report) {
 	fmt.Fprintf(out, "mode: %s\nscope: %s\nchunk depth: %d\ntop files: %d\n", report.Mode, report.Scope, report.ChunkDepth, defaultTopFiles)
 	fmt.Fprintf(out, "corpus sha256: %s\nqueries sha256: %s\nsplit: %s\n", report.CorpusSHA, report.QueriesSHA, report.SplitRule)
-	if report.Mode == "default" {
-		fmt.Fprintf(out, "embed: %s health %d in %dms rerank=%t\n", report.Embed.HealthGET, report.Embed.HealthCode, report.Embed.HealthMS, report.Embed.Rerank)
+	if report.Embed.URL != "" {
+		fmt.Fprintf(out, "embed: %s (%s, health %d) rerank=%t\n", report.Embed.URL, report.Embed.HealthGET, report.Embed.HealthCode, report.Embed.Rerank)
 	}
 	fmt.Fprintln(out)
 
@@ -55,6 +55,17 @@ func printReport(out io.Writer, report *Report) {
 		printMetricsRow(out, name, report.Aggregates.PerSplit[name])
 	}
 	fmt.Fprintln(out)
+	// Product view: the top chunks the model really sees (first 6, collapsed).
+	fmt.Fprintln(out, "product view (first 6 ranked chunks -> files)")
+	fmt.Fprintln(out, "stratum           n   hit@1   hit@5  hit@10 recall@1 recall@5 recall@10")
+	printProductRow(out, "overall", report.Aggregates.ProductOverall)
+	for _, name := range strata {
+		printProductRow(out, name, report.Aggregates.ProductPerStratum[name])
+	}
+	for _, name := range splits {
+		printProductRow(out, name, report.Aggregates.ProductPerSplit[name])
+	}
+	fmt.Fprintln(out)
 	ciGroups := make([]string, 0, len(report.CIs))
 	for name := range report.CIs {
 		ciGroups = append(ciGroups, name)
@@ -70,6 +81,12 @@ func printReport(out io.Writer, report *Report) {
 	// Latency is retrieval only and comes after the quality table.
 	fmt.Fprintf(out, "latency: retrieval p50=%.0fms p95=%.0fms; build=%dms\n",
 		report.Latency.P50MS, report.Latency.P95MS, report.BuildMS)
+}
+
+// printProductRow writes one product-view aggregate line.
+func printProductRow(out io.Writer, name string, m ProductMetrics) {
+	fmt.Fprintf(out, "%-14s %4d %7.3f %7.3f %7.3f %8.3f %8.3f %9.3f\n",
+		name, m.N, m.Hit1, m.Hit5, m.Hit10, m.Recall1, m.Recall5, m.Recall10)
 }
 
 // resultName is <date>-<shortcommit>-<mode>.json.

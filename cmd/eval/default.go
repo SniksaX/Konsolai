@@ -207,7 +207,9 @@ func defaultMode(opts options) (*Report, error) {
 			}
 		}
 		top := collapseFiles(sources, opts.topFiles)
-		res := scoreQuery(q, top, candidateCounts[scopeOf(q.Expected[0])], opts.depth)
+		candidates := candidateCounts[scopeOf(q.Expected[0])]
+		res := scoreQuery(q, top, candidates, opts.depth)
+		applyProduct(&res, scoreProductView(q, sources, opts.topFiles, productChunkDepth))
 		res.LatencyMS = latency
 		results = append(results, res)
 	}
