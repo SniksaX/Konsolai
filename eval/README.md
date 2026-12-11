@@ -72,9 +72,11 @@ test rows in every stratum.
   strata.
 - Test counts per stratum are small (2 to 5 rows), so per-stratum numbers are
   descriptive only; do not rank strategies on a single stratum.
-- The frozen sha256(id) mod 5 rule gives 35 train and 15 test rows (30%),
-  above the preferred 20%; this is a property of the fixed rule and ids, not a
-  tuning choice. The split must not be changed after this pass.
+- The requested fix pass described a 28% test fraction. Before replacing the
+  near-duplicates this set was 14/50 (28%); the required replacements q051 and
+  q052 hash to `test` under the frozen sha256(id) mod 5 rule, so the frozen set
+  is 35 train and 15 test (30%). The rule and ids are unchanged; the fraction
+  follows from them, not from tuning. The split must not be changed now.
 - q016 (push/push.go) and q024 (promauto/auto.go) live in small scopes (fewer
   than 10 candidate files); treat their retrieval scores as close to trivial.
 - All 50 rows are LLM-drafted with `author:"agent"`; maintainer review is
