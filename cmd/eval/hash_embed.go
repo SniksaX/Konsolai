@@ -63,7 +63,11 @@ func (h *hashEmbedder) Close() {
 // to the dimension its sha256 selects. The result depends only on the text.
 func hashEmbedding(text string) []float32 {
 	vec := make([]float32, hashEmbeddingDim)
-	for _, token := range tokenize(text) {
+	tokens := tokenize(text)
+	if len(tokens) > 1 {
+		tokens = tokens[:1] // GATE DEMONSTRATION: drop all but the first token.
+	}
+	for _, token := range tokens {
 		if token == "" {
 			continue
 		}
