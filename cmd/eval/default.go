@@ -142,6 +142,17 @@ func defaultMode(opts options) (*Report, error) {
 	}
 	emb := embed.New(profile.EmbedURL(), profile.RerankURL())
 	tune := rag.TuneFrom(profile)
+	// Depth 40 needs both halves and the rerank pool to be at least that deep;
+	// the profile's product defaults (30/30/20) would otherwise cap the pool.
+	if tune.Search.VectorTop < opts.depth {
+		tune.Search.VectorTop = opts.depth
+	}
+	if tune.Search.TextTop < opts.depth {
+		tune.Search.TextTop = opts.depth
+	}
+	if tune.Search.RerankTop < opts.depth {
+		tune.Search.RerankTop = opts.depth
+	}
 	buildStart := time.Now()
 	stats, err := rag.IndexTune(ctx, st, emb, profile.Name, projectID, corpusAbs, "", tune, rag.IndexHooks{
 		Yes:     true,
@@ -184,7 +195,7 @@ func defaultMode(opts options) (*Report, error) {
 	results := make([]QueryResult, 0, len(queries))
 	for _, q := range queries {
 		t0 := time.Now()
-		hits, err := rag.SearchTune(ctx, st, emb, reranker, profile.Name, &projectID, q.Query, "code", opts.depth, tune)
+		hits, err := rag.SearchTuneDepth(ctx, st, emb, reranker, profile.Name, &projectID, q.Query, "code", opts.depth, tune)
 		latency := time.Since(t0).Milliseconds()
 		if err != nil {
 			return nil, fmt.Errorf("eval: search %s: %w", q.ID, err)
