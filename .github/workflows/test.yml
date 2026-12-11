@@ -3,12 +3,24 @@ name: test
 on:
   workflow_call:
   workflow_dispatch:
+  pull_request:
+    branches: [dev, prod]
+  push:
+    branches: [prod]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
+# One run per ref: a new push cancels the previous run of the same ref. The
+# reusable call from release.yml runs under the caller workflow name, so the
+# direct tag run and the release-called run do not cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  go:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -36,6 +48,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Install PDF tools
         run: |
@@ -93,9 +106,94 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: web
+        run: npx tsc --noEmit
+
+      - name: Test
+        working-directory: web
+        run: npm test
+
+      - name: Build
+        working-directory: web
+        run: npm run build
+
+      - name: Verify the committed dist
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- internal/web/dist
+          if [ -n "$(git status --porcelain -- internal/web/dist)" ]; then
+            echo "internal/web/dist is stale: run npm run build in web and commit the rebuilt dist" >&2
+            exit 1
+          fi
+
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Commit message convention
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            range="origin/${BASE_REF}..HEAD"
+          else
+            range="HEAD^..HEAD"
+          fi
+          scripts/check-commit-msg.sh --range "$range"
+
+      - name: v0.5.1 merge freeze
+        run: python3 scripts/check-v051-freeze.py
+
+      - name: Pull request title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          title="$PR_TITLE"
+          if [ "${#title}" -gt 72 ]; then
+            echo "PR title is ${#title} characters; the [TYPE|SIZE] title line is at most 72" >&2
+            exit 1
+          fi
+          if [[ ! "$title" =~ ^\[(ADD|UPDATE|FIX|REMOVE|DELETE|MOVE|REFACTOR|DOC)\|(MINOR|MEDIUM|MAJOR)\]\ .+ ]]; then
+            echo "PR title must be [TYPE|SIZE] Title with TYPE in ADD|UPDATE|FIX|REMOVE|DELETE|MOVE|REFACTOR|DOC" >&2
+            exit 1
+          fi
+
   race:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Pull requests run the reduced suite below on the 2-core hosted runner,
+    # where the full race suite is flaky under load; pushes, tags and the
+    # release workflow keep the full gating suite.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     env:
       KONSOLAI_TEST_TIMEOUT_SCALE: "10"
       KONSOLAI_TEST_DOCKER: "1"
@@ -121,6 +219,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Install PDF tools
         run: |
@@ -146,6 +245,7 @@ jobs:
         run: go install gotest.tools/gotestsum@v1.13.0
 
       - name: Test with the race detector
+        if: github.event_name != 'pull_request'
         env:
           KONSOLAI_TEST_DATABASE_URL: postgres://postgres:ktest@localhost:5432/konsolai_test?sslmode=disable
         run: >-
@@ -155,6 +255,18 @@ jobs:
           --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
           --packages=./...
           -- -race -count=1 -timeout 80m
+
+      - name: Test with the race detector (pull request subset)
+        if: github.event_name == 'pull_request'
+        env:
+          KONSOLAI_TEST_DATABASE_URL: postgres://postgres:ktest@localhost:5432/konsolai_test?sslmode=disable
+        run: >-
+          "$(go env GOPATH)/bin/gotestsum" --format standard-quiet
+          --rerun-fails=2 --rerun-fails-max-failures=5
+          --rerun-fails-abort-on-data-race
+          --rerun-fails-report="$RUNNER_TEMP/rerun-report.txt"
+          --packages="./internal/agent/... ./internal/llm/... ./internal/memory/... ./internal/session/... ./internal/store/... ./internal/turn/..."
+          -- -race -count=1 -timeout 45m
 
       - name: Report retried tests
         if: always()
