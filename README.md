@@ -235,7 +235,7 @@ Leaves do not import `konsolai/internal`. The TTY side is `ui`, `banner`, `repl`
 
 The core packages import no terminal code; they emit typed events and ask questions through one interaction port, and the terminal renders both. [docs/architecture.md](docs/architecture.md) lists the ports and the rules.
 
-Konsolai routes every request through a fine-tuned intent router, measured against keyword rules and the base model before shipping: [docs/router-eval.md](docs/router-eval.md).
+A fine-tuned version of the Konsolai intent router, measured against keyword rules and the base model before shipping, is documented in [docs/router-eval.md](docs/router-eval.md).
 
 The contributor workflow is: branch from `dev`; make one commit per file with a `[TYPE|SIZE] Title` line, where TYPE is one of ADD, UPDATE, FIX, REMOVE, DELETE, MOVE, REFACTOR or DOC and SIZE is MINOR, MEDIUM or MAJOR; then open a pull request into `dev`. The required checks are `go`, `web`, `hygiene`, `eval` and `docker`; the `race` check is informational. Validate before pushing with `scripts/check-commit-msg.sh --range dev..HEAD` and `scripts/check-v051-freeze.py`. Release by pull request from `dev` to `prod`, then a `v*` tag. Dependabot is enabled for Go modules, the web npm package and GitHub Actions.
 
