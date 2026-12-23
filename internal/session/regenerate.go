@@ -108,9 +108,9 @@ func (m *Memory) RegenerateFileChanges(_ context.Context, profile, id string) ([
 	return out, nil
 }
 
-// DeleteRegenerateTail is the in-memory counterpart: it drops the messages and
-// file changes after the last user message. The in-memory backend stores no
-// actions or turn stats, so those counters are always 0. A compact summary that
+// DeleteRegenerateTail is the in-memory counterpart: it drops the messages,
+// actions and file changes after the last user message. The in-memory backend
+// stores no turn stats, so that counter is always 0. A compact summary that
 // covered the deleted tail is cleared with its bound; a summary over kept
 // messages is left alone, exactly like the Postgres backend.
 func (m *Memory) DeleteRegenerateTail(_ context.Context, profile, id string) (RegenerateCounts, error) {
@@ -137,6 +137,9 @@ func (m *Memory) DeleteRegenerateTail(_ context.Context, profile, id string) (Re
 		kept = append(kept, msg)
 	}
 	s.messages = kept
+	keptActions := keep(m.actions[id], func(a memAction) bool { return a.row.Seq <= lastSeq })
+	counts.Actions = int64(len(m.actions[id]) - len(keptActions))
+	m.actions[id] = keptActions
 	files := m.files[id]
 	keptFiles := files[:0]
 	for _, row := range files {
@@ -178,6 +181,8 @@ func (m *Memory) DeleteRegenerateTail(_ context.Context, profile, id string) (Re
 		}
 		m.agentRuns[id] = keptRuns
 	}
+	m.agentTasks[id] = keep(m.agentTasks[id], func(t store.AgentTask) bool { return t.Turn < lastTurn })
+	s.bytes = m.sessionBytes(id)
 	return counts, nil
 }
 
