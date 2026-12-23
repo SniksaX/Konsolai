@@ -92,6 +92,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			if err := applyRAGMigration(qctx, tx, string(body), "vector"); err != nil {
 				return err
 			}
+		} else if version == 22 {
+			if err := applyChunkKey(qctx, tx); err != nil {
+				return err
+			}
 		} else {
 			for _, stmt := range splitSQL(string(body)) {
 				if _, err := tx.Exec(qctx, stmt); err != nil {
@@ -169,4 +173,27 @@ func splitSQL(s string) []string {
 		stmts = append(stmts, part)
 	}
 	return stmts
+}
+
+// applyChunkKey applies 0022 where this schema has the RAG table. Without
+// pgvector there is none; ResetEmbeddingDim applies both when it creates it.
+func applyChunkKey(ctx context.Context, tx pgx.Tx) error {
+	const name = "0022_chunk_project_key.sql"
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass(format('%I.memory_chunks', current_schema())) IS NOT NULL`).Scan(&ok); err != nil {
+		return fmt.Errorf("store: apply %s: %w", name, err)
+	}
+	if !ok {
+		return nil
+	}
+	body, err := migrationFS.ReadFile("migrations/" + name)
+	if err != nil {
+		return fmt.Errorf("store: read %s: %w", name, err)
+	}
+	for _, stmt := range splitSQL(string(body)) {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("store: apply %s: %w", name, err)
+		}
+	}
+	return nil
 }
