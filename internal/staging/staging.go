@@ -8,12 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
-	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
@@ -48,14 +48,18 @@ type Box struct {
 	refused map[string]string
 	// no maps a held file to the Approval the user said no to.
 	no map[string]string
+	// unasked marks those of no that nobody was asked about.
+	unasked map[string]bool
 	// staged is the last list the model was told.
 	staged string
+	// drops counts the layers that were lost with files in them.
+	drops int
 }
 
 // New opens the first layer at once, so a project that cannot be sandboxed is
 // known before the model runs anything.
 func New(o Options) *Box {
-	b := &Box{Options: o, refused: map[string]string{}, no: map[string]string{}}
+	b := &Box{Options: o, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 	if _, err := b.open(); err != nil {
 		return None(strings.TrimPrefix(err.Error(), "sandbox: "))
 	}
@@ -64,7 +68,7 @@ func New(o Options) *Box {
 
 // None is the box of a machine without a sandbox.
 func None(reason string) *Box {
-	return &Box{Reason: reason, refused: map[string]string{}, no: map[string]string{}}
+	return &Box{Reason: reason, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 }
 
 // Off reports that no layer exists, so commands run on the host.
@@ -94,6 +98,18 @@ func (b *Box) drop(why string) {
 		_ = b.layer.Close()
 	}
 	b.layer, b.staged = nil, ""
+	b.drops++
+}
+
+// Drops changes when the layer was lost, so an earlier success no longer
+// stands for its files.
+func (b *Box) Drops() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.drops
 }
 
 // SetPlan names the files of the approved plan.
@@ -175,7 +191,7 @@ func (b *Box) Sync(paths ...string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, p := range paths {
-		delete(b.refused, p)
+		delete(b.refused, sandbox.VisibleName(p))
 	}
 	if b.layer == nil {
 		return nil
@@ -205,6 +221,27 @@ type Asker struct {
 	// Ask asks the question at the end of the turn. nil means nobody can
 	// answer.
 	Ask func(interaction.Question) (interaction.Answer, error)
+	// Silent says why there is no question, when Approve or Ask is nil.
+	Silent string
+}
+
+// ErrNobody is what Approve and Ask return when it turns out that no answer can
+// come.
+var ErrNobody = errors.New("staging: nobody can answer")
+
+const nobody = "nobody could be asked"
+
+const stopped = "the turn was stopped"
+
+// silent is why a held file was not asked about, after keeping ended with err.
+func (a Asker) silent(err error) string {
+	switch {
+	case err != nil:
+		return stopped
+	case a.Silent != "":
+		return a.Silent
+	}
+	return nobody
 }
 
 // Keep copies what the last command changed, as far as the plan allows. note
@@ -224,7 +261,7 @@ func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note st
 	})
 	kept = rep.Kept
 	var lines []string
-	for _, r := range b.note(rep) {
+	for _, r := range b.note(rep, a.silent(err)) {
 		lines = append(lines, "not kept: "+r)
 	}
 	if err != nil {
@@ -252,17 +289,27 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 	}
 	yes := map[string]string{}
 	for _, h := range rep.Held {
-		ok := false
-		if a.Approve != nil && b.no[h.Path] != h.Approval {
-			if ok, err = a.Approve("keep "+h.Path+": "+h.Reason, redact.String(h.Diff)); err != nil {
+		ok, asked := false, a.Approve != nil && b.no[h.Path] != h.Approval
+		if asked {
+			// The diff is not masked: what a mask hides could be the code the
+			// user is asked about.
+			ok, err = a.Approve("keep "+sandbox.VisibleName(h.Path)+": "+h.Reason, h.Diff)
+			if errors.Is(err, ErrNobody) {
+				ok, asked, err = false, false, nil
+			}
+			if err != nil {
 				return rep, err
 			}
 		}
 		if ok {
 			yes[h.Path] = h.Approval
-		} else {
-			b.no[h.Path] = h.Approval
+			delete(b.no, h.Path)
+			continue
 		}
+		if !asked && b.no[h.Path] != h.Approval {
+			b.unasked[h.Path] = true
+		}
+		b.no[h.Path] = h.Approval
 	}
 	if len(yes) == 0 {
 		return rep, nil
@@ -273,10 +320,13 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 	return again, err
 }
 
-// note remembers what was not kept and returns the lines that are new.
-func (b *Box) note(rep sandbox.Report) []string {
+// note remembers what was not kept and returns the lines that are new. silent
+// is why a held file was not asked about.
+func (b *Box) note(rep sandbox.Report, silent string) []string {
 	var out []string
 	add := func(p, why string) {
+		p = sandbox.VisibleName(p)
+		why = sandbox.VisibleName(why)
 		if b.refused[p] != why {
 			b.refused[p] = why
 			out = append(out, p+" ("+why+")")
@@ -286,10 +336,14 @@ func (b *Box) note(rep sandbox.Report) []string {
 		add(r.Path, r.Reason)
 	}
 	for _, h := range rep.Held {
-		add(h.Path, h.Reason+", and the user did not approve it")
+		why := "the user did not approve it"
+		if b.no[h.Path] != h.Approval || b.unasked[h.Path] {
+			why = silent
+		}
+		add(h.Path, h.Reason+", and "+why)
 	}
 	for _, c := range rep.Kept {
-		delete(b.refused, c.Path)
+		delete(b.refused, sandbox.VisibleName(c.Path))
 	}
 	return out
 }
@@ -323,13 +377,14 @@ func (b *Box) describe(left []sandbox.Entry) string {
 }
 
 func entryName(e sandbox.Entry) string {
+	name := sandbox.VisibleName(e.Path)
 	switch e.Kind {
 	case sandbox.Folder:
-		return fmt.Sprintf("%s/ (%d files)", e.Path, e.Files)
+		return fmt.Sprintf("%s/ (%d files)", name, e.Files)
 	case sandbox.Deleted:
-		return e.Path + " (deleted)"
+		return name + " (deleted)"
 	}
-	return e.Path
+	return name
 }
 
 func shortList(names []string, most int) string {
@@ -345,14 +400,18 @@ func (b *Box) keepGit(ctx context.Context, a Asker) ([]sandbox.Change, string, e
 	if len(ch.Files) > 0 && ch.Blocked == "" && !b.allPlanned(ch.Files) {
 		var names []string
 		for _, e := range ch.Files {
-			names = append(names, fmt.Sprintf("%-8s %s", e.Kind, e.Path))
+			names = append(names, fmt.Sprintf("%-8s %s", e.Kind, sandbox.VisibleName(e.Path)))
 		}
 		approved = false
 		switch {
 		case a.Approve != nil:
 			var err error
 			title := fmt.Sprintf("this git command also changes %d project files; no keeps the files and .git as they were", len(names))
-			if approved, err = a.Approve(title, strings.Join(names, "\n")); err != nil {
+			approved, err = a.Approve(title, strings.Join(names, "\n"))
+			if errors.Is(err, ErrNobody) {
+				approved, err = !b.planned, nil
+			}
+			if err != nil {
 				return nil, "", err
 			}
 		case !b.planned:
@@ -367,11 +426,11 @@ func (b *Box) keepGit(ctx context.Context, a Asker) ([]sandbox.Change, string, e
 	if len(rep.Refused)+len(rep.Held) > 0 {
 		lines = append(lines, "nothing of this git command was kept:")
 	}
-	lines = append(lines, b.note(rep)...)
+	lines = append(lines, b.note(rep, a.silent(err))...)
 	if len(ch.Dropped) > 0 {
 		lines = append(lines, "never kept from a git command: "+strings.Join(ch.Dropped, ", "))
 		for _, d := range ch.Dropped {
-			b.refused[d] = "a git setting"
+			b.refused[sandbox.VisibleName(d)] = "a git setting"
 		}
 	}
 	return rep.Kept, strings.Join(lines, "\n"), err
@@ -390,10 +449,22 @@ func (b *Box) allPlanned(files []sandbox.Entry) bool {
 	return b.planned
 }
 
-// Settle ends the turn's use of the box: it asks once which of the remaining
-// files to keep. auto is a run with --yes: without a plan it keeps every file
-// except those that run code later, with a plan it keeps none.
-func (b *Box) Settle(ctx context.Context, a Asker, auto bool) ([]sandbox.Change, error) {
+// End says how the turn ended.
+type End int
+
+const (
+	// Normal: the user is asked, when there is someone.
+	Normal End = iota
+	// Auto is a run with --yes: without a plan it keeps every file except those
+	// that run code later, with a plan none outside it.
+	Auto
+	// Stopped keeps nothing more.
+	Stopped
+)
+
+// Settle ends the turn's use of the box: it keeps the planned files that still
+// wait, and asks once which of the others to keep.
+func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, error) {
 	if b.Off() {
 		return nil, nil
 	}
@@ -402,16 +473,38 @@ func (b *Box) Settle(ctx context.Context, a Asker, auto bool) ([]sandbox.Change,
 	if b.layer == nil {
 		return nil, nil
 	}
+	var kept []sandbox.Change
+	if end != Stopped {
+		// Planned files can still be here: the history was paused, or no
+		// command ran after the approval.
+		rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
+			return b.layer.Keep(ctx, sandbox.KeepRequest{Record: a.Record, Approved: yes})
+		})
+		kept = rep.Kept
+		b.note(rep, a.silent(err))
+		if errors.Is(err, sandbox.ErrLayerGone) {
+			return kept, nil
+		}
+		if err != nil {
+			return kept, err
+		}
+	} else {
+		b.layer.SetPlan(nil) // so that waiting planned files are listed too
+	}
 	left, err := b.layer.Leftovers(ctx)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrLayerGone) {
-			return nil, nil
+			return kept, nil
 		}
-		return nil, err
+		return kept, err
+	}
+	if end == Stopped {
+		// These are listed one by one, with their own reason.
+		left = slices.DeleteFunc(left, func(e sandbox.Entry) bool { return b.refused[sandbox.VisibleName(e.Path)] != "" })
 	}
 	groups, never := sandbox.Groups(left)
 	for _, e := range never {
-		b.refused[e.Path] = e.Reason
+		b.refused[sandbox.VisibleName(e.Path)] = sandbox.VisibleName(e.Reason)
 	}
 	var offered []sandbox.Group
 	for _, g := range groups {
@@ -422,33 +515,45 @@ func (b *Box) Settle(ctx context.Context, a Asker, auto bool) ([]sandbox.Change,
 		offered = append(offered, g)
 	}
 	if len(offered) == 0 {
-		return nil, nil
+		return kept, nil
 	}
 	var chosen []int
+	var asked error
+	why := "outside the plan"
 	switch {
-	case auto && !b.planned:
+	case end == Stopped:
+		why = stopped
+	case end == Auto && !b.planned:
 		for i := range offered {
 			chosen = append(chosen, i)
 		}
 		a.Approve = nil
-	case auto || a.Ask == nil:
+	case end == Auto:
+	case a.Ask == nil:
+		why += ", and " + a.silent(nil)
 	default:
 		q := question(offered, b.planned)
-		answer, err := a.Ask(q)
-		if err != nil {
-			return nil, err
+		var answer interaction.Answer
+		answer, asked = a.Ask(q)
+		switch {
+		case errors.Is(asked, ErrNobody):
+			why, asked = why+", and "+nobody, nil
+		case asked != nil:
+			why = stopped
+		default:
+			chosen = q.KeptGroups(answer)
+			why = "you did not keep it"
 		}
-		chosen = q.KeptGroups(answer)
 	}
 	keep := map[int]bool{}
+	// The files are named one by one: a folder's name would also stand for the
+	// groups below it, such as web/ for web/node_modules/.
 	var names []string
 	for _, i := range chosen {
 		keep[i] = true
-		names = append(names, offered[i].Name)
-	}
-	why := "outside the plan"
-	if !b.planned {
-		why = "you did not keep it"
+		for _, e := range offered[i].Entries {
+			names = append(names, e.Path)
+		}
 	}
 	for i, g := range offered {
 		if !keep[i] {
@@ -456,13 +561,13 @@ func (b *Box) Settle(ctx context.Context, a Asker, auto bool) ([]sandbox.Change,
 		}
 	}
 	if len(names) == 0 {
-		return nil, nil
+		return kept, asked
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
 		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes})
 	})
-	b.note(rep)
-	return rep.Kept, err
+	b.note(rep, a.silent(err))
+	return append(kept, rep.Kept...), err
 }
 
 // question builds the one question of the turn.
@@ -488,8 +593,11 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 			continue
 		}
 		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
-		for _, e := range g.Entries {
-			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, e.Path)
+		// A changed file can hurt more than a new one, so it comes first.
+		entries := append([]sandbox.Entry(nil), g.Entries...)
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
+		for _, e := range entries {
+			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, sandbox.VisibleName(e.Path))
 		}
 	}
 	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
@@ -499,7 +607,7 @@ func groupPath(g sandbox.Group) string {
 	if g.Name == "." {
 		return "(project root)"
 	}
-	return g.Name + "/"
+	return sandbox.VisibleName(g.Name) + "/"
 }
 
 func count(n int) string {
