@@ -107,8 +107,13 @@ type boxTurn struct {
 	engine sandbox.Engine
 	user   *boxUser
 	yes    bool
+	repl   bool // the user is there although yes is set
 	intent string
+	text   string
 	cwd    string
+	ctx    context.Context
+	// service is the history the turn writes to, or nil for mem itself.
+	service func(*session.Memory) session.Service
 
 	mem    *session.Memory
 	sink   *traceSink
@@ -122,7 +127,7 @@ func newBoxTurn(t *testing.T, e sandbox.Engine) *boxTurn {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("KONSOLAI_CONFIG", "")
-	b := &boxTurn{t: t, dir: t.TempDir(), engine: e, user: &boxUser{}, intent: "act", sink: &traceSink{}}
+	b := &boxTurn{t: t, dir: t.TempDir(), engine: e, user: &boxUser{}, intent: "act", text: "do the work", sink: &traceSink{}, ctx: context.Background()}
 	b.write(".gitconfig", "", home)
 	b.write("a.txt", "one\n", b.dir)
 	return b
@@ -169,13 +174,17 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	calls = append(calls, matrixCall("end", "finish", `{"summary":"done"}`))
 	r := testRunner(b.t, scriptModelBodies(b.t, calls, &b.bodies), b.user)
 	b.mem = session.NewMemory(session.MemoryOptions{})
-	r.Mem = memory.NewGuardService(b.mem, nil)
+	var svc session.Service = b.mem
+	if b.service != nil {
+		svc = b.service(b.mem)
+	}
+	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
 	cwd := b.cwd
 	if cwd == "" {
 		cwd = b.dir
 	}
-	b.res = r.RunTurn(context.Background(), Request{Text: "do the work", Intent: b.intent, Cwd: cwd, New: true, Yes: b.yes})
+	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: true, Yes: b.yes, Attended: b.repl})
 }
 
 // model is everything the model was sent.
@@ -245,7 +254,7 @@ func TestTurnKeepsThePlanAndAsksOnce(t *testing.T) {
 	if got := strings.Count(b.user.kinds(), "keep_files"); got != 1 {
 		t.Errorf("asked %d times about leftovers: %s", got, b.user.kinds())
 	}
-	has(t, "the list", b.warnings(), "not kept from the sandbox:", "out/ (1 file, outside the plan)")
+	has(t, "the list", b.warnings(), "not kept from the sandbox:", "out/ (1 file, you did not keep it)")
 	ch := b.changed()
 	if c := ch["a.txt"]; c.IsNew || c.LinesAdded != 1 || c.LinesRemoved != 1 {
 		t.Errorf("event of a.txt: %+v", c)
@@ -312,6 +321,9 @@ func TestTurnAsksAboutCodeInThePlan(t *testing.T) {
 		} else {
 			b.want("Makefile", "(none)")
 			has(t, "the list", b.warnings(), "Makefile")
+			if b.res.ExitCode != 6 {
+				t.Errorf("exit %d after a no, want 6", b.res.ExitCode)
+			}
 		}
 		shown := ""
 		for _, q := range b.user.asked {
