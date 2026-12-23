@@ -32,7 +32,7 @@ func statsData(ctx context.Context, env *Env, args []string) (result.Result, err
 	if !ok {
 		return result.Result{Items: []result.Item{result.Error{Text: "usage: /stats [today|week|all]"}}, ExitCode: 2}, nil
 	}
-	if env == nil || env.Mem == nil || env.Mem.Service() == nil {
+	if env == nil || env.Mem == nil || env.Mem.Service() == nil || env.Mem.InMemory() {
 		if env == nil {
 			return result.Result{ExitCode: 1}, nil
 		}
