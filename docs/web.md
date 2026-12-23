@@ -19,7 +19,7 @@ The screen is not shown when `KONSOLAI_ENDPOINT` or `KONSOLAI_MODEL` is set, bec
 
 ## What the page shows
 
-The page shows each fact once (R7): the selected model only in the composer selector (with its status dot and a cloud icon for a remote model); the top bar only the session title, its status (`running`/`waiting for you`, or nothing when idle), the Chat | Trajectory | Changes tabs, the running indicator, the details-panel toggle, a New session button and Stop; the event-stream state only while reconnecting or offline; the "history not saved" warning only when history is not saved; the version only in Settings → About. The sidebar footer keeps only New session, Open folder…, the Running section and the Settings gear.
+The page shows each fact once (R7): the selected model only in the composer selector (with its status dot and a cloud icon for a remote model); the top bar only the session title, its status (`running`/`waiting for you`, or nothing when idle), the Chat | Trajectory | Changes tabs, the running indicator, the details-panel toggle, a New session button and Stop; the event-stream state only while reconnecting or offline; the "history not saved, lost on restart" warning only when history is not saved; the version only in Settings → About. The sidebar footer keeps only New session, Open folder…, the Running section and the Settings gear.
 
 - The sidebar groups sessions by workspace/project with the title, status and age of each session, a search box, a New session button, the collapsible Running section with one row per running turn (phase, workspace, model, elapsed and its own Stop), and Open folder…/Settings in the footer. Session rename, delete, clear and approval changes update this list at once (no reload), and the project rename form opens in place for the label only. A running session's row says `running` even before the turn stores its first message. New session stays enabled while other turns run: it only changes what the page is looking at.
 - The top bar shows the current session's title and status, the tabs, the running indicator (the running turns with their Stop), the details-panel toggle, New session and Stop for the selected session's turn. The composer has the message box, the `/` command palette, the model selector (name, status dot, remote marker), the Ask / Don't ask approval selector, and Send or Stop.
@@ -109,7 +109,19 @@ A `run_shell` command runs in its own process group. When the call ends (normal 
 
 ## Sessions and history
 
-With a reachable `database.url` the page reads and writes sessions through the Postgres-backed session service, so the sidebar, Chat, Changes and Regenerate show stored history and a restart keeps it. Without one it uses the in-memory backend: sessions live for the process only, history is not saved and memory/RAG are off.
+With a reachable `database.url` the page reads and writes sessions through the Postgres-backed session service, so the sidebar, Chat, Changes and Regenerate show stored history and a restart keeps it. Without one, or when the database cannot be reached at start, it uses the in-memory backend.
+
+Without a database, a session keeps what the database would keep for it: messages, answers, tool calls with their output, file changes, model calls (Trajectory), scouts, the compact summary and remembered facts, with the same secret masking. Follow-up questions see the earlier exchange, and reloading the page changes nothing. No copy of a conversation is written to disk, so everything is lost when Konsolai restarts. The footer says so. `/stats`, `/recall`, `/index` and RAG still need the database.
+
+Memory use is bounded (approximate sizes, counted on the stored text):
+
+| Limit | What is dropped |
+|---|---|
+| 16 MiB or 2000 messages in one session | The oldest whole turns, when a new message is sent, until a quarter of the limit is free. If one running turn passes the limit alone, its oldest rows of the largest kind (replies and tool messages, tool output, diffs, model calls, scout runs), never your messages or the newest row |
+| 2000 tool calls, 1000 file changes, 512 model calls, 256 scout runs, 256 agent tasks in one session | The oldest ones |
+| 64 sessions, or 64 MiB for all sessions | The whole session that was idle the longest, never the one being written |
+| 1 MiB for one text, 8 MiB for one JSON value | The end of the text; the whole JSON value |
+| 512 facts of 8 KiB (user, and each project), 256 cached web pages or 8 MiB | The oldest facts; the cached pages that expire first |
 
 A session detail is paged: the newest 200 messages first (up to 500 per page), older pages by the `next_cursor` value; Load older messages asks for the next page. Stored tool output is capped at 8 KiB and a file diff at 64 KiB in the response only, with truncation flags and full sizes. The response carries the newest 200 actions and newest 100 file changes. Every session records its owner (host, pid, process start marker) while a turn runs; on startup the REPL, a one-shot run and `konsolai web` close abandoned `active` sessions as `aborted` (dead owner on this host, or unknown owner older than 24 h), print `konsolai: closed N session(s) left active by a dead process` when they closed any, and never touch another live process's session, so two web servers can share one database.
 
