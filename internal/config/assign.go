@@ -159,8 +159,17 @@ func (k Key) kindName() string {
 	}
 }
 
-// Present is the scalar written back to the file.
+// Present is the value as YAML text, for display. It quotes a string such as
+// "off", so the file gets FileValue.
 func (k Key) Present(c Config) string { return k.present(c, false) }
+
+// FileValue is the scalar for SetFileKey, which quotes it itself where needed.
+func (k Key) FileValue(c Config) string {
+	if k.Kind == KindString || k.Kind == KindEnum {
+		return k.GetStr(c)
+	}
+	return k.Present(c)
+}
 
 // ApplyPhrase is the /set confirmation.
 func (k Key) ApplyPhrase() string {
@@ -225,6 +234,7 @@ func FriendlyTable() string {
 		{"tool_choice", "named | required | auto", "llm.tool_choice_mode"},
 		{"reasoning", "default | none | minimal | low | medium | high", "llm.reasoning_effort"},
 		{"sticky_slots", "auto | on | off", "llm.sticky_slots"},
+		{"sandbox", "auto | off", "safety.sandbox"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
