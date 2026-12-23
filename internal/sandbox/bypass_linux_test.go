@@ -273,10 +273,9 @@ func TestSlowReader(t *testing.T) {
 		b := newBox(t, e, nil)
 		release := make(chan struct{})
 		defer close(release)
-		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		defer cancel()
+		ctx := newDeadline()
 		start := time.Now()
-		out, err := b.l.Run(ctx, Command{Line: "echo hi; sleep 50", Out: blocked(release)})
+		out, err := b.l.Run(ctx, Command{Line: "echo hi; sleep 50", Out: blocked{ctx, release}})
 		if !errors.Is(err, context.DeadlineExceeded) || !out.OutputCut || time.Since(start) > 15*time.Second {
 			t.Errorf("%+v %v after %v", out, err, time.Since(start))
 		}
@@ -284,9 +283,16 @@ func TestSlowReader(t *testing.T) {
 	})
 }
 
-type blocked chan struct{}
+type blocked struct {
+	ctx     *deadline
+	release chan struct{}
+}
 
-func (b blocked) Write(p []byte) (int, error) { <-b; return len(p), nil }
+func (b blocked) Write(p []byte) (int, error) {
+	b.ctx.expire()
+	<-b.release
+	return len(p), nil
+}
 
 // TestCancelHitsOnlyItsOwnBox: process numbers are used again.
 func TestCancelHitsOnlyItsOwnBox(t *testing.T) {
