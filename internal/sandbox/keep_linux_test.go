@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,15 +112,37 @@ func (s *signal) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// deadline is a timeout that comes when expire is called, so that a slow
+// machine cannot reach it before the command did its work.
+type deadline struct {
+	context.Context
+	once sync.Once
+	done chan struct{}
+}
+
+func newDeadline() *deadline {
+	return &deadline{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (d *deadline) expire()               { d.once.Do(func() { close(d.done) }) }
+func (d *deadline) Done() <-chan struct{} { return d.done }
+func (d *deadline) Err() error {
+	select {
+	case <-d.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // TestTimeoutKeepsPlannedFiles: a timeout is a failed command, and a failed
 // command's planned files are kept.
 func TestTimeoutKeepsPlannedFiles(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
-		ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
-		defer cancel()
+		ctx := newDeadline()
 		start := time.Now()
-		_, err := b.l.Run(ctx, Command{Line: "echo b > a.go; trap '' TERM INT; sleep 60"})
+		_, err := b.l.Run(ctx, Command{Line: "echo b > a.go; trap '' TERM INT; echo ready; sleep 60", Out: &signal{word: "ready", then: ctx.expire}})
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
 			t.Fatalf("%v after %v", err, time.Since(start))
 		}
