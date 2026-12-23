@@ -1,21 +1,23 @@
 // WEB-24 F8: the client half of the approval-mode policy. The server
 // auto-answers every question while the session mode is all_safe, except the
-// four never-auto kinds. The page also hides what the server answered so a
+// never-auto kinds below. The page also hides what the server answered so a
 // stale/slow frame cannot show a card the user must not see.
 
 import type { ApprovalPolicy, QuestionKind } from "./types.ts";
 
-/** The four kinds that ALWAYS reach the user, even with Don't ask selected. */
+/** The kinds that ALWAYS reach the user, even with Don't ask selected. */
 export const NEVER_AUTO_APPROVAL_KINDS: readonly QuestionKind[] = [
   "sensitive_write",
   "run_written_file",
   "remote_confirm",
   "mcp_private",
+  "host_command",
+  "keep_files",
 ];
 
 /** Exact selector/tooltip copy required by the WEB-24 contract. */
 export const APPROVAL_TOOLTIP =
-  "Don't ask never covers code-running writes, written-file runs, remote confirmations or private MCP server consents.";
+  "Don't ask never covers code-running writes, written-file runs, commands that leave the sandbox, keeping files outside the plan, remote confirmations or private MCP server consents.";
 
 /** isNeverAutoQuestion reports the kinds that always render a card. */
 export function isNeverAutoQuestion(kind: QuestionKind | string | null | undefined): boolean {
@@ -24,7 +26,7 @@ export function isNeverAutoQuestion(kind: QuestionKind | string | null | undefin
 
 /**
  * shouldRenderQuestion decides whether a question card is shown. In ask mode
- * every card renders; in all_safe only the four never-auto kinds do, because
+ * every card renders; in all_safe only the never-auto kinds do, because
  * the core auto-answers everything else (a stale frame must not show them).
  */
 export function shouldRenderQuestion(
