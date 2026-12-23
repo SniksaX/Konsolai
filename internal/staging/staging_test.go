@@ -203,6 +203,7 @@ func TestSettle(t *testing.T) {
 		auto    bool
 		approve bool
 		nobody  bool
+		stopped bool
 		answer  interaction.Answer
 		kept    int
 		summary []string
@@ -210,10 +211,11 @@ func TestSettle(t *testing.T) {
 	}{
 		"yes to all":            {plan: true, approve: true, answer: all, kept: 5, summary: []string{".git (git metadata)", "big/ (501 changed files"}, not: []string{"dist", "hook"}},
 		"yes, no to the hook":   {plan: true, answer: all, kept: 4, summary: []string{"hook/run.sh (it runs code, and"}, not: []string{"dist"}},
-		"some":                  {plan: true, answer: interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1"}, kept: 2, summary: []string{"node_modules/ (4312 files, outside the plan)", "(project root) (1 file, outside the plan)"}, not: []string{"dist"}},
+		"some":                  {plan: true, answer: interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1"}, kept: 2, summary: []string{"node_modules/ (4312 files, you did not keep it)", "(project root) (1 file, you did not keep it)"}, not: []string{"dist"}},
 		"no":                    {answer: interaction.Answer{Choice: interaction.ChoiceReject}, summary: []string{"dist/ (2 files, you did not keep it)"}},
 		"cancelled":             {answer: interaction.Answer{Cancelled: true}, summary: []string{"dist/"}},
-		"nobody":                {plan: true, nobody: true, summary: []string{"dist/ (2 files, outside the plan)"}},
+		"nobody":                {plan: true, nobody: true, summary: []string{"dist/ (2 files, outside the plan, and nobody could be asked)"}},
+		"stopped":               {plan: true, stopped: true, summary: []string{"dist/ (2 files, the turn was stopped)"}},
 		"--yes with a plan":     {plan: true, auto: true, approve: true, answer: all, summary: []string{"dist/ (2 files, outside the plan)", "hook/"}},
 		"--yes without a plan":  {auto: true, approve: true, answer: all, kept: 4, summary: []string{"hook/run.sh"}, not: []string{"dist"}},
 		"nobody without a plan": {nobody: true, summary: []string{"dist/"}},
@@ -230,11 +232,18 @@ func TestSettle(t *testing.T) {
 			}
 			// "1" must be dist, so the order is fixed as in the real engine.
 			b.layer = ordered{b.layer.(*fakeLayer)}
-			kept, err := b.Settle(context.Background(), a.Asker, c.auto)
+			end := Normal
+			if c.auto {
+				end = Auto
+			}
+			if c.stopped {
+				end = Stopped
+			}
+			kept, err := b.Settle(context.Background(), a.Asker, end)
 			if err != nil || len(kept) != c.kept || len(a.recorded) != c.kept {
 				t.Errorf("kept %d, recorded %d, want %d (%v)", len(kept), len(a.recorded), c.kept, err)
 			}
-			if want := !c.auto && !c.nobody; (len(a.question) == 1) != want {
+			if want := !c.auto && !c.nobody && !c.stopped; (len(a.question) == 1) != want {
 				t.Errorf("%d questions", len(a.question))
 			}
 			if c.auto && len(a.asked) > 0 {
@@ -261,6 +270,31 @@ func TestSettle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSettleKeepsWaitingPlannedFiles: the history was away when their command
+// ended. A stopped turn lists them instead.
+func TestSettleKeepsWaitingPlannedFiles(t *testing.T) {
+	ctx := context.Background()
+	for end, want := range map[End]int{Normal: 1, Auto: 1, Stopped: 0} {
+		b := box(&fakeLayer{staged: files("a.go")})
+		b.SetPlan([]string{"a.go"})
+		a := asker(true, interaction.Answer{})
+		record := a.Record
+		a.Record = func(sandbox.Change) error { return errors.New("away") }
+		if kept, _, err := b.Keep(ctx, a.Asker); err != nil || len(kept) != 0 {
+			t.Fatal(kept, err)
+		}
+		delete(b.refused, "a.go") // so that only Settle can list it
+		a.Record = record
+		kept, err := b.Settle(ctx, a.Asker, end)
+		if err != nil || len(kept) != want || len(a.question) != 0 {
+			t.Errorf("end %d: kept %v, asked %d, %v", end, kept, len(a.question), err)
+		}
+		if listed := strings.Contains(b.Summary(), "(project root) (1 file, the turn was stopped)"); listed != (end == Stopped) {
+			t.Errorf("end %d: %q", end, b.Summary())
+		}
 	}
 }
 
@@ -367,7 +401,7 @@ func TestWithoutALayer(t *testing.T) {
 		if err := b.Sync("a"); err != nil || b.Summary() != "" {
 			t.Error(err, b.Summary())
 		}
-		if kept, err := b.Settle(ctx, Asker{}, true); kept != nil || err != nil {
+		if kept, err := b.Settle(ctx, Asker{}, Auto); kept != nil || err != nil {
 			t.Error(kept, err)
 		}
 	}
