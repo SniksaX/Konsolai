@@ -1,28 +1,92 @@
 // Package undo applies the recorded file changes the /undo command and the
-// page's regenerate-with-undo share: it reads the current file, compares it
-// with the recorded after hash, and either removes a file the answer created or
-// atomically writes the recorded before content back. The command keeps its
-// prompts, printing and exit codes; the page keeps its JSON errors.
+// page's regenerate-with-undo share: it compares each file with the record,
+// and either removes what the answer created or atomically writes the recorded
+// before content back. The command keeps its prompts, printing and exit codes;
+// the page keeps its JSON errors.
 package undo
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
+
+// State compares a file on disk with a recorded change.
+type State int
+
+const (
+	// Applied: the file is as the change left it.
+	Applied State = iota
+	// Done: the file is as it was before the change. The change was undone, or
+	// recorded and then not written.
+	Done
+	// Changed: something else changed the file since.
+	Changed
+)
+
+// ChangedError says that a file or a folder was changed after the record.
+type ChangedError struct {
+	Path   string
+	Folder bool
+}
+
+func (e *ChangedError) Error() string { return e.Path + ": changed since" }
+
+// version is what matters of a file for a comparison.
+type version struct {
+	exists, link bool
+	hash         string
+	mode         fs.FileMode
+}
 
 // deleted reports whether the recorded change removed the file: it existed and
 // has no after hash.
 func deleted(r store.FileChangeRow) bool { return r.ExistedBefore && r.AfterHash == "" }
 
+// newLink reports whether the change created a symbolic link. Its after hash
+// is the hash of the target. The sandbox writes this first line itself.
+func newLink(r store.FileChangeRow) bool { return strings.HasPrefix(r.Diff, "new link\n") }
+
+// oldMode returns the mode of the file before a change of its execute bit. The
+// sandbox writes that line first; no other tool's diff starts like this.
+func oldMode(r store.FileChangeRow) (fs.FileMode, bool) {
+	var mode uint32
+	_, err := fmt.Sscanf(r.Diff, "old mode %o\n", &mode)
+	return fs.FileMode(mode), err == nil && r.ExistedBefore
+}
+
+// Folder reports whether the change is a new folder that was kept as a whole,
+// and the number of files it had.
+func Folder(r store.FileChangeRow) (files int, ok bool) { return sandbox.FolderFiles(r.AfterHash) }
+
+// FolderNow counts the files a kept folder has today.
+func FolderNow(base string, r store.FileChangeRow) (int, error) {
+	mark, err := sandbox.MarkFolder(filepath.Join(base, r.Path))
+	if err != nil {
+		return 0, err
+	}
+	files, _ := sandbox.FolderFiles(mark)
+	return files, nil
+}
+
 // Current reads the file one recorded change points at, under base. A file the
 // change deleted, and that is still gone, reads as nil.
 func Current(base string, r store.FileChangeRow) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(base, r.Path))
+	path := filepath.Join(base, r.Path)
+	if newLink(r) {
+		if target, err := os.Readlink(path); err == nil {
+			return []byte(target), nil
+		}
+	}
+	b, err := os.ReadFile(path)
 	if deleted(r) && errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -35,23 +99,151 @@ func Hash(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Matches reports whether the current content is still the recorded after
-// state, so reverting cannot clobber a file the user edited since.
-func Matches(content []byte, r store.FileChangeRow) bool {
-	if deleted(r) {
-		return content == nil
+// Check reads the file of one change and compares it with the record. A
+// missing file that should be there is an error.
+func Check(base string, r store.FileChangeRow) (State, error) {
+	v, err := look(base, r)
+	if err != nil {
+		return Changed, err
 	}
-	return Hash(content) == r.AfterHash
+	s := v.compare(r)
+	if s == Changed && !v.exists {
+		_, err = os.Lstat(filepath.Join(base, r.Path))
+	}
+	return s, err
 }
 
-// Remove deletes a file the recorded change created.
-func Remove(base string, r store.FileChangeRow) error {
+// look reads the present version of a change's file.
+func look(base string, r store.FileChangeRow) (version, error) {
+	path := filepath.Join(base, r.Path)
+	if _, ok := Folder(r); ok {
+		if _, err := folderPath(r); err != nil {
+			return version{}, err
+		}
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return version{}, nil
+	}
+	if err != nil {
+		return version{}, err
+	}
+	v := version{exists: true, mode: fi.Mode()}
+	if _, ok := Folder(r); ok {
+		if fi.IsDir() {
+			v.hash, err = sandbox.MarkFolder(path)
+		}
+		return v, err
+	}
+	v.link = newLink(r) && fi.Mode()&fs.ModeSymlink != 0
+	b, err := Current(base, r)
+	v.hash = Hash(b)
+	if st, statErr := os.Stat(path); statErr == nil {
+		v.mode = st.Mode()
+	}
+	return v, err
+}
+
+func (v version) compare(r store.FileChangeRow) State {
+	mode, changedMode := oldMode(r)
+	switch {
+	case !v.exists && !r.ExistedBefore:
+		return Done
+	case v.exists && !v.link && r.ExistedBefore && r.BeforeHash != "" && v.hash == r.BeforeHash &&
+		(!changedMode || (v.mode^mode)&0o111 == 0):
+		return Done
+	case !v.exists && deleted(r):
+		return Applied
+	case v.exists && !deleted(r) && v.hash == r.AfterHash && v.link == newLink(r):
+		return Applied
+	}
+	return Changed
+}
+
+// Plan checks every change of a list, newest first, without writing anything.
+// It returns those still to undo. An error is about the first one that
+// cannot be undone; a *ChangedError says the user changed it.
+func Plan(base string, rows []store.FileChangeRow) ([]store.FileChangeRow, error) {
+	// An older change of a file matches only after the newer one is undone.
+	then := map[string]version{}
+	var todo []store.FileChangeRow
+	for _, r := range rows {
+		path := filepath.Clean(r.Path)
+		v, seen := then[path]
+		if !seen {
+			var err error
+			if v, err = look(base, r); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.Path, err)
+			}
+		}
+		switch s := v.compare(r); {
+		case s == Done:
+			continue
+		case r.UndoBlocked != "":
+			return nil, fmt.Errorf("%s: cannot be undone: %s", r.Path, r.UndoBlocked)
+		case s == Changed:
+			_, folder := Folder(r)
+			return nil, &ChangedError{Path: r.Path, Folder: folder}
+		}
+		if mode, ok := oldMode(r); ok {
+			v.mode = mode
+		}
+		then[path] = version{exists: r.ExistedBefore, hash: r.BeforeHash, mode: v.mode}
+		todo = append(todo, r)
+	}
+	return todo, nil
+}
+
+// Undo takes one change back, whatever the file is now.
+func Undo(base string, r store.FileChangeRow) error {
+	if _, ok := Folder(r); ok {
+		return removeFolder(base, r)
+	}
+	if r.ExistedBefore {
+		return restore(base, r)
+	}
 	return os.Remove(filepath.Join(base, r.Path))
 }
 
-// Restore atomically writes the recorded before content back, keeping the mode
-// of an existing file. A deleted file comes back with its folder.
-func Restore(base string, r store.FileChangeRow) error {
+// folderPath is the path of a kept folder, which must be a real place in the
+// project outside git's data.
+func folderPath(r store.FileChangeRow) (string, error) {
+	path := filepath.Clean(r.Path)
+	ok := path != "." && filepath.IsLocal(path)
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		ok = ok && !strings.EqualFold(part, ".git")
+	}
+	if !ok {
+		return "", fmt.Errorf("refused to remove the folder %q", r.Path)
+	}
+	return path, nil
+}
+
+// removeFolder deletes a folder. It leaves base through no link.
+func removeFolder(base string, r store.FileChangeRow) error {
+	path, err := folderPath(r)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	fi, err := root.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a folder", path)
+	}
+	return root.RemoveAll(path)
+}
+
+// restore atomically writes the recorded before content back, keeping the mode
+// of an existing file except for an execute bit the change set or removed. A
+// deleted file comes back with its folder.
+func restore(base string, r store.FileChangeRow) error {
 	path := filepath.Join(base, r.Path)
 	dir := filepath.Dir(path)
 	if deleted(r) {
@@ -74,11 +266,16 @@ func Restore(base string, r store.FileChangeRow) error {
 	if _, err := f.Write(r.BeforeContent); err != nil {
 		return err
 	}
+	mode := fs.FileMode(0o600)
 	if fi, err := os.Stat(path); err == nil {
-		_ = f.Chmod(fi.Mode().Perm())
+		mode = fi.Mode().Perm()
 	} else if deleted(r) {
-		_ = f.Chmod(0o644)
+		mode = 0o644
 	}
+	if old, ok := oldMode(r); ok {
+		mode = mode&^0o111 | old&0o111
+	}
+	_ = f.Chmod(mode)
 	if err := f.Close(); err != nil {
 		return err
 	}
