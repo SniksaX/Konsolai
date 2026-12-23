@@ -97,7 +97,7 @@ ln -s sub dep/link; echo t > /tmp/net; mkdir /tmp/d ~/.c; echo t > /tmp/d/net; e
 		out, _ := b.run(`export LC_ALL=C; find . -type f | sort | tr '\n' ' '; echo; cat f dep/link/x gone/a swap/a back; ls dead; ls /tmp /tmp/d ~/.c | grep -v sandbox-test | tr '\n' ' '`)
 		want(t, "view", out, "./back ./both/net ./both/real ./both/staged ./dep/old ./dep/sub/x ./f ./go.sum ./gone/a ./out/bin ./out/net ./swap/a \n"+
 			"2\n2\n2\n2\nb\n2\nls: cannot access 'dead': No such file or directory\n"+
-			"/box/home/.c: mine net  /tmp: d mine net  /tmp/d: mine net ")
+			boxHome+"/.c: mine net  /tmp: d mine net  /tmp/d: mine net ")
 		left := b.leftovers()
 		for p, k := range map[string]Kind{"dead": Deleted, "gone/b": Deleted, "gone/a": Changed, "swap/b": Deleted, "swap/a": Changed, "out/net": Added, "dep/link": Linked, "back": Changed} {
 			if left[p].Kind != k {
