@@ -266,6 +266,15 @@ func (w webConfirmer) ConfirmRunWritten(summary, preview string) (interaction.De
 	return w.askQuestion(interaction.RunWrittenFileSummaryQuestion(summary, preview))
 }
 
+// AskQuestion asks a question of the sandbox. The page policy never answers it
+// automatically.
+func (w webConfirmer) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if w.ask == nil {
+		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
+	}
+	return w.ask.Ask(ctx, q)
+}
+
 // AskClarification asks the model's clarifying question on the page. The page
 // policy never auto-answers it; Stop (or the widget's cancel) ends the turn.
 func (w webConfirmer) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {
