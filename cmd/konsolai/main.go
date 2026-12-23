@@ -28,6 +28,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repl"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -317,6 +318,9 @@ func run() int {
 		}
 		fastClient.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 	}
+	// One engine per process: it checks the machine once.
+	engine := sandbox.New(sandbox.Options{})
+	sandboxInfo := commands.NewSandboxInfo(engine, func() bool { return configSvc.Snapshot().SandboxOff() })
 	runner := app.NewRunner(app.RunnerOptions{
 		Profile:     prof,
 		Config:      configSvc,
@@ -327,6 +331,7 @@ func run() int {
 		Err:         os.Stderr,
 		Version:     version,
 		AllowRemote: inv.AllowRemote,
+		Sandbox:     engine,
 		SlashHelp:   commands.Default().SlashLines(),
 		// One confirmation per process before a private MCP server's results
 		// reach a remote main model; --yes skips it, a non-interactive run
@@ -430,6 +435,7 @@ func run() int {
 
 	if isRepl {
 		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb, configSvc)
+		env.Sandbox = sandboxInfo
 		if mcpRT != nil {
 			env.MCP = mcpStatusAdapter{rt: mcpRT}
 		}
@@ -447,6 +453,7 @@ func run() int {
 
 	if inv.Slash != "" || inv.Cmd != cmdRequest {
 		env := commandEnv(runner, mem, prof, cwd, projectID, inv, emb, configSvc)
+		env.Sandbox = sandboxInfo
 		if mcpRT != nil {
 			env.MCP = mcpStatusAdapter{rt: mcpRT}
 		}
@@ -467,6 +474,9 @@ func run() int {
 
 	turnCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
 	defer cancel()
+	if line := sandboxInfo.Notice(turnCtx); line != "" {
+		fmt.Fprintln(os.Stderr, ui.Current().Warn(line))
+	}
 	res := runner.RunTurn(turnCtx, turn.Request{
 		Text: inv.Request, Intent: inv.Intent, Yes: inv.Yes,
 		Trace: inv.Trace, Plain: inv.Plain, New: inv.New, Cwd: cwd,
