@@ -456,7 +456,8 @@ func TestGoModuleCache(t *testing.T) {
 		t.Setenv("GOMODCACHE", "")
 		t.Setenv("GOPATH", "")
 		b := newBox(t, e, nil)
-		out, _ := b.run(`cat $GOMODCACHE/m@v1/m.go; ls $GOMODCACHE/cache/vcs; echo bad > $GOMODCACHE/m@v1/m.go; echo new > $GOMODCACHE/n`)
+		out, _ := b.run(`cat $GOMODCACHE/m@v1/m.go; ls $GOMODCACHE/cache/vcs; echo bad > $GOMODCACHE/m@v1/m.go; echo own > $GOMODCACHE/n`)
+		b.runCmd(Command{Line: "echo new > $GOMODCACHE/n", Network: true})
 		want(t, "view", out, "package m\n")
 		want(t, "the real cache", get(filepath.Join(mod, "m@v1/m.go")), "package m\n")
 		if exists(filepath.Join(mod, "n")) {
