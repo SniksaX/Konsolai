@@ -2071,7 +2071,9 @@ test("F6a the chat footer only warns when history is not saved", () => {
   const saved = renderChat({ history: "saved" });
   assert.equal(saved.includes("history saved"), false);
   const notSaved = renderChat({ history: "not-saved" });
-  assert.match(notSaved, /history not saved/);
+  assert.match(notSaved, /history not saved, lost on restart/);
+  assert.match(notSaved, /lost when Konsolai restarts/);
+  assert.equal(saved.includes("lost on restart"), false);
 });
 
 test("F7 the composer Stop shows the stopping state", () => {
