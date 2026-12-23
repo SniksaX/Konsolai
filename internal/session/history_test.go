@@ -36,11 +36,9 @@ type historyBackend struct {
 func historyBackends(t *testing.T) []historyBackend {
 	t.Helper()
 	backends := []historyBackend{{name: "memory", svc: NewMemory(MemoryOptions{})}}
-	pg := openHistoryPostgres(t)
-	if pg == nil {
-		return backends
+	if pg := openHistoryPostgres(t); pg != nil {
+		backends = append(backends, historyBackend{name: "postgres", svc: pg})
 	}
-	backends = append(backends, historyBackend{name: "postgres", svc: pg})
 	for i := range backends {
 		hm, ok := backends[i].svc.(historyMethods)
 		if !ok {
