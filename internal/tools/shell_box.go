@@ -18,6 +18,9 @@ import (
 // more than the sandbox gives. AccessQuestion then has the question.
 var ErrNeedsAccess = errors.New("the command needs the user's yes to run outside the sandbox")
 
+// systemTool finds a program that only root can change; tests replace it.
+var systemTool = sandbox.SystemTool
+
 // shellPlace is where a command runs.
 type shellPlace int
 
@@ -146,7 +149,7 @@ func makesCommit(git [][]string) bool {
 
 func notSystem(programs []string) string {
 	for _, p := range append([]string{"bash"}, programs...) {
-		if sandbox.SystemTool(p) == "" {
+		if systemTool(p) == "" {
 			return p
 		}
 	}
@@ -183,7 +186,7 @@ func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", a.cmd)
 	cmd.Env = a.hostEnv()
 	if a.place == asCheck {
-		cmd = exec.CommandContext(ctx, sandbox.SystemTool("bash"), "--noprofile", "--norc", "-o", "pipefail", "-c", a.cmd)
+		cmd = exec.CommandContext(ctx, systemTool("bash"), "--noprofile", "--norc", "-o", "pipefail", "-c", a.cmd)
 		cmd.Env = checkEnv(os.Environ())
 	}
 	cmd.Dir = a.cwd
