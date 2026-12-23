@@ -357,6 +357,9 @@ func securityRoutes() []securityRoute {
 		{http.MethodDelete, "/api/sessions/missing"},
 		{http.MethodGet, "/api/sessions/clear"},
 		{http.MethodPost, "/api/sessions/clear"},
+		// First-run setup.
+		{http.MethodGet, "/api/setup/servers"},
+		{http.MethodPost, "/api/setup/test"},
 	}
 }
 
