@@ -125,9 +125,9 @@ func (p *Postgres) RenameSession(ctx context.Context, profile, id, title string)
 }
 
 // DeleteSession is the in-memory counterpart: it drops the session, its
-// messages and its file changes, and clears the source of project facts that
-// pointed at it. The in-memory backend does not store actions or turn stats, so
-// those counters are always 0. Facts are never deleted here.
+// messages, actions and file changes, and clears the source of project facts
+// that pointed at it. The in-memory backend does not store turn stats, so that
+// counter is always 0. Facts are never deleted here.
 func (m *Memory) DeleteSession(_ context.Context, profile, id string) (HistoryCounts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -138,18 +138,8 @@ func (m *Memory) DeleteSession(_ context.Context, profile, id string) (HistoryCo
 	if !ok || s.Profile != profile {
 		return HistoryCounts{}, ErrSessionNotFound
 	}
-	counts := HistoryCounts{Sessions: 1, Messages: int64(len(s.messages)), FileChanges: int64(len(m.files[id]))}
-	delete(m.sessions, id)
-	delete(m.files, id)
-	delete(m.closedSessions, id)
-	delete(m.llmCalls, id)
-	delete(m.agentRuns, id)
-	for i, oid := range m.order {
-		if oid == id {
-			m.order = append(m.order[:i], m.order[i+1:]...)
-			break
-		}
-	}
+	counts := HistoryCounts{Sessions: 1, Messages: int64(len(s.messages)), Actions: int64(len(m.actions[id])), FileChanges: int64(len(m.files[id]))}
+	m.forget(id)
 	for _, list := range m.projFacts {
 		for i := range list {
 			if list[i].Source == id {
@@ -164,8 +154,7 @@ func (m *Memory) DeleteSession(_ context.Context, profile, id string) (HistoryCo
 // in-memory backend does not track profiles on user facts (ListFacts already
 // returns every user fact), so scope "all" with includeFacts removes every
 // in-memory user fact; project facts are removed for the projects that owned a
-// cleared session. Actions and turn stats are not stored, so those counters are
-// always 0.
+// cleared session. Turn stats are not stored, so that counter is always 0.
 func (m *Memory) ClearSessions(_ context.Context, profile, cwd string, all, includeFacts bool) (HistoryCounts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -201,22 +190,9 @@ func (m *Memory) ClearSessions(_ context.Context, profile, cwd string, all, incl
 	counts.Sessions = int64(len(doomed))
 	for _, id := range doomed {
 		counts.Messages += int64(len(m.sessions[id].messages))
+		counts.Actions += int64(len(m.actions[id]))
 		counts.FileChanges += int64(len(m.files[id]))
-		delete(m.sessions, id)
-		delete(m.files, id)
-		delete(m.closedSessions, id)
-		delete(m.llmCalls, id)
-		delete(m.agentRuns, id)
-	}
-	if len(doomed) > 0 {
-		kept := m.order[:0]
-		for _, id := range m.order {
-			if _, gone := m.sessions[id]; gone {
-				continue
-			}
-			kept = append(kept, id)
-		}
-		m.order = kept
+		m.forget(id)
 	}
 	if includeFacts {
 		switch {
