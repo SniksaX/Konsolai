@@ -2,10 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
@@ -21,9 +25,9 @@ type QuestionAsker interface {
 
 // ErrNobodyToAsk is what AskQuestion returns when no answer can come, such as
 // in a one-shot run without a terminal.
-var ErrNobodyToAsk = errors.New("agent: nobody can answer")
+var ErrNobodyToAsk = staging.ErrNobody
 
-const nobodyToAsk = "it needs the user's yes, and nobody can answer here"
+const nobodyToAsk = "It needs the user's yes, and nobody can answer here."
 
 // ask puts a question that is never answered automatically. --yes does not
 // answer it either: it stands for the plan, not for what leaves the sandbox.
@@ -56,17 +60,27 @@ func accessQuestion(action tools.Action) string {
 }
 
 // askAccess asks whether one command may have more than the sandbox gives.
-func (cfg Config) askAccess(ctx context.Context, action tools.Action, title string) (interaction.Decision, string, error) {
+// Without anyone to answer, the turn counts as refused and the reason names what
+// the command needed.
+func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.Action, title string) (interaction.Decision, string, error) {
+	refuse := func() (interaction.Decision, string, error) {
+		state.refused = true
+		return interaction.Reject, title + " " + nobodyToAsk, nil
+	}
 	if !cfg.canAsk() {
-		return interaction.Reject, nobodyToAsk, nil
+		return refuse()
 	}
 	command, _ := commandOf(action)
-	if note := safety.InstallNote(command); note != "" {
-		title += " Also, " + note + "."
+	question := title
+	if dir := cfg.shownDir(action); dir != "" {
+		question += " It runs in " + dir + "."
 	}
-	answer, err := cfg.ask(ctx, interaction.HostCommandQuestion(title, command))
+	if note := safety.InstallNote(command); note != "" {
+		question += " Also, " + note + "."
+	}
+	answer, err := cfg.ask(ctx, interaction.HostCommandQuestion(sandbox.VisibleName(question), sandbox.Visible(command)))
 	if errors.Is(err, ErrNobodyToAsk) {
-		return interaction.Reject, nobodyToAsk, nil
+		return refuse()
 	}
 	if err != nil {
 		return interaction.Cancelled, "", err
@@ -78,17 +92,33 @@ func (cfg Config) askAccess(ctx context.Context, action tools.Action, title stri
 	return interaction.Reject, "", nil
 }
 
+// shownDir is the folder of a command when it is not the one the user started
+// in.
+func (cfg Config) shownDir(action tools.Action) string {
+	dir := actionCwd(action, cfg.Guard)
+	if cfg.Guard == nil || dir == "" || dir == cfg.Guard.Base() {
+		return ""
+	}
+	if rel, err := filepath.Rel(cfg.Guard.Root(), dir); err == nil && filepath.IsLocal(rel) {
+		if rel == "." {
+			return "the project root"
+		}
+		return filepath.ToSlash(rel) + "/"
+	}
+	return dir
+}
+
 // boxAsker connects the box to this turn's questions and records.
 func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
 	a := staging.Asker{Record: func(c sandbox.Change) error { return rec.FileChange(ctx, changeOf(c)) }}
+	if cfg.Yes {
+		a.Silent = "--yes does not answer for it"
+	}
 	if !cfg.canAsk() {
 		return a
 	}
 	a.Approve = func(title, detail string) (bool, error) {
 		answer, err := cfg.ask(ctx, interaction.SensitiveWriteQuestion(title, detail))
-		if errors.Is(err, ErrNobodyToAsk) {
-			return false, nil
-		}
 		if err != nil {
 			return false, err
 		}
@@ -101,13 +131,7 @@ func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
 		}
 		return false, nil
 	}
-	a.Ask = func(q interaction.Question) (interaction.Answer, error) {
-		answer, err := cfg.ask(ctx, q)
-		if errors.Is(err, ErrNobodyToAsk) {
-			return interaction.Answer{Choice: interaction.ChoiceReject}, nil
-		}
-		return answer, err
-	}
+	a.Ask = func(q interaction.Question) (interaction.Answer, error) { return cfg.ask(ctx, q) }
 	return a
 }
 
@@ -126,6 +150,11 @@ func (cfg Config) keepFromBox(ctx context.Context, rec Recorder, state *runState
 	if !ok || !boxed.Boxed() || action.Kind() == tools.ReadOnly {
 		return nil, "", nil
 	}
+	return cfg.keepNow(ctx, rec, state)
+}
+
+// keepNow copies the planned files that wait in the sandbox.
+func (cfg Config) keepNow(ctx context.Context, rec Recorder, state *runState) (kept []sandbox.Change, note string, err error) {
 	kept, note, err = cfg.Box.Keep(ctx, cfg.boxAsker(ctx, rec))
 	if len(kept) > 0 {
 		clear(state.shellOK)
@@ -147,13 +176,35 @@ func (cfg Config) keepFromBox(ctx context.Context, rec Recorder, state *runState
 		note += "\nnot everything could be copied from the sandbox: " + err.Error()
 		err = nil
 	}
-	if cfg.Yes && cfg.Box.HeldBack() {
-		state.refused = true
-	}
 	return kept, note, err
 }
 
-func (cfg Config) setBoxPlan(files []string) { cfg.Box.SetPlan(files) }
+// recordStopped reports a command whose turn ends at a question about its
+// files.
+func (cfg Config) recordStopped(ctx context.Context, rec Recorder, call llm.ToolCall, args json.RawMessage, kind tools.ActionKind, decision string, r tools.Result, start time.Time, kept []sandbox.Change) {
+	ctx = context.WithoutCancel(ctx)
+	took := time.Since(start)
+	_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision, IsError: r.IsError, Meta: r.Meta,
+		Duration: took, StartedAt: start, ToolCallID: call.ID, ExitCode: r.ExitCode, Output: r.Output})
+	emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !r.IsError, Meta: r.Meta, ExitCode: r.ExitCode, Duration: took})
+	for _, c := range kept {
+		cfg.emitFileChanged(changeOf(c))
+	}
+}
+
+// approveBoxPlan names the planned files and copies those that earlier commands
+// already changed. note goes to the model with the answer to the plan.
+func (cfg Config) approveBoxPlan(ctx context.Context, rec Recorder, state *runState) (note string, err error) {
+	if cfg.Box.Off() {
+		return "", nil
+	}
+	cfg.Box.SetPlan(state.planFiles)
+	kept, note, err := cfg.keepNow(ctx, rec, state)
+	for _, c := range kept {
+		cfg.emitFileChanged(changeOf(c))
+	}
+	return note, err
+}
 
 func offline(action tools.Action) bool {
 	a, ok := action.(interface{ Offline() bool })
@@ -169,18 +220,18 @@ func (cfg Config) syncBox(rel string) {
 
 // projectPath turns the path a tool was given into one below the project root,
 // as undo and the changes of the sandbox have it. A path outside the project
-// stays as it is.
+// becomes absolute.
 func projectPath(guard *safety.Guard, path string) string {
 	if guard == nil {
 		return path
 	}
-	abs := filepath.FromSlash(path)
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(guard.Base(), abs)
-	}
-	rel, err := filepath.Rel(guard.Root(), safety.ResolvePhysical(abs))
-	if err != nil || !filepath.IsLocal(rel) {
+	abs, err := guard.ResolvePath(path)
+	if err != nil {
 		return path
+	}
+	rel, err := filepath.Rel(guard.Root(), abs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return abs
 	}
 	return filepath.ToSlash(rel)
 }
@@ -196,13 +247,16 @@ func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
 	if rec == nil {
 		rec = NopRecorder{}
 	}
-	settle := ctx
+	settle, end := ctx, staging.Normal
 	a := cfg.boxAsker(ctx, rec)
-	if stopped || ctx.Err() != nil {
-		settle = context.WithoutCancel(ctx)
+	switch {
+	case stopped || ctx.Err() != nil:
+		settle, end = context.WithoutCancel(ctx), staging.Stopped
 		a.Ask, a.Approve = nil, nil
+	case cfg.Yes:
+		end = staging.Auto
 	}
-	kept, err := cfg.Box.Settle(settle, a, cfg.Yes && !stopped)
+	kept, err := cfg.Box.Settle(settle, a, end)
 	for _, c := range kept {
 		cfg.emitFileChanged(changeOf(c))
 	}
@@ -213,7 +267,7 @@ func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
 	if list := cfg.Box.Summary(); list != "" {
 		sinkWarnLine(cfg, list)
 	}
-	if err == nil && !stopped && cfg.Yes && cfg.Box.HeldBack() {
+	if err == nil && end != staging.Stopped && cfg.Box.HeldBack() {
 		err = ErrRefused
 	}
 	return err
