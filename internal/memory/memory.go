@@ -30,6 +30,7 @@ type Guard struct {
 	mu       sync.Mutex
 	store    Backend
 	service  session.Service
+	inMemory bool
 	disabled bool
 	onFail   func(error)
 	onResume func()
@@ -90,15 +91,19 @@ func NewGuard(s Backend, onFail func(error)) *Guard {
 	return g
 }
 
-// NewGuardService builds a guard over a session service. The Postgres service
-// is the production choice; the in-memory service is explicit test-only and no
-// entry point passes it.
+// NewGuardService builds a guard over a session service. `konsolai web` passes
+// the in-memory service when no database is available.
 func NewGuardService(svc session.Service, onFail func(error)) *Guard {
 	if svc == nil {
 		return &Guard{onFail: onFail, disabled: true}
 	}
-	return &Guard{store: svc, service: svc, onFail: onFail}
+	_, inMemory := svc.(*session.Memory)
+	return &Guard{store: svc, service: svc, onFail: onFail, inMemory: inMemory}
 }
+
+// InMemory reports whether the history lives in this process only: then no copy
+// of a conversation may be written to disk either.
+func (g *Guard) InMemory() bool { return g != nil && g.inMemory }
 
 // Service returns the session service behind the guard, or nil when memory is
 // disabled. Legacy callers keep using Store().
@@ -220,6 +225,9 @@ func permanentError(err error) bool {
 // rejectedRow reports a failure that concerns one row only (22 bad data, 23
 // constraint), such as a message for a session that was just deleted.
 func rejectedRow(err error) bool {
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return true
+	}
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23"))
 }
