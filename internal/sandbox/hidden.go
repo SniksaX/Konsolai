@@ -51,6 +51,22 @@ func hidesText(s string) bool {
 	return hidden == hiddenChars
 }
 
+// Visible writes what a terminal or a page would not show, or would obey, as
+// <U+202E>. It keeps line breaks and tabs. Every text of a command that a
+// question shows goes through it.
+func Visible(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r", "<U+000D>"), "\n")
+	for i, l := range lines {
+		lines[i], _ = markLine(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// VisibleName is Visible for a file name, which stays on one line.
+func VisibleName(s string) string {
+	return Visible(strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(s))
+}
+
 const (
 	hiddenChars = "it has invisible characters"
 	hiddenGap   = "it has code behind a long run of spaces"
