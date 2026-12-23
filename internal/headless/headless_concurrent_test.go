@@ -23,16 +23,16 @@ func TestHeadlessRuntimePolicyIsolation(t *testing.T) {
 	if err != nil || !okA {
 		t.Fatalf("runtime A ask %v %v", okA, err)
 	}
-	a.Remote().Remember(true)
+	a.Remote().Remember("example.test", true)
 	okB, err := b.Remote().Ask("example.test")
 	if err != nil || okB {
 		t.Fatalf("runtime B ask %v %v", okB, err)
 	}
-	b.Remote().Remember(false)
-	if asked, agreed, _ := a.Remote().Snapshot(); !asked || !agreed {
+	b.Remote().Remember("example.test", false)
+	if asked, agreed, _ := a.Remote().Snapshot("example.test"); !asked || !agreed {
 		t.Fatalf("runtime A snapshot asked=%v agreed=%v", asked, agreed)
 	}
-	if asked, agreed, _ := b.Remote().Snapshot(); !asked || agreed {
+	if asked, agreed, _ := b.Remote().Snapshot("example.test"); !asked || agreed {
 		t.Fatalf("runtime B snapshot asked=%v agreed=%v", asked, agreed)
 	}
 
