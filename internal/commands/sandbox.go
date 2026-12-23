@@ -1,0 +1,97 @@
+package commands
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// SandboxInfo is what the frontends show about the shell sandbox. It joins the
+// safety.sandbox setting with the engine's probe. A nil value shows nothing.
+type SandboxInfo struct {
+	engine sandbox.Engine
+	off    func() bool
+	start  sync.Once
+	done   chan struct{}
+	known  atomic.Pointer[sandbox.Status]
+}
+
+// NewSandboxInfo wraps the process's engine. off reads the current setting.
+func NewSandboxInfo(engine sandbox.Engine, off func() bool) *SandboxInfo {
+	return &SandboxInfo{engine: engine, off: off, done: make(chan struct{})}
+}
+
+// probe starts the machine check once, in the background.
+func (s *SandboxInfo) probe() {
+	s.start.Do(func() {
+		go func() {
+			st := s.engine.Status(context.Background())
+			s.known.Store(&st)
+			close(s.done)
+		}()
+	})
+}
+
+// Label is "" while commands run in the sandbox, otherwise a short warning. It
+// never waits: until the first probe has answered it is "".
+func (s *SandboxInfo) Label() string {
+	if s == nil {
+		return ""
+	}
+	if s.off() {
+		return sandboxOffLabel
+	}
+	s.probe()
+	if st := s.known.Load(); st != nil {
+		return st.Label()
+	}
+	return ""
+}
+
+const sandboxOffLabel = "no sandbox"
+
+// Wait returns the label once the probe has answered or ctx ends.
+func (s *SandboxInfo) Wait(ctx context.Context) string {
+	if s == nil || s.off() {
+		return s.Label()
+	}
+	s.probe()
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	return s.Label()
+}
+
+// Notice is the line a one-shot run prints before it starts, or "".
+func (s *SandboxInfo) Notice(ctx context.Context) string {
+	if s.Wait(ctx) == "" {
+		return ""
+	}
+	return s.check(ctx).detail
+}
+
+// check is the /doctor row.
+func (s *SandboxInfo) check(ctx context.Context) doctorCheck {
+	c := doctorCheck{mark: "!", name: "sandbox"}
+	if s.off() {
+		c.detail, c.fix = sandboxOffLabel+": safety.sandbox is off", "/set sandbox auto"
+		return c
+	}
+	s.Wait(ctx)
+	st := s.known.Load()
+	switch {
+	case st == nil:
+		c.detail = "the check did not finish"
+	case st.State == sandbox.Active:
+		c.mark, c.detail = "✓", "active ("+st.Method+")"
+	case st.State == sandbox.Container:
+		// A container usually blocks an inner sandbox, so there is no fix to give.
+		c.detail = st.Label()
+	default:
+		c.detail, c.fix = st.Label()+": "+st.Reason, st.Fix
+	}
+	return c
+}
