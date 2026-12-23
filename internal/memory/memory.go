@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -29,7 +32,41 @@ type Guard struct {
 	service  session.Service
 	disabled bool
 	onFail   func(error)
+	onResume func()
 	isolated time.Duration
+	// A transient failure pauses the store until pausedUntil; the next pause is
+	// longer while the failures continue. reported is set once per outage.
+	pausedUntil time.Time
+	pause       time.Duration
+	reported    bool
+	now         func() time.Time
+}
+
+const (
+	firstPause = time.Second
+	maxPause   = 30 * time.Second
+)
+
+// SetOnResume sets the callback for the first write that works after a pause.
+func (g *Guard) SetOnResume(fn func()) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.onResume = fn
+	g.mu.Unlock()
+}
+
+func (g *Guard) clock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+// off reports whether the store must not be used now. The caller holds mu.
+func (g *Guard) off() bool {
+	return g.disabled || isNilBackend(g.store) || g.clock().Before(g.pausedUntil)
 }
 
 func isNilBackend(s Backend) bool {
@@ -71,7 +108,7 @@ func (g *Guard) Service() session.Service {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.disabled || g.store == nil {
+	if g.off() {
 		return nil
 	}
 	if g.service != nil {
@@ -83,16 +120,18 @@ func (g *Guard) Service() session.Service {
 	return g.service
 }
 
+// Disabled reports whether the store is unusable now: turned off, or paused
+// after a transient failure.
 func (g *Guard) Disabled() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.disabled || g.store == nil
+	return g.off()
 }
 
 func (g *Guard) Store() *store.Store {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.disabled || g.store == nil {
+	if g.off() {
 		return nil
 	}
 	s, ok := g.store.(*store.Store)
@@ -105,7 +144,7 @@ func (g *Guard) Store() *store.Store {
 func (g *Guard) live() Backend {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.disabled || isNilBackend(g.store) {
+	if g.off() {
 		return nil
 	}
 	return g.store
@@ -143,11 +182,82 @@ func CausedByCancel(err error) bool {
 	return err != nil && errors.Is(err, context.Canceled)
 }
 
+// Fail records a store failure. Only a permanent error turns the store off for
+// the process; a rejected row is dropped, and anything else pauses the store.
 func (g *Guard) Fail(err error) {
-	if CausedByCancel(err) {
+	switch {
+	case err == nil || CausedByCancel(err):
+	case permanentError(err):
+		g.disable(err)
+	case rejectedRow(err):
+		trace.Error("store", "a row was rejected", "error", err)
+	default:
+		g.pauseFor(err)
+	}
+}
+
+// permanentError reports a failure that no retry can fix: a schema that does
+// not match, or a database that refuses this user.
+func permanentError(err error) bool {
+	var schema *store.SchemaError
+	if errors.As(err, &schema) {
+		return true
+	}
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		return false
+	}
+	// 28 authorization, 3D and 3F missing database or schema, 42 missing
+	// table, column or privilege.
+	for _, class := range []string{"28", "3D", "3F", "42"} {
+		if strings.HasPrefix(pg.Code, class) {
+			return true
+		}
+	}
+	return false
+}
+
+// rejectedRow reports a failure that concerns one row only (22 bad data, 23
+// constraint), such as a message for a session that was just deleted.
+func rejectedRow(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23"))
+}
+
+func (g *Guard) pauseFor(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.disabled || g.store == nil {
 		return
 	}
-	g.disable(err)
+	now := g.clock()
+	if now.Before(g.pausedUntil) {
+		return
+	}
+	if g.pause == 0 || now.Sub(g.pausedUntil) > 2*maxPause {
+		g.pause, g.reported = firstPause, false
+	} else {
+		g.pause = min(2*g.pause, maxPause)
+	}
+	g.pausedUntil = now.Add(g.pause)
+	trace.Error("store", "history paused", "error", err, "retry_in", g.pause.String())
+	if !g.reported && g.onFail != nil {
+		g.onFail(&config.HistoryPausedError{Err: err})
+	}
+	g.reported = true
+}
+
+func (g *Guard) worked() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pause == 0 || g.off() {
+		return
+	}
+	g.pause, g.reported = 0, false
+	trace.Info("store", "history resumed")
+	if g.onResume != nil {
+		g.onResume()
+	}
 }
 
 func (g *Guard) disable(err error) {
@@ -174,11 +284,10 @@ func (g *Guard) Do(fn func(Backend) error) {
 		return
 	}
 	if err := fn(s); err != nil {
-		if CausedByCancel(err) {
-			return
-		}
-		g.disable(err)
+		g.Fail(err)
+		return
 	}
+	g.worked()
 }
 
 type Recorder struct {
@@ -191,8 +300,16 @@ func NewRecorder(g *Guard, sessionID, cwd string) *Recorder {
 	return &Recorder{g: g, sessionID: sessionID, cwd: cwd}
 }
 
+// do runs one write of the session. A turn that started during a pause has no
+// session row, so nothing of it can be stored.
+func (r *Recorder) do(fn func(Backend) error) {
+	if r.sessionID != "" {
+		r.g.Do(fn)
+	}
+}
+
 func (r *Recorder) Message(ctx context.Context, m llm.Message) error {
-	r.g.Do(func(s Backend) error {
+	r.do(func(s Backend) error {
 		seq, err := s.NextSeq(ctx, r.sessionID)
 		if err != nil {
 			return err
@@ -215,7 +332,7 @@ func (r *Recorder) Message(ctx context.Context, m llm.Message) error {
 }
 
 func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
-	r.g.Do(func(s Backend) error {
+	r.do(func(s Backend) error {
 		seq, err := s.NextSeq(ctx, r.sessionID)
 		if err != nil {
 			return err
@@ -234,7 +351,7 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 }
 
 func (r *Recorder) FileChange(ctx context.Context, c tools.FileChange) error {
-	r.g.Do(func(s Backend) error {
+	r.do(func(s Backend) error {
 		seq, err := s.NextSeq(ctx, r.sessionID)
 		if err != nil {
 			return err
@@ -267,7 +384,7 @@ func (w *WebCache) Get(ctx context.Context, url string) (title, text string, ok 
 	}
 	title, text, ok, err := s.GetWebCache(ctx, url)
 	if err != nil {
-		w.g.disable(err)
+		w.g.Fail(err)
 		return "", "", false
 	}
 	return title, text, ok
@@ -311,7 +428,7 @@ func (f *FactStore) Add(ctx context.Context, fact, scope string) error {
 		_, err = s.AddUserFact(ctx, f.profile, fact, "explicit")
 	}
 	if err != nil {
-		f.g.disable(err)
+		f.g.Fail(err)
 		return err
 	}
 	return nil
