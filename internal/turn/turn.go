@@ -20,6 +20,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -98,6 +99,9 @@ type Runner struct {
 	// the default registry from the profile, so production behavior is
 	// unchanged.
 	Tools *tools.Registry
+	// Sandbox runs the model's shell commands. The entry creates one per
+	// process. Nil runs them on the host, as tests of the host path need it.
+	Sandbox sandbox.Engine
 	// ToolBusy and ToolQuiet are the frontend's tool progress hooks. Nil
 	// draws nothing, so the core never imports the terminal adapter.
 	ToolBusy  tools.Busy
