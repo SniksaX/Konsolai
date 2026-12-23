@@ -119,9 +119,15 @@ func runWebCommand(args []string) int {
 		storeWarningMu.Lock()
 		storeWarning = line
 		storeWarningMu.Unlock()
-		trace.Error("store", "guard disabled the store", "line", line, "error", err)
+		trace.Error("store", "guard stopped the store", "line", line, "error", err)
+	})
+	mem.SetOnResume(func() {
+		storeWarningMu.Lock()
+		storeWarning = ""
+		storeWarningMu.Unlock()
 	})
 	mem.SetIsolatedTimeout(profile.IsolatedTimeout())
+	pruneHistory(ctx, mem.Service(), profile.Memory.RetentionDays, os.Stderr)
 	client := llm.New(profile.MainEndpoint(), profile.MainModelID())
 	applyModelOptions(client, profile, profile.Roles.Main)
 	client.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
