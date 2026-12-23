@@ -69,7 +69,8 @@ export function ChangesView({
             <IconDiff /> Changes {streaming ? <span className="tag tag--live">live</span> : null}
           </h2>
           <p className="muted">
-            {title} · {changes.length} changed file{changes.length === 1 ? "" : "s"}
+            {title} · {session?.file_changes_more === true ? "the newest " : ""}
+            {changes.length} changed file{changes.length === 1 ? "" : "s"}
             {changes.length > 0 ? ` · +${added} −${removed}` : ""}
           </p>
         </div>
