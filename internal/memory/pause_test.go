@@ -110,8 +110,8 @@ func (c *changeStore) RecordFileChange(ctx context.Context, in store.FileChangeI
 func (c *changeStore) TouchSession(context.Context, string) error { return c.touchErr }
 
 // TestFileChangeReportsALostRecord: the sandbox writes a file only after its
-// change is recorded, so it must learn when the history did not take it. No
-// history, or a paused one, is not an error: edit_file writes then too.
+// change is recorded, so it must learn when the history did not take it, also
+// during a pause. No history is not an error.
 func TestFileChangeReportsALostRecord(t *testing.T) {
 	record := func(g *Guard, id string) error {
 		return NewRecorder(g, id, "").FileChange(context.Background(), tools.FileChange{Path: "a.go"})
@@ -134,7 +134,7 @@ func TestFileChangeReportsALostRecord(t *testing.T) {
 	if err := record(g, "s"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a failed write: %v", err)
 	}
-	if err := record(g, "s"); err != nil || !g.Disabled() {
+	if err := record(g, "s"); !errors.Is(err, errPaused) || !g.Disabled() {
 		t.Errorf("a paused history: %v, disabled %v", err, g.Disabled())
 	}
 	// The change itself was stored.
