@@ -201,6 +201,7 @@ function storedChangeLike(change: FileChange): FileChangeLike {
     ...(typeof change.removed === "number" ? { removed: change.removed } : {}),
     isNew: change.is_new === true || change.existed === false,
     isDeleted: change.is_deleted === true,
+    ...(typeof change.file_count === "number" ? { fileCount: change.file_count } : {}),
     ...(typeof change.diff === "string" && change.diff.length > 0 ? { diff: change.diff } : {}),
     ...(change.diff_truncated === true ? { diffTruncated: true } : {}),
   };
@@ -397,6 +398,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     removed: change.linesRemoved,
     isNew: change.isNew,
     isDeleted: change.isDeleted,
+    ...(change.fileCount !== undefined ? { fileCount: change.fileCount } : {}),
     ...(change.diff.length > 0 ? { diff: change.diff } : {}),
     ...(change.truncated ? { diffTruncated: true } : {}),
   }));
