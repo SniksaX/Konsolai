@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -55,8 +56,9 @@ func (c *Change) describe(oldMode, newMode os.FileMode) (hidden string) {
 		note += fmt.Sprintf("old mode %#o\nnew mode %#o\n", oldMode, newMode)
 	}
 	text, hidden := c.textDiff()
-	c.Diff = note + showHidden(text)
-	return hidden
+	text, marked := markDiff(text)
+	c.Diff = note + text
+	return cmp.Or(hidden, marked)
 }
 
 // textDiff compares the contents.
@@ -70,11 +72,8 @@ func (c *Change) textDiff() (text, hidden string) {
 	case len(c.Before)+len(c.After) > maxDiffBytes:
 		return fmt.Sprintf("(diff too large: %d -> %d bytes)\n", len(c.Before), len(c.After)), "it is too large to show a diff"
 	}
-	if hidesLines(string(c.Before)) || hidesLines(string(c.After)) {
-		hidden = "it has control characters that can hide text"
-	}
 	if len(c.Before) == 0 || len(c.After) == 0 {
-		return wholeDiff(c.Path, string(c.Before), string(c.After)), hidden
+		return wholeDiff(c.Path, string(c.Before), string(c.After)), ""
 	}
 	oldLines := strings.SplitAfter(string(c.Before), "\n")
 	newLines := strings.SplitAfter(string(c.After), "\n")
@@ -100,48 +99,8 @@ func (c *Change) textDiff() (text, hidden string) {
 	case is && !was:
 		text += "(a final newline was added)\n"
 	}
-	return text, hidden
+	return text, ""
 }
-
-// invisible reports characters a terminal or a browser acts on without
-// showing them: control characters and marks that turn the text direction.
-func invisible(r rune) bool {
-	return r < 0x20 && r != '\t' && r != '\n' || r >= 0x7f && r <= 0x9f ||
-		r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r == 0x200e || r == 0x200f || r == 0x061c
-}
-
-// hidesLines is for file contents, where CR LF ends a line.
-func hidesLines(s string) bool {
-	return strings.IndexFunc(strings.ReplaceAll(s, "\r\n", "\n"), invisible) >= 0
-}
-
-// hidesText is for names, which must not even break the line.
-func hidesText(s string) bool {
-	return !utf8.ValidString(s) || strings.ContainsAny(s, "\n\t") || strings.IndexFunc(s, invisible) >= 0
-}
-
-// showHidden writes invisible characters, and zero-width ones, as <U+202E>.
-func showHidden(s string) string {
-	const cr = "\r\n"
-	parts := strings.Split(s, cr)
-	for i, p := range parts {
-		if strings.IndexFunc(p, func(r rune) bool { return invisible(r) || zeroWidth(r) }) < 0 {
-			continue
-		}
-		var b strings.Builder
-		for _, r := range p {
-			if invisible(r) || zeroWidth(r) {
-				fmt.Fprintf(&b, "<U+%04X>", r)
-			} else {
-				b.WriteRune(r)
-			}
-		}
-		parts[i] = b.String()
-	}
-	return strings.Join(parts, cr)
-}
-
-func zeroWidth(r rune) bool { return r >= 0x200b && r <= 0x200d || r == 0x2060 || r == 0xfeff }
 
 // wholeDiff is the diff of a file that appears or goes away, in linear time.
 func wholeDiff(path, before, after string) string {
