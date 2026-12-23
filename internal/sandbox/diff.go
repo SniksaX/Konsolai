@@ -49,6 +49,8 @@ func (c *Change) describe(oldMode, newMode os.FileMode) (hidden string) {
 		note = "new empty file\n"
 	}
 	switch {
+	case c.Deleted && oldMode != 0o644:
+		note = fmt.Sprintf("deleted file mode %#o\n", oldMode) + note
 	case c.Deleted:
 	case !c.Existed && newMode&0o100 != 0:
 		note += fmt.Sprintf("new file mode %#o\n", newMode)
