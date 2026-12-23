@@ -161,6 +161,9 @@ type Options struct {
 	// show a visible banner instead of silently running without persistence.
 	StoreWarning func() string
 
+	// Setup is the first-run setup screen. Nil never offers it.
+	Setup *SetupOptions
+
 	// AnswerBarrier is a test seam that holds the answer POST's 204 until the
 	// returned channel closes. It lets a test force the next question's SSE
 	// frame to reach the page before the answer response, the order that used to
@@ -173,7 +176,8 @@ type Server struct {
 	opts      Options
 	token     string
 	dist      fs.FS
-	statusSrc *statusSource
+	statusSrc *statusSource // guarded by mu
+	models    []Model       // guarded by mu; the setup screen replaces it
 	mu        sync.Mutex
 	handlers  http.Handler
 
@@ -226,7 +230,7 @@ func New(opts Options) (*Server, error) {
 		opts.MaxTurns = DefaultMaxTurns
 	}
 	s := &Server{opts: opts, token: tok, dist: dist, cookies: map[string]struct{}{},
-		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns}
+		turns: map[string]*liveTurn{}, maxTurns: opts.MaxTurns, models: opts.Models}
 	s.statusSrc = newStatusSource(opts.StatusProbe, opts.statusRefresh)
 	s.handlers = s.security(s.routes())
 	return s, nil
@@ -538,10 +542,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
-	models := append([]Model(nil), s.opts.Models...)
-	if models == nil {
-		models = []Model{}
-	}
+	models := append([]Model{}, s.modelRows()...)
 	payload := map[string]any{
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
@@ -549,6 +550,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		// active_turns lets a page that just opened attach to the turns it did
 		// not start; an empty list means the process is idle.
 		"active_turns": s.activeTurnViews(),
+	}
+	if s.setupNeeded() {
+		payload["setup_needed"] = true
 	}
 	if warning := s.storeWarning(); warning != "" {
 		payload["store_warning"] = warning
@@ -564,7 +568,25 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 // status serves the cached per-model rows. It never waits for a probe: a stale
 // model keeps its last known row and is re-probed in the background.
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	s.statusSrc.serveHTTP(w, r, s.opts.Models)
+	s.mu.Lock()
+	src, models := s.statusSrc, s.models
+	s.mu.Unlock()
+	src.serveHTTP(w, r, models)
+}
+
+// modelRows is the current model list. The slice is replaced, never edited.
+func (s *Server) modelRows() []Model {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.models
+}
+
+// setModels replaces the model list and forgets the old probe results.
+func (s *Server) setModels(models []Model) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.models = models
+	s.statusSrc = newStatusSource(s.opts.StatusProbe, s.opts.statusRefresh)
 }
 
 type sessionRow struct {
