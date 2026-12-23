@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -13,14 +14,18 @@ import (
 type SandboxInfo struct {
 	engine sandbox.Engine
 	off    func() bool
-	start  sync.Once
-	done   chan struct{}
-	known  atomic.Pointer[sandbox.Status]
+	// project is why this project folder has no sandbox, or nil.
+	project func() error
+	start   sync.Once
+	done    chan struct{}
+	known   atomic.Pointer[sandbox.Status]
 }
 
-// NewSandboxInfo wraps the process's engine. off reads the current setting.
-func NewSandboxInfo(engine sandbox.Engine, off func() bool) *SandboxInfo {
-	return &SandboxInfo{engine: engine, off: off, done: make(chan struct{})}
+// NewSandboxInfo wraps the process's engine. off reads the current setting;
+// root is the project's folder.
+func NewSandboxInfo(engine sandbox.Engine, root string, off func() bool) *SandboxInfo {
+	return &SandboxInfo{engine: engine, off: off, done: make(chan struct{}),
+		project: sync.OnceValue(func() error { return engine.CheckProject(root) })}
 }
 
 // probe starts the machine check once, in the background.
@@ -28,6 +33,9 @@ func (s *SandboxInfo) probe() {
 	s.start.Do(func() {
 		go func() {
 			st := s.engine.Status(context.Background())
+			if st.State == sandbox.Active {
+				_ = s.project() // so that Label does not wait for it either
+			}
 			s.known.Store(&st)
 			close(s.done)
 		}()
@@ -45,6 +53,9 @@ func (s *SandboxInfo) Label() string {
 	}
 	s.probe()
 	if st := s.known.Load(); st != nil {
+		if st.State == sandbox.Active && s.project() != nil {
+			return sandboxOffLabel
+		}
 		return st.Label()
 	}
 	return ""
@@ -85,6 +96,9 @@ func (s *SandboxInfo) check(ctx context.Context) doctorCheck {
 	switch {
 	case st == nil:
 		c.detail = "the check did not finish"
+	case st.State == sandbox.Active && s.project() != nil:
+		c.detail = sandboxOffLabel + ": " + strings.TrimPrefix(s.project().Error(), "sandbox: ")
+		c.fix = "start Konsolai in a project folder of its own"
 	case st.State == sandbox.Active:
 		c.mark, c.detail = "✓", "active ("+st.Method+")"
 	case st.State == sandbox.Container:
