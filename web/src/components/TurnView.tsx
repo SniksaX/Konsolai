@@ -5,6 +5,7 @@ import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
 import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
 import { formatDurationShort } from "../answerView";
+import { folderText } from "../diff";
 import { FILE_GROUP_THRESHOLD, groupSummaryFiles } from "../workSummary";
 import type { SummaryCommand, SummaryFile } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
@@ -407,7 +408,7 @@ function SummaryFiles({
               {group.files.map((file) => (
                 <tr key={`file-${file.path}`} className="work-files__row">
                   <td className="work-files__path">
-                    {onOpenFile !== undefined && !file.isDeleted ? (
+                    {onOpenFile !== undefined && !file.isDeleted && file.fileCount === 0 ? (
                       <button type="button" className="work-files__link" title={`Open ${file.path}`} onClick={() => onOpenFile(file.path, null, null)}>
                         {file.name}
                       </button>
@@ -415,10 +416,12 @@ function SummaryFiles({
                       <span>{file.name}</span>
                     )}
                   </td>
-                  <td className="work-files__added">+{file.added}</td>
-                  <td className="work-files__removed">−{file.removed}</td>
+                  <td className="work-files__added">{file.fileCount === 0 ? <>+{file.added}</> : null}</td>
+                  <td className="work-files__removed">{file.fileCount === 0 ? <>−{file.removed}</> : null}</td>
                   <td className="work-files__badge">
-                    {file.isNew ? <span className="work-badge work-badge--new">new</span> : null}
+                    {file.isNew ? (
+                      <span className="work-badge work-badge--new">{file.fileCount > 0 ? folderText(file.fileCount) : "new"}</span>
+                    ) : null}
                     {file.isDeleted ? <span className="work-badge work-badge--deleted">deleted</span> : null}
                   </td>
                 </tr>
