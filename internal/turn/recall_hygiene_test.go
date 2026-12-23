@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -155,8 +156,13 @@ func TestRecallAfterNewIsBackgroundData(t *testing.T) {
 
 	vec := make([]float32, store.EmbeddingDim)
 	vec[0] = 1
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ok, err := st.InsertChunk(context.Background(), store.ChunkIn{
 		Profile:   r.Profile.Name,
+		ProjectID: UpsertProject(context.Background(), r.Mem, cwd),
 		Source:    "turn",
 		Ref:       json.RawMessage(`{"title":"closed session","date":"2026-11-20"}`),
 		Content:   recallPoison + " we decided the rerank threshold last time is 0.1",
