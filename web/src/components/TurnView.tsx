@@ -6,7 +6,7 @@ import type { FileLinkResolver } from "../markdown";
 import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
 import { formatDurationShort } from "../answerView";
 import { folderText } from "../diff";
-import { FILE_GROUP_THRESHOLD, groupSummaryFiles } from "../workSummary";
+import { FILE_GROUP_THRESHOLD, groupSummaryFiles, openablePath } from "../workSummary";
 import type { SummaryCommand, SummaryFile } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
@@ -373,9 +373,11 @@ function RateLimitRow({ spans }: { readonly spans: TurnAnswerView["rateLimits"] 
 /** SummaryFiles is the files table: +N −M per file, grouped by folder above 8. */
 function SummaryFiles({
   files,
+  folder,
   onOpenFile,
 }: {
   readonly files: readonly SummaryFile[];
+  readonly folder?: string;
   readonly onOpenFile?: OpenFile;
 }): React.ReactElement | null {
   const [showAll, setShowAll] = React.useState(false);
@@ -405,11 +407,13 @@ function SummaryFiles({
                   </th>
                 </tr>
               ) : null}
-              {group.files.map((file) => (
+              {group.files.map((file) => {
+                const target = file.isDeleted || file.fileCount > 0 ? null : openablePath(file.path, folder);
+                return (
                 <tr key={`file-${file.path}`} className="work-files__row">
                   <td className="work-files__path">
-                    {onOpenFile !== undefined && !file.isDeleted && file.fileCount === 0 ? (
-                      <button type="button" className="work-files__link" title={`Open ${file.path}`} onClick={() => onOpenFile(file.path, null, null)}>
+                    {onOpenFile !== undefined && target !== null ? (
+                      <button type="button" className="work-files__link" title={`Open ${file.path}`} onClick={() => onOpenFile(target, null, null)}>
                         {file.name}
                       </button>
                     ) : (
@@ -425,7 +429,8 @@ function SummaryFiles({
                     {file.isDeleted ? <span className="work-badge work-badge--deleted">deleted</span> : null}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </React.Fragment>
           ))}
         </tbody>
@@ -497,6 +502,7 @@ export function WorkCard({
   files,
   commands,
   notes,
+  folder,
   onOpenFile,
   onFocusRunning,
   onOpenChanges,
@@ -509,6 +515,8 @@ export function WorkCard({
   readonly files: readonly SummaryFile[];
   readonly commands: readonly SummaryCommand[];
   readonly notes: readonly string[];
+  /** The session's folder below the project root, "" at the root. */
+  readonly folder?: string;
   readonly onOpenFile?: OpenFile;
   readonly onFocusRunning?: () => void;
   readonly onOpenChanges?: () => void;
@@ -603,7 +611,7 @@ export function WorkCard({
   const hasSummary = (files.length > 0 || commands.length > 0) && !view.header.running;
   const summary = hasSummary ? (
     <div className="work-summary">
-      <SummaryFiles files={files} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
+      <SummaryFiles files={files} {...(folder !== undefined ? { folder } : {})} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
       <SummaryCommands commands={commands} />
       {files.length > 0 && onOpenChanges !== undefined ? (
         <div className="work__actions">
@@ -852,6 +860,8 @@ export interface TurnViewProps {
   readonly onRetry?: ((text: string) => void) | undefined;
   readonly onOpenMention?: ((path: string) => void) | undefined;
   readonly onOpenFile?: OpenFile | undefined;
+  /** The session's folder below the project root, "" at the root. */
+  readonly folder?: string | undefined;
   readonly onFocusRunning?: (() => void) | undefined;
   readonly onOpenChanges?: (() => void) | undefined;
 }
@@ -882,6 +892,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
     onOpenAgent,
     onRetry,
     onOpenMention,
+    folder,
     onOpenFile,
     onFocusRunning,
     onOpenChanges,
@@ -895,6 +906,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
               files={turn.files}
               commands={turn.commands}
               notes={turn.live ? [...turn.notes, ...workNotes] : turn.notes}
+              {...(folder !== undefined ? { folder } : {})}
               {...(onOpenFile !== undefined ? { onOpenFile } : {})}
               {...(onFocusRunning !== undefined && turn.running ? { onFocusRunning } : {})}
               {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
