@@ -73,6 +73,9 @@ func (s *Store) DeleteSessionHistory(ctx context.Context, profile, id string) (H
 	if err != nil {
 		return HistoryCounts{}, err
 	}
+	if err := deleteSessionChunks(ctx, tx, []string{sessionID}); err != nil {
+		return HistoryCounts{}, err
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM sessions WHERE id = $1::uuid AND profile = $2`, sessionID, profile); err != nil {
 		return HistoryCounts{}, fmt.Errorf("store: delete session: %w", err)
@@ -186,6 +189,9 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	}
 
 	if len(ids) > 0 {
+		if err := deleteSessionChunks(ctx, tx, ids); err != nil {
+			return HistoryCounts{}, err
+		}
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM sessions WHERE id IN (SELECT unnest($1::text[])::uuid)`, ids); err != nil {
 			return HistoryCounts{}, fmt.Errorf("store: clear sessions: delete: %w", err)
