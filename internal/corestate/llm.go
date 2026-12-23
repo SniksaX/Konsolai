@@ -14,6 +14,8 @@ type LLMPolicy struct {
 	rateLimit map[string]struct{}
 	forcedOff map[string]struct{}
 	reasoning map[string]string
+	// reasons marks the models seen spending an output budget on reasoning.
+	reasons map[string]struct{}
 	// limiters and shared hold the per-endpoint request limiters and shared
 	// values (the llm package keeps one HTTP client per endpoint there). They
 	// exist only while agents are enabled and are never reset: a limiter
@@ -28,6 +30,7 @@ func NewLLMPolicy() *LLMPolicy {
 		rateLimit: map[string]struct{}{},
 		forcedOff: map[string]struct{}{},
 		reasoning: map[string]string{},
+		reasons:   map[string]struct{}{},
 	}
 }
 
@@ -110,6 +113,27 @@ func (p *LLMPolicy) SetReasoningFallback(key, value string) bool {
 	return true
 }
 
+// Reasons reports whether the key's model was seen reasoning by default.
+func (p *LLMPolicy) Reasons(key string) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, ok := p.reasons[key]
+	return ok
+}
+
+// MarkReasons records that the key's model reasons by default.
+func (p *LLMPolicy) MarkReasons(key string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reasons[key] = struct{}{}
+}
+
 // Reset forgets every llm policy memory.
 func (p *LLMPolicy) Reset() {
 	if p == nil {
@@ -119,6 +143,7 @@ func (p *LLMPolicy) Reset() {
 	p.rateLimit = map[string]struct{}{}
 	p.forcedOff = map[string]struct{}{}
 	p.reasoning = map[string]string{}
+	p.reasons = map[string]struct{}{}
 	p.mu.Unlock()
 }
 
