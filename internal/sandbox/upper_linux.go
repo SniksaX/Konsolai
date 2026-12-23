@@ -239,11 +239,7 @@ func (l *layer) resetWork() error {
 	if !l.staleWork {
 		return nil
 	}
-	work := filepath.Join(l.dir, "work")
-	if err := removeTree(work); err != nil {
-		return err
-	}
-	if err := os.Mkdir(work, 0o700); err != nil {
+	if err := freshWork(l.dir); err != nil {
 		return err
 	}
 	l.staleWork = false
