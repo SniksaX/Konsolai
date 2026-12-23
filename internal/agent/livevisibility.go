@@ -190,7 +190,8 @@ func (cfg *Config) emitFileChanged(change tools.FileChange) {
 // new-file marker, the line deltas and the capped unified diff with its
 // truncation flags.
 func fileChangedEvent(change tools.FileChange) event.FileChanged {
-	diffText := change.Diff
+	// Masked before the cut: half of a private key no longer looks like one.
+	diffText := redact.String(change.Diff)
 	original := len(diffText)
 	truncated := false
 	if original > maxFileChangedDiff {
