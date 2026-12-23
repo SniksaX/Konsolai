@@ -117,6 +117,7 @@ type boxTurn struct {
 
 	mem    *session.Memory
 	sink   *traceSink
+	events event.Sink // in place of sink, or nil
 	bodies []string
 	res    Result
 }
@@ -180,6 +181,9 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	}
 	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
+	if b.events != nil {
+		r.Sink = b.events
+	}
 	cwd := b.cwd
 	if cwd == "" {
 		cwd = b.dir
