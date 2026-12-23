@@ -33,7 +33,8 @@ RUN apt-get update \
 	&& useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash konsolai \
 	&& mkdir -p /work /config /tmp/home \
 	&& chmod 1777 /tmp/home \
-	&& chown konsolai:konsolai /work
+	&& chown konsolai:konsolai /work \
+	&& touch /etc/konsolai-container
 
 COPY --from=build /out/konsolai /usr/local/bin/konsolai
 COPY scripts/container-entrypoint.sh /usr/local/bin/konsolai-entrypoint
