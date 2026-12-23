@@ -947,3 +947,8 @@ test("WEB-32b layout: chat, work, answer and file view columns can shrink", () =
     assert.match(selector, /table-scroll|\.code-block__pre|pre|code|file-view__scroll/, `unexpected horizontal scroller: ${selector}`);
   }
 });
+
+test("a notice keeps its lines: the sandbox's list has one file per line", () => {
+  const css = readFileSync(join(stylesDir, "app.css"), "utf8");
+  assert.match(css, /\.notice span \{[^}]*white-space: pre-wrap;/);
+});
