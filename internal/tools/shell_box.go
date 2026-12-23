@@ -166,8 +166,9 @@ func (a *shellAction) Offline() bool { return a.place == inBox || a.place == asG
 // Boxed reports that the command's changes wait for staging.Box.Keep.
 func (a *shellAction) Boxed() bool { return a.place >= inBox }
 
-// AccessKey tells the same command with other rights apart.
-func (a *shellAction) AccessKey() string { return fmt.Sprint(int(a.place)) }
+// AccessKey tells the same command with other rights, or after the layer was
+// lost, apart.
+func (a *shellAction) AccessKey() string { return fmt.Sprint(int(a.place), a.box.Drops()) }
 
 // start runs the command and returns its exit code.
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
