@@ -1548,6 +1548,12 @@ kbd.kbd {
   margin-top: 2px;
 }
 
+/* The list of what the sandbox did not keep has one file per line. */
+.notice span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .notice--warn {
   color: var(--warn);
   background: var(--warn-soft);
