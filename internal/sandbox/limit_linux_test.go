@@ -53,6 +53,21 @@ func TestLowDisk(t *testing.T) {
 		if !errors.Is(err, ErrDiskLimit) {
 			t.Errorf("%v", err)
 		}
+		if err := b.l.Close(); err != nil {
+			t.Error(err)
+		}
+		// Caches outlive the turn, so they must not keep the disk full.
+		b = newBox(t, e, nil)
+		_, err = b.l.Run(context.Background(), Command{Line: "mkdir -p $GOCACHE; head -c 100M /dev/zero > $GOCACHE/big; sleep 20"})
+		if !errors.Is(err, ErrDiskLimit) {
+			t.Errorf("%v", err)
+		}
+		if err := b.l.Close(); err != nil {
+			t.Error(err)
+		}
+		if n := diskUse(e.base); n > 32<<20 {
+			t.Errorf("%d MB stay in the caches", n>>20)
+		}
 	})
 }
 
