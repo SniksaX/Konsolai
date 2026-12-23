@@ -17,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/staging"
 )
 
 var ErrLookupMutating = errors.New("lookup can only run read-only commands")
@@ -34,6 +35,8 @@ type shellTool struct {
 	quiet          Quiet
 	config         configPort
 	scratch        *Scratch
+	// box is the turn's sandbox. nil runs commands on the host.
+	box *staging.Box
 }
 
 func (t *shellTool) setConfig(p configPort) {
@@ -77,6 +80,13 @@ func (t *shellTool) withLimits(def, max, wait time.Duration) *shellTool {
 }
 
 func (t *shellTool) Spec() llm.ToolSpec {
+	boxed, needs := "", ""
+	if t.box != nil && !t.box.Off() {
+		boxed = boxDescription
+		if !t.box.BoxOnly {
+			needs = boxNeeds
+		}
+	}
 	return llm.ToolSpec{
 		Type: "function",
 		Function: llm.FunctionSpec{
@@ -85,8 +95,8 @@ func (t *shellTool) Spec() llm.ToolSpec {
 				"Each call is a new process; do not use cd; set the cwd argument instead (relative to the current directory). " +
 				"Never start servers or watchers. " +
 				"For throwaway files (smoke tests, temporary venvs, downloads) use cwd \"scratch\": a per-turn temporary directory outside the project, for run_shell only, removed when the turn ends. " +
-				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor.",
-			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory, or \"scratch\" for the per-turn temporary directory. Defaults to the current directory."},"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
+				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor." + boxed,
+			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory, or \"scratch\" for the per-turn temporary directory. Defaults to the current directory."},%s"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, needs, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
 		},
 	}
 }
@@ -99,6 +109,8 @@ type shellArgs struct {
 	Command    string `json:"command"`
 	Cwd        string `json:"cwd"`
 	TimeoutSec int    `json:"timeout_sec"`
+	// Needs is "network" or "host": what the command cannot work without.
+	Needs string `json:"needs"`
 }
 
 type shellAction struct {
@@ -114,6 +126,11 @@ type shellAction struct {
 	quiet        Quiet
 	sensitive    string
 	scratchHint  string
+	box          *staging.Box
+	place        shellPlace
+	// ask is what the user must agree to first, or "".
+	ask string
+	git [][]string
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -315,9 +332,12 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	pathGuard := t.guard
 	var resolved string
 	if strings.TrimSpace(cwd) == ScratchCwd && t.scratch != nil && t.guard != nil {
-		dir, err := t.scratch.Dir()
-		if err != nil {
-			return nil, fmt.Errorf("tools: run_shell: scratch directory: %w", err)
+		dir := boxScratch
+		if t.box.Off() {
+			var err error
+			if dir, err = t.scratch.Dir(); err != nil {
+				return nil, fmt.Errorf("tools: run_shell: scratch directory: %w", err)
+			}
 		}
 		resolved = dir
 		pathGuard = t.guard.WithRoots(dir)
@@ -360,7 +380,13 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	return &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}, nil
+	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}
+	if t.box != nil && t.guard != nil {
+		if err := t.place(a, args.Needs); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 // scratchHint points a cwd error at the scratch directory when the turn has one.
@@ -390,37 +416,25 @@ func (a *shellAction) Preview() string {
 }
 func (a *shellAction) Kind() ActionKind { return a.kind }
 
-// SensitiveReason is non-empty when this command writes a code-running path.
-func (a *shellAction) SensitiveReason() string { return a.sensitive }
-func (a *shellAction) PlanCommand() string     { return a.cmd }
+// SensitiveReason is non-empty when this command writes a code-running path of
+// the project. In the sandbox the file itself is asked about, with its diff,
+// before it is copied.
+func (a *shellAction) SensitiveReason() string {
+	if a.Boxed() {
+		return ""
+	}
+	return a.sensitive
+}
+func (a *shellAction) PlanCommand() string { return a.cmd }
 
 // EffectiveCwd is the resolved directory the command will run in, including a
 // rewritten leading cd. The core uses it to resolve a target for the
 // run-after-write question.
 func (a *shellAction) EffectiveCwd() string { return a.cwd }
 
-func (a *shellAction) Run(ctx context.Context) (Result, error) {
-	if a.createCwd {
-		if err := os.MkdirAll(a.cwd, 0o755); err != nil {
-			return Result{Output: err.Error(), IsError: true, Meta: err.Error()}, nil
-		}
-	}
-	if fi, err := os.Stat(a.cwd); err != nil || !fi.IsDir() {
-		msg := fmt.Sprintf("cwd does not exist: %s%s", a.cwd, a.scratchHint)
-		if err != nil && !os.IsNotExist(err) {
-			msg = err.Error()
-		}
-		return Result{Output: msg, IsError: true, Meta: msg}, nil
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, a.timeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", a.cmd)
-	cmd.Dir = a.cwd
-	cmd.Stdin = nil
-	prepareProcessGroup(cmd)
-	cmd.Env = append(scrubEnv(os.Environ()),
+// hostEnv is the environment of a command on the host.
+func (a *shellAction) hostEnv() []string {
+	env := append(scrubEnv(os.Environ()),
 		"CI=1",
 		"npm_config_yes=true",
 		"GIT_TERMINAL_PROMPT=0",
@@ -432,9 +446,29 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		// $OLDPWD is the directory the cwd is relative to, as a real "cd" (or
 		// the rewritten leading "cd DIR &&") leaves it; the OLDPWD Konsolai
 		// inherited from its own shell names an unrelated directory.
-		cmd.Env = append(cmd.Env, "OLDPWD="+a.guard.Base())
+		env = append(env, "OLDPWD="+a.guard.Base())
 	}
-	cmd.WaitDelay = a.waitDelay
+	return env
+}
+
+func (a *shellAction) Run(ctx context.Context) (Result, error) {
+	if !a.Boxed() {
+		if a.createCwd {
+			if err := os.MkdirAll(a.cwd, 0o755); err != nil {
+				return Result{Output: err.Error(), IsError: true, Meta: err.Error()}, nil
+			}
+		}
+		if fi, err := os.Stat(a.cwd); err != nil || !fi.IsDir() {
+			msg := fmt.Sprintf("cwd does not exist: %s%s", a.cwd, a.scratchHint)
+			if err != nil && !os.IsNotExist(err) {
+				msg = err.Error()
+			}
+			return Result{Output: msg, IsError: true, Meta: msg}, nil
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
 
 	var cap Capture
 	lim := NewLineLimiterN(a.out, a.displayLines)
@@ -448,20 +482,16 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	// order, so the captured Result.Output is byte-identical to before; a live
 	// output callback (web page) sits after them and only observes.
 	mw := io.MultiWriter(liveOutputWriters(ctx, []io.Writer{sink.Tee(lim), &cap})...)
-	cmd.Stdout = mw
-	cmd.Stderr = mw
 
-	runErr := cmd.Run()
-	// F14: the call owns its process group. A child started with "&" must not
-	// outlive the call, so the leftover group is terminated and reaped here,
-	// before the result (and its captured output) is produced.
-	terminateProcessGroup(cmd)
+	code, runErr := a.start(ctx, mw)
 	lim.Flush()
 	hidden := lim.Hidden()
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			sec := int(a.timeout.Seconds())
-			code := exitCode(runErr)
+			if a.Boxed() {
+				code = -1
+			}
 			return Result{
 				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, code, redact.String(cap.String())),
 				IsError:     true,
@@ -473,13 +503,11 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		}
 		return Result{}, ctx.Err()
 	}
-	code := 0
 	if runErr != nil {
-		var ee *exec.ExitError
-		if !errors.As(runErr, &ee) {
-			return Result{}, fmt.Errorf("tools: run_shell: %w", runErr)
+		if a.Boxed() {
+			return a.boxError(runErr, redact.String(cap.String()))
 		}
-		code = ee.ExitCode()
+		return Result{}, fmt.Errorf("tools: run_shell: %w", runErr)
 	}
 	errorLine := ""
 	if code != 0 {
@@ -497,8 +525,12 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 			}, nil
 		}
 	}
+	note := ""
+	if code != 0 && a.Offline() {
+		note = a.offlineNote(cap.String())
+	}
 	return Result{
-		Output:      fmt.Sprintf("exit_code: %d\n%s", code, redact.String(cap.String())),
+		Output:      fmt.Sprintf("exit_code: %d\n%s%s", code, redact.String(cap.String()), note),
 		IsError:     code != 0,
 		Meta:        fmt.Sprintf("exit %d", code),
 		HiddenLines: hidden,
