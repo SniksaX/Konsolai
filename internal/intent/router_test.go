@@ -213,6 +213,16 @@ func TestFallback(t *testing.T) {
 	if g := fallback("create a folder", false); g.Intent != Act {
 		t.Fatalf("%+v", g)
 	}
+	for _, text := range []string{"merci", "continue", "ok good", "vas y"} {
+		if g := fallback(text, true); g.Intent != Answer {
+			t.Fatalf("%q: %+v", text, g)
+		}
+	}
+	for _, text := range []string{"supprime le dossier", "restart nginx", "put the three reports in one archive"} {
+		if g := fallback(text, false); g.Intent != Act {
+			t.Fatalf("%q: %+v", text, g)
+		}
+	}
 }
 
 func TestClassifyTellsNoPrevious(t *testing.T) {
