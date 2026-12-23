@@ -22,3 +22,6 @@ func (noEngine) Status(context.Context) Status {
 }
 
 func (noEngine) Open(context.Context, Turn) (Layer, error) { return nil, ErrUnavailable }
+
+// SystemTool finds nothing here: only the Linux engine needs it.
+func SystemTool(string) string { return "" }
