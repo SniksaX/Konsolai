@@ -47,7 +47,7 @@ A yes counts for one command. "All", the plan, `--yes` and "Don't ask" never giv
 
 Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a question when every part of the line is on the read-only list. They use system programs that only root can change, and a clean environment.
 
-**With `--yes`** nobody is asked. With a plan, files outside it are dropped and listed. Without a plan they are kept, except files that can run code later. A command that needs the network or the host is refused, and the run ends with exit code 6. On Linux without a sandbox, `--yes` refuses every shell command; set `safety.sandbox: off` to accept the risk.
+**With `--yes`** nobody is asked. With a plan, files outside it are dropped and listed. Without a plan they are kept, except files that can run code later. A command that needs the network or the host is refused, and the run ends with exit code 6. On Linux without a sandbox, `--yes` refuses every shell command; set `safety.sandbox: off` to accept the risk. `/yes` in the REPL is different: you are there, so these questions are still asked.
 
 **Scouts** each get their own sandbox. It keeps nothing, has no network and never asks. Without a sandbox a scout has no shell.
 
@@ -59,7 +59,7 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 - It cannot detect bad code inside a planned file. The diff is your only defense: read it before you run the file.
 - A command can read the whole project, including secrets such as `.env`. Offline it cannot send them, but its output goes to the model, and a command with network can send them anywhere.
 - MCP servers, `web_fetch`, `export_doc` and the file tools run outside it, under their own rules.
-- Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, and its unkept files are gone. There is no limit on CPU, memory or the number of processes, only the command's timeout.
+- Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, its unkept files are gone, and the caches can be emptied. There is no limit on CPU, memory or the number of processes, only the command's timeout.
 - `/undo` does not cover `.git`, or what a command did outside the sandbox or over the network.
 
 ## Shell process groups
@@ -103,7 +103,7 @@ Some writes can run code later: build and task files (`Makefile`, `justfile`, `p
 
 A shell command that executes a file the agent wrote or edited earlier in the same turn asks for its own confirmation. Covered forms: `./file`, `bash|sh|python|node <file>`, `make` when the Makefile was written this turn, and `npm run` when the package.json was written this turn. The question names the file and says it runs a file written earlier in this turn. It is never auto-answered: approve-all and a plan approval do not cover it, and `--yes` or a non-interactive run refuses it. Run targets are resolved against the command's effective working directory (including an explicit `cwd` or a rewritten leading `cd`), then physically with symlinks, before comparing with the per-turn written set. Files created by a shell redirect, `tee`, `sed -i`, or a `cp`/`mv`/`ln`/`install`/`truncate` destination earlier in the turn count as written. Running a file that was not written this turn, or reading one with `cat`/`ls`, does not ask.
 
-A one-shot turn that ends with a code-running write or a run-after-write refused by `--yes`, a non-interactive run, or the user exits with code 6 (refused). A turn without such a refusal keeps its previous code; the answer text still states what was refused.
+A one-shot turn exits with code 6 (refused) when a code-running write, a run-after-write, or a command that needed more than the sandbox was refused by `--yes`, a non-interactive run, or, for the first two, the user. A turn without such a refusal keeps its previous code; the answer text still states what was refused.
 
 An approved root stops at the file's parent on purpose. A path above it, such as the folder that contains the approved root, is still refused; the message names the approved root and says that naming the folder in the request grants it.
 
