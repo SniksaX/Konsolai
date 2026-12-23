@@ -85,6 +85,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | tool_choice | named \| required \| auto | llm.tool_choice_mode |
 | reasoning | default \| none \| minimal \| low \| medium \| high | llm.reasoning_effort |
 | sticky_slots | auto \| on \| off | llm.sticky_slots |
+| sandbox | auto \| off | safety.sandbox |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
@@ -208,6 +209,19 @@ The trace line, the end-of-turn stats line (`ui.stats`) and the footer name the 
 The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `merci`) and answer turns at effort `none` whose estimated full answer prompt is under `router.answer_main_above_tokens` (default `200`; `0` disables the token gate). The estimate counts the system context, the history and the question, not only the question, so a long history sends even a short question to main. Every other answer streams on main. The fast client is still the first router when it is reachable, and `fast.context_guard_ratio` still skips it when the answer prompt fills its window.
 
 Embedding endpoints must be loopback or private; a remote embed service is rejected, so RAG stays local.
+
+## Shell sandbox
+
+`safety.sandbox` decides where the model's shell commands run. `/set sandbox off` is the short form.
+
+| Value | Meaning |
+|---|---|
+| `auto` (default) | Run them in a bubblewrap sandbox on Linux. When none can start, Konsolai says why and shows `no sandbox`. |
+| `off` | Run them on the machine, as before the sandbox existed. `no sandbox` stays visible. |
+
+A value other than these two is refused, also in the file, so a typo cannot change the protection. The key applies from the next turn. `--session` does not reach the turn for this key: write it to the file. Commands you type yourself (`!cmd`, `/cmd`) never run in the sandbox.
+
+`/doctor` and `/status` show the state, and `/doctor` prints the fix. While there is no sandbox, the welcome, the footer and a line on stderr before a one-shot run say so. In a container the text is `container, no inner sandbox`: the container is then the only wall. What the sandbox does and does not protect is in [safety.md](safety.md).
 
 ## Scouts
 
