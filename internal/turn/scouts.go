@@ -119,6 +119,7 @@ func (r *Runner) scoutBase(base scout.Config, mainServing agent.Model) scout.Con
 	base.SummaryTokens = scout.SummaryTokens
 	base.ToolChoiceMode = prof.ChatToolChoiceFor(name)
 	base.Serving = mainServing
+	base.OpenBox = r.openScoutBox
 	if name != strings.TrimSpace(prof.Roles.Main) {
 		m := prof.Models[name]
 		base.Serving = agent.Model{Name: name, ID: m.Model, Role: "main", Remote: m.Remote()}
