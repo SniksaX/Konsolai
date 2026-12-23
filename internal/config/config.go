@@ -918,6 +918,14 @@ func (p Config) Location() string {
 	}
 }
 
+// HistoryPausedError wraps a transient store failure: nothing is stored for a
+// moment, then the store is tried again.
+type HistoryPausedError struct{ Err error }
+
+func (e *HistoryPausedError) Error() string { return "history paused: " + e.Err.Error() }
+
+func (e *HistoryPausedError) Unwrap() error { return e.Err }
+
 func DisableLine(databaseURL string, err error) string {
 	host, _ := hostDB(databaseURL)
 	if host == "" {
@@ -926,6 +934,10 @@ func DisableLine(databaseURL string, err error) string {
 	cause := innermostCause(err)
 	if cause == "" {
 		cause = "unknown error"
+	}
+	var paused *HistoryPausedError
+	if errors.As(err, &paused) {
+		return "history paused (" + host + ": " + cause + "); trying again in the background"
 	}
 	if isConnectError(err) {
 		return "memory disabled: cannot connect to " + host + ": " + cause
