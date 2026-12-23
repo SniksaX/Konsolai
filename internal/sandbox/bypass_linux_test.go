@@ -136,18 +136,15 @@ func TestHiddenText(t *testing.T) {
 		b.run(`printf 'evil()\rok()  \n' > cr.go; printf 'evil() \033[2K\n' > esc.go; printf 'a \342\200\256 b\n' > bidi.go; printf 'a\342\200\213b\n' > zero.go; printf 'a\r\nb\r\n' > dos.go
 mkdir -p $'x\n/.github'; echo n > $'x\n/.github/w.yml'; echo n > $'a\x1b[2K'; echo n > $'bad\xff'; ln -s $'to\n' line`)
 		rep := b.keep()
-		want(t, "kept", kept(rep), "zero.go dos.go")
-		want(t, "held", held(rep), "cr.go esc.go bidi.go")
+		want(t, "kept", kept(rep), "dos.go")
+		want(t, "held", held(rep), "cr.go esc.go bidi.go zero.go")
 		if t.Failed() {
 			return
 		}
-		for i, mark := range []string{"<U+000D>", "<U+001B>", "<U+202E>"} {
+		for i, mark := range []string{"<U+000D>", "<U+001B>", "<U+202E>", "a<U+200B>b"} {
 			if d := rep.Held[i].Diff; !strings.Contains(d, mark) || strings.ContainsAny(d, "\r\x1b\u202e") {
 				t.Errorf("diff: %q", d)
 			}
-		}
-		if d := rep.Kept[0].Diff; !strings.Contains(d, "a<U+200B>b") {
-			t.Errorf("diff: %q", d)
 		}
 		left := b.leftovers()
 		if len(left) != 4 {
