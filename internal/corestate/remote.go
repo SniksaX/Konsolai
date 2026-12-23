@@ -2,20 +2,20 @@ package corestate
 
 import (
 	"errors"
+	"strings"
 	"sync"
 )
 
 // ErrNoRemotePrompt is returned by Ask when the runtime has no prompt hook.
 var ErrNoRemotePrompt = errors.New("corestate: no remote prompt hook")
 
-// RemoteDecision is the remote-use state of one core: whether the user was
-// asked, whether remote use was allowed, the tokens already spent remotely, and
+// RemoteDecision is the remote-use state of one core: the answer the user gave
+// for each host, the tokens already spent remotely, and
 // the hooks used to ask. The privacy rules themselves stay in config; this type
 // only remembers the answer and produces the prompt.
 type RemoteDecision struct {
 	mu     sync.Mutex
-	asked  bool
-	agreed bool
+	hosts  map[string]bool // host -> agreed; absent means not asked
 	tokens int
 
 	prompt      func(host string) (bool, error)
@@ -83,34 +83,39 @@ func (d *RemoteDecision) SetHooks(before, after func()) {
 	d.mu.Unlock()
 }
 
-// Reset forgets the decision and the token total, keeping the hooks.
+// Reset forgets every decision and the token total, keeping the hooks.
 func (d *RemoteDecision) Reset() {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
-	d.asked, d.agreed, d.tokens = false, false, 0
+	d.hosts, d.tokens = nil, 0
 	d.mu.Unlock()
 }
 
-// Snapshot returns the decision and the tokens already spent remotely.
-func (d *RemoteDecision) Snapshot() (asked, agreed bool, tokens int) {
+// Snapshot returns the decision for one host and the tokens already spent on
+// every remote host.
+func (d *RemoteDecision) Snapshot(host string) (asked, agreed bool, tokens int) {
 	if d == nil {
 		return false, false, 0
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.asked, d.agreed, d.tokens
+	agreed, asked = d.hosts[strings.ToLower(host)]
+	return asked, agreed, d.tokens
 }
 
-// Remember records one decision. A refusal is remembered too, so a later call
-// does not ask again in this runtime.
-func (d *RemoteDecision) Remember(agreed bool) {
+// Remember records the decision for one host. A refusal is remembered too, so a
+// later call to that host does not ask again in this runtime.
+func (d *RemoteDecision) Remember(host string, agreed bool) {
 	if d == nil {
 		return
 	}
 	d.mu.Lock()
-	d.asked, d.agreed = true, agreed
+	if d.hosts == nil {
+		d.hosts = map[string]bool{}
+	}
+	d.hosts[strings.ToLower(host)] = agreed
 	d.mu.Unlock()
 }
 
