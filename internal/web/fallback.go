@@ -37,6 +37,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -119,6 +120,10 @@ func fallbackChangeBullets(changes []store.FileChangeRow, workspace string) []st
 			continue
 		}
 		seen[path] = true
+		if files, ok := sandbox.FolderFiles(change.AfterHash); ok {
+			bullets = append(bullets, fmt.Sprintf("- `%s` new folder, %d files", path, files))
+			continue
+		}
 		added, removed := fallbackDiffCounts(change.Diff)
 		bullets = append(bullets, fmt.Sprintf("- `%s` +%d −%d", path, added, removed))
 	}
