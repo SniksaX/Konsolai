@@ -13,17 +13,32 @@ var ErrSensitiveFile = errors.New("sensitive file")
 var sensitiveHomeSubs = []string{
 	".ssh",
 	".gnupg",
+	".aws",
+	".azure",
+	".kube",
+	".docker",
+	".password-store",
 	filepath.Join(".local", "share", "keyrings"),
 	".mozilla",
 	filepath.Join(".config", "BraveSoftware"),
 	filepath.Join(".config", "google-chrome"),
 	filepath.Join(".config", "chromium"),
+	filepath.Join(".config", "gh"),
+	filepath.Join(".config", "gcloud"),
 	filepath.Join(".config", "konsolai"),
 }
 
+// SensitiveHomeDirs lists the directories below the home directory that hold
+// keys, credentials or browser profiles. The web file browser refuses the same
+// ones.
+func SensitiveHomeDirs() []string {
+	return append([]string(nil), sensitiveHomeSubs...)
+}
+
 var sensitiveExact = map[string]bool{
-	".netrc":  true,
-	".pgpass": true,
+	".netrc":           true,
+	".pgpass":          true,
+	".git-credentials": true,
 }
 
 var sensitiveExt = []string{
