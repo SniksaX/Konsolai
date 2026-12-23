@@ -42,6 +42,20 @@ func TestComposeServiceUser(t *testing.T) {
 	}
 }
 
+// TestDockerfileMarksTheContainer: without the marker the image would call
+// itself a machine without a sandbox on runtimes that leave no marker.
+func TestDockerfileMarksTheContainer(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join(moduleRoot(t), "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, base, ok := strings.Cut(string(body), " AS base\n")
+	root, _, ok2 := strings.Cut(base, "\nUSER ")
+	if !ok || !ok2 || !strings.Contains(root, "&& touch /etc/konsolai-container\n") {
+		t.Fatal("the base stage must create /etc/konsolai-container as root")
+	}
+}
+
 func TestComposeConfig(t *testing.T) {
 	requireDocker(t)
 	root := moduleRoot(t)
