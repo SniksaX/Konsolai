@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 // serviceHintConfirmer decorates the one-shot/REPL terminal confirmer with the
@@ -65,4 +66,35 @@ func (c *serviceHintConfirmer) ConfirmServiceHint(cmd, hostPort string) (agent.S
 	default:
 		return agent.ServiceHintContinue, nil
 	}
+}
+
+// The embedded interface hides what the confirmer can do besides Confirm and
+// ConfirmForced, so the other questions are passed on here.
+
+func (c *serviceHintConfirmer) ConfirmSensitive(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := c.Confirmer.(interface {
+		ConfirmSensitive(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmSensitive(summary, preview)
+	}
+	return c.Confirmer.ConfirmForced(summary, preview)
+}
+
+func (c *serviceHintConfirmer) ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := c.Confirmer.(interface {
+		ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmRunWritten(summary, preview)
+	}
+	return interaction.Reject, "", nil
+}
+
+func (c *serviceHintConfirmer) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if !c.tty && ui.PromptLineFromEditor() == nil {
+		return interaction.Answer{}, agent.ErrNobodyToAsk
+	}
+	if ask, ok := c.Confirmer.(agent.QuestionAsker); ok {
+		return ask.AskQuestion(ctx, q)
+	}
+	return interaction.Answer{}, agent.ErrNobodyToAsk
 }
