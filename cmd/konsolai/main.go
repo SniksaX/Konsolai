@@ -604,6 +604,8 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetModelName(name)
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
+	c.SetThinkingMode(m.ChatThinking())
+	c.SetReasoningEffort(m.ChatReasoningEffort())
 }
 
 // pruneHistory applies the retention at startup. A failure is only reported:
