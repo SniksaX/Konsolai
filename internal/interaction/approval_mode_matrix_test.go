@@ -12,6 +12,7 @@ func allQuestionKinds() []Kind {
 	return []Kind{
 		PlanApproval, ConfirmAction, OutsidePlan, RemoteConfirm, MCPPrivate,
 		SetConfirm, IndexConfirm, RunConfirm, UndoConfirm, SensitiveWrite, RunWrittenFile,
+		HostCommand, KeepFiles,
 	}
 }
 
@@ -23,6 +24,8 @@ func approvalModeNeverAutoKinds() map[Kind]bool {
 		MCPPrivate:     true,
 		SensitiveWrite: true,
 		RunWrittenFile: true,
+		HostCommand:    true,
+		KeepFiles:      true,
 	}
 }
 
@@ -34,8 +37,8 @@ func approvalModeNeverAutoKinds() map[Kind]bool {
 //     the never-auto kinds still reach the transport once.
 func TestApprovalModePolicyEveryKindMatrix(t *testing.T) {
 	kinds := allQuestionKinds()
-	if len(kinds) != 11 {
-		t.Fatalf("%d kinds listed, want the 11 interaction kinds", len(kinds))
+	if len(kinds) != 13 {
+		t.Fatalf("%d kinds listed, want the 13 interaction kinds", len(kinds))
 	}
 	neverAuto := approvalModeNeverAutoKinds()
 	for _, kind := range kinds {
