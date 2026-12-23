@@ -41,6 +41,21 @@ export interface GroupedFiles {
   readonly groups: readonly SummaryFileGroup[];
 }
 
+/**
+ * openablePath turns the path of a changed file, which starts at the project
+ * root, into one the file view opens, which starts at the session's folder.
+ * null: the file is outside that folder and cannot be opened.
+ */
+export function openablePath(path: string, folder = ""): string | null {
+  if (path.startsWith("/")) {
+    return null;
+  }
+  if (folder === "") {
+    return path;
+  }
+  return path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null;
+}
+
 /** Above this many files the table groups them by folder. */
 export const FILE_GROUP_THRESHOLD = 8;
 
