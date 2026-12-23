@@ -10,7 +10,9 @@ Anything outside the plan is confirmed again. `a` (approve the rest) does not co
 
 When the plan gate is off, each mutating action is confirmed the same way.
 
-`read_file` may open any user-readable path except the sensitive denylist: `~/.ssh`, `~/.gnupg`, `~/.mozilla`, `~/.local/share/keyrings`, browser profiles under `~/.config` (`BraveSoftware`, `google-chrome`, `chromium`), `~/.config/konsolai`, `.netrc`, `.pgpass`, names starting with `id_`, extensions `.key`, `.pem`, `.p12`, `.pfx`, `.kdbx`, and `/proc/<pid>/environ`. `safety.extra_read_deny` adds prefixes.
+`read_file` may open any user-readable path except the sensitive denylist: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.password-store`, `~/.config/gh`, `~/.config/gcloud`, `~/.mozilla`, `~/.local/share/keyrings`, browser profiles under `~/.config` (`BraveSoftware`, `google-chrome`, `chromium`), `~/.config/konsolai`, `.netrc`, `.pgpass`, `.git-credentials`, names starting with `id_`, extensions `.key`, `.pem`, `.p12`, `.pfx`, `.kdbx`, and `/proc/<pid>/environ`. `safety.extra_read_deny` adds prefixes. The web folder browser refuses the same directories.
+
+A shell command runs without a question only when it is known to be read-only: the program is on a fixed list, named without a path or from a system directory, and every option is on that program's list. An unknown or shortened option, `env` with arguments, a program run from the project, or a construct that hides a second command makes it mutating. Paths are checked after quotes, variables and globs are expanded; a command whose path is only known when the shell runs, or a recursive search over a directory that holds sensitive ones, asks first. This is a text check, not a sandbox: an allowed command still runs as you.
 
 Writes (`write_file`, `edit_file`, `export_doc`) stay inside the project root. An absolute or `~` path named in the request is added as an extra root, and so is an absolute or `~` path from an approved plan, including its parent directories under the home directory. Those extras are refused under `~/.ssh`, `~/.gnupg`, `~/.config`, and `~/.local/share/keyrings`.
 
