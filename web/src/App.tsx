@@ -16,6 +16,7 @@ import type { AgentRowView } from "./agents";
 import type { LiveAgent } from "./agents";
 import { workspaceFetchFile } from "./components/FileView";
 import { SettingsPage } from "./components/SettingsPage";
+import { SetupScreen } from "./components/SetupScreen";
 import type { SettingsSection } from "./components/SettingsPage";
 import { WorkspacePicker } from "./components/WorkspacePicker";
 import { ProjectChooser } from "./components/ProjectChooser";
@@ -152,6 +153,7 @@ import { isNoiseNotice } from "./stream";
 import { noticesOncePerSession } from "./notices";
 import type { NoticeMemory } from "./notices";
 import { retryRoute } from "./retry";
+import { readSetupSkipped, writeSetupSkipped } from "./setup";
 import {
   beginTurn,
   clearQuestion,
@@ -336,6 +338,7 @@ export function App(): React.ReactElement {
   const [retryKey, setRetryKey] = React.useState(0);
   const [client, setClient] = React.useState<WebClient | null>(null);
   const [boot, setBoot] = React.useState<BootState>({ phase: "loading" });
+  const [setupSkipped, setSetupSkipped] = React.useState<boolean>(() => readSetupSkipped(safeSessionStorage()));
   const [search, setSearch] = React.useState("");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   // WEB-24 F6: the sidebar/top-bar row of a brand-new session before the server
@@ -2495,6 +2498,22 @@ export function App(): React.ReactElement {
   }
 
   const bootstrap = boot.bootstrap;
+
+  if (bootstrap.setup_needed === true && !setupSkipped && client !== null) {
+    return (
+      <SetupScreen
+        client={client}
+        onSaved={() => {
+          setStatusModels(null);
+          setRetryKey((key) => key + 1);
+        }}
+        onSkip={() => {
+          writeSetupSkipped(safeSessionStorage());
+          setSetupSkipped(true);
+        }}
+      />
+    );
+  }
 
   // Without a working /api/status, a bootstrap model still "checking" is shown
   // as unknown (muted) instead of checking forever.
