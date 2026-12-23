@@ -40,6 +40,9 @@ type engine struct {
 	uid, gid   int
 	// methods is the order to probe; tests narrow it.
 	methods []string
+	// maxBytes is the most a turn may stage; minFree is what must stay free on
+	// the disk.
+	maxBytes, minFree int64
 	// bwrapPath replaces the lookup in tests.
 	bwrapPath string
 
@@ -52,7 +55,9 @@ type engine struct {
 type toolset struct {
 	bwrap, unshare, sh, mount, bash string
 	disableUserns                   bool
-	seccomp                         []byte
+	// closeDesktop says that Landlock can close abstract sockets.
+	closeDesktop bool
+	seccomp      []byte
 }
 
 // New returns the bubblewrap engine. It touches nothing until it is used.
@@ -60,7 +65,7 @@ func New(o Options) Engine { return newEngine(o) }
 
 func newEngine(o Options) *engine {
 	e := &engine{base: o.Dir, home: o.Home, uid: os.Getuid(), gid: os.Getgid(),
-		methods: []string{methodOverlay, methodUnshare}}
+		methods: []string{methodOverlay, methodUnshare}, maxBytes: defaultMaxBytes, minFree: defaultMinFree}
 	if e.home == "" {
 		e.home, _ = os.UserHomeDir()
 	}
@@ -95,7 +100,7 @@ func (e *engine) probe(ctx context.Context) Status {
 	if e.base == "" || e.home == "" {
 		return no("the home or cache folder is unknown", "set HOME")
 	}
-	e.tools = toolset{unshare: systemTool("unshare"), sh: systemTool("sh"), mount: systemTool("mount"), bash: systemTool("bash"), seccomp: keyringFilter()}
+	e.tools = toolset{unshare: systemTool("unshare"), sh: systemTool("sh"), mount: systemTool("mount"), bash: systemTool("bash"), seccomp: callFilter(), closeDesktop: canCloseDesktop()}
 	if e.tools.bwrap = e.bwrapPath; e.tools.bwrap == "" {
 		e.tools.bwrap = systemTool("bwrap")
 	}
@@ -143,7 +148,7 @@ func (e *engine) probe(ctx context.Context) Status {
 			failed = append(failed, m+": "+err.Error())
 			continue
 		}
-		return Status{State: Active, Method: m}
+		return Status{State: Active, Method: m, Desktop: !e.tools.closeDesktop}
 	}
 	return no(strings.Join(failed, "; "), usernsFix())
 }
@@ -248,7 +253,7 @@ func (e *engine) selfTest(ctx context.Context, method, dir string) error {
 			return err
 		}
 	}
-	l, err := e.open(ctx, Turn{Project: project, Throwaway: true}, method, filepath.Join(dir, "state"))
+	l, err := e.open(ctx, Turn{Project: project, Throwaway: true}, method, filepath.Join(dir, "state"), false)
 	if err != nil {
 		return err
 	}
@@ -264,21 +269,36 @@ echo done`
 	}
 	got := out.String()
 	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
-	switch {
-	case !strings.Contains(got, "done\n"):
+	if !strings.Contains(got, "done\n") {
 		return errors.New("the test command did not finish")
-	case read(filepath.Join(ro, "f")) != "real\n":
-		return errors.New("unsafe: a command can make a read-only folder writable")
-	case !strings.Contains(got, "cap=0000000000000000\n"):
-		return errors.New("unsafe: a command keeps capabilities")
-	case numberAfter(got, "filters=") <= numberAfter(read("/proc/self/status"), "Seccomp_filters:"):
-		return errors.New("unsafe: the system call filter is not applied")
-	case strings.Contains(got, "net="):
-		return errors.New("unsafe: a command can see the network")
-	case read(filepath.Join(project, "f")) != "real\n":
-		return errors.New("unsafe: a command writes to the project directly")
-	case read(filepath.Join(l.dir, "up", "f")) != "staged\n":
+	}
+	// Every hole is named: which one shows first depends on the machine.
+	var holes []string
+	for _, h := range []struct {
+		open bool
+		what string
+	}{
+		{read(filepath.Join(ro, "f")) != "real\n", "a command can make a read-only folder writable"},
+		{!strings.Contains(got, "cap=0000000000000000\n"), "a command keeps capabilities"},
+		{numberAfter(got, "filters=") <= numberAfter(read("/proc/self/status"), "Seccomp_filters:"), "the system call filter is not applied"},
+		{strings.Contains(got, "net="), "a command can see the network"},
+		{read(filepath.Join(project, "f")) != "real\n", "a command writes to the project directly"},
+	} {
+		if h.open {
+			holes = append(holes, h.what)
+		}
+	}
+	if holes != nil {
+		return errors.New("unsafe: " + strings.Join(holes, ", "))
+	}
+	if read(filepath.Join(l.dir, "up", "f")) != "staged\n" {
 		return errors.New("the staging layer does not hold the writes")
+	}
+	// Landlock and bubblewrap must also work together.
+	if e.tools.closeDesktop {
+		if _, err := l.Run(ctx, Command{Line: "true", Network: true}); err != nil {
+			e.tools.closeDesktop = false
+		}
 	}
 	return nil
 }
@@ -309,7 +329,7 @@ func (e *engine) Open(ctx context.Context, t Turn) (Layer, error) {
 	}
 	t.Project = project
 	sum := sha256.Sum256([]byte(project))
-	l, err := e.open(ctx, t, e.status.Method, filepath.Join(e.base, hex.EncodeToString(sum[:12])))
+	l, err := e.open(ctx, t, e.status.Method, filepath.Join(e.base, hex.EncodeToString(sum[:12])), false)
 	if err != nil {
 		return nil, err
 	}
