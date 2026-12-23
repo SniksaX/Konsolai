@@ -312,10 +312,26 @@ func globMatchAny(pattern string, candidates []string) bool {
 	return false
 }
 
-// globRegexp compiles a case-insensitive glob with **, * and ?.
+// CodeRunningFolder reports whether rel names a folder whose files a
+// code-running glob covers, such as .husky or .github. A link with that name
+// puts every file behind it under the glob without a write to it.
+func CodeRunningFolder(rel string, extraPatterns []string) bool {
+	for _, pattern := range append(append([]string(nil), sensitivePathGlobs...), extraPatterns...) {
+		parts := strings.Split(strings.Trim(strings.TrimSpace(pattern), "/"), "/")
+		for i := 1; i < len(parts); i++ {
+			if globMatchAny(strings.Join(parts[:i], "/"), []string{rel}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// globRegexp compiles a case-insensitive glob with **, * and ?. The s flag
+// lets ** cross a newline, which a file name can hold.
 func globRegexp(pattern string) (*regexp.Regexp, error) {
 	var b strings.Builder
-	b.WriteString("(?i)^")
+	b.WriteString("(?is)^")
 	for i := 0; i < len(pattern); i++ {
 		switch pattern[i] {
 		case '*':
