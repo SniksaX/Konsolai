@@ -21,6 +21,8 @@ func (noEngine) Status(context.Context) Status {
 	return Status{State: Unsupported, Reason: "the sandbox needs Linux"}
 }
 
+func (noEngine) CheckProject(string) error { return nil }
+
 func (noEngine) Open(context.Context, Turn) (Layer, error) { return nil, ErrUnavailable }
 
 // SystemTool finds nothing here: only the Linux engine needs it.
