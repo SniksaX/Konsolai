@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -158,26 +159,55 @@ nsenter -t 1 -m true && echo ENTERED`)
 }
 
 // TestWithoutTheSecondNamespaceTheProbeRefuses proves that the self test finds
-// the demo's hole and does not call such a machine safe.
+// the demo's hole and does not call such a machine safe. The hole shows in two
+// ways, and a machine can hide one of them: where AppArmor confines bubblewrap,
+// as on newer Ubuntu, the command keeps its capabilities but mount is refused.
+// So the test asks the machine what the weak box really allows, and "no mount"
+// plays such a machine everywhere.
 func TestWithoutTheSecondNamespaceTheProbeRefuses(t *testing.T) {
-	e := testEngine(t, methodUnshare)
-	wrapper := filepath.Join(filepath.Dir(e.home), "bwrap-weak")
-	put(t, wrapper, `#!/bin/bash
+	const writable, capable = "a command can make a read-only folder writable", "a command keeps capabilities"
+	for name, extra := range map[string]string{"weak box": "", "no mount": "--ro-bind /dev/null /usr/bin/mount"} {
+		t.Run(name, func(t *testing.T) {
+			e := testEngine(t, methodUnshare)
+			root := filepath.Dir(e.home)
+			wrapper := filepath.Join(root, "bwrap-weak")
+			put(t, wrapper, `#!/bin/bash
 args=()
-while [ $# -gt 0 ]; do case $1 in --unshare-user|--disable-userns) shift;; --cap-drop|--uid|--gid) shift 2;; *) args+=("$1"); shift;; esac; done
+while [ $# -gt 0 ]; do case $1 in --unshare-user|--disable-userns) shift;; --cap-drop|--uid|--gid) shift 2;; --chdir) args+=(`+extra+` "$1"); shift;; *) args+=("$1"); shift;; esac; done
 exec `+e.tools.bwrap+` "${args[@]}"
 `)
-	if err := os.Chmod(wrapper, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	weak := newEngine(Options{Dir: filepath.Join(filepath.Dir(e.home), "weak"), Home: e.home})
-	weak.methods, weak.bwrapPath = []string{methodUnshare}, wrapper
-	s := weak.Status(context.Background())
-	if s.State == Active || !strings.Contains(s.Reason, "unsafe: a command can make a read-only folder writable") {
-		t.Fatalf("status: %+v", s)
-	}
-	if _, err := weak.Open(context.Background(), Turn{Project: e.home}); err == nil {
-		t.Fatal("an unsafe box was opened")
+			if err := os.Chmod(wrapper, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			weak := newEngine(Options{Dir: filepath.Join(root, "weak"), Home: e.home})
+			weak.methods, weak.bwrapPath = []string{methodUnshare}, wrapper
+			s := weak.Status(context.Background())
+			if s.State == Active || !strings.Contains(s.Reason, "unsafe: ") || !strings.Contains(s.Reason, capable) {
+				t.Fatalf("status: %+v", s)
+			}
+			if _, err := weak.Open(context.Background(), Turn{Project: e.home}); err == nil {
+				t.Fatal("an unsafe box was opened")
+			}
+			// The same box without the self test in front of it.
+			b := newBox(t, e, nil)
+			ro := filepath.Join(root, "toolchain")
+			put(t, filepath.Join(ro, "f"), "real\n")
+			l, err := weak.open(context.Background(), Turn{Project: b.project, Throwaway: true}, methodUnshare, filepath.Join(root, "weak-state"), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			l.extraRO, b.l = []mount{{ro, "/box/ro"}}, l
+			out, _ := b.run("cat /proc/self/attr/current; mount -o remount,bind,rw /box/ro; echo bad > /box/ro/f")
+			escaped := get(filepath.Join(ro, "f")) != "real\n"
+			if strings.Contains(s.Reason, writable) != escaped {
+				t.Errorf("escaped %v, but the self test says %q\n%s", escaped, s.Reason, out)
+			}
+			if extra != "" && escaped {
+				t.Error("the machine without mount could mount")
+			}
+			t.Logf("escaped %v: %s", escaped, out)
+		})
 	}
 }
 
@@ -251,6 +281,25 @@ func TestHelperProcess(t *testing.T) {
 		os.Stdout.WriteString("add_key: " + errText(err) + "\n")
 		_, err = unix.KeyctlGetKeyringID(unix.KEY_SPEC_SESSION_KEYRING, false)
 		os.Stdout.WriteString("keyctl: " + errText(err) + "\n")
+	case "connect":
+		// "@name" is an abstract socket.
+		c, err := net.Dial("unix", os.Getenv("SOCKET"))
+		if err == nil {
+			_, err = c.Write([]byte("typed into your terminal"))
+		}
+		os.Stdout.WriteString("connect: " + errText(err) + "\n")
+	case "sockets":
+		for name, family := range map[string]int{"vsock": unix.AF_VSOCK, "bluetooth": unix.AF_BLUETOOTH, "can": unix.AF_CAN, "alg": unix.AF_ALG, "unix": unix.AF_UNIX, "inet": unix.AF_INET, "netlink": unix.AF_NETLINK} {
+			_, err := unix.Socket(family, unix.SOCK_RAW, 0)
+			if family == unix.AF_INET || family == unix.AF_UNIX {
+				_, err = unix.Socket(family, unix.SOCK_STREAM, 0)
+			}
+			os.Stdout.WriteString(name + ": " + errText(err) + "\n")
+		}
+		// io_uring opens sockets without the system call the filter sees.
+		params := make([]byte, 120)
+		_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 1, uintptr(unsafe.Pointer(&params[0])), 0)
+		os.Stdout.WriteString("io_uring: " + errno.Error() + "\n")
 	}
 }
 
@@ -310,13 +359,15 @@ func TestOutlivingProcess(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
 		start := time.Now()
-		b.run(`(setsid nohup bash -c 'while :; do printf . >> a.go; done' >/dev/null 2>&1 &) ; sleep 0.1; echo started`)
+		// The command ends only after the background process has started, however
+		// busy the machine is.
+		b.run(`(setsid nohup bash -c 'while :; do printf . >> a.go; done' >/dev/null 2>&1 &) ; until [ "$(wc -c < a.go)" -gt 100 ]; do sleep 0.01; done`)
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("the command took %v", d)
 		}
 		staged := filepath.Join(b.l.dir, "up", "a.go")
 		size := len(get(staged))
-		if size < 3 {
+		if size <= 100 {
 			t.Fatal("the background process never ran")
 		}
 		b.keep()
