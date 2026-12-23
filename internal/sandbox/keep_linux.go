@@ -1,0 +1,738 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
+)
+
+const (
+	reasonGit      = "git metadata is never kept"
+	reasonConflict = "you changed it in the project meanwhile"
+	reasonLink     = "it became a link"
+	reasonBadDir   = "a folder on its path became a link"
+	reasonOutside  = "it is outside the project"
+	reasonFolder   = "the plan names a folder, not a file"
+	reasonName     = "its name has hidden characters"
+	reasonBudget   = "too much was copied at once (over 256 MiB)"
+
+	// maxKeepBytes bounds what one Keep holds in memory, both versions counted.
+	maxKeepBytes = 256 << 20
+)
+
+// SetPlan implements Layer. Links in the project are resolved here, before the
+// box can influence anything, so a planned link names the file it points to.
+func (l *layer) SetPlan(files []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.plan, l.outside = nil, nil
+	for _, f := range files {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		rel, ok := l.relative(f)
+		switch {
+		case !ok:
+			l.outside = append(l.outside, Refusal{f, reasonOutside})
+		case hasGitPart(rel):
+			l.outside = append(l.outside, Refusal{f, reasonGit})
+		case strings.HasSuffix(f, "/") || rel == "." || l.isProjectFolder(rel):
+			l.outside = append(l.outside, Refusal{f, reasonFolder})
+		case !hasString(l.plan, rel):
+			l.plan = append(l.plan, rel)
+		}
+	}
+	if l.gone {
+		return
+	}
+	for _, rel := range l.plan {
+		if kind, _, err := l.look(rel); err == nil && kind == upNone {
+			l.base[rel] = l.fingerprintOf(rel)
+		}
+	}
+}
+
+func (l *layer) isProjectFolder(rel string) bool {
+	fi, err := os.Lstat(filepath.Join(l.turn.Project, rel))
+	return err == nil && fi.IsDir()
+}
+
+// relative turns a project path into the physical path below the project root.
+func (l *layer) relative(p string) (string, bool) {
+	if strings.HasPrefix(p, "~/") {
+		p = filepath.Join(l.e.home, p[2:])
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(l.turn.Project, p)
+	}
+	rel, err := filepath.Rel(l.turn.Project, safety.ResolvePhysical(p))
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+// hasGitPart also matches other spellings: a file system that ignores case
+// opens .git for them.
+func hasGitPart(rel string) bool {
+	for _, part := range strings.Split(rel, "/") {
+		if strings.EqualFold(part, ".git") {
+			return true
+		}
+	}
+	return false
+}
+
+// pending is a change that passed every check and can be written.
+type pending struct {
+	Change
+	fp   fingerprint
+	mode os.FileMode
+}
+
+// verdict is what prepare decided: write it, hold it, refuse it, or nothing
+// to do when all fields are empty.
+type verdict struct {
+	write        *pending
+	held, refuse string
+}
+
+// prepare reads both versions of a path and decides. It writes nothing.
+func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
+	no := func(err error) verdict { return verdict{refuse: err.Error()} }
+	if hasGitPart(rel) {
+		return verdict{refuse: reasonGit}
+	}
+	if hidesText(rel) {
+		return verdict{refuse: reasonName}
+	}
+	kind, _, err := l.look(rel)
+	if err != nil {
+		return no(err)
+	}
+	switch kind {
+	case upNone:
+		return verdict{}
+	case upLink:
+		return verdict{refuse: reasonLink}
+	case upBadDir:
+		return verdict{refuse: reasonBadDir}
+	case upDir:
+		return verdict{refuse: "it became a folder"}
+	case upSpecial:
+		return verdict{refuse: "it became a pipe, a socket or a device"}
+	}
+	old, err := readProject(root, rel)
+	if kind == upGone && errors.Is(err, errIsFolder) {
+		return verdict{}
+	}
+	if err != nil {
+		return no(err)
+	}
+	p := &pending{fp: old.fp, mode: 0o644}
+	p.Path, p.Existed, p.Before = rel, old.fp.exists, old.data
+	if old.fp.exists {
+		p.mode = old.mode
+	}
+	oldMode := p.mode
+	if kind == upGone {
+		if !old.fp.exists {
+			return verdict{}
+		}
+		p.Deleted = true
+	} else {
+		data, mode, err := l.readUp(rel)
+		if err != nil {
+			return no(err)
+		}
+		p.After = data
+		// Only "can be run" is taken over; the other bits stay the project's.
+		if mode&0o100 != 0 {
+			p.mode |= 0o111 & (p.mode >> 2)
+			p.mode |= 0o100
+		} else {
+			p.mode &^= 0o111
+		}
+		if old.fp.exists && bytes.Equal(old.data, data) && p.mode == oldMode {
+			return verdict{}
+		}
+	}
+	if l.conflict(rel, old.fp) {
+		return verdict{refuse: reasonConflict}
+	}
+	hidden := p.describe(oldMode, p.mode)
+	never, reason := l.classify(rel, old.data, p.After)
+	if never {
+		return verdict{refuse: reason}
+	}
+	if reason == "" {
+		reason = hidden
+	}
+	if reason != "" {
+		if r.Approved[rel] != p.Approval {
+			return verdict{write: p, held: reason}
+		}
+	}
+	return verdict{write: p}
+}
+
+// conflict reports whether the project's version is not the one the box
+// started from.
+func (l *layer) conflict(rel string, now fingerprint) bool { return l.was(rel) != now }
+
+// classify applies the rules edit_file and write_file have for files that run
+// code later.
+func (l *layer) classify(rel string, before, after []byte) (never bool, reason string) {
+	class, why := safety.ClassifyWriteAt(l.turn.Project, filepath.Join(l.turn.Project, rel), l.turn.ExtraSensitive)
+	if class == safety.WriteNever {
+		return true, reasonGit
+	}
+	if strings.EqualFold(path.Base(rel), "package.json") {
+		sensitive, what, err := safety.PackageJSONChange(string(before), string(after))
+		switch {
+		case err != nil:
+			return false, "this file can run code later: package.json is not valid JSON"
+		case sensitive:
+			return false, "this file runs code later: package.json " + what
+		}
+		return false, ""
+	}
+	if class == safety.WriteConfirm {
+		return false, why
+	}
+	return false, ""
+}
+
+var errNoRecord = errors.New("sandbox: a KeepRequest needs Record")
+
+// Keep implements Layer.
+func (l *layer) Keep(ctx context.Context, r KeepRequest) (Report, error) {
+	var rep Report
+	if err := l.mu.lock(ctx); err != nil {
+		return rep, err
+	}
+	defer l.mu.Unlock()
+	if l.gone {
+		return rep, ErrLayerGone
+	}
+	if r.Record == nil {
+		return rep, errNoRecord
+	}
+	rep.Refused = append(rep.Refused, l.outside...)
+	l.outside = nil
+	err := l.copyOut(ctx, l.plan, r, &rep, true)
+	return rep, err
+}
+
+// copyOut applies prepare's verdict to each path. drop removes a refused file
+// from the layer, so later commands work with the project's version again. The
+// layer is changed only at the end: one path can stand in the way of another.
+func (l *layer) copyOut(ctx context.Context, rels []string, r KeepRequest, rep *Report, drop bool) (err error) {
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var settled []string
+	defer func() {
+		for _, rel := range settled {
+			dropped, refreshErr := l.refresh(rel)
+			if dropped != "" {
+				rep.Refused = append(rep.Refused, Refusal{dropped, "it took the place of a folder"})
+			}
+			err = errors.Join(err, refreshErr)
+		}
+	}()
+	used := 0
+	for _, rel := range rels {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v := l.prepare(root, rel, r)
+		if v.write != nil {
+			if used += len(v.write.Before) + len(v.write.After); used > maxKeepBytes {
+				v = verdict{refuse: reasonBudget}
+			}
+		}
+		kind, _, _ := l.look(rel)
+		switch {
+		case v.refuse != "":
+			rep.Refused = append(rep.Refused, Refusal{rel, v.refuse})
+			// A folder that took the file's place can hold other staged work.
+			if drop && (kind != upDir || l.was(rel).exists) {
+				settled = append(settled, rel)
+			}
+		case v.held != "":
+			rep.Held = append(rep.Held, Held{v.write.Change, v.held})
+		case v.write != nil:
+			if err := commit(root, v.write, r.Record); err != nil {
+				rep.Refused = append(rep.Refused, Refusal{rel, err.Error()})
+				if !drop {
+					continue
+				}
+			} else {
+				rep.Kept = append(rep.Kept, v.write.Change)
+			}
+			settled = append(settled, rel)
+		case kind == upFile && !l.mirror[rel]:
+			settled = append(settled, rel) // touched but not changed
+		}
+	}
+	return nil
+}
+
+// commit records a change and writes it. The record comes first, so no file
+// changes without a snapshot and a diff.
+func commit(root *os.Root, p *pending, record func(Change) error) error {
+	if err := record(p.Change); err != nil {
+		return fmt.Errorf("its change could not be recorded: %w", err)
+	}
+	return write(root, p)
+}
+
+var errConflict = errors.New(reasonConflict)
+
+// unchanged checks the project's version once more, right before the write.
+func unchanged(root *os.Root, p *pending) error {
+	if err := checkParents(root, p.Path); err != nil {
+		return err
+	}
+	var now fingerprint
+	fi, err := root.Lstat(p.Path)
+	if err == nil {
+		now = fingerprintFrom(fi)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if now != p.fp {
+		return errConflict
+	}
+	return nil
+}
+
+func write(root *os.Root, p *pending) error {
+	if p.Deleted {
+		if err := unchanged(root, p); err != nil {
+			return err
+		}
+		return root.Remove(p.Path)
+	}
+	if err := checkParents(root, p.Path); err != nil {
+		return err
+	}
+	dir := path.Dir(p.Path)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if p.Link != "" {
+		if err := unchanged(root, p); err != nil {
+			return err
+		}
+		return root.Symlink(p.Link, p.Path)
+	}
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	tmp := path.Join(dir, ".konsolai-keep-"+hex.EncodeToString(id[:]))
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(p.After)
+	if err == nil {
+		err = f.Chmod(p.mode)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = unchanged(root, p)
+	}
+	if err == nil {
+		err = place(root, tmp, p.Path, p.fp.exists)
+	}
+	if err != nil {
+		_ = root.Remove(tmp)
+	}
+	return err
+}
+
+// place moves a finished file to its name. A new file never replaces one that
+// appeared meanwhile.
+func place(root *os.Root, tmp, name string, replace bool) error {
+	if !replace {
+		err := root.Link(tmp, name)
+		if err == nil {
+			return root.Remove(tmp)
+		}
+		if errors.Is(err, os.ErrExist) {
+			return errConflict
+		}
+		// This file system has no hard links.
+	}
+	return root.Rename(tmp, name)
+}
+
+// Leftovers implements Layer.
+func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gone {
+		return nil, ErrLayerGone
+	}
+	all, err := l.scan(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	git := map[string]bool{}
+	for _, e := range all {
+		if hasString(l.plan, e.Path) {
+			continue
+		}
+		if !hasGitPart(e.Path) {
+			out = append(out, e)
+			continue
+		}
+		// One line per repository. git refreshes its index on a plain status,
+		// which is not worth a line.
+		i := gitPartEnd(e.Path)
+		if repo := e.Path[:i]; e.Path != repo+"/index" && !git[repo] {
+			git[repo] = true
+			out = append(out, Entry{Path: repo, Kind: Changed, Never: true, Reason: reasonGit})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// gitPartEnd is where the first .git part of rel ends.
+func gitPartEnd(rel string) int {
+	end := 0
+	for _, part := range strings.Split(rel, "/") {
+		end += len(part)
+		if strings.EqualFold(part, ".git") {
+			return end
+		}
+		end++
+	}
+	return len(rel)
+}
+
+// KeepLeftovers implements Layer.
+func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest) (Report, error) {
+	var rep Report
+	if err := l.mu.lock(ctx); err != nil {
+		return rep, err
+	}
+	defer l.mu.Unlock()
+	if l.gone {
+		return rep, ErrLayerGone
+	}
+	if r.Record == nil {
+		return rep, errNoRecord
+	}
+	all, err := l.scan(ctx, "")
+	if err != nil {
+		return rep, err
+	}
+	var files []string
+	var links []Entry
+	for _, e := range all {
+		if hasString(l.plan, e.Path) || !chosen(names, e.Path) {
+			continue
+		}
+		switch {
+		case e.Never:
+			rep.Refused = append(rep.Refused, Refusal{e.Path, e.Reason})
+		case e.Kind == Linked:
+			links = append(links, e)
+		default:
+			files = append(files, e.Path)
+		}
+	}
+	if err := l.copyOut(ctx, files, r, &rep, false); err != nil {
+		return rep, err
+	}
+	// Links come last: their targets then exist and can be checked.
+	err = l.copyLinks(links, r, &rep)
+	return rep, err
+}
+
+func chosen(names []string, rel string) bool {
+	for _, n := range names {
+		n = path.Clean(n)
+		if n == rel || strings.HasPrefix(rel, n+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, e := range links {
+		target, err := os.Readlink(filepath.Join(l.dir, "up", e.Path))
+		if err != nil {
+			return err
+		}
+		refuse := ""
+		p := &pending{Change: Change{Path: e.Path, Link: target, AfterHash: hashOf([]byte(target)), Approval: hashOf([]byte("link\x00" + target)),
+			Diff: "new link\n--- /dev/null\n+++ b/" + e.Path + "\n@@ -0,0 +1 @@\n+" + target + "\n"}}
+		if why := l.badLink(e.Path, target); why != "" {
+			refuse = why
+		} else if l.fingerprintOf(e.Path).exists {
+			refuse = "a link cannot replace a file of the project"
+		} else if err := unchanged(root, p); err != nil {
+			refuse = err.Error()
+		} else if e.RunsCode && r.Approved[e.Path] != p.Approval {
+			rep.Held = append(rep.Held, Held{p.Change, e.Reason})
+			continue
+		} else if err := commit(root, p, r.Record); err != nil {
+			refuse = err.Error()
+		}
+		if refuse != "" {
+			rep.Refused = append(rep.Refused, Refusal{e.Path, refuse})
+			continue
+		}
+		rep.Kept = append(rep.Kept, p.Change)
+		if _, err := l.refresh(e.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// badLink allows only a relative link that stays in the project, both as
+// written and after every link of the project on its way is followed.
+func (l *layer) badLink(rel, target string) string {
+	const leaves = "the link points outside the project"
+	if target == "" || filepath.IsAbs(target) {
+		return leaves
+	}
+	if hidesText(target) {
+		return reasonName
+	}
+	// "a/link/../x" follows the link before it goes up, so its text does not
+	// say where it leads, and a link kept later could still change that.
+	named := false
+	for _, part := range strings.Split(target, "/") {
+		if part == ".." && named {
+			return "the link goes through a folder and back up"
+		}
+		named = named || part != ".." && part != "." && part != ""
+	}
+	to := path.Join(path.Dir(rel), target)
+	if !filepath.IsLocal(to) {
+		return leaves
+	}
+	if hasGitPart(to) {
+		return "the link points into git metadata"
+	}
+	real := safety.ResolvePhysical(filepath.Join(l.turn.Project, path.Dir(rel)) + "/" + target)
+	if !contains(l.turn.Project, real) {
+		return leaves
+	}
+	if r, err := filepath.Rel(l.turn.Project, real); err != nil || hasGitPart(r) {
+		return "the link points into git metadata"
+	}
+	return ""
+}
+
+// scan lists every file below dir that differs between layer and project.
+func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
+	var out []Entry
+	up := func(rel string) string { return filepath.Join(l.dir, "up", rel) }
+	real := func(rel string) string { return filepath.Join(l.turn.Project, rel) }
+	// foreign says the project has no real folder at dir (a link, for
+	// instance), so nothing below it may be read there.
+	add := func(rel string, kind Kind, foreign bool) {
+		e := Entry{Path: rel, Kind: kind}
+		switch {
+		case hidesText(rel):
+			e.Never, e.Reason = true, reasonName
+		case hasGitPart(rel):
+			e.Never, e.Reason = true, reasonGit
+		case kind == Special:
+			e.Never, e.Reason = true, "it is a pipe, a socket or a device"
+		default:
+			var before, after []byte
+			if strings.EqualFold(path.Base(rel), "package.json") {
+				if !foreign {
+					before, _ = readSmall(real(rel))
+				}
+				after, _ = readSmall(up(rel))
+			}
+			e.Never, e.Reason = l.classify(rel, before, after)
+			e.RunsCode = !e.Never && e.Reason != ""
+			if kind == Linked && !e.Never {
+				target, _ := os.Readlink(up(rel))
+				if e.Reason == "" && (safety.CodeRunningFolder(rel, l.turn.ExtraSensitive) || strings.EqualFold(path.Base(rel), "package.json")) {
+					e.RunsCode, e.Reason = true, "everything behind this link runs code later: "+target
+				}
+				if why := l.badLink(rel, target); why != "" {
+					e.Never, e.RunsCode, e.Reason = true, false, why
+				}
+			}
+		}
+		out = append(out, e)
+	}
+	// deleted lists what a removed file or folder was in the project.
+	deleted := func(rel string) error {
+		fi, err := os.Lstat(real(rel))
+		if err != nil {
+			return nil
+		}
+		if !fi.IsDir() {
+			if l.was(rel).exists {
+				add(rel, Deleted, false)
+			}
+			return nil
+		}
+		return filepath.WalkDir(real(rel), func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return ctx.Err()
+			}
+			r, err := filepath.Rel(l.turn.Project, p)
+			// A file the box never saw is the user's, not a deletion.
+			if err == nil && l.was(r).exists {
+				add(r, Deleted, false)
+			}
+			return ctx.Err()
+		})
+	}
+	var walk func(dir string, hiding, foreign bool) error
+	walk = func(dir string, hiding, foreign bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := accessible(up(dir)); err != nil {
+			return err
+		}
+		if fi, err := os.Lstat(real(dir)); err != nil || !fi.IsDir() {
+			foreign = true
+		}
+		hiding = hiding || dir != "" && opaque(up(dir))
+		list, err := os.ReadDir(up(dir))
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, d := range list {
+			seen[d.Name()] = true
+			rel := path.Join(dir, d.Name())
+			if len(up(rel)) >= unix.PathMax-256 || len(real(rel)) >= unix.PathMax-256 {
+				out = append(out, Entry{Path: dir, Kind: Special, Never: true, Reason: "its path is too long"})
+				return nil
+			}
+			fi, err := os.Lstat(up(rel))
+			if err != nil {
+				return err
+			}
+			was, wasErr := os.FileInfo(nil), os.ErrNotExist
+			if !foreign {
+				was, wasErr = os.Lstat(real(rel))
+			}
+			switch mode := fi.Mode(); {
+			case mode.IsDir():
+				if wasErr == nil && !was.IsDir() {
+					add(rel, Deleted, false)
+				}
+				if err := walk(rel, hiding, foreign); err != nil {
+					return err
+				}
+			case mode.IsRegular():
+				switch {
+				case wasErr != nil:
+					add(rel, Added, foreign)
+				case !sameFile(up(rel), real(rel)) || fi.Mode()&0o100 != was.Mode()&0o100:
+					add(rel, Changed, foreign)
+				}
+			case mode&os.ModeSymlink != 0:
+				a, _ := os.Readlink(up(rel))
+				if b, err := os.Readlink(real(rel)); foreign || err != nil || a != b {
+					add(rel, Linked, foreign)
+				}
+			case mode&os.ModeCharDevice != 0 && fi.Sys().(*syscall.Stat_t).Rdev == 0:
+				if foreign {
+					continue
+				}
+				if err := deleted(rel); err != nil {
+					return err
+				}
+			default:
+				add(rel, Special, foreign)
+			}
+		}
+		if !hiding || foreign {
+			return nil
+		}
+		old, err := os.ReadDir(real(dir))
+		if err != nil {
+			return nil
+		}
+		for _, d := range old {
+			if !seen[d.Name()] {
+				if err := deleted(path.Join(dir, d.Name())); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	err := walk(dir, false, false)
+	return out, err
+}
+
+func readSmall(p string) ([]byte, error) {
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readCapped(f, fi)
+}
+
+// Sync implements Layer.
+func (l *layer) Sync(paths ...string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gone {
+		return nil
+	}
+	return l.sync(paths)
+}
+
+func (l *layer) sync(paths []string) error {
+	for _, p := range paths {
+		rel, ok := l.relative(p)
+		if !ok || rel == "." {
+			continue
+		}
+		if _, err := l.refresh(rel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
