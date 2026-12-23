@@ -29,9 +29,11 @@ func sourceClause(scope string) string {
 	}
 }
 
+// searchFilter keeps recall inside one project. Outside any project it finds
+// only what was stored outside any project.
 const searchFilter = `
 		profile = $1
-		AND (source <> 'code' OR ($2::bigint IS NOT NULL AND project_id = $2))`
+		AND project_id IS NOT DISTINCT FROM $2::bigint`
 
 func (s *Store) SearchVector(ctx context.Context, profile string, projectID *int64, scope string, vec []float32, limit int) ([]SearchHit, error) {
 	ctx, cancel := s.withTimeout(ctx)
