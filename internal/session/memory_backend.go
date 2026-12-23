@@ -12,22 +12,22 @@ import (
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
-// Default in-memory caps. The backend never grows past them: adding one more
-// session/message/fact evicts the oldest item of that kind.
+// Default in-memory caps. The backend never grows past them; memory_limits.go
+// says what is dropped.
 const (
 	DefaultMaxSessions           = 64
-	DefaultMaxMessagesPerSession = 256
+	DefaultMaxMessagesPerSession = 2000
 	DefaultMaxFacts              = 512
-	maxWebCacheEntries           = 256
-	maxFileChangesPerSession     = 128
 )
 
 // MemoryOptions bounds the in-memory backend. Zero values use the defaults.
-// The backend is explicit test/frontend infrastructure: no entry point passes it.
+// `konsolai web` uses this backend when no database is available.
 type MemoryOptions struct {
 	MaxSessions           int
 	MaxMessagesPerSession int
 	MaxFacts              int
+	MaxSessionBytes       int
+	MaxTotalBytes         int
 }
 
 func (o MemoryOptions) withDefaults() MemoryOptions {
@@ -40,6 +40,12 @@ func (o MemoryOptions) withDefaults() MemoryOptions {
 	if o.MaxFacts <= 0 {
 		o.MaxFacts = DefaultMaxFacts
 	}
+	if o.MaxSessionBytes <= 0 {
+		o.MaxSessionBytes = DefaultMaxSessionBytes
+	}
+	if o.MaxTotalBytes <= 0 {
+		o.MaxTotalBytes = DefaultMaxTotalBytes
+	}
 	return o
 }
 
@@ -47,7 +53,7 @@ type memSession struct {
 	store.Session
 	messages []store.Message
 	nextSeq  int
-	closed   bool
+	bytes    int
 }
 
 type memProject struct {
@@ -67,10 +73,6 @@ type memWeb struct {
 	expires     time.Time
 }
 
-type memFileChange struct {
-	row store.FileChangeRow
-}
-
 // Memory is the bounded, concurrency-safe in-memory session service.
 type Memory struct {
 	mu             sync.Mutex
@@ -79,7 +81,7 @@ type Memory struct {
 	nextID         int64
 	nextFact       int64
 	sessions       map[string]*memSession
-	order          []string // creation order for eviction
+	order          []string // creation order
 	projects       map[int64]*memProject
 	projBy         map[string]int64
 	userFacts      []memFact
@@ -90,7 +92,8 @@ type Memory struct {
 	llmCalls       map[string][]store.LLMCall
 	agentRuns      map[string][]store.AgentRun
 	agentTasks     map[string][]store.AgentTask
-	actions        int
+	actions        map[string][]memAction
+	nextRow        int64
 	// projectPrefs holds the F4 sidebar layout rows per profile, mirroring the
 	// project_prefs migration: profile -> path -> row.
 	projectPrefs map[string]map[string]store.ProjectPref
@@ -112,13 +115,14 @@ func NewMemory(opts MemoryOptions) *Memory {
 		llmCalls:       map[string][]store.LLMCall{},
 		agentRuns:      map[string][]store.AgentRun{},
 		agentTasks:     map[string][]store.AgentTask{},
+		actions:        map[string][]memAction{},
 		projectPrefs:   map[string]map[string]store.ProjectPref{},
 	}
 }
 
 var (
 	errMemoryClosed = errors.New("session: memory backend closed")
-	errNoSession    = errors.New("session: no such session")
+	errNoSession    = fmt.Errorf("session: no such session: %w", ErrSessionNotFound)
 )
 
 func (m *Memory) check() error {
@@ -143,6 +147,8 @@ func (m *Memory) NextSeq(_ context.Context, sessionID string) (int, error) {
 }
 
 func (m *Memory) AppendMessage(_ context.Context, sessionID string, seq int, msg store.Message) error {
+	msg = store.MaskMessage(msg)
+	msg.Content, msg.ToolCalls = clipText(msg.Content, maxTextBytes), ownJSON(msg.ToolCalls)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -156,17 +162,10 @@ func (m *Memory) AppendMessage(_ context.Context, sessionID string, seq int, msg
 	if msg.CreatedAt.IsZero() {
 		msg.CreatedAt = time.Now()
 	}
-	m.copyMessage(&msg)
 	s.messages = append(s.messages, msg)
-	if len(s.messages) > m.opts.MaxMessagesPerSession {
-		s.messages = s.messages[len(s.messages)-m.opts.MaxMessagesPerSession:]
-	}
 	s.LastActivity = time.Now()
+	m.settle(sessionID, msg.Role == "user")
 	return nil
-}
-
-func (m *Memory) copyMessage(msg *store.Message) {
-	msg.Content = redact.String(msg.Content)
 }
 
 func (m *Memory) TouchSession(_ context.Context, id string) error {
@@ -291,17 +290,32 @@ func (m *Memory) CloseSessionsAborted(_ context.Context, ids []string) (int64, e
 	return closed, nil
 }
 
-func (m *Memory) RecordAction(context.Context, store.ActionIn) error {
+func (m *Memory) RecordAction(_ context.Context, a store.ActionIn) error {
+	row, full, err := store.MaskAction(a)
+	if err != nil {
+		return err
+	}
+	if row.Args = ownJSON(row.Args); row.Args == nil {
+		row.Args = []byte("{}")
+	}
+	row.Meta, row.RejectReason = clipText(row.Meta, maxTextBytes), clipText(row.RejectReason, maxTextBytes)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
 		return err
 	}
-	m.actions++
+	if _, ok := m.sessions[a.SessionID]; !ok {
+		return errNoSession
+	}
+	m.nextRow++
+	m.actions[a.SessionID] = newest(append(m.actions[a.SessionID], memAction{row: row, full: full, at: m.nextRow}), maxActionsPerSession)
+	m.settle(a.SessionID, false)
 	return nil
 }
 
 func (m *Memory) RecordFileChange(_ context.Context, c store.FileChangeIn) error {
+	row := store.MaskFileChange(c)
+	row.Diff, row.BeforeContent = clipText(row.Diff, maxTextBytes), append([]byte(nil), row.BeforeContent...)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -310,14 +324,10 @@ func (m *Memory) RecordFileChange(_ context.Context, c store.FileChangeIn) error
 	if _, ok := m.sessions[c.SessionID]; !ok {
 		return errNoSession
 	}
-	row := store.FileChangeRow{
-		ID: int64(len(m.files[c.SessionID]) + 1), SessionID: c.SessionID, Seq: c.Seq,
-		Path: c.Path, ExistedBefore: c.ExistedBefore, BeforeContent: c.Before, AfterHash: c.AfterHash, Diff: c.Diff,
-	}
-	m.files[c.SessionID] = append(m.files[c.SessionID], row)
-	if len(m.files[c.SessionID]) > maxFileChangesPerSession {
-		m.files[c.SessionID] = m.files[c.SessionID][len(m.files[c.SessionID])-maxFileChangesPerSession:]
-	}
+	m.nextRow++
+	row.ID = m.nextRow
+	m.files[c.SessionID] = newest(append(m.files[c.SessionID], row), maxFileChangesPerSession)
+	m.settle(c.SessionID, false)
 	return nil
 }
 
@@ -343,8 +353,13 @@ func (m *Memory) PutWebCache(_ context.Context, url, title, text string, ttl tim
 	if ttl < time.Second {
 		ttl = time.Second
 	}
-	title, text = redact.String(title), redact.String(text)
-	if len(m.web) >= maxWebCacheEntries {
+	title, text = clipText(redact.String(title), maxTextBytes), clipText(redact.String(text), maxTextBytes)
+	delete(m.web, url)
+	used := len(title) + len(text)
+	for _, w := range m.web {
+		used += len(w.title) + len(w.text)
+	}
+	for len(m.web) > 0 && (len(m.web) >= maxWebCacheEntries || used > maxWebCacheBytes) {
 		oldest := ""
 		var oldestAt time.Time
 		for k, v := range m.web {
@@ -352,6 +367,7 @@ func (m *Memory) PutWebCache(_ context.Context, url, title, text string, ttl tim
 				oldest, oldestAt = k, v.expires
 			}
 		}
+		used -= len(m.web[oldest].title) + len(m.web[oldest].text)
 		delete(m.web, oldest)
 	}
 	m.web[url] = memWeb{title: title, text: text, expires: time.Now().Add(ttl)}
@@ -366,7 +382,7 @@ func (m *Memory) AddUserFact(_ context.Context, profile, fact, source string) (i
 	}
 	m.nextFact++
 	id := m.nextFact
-	m.userFacts = append(m.userFacts, memFact{Fact: store.Fact{ID: id, Fact: redact.String(fact), Source: source, Scope: "user"}})
+	m.userFacts = append(m.userFacts, memFact{Fact: store.Fact{ID: id, Fact: clipText(redact.String(fact), maxFactBytes), Source: source, Scope: "user"}})
 	if len(m.userFacts) > m.opts.MaxFacts {
 		m.userFacts = m.userFacts[len(m.userFacts)-m.opts.MaxFacts:]
 	}
@@ -387,7 +403,7 @@ func (m *Memory) AddProjectFact(_ context.Context, projectID int64, fact string,
 	}
 	pid := projectID
 	m.projFacts[projectID] = append(m.projFacts[projectID], memFact{
-		Fact: store.Fact{ID: id, Fact: redact.String(fact), Source: src, Scope: "project"}, projectID: &pid,
+		Fact: store.Fact{ID: id, Fact: clipText(redact.String(fact), maxFactBytes), Source: src, Scope: "project"}, projectID: &pid,
 	})
 	if len(m.projFacts[projectID]) > m.opts.MaxFacts {
 		m.projFacts[projectID] = m.projFacts[projectID][len(m.projFacts[projectID])-m.opts.MaxFacts:]
@@ -427,18 +443,15 @@ func (m *Memory) CreateSession(_ context.Context, ns store.NewSession) (string, 
 	if err := m.check(); err != nil {
 		return "", err
 	}
-	if len(m.order) >= m.opts.MaxSessions {
-		oldest := m.order[0]
-		m.order = m.order[1:]
-		delete(m.sessions, oldest)
-		delete(m.files, oldest)
+	for len(m.order) >= m.opts.MaxSessions {
+		m.forget(m.idlest(""))
 	}
 	m.nextID++
 	id := fmt.Sprintf("mem-%d", m.nextID)
 	now := time.Now()
 	m.sessions[id] = &memSession{Session: store.Session{
 		ID: id, Profile: ns.Profile, ProjectID: ns.ProjectID, CWD: ns.CWD, Mode: ns.Mode,
-		Model: ns.Model, Title: redact.String(ns.Title), Status: "active", StartedAt: now, LastActivity: now,
+		Model: ns.Model, Title: clipText(redact.String(ns.Title), maxTextBytes), Status: "active", StartedAt: now, LastActivity: now,
 		ApprovalMode: createdApprovalMode(ns.ApprovalMode),
 	}}
 	m.order = append(m.order, id)
@@ -600,9 +613,16 @@ func (m *Memory) LoadMessagesPage(_ context.Context, sessionID string, limit, be
 	return page, lo > 0, nil
 }
 
-// ListActionsPage keeps the memory backend's actions empty, like ListActions.
-func (m *Memory) ListActionsPage(context.Context, string, int) ([]store.ActionRow, bool, error) {
-	return nil, false, nil
+// ListActionsPage loads the newest bounded page of in-memory actions.
+func (m *Memory) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]store.ActionRow, bool, error) {
+	if limit < 1 {
+		return nil, false, errors.New("session: list actions page: limit must be positive")
+	}
+	rows, err := m.ListActions(ctx, sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	return newest(rows, limit), len(rows) > limit, nil
 }
 
 // ListFileChangesPage loads the newest bounded page of in-memory file changes.
@@ -634,7 +654,7 @@ func (m *Memory) SetCompact(_ context.Context, id string, upto int, summary stri
 		return errNoSession
 	}
 	u := upto
-	s.CompactedUpto, s.CompactSummary, s.LastActivity = &u, summary, time.Now()
+	s.CompactedUpto, s.CompactSummary, s.LastActivity = &u, clipText(summary, maxTextBytes), time.Now()
 	return nil
 }
 
@@ -667,7 +687,7 @@ func (m *Memory) NumberedSessions(_ context.Context, profile string, projectID *
 	var out []store.ListedSession
 	for _, id := range m.sortedIDs() {
 		s := m.sessions[id]
-		if s.Profile != profile || s.closed {
+		if s.Profile != profile || m.closedSessions[id] {
 			continue
 		}
 		if hereOnly && !here(projectID, cwd, s.Session) {
@@ -769,12 +789,39 @@ func cutRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-func (m *Memory) ListActions(context.Context, string) ([]store.ActionRow, error) {
-	return nil, nil
+func (m *Memory) ListActions(_ context.Context, sessionID string) ([]store.ActionRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	out := make([]store.ActionRow, len(m.actions[sessionID]))
+	for i, a := range m.actions[sessionID] {
+		out[i] = a.row
+	}
+	return out, nil
 }
 
-func (m *Memory) RecentShellOutputs(context.Context, string, int) ([]string, error) {
-	return nil, nil
+// RecentShellOutputs returns the newest run_shell outputs of the profile, at
+// most five like the Postgres backend.
+func (m *Memory) RecentShellOutputs(_ context.Context, profile string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	var shells []memAction
+	for id, rows := range m.actions {
+		if m.sessions[id].Profile == profile {
+			shells = append(shells, keep(rows, func(a memAction) bool { return a.row.Tool == "run_shell" })...)
+		}
+	}
+	sort.Slice(shells, func(i, j int) bool { return shells[i].at > shells[j].at })
+	var out []string
+	for _, a := range shells[:min(len(shells), max(1, min(limit, 5)))] {
+		out = append(out, a.full)
+	}
+	return out, nil
 }
 
 func (m *Memory) CloseSessions(_ context.Context, profile string, projectID *int64, cwd string) (int64, error) {
