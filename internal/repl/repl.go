@@ -593,6 +593,7 @@ func sessionFooter(st *session, cfg Config) string {
 	}
 	info.Effort = footerEffort(cfg)
 	if cfg.Env != nil {
+		info.Sandbox = cfg.Env.Sandbox.Label()
 		p := cfg.Env.Profile
 		info.GitQuery = p.GitQueryTimeout()
 		info.CtxWarn = p.CtxWarnPct()
