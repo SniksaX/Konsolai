@@ -52,10 +52,17 @@ func (l *layer) watchDisk(ctx context.Context) string {
 		}
 		free, ok := freeSpace(l.dir)
 		written := start - free
-		if ok && free < minFree && written > smallWrite && folderSize(all, before+written)-before > smallWrite {
+		due := seen-free >= limit/8 || time.Since(last) >= pause
+		// Another program can free space while this one fills it, so the files
+		// are also measured from time to time.
+		if ok && free < minFree && (written > smallWrite || due) && folderSize(all, before+written)-before > smallWrite {
+			if folderSize(lasting, 0) > smallWrite {
+				// They outlive the turn and would keep the disk full.
+				l.wipe = []string{l.shared, l.cache.dir}
+			}
 			return fmt.Sprintf("less than %s is free on the disk", size(minFree))
 		}
-		if seen-free < limit/8 && time.Since(last) < pause {
+		if !due {
 			continue
 		}
 		begin := time.Now()
