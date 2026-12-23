@@ -452,7 +452,7 @@ func Run(ctx context.Context, cfg Config) int {
 		turnID, turnCwd, resumeIdle := st.id, st.cwd, st.resumeIdle
 		st.mu.Unlock()
 		res := cfg.Runner.RunTurn(turnCtx, turn.Request{
-			Text: line, Yes: st.yes, Trace: st.trace, Cwd: turnCwd,
+			Text: line, Yes: st.yes, Attended: true, Trace: st.trace, Cwd: turnCwd,
 			ResumeSession: turnID, New: turnID == "" && !resumeIdle, KeepOpen: true,
 		})
 		cancelled := res.ExitCode == 130 || (turnCtx.Err() != nil && ctx.Err() == nil)
