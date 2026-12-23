@@ -441,13 +441,13 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 	}
 	_ = rec.Message(ctx, assistant)
 	if sessionID != "" && !req.KeepOpen {
-		if st := mem.Store(); st != nil {
+		if st := mem.Service(); st != nil {
 			endCtx, cancel := mem.Isolated(ctx)
 			defer cancel()
 			_ = st.EndSession(endCtx, sessionID, SessionStatus(0))
 		}
 	}
-	if mem.Store() == nil {
+	if mem.Store() == nil && !mem.InMemory() {
 		title := req.Text
 		if utf8.RuneCountInString(title) > 80 {
 			title = string([]rune(title)[:80])
