@@ -35,6 +35,21 @@
 `history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend.
 Since v0.7.0 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
 
+## First-run setup
+
+`GET /api/bootstrap` carries `"setup_needed": true` while no config file exists and neither `KONSOLAI_ENDPOINT` nor `KONSOLAI_MODEL` is set. Otherwise the field is absent and every request below answers `409 {"error":{"code":"conflict","message":"Konsolai is already configured"}}`. The routes sit behind the same cookie, Host, Origin and CSRF checks as every other route.
+
+`GET /api/setup/servers` asks the known local servers in parallel (1.5 s each) and writes nothing:
+```
+{"servers": [{"id": "ollama|llamacpp|vllm", "name": "Ollama", "port": 11434, "endpoint": "http://127.0.0.1:11434/v1",
+  "start_command": "ollama serve", "found": true, "models": ["qwen3:8b"]}]}
+```
+All three servers are always listed, in this order. `found` is true for an OpenAI-style models list, even an empty one. A timeout, another status than 200, a redirect or any other body is `false`. The request takes no address: only these `127.0.0.1` ports are asked, without a proxy and without following redirects.
+
+`POST /api/setup/test` body `{"server": "ollama", "model": "qwen3:8b"}` sends one short chat message to that server and stops at the first output (90 s limit) → `200 {"ok": true, "latency_ms": 840, "message": ""}`. A model that does not answer is `"ok": false` with a readable `message`. `400` for an unknown server id or a missing model id.
+
+`POST /api/config/models` with `"setup": true` saves the choice, detected or typed by hand: `{"setup": true, "name": "ollama", "model": "qwen3:8b", "endpoint": "http://127.0.0.1:11434/v1"}` → `200` with the model row. It creates the config file with this model in the main role and makes it live in the running process. `roles` is ignored. `409` when a config file exists, including one created since the page loaded; the file is never overwritten. Without `setup` the route is unchanged.
+
 ## Sessions
 
 `GET /api/sessions?q=<text>` → `200` (the sessions of every project, grouped by project; `q` filters on the title and first message)
