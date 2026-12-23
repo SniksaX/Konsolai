@@ -282,3 +282,83 @@ func TestPlan(t *testing.T) {
 		t.Errorf("a changed folder: %v", err)
 	}
 }
+
+// TestUndoKeepsTheModeOfADeletedFile: a script comes back runnable and a private
+// file stays private.
+func TestUndoKeepsTheModeOfADeletedFile(t *testing.T) {
+	for diff, want := range map[string]os.FileMode{
+		"deleted file mode 0755\n--- a/f\n": 0o755,
+		"deleted file mode 0600\n--- a/f\n": 0o600,
+		"--- a/f\n":                         0o644,
+	} {
+		base := t.TempDir()
+		row := store.FileChangeRow{Path: "f", ExistedBefore: true, BeforeContent: []byte("x\n"), Diff: diff}
+		if err := Undo(base, row); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := os.Stat(filepath.Join(base, "f")); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%q: %v %v", diff, fi.Mode(), err)
+		}
+	}
+}
+
+// TestUndoOfAFileOutsideTheProject: its path in the record is absolute.
+func TestUndoOfAFileOutsideTheProject(t *testing.T) {
+	base, other := t.TempDir(), t.TempDir()
+	write(t, other, "notes.txt", "new\n", 0o644)
+	write(t, other, "made.txt", "made\n", 0o644)
+	rows := []store.FileChangeRow{edit(filepath.Join(other, "notes.txt"), "old\n", "new\n"), edit(filepath.Join(other, "made.txt"), "", "made\n")}
+	todo, err := Plan(base, rows)
+	if err != nil || len(todo) != 2 {
+		t.Fatalf("%v %v", todo, err)
+	}
+	for _, r := range todo {
+		check(t, base, r, Applied)
+		if err := Undo(base, r); err != nil {
+			t.Fatal(err)
+		}
+		check(t, base, r, Done)
+	}
+	if b, _ := os.ReadFile(filepath.Join(other, "notes.txt")); string(b) != "old\n" {
+		t.Errorf("notes.txt: %q", b)
+	}
+}
+
+// TestUndoOfAFileReplacedByAFolder: a command deletes "x" and makes "x/y". Both
+// changes go back, and a folder with something else in it stays.
+func TestUndoOfAFileReplacedByAFolder(t *testing.T) {
+	base := t.TempDir()
+	write(t, base, "x/y", "y\n", 0o644)
+	gone := store.FileChangeRow{Path: "x", ExistedBefore: true, BeforeContent: []byte("x\n"), BeforeHash: Hash([]byte("x\n"))}
+	rows := []store.FileChangeRow{edit("x/y", "", "y\n"), gone}
+	write(t, base, "x/mine", "mine\n", 0o644)
+	if _, err := Plan(base, rows); err == nil {
+		t.Error("a folder with the user's file counts as empty")
+	}
+	if err := os.Mkdir(filepath.Join(base, "x/z"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Undo(base, gone); err == nil {
+		t.Error("a folder with files was replaced")
+	}
+	for _, f := range []string{"x/y", "x/mine", "x/z"} {
+		if _, err := os.Stat(filepath.Join(base, f)); err != nil {
+			t.Errorf("a refused undo removed something: %v", err)
+		}
+	}
+	if err := os.Remove(filepath.Join(base, "x/mine")); err != nil {
+		t.Fatal(err)
+	}
+	todo, err := Plan(base, rows)
+	if err != nil || len(todo) != 2 {
+		t.Fatalf("%v %v", todo, err)
+	}
+	for _, r := range todo {
+		if err := Undo(base, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(base, "x")); err != nil || string(b) != "x\n" {
+		t.Errorf("x: %q %v", b, err)
+	}
+}
