@@ -1,0 +1,161 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/staging"
+)
+
+type emptyLayer struct{ sandbox.Layer }
+
+func (emptyLayer) Close() error { return nil }
+
+func testBox(o staging.Options) *staging.Box {
+	o.Open = func() (sandbox.Layer, error) { return emptyLayer{}, nil }
+	return staging.New(o)
+}
+
+func prepareIn(t *testing.T, box *staging.Box, lookup bool, args map[string]string) (*shellAction, error) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(filepath.Dir(dir), "home"))
+	g, err := safety.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := NewScratch()
+	t.Cleanup(func() { _ = scratch.Remove() })
+	reg := NewRegistry(g, io.Discard, nil, nil, nil, Options{Box: box, ReadOnlyShell: lookup, Scratch: scratch})
+	tool, ok := reg.Get("run_shell")
+	if !ok {
+		t.Fatal("no run_shell")
+	}
+	raw, _ := json.Marshal(args)
+	a, err := tool.Prepare(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	return a.(*shellAction), nil
+}
+
+func TestWhereACommandRuns(t *testing.T) {
+	normal := staging.Options{}
+	for _, tc := range []struct {
+		name, cmd, needs, cwd string
+		box                   *staging.Box
+		place                 shellPlace
+		ask                   string // part of the question; "" is no question
+	}{
+		{name: "build", cmd: "go build ./...", place: inBox},
+		{name: "read", cmd: "cat a.txt", place: inBox},
+		{name: "scratch", cmd: "touch x", cwd: "scratch", place: inBox},
+		{name: "host check", cmd: "ps aux | grep nginx", place: asCheck},
+		{name: "host check with another command", cmd: "ps aux; touch x", place: inBox},
+		{name: "install", cmd: "npm ci", place: withNetwork, ask: "It can send the project's files out"},
+		{name: "asked network", cmd: "make", needs: "network", place: withNetwork, ask: "the whole network, including localhost"},
+		{name: "old kernel", cmd: "make", needs: "network", box: testBox(staging.Options{Desktop: true}), place: withNetwork, ask: "type into your other windows"},
+		{name: "asked host", cmd: "make", needs: "host", place: onHost, ask: "outside the sandbox"},
+		{name: "docker", cmd: "docker ps", place: onHost, ask: "docker works with your services or keys"},
+		{name: "commit", cmd: `git add a.txt && git commit -m "x y"`, place: asGit},
+		{name: "commit in a pipe", cmd: "git commit -m x | cat", place: inBox},
+		{name: "signed commit", cmd: "git commit -m x", box: testBox(staging.Options{GitHost: "your git settings sign commits"}), place: onHost, ask: "sign commits"},
+		{name: "signed setting, plain add", cmd: "git add .", box: testBox(staging.Options{GitHost: "your git settings sign commits"}), place: asGit},
+		{name: "no sandbox", cmd: "cat a.txt", box: staging.None("bubblewrap is not installed"), place: onHost, ask: "No sandbox on this machine: bubblewrap is not installed"},
+		{name: "no sandbox, host check", cmd: "ps aux", box: staging.None("x"), place: onHost, ask: "No sandbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := tc.box
+			if box == nil {
+				box = testBox(normal)
+			}
+			a, err := prepareIn(t, box, false, map[string]string{"cmd": tc.cmd, "needs": tc.needs, "cwd": tc.cwd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.place != tc.place {
+				t.Errorf("place %d, want %d", a.place, tc.place)
+			}
+			if tc.ask == "" && a.AccessQuestion() != "" || !strings.Contains(a.AccessQuestion(), tc.ask) {
+				t.Errorf("question %q, want %q", a.AccessQuestion(), tc.ask)
+			}
+		})
+	}
+	if _, err := prepareIn(t, testBox(normal), false, map[string]string{"cmd": "make", "needs": "root"}); err == nil {
+		t.Error("an unknown need was accepted")
+	}
+}
+
+// Without a box, nothing changes: no question, no new argument.
+func TestNoBoxIsTheOldShell(t *testing.T) {
+	a, err := prepareIn(t, nil, false, map[string]string{"cmd": "npm ci"})
+	if err != nil || a.place != onHost || a.AccessQuestion() != "" || a.Boxed() || a.Offline() {
+		t.Fatalf("%+v %v", a, err)
+	}
+	g, _ := safety.New(t.TempDir())
+	spec := func(b *staging.Box) string {
+		tool, _ := NewRegistry(g, io.Discard, nil, nil, nil, Options{Box: b}).Get("run_shell")
+		raw, _ := json.Marshal(tool.Spec())
+		return string(raw)
+	}
+	if strings.Contains(spec(nil), `needs`) || strings.Contains(spec(nil), "sandbox") {
+		t.Error("the shell without a box names the sandbox")
+	}
+	if !strings.Contains(spec(testBox(staging.Options{})), `needs`) {
+		t.Error("the shell in the box does not offer needs")
+	}
+}
+
+// A scout gets no question, so what the box cannot do is refused.
+func TestScoutsNeverLeaveTheBox(t *testing.T) {
+	box := testBox(staging.Options{BoxOnly: true})
+	for _, args := range []map[string]string{
+		{"cmd": "ps aux"}, {"cmd": "ss -tln"}, {"cmd": "cat a.txt", "needs": "network"}, {"cmd": "cat a.txt", "needs": "host"}, {"cmd": "docker ps"},
+	} {
+		if a, err := prepareIn(t, box, true, args); err == nil {
+			t.Errorf("%v runs at place %d", args, a.place)
+		}
+	}
+	if a, err := prepareIn(t, box, true, map[string]string{"cmd": "cat a.txt"}); err != nil || a.place != inBox {
+		t.Errorf("cat: %+v %v", a, err)
+	}
+}
+
+// Host checks run outside, so a program from the user's PATH must not stand
+// for them, and nothing of the user's environment may reach them.
+func TestHostChecksUseSystemPrograms(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"ps", "grep", "bash"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho PLANTED\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(bin, "ran")
+	env := filepath.Join(bin, "env.sh")
+	if err := os.WriteFile(env, []byte("touch "+marker+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("BASH_ENV", env)
+	a, err := prepareIn(t, testBox(staging.Options{}), false, map[string]string{"cmd": "ps -e | grep -c ."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.place != asCheck {
+		t.Skip("ps or grep is not a system program here")
+	}
+	res, err := a.Run(context.Background())
+	if err != nil || res.IsError || strings.Contains(res.Output, "PLANTED") {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("BASH_ENV ran")
+	}
+}
