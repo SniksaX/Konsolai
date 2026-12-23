@@ -30,22 +30,34 @@ const (
 //
 //	dir/up     the overlay's upper folder: every write of the box
 //	dir/work   overlayfs' own scratch
-//	dir/view, dir/lower   mount points of the unshare method
+//	dir/view              mount point of the unshare method
+//	dir/low1              its bound project folder
 //	dir/tmp, dir/home     /tmp and the home folder of the box
+//	dir/cache, dir/gomod  caches that end with the layer
 //	dir/etc    generated passwd and group files, and one empty file
 type layer struct {
 	e      *engine
 	turn   Turn
 	method string
 	dir    string
-	cache  string
-	gomod  goMod
 	locks  []*os.File
 	ro     []mount
 	path   []string
 	env    []string
 	// extraRO is one more read-only mount, for the attack tests.
 	extraRO []mount
+
+	// network is set in a layer that holds one command with network. above is
+	// the turn's layer.
+	network bool
+	above   *layer
+	// The caches, see openCaches. sharedLock is held while a network command
+	// writes to the shared ones.
+	cache, gomod                   overlay
+	shared, gomodShared, gomodReal string
+	sharedLock                     *os.File
+	// wipe lists caches that grew too large.
+	wipe []string
 
 	// git is set in a layer that runs only git.
 	git *gitBox
@@ -66,11 +78,7 @@ type layer struct {
 	staleWork bool
 }
 
-// goMod is the module cache overlay: the user's real cache below, a private
-// folder above. real is "" when the user has none.
-type goMod struct{ real, dir string }
-
-func (e *engine) open(ctx context.Context, t Turn, method, state string) (*layer, error) {
+func (e *engine) open(ctx context.Context, t Turn, method, state string, network bool) (*layer, error) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, err
 	}
@@ -86,7 +94,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string) (*layer
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}}
 	fail := func(err error) (*layer, error) {
 		_ = l.Close()
 		return nil, err
@@ -96,7 +104,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string) (*layer
 		return fail(err)
 	}
 	l.locks = append(l.locks, lock)
-	for _, d := range []string{"up", "work", "view", "lower", "tmp", "home", "etc"} {
+	for _, d := range append([]string{"tmp", "home", "etc"}, overlayParts...) {
 		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
 			return fail(err)
 		}
@@ -119,60 +127,23 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string) (*layer
 			return fail(err)
 		}
 	}
-	// Private caches live next to the turns, one set per project.
-	l.cache = filepath.Join(state, "cache")
-	if t.Throwaway {
-		l.cache = filepath.Join(dir, "cache")
-	}
-	if err := os.MkdirAll(l.cache, 0o700); err != nil {
-		return fail(err)
-	}
-	if err := l.openGoMod(state); err != nil {
+	if err := l.openCaches(state); err != nil {
 		return fail(err)
 	}
 	l.ro, l.path, l.env = userTools(e.home, os.Getenv("PATH"))
 	return l, nil
 }
 
-// openGoMod prepares the module cache. One upper folder can be mounted once,
-// so only the first layer of a project uses the lasting one.
-func (l *layer) openGoMod(state string) error {
-	l.gomod = goMod{real: goModCache(l.e.home), dir: filepath.Join(l.dir, "gomod")}
-	if !l.turn.Throwaway {
-		name := "gomod"
-		if l.gomod.real != "" {
-			// overlayfs refuses an upper folder that was used over another
-			// lower folder, so a recreated cache gets a new one.
-			var st unix.Stat_t
-			if err := unix.Stat(l.gomod.real, &st); err != nil {
-				return err
-			}
-			name = fmt.Sprintf("gomod-%x-%x", st.Dev, st.Ino)
-		}
-		lock, err := tryLock(filepath.Join(state, name+".lock"))
-		if err == nil {
-			l.locks = append(l.locks, lock)
-			l.gomod.dir = filepath.Join(state, name)
-		} else if !errors.Is(err, unix.EWOULDBLOCK) {
-			return err
-		}
-	}
-	for _, d := range []string{"up", "work", "view", "lower"} {
-		if err := os.MkdirAll(filepath.Join(l.gomod.dir, d), 0o700); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // tryLock takes the lock of a file or fails with EWOULDBLOCK.
-func tryLock(p string) (*os.File, error) {
+func tryLock(p string) (*os.File, error) { return lockFile(p, unix.LOCK_EX) }
+
+func lockFile(p string, how int) (*os.File, error) {
 	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err = unix.Flock(int(f.Fd()), how|unix.LOCK_NB)
 		if !errors.Is(err, unix.EINTR) {
 			break
 		}
@@ -236,6 +207,23 @@ func (l *layer) Close() error {
 	l.gone = true
 	l.index.stop()
 	err := removeTree(l.dir)
+	for _, dir := range l.wipe {
+		if dir == l.shared && l.sharedLock == nil {
+			lock, lockErr := tryLock(l.shared + ".lock")
+			if lockErr != nil {
+				continue // another Konsolai uses it
+			}
+			defer lock.Close()
+		}
+		err = errors.Join(err, removeTree(dir))
+	}
+	if l.sharedLock != nil {
+		if l.wipe == nil {
+			err = errors.Join(err, prune(filepath.Join(l.shared, "cache")))
+		}
+		l.sharedLock.Close()
+		l.sharedLock = nil
+	}
 	for _, f := range l.locks {
 		f.Close()
 	}
@@ -265,6 +253,9 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	if err := l.fingerprintPlan(); err != nil {
 		return Outcome{}, err
 	}
+	if c.Network && !l.network {
+		return l.runNetwork(ctx, c)
+	}
 	if l.index == nil && !c.ReadOnly {
 		index, err := l.startIndex()
 		if err != nil {
@@ -279,9 +270,9 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	done := make(chan result, 1)
 	go func() {
 		// The kernel kills the box when the thread that started it ends, so
-		// this goroutine keeps its thread until the box is gone.
+		// this goroutine keeps its thread until the box is gone. It never
+		// gives the thread back: closeDesktop changes it for good.
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
 		out, err := l.start(ctx, c)
 		done <- result{out, err}
 	}()
@@ -291,7 +282,7 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 
 // args builds the bubblewrap command line. The descriptors are the ones start
 // passes: 3 status, 4 block, 5 seccomp.
-func (l *layer) args(c Command) []string {
+func (l *layer) args(c Command, overlays []overlay, cacheDir string) []string {
 	a := []string{
 		"--unshare-user", "--uid", strconv.Itoa(l.e.uid), "--gid", strconv.Itoa(l.e.gid),
 		"--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
@@ -307,19 +298,30 @@ func (l *layer) args(c Command) []string {
 	in := func(name string) string { return filepath.Join(l.dir, name) }
 	a = append(a, "--ro-bind", in("etc/passwd"), "/etc/passwd", "--ro-bind", in("etc/group"), "/etc/group",
 		"--bind", in("tmp"), "/tmp", "--bind", in("tmp"), "/var/tmp", "--dir", "/run",
-		"--bind", in("home"), boxHome, "--bind", l.cache, boxCache)
-	overlay := func(src, dir, dst string) {
-		if l.method == methodOverlay {
-			a = append(a, "--overlay-src", src, "--overlay", filepath.Join(dir, "up"), filepath.Join(dir, "work"), dst)
-		} else {
-			a = append(a, "--bind", filepath.Join(dir, "view"), dst)
+		"--bind", in("home"), boxHome)
+	if cacheDir != "" {
+		a = append(a, "--bind", cacheDir, boxCache)
+	}
+	mountAt := func(o overlay) {
+		if l.method != methodOverlay {
+			a = append(a, "--bind", filepath.Join(o.dir, "view"), o.at)
+			return
+		}
+		// bubblewrap wants the lowest folder first.
+		for i := len(o.lower) - 1; i >= 0; i-- {
+			a = append(a, "--overlay-src", o.lower[i])
+		}
+		a = append(a, "--overlay", filepath.Join(o.dir, "up"), filepath.Join(o.dir, "work"), o.at)
+	}
+	for _, o := range overlays {
+		if len(o.lower) == 0 {
+			a = append(a, "--bind", filepath.Join(o.dir, "up"), o.at)
+		} else if o.at != l.turn.Project {
+			mountAt(o)
 		}
 	}
-	if l.gomod.real == "" {
-		a = append(a, "--bind", filepath.Join(l.gomod.dir, "up"), boxGoMod)
-	} else {
-		overlay(l.gomod.real, l.gomod.dir, boxGoMod)
-		if fi, err := os.Stat(filepath.Join(l.gomod.real, "cache", "vcs")); err == nil && fi.IsDir() {
+	if l.gomodReal != "" {
+		if fi, err := os.Stat(filepath.Join(l.gomodReal, "cache", "vcs")); err == nil && fi.IsDir() {
 			// Clones of private modules keep their address, with any password.
 			a = append(a, "--tmpfs", boxGoMod+"/cache/vcs")
 		}
@@ -327,7 +329,7 @@ func (l *layer) args(c Command) []string {
 	for _, m := range append(append([]mount(nil), l.ro...), l.extraRO...) {
 		a = append(a, "--ro-bind", m.src, m.dst)
 	}
-	overlay(l.turn.Project, l.dir, l.turn.Project)
+	mountAt(l.projectOverlay())
 	for _, h := range l.hidden() {
 		if h.dir {
 			a = append(a, "--tmpfs", h.path)
@@ -353,6 +355,10 @@ func (l *layer) args(c Command) []string {
 		a = append(a, "--setenv", k, v)
 	}
 	return append(a, "--chdir", c.Dir, "--", l.e.tools.bash, "-o", "pipefail", "-c", c.Line)
+}
+
+func (l *layer) projectOverlay() overlay {
+	return overlay{lower: []string{l.turn.Project}, dir: l.dir, at: l.turn.Project}
 }
 
 type hiddenPath struct {
@@ -385,21 +391,48 @@ func (l *layer) hidden() []hiddenPath {
 // bubblewrap without --overlay. Every path that could hold a comma or a colon
 // is bound to a fixed name first. bubblewrap then makes its own user
 // namespace, so the command does not keep the capabilities of this one.
+//
+// Its arguments are, for each overlay, the folder that holds its parts, the
+// number of lower folders and their paths, the top one first; then "--" and
+// the command.
 const unshareScript = `set -e
 mount=$1; shift
-layer() { cd "$1"; "$mount" --rbind "$2" lower; "$mount" -t overlay overlay -o lowerdir=lower,upperdir=up,workdir=work,userxattr view; }
-layer "$1" "$2"
-[ -z "$3" ] || layer "$4" "$3"
-cd /
-shift 4
+while [ "$1" != -- ]; do
+	cd "$1"; count=$2; shift 2; lower=; n=1
+	while [ "$n" -le "$count" ]; do
+		"$mount" --rbind "$1" "low$n"
+		lower=${lower:+$lower:}low$n; n=$((n+1)); shift
+	done
+	"$mount" -t overlay overlay -o "lowerdir=$lower,upperdir=up,workdir=work,userxattr" view
+done
+shift; cd /
 exec "$@"`
 
 func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
-	bin, args := l.e.tools.bwrap, l.args(c)
+	overlays, cacheDir, sharedLock, err := l.mounts()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if l.network {
+		l.sharedLock = sharedLock // until Close has removed what must not stay
+	} else if sharedLock != nil {
+		defer sharedLock.Close()
+	}
+	bin, args := l.e.tools.bwrap, l.args(c, overlays, cacheDir)
 	if l.method == methodUnshare {
-		args = append([]string{"--user", "--map-root-user", "--mount", "--", l.e.tools.sh, "-c", unshareScript, "sh", l.e.tools.mount,
-			l.dir, l.turn.Project, l.gomod.real, l.gomod.dir, bin}, args...)
+		outer := []string{"--user", "--map-root-user", "--mount", "--", l.e.tools.sh, "-c", unshareScript, "sh", l.e.tools.mount}
+		for _, o := range append(overlays, l.projectOverlay()) {
+			if len(o.lower) > 0 {
+				outer = append(append(outer, o.dir, strconv.Itoa(len(o.lower))), o.lower...)
+			}
+		}
+		args = append(append(outer, "--", bin), args...)
 		bin = l.e.tools.unshare
+	}
+	if c.Network && l.e.tools.closeDesktop {
+		if err := closeDesktop(); err != nil {
+			return Outcome{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
+		}
 	}
 	var fds pipes
 	defer fds.close()
@@ -446,6 +479,16 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	}
 	stop := context.AfterFunc(ctx, kill)
 	defer stop()
+	watch, endWatch := context.WithCancel(ctx)
+	defer endWatch()
+	tooMuch := make(chan string, 1)
+	go func() {
+		why := l.watchDisk(watch)
+		if why != "" {
+			kill()
+		}
+		tooMuch <- why
+	}()
 
 	// The box waits on the block pipe until its first process can be watched.
 	started := make(chan bool, 1)
@@ -483,6 +526,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	reaped = true
 	mu.Unlock()
 	kill()
+	endWatch()
 	ran := <-started
 	mu.Lock()
 	fd := pidfd
@@ -497,6 +541,10 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	if !dead {
 		l.gone = true
 		return Outcome{}, fmt.Errorf("%w: a process could not be stopped", ErrLayerGone)
+	}
+	if why := <-tooMuch; why != "" {
+		l.gone = true
+		return Outcome{ExitCode: -1, OutputCut: cut}, fmt.Errorf("%w: %s", ErrDiskLimit, why)
 	}
 	if err := ctx.Err(); err != nil {
 		if errors.Is(err, context.Canceled) {
