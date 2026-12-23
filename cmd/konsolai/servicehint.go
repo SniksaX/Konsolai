@@ -26,6 +26,9 @@ type serviceHintConfirmer struct {
 	clarify bool
 }
 
+// hasTerminal is replaced by tests, which may run in a terminal.
+var hasTerminal = ui.HasTerminal
+
 // withServiceHint wraps one confirmer with the local-service hint. clarify
 // enables the clarifying question (the REPL only).
 func withServiceHint(inner agent.Confirmer, clarify bool) agent.Confirmer {
@@ -90,7 +93,7 @@ func (c *serviceHintConfirmer) ConfirmRunWritten(summary, preview string) (inter
 }
 
 func (c *serviceHintConfirmer) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
-	if !c.tty && ui.PromptLineFromEditor() == nil {
+	if !c.tty && !hasTerminal() {
 		return interaction.Answer{}, agent.ErrNobodyToAsk
 	}
 	if ask, ok := c.Confirmer.(agent.QuestionAsker); ok {
