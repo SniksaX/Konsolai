@@ -26,6 +26,12 @@ func TestDockerArbitraryUser(t *testing.T) {
 		t.Fatalf("build full: %v\n%s", err, out)
 	}
 
+	// The runtime user must not be able to make or change this marker.
+	if out, err := dockerCombined(ctx, "run", "--rm", "--user", "4242:4242", "--entrypoint", "stat",
+		"konsolai:dev", "-c", "%u %a %F", "/etc/konsolai-container"); err != nil || strings.TrimSpace(out) != "0 644 regular empty file" {
+		t.Fatalf("container marker: %v\n%s", err, out)
+	}
+
 	cfgDir := t.TempDir()
 	if err := os.Chmod(cfgDir, 0777); err != nil {
 		t.Fatal(err)
