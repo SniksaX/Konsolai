@@ -464,6 +464,75 @@ func TestTurnCommits(t *testing.T) {
 	has(t, "the question", b.user.asked[0].Title, "outside the sandbox", "sign commits")
 }
 
+// The engine finds out late that a hook would run, so the question comes then.
+func TestTurnAsksWhenGitNeedsTheHost(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.write(".gitconfig", "[user]\n\tname = Ada\n\temail = a@example.org\n", os.Getenv("HOME"))
+	b.git("init", "-q")
+	b.git("add", "a.txt")
+	b.write(".git/hooks/pre-commit", "#!/bin/sh\necho ran > hook.txt\n", b.dir)
+	if err := os.Chmod(filepath.Join(b.dir, ".git/hooks/pre-commit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.run(sh("s1", `git commit -m "first"`))
+	if k := b.user.kinds(); k != "host_command" {
+		t.Fatalf("asked: %s", k)
+	}
+	has(t, "the question", b.user.asked[0].Title, "outside the sandbox", "git cannot do this in the sandbox")
+	b.want("hook.txt", "ran\n")
+	if got := b.git("log", "--format=%s"); got != "first" {
+		t.Errorf("log: %q", got)
+	}
+}
+
+// Another tool's write replaces what a command left in the layer.
+func TestTurnCommandsSeeOtherTools(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.run(planCall([]string{"b.txt"}, "make"),
+		sh("s1", "echo staged > b.txt; echo staged > c.txt"),
+		matrixCall("w1", "write_file", `{"path":"b.txt","content":"tool b\n"}`),
+		matrixCall("w2", "write_file", `{"path":"c.txt","content":"tool c\n"}`),
+		sh("s2", "cat b.txt c.txt | tr '\\n' '-'"))
+	has(t, "the model's messages", b.model(), "tool b-tool c-")
+	b.want("c.txt", "tool c\n")
+	if strings.Contains(b.user.kinds(), "keep_files") {
+		t.Errorf("asked about a file another tool wrote: %s", b.user.kinds())
+	}
+}
+
+// The question about access also says that the command runs a file written in
+// this turn, and it is asked once.
+func TestTurnNamesWrittenFilesInTheQuestion(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.run(matrixCall("w1", "write_file", `{"path":"get.py","content":"print(1)\n"}`),
+		shNeeds("s1", "python3 get.py", "network"))
+	if k := b.user.kinds(); k != "host_command" {
+		t.Fatalf("asked: %s", k)
+	}
+	has(t, "the question", b.user.asked[0].Title, "It runs get.py, which was changed in this turn")
+
+	b = newBoxTurn(t, b.engine)
+	b.run(planCall([]string{"get.py"}, "make"), sh("s1", `python3 -c "open('get'+'.py','w').write('print(1)')"`), shNeeds("s2", "python3 get.py", "network"))
+	has(t, "the question", b.user.asked[len(b.user.asked)-1].Title, "It runs get.py, which was changed in this turn")
+}
+
+// Quit ends the turn: no further question, and what was not kept is listed.
+func TestTurnQuitKeepsNothingMore(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.user.answer = func(q interaction.Question) interaction.Answer {
+		if q.Kind == interaction.HostCommand {
+			return interaction.Answer{Choice: interaction.ChoiceQuit}
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	b.run(sh("s1", "echo x > extra.txt"), shNeeds("s2", "make", "network"))
+	if k := b.user.kinds(); k != "host_command" || b.res.ExitCode != 3 {
+		t.Fatalf("asked: %s, exit %d", k, b.res.ExitCode)
+	}
+	b.want("extra.txt", "(none)")
+	has(t, "the list", b.warnings(), "not kept from the sandbox:")
+}
+
 // Lookups run in the box and keep nothing. Host checks still see the machine.
 func TestLookupTurn(t *testing.T) {
 	b := newBoxTurn(t, boxEngine(t))
