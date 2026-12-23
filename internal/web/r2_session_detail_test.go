@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -432,6 +433,50 @@ func TestSessionDetailBoundedPostgres(t *testing.T) {
 	for i, seq := range seqs {
 		if seq != i+1 {
 			t.Fatalf("message %d has seq %d: duplicate or omission", i, seq)
+		}
+	}
+}
+
+// TestSessionDetailOfASubfolder: the paths of file changes start at the project
+// root and the page's file links at the session's folder, so the detail names
+// that folder. It also says when it does not hold every change.
+func TestSessionDetailOfASubfolder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a/b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc := session.NewMemory(session.MemoryOptions{})
+	_, browser, base := startPagingServer(t, svc)
+	for i, c := range []struct {
+		cwd     string
+		changes int
+		want    string
+	}{
+		{root, web.FileChangesMax, ""},
+		{filepath.Join(root, "a/b"), web.FileChangesMax + 1, "a/b"},
+	} {
+		id, err := svc.CreateSession(context.Background(), store.NewSession{Profile: "p", CWD: c.cwd, Mode: "answer", Model: "m", Title: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n := range c.changes {
+			if err := svc.RecordFileChange(context.Background(), store.FileChangeIn{SessionID: id, Seq: n + 1, Path: fmt.Sprint(n)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, raw := getSessionDetail(t, browser, base, id, "")
+		var got struct {
+			Folder string `json:"folder"`
+			More   bool   `json:"file_changes_more"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Folder != c.want || got.More != (i == 1) {
+			t.Errorf("%s: folder %q, more %v", c.cwd, got.Folder, got.More)
 		}
 	}
 }
