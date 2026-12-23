@@ -6,6 +6,8 @@ package interaction
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -30,6 +32,12 @@ const (
 	// three options, a free-text fourth, skip or cancel. It is never
 	// auto-answered; with nobody to answer it is skipped.
 	Clarify
+	// HostCommand asks before a command gets more than the sandbox gives: the
+	// network, the whole machine, or a machine without a sandbox.
+	HostCommand
+	// KeepFiles asks once, at the end of a turn, which files that commands
+	// changed outside the plan go to the project.
+	KeepFiles
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -59,6 +67,10 @@ func (k Kind) String() string {
 		return "run_written_file"
 	case Clarify:
 		return "clarify"
+	case HostCommand:
+		return "host_command"
+	case KeepFiles:
+		return "keep_files"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -82,6 +94,9 @@ const (
 	ChoiceOption3 Choice = "option_3"
 	ChoiceOption4 Choice = "option_4"
 	ChoiceSkip    Choice = "skip"
+	// ChoiceKeepSome answers a KeepFiles question with some of its groups.
+	// Answer.Text holds their numbers, such as "1,3".
+	ChoiceKeepSome Choice = "keep_some"
 )
 
 // ClarifyTextMax caps the typed answer of the clarifying question, in
@@ -111,6 +126,8 @@ func (c Choice) Label() string {
 		return "Something else"
 	case ChoiceSkip:
 		return "Skip"
+	case ChoiceKeepSome:
+		return "Keep some"
 	default:
 		return string(c)
 	}
@@ -126,8 +143,9 @@ type Question struct {
 	Choices []Choice
 	Default Choice
 	// Options are the texts of a Clarify question's three options, in the
-	// order of option_1 to option_3; empty for every other kind. omitempty
-	// keeps the confirm_required frame of every other kind as it was.
+	// order of option_1 to option_3, or the groups of a KeepFiles question;
+	// empty for every other kind. omitempty keeps the confirm_required frame of
+	// every other kind as it was.
 	Options []string `json:",omitempty"`
 }
 
@@ -137,8 +155,9 @@ type Question struct {
 type Answer struct {
 	Choice    Choice
 	Cancelled bool
-	// Text is the typed answer of a Clarify question's option_4; empty for
-	// every other answer (ValidateText enforces it).
+	// Text is the typed answer of a Clarify question's option_4 or the group
+	// numbers of a KeepFiles question's keep_some; empty for every other answer
+	// (ValidateText enforces it).
 	Text string `json:",omitempty"`
 }
 
@@ -275,10 +294,73 @@ func ClarifyQuestion(question string, options []string) Question {
 		Choices: []Choice{ChoiceOption1, ChoiceOption2, ChoiceOption3, ChoiceOption4, ChoiceSkip}, Default: ChoiceSkip}
 }
 
-// ValidateText checks the typed text of an answer: it is allowed only for a
-// Clarify question's option_4, where it is trimmed, capped at ClarifyTextMax
-// characters and must not be empty. It returns the text to deliver.
+// HostCommandQuestion asks to run one command with more than the sandbox
+// gives. title says in plain words what the user allows. It is NEVER
+// auto-answerable, and a yes counts for this command only.
+func HostCommandQuestion(title, command string) Question {
+	return Question{Kind: HostCommand, Title: title, Detail: command, Choices: neverAutoChoices(), Default: ChoiceReject}
+}
+
+// KeepFilesQuestion asks which groups of files to keep. approve keeps all,
+// reject keeps nothing. It is NEVER auto-answerable. Read the answer with
+// KeptGroups: Decision has no value for some of them.
+func KeepFilesQuestion(title, detail string, groups []string) Question {
+	return Question{Kind: KeepFiles, Title: title, Detail: detail, Options: append([]string(nil), groups...),
+		Choices: []Choice{ChoiceApprove, ChoiceKeepSome, ChoiceReject}, Default: ChoiceReject}
+}
+
+// KeptGroups returns the indexes of the groups a KeepFiles answer keeps.
+func (q Question) KeptGroups(a Answer) []int {
+	if q.Kind != KeepFiles || a.Cancelled {
+		return nil
+	}
+	switch a.Choice {
+	case ChoiceApprove:
+		all := make([]int, len(q.Options))
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	case ChoiceKeepSome:
+		groups, _ := q.groupNumbers(a.Text)
+		return groups
+	}
+	return nil
+}
+
+// groupNumbers reads "1,3" or "1 3" as indexes, sorted and without doubles.
+func (q Question) groupNumbers(text string) ([]int, error) {
+	var groups []int
+	for _, f := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' }) {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 || n > len(q.Options) {
+			return nil, fmt.Errorf("%q is not one of the numbers 1 to %d", f, len(q.Options))
+		}
+		groups = append(groups, n-1)
+	}
+	if len(groups) == 0 {
+		return nil, fmt.Errorf("no group is chosen")
+	}
+	slices.Sort(groups)
+	return slices.Compact(groups), nil
+}
+
+// ValidateText checks the typed text of an answer. It is allowed for a Clarify
+// question's option_4, where it is trimmed, capped at ClarifyTextMax characters
+// and must not be empty, and for a KeepFiles question's keep_some, where it
+// must hold group numbers. It returns the text to deliver.
 func (q Question) ValidateText(c Choice, text string) (string, error) {
+	if q.Kind == KeepFiles && c == ChoiceKeepSome {
+		groups, err := q.groupNumbers(text)
+		if err != nil {
+			return "", err
+		}
+		var numbers []string
+		for _, i := range groups {
+			numbers = append(numbers, strconv.Itoa(i+1))
+		}
+		return strings.Join(numbers, ","), nil
+	}
 	if text == "" {
 		if q.Kind == Clarify && c == ChoiceOption4 {
 			return "", fmt.Errorf("the typed answer is empty")
@@ -332,14 +414,15 @@ func (q Question) Subject() string {
 // NeverAutoAnswered reports whether a frontend must refuse to answer this
 // question from approve-all or auto-approve state, so the answer is always an
 // explicit user decision: the code-running writes (sensitive_write,
-// run_written_file), the remote-model confirmation and the private-MCP-server
-// consent. Both consents send data off the machine (G2), so approve-all memory,
+// run_written_file), what leaves the sandbox (host_command, keep_files), the
+// remote-model confirmation and the private-MCP-server consent. Both consents send data off the machine (G2), so approve-all memory,
 // a configured all_safe approval mode and the --yes flag never approve them;
 // only an explicit yes (or, for the remote model, the configured privacy
 // setting) does. A non-interactive frontend refuses instead of asking.
 func (q Question) NeverAutoAnswered() bool {
 	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile ||
-		q.Kind == RemoteConfirm || q.Kind == MCPPrivate
+		q.Kind == RemoteConfirm || q.Kind == MCPPrivate ||
+		q.Kind == HostCommand || q.Kind == KeepFiles
 }
 
 // ChoiceAllowed reports whether a choice is offered by the question.
