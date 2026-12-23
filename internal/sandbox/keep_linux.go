@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -143,7 +144,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 	if err != nil {
 		return no(err)
 	}
-	p := &pending{fp: old.fp, mode: 0o644}
+	p := &pending{fp: old.fp, mode: 0o666 &^ umask()}
 	p.Path, p.Existed, p.Before = rel, old.fp.exists, old.data
 	if old.fp.exists {
 		p.mode = old.mode
@@ -162,8 +163,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		p.After = data
 		// Only "can be run" is taken over; the other bits stay the project's.
 		if mode&0o100 != 0 {
-			p.mode |= 0o111 & (p.mode >> 2)
-			p.mode |= 0o100
+			p.mode |= 0o111&(p.mode>>2) | 0o100
 		} else {
 			p.mode &^= 0o111
 		}
@@ -188,6 +188,19 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		}
 	}
 	return verdict{write: p}
+}
+
+// umask reads the mask of this process. Asking the kernel with umask(2) would
+// change it for a moment.
+func umask() os.FileMode {
+	b, _ := os.ReadFile("/proc/self/status")
+	_, rest, _ := strings.Cut(string(b), "\nUmask:")
+	line, _, _ := strings.Cut(rest, "\n")
+	n, err := strconv.ParseUint(strings.TrimSpace(line), 8, 32)
+	if err != nil {
+		return 0o022
+	}
+	return os.FileMode(n) & 0o777
 }
 
 // conflict reports whether the project's version is not the one the box
@@ -335,7 +348,7 @@ func write(root *os.Root, p *pending) error {
 		return err
 	}
 	dir := path.Dir(p.Path)
-	if err := root.MkdirAll(dir, 0o755); err != nil {
+	if err := root.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
 	if p.Link != "" {
@@ -399,6 +412,9 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
 	}
 	var out []Entry
 	git := map[string]bool{}
+	if all, err = l.wholeFolders(ctx, all); err != nil {
+		return nil, err
+	}
 	for _, e := range all {
 		if hasString(l.plan, e.Path) {
 			continue
@@ -449,10 +465,32 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if err != nil {
 		return rep, err
 	}
-	var files []string
-	var links []Entry
+	if all, err = l.wholeFolders(ctx, all); err != nil {
+		return rep, err
+	}
+	var files, folders []string
+	var links, list []Entry
+	count := map[string]int{}
 	for _, e := range all {
 		if hasString(l.plan, e.Path) || !chosen(names, e.Path) {
+			continue
+		}
+		if e.Kind == Folder {
+			folders = append(folders, e.Path)
+			continue
+		}
+		list = append(list, e)
+		if !e.Never {
+			count[topFolder(e.Path)]++
+		}
+	}
+	for top, n := range count {
+		if n > MaxFolderFiles {
+			rep.Refused = append(rep.Refused, Refusal{top, fmt.Sprintf("it has %d changed files; at most %d are kept from a folder that git does not ignore", n, MaxFolderFiles)})
+		}
+	}
+	for _, e := range list {
+		if count[topFolder(e.Path)] > MaxFolderFiles {
 			continue
 		}
 		switch {
@@ -468,14 +506,26 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 		return rep, err
 	}
 	// Links come last: their targets then exist and can be checked.
-	err = l.copyLinks(links, r, &rep)
-	return rep, err
+	if err := l.copyLinks(links, r, &rep); err != nil || len(folders) == 0 {
+		return rep, err
+	}
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return rep, err
+	}
+	defer root.Close()
+	for _, dir := range folders {
+		if err := l.keepFolder(ctx, root, dir, r, &rep); err != nil {
+			return rep, err
+		}
+	}
+	return rep, nil
 }
 
 func chosen(names []string, rel string) bool {
 	for _, n := range names {
 		n = path.Clean(n)
-		if n == rel || strings.HasPrefix(rel, n+"/") {
+		if n == rel || strings.HasPrefix(rel, n+"/") || n == "." && !strings.Contains(rel, "/") {
 			return true
 		}
 	}
@@ -532,12 +582,8 @@ func (l *layer) badLink(rel, target string) string {
 	}
 	// "a/link/../x" follows the link before it goes up, so its text does not
 	// say where it leads, and a link kept later could still change that.
-	named := false
-	for _, part := range strings.Split(target, "/") {
-		if part == ".." && named {
-			return "the link goes through a folder and back up"
-		}
-		named = named || part != ".." && part != "." && part != ""
+	if upAfterName(target) {
+		return "the link goes through a folder and back up"
 	}
 	to := path.Join(path.Dir(rel), target)
 	if !filepath.IsLocal(to) {
@@ -554,6 +600,18 @@ func (l *layer) badLink(rel, target string) string {
 		return "the link points into git metadata"
 	}
 	return ""
+}
+
+// upAfterName reports a ".." behind a name in the target of a link.
+func upAfterName(target string) bool {
+	named := false
+	for _, part := range strings.Split(target, "/") {
+		if part == ".." && named {
+			return true
+		}
+		named = named || part != ".." && part != "." && part != ""
+	}
+	return false
 }
 
 // scan lists every file below dir that differs between layer and project.
