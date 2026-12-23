@@ -291,11 +291,17 @@ func (r *Runner) fastClient() *llm.Client {
 	return c
 }
 
+// setReasoningHeadroom gives a client the reasoning budget of one model.
+func setReasoningHeadroom(c *llm.Client, prof config.Profile, name string) {
+	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+}
+
 // applyModelOptions copies one model's auth and request quirks onto a client.
 func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	if c == nil {
 		return
 	}
+	setReasoningHeadroom(c, prof, name)
 	m, ok := prof.Models[name]
 	if !ok {
 		return
