@@ -1,0 +1,109 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/store"
+)
+
+// TestQuestionFrameAndReloadAgree: a page that reloads sees the same question
+// as the one that got the frame.
+func TestQuestionFrameAndReloadAgree(t *testing.T) {
+	for _, q := range []interaction.Question{
+		interaction.HostCommandQuestion("this command gets the network", "curl example.test"),
+		interaction.KeepFilesQuestion("keep?", "dist/a.js", []string{"dist (1 file)", "docs (2 files)"}),
+	} {
+		lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = (&webTransport{turn: lt}).Ask(context.Background(), q)
+		}()
+		pending := func() json.RawMessage {
+			lt.mu.Lock()
+			defer lt.mu.Unlock()
+			if len(lt.frames) == 0 {
+				return nil
+			}
+			return lt.pendingQuestionJSONLocked()
+		}
+		var raw json.RawMessage
+		for i := 0; i < 1000 && raw == nil; i++ {
+			raw = pending()
+			time.Sleep(time.Millisecond)
+		}
+		var reloaded map[string]any
+		if err := json.Unmarshal(raw, &reloaded); err != nil {
+			t.Fatal(err)
+		}
+		live := frameData(t, lt, "question")
+		delete(live, "started_at")
+		if !reflect.DeepEqual(live, reloaded) {
+			t.Errorf("frame %v\nreload %v", live, reloaded)
+		}
+		if got, _ := reloaded["options"].([]any); len(got) != len(q.Options) {
+			t.Errorf("%s: options %v", q.Kind, got)
+		}
+		close(lt.cancelC)
+		<-done
+	}
+}
+
+func TestLiveDiffIsMasked(t *testing.T) {
+	key := "sk-" + strings.Repeat("Q7", 20)
+	got := maskLiveEvent(event.FileChanged{Path: ".env", Diff: "@@ -0,0 +1,2 @@\n+KEY=" + key + "\n+plain\n"}).(event.FileChanged)
+	if strings.Contains(got.Diff, key) || !strings.Contains(got.Diff, "+plain") {
+		t.Fatalf("diff %q", got.Diff)
+	}
+}
+
+func TestFolderChangeCountsItsFiles(t *testing.T) {
+	changes := []store.FileChangeRow{
+		{Seq: 1, Path: "node_modules", AfterHash: "folder:v1:4312:ab", Diff: "new folder: 4312 files, contents not stored\n"},
+		{Seq: 2, Path: "a.go", AfterHash: "h", Diff: "--- a/a.go\n+++ b/a.go\n@@ -0,0 +1 @@\n+x\n"},
+	}
+	rows := pageFileChangeRows(changes)
+	if rows[0].FileCount != 4312 || !rows[0].IsNew || rows[0].Added != 0 {
+		t.Errorf("folder row %+v", rows[0])
+	}
+	if raw, _ := json.Marshal(rows[1]); strings.Contains(string(raw), "file_count") {
+		t.Errorf("file row %s", raw)
+	}
+	if got := fallbackChangeBullets(changes, "/w"); got[0] != "- `node_modules` new folder, 4312 files" {
+		t.Errorf("bullets %q", got)
+	}
+}
+
+// TestSandboxBadge: bootstrap and status carry the label, and leave it out when
+// commands run in the sandbox.
+func TestSandboxBadge(t *testing.T) {
+	label := "no sandbox"
+	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask", Sandbox: func() string { return label }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"no sandbox", ""} {
+		label = want
+		for name, h := range map[string]http.HandlerFunc{"bootstrap": srv.bootstrap, "status": srv.status} {
+			w := httptest.NewRecorder()
+			h(w, httptest.NewRequest(http.MethodGet, "/api/"+name, nil))
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got, there := body["sandbox"]
+			if there != (want != "") || there && got != want {
+				t.Errorf("%s with %q: %v", name, want, got)
+			}
+		}
+	}
+}
