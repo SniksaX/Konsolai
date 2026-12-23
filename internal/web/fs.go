@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"golang.org/x/sys/unix"
 )
 
@@ -49,24 +50,9 @@ var fsSystemWorkspaceRoots = []string{
 }
 
 // fsRefusedHomeDirs are directories below $HOME that are never listed, walked
-// into or created in: keys, cloud credentials, browser profiles, the SSH/GPG
-// state and the Konsolai secrets directory (added dynamically from
-// config.SecretPath).
-var fsRefusedHomeDirs = []string{
-	".ssh",
-	".gnupg",
-	".aws",
-	".azure",
-	".kube",
-	".docker",
-	".password-store",
-	filepath.Join(".local", "share", "keyrings"),
-	".mozilla",
-	filepath.Join(".config", "google-chrome"),
-	filepath.Join(".config", "chromium"),
-	filepath.Join(".config", "BraveSoftware"),
-	filepath.Join(".config", "konsolai"),
-}
+// into or created in: the same list the agent's readers refuse. The Konsolai
+// secrets directory is also added dynamically from config.SecretPath.
+var fsRefusedHomeDirs = safety.SensitiveHomeDirs()
 
 // fsEntryJSON is one directory name in a listing. Names and paths only: no
 // sizes, contents or metadata cross the API.
