@@ -48,6 +48,8 @@ const (
 	CheckTemp
 	CheckTopP
 	CheckNonNeg
+	// CheckEnum refuses a value outside Allowed, also in the file.
+	CheckEnum
 )
 
 // Key is one leaf of the config. The table in this file is the only declaration.
@@ -408,6 +410,9 @@ var keyTable = []Key{
 		func(c *Config, v []string) { c.Safety.ExtraCommandDeny = copyList(v) }, func(c Config) []string { return c.Safety.ExtraCommandDeny }),
 	kli("safety.extra_sensitive_paths", "extra write globs that need confirmation", []string{},
 		func(c *Config, v []string) { c.Safety.ExtraSensitivePaths = copyList(v) }, func(c Config) []string { return c.Safety.ExtraSensitivePaths }),
+	ks("safety.sandbox", "run the model's shell commands in a sandbox: auto | off", "", "auto",
+		func(c *Config, v string) { c.Safety.Sandbox = v }, func(c Config) string { return c.Safety.Sandbox }).
+		chk(CheckEnum).allowed("auto", "off").named("sandbox").when(ApplyNext),
 
 	kli("router.action_verbs", "verbs that suggest an act or build turn", nil,
 		func(c *Config, v []string) { c.Router.ActionVerbs = copyList(v) }, func(c Config) []string { return c.Router.ActionVerbs }),
@@ -821,6 +826,8 @@ func (k Key) validate(c Config) error {
 	switch k.Check {
 	case CheckNone:
 		return nil
+	case CheckEnum:
+		// Only the check of the allowed values below.
 	case CheckPositive:
 		n := k.GetInt(c)
 		if n <= 0 {
