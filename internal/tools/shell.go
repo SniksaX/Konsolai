@@ -335,6 +335,13 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 			return nil, err
 		}
 	}
+	if ro && t.guard.UnresolvedReads(cmd, resolved) {
+		// The path is only known once the shell runs, so the user decides.
+		if t.readOnlyOnly {
+			return nil, ErrLookupMutating
+		}
+		kind = Mutating
+	}
 	never, sensitive := shellSensitive(t.guard, cmd, resolved, t.extra)
 	if never {
 		return nil, fmt.Errorf("tools: run_shell: %s", sensitive)
