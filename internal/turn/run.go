@@ -23,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/rag"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
@@ -633,6 +634,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		// A lookup keeps nothing, so its box starts empty and ends with it.
 		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup)
 		defer box.Close()
+		if attempt == 0 && box != nil && box.Reason != "" && r.Sandbox.Status(ctx).State == sandbox.Active {
+			// The machine is fine and this project is not, so no label says it.
+			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
+		}
 		reg := r.Tools
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
@@ -751,7 +756,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			StoredTask:        storedText,
 			CallTrace:         r.callTrace(),
 			Box:               box,
-			Yes:               req.Yes,
+			Yes:               req.Yes && !req.Attended,
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
