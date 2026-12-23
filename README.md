@@ -127,7 +127,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 
 - A welcome screen with the current model, memory state, and recent sessions for the project.
 - A plan before every build turn, one approval, then visible steps and a recovery path when a step fails.
-- Local models by default; cloud models with API keys behind a one-time confirmation per process.
+- Local models by default; cloud models with API keys behind one confirmation per host and process.
 - An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
 - Separate confirmations for files that run code later and for running a file written earlier in the turn.
 - Optional read-only scouts, off by default (`/set agents on`): the main agent sends parallel child agents to search the project and gets their summaries back. Each has a readable name you can rename, an effort preset (`low`, `medium`, `max`) and a per-agent token budget. The page shows a Lead / N agents switcher, one chat page for the lead and each selected agent, and a follow-up chat with a finished agent.
@@ -153,13 +153,13 @@ konsolai /set key gpt                            # hidden input, saved to ~/.con
 konsolai /set model main gpt
 ```
 
-The key never goes into `config.yaml`. `api_key_env` names an environment variable that is read at call time; when it is unset, the secrets file is used. Remote use is allowed by default and gated by `privacy.allow_remote` (`true`), `privacy.remote_roles` (`main`, `fast`), and `privacy.session_token_cap` (`0` = off). The first remote call in a process asks once:
+The key never goes into `config.yaml`. `api_key_env` names an environment variable that is read at call time; when it is unset, the secrets file is used. Remote use is allowed by default and gated by `privacy.allow_remote` (`true`), `privacy.remote_roles` (`main`, `fast`), and `privacy.session_token_cap` (`0` = off). The first call to each remote host in a process asks once:
 
 ```
 this sends your prompts and file contents to api.openai.com [y/N]:
 ```
 
-In the REPL the question uses the normal editor, so Ctrl+C or Ctrl+D means no; a one-shot run reads the answer from stdin. Only y/yes agrees, and a no refuses every remote model for the rest of the process. `--yes` skips the question; a non-interactive run without `--yes` refuses the remote model before sending anything. What leaves the machine is the prompts and attached file contents, not your config or the key; a key over plain HTTP to a non-local host is refused.
+In the REPL the question uses the normal editor, so Ctrl+C or Ctrl+D means no; a one-shot run reads the answer from stdin. Only y/yes agrees, and the answer covers that host for the rest of the process: a no refuses every model on it, and another host asks its own question. `--yes` never answers it; a non-interactive run refuses the remote model before sending anything unless it was started with `--allow-remote`. What leaves the machine is the prompts and attached file contents, not your config or the key; a key over plain HTTP to a non-local host is refused.
 
 Set `price_in` or `price_out` (USD per million tokens) on a remote model to add the turn cost (for example `$0.015`) to the end-of-turn stats line and the `--trace` stats line; a local or unpriced model shows none. The `anthropic` preset is experimental: its OpenAI-compatible auth header has not been verified.
 
@@ -177,7 +177,7 @@ konsolai /mcp tools files
 konsolai /mcp test files
 ```
 
-Servers can be scoped by trust (`ask`, `read_only`, `auto`), tool globs and a per-server timeout; env and header values take `${ENV_VAR}` references instead of literals, and `/set mcp` refuses a value that looks like a stored secret. `/mcp tools <name>` shows each tool with its read-only or mutating classification and why a tool is hidden, and `/mcp test <name>` connects once and reports the latency and tool count. In a planned turn the plan lists the MCP tools it will call; anything else is outside the plan. Above `mcp.max_inline_tools` the model searches with `mcp_find_tool` and can call a tool it found in the same turn. `private` servers stay away from a remote main model unless you confirm them or pass `--yes`. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, `/status` and `/doctor` add per-server rows, and `--trace` counts MCP calls on the stats line.
+Servers can be scoped by trust (`ask`, `read_only`, `auto`), tool globs and a per-server timeout; env and header values take `${ENV_VAR}` references instead of literals, and `/set mcp` refuses a value that looks like a stored secret. `/mcp tools <name>` shows each tool with its read-only or mutating classification and why a tool is hidden, and `/mcp test <name>` connects once and reports the latency and tool count. In a planned turn the plan lists the MCP tools it will call; anything else is outside the plan. Above `mcp.max_inline_tools` the model searches with `mcp_find_tool` and can call a tool it found in the same turn. `private` servers stay away from a remote main model unless you confirm them; `--yes` does not answer that question. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, `/status` and `/doctor` add per-server rows, and `--trace` counts MCP calls on the stats line.
 
 Only you add or trust a server: the model has no tool that changes the MCP configuration. Setup, trust levels, filesystem and database examples, and the threat model are in [docs/mcp.md](docs/mcp.md).
 
