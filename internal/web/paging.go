@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -185,9 +186,10 @@ func pageFileChangeRows(changes []store.FileChangeRow) []fileChangeJSON {
 	for _, c := range window {
 		diff, truncated, total := capText("diff", c.Diff, DiffCap)
 		added, removed := diffLineCounts(c.Diff)
+		files, _ := sandbox.FolderFiles(c.AfterHash)
 		out = append(out, fileChangeJSON{Seq: c.Seq, Path: c.Path, Existed: c.ExistedBefore, BeforeHash: c.BeforeHash,
 			AfterHash: c.AfterHash, Diff: diff, DiffTruncated: truncated, DiffBytes: total,
-			Added: added, Removed: removed, IsNew: !c.ExistedBefore, IsDeleted: c.ExistedBefore && strings.TrimSpace(c.AfterHash) == ""})
+			Added: added, Removed: removed, IsNew: !c.ExistedBefore, IsDeleted: c.ExistedBefore && strings.TrimSpace(c.AfterHash) == "", FileCount: files})
 	}
 	return out
 }
