@@ -16,6 +16,16 @@ import (
 
 type emptyLayer struct{ sandbox.Layer }
 
+type recordingLayer struct {
+	emptyLayer
+	ran []sandbox.Command
+}
+
+func (l *recordingLayer) Run(_ context.Context, c sandbox.Command) (sandbox.Outcome, error) {
+	l.ran = append(l.ran, c)
+	return sandbox.Outcome{}, nil
+}
+
 func (emptyLayer) Close() error { return nil }
 
 func testBox(o staging.Options) *staging.Box {
@@ -157,5 +167,41 @@ func TestHostChecksUseSystemPrograms(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("BASH_ENV ran")
+	}
+}
+
+// What the box is told: a command that only reads gets a read-only project, and
+// only an approved network command gets the network.
+func TestCommandGivenToTheBox(t *testing.T) {
+	l := &recordingLayer{}
+	box := staging.New(staging.Options{Open: func() (sandbox.Layer, error) { return l, nil }})
+	for _, args := range []map[string]string{{"cmd": "cat a.txt"}, {"cmd": "make"}, {"cmd": "make", "needs": "network"}} {
+		a, err := prepareIn(t, box, false, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []struct{ readOnly, network bool }{{true, false}, {false, false}, {false, true}} {
+		if c := l.ran[i]; c.ReadOnly != want.readOnly || c.Network != want.network {
+			t.Errorf("command %d: %+v, want %+v", i, c, want)
+		}
+	}
+}
+
+// A host check whose program is not a system program asks.
+func TestHostCheckWithoutSystemProgramAsks(t *testing.T) {
+	defer func(f func(string) string) { systemTool = f }(systemTool)
+	systemTool = func(name string) string {
+		if name == "grep" {
+			return ""
+		}
+		return "/usr/bin/" + name
+	}
+	a, err := prepareIn(t, testBox(staging.Options{}), false, map[string]string{"cmd": "ps aux | grep nginx"})
+	if err != nil || a.place != onHost || !strings.Contains(a.AccessQuestion(), "grep is not a system program") {
+		t.Fatalf("%+v %v", a, err)
 	}
 }
