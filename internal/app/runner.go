@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
@@ -34,6 +35,10 @@ type RunnerOptions struct {
 	// AllowRemote is the entry's process-scoped --allow-remote consent for
 	// non-interactive remote-model use (G2(a)). It answers no other question.
 	AllowRemote bool
+
+	// Sandbox is the process's sandbox engine. Every production entry sets it:
+	// without one the model's shell commands run on the host.
+	Sandbox sandbox.Engine
 
 	// MCPRuntime is the process MCP runtime (turn.NewMCPRuntime). The terminal
 	// and the web entry point build it once and pass it here so the runner and
@@ -60,6 +65,7 @@ func NewRunner(o RunnerOptions) *turn.Runner {
 		Err:        o.Err,
 		Version:    o.Version,
 		SlashHelp:  o.SlashHelp,
+		Sandbox:    o.Sandbox,
 	}
 	if o.AllowRemote {
 		r.AllowRemote = true
