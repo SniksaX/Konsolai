@@ -358,21 +358,26 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 	return nil
 }
 
+// FileChange returns an error when the history is in use and did not take this
+// change. Without a history, or during a pause, there is nothing to report.
 func (r *Recorder) FileChange(ctx context.Context, c tools.FileChange) error {
+	var failed error
 	r.do(func(s Backend) error {
 		seq, err := s.NextSeq(ctx, r.sessionID)
 		if err != nil {
+			failed = err
 			return err
 		}
 		if err := s.RecordFileChange(ctx, store.FileChangeIn{
 			SessionID: r.sessionID, Seq: seq, Path: c.Path, ExistedBefore: c.ExistedBefore,
 			Before: c.Before, AfterHash: c.AfterHash, Diff: c.Diff,
 		}); err != nil {
+			failed = err
 			return err
 		}
 		return s.TouchSession(ctx, r.sessionID)
 	})
-	return nil
+	return failed
 }
 
 var (
