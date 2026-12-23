@@ -406,7 +406,7 @@ func (s *Server) postConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid value")
 		return
 	}
-	value := k.Present(next)
+	value := k.FileValue(next)
 	if k.Kind == config.KindList {
 		items, err := listValue(k, body.Value)
 		if err != nil {
