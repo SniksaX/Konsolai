@@ -1,0 +1,546 @@
+// Package staging is one turn's use of the sandbox. It keeps the layer open
+// between commands, asks about files that need a yes of their own, asks once at
+// the end about the files outside the plan, and lists what did not reach the
+// project.
+package staging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// Options describe the box of one turn or one scout.
+type Options struct {
+	// Open creates an empty layer. It runs again when a layer was dropped.
+	Open func() (sandbox.Layer, error)
+	// Desktop is sandbox.Status.Desktop.
+	Desktop bool
+	// BoxOnly refuses every command that needs more than the box, without a
+	// question. Scouts use it.
+	BoxOnly bool
+	// GitHost says why the user's git settings need commits to run outside the
+	// box, or is "".
+	GitHost string
+}
+
+// Box is safe for concurrent use, but one command runs at a time.
+type Box struct {
+	Options
+	// Reason says why this machine has no sandbox. Every command then needs a
+	// yes, and there is no layer.
+	Reason string
+
+	mu    sync.Mutex
+	layer sandbox.Layer
+	git   sandbox.GitResult
+	// plan is set once the user approved one.
+	planned bool
+	plan    []string
+	// refused maps a path to why it did not reach the project.
+	refused map[string]string
+	// no maps a held file to the Approval the user said no to.
+	no map[string]string
+	// staged is the last list the model was told.
+	staged string
+}
+
+// New opens the first layer at once, so a project that cannot be sandboxed is
+// known before the model runs anything.
+func New(o Options) *Box {
+	b := &Box{Options: o, refused: map[string]string{}, no: map[string]string{}}
+	if _, err := b.open(); err != nil {
+		return None(strings.TrimPrefix(err.Error(), "sandbox: "))
+	}
+	return b
+}
+
+// None is the box of a machine without a sandbox.
+func None(reason string) *Box {
+	return &Box{Reason: reason, refused: map[string]string{}, no: map[string]string{}}
+}
+
+// Off reports that no layer exists, so commands run on the host.
+func (b *Box) Off() bool { return b == nil || b.Reason != "" }
+
+func (b *Box) open() (sandbox.Layer, error) {
+	if b.layer != nil {
+		return b.layer, nil
+	}
+	l, err := b.Open()
+	if err != nil {
+		return nil, err
+	}
+	if b.planned {
+		l.SetPlan(b.plan)
+	}
+	b.layer = l
+	return l, nil
+}
+
+// drop forgets a layer that is gone. The next command gets an empty one.
+func (b *Box) drop(why string) {
+	if b.staged != "" && why != "" {
+		b.refused["what earlier commands left in the sandbox"] = why
+	}
+	if b.layer != nil {
+		_ = b.layer.Close()
+	}
+	b.layer, b.staged = nil, ""
+}
+
+// SetPlan names the files of the approved plan.
+func (b *Box) SetPlan(files []string) {
+	if b.Off() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.planned, b.plan = true, append([]string(nil), files...)
+	if b.layer != nil {
+		b.layer.SetPlan(b.plan)
+	}
+}
+
+// Run runs one command in the layer. An error other than a timeout says what
+// happened to the files of earlier commands.
+func (b *Box) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, err := b.open()
+	if err != nil {
+		return sandbox.Outcome{}, err
+	}
+	out, err := l.Run(ctx, c)
+	return out, b.after(err)
+}
+
+// RunGit runs git commands. Keep copies their result.
+func (b *Box) RunGit(ctx context.Context, c sandbox.GitCommand) (sandbox.Outcome, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, err := b.open()
+	if err != nil {
+		return sandbox.Outcome{}, err
+	}
+	out, git, err := l.RunGit(ctx, c)
+	if err != nil {
+		return out, err
+	}
+	b.closeGit()
+	b.git = git
+	return out, nil
+}
+
+func (b *Box) after(err error) error {
+	switch {
+	case err == nil, errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, context.Canceled), errors.Is(err, sandbox.ErrKilled), errors.Is(err, sandbox.ErrLayerGone), errors.Is(err, sandbox.ErrDiskLimit):
+		// The layer says itself whether it survived.
+		if _, gone := b.layer.Leftovers(context.Background()); errors.Is(gone, sandbox.ErrLayerGone) {
+			why := "the command was stopped"
+			if !errors.Is(err, context.Canceled) {
+				why = strings.TrimPrefix(err.Error(), "sandbox: ")
+			}
+			b.drop(why)
+			if !errors.Is(err, context.Canceled) {
+				return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
+			}
+		}
+	}
+	return err
+}
+
+func (b *Box) closeGit() {
+	if b.git != nil {
+		_ = b.git.Close()
+	}
+	b.git = nil
+}
+
+// Sync shows the project's current version of files another tool wrote. The
+// paths are relative to the project.
+func (b *Box) Sync(paths ...string) error {
+	if b.Off() {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, p := range paths {
+		delete(b.refused, p)
+	}
+	if b.layer == nil {
+		return nil
+	}
+	return b.layer.Sync(paths...)
+}
+
+// Close drops everything that was not kept.
+func (b *Box) Close() {
+	if b.Off() {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closeGit()
+	b.drop("")
+}
+
+// Asker connects the box to the turn.
+type Asker struct {
+	// Record stores the snapshot and the diff of a change before it is
+	// written. An error refuses the file.
+	Record func(sandbox.Change) error
+	// Approve asks about one thing the user must see, such as a held file with
+	// its diff. nil means nobody can answer.
+	Approve func(title, detail string) (bool, error)
+	// Ask asks the question at the end of the turn. nil means nobody can
+	// answer.
+	Ask func(interaction.Question) (interaction.Answer, error)
+}
+
+// Keep copies what the last command changed, as far as the plan allows. note
+// tells the model what did not reach the project, or is "".
+func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.git != nil {
+		defer b.closeGit()
+		return b.keepGit(ctx, a)
+	}
+	if b.layer == nil {
+		return nil, "", nil
+	}
+	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
+		return b.layer.Keep(ctx, sandbox.KeepRequest{Record: a.Record, Approved: yes})
+	})
+	kept = rep.Kept
+	var lines []string
+	for _, r := range b.note(rep) {
+		lines = append(lines, "not kept: "+r)
+	}
+	if err != nil {
+		return kept, strings.Join(lines, "\n"), err
+	}
+	left, err := b.layer.Leftovers(ctx)
+	if err != nil {
+		return kept, strings.Join(lines, "\n"), err
+	}
+	if s := b.describe(left); s != b.staged {
+		b.staged = s
+		if s != "" {
+			lines = append(lines, s)
+		}
+	}
+	return kept, strings.Join(lines, "\n"), nil
+}
+
+// withHeld runs keep, asks about each held file, and runs it again with the
+// files the user approved.
+func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, error)) (sandbox.Report, error) {
+	rep, err := keep(nil)
+	if err != nil || len(rep.Held) == 0 {
+		return rep, err
+	}
+	yes := map[string]string{}
+	for _, h := range rep.Held {
+		ok := false
+		if a.Approve != nil && b.no[h.Path] != h.Approval {
+			if ok, err = a.Approve("keep "+h.Path+": "+h.Reason, redact.String(h.Diff)); err != nil {
+				return rep, err
+			}
+		}
+		if ok {
+			yes[h.Path] = h.Approval
+		} else {
+			b.no[h.Path] = h.Approval
+		}
+	}
+	if len(yes) == 0 {
+		return rep, nil
+	}
+	again, err := keep(yes)
+	again.Kept = append(rep.Kept, again.Kept...)
+	again.Refused = append(rep.Refused, again.Refused...)
+	return again, err
+}
+
+// note remembers what was not kept and returns the lines that are new.
+func (b *Box) note(rep sandbox.Report) []string {
+	var out []string
+	add := func(p, why string) {
+		if b.refused[p] != why {
+			b.refused[p] = why
+			out = append(out, p+" ("+why+")")
+		}
+	}
+	for _, r := range rep.Refused {
+		add(r.Path, r.Reason)
+	}
+	for _, h := range rep.Held {
+		add(h.Path, h.Reason+", and the user did not approve it")
+	}
+	for _, c := range rep.Kept {
+		delete(b.refused, c.Path)
+	}
+	return out
+}
+
+// describe tells the model which files wait in the box. The other tools read
+// the project and do not see them.
+func (b *Box) describe(left []sandbox.Entry) string {
+	var names []string
+	git := false
+	for _, e := range left {
+		switch {
+		case !e.Never:
+			names = append(names, entryName(e))
+		case strings.EqualFold(e.Path, ".git") || strings.HasSuffix(strings.ToLower(e.Path), "/.git"):
+			git = true
+		}
+	}
+	var lines []string
+	if len(names) > 0 {
+		why := "they are not in the approved plan"
+		if !b.planned {
+			why = "there is no approved plan"
+		}
+		lines = append(lines, "changed in the sandbox only, because "+why+": "+shortList(names, 10)+
+			". Only offline run_shell calls see them. The user decides about them at the end of the turn.")
+	}
+	if git {
+		lines = append(lines, ".git was not changed. To change it, run git as a command of its own, with plain words and no pipe, variable or $(...).")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func entryName(e sandbox.Entry) string {
+	switch e.Kind {
+	case sandbox.Folder:
+		return fmt.Sprintf("%s/ (%d files)", e.Path, e.Files)
+	case sandbox.Deleted:
+		return e.Path + " (deleted)"
+	}
+	return e.Path
+}
+
+func shortList(names []string, most int) string {
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
+func (b *Box) keepGit(ctx context.Context, a Asker) ([]sandbox.Change, string, error) {
+	ch := b.git.Changes()
+	approved := true
+	if len(ch.Files) > 0 && ch.Blocked == "" && !b.allPlanned(ch.Files) {
+		var names []string
+		for _, e := range ch.Files {
+			names = append(names, fmt.Sprintf("%-8s %s", e.Kind, e.Path))
+		}
+		approved = false
+		switch {
+		case a.Approve != nil:
+			var err error
+			title := fmt.Sprintf("this git command also changes %d project files; no keeps the files and .git as they were", len(names))
+			if approved, err = a.Approve(title, strings.Join(names, "\n")); err != nil {
+				return nil, "", err
+			}
+		case !b.planned:
+			// Nobody can be asked and there is no plan to hold the files to.
+			approved = true
+		}
+	}
+	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
+		return b.git.Keep(ctx, approved, sandbox.KeepRequest{Record: a.Record, Approved: yes})
+	})
+	var lines []string
+	if len(rep.Refused)+len(rep.Held) > 0 {
+		lines = append(lines, "nothing of this git command was kept:")
+	}
+	lines = append(lines, b.note(rep)...)
+	if len(ch.Dropped) > 0 {
+		lines = append(lines, "never kept from a git command: "+strings.Join(ch.Dropped, ", "))
+		for _, d := range ch.Dropped {
+			b.refused[d] = "a git setting"
+		}
+	}
+	return rep.Kept, strings.Join(lines, "\n"), err
+}
+
+func (b *Box) allPlanned(files []sandbox.Entry) bool {
+	in := map[string]bool{}
+	for _, p := range b.plan {
+		in[p] = true
+	}
+	for _, e := range files {
+		if !in[e.Path] {
+			return false
+		}
+	}
+	return b.planned
+}
+
+// Settle ends the turn's use of the box: it asks once which of the remaining
+// files to keep. auto is a run with --yes: without a plan it keeps every file
+// except those that run code later, with a plan it keeps none.
+func (b *Box) Settle(ctx context.Context, a Asker, auto bool) ([]sandbox.Change, error) {
+	if b.Off() {
+		return nil, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return nil, nil
+	}
+	left, err := b.layer.Leftovers(ctx)
+	if err != nil {
+		if errors.Is(err, sandbox.ErrLayerGone) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	groups, never := sandbox.Groups(left)
+	for _, e := range never {
+		b.refused[e.Path] = e.Reason
+	}
+	var offered []sandbox.Group
+	for _, g := range groups {
+		if g.TooMany {
+			b.refused[groupPath(g)] = fmt.Sprintf("%d changed files, and git does not ignore the folder; at most %d are kept", g.Files, sandbox.MaxFolderFiles)
+			continue
+		}
+		offered = append(offered, g)
+	}
+	if len(offered) == 0 {
+		return nil, nil
+	}
+	var chosen []int
+	switch {
+	case auto && !b.planned:
+		for i := range offered {
+			chosen = append(chosen, i)
+		}
+		a.Approve = nil
+	case auto || a.Ask == nil:
+	default:
+		q := question(offered, b.planned)
+		answer, err := a.Ask(q)
+		if err != nil {
+			return nil, err
+		}
+		chosen = q.KeptGroups(answer)
+	}
+	keep := map[int]bool{}
+	var names []string
+	for _, i := range chosen {
+		keep[i] = true
+		names = append(names, offered[i].Name)
+	}
+	why := "outside the plan"
+	if !b.planned {
+		why = "you did not keep it"
+	}
+	for i, g := range offered {
+		if !keep[i] {
+			b.refused[groupPath(g)] = fmt.Sprintf("%s, %s", count(g.Files), why)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
+		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes})
+	})
+	b.note(rep)
+	return rep.Kept, err
+}
+
+// question builds the one question of the turn.
+func question(groups []sandbox.Group, planned bool) interaction.Question {
+	title := "Commands changed files outside the plan. Keep them?"
+	if !planned {
+		title = "Commands changed these files. Keep them?"
+	}
+	var labels []string
+	var detail strings.Builder
+	for i, g := range groups {
+		label := groupPath(g) + " · " + count(g.Files)
+		switch {
+		case g.Whole:
+			label += ", new and ignored by git"
+		case g.RunsCode == 1:
+			label += ", 1 runs code and asks again"
+		case g.RunsCode > 1:
+			label += fmt.Sprintf(", %d run code and ask again", g.RunsCode)
+		}
+		labels = append(labels, label)
+		if g.Whole {
+			continue
+		}
+		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
+		for _, e := range g.Entries {
+			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, e.Path)
+		}
+	}
+	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
+}
+
+func groupPath(g sandbox.Group) string {
+	if g.Name == "." {
+		return "(project root)"
+	}
+	return g.Name + "/"
+}
+
+func count(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// HeldBack reports a file that needed a yes of its own and did not get it.
+func (b *Box) HeldBack() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.no) > 0
+}
+
+// Summary is the turn's one short list of what did not reach the project, or
+// "".
+func (b *Box) Summary() string {
+	if b.Off() {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.refused) == 0 {
+		return ""
+	}
+	paths := make([]string, 0, len(b.refused))
+	for p := range b.refused {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	const most = 12
+	var out strings.Builder
+	out.WriteString("not kept from the sandbox:")
+	for i, p := range paths {
+		if i == most {
+			fmt.Fprintf(&out, "\n  and %d more", len(paths)-most)
+			break
+		}
+		fmt.Fprintf(&out, "\n  %s (%s)", p, b.refused[p])
+	}
+	return out.String()
+}
