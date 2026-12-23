@@ -143,6 +143,8 @@ type footerInfo struct {
 	// Effort is the next turn's effort preset (v0.9.0); medium, the default,
 	// is not shown.
 	Effort string
+	// Sandbox warns that commands run without a sandbox; "" shows nothing.
+	Sandbox string
 }
 
 var (
@@ -234,6 +236,14 @@ func formatFooter(f footerInfo) string {
 	right := theme.Style(theme.Muted, routing)
 	if f.Down {
 		right = theme.Style(theme.Error, "●") + " " + right
+	}
+
+	if f.Sandbox != "" {
+		label := f.Sandbox
+		if width < 100 {
+			label = "no sandbox"
+		}
+		right = theme.Style(theme.Warn, label) + " " + sep + " " + right
 	}
 
 	dropModel := width < 60
