@@ -77,19 +77,15 @@ func scriptRedirectTargets(seg string) []string {
 	return out
 }
 
-// checkReadSegment denies a read-only segment whose statically visible path
-// words name a sensitive file. The shell expands globs and substitutions
-// itself, so only literal paths and a glob's literal parent are checked.
+// checkReadSegment denies a read-only segment that names a sensitive file once
+// the shell has expanded quotes, variables and globs.
 func (g *Guard) checkReadSegment(seg, dir string) error {
-	for _, p := range readTargets(seg) {
-		raw, err := g.resolveRaw(p, dir)
-		if err != nil {
-			continue
-		}
-		if SensitiveRead(raw) || g.ExtraReadMatch(raw) {
+	targets, _ := g.readTargets(seg, dir)
+	for _, p := range targets {
+		if SensitiveRead(p) || g.ExtraReadMatch(p) {
 			return fmt.Errorf("safety: read %s: %w", p, ErrSensitiveFile)
 		}
-		abs, err := evalDeepest(raw)
+		abs, err := evalDeepest(p)
 		if err != nil {
 			continue
 		}
@@ -98,46 +94,6 @@ func (g *Guard) checkReadSegment(seg, dir string) error {
 		}
 	}
 	return nil
-}
-
-// readTargets lists the path words of a read-only segment that can be checked
-// without running the shell. Flags, bare words and expansions are skipped.
-func readTargets(seg string) []string {
-	var out []string
-	for _, w := range strings.Fields(seg) {
-		w = unquoteWord(strings.TrimSpace(peelRedirect(w)))
-		if w == "" || (strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--")) {
-			continue
-		}
-		if strings.HasPrefix(w, "--") {
-			i := strings.IndexByte(w, '=')
-			if i < 0 {
-				continue
-			}
-			w = w[i+1:]
-		}
-		if strings.ContainsAny(w, "$`()|&;<>!\"'") || strings.Contains(w, "://") {
-			continue
-		}
-		w = globLiteral(w)
-		if w == "" {
-			continue
-		}
-		if !strings.HasPrefix(w, "~") && !filepath.IsAbs(w) && !strings.Contains(w, "/") && !strings.HasPrefix(w, "..") {
-			continue
-		}
-		out = append(out, w)
-	}
-	return out
-}
-
-// globLiteral cuts a word at its first glob character and returns the literal
-// parent. "~/.ssh/*" becomes "~/.ssh"; "*.go" becomes empty.
-func globLiteral(w string) string {
-	if i := strings.IndexAny(w, "*?[{"); i >= 0 {
-		w = w[:i]
-	}
-	return strings.TrimRight(w, "/")
 }
 
 // resolveRaw expands a ~ path and joins a relative one onto the shell working
