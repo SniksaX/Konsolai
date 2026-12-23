@@ -20,6 +20,48 @@ A named root named as `~/<dir>` (or an absolute path) in the request, and a plan
 
 `sudo`, `doas`, `su`, and `pkexec` are refused. The model is told to list them for you under `finish`, as `Run these yourself:`. The command denylist also refuses recursive `rm` / `chmod` / `chown` of `/` or the home directory, `mkfs`, `wipefs`, `dd` onto a device, redirection onto a disk device, a curl or wget pipe into a shell, a fork bomb, and `shutdown` / `reboot` / `poweroff` / `halt`. `safety.extra_command_deny` adds substrings.
 
+## Shell sandbox (Linux)
+
+You approve the plan, and Linux enforces it. Every `run_shell` command from the model runs in bubblewrap. Commands you type yourself (`!cmd`, `/cmd`) do not.
+
+Inside the sandbox a command has no network, not even localhost, a private home folder and only a short list of environment variables. Your real home is not there, except the project and read-only program folders. A command's writes go to a staging layer, one for the whole turn, so a later offline command sees earlier build output.
+
+**What reaches the project**
+
+- After each command, when all its processes are dead, only the files of the approved plan are copied out. A planned file that became a link is refused. Every copied file is stored as a snapshot with its diff first, like an `edit_file` change, so Changes and `/undo` cover it. If that record cannot be written, the file is not copied.
+- A planned file that can run code later, or whose diff cannot show everything (hidden characters, code behind long spaces, binary content), is held: you see why and the diff, and answer for that file alone.
+- At the end of the turn, one question lists the other changed files by top folder. Files in `.git` are never offered. A new folder that git ignores (`node_modules`, `.venv`) is kept as one record, and `/undo` removes it. Any other folder above 500 files is refused, and so is a link that leaves its folder. `python -m venv` therefore loses its `bin/python` link; `python -m venv --copies` works.
+- What was not kept or was refused is shown in one short list per turn. That list is not stored with the session.
+- Your own edit of a file while a command runs wins. A timeout still keeps the planned files; a cancel keeps nothing.
+- `git add`, `git commit` and other plain git commands run alone in a fresh copy of the project and may change `.git`, except hooks and settings. If such a command also changes project files, all of it is kept or nothing. Signed commits and repositories whose settings start other programs need a yes to run outside.
+
+**What asks for one command**
+
+| Command | Where a yes runs it |
+|---|---|
+| Needs the network or localhost | In the sandbox, with all network open, including localhost. It can send the project's files out. |
+| Uses a path outside the project, or a tool that works with your services or keys (`docker`, `ssh`, `gh`) | Outside the sandbox, with your full access |
+| Any command, when no sandbox can start | Outside the sandbox, with your full access |
+
+A yes counts for one command. "All", the plan, `--yes` and "Don't ask" never give it. A command with network sees the real project, not the unplanned files that earlier commands left in the layer, and offline commands cannot write to the caches it uses. Before Linux 6.12 the kernel cannot close the desktop's sockets to such a command; the question then says that it could type into your other windows.
+
+Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a question when every part of the line is on the read-only list. They use system programs that only root can change, and a clean environment.
+
+**With `--yes`** nobody is asked. With a plan, files outside it are dropped and listed. Without a plan they are kept, except files that can run code later. A command that needs the network or the host is refused, and the run ends with exit code 6. On Linux without a sandbox, `--yes` refuses every shell command; set `safety.sandbox: off` to accept the risk.
+
+**Scouts** each get their own sandbox. It keeps nothing, has no network and never asks. Without a sandbox a scout has no shell.
+
+**When there is no sandbox** Konsolai says so and never hides it. If bubblewrap is missing, or the system blocks user namespaces (some Ubuntu versions), `/doctor` names the reason and the fix, the footer shows `no sandbox`, and every command asks. macOS has no sandbox: commands run as before, and `no sandbox` is shown. Inside a container bubblewrap usually cannot start; the text is then `container, no inner sandbox`, commands run as before, also with `--yes`, and the container is the only wall. A project folder that is, or contains, your home folder cannot be sandboxed. `safety.sandbox: off` turns the sandbox off.
+
+**Limits**
+
+- It shares the Linux kernel. A kernel bug can break it. It is not a virtual machine.
+- It cannot detect bad code inside a planned file. The diff is your only defense: read it before you run the file.
+- A command can read the whole project, including secrets such as `.env`. Offline it cannot send them, but its output goes to the model, and a command with network can send them anywhere.
+- MCP servers, `web_fetch`, `export_doc` and the file tools run outside it, under their own rules.
+- Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, and its unkept files are gone. There is no limit on CPU, memory or the number of processes, only the command's timeout.
+- `/undo` does not cover `.git`, or what a command did outside the sandbox or over the network.
+
 ## Shell process groups
 
 A `run_shell` call runs in its own process group. When the call returns (a normal exit, a nonzero exit or `timeout_sec`) and when the turn ends, is cancelled or is stopped, the whole group is terminated: SIGTERM first, then SIGKILL for anything still alive after a short bounded grace. A child started with `&` (a dev server, a watcher, a background job that redirected its output) therefore does not survive the call that started it. A child that detaches itself into a new session or process group with `setsid`/`daemon()` is outside the group and is not covered. The tool runs `bash`, so this is the Unix behaviour; on a platform without Unix process groups the fallback terminates only the direct process and background children may survive.
@@ -35,7 +77,7 @@ By default, nothing that changes your files runs until you answer y. Build and h
 These run without asking:
 
 - `--yes` on the command line, `approve: all_safe` in the configuration, answering `all` to a question, `/yes` in the REPL, and "Don't ask" in the web composer.
-- Read-only shell commands (the read-only check in `internal/safety/readonly.go`).
+- Read-only shell commands (the read-only check in `internal/safety/readonly.go`). With the sandbox they run inside it and keep nothing. On Linux without a sandbox they ask too.
 - Read-only MCP tools.
 - `web_fetch` to hosts on the allow-list. Fetched text reaches the model inside a fence that marks it as data. A redirect may not leave the allow-list, a page you approved may not redirect to a private address, and the address is checked again when the connection opens (not through an HTTP proxy, which resolves the name itself).
 - The automatic history and RAG stores, when a database is configured. Recall finds only what was stored in the same project. Deleting or clearing sessions, and the retention, also delete the recall copies of their turns and summaries; indexed web pages belong to no session and go with the retention.
@@ -45,6 +87,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 
 - A write that can run code later (see Code-running paths).
 - Running a file the agent wrote earlier in the same turn.
+- A shell command that needs the network or the machine outside the sandbox, or any command when Linux has no sandbox.
 - The confirmation before a request goes to a remote model.
 - The consent for a private MCP server.
 
@@ -69,7 +112,7 @@ An approved root stops at the file's parent on purpose. A path above it, such as
 Scouts are read-only child agents the main agent may start with the `scout` tool when `agents.enabled` is true (off by default). Each one runs under the parent's `safety.Guard`: the same project root and extra roots, the same sensitive denylist, the same masked view of the config file and the same refusal of the secrets file.
 
 - Tools: exactly `read_file`, `list_dir`, `find_files`, `search`, `outline`, `run_shell`, `web_fetch` and `finish`, plus `recall` when RAG is on and the MCP tools of the turn that declare every call read-only. A call to any other tool, such as `write_file` asked for by a prompt injection, fails as an unknown tool. A scout has no `scout` tool, so a scout cannot start scouts (`agents.depth` is fixed at 1).
-- `run_shell` is forced read-only: a mutating command is refused as a tool error the scout sees, and it never escalates the turn.
+- `run_shell` is forced read-only: a mutating command is refused as a tool error the scout sees, and it never escalates the turn. It runs in the scout's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A scout never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a scout runs does not change it.
 - Remote models: the scout model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A scout never asks the remote question; on a remote model it runs only when this process already agreed to that host, under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
