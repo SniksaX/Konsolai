@@ -9,7 +9,7 @@ import (
 // TestEntriesUseTheRunnerBuilder keeps the one-shot/REPL and web entry points on
 // the shared app.NewRunner constructor.
 func TestEntriesUseTheRunnerBuilder(t *testing.T) {
-	for _, file := range []string{"main.go", "web_cmd.go"} {
+	for _, file := range []string{"main.go", "web_core.go"} {
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
