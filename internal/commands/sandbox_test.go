@@ -19,6 +19,8 @@ type fakeEngine struct {
 	st    sandbox.Status
 	ready chan struct{}
 	calls int
+	// project is the answer of CheckProject.
+	project error
 }
 
 func newFakeEngine(st sandbox.Status) *fakeEngine {
@@ -37,22 +39,28 @@ func (e *fakeEngine) Open(context.Context, sandbox.Turn) (sandbox.Layer, error) 
 	return nil, sandbox.ErrUnavailable
 }
 
+func (e *fakeEngine) CheckProject(string) error { return e.project }
+
 func TestSandboxInfo(t *testing.T) {
 	missing := sandbox.Status{State: sandbox.Unavailable, Reason: "bubblewrap is not installed", Fix: "install bubblewrap"}
 	for name, c := range map[string]struct {
 		st                               sandbox.Status
 		off                              bool
+		project                          error
 		label, mark, detail, fix, notice string
 	}{
-		"active":      {st: sandbox.Status{State: sandbox.Active, Method: "overlay"}, mark: "✓", detail: "active (overlay)"},
-		"missing":     {st: missing, label: "no sandbox", mark: "!", detail: "no sandbox: bubblewrap is not installed", fix: "install bubblewrap", notice: "no sandbox: bubblewrap is not installed"},
-		"container":   {st: sandbox.Status{State: sandbox.Container, Reason: "x", Fix: "install it"}, label: "container, no inner sandbox", mark: "!", detail: "container, no inner sandbox", notice: "container, no inner sandbox"},
+		"active":    {st: sandbox.Status{State: sandbox.Active, Method: "overlay"}, mark: "✓", detail: "active (overlay)"},
+		"missing":   {st: missing, label: "no sandbox", mark: "!", detail: "no sandbox: bubblewrap is not installed", fix: "install bubblewrap", notice: "no sandbox: bubblewrap is not installed"},
+		"container": {st: sandbox.Status{State: sandbox.Container, Reason: "x", Fix: "install it"}, label: "container, no inner sandbox", mark: "!", detail: "container, no inner sandbox", notice: "container, no inner sandbox"},
+		// A home folder used as a project has no sandbox on a machine that has one.
+		"project":     {st: sandbox.Status{State: sandbox.Active, Method: "overlay"}, project: sandbox.ErrUnsafeProject, label: "no sandbox", mark: "!", detail: "no sandbox: this project folder cannot be sandboxed", fix: "start Konsolai in a project folder of its own", notice: "no sandbox: this project folder cannot be sandboxed"},
 		"unsupported": {st: sandbox.Status{State: sandbox.Unsupported, Reason: "Linux only"}, label: "no sandbox", mark: "!", detail: "no sandbox: Linux only", notice: "no sandbox: Linux only"},
 		"off":         {st: sandbox.Status{State: sandbox.Active}, off: true, label: "no sandbox", mark: "!", detail: "no sandbox: safety.sandbox is off", fix: "/set sandbox auto", notice: "no sandbox: safety.sandbox is off"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newFakeEngine(c.st)
-			s := NewSandboxInfo(e, func() bool { return c.off })
+			e.project = c.project
+			s := NewSandboxInfo(e, "", func() bool { return c.off })
 			if got := s.Wait(context.Background()); got != c.label || s.Label() != c.label {
 				t.Errorf("label %q, then %q, want %q", got, s.Label(), c.label)
 			}
@@ -76,7 +84,7 @@ func TestSandboxInfo(t *testing.T) {
 // TestSandboxLabelNeverWaits: the prompt and the welcome screen call it.
 func TestSandboxLabelNeverWaits(t *testing.T) {
 	e := &fakeEngine{st: sandbox.Status{State: sandbox.Unsupported}, ready: make(chan struct{})}
-	s := NewSandboxInfo(e, func() bool { return false })
+	s := NewSandboxInfo(e, "", func() bool { return false })
 	got := make(chan string, 1)
 	go func() { got <- s.Label() }()
 	select {
@@ -120,7 +128,7 @@ func TestDoctorAndStatusShowTheSandbox(t *testing.T) {
 	if s := run("doctor") + run("status"); strings.Contains(s, "sandbox") {
 		t.Fatalf("a row without a sandbox to report:\n%s", s)
 	}
-	env.Sandbox = NewSandboxInfo(newFakeEngine(sandbox.Status{State: sandbox.Active, Method: "unshare"}), func() bool { return svc.Snapshot().SandboxOff() })
+	env.Sandbox = NewSandboxInfo(newFakeEngine(sandbox.Status{State: sandbox.Active, Method: "unshare"}), "", func() bool { return svc.Snapshot().SandboxOff() })
 	for _, name := range []string{"doctor", "status"} {
 		if s := run(name); !strings.Contains(s, "active (unshare)") {
 			t.Errorf("%s:\n%s", name, s)
