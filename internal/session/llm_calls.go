@@ -13,6 +13,8 @@ const memoryLLMCallCap = 512
 
 // RecordLLMCall appends one model call for an in-memory session.
 func (m *Memory) RecordLLMCall(_ context.Context, sessionID string, call store.LLMCall) (int, error) {
+	call.ReasoningText = clipText(call.ReasoningText, maxTextBytes)
+	call.ToolCalls, call.RateLimits = ownJSON(call.ToolCalls), ownJSON(call.RateLimits)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -32,6 +34,7 @@ func (m *Memory) RecordLLMCall(_ context.Context, sessionID string, call store.L
 		calls = append([]store.LLMCall(nil), calls[len(calls)-memoryLLMCallCap:]...)
 	}
 	m.llmCalls[sessionID] = calls
+	m.settle(sessionID, false)
 	return seq, nil
 }
 
