@@ -173,6 +173,9 @@ func startE2E(t *testing.T, endpoint, cwd string) *e2eSess {
 		"    endpoint: " + endpoint + "\n" +
 		"  database:\n" +
 		"    url: \"\"\n" +
+		// What these tests expect must not depend on the machine.
+		"  safety:\n" +
+		"    sandbox: \"off\"\n" +
 		"  rag:\n" +
 		"    enabled: false\n" +
 		"  ui:\n" +
