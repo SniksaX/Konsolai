@@ -630,6 +630,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
 	for attempt := 0; attempt < 2; attempt++ {
+		// A lookup keeps nothing, so its box starts empty and ends with it.
+		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup)
+		defer box.Close()
 		reg := r.Tools
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
@@ -647,6 +650,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			ExtraSensitive:      r.Profile.Safety.ExtraSensitivePaths,
 			Config:              r.Config,
 			Scratch:             scratch,
+			Box:                 box,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
@@ -746,6 +750,8 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			NamedRoots:        extras,
 			StoredTask:        storedText,
 			CallTrace:         r.callTrace(),
+			Box:               box,
+			Yes:               req.Yes,
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
@@ -836,7 +842,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			// The lookup run already stored the user message; the act rerun
 			// replays the same request without a second row.
 			rec = newReuseUserRecorder(rec)
+			box.Close()
 			continue
+		}
+		stopped := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrAborted)
+		if serr := agent.SettleBox(ctx, cfg, stopped); serr != nil && err == nil {
+			err = serr
 		}
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
