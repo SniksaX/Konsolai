@@ -137,6 +137,9 @@ export function decisionLabel(decision: Decision): string {
   if (decision === "reject" || decision === "no") {
     return decision === "no" ? "No" : "Reject";
   }
+  if (decision === "keep_some") {
+    return "Keep some";
+  }
   if (decision === "skip") {
     return "Skipped";
   }
@@ -150,7 +153,7 @@ export function decisionLabel(decision: Decision): string {
 }
 
 export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted" {
-  if (decision === "approve" || decision === "approve_all" || decision === "yes") {
+  if (decision === "approve" || decision === "approve_all" || decision === "yes" || decision === "keep_some") {
     return "ok";
   }
   if (decision === "reject" || decision === "no") {
