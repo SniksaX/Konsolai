@@ -51,7 +51,7 @@ The composer selector shows Ask / Don't ask for the selected session (`ask` / `a
 
 Changing the mode also switches a RUNNING turn of that session from its next question on: answering "Yes for all" on a plan, action or outside-plan question while a turn runs makes that same turn stop asking; switching the selector to Don't ask (or back to Ask) mid-turn applies to the next question of that turn only, leaves other sessions' running turns alone, and never resolves a question that is already on screen. The never-auto questions still always ask.
 
-Two questions belong to the shell sandbox ([safety.md](safety.md)). "Needs more access" asks before one command gets the network or leaves the sandbox; its title says what a yes allows. "Keep files" comes at the end of a turn when commands changed files outside the plan: check the groups to keep, or choose Keep all or Keep nothing. A held file shows its diff before you answer.
+Two questions belong to the shell sandbox ([safety.md](safety.md)). "Needs more access" asks before one command gets the network or leaves the sandbox; its title says what a yes allows. "Keep files" comes at the end of a turn when commands changed files outside the plan: check the groups to keep, or choose Keep all or Keep nothing. A held file shows its diff before you answer. What was not kept is then listed in a notice. It is not stored, so it is gone after a reload.
 
 ## Sidebar project layout (F4)
 
