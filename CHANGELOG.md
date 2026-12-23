@@ -2,11 +2,17 @@
 
 ### Added
 - First-run setup in the web page. While no config file exists, `konsolai web` finds local Ollama, llama.cpp and vLLM servers, tests the model you pick, writes the config file on Save and opens the chat on that model without a restart. Skip keeps the built-in defaults.
+- Shell sandbox on Linux: every shell command from the model runs in bubblewrap, without network, without your home folder, and only the files of the approved plan reach the project. The other changed files are listed once at the end of the turn with a question. A command that needs the network, localhost or something outside the project asks for that one command. Every file kept from a command goes through the same snapshot and diff as a file edit, so Changes and `/undo` cover it, also new folders such as `node_modules`. `/doctor`, `/status`, the footer and the web page show `no sandbox` when there is none. Limits are in docs/safety.md.
+- `safety.sandbox: auto|off` (default `auto`), also `/set sandbox`.
 
 ### Changed
+- On Linux the sandbox is on by default. If bubblewrap is missing or blocked, every shell command asks and `--yes` refuses it: install `bubblewrap`, or set `safety.sandbox: off` for the old behaviour. With `--yes`, commands that need the network (`npm ci`, `git push`) are refused with exit code 6. macOS and the Docker image run commands as before.
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
 
 ### Fixed
+- `/set <key> off` for keys that take a word (`think`, `sticky_slots`) wrote a wrongly quoted value.
+- `/undo` works for files changed in a session that was started in a subfolder of the project, and restores deleted files.
+- In the terminal, a write that can run code and a run of a file written in the same turn ask their own question. The first one fell back to the ordinary prompt, the second was refused without asking.
 - `konsolai web` without a database keeps the session: answers, tool activity, file changes and the Trajectory no longer disappear when the turn ends, and a follow-up question sees the earlier exchange. It is all in memory, bounded, masked like stored history, and lost on restart; the page now says so. The conversation is no longer copied to the local last-session file in this mode. Limits are in docs/web.md.
 - Two projects that contain the same file (two clones, a vendored copy) can both index and recall it. Before, only the first one stored it, and the other was marked as indexed with nothing to recall. Run `/index` once in each project that was missing files.
 - A model's `thinking_mode` and `reasoning_effort` apply from startup. They were left out of requests until the model was changed or chosen again.
