@@ -673,6 +673,9 @@ type modelWriteBody struct {
 	ReasoningEffort string    `json:"reasoning_effort"`
 	Provider        string    `json:"provider"`
 	Roles           *[]string `json:"roles"`
+	// Setup marks the first-run setup screen's save (add only): it creates the
+	// config file with this model as the main one and makes it live at once.
+	Setup bool `json:"setup"`
 }
 
 // applyModelBody folds a present field set onto a model. Fields are pointers so
@@ -790,7 +793,10 @@ func (s *Server) postConfigModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 		return
 	}
-	if _, exists := cfg.Models[name]; exists {
+	if body.Setup && !s.requireSetup(w) {
+		return
+	}
+	if _, exists := cfg.Models[name]; exists && !body.Setup {
 		writeError(w, http.StatusBadRequest, "bad_request", "model already exists")
 		return
 	}
@@ -802,6 +808,10 @@ func (s *Server) postConfigModel(w http.ResponseWriter, r *http.Request) {
 	applyModelBody(&m, body)
 	if strings.TrimSpace(m.Endpoint) == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "an endpoint is required")
+		return
+	}
+	if body.Setup {
+		s.saveSetupModel(w, svc, name, m)
 		return
 	}
 	next := cfg
