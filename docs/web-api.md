@@ -32,7 +32,7 @@
   "active_turns": []
 }
 ```
-`history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend.
+`history` is `"saved"` with Postgres and `"not-saved"` with the in-memory backend. With `"not-saved"` every session route answers with the same fields, from memory: nothing survives a restart, and the oldest data goes first at the limits listed in [web.md](web.md#sessions-and-history).
 Since v0.7.0 the bootstrap carries `active_turns`, the list of every running turn in the process (empty when idle); the historical single-turn `active_turn` field is gone. Its entries have exactly the `GET /api/turns/active` item shape below, so a page that reloads can rebuild live state (attach to each turn stream, show the pending question, show Stop) before the first SSE frame arrives.
 
 ## First-run setup
