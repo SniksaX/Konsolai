@@ -11,6 +11,8 @@ export interface SummaryFile {
   readonly removed: number;
   readonly isNew: boolean;
   readonly isDeleted: boolean;
+  /** Above 0 when path is a new folder kept as one change. */
+  readonly fileCount: number;
 }
 
 export interface SummaryFileInput {
@@ -19,6 +21,7 @@ export interface SummaryFileInput {
   readonly removed?: number;
   readonly isNew?: boolean;
   readonly isDeleted?: boolean;
+  readonly fileCount?: number;
 }
 
 /** A file inside a folder group: name is the part shown under the folder. */
@@ -72,6 +75,7 @@ export function mergeSummaryFiles(changes: readonly SummaryFileInput[]): readonl
       removed: (previous?.removed ?? 0) + count(change.removed),
       isNew: previous === undefined ? change.isNew === true : previous.isNew,
       isDeleted: change.isDeleted === true,
+      fileCount: count(change.fileCount),
     });
   }
   return order.map((path) => merged.get(path) as SummaryFile);
