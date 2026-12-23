@@ -826,7 +826,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
-	changes, _, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
+	changes, moreChanges, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
 	var nextCursor *string
 	if hasMore && len(msgs) > 0 {
 		cursor := encodeMessageCursor(msgs[0].Seq)
@@ -841,6 +841,12 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
+	if moreChanges {
+		detail["file_changes_more"] = true
+	}
+	if folder := sessionFolder(sess.CWD); folder != "" {
+		detail["folder"] = folder
+	}
 	// Group 4: the additive agent task board is present only for a session
 	// that actually spawned agents, so old session details (and the frozen
 	// live-API fixtures) keep their exact bytes.
