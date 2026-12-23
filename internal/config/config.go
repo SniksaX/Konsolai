@@ -274,6 +274,13 @@ type Safety struct {
 	ExtraReadDeny       []string `yaml:"extra_read_deny"`
 	ExtraCommandDeny    []string `yaml:"extra_command_deny"`
 	ExtraSensitivePaths []string `yaml:"extra_sensitive_paths"`
+	Sandbox             string   `yaml:"sandbox"`
+}
+
+// SandboxOff reports whether the user turned the shell sandbox off. Anything
+// else, also an empty value, means auto.
+func (c Config) SandboxOff() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Safety.Sandbox), "off")
 }
 
 type Router struct {
