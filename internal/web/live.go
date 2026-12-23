@@ -1313,7 +1313,7 @@ func sameWorkspace(a, b string) bool {
 func (s *Server) turnTraceModelID(requested string) string {
 	requested = strings.TrimSpace(requested)
 	if requested != "" {
-		for _, m := range s.opts.Models {
+		for _, m := range s.modelRows() {
 			if m.Name == requested || m.Model == requested {
 				return m.Model
 			}
@@ -1323,19 +1323,19 @@ func (s *Server) turnTraceModelID(requested string) string {
 }
 
 func (s *Server) mainModelID() string {
-	for _, m := range s.opts.Models {
+	for _, m := range s.modelRows() {
 		if m.Name == "main" {
 			return m.Model
 		}
 	}
-	if len(s.opts.Models) > 0 {
-		return s.opts.Models[0].Model
+	if rows := s.modelRows(); len(rows) > 0 {
+		return rows[0].Model
 	}
 	return ""
 }
 
 func (s *Server) modelAllowed(name string) bool {
-	for _, m := range s.opts.Models {
+	for _, m := range s.modelRows() {
 		if m.Name == name || m.Model == name {
 			return true
 		}
