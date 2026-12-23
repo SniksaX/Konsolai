@@ -47,7 +47,7 @@ Other install paths:
 
 | Path | Command | Notes |
 | --- | --- | --- |
-| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:latest` | Mount a config file before the first run. Use `ghcr.io/sniksax/konsolai:latest-full` to add Chromium for PDF export. |
+| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:latest` | Mount a config file before the first run. Use `ghcr.io/sniksax/konsolai:latest-full` to add Chromium for PDF export. Shell commands run in the container without a second sandbox inside it. |
 | Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@latest` | Installs into `$(go env GOPATH)/bin`. |
 | Source build | `git clone https://github.com/SniksaX/Konsolai.git && cd Konsolai && scripts/build.sh` | Needs the Go version in `go.mod`; writes `~/.local/bin/konsolai`. |
 
@@ -104,7 +104,7 @@ If no model server is listening, the REPL still starts. The first request stops 
 konsolai: a model probe could not reach localhost:8000; this turn made no chat call. Run /doctor to check the endpoint.
 ```
 
-`/doctor` checks the config file and its mode, the main and fast endpoints, the embedding and rerank endpoints, the database, Chromium, the clipboard backend, git, and the terminal. Every failed check prints its own fix.
+`/doctor` checks the config file and its mode, the main and fast endpoints, the embedding and rerank endpoints, the database, Chromium, the clipboard backend, git, the terminal, and the shell sandbox. Every failed check prints its own fix.
 
 ```sh
 konsolai /doctor
@@ -120,6 +120,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 | Go 1.27.1 | Build from source only | The version in `go.mod`. Release binaries and the Docker image already include the toolchain. |
 | Postgres with pgvector | Memory, session history and RAG | Off when `database.url` is empty. `docker compose up -d` starts a local one. |
 | Embedding and rerank servers | RAG recall | Both are optional. The client posts `/embed` and `/rerank`. |
+| bubblewrap | Shell sandbox on Linux | Your distribution's `bubblewrap` package. Without it, or on macOS, Konsolai shows `no sandbox`. |
 | Headless Chromium | PDF and Mermaid export | `/pdf`, `/pdf` from a plan, and `export_doc`. `KONSOLAI_CHROME` overrides the search. |
 | Clipboard tool | `/copy` | `wl-copy`, `xclip`, `xsel`, or OSC 52 on the TTY. |
 
