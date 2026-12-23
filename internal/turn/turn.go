@@ -168,8 +168,11 @@ type Request struct {
 	// high) for this turn; /explain asks for high.
 	RouterEffort string
 	Yes          bool
-	Trace        bool
-	Plain        bool
+	// Attended says a user is there although Yes is set, as after /yes in the
+	// REPL. The questions that Yes never answers are then asked, not refused.
+	Attended bool
+	Trace    bool
+	Plain    bool
 	// NoBadge suppresses the intent/status badge. A frontend whose stdout is
 	// not a TTY sets it so a pipe/redirect sees plain text only (B2).
 	NoBadge       bool
