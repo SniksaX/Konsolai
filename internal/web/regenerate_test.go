@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
@@ -424,4 +425,94 @@ func TestRegenerateProcessCap(t *testing.T) {
 	for _, id := range turnIDs {
 		server.cancelTurn(id)
 	}
+}
+
+// TestRegenerateUndoIsAllOrNothing: every file is checked before the first one
+// is written, and records that need no undo do not stand in the way.
+func TestRegenerateUndoIsAllOrNothing(t *testing.T) {
+	const keep, undone = http.StatusBadRequest, http.StatusCreated
+	for _, c := range []struct {
+		name string
+		add  func(t *testing.T, a *approvalServer, id string)
+		want int
+		body string
+	}{
+		{"an older change does not match", func(t *testing.T, a *approvalServer, id string) {
+			// Recorded before notes.txt changed, so it is checked after it.
+			writeProject(t, a, "first.txt", "by hand")
+			a.recordStoredFileChange(id, "first.txt", true, []byte("a"), sha256Hex([]byte("b")), "d")
+			a.seedConversationChange(id)
+		}, keep, "were changed since"},
+		{"two changes of one file", func(t *testing.T, a *approvalServer, id string) {
+			a.seedConversationChange(id)
+			writeProject(t, a, "notes.txt", "newer content")
+			a.recordStoredFileChange(id, "notes.txt", true, []byte("new content"), sha256Hex([]byte("newer content")), "d")
+		}, undone, ""},
+		{"a change that was never written", func(t *testing.T, a *approvalServer, id string) {
+			a.seedConversationChange(id)
+			a.recordStoredFileChange(id, "gone.txt", false, nil, sha256Hex([]byte("x")), "d")
+		}, undone, ""},
+		{"a new folder", func(t *testing.T, a *approvalServer, id string) {
+			a.seedConversationChange(id)
+			keepProjectFolder(t, a, id)
+		}, undone, ""},
+		{"a folder that changed since", func(t *testing.T, a *approvalServer, id string) {
+			a.seedConversationChange(id)
+			keepProjectFolder(t, a, id)
+			writeProject(t, a, ".env/later", "2")
+		}, keep, "the folder .env was changed since"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			server := startRegenerateServer(t, approvalAnswerDecision, testsupport.ContentMessage("fresh answer"))
+			id := server.createSession("undo")
+			server.appendStoredMessage(id, "user", "question")
+			c.add(t, server, id)
+			status, _, _, raw := server.postRegenerate(id, `{"undo_files":true}`)
+			if status != c.want || !strings.Contains(string(raw), c.body) {
+				t.Fatalf("status %d body %s", status, raw)
+			}
+			want := "old content"
+			if c.want == keep {
+				want = "new content"
+			} else {
+				stream := server.openEvents()
+				stream.collectUntilClosed()
+				stream.close()
+			}
+			if b, err := os.ReadFile(filepath.Join(server.projectDir, "notes.txt")); err != nil || string(b) != want {
+				t.Errorf("notes.txt: %q %v, want %q", b, err, want)
+			}
+			if _, err := os.Stat(filepath.Join(server.projectDir, ".env")); err == nil && c.want == undone {
+				t.Error("the folder is still there")
+			}
+		})
+	}
+}
+
+func (a *approvalServer) seedConversationChange(id string) {
+	writeProject(a.t, a, "notes.txt", "new content")
+	a.recordStoredFileChange(id, "notes.txt", true, []byte("old content"), sha256Hex([]byte("new content")), "d")
+}
+
+func writeProject(t *testing.T, a *approvalServer, rel, text string) {
+	t.Helper()
+	p := filepath.Join(a.projectDir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// keepProjectFolder records a virtual environment whose name looks like a
+// secrets file.
+func keepProjectFolder(t *testing.T, a *approvalServer, id string) {
+	t.Helper()
+	writeProject(t, a, ".env/bin/activate", "1")
+	mark, err := sandbox.MarkFolder(filepath.Join(a.projectDir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.recordStoredFileChange(id, ".env", false, nil, mark, "new folder: 1 files, contents not stored\n")
 }
