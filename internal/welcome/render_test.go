@@ -565,7 +565,7 @@ func TestDrawBoxWidth(t *testing.T) {
 				t.Fatalf("box width %d line %d\n%q", w, got, ln)
 			}
 		}
-		plainBox := drawBox(pal, w, "session", "", nil, sessionLines(pal, w-2, allUp().Session, allUp().MCP))
+		plainBox := drawBox(pal, w, "session", "", nil, sessionLines(pal, w-2, allUp().Session, allUp().MCP, ""))
 		assertBoxTops(t, "session", strings.Join(plainBox, "\n"))
 		for _, ln := range plainBox {
 			if got := theme.DisplayWidth(ln); got != w {
