@@ -75,7 +75,7 @@ A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` o
 
 ## Memory
 
-Memory is off when `database.url` is empty. The first store error disables it for the process and prints one line.
+Memory is off when `database.url` is empty. A store error that no retry can fix (wrong schema, refused login) disables it for the process and prints one line. Any other error, such as a database restart, prints that the history is paused; the store is tried again after 1 to 30 seconds, and what happened during the pause is not stored.
 
 - `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n.
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
