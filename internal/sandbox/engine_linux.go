@@ -340,6 +340,11 @@ func (e *engine) Open(ctx context.Context, t Turn) (Layer, error) {
 	return l, nil
 }
 
+func (e *engine) CheckProject(dir string) error {
+	_, err := e.checkProject(dir)
+	return err
+}
+
 // checkProject returns the physical project path, or an error when mounting it
 // would show the home folder, cover a folder the box needs, or overlap the
 // staging area.
