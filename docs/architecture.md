@@ -1,6 +1,6 @@
 # Architecture
 
-Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. The terminal frontend is the one shipped today; the boundary is described here so a frontend can reuse the core instead of duplicating it.
+Konsolai is a core with frontends. The core decides what a turn means, calls the model and tools, enforces the plan gate and keeps the session; a frontend owns the terminal, the prompt, the colours and the loop that asks for the next request. Two frontends are shipped: the terminal and the web page (`internal/web`, `konsolai web`). The boundary is described here so a frontend can reuse the core instead of duplicating it.
 
 > The interaction section reflects `internal/interaction` and its `internal/ui` adapter; the state-scoping section reflects `internal/corestate` (one state object per frontend, one session handle per session). The wiring points are `config/remote_gate.go`, `agent/agent.go`, `turn/turn.go`, `turn/run.go`, `ui/prompt.go` and the one-shot entry point; a call path with no runtime or interactor keeps its previous per-call or per-client behaviour. The layering rules are enforced by the tests in `internal/architecture`.
 
@@ -19,12 +19,11 @@ Core packages decide and produce; they do not draw or read the terminal:
 | `agent` | tool loop and plan gate |
 | `tools` | shell, files, search, plan, recall, web fetch, remember, outline, export, MCP bridge |
 | `turn` | `Runner.RunTurn`, the answer pipeline, session resume, MCP runtime |
-| `memory` | store adapter; disables itself on the first store failure |
+| `memory` | store adapter; pauses after a transient store failure, disables itself on a permanent one |
 | `rag` | chunk, index, embed, search |
 | `store` | Postgres sessions, transcript, facts, `turn_stats` |
 | `event` | typed, versioned event stream between the core and a frontend (data only) |
 | `interaction` | typed question/answer port plus headless and fake adapters |
-| `corestate` | per-frontend policy state (remote decisions, MCP private answers, llm policy hooks) and a per-session handle |
 | `architecture` | layering tests and the shrink-only allowlists; test-only package |
 | `repo`, `sysctx`, `redact`, `diff`, `docrender`, `embed` | leaves used by the core |
 
@@ -37,10 +36,11 @@ Frontends and terminal layers import the core, never the other way round:
 | `banner`, `welcome` | splash and the startup screen |
 | `repl` | TTY loop, readline, slash menu, welcome paint |
 | `shellmode` | in-REPL shell |
+| `web` | local web server and page: routes, live streams, masking, the built page in `dist` |
 | `clip` | clipboard backends |
 | `cmd/konsolai` | entrypoint: flags, config path, MCP runtime lifecycle, one-shot or REPL |
 
-Leaves (`config`, `llm`, `safety`, `mcp`, `intent`, `docrender`, `sysctx`, `embed`, `diff`, `repo`, `redact`, `clip`, `ui/theme`) do not import other `konsolai/internal` packages. `tools`, `agent` and `ui` never import pgx; `ui` never imports `store`.
+Leaves (`mcp`, `docrender`, `sysctx`, `embed`, `diff`, `redact`, `clip`, `ui/theme`) do not import other `konsolai/internal` packages. A few low-level packages import only small ones: `config` uses `corestate` and `trace`; `llm` uses `corestate`, `redact` and `trace`; `safety` and `repo` use `redact`; `intent` uses `llm`. `tools`, `agent` and `ui` never import pgx; `ui` never imports `store`.
 
 ## Layering rules
 
@@ -125,7 +125,7 @@ The state and its session handle are passed down to the turn, the LLM clients an
 | state | owner |
 | --- | --- |
 | **Policy** (moved out of package globals) | |
-| Remote-model asked/agreed/tokens decision, prompt hook and interactive check | `corestate.State.Remote()`: `SetPrompt`, `SetInteractive`, `SetHooks`, `Reset`, `Snapshot() (asked, agreed, tokens)`, `Remember(bool)`, `NoteTokens(n)`, `Interactive()`, `Ask(host)`; wired from `config/remote_gate.go` |
+| Remote-model asked/agreed/tokens decision, prompt hook and interactive check | `corestate.State.Remote()`: `SetPrompt`, `SetInteractive`, `SetHooks`, `Reset`, `Snapshot(host) (asked, agreed, tokens)`, `Remember(host, bool)`, `NoteTokens(n)`, `Interactive()`, `Ask(host)`; wired from `config/remote_gate.go` |
 | LLM rate-limit memory, forced-tool-choice fallback, reasoning fallback | per `llm.Client` with the runtime hook (`SetRuntime`); an un-attached client keeps the per-client policy; wired from `turn/turn.go` and `turn/run.go` |
 | MCP private-server asked/allowed | `corestate.MCPState`, handed to the MCP runtime |
 | **Pure cache** (process-wide, no policy decision) | |
