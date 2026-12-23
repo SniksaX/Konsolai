@@ -4,6 +4,19 @@
 
 Opening the token URL exchanges it for an `HttpOnly`, `SameSite=Strict` cookie and redirects to the clean `/` URL. The API contract is [docs/web-api.md](web-api.md).
 
+## First run
+
+While no config file exists, the page opens on a setup screen instead of the chat.
+
+- It looks for OpenAI-compatible servers on this machine only: Ollama on port 11434, llama.cpp on 8080 and vLLM on 8000. Each `127.0.0.1` port gets one `GET /v1/models`, in parallel, with a 1.5 s limit.
+- It lists the servers that answer and their models. Pick a model, press Test model (Konsolai sends it one short message), then Save and open chat. Save is available once the model has answered.
+- When nothing answers, it shows the start command of each server and a Retry button.
+- Enter a server by hand takes an endpoint, a model id and a name. That entry is saved without a test. A remote address still needs your permission before the first message leaves the machine.
+- Save writes the config file, with that model as the main one, and the chat opens on it without a restart. Nothing is written before Save, and an existing file is never overwritten.
+- Skip opens the chat on the built-in defaults. The tab remembers it; the screen comes back in a new tab until a config file exists.
+
+The screen is not shown when `KONSOLAI_ENDPOINT` or `KONSOLAI_MODEL` is set, because they override the file.
+
 ## What the page shows
 
 The page shows each fact once (R7): the selected model only in the composer selector (with its status dot and a cloud icon for a remote model); the top bar only the session title, its status (`running`/`waiting for you`, or nothing when idle), the Chat | Trajectory | Changes tabs, the running indicator, the details-panel toggle, a New session button and Stop; the event-stream state only while reconnecting or offline; the "history not saved" warning only when history is not saved; the version only in Settings → About. The sidebar footer keeps only New session, Open folder…, the Running section and the Settings gear.
