@@ -15,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
@@ -31,6 +32,8 @@ type WebStarterOptions struct {
 	FastClient *llm.Client
 	Mem        *memory.Guard
 	Runtime    *corestate.Runtime
+	// Sandbox is the process's sandbox engine, shared by every turn.
+	Sandbox sandbox.Engine
 	// MCPRuntime is the process MCP runtime built with turn.NewMCPRuntime. A
 	// nil runtime leaves MCP tools off this web process entirely.
 	MCPRuntime *turn.MCPRuntime
@@ -67,7 +70,7 @@ func newWebRunner(o WebStarterOptions) *turn.Runner {
 	runner := NewRunner(RunnerOptions{
 		Profile: o.Profile, Config: o.Config, Client: o.Client, FastClient: o.FastClient,
 		Mem: o.Mem, Runtime: o.Runtime, Out: io.Discard, Err: io.Discard, Version: o.Version,
-		MCPRuntime: o.MCPRuntime,
+		MCPRuntime: o.MCPRuntime, Sandbox: o.Sandbox,
 	})
 	if o.MCPRuntime != nil {
 		// No page interactor exists before a turn starts, so a private server is
