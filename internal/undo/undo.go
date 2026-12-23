@@ -63,13 +63,72 @@ func oldMode(r store.FileChangeRow) (fs.FileMode, bool) {
 	return fs.FileMode(mode), err == nil && r.ExistedBefore
 }
 
+// deletedMode returns the mode of a deleted file, which the sandbox writes first
+// when it is not the common one.
+func deletedMode(r store.FileChangeRow) fs.FileMode {
+	var mode uint32
+	if _, err := fmt.Sscanf(r.Diff, "deleted file mode %o\n", &mode); err != nil {
+		return 0o644
+	}
+	return fs.FileMode(mode).Perm()
+}
+
+// place is where a change's file is. The path of a file outside the project is
+// absolute.
+func place(base string, r store.FileChangeRow) string {
+	if filepath.IsAbs(r.Path) {
+		return filepath.Clean(r.Path)
+	}
+	return filepath.Join(base, r.Path)
+}
+
+// emptyFolders reports a folder that holds nothing but folders, apart from the
+// files in gone. A command may have made one in the place of a deleted file.
+func emptyFolders(base, path string, gone map[string]version) bool {
+	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if rel, err := filepath.Rel(base, p); err == nil {
+			if v, ok := gone[rel]; ok && !v.exists {
+				return nil
+			}
+		}
+		return errNotEmpty
+	})
+	return err == nil
+}
+
+var errNotEmpty = errors.New("undo: not empty")
+
+// removeFolders removes a folder that holds nothing but folders. It touches
+// nothing when there is anything else in it.
+func removeFolders(path string) error {
+	var dirs []string
+	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			err = errNotEmpty
+		}
+		dirs = append(dirs, p)
+		return err
+	}); err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := os.Remove(dirs[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Folder reports whether the change is a new folder that was kept as a whole,
 // and the number of files it had.
 func Folder(r store.FileChangeRow) (files int, ok bool) { return sandbox.FolderFiles(r.AfterHash) }
 
 // FolderNow counts the files a kept folder has today.
 func FolderNow(base string, r store.FileChangeRow) (int, error) {
-	mark, err := sandbox.MarkFolder(filepath.Join(base, r.Path))
+	mark, err := sandbox.MarkFolder(place(base, r))
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +139,7 @@ func FolderNow(base string, r store.FileChangeRow) (int, error) {
 // Current reads the file one recorded change points at, under base. A file the
 // change deleted, and that is still gone, reads as nil.
 func Current(base string, r store.FileChangeRow) ([]byte, error) {
-	path := filepath.Join(base, r.Path)
+	path := place(base, r)
 	if newLink(r) {
 		if target, err := os.Readlink(path); err == nil {
 			return []byte(target), nil
@@ -102,20 +161,21 @@ func Hash(b []byte) string {
 // Check reads the file of one change and compares it with the record. A
 // missing file that should be there is an error.
 func Check(base string, r store.FileChangeRow) (State, error) {
-	v, err := look(base, r)
+	v, err := look(base, r, nil)
 	if err != nil {
 		return Changed, err
 	}
 	s := v.compare(r)
 	if s == Changed && !v.exists {
-		_, err = os.Lstat(filepath.Join(base, r.Path))
+		_, err = os.Lstat(place(base, r))
 	}
 	return s, err
 }
 
-// look reads the present version of a change's file.
-func look(base string, r store.FileChangeRow) (version, error) {
-	path := filepath.Join(base, r.Path)
+// look reads the present version of a change's file. gone holds the files that
+// newer changes of the list will remove.
+func look(base string, r store.FileChangeRow, gone map[string]version) (version, error) {
+	path := place(base, r)
 	if _, ok := Folder(r); ok {
 		if _, err := folderPath(r); err != nil {
 			return version{}, err
@@ -127,6 +187,9 @@ func look(base string, r store.FileChangeRow) (version, error) {
 	}
 	if err != nil {
 		return version{}, err
+	}
+	if fi.IsDir() && deleted(r) && emptyFolders(base, path, gone) {
+		return version{}, nil
 	}
 	v := version{exists: true, mode: fi.Mode()}
 	if _, ok := Folder(r); ok {
@@ -172,7 +235,7 @@ func Plan(base string, rows []store.FileChangeRow) ([]store.FileChangeRow, error
 		v, seen := then[path]
 		if !seen {
 			var err error
-			if v, err = look(base, r); err != nil {
+			if v, err = look(base, r, then); err != nil {
 				return nil, fmt.Errorf("%s: %w", r.Path, err)
 			}
 		}
@@ -202,7 +265,7 @@ func Undo(base string, r store.FileChangeRow) error {
 	if r.ExistedBefore {
 		return restore(base, r)
 	}
-	return os.Remove(filepath.Join(base, r.Path))
+	return os.Remove(place(base, r))
 }
 
 // folderPath is the path of a kept folder, which must be a real place in the
@@ -244,11 +307,16 @@ func removeFolder(base string, r store.FileChangeRow) error {
 // of an existing file except for an execute bit the change set or removed. A
 // deleted file comes back with its folder.
 func restore(base string, r store.FileChangeRow) error {
-	path := filepath.Join(base, r.Path)
+	path := place(base, r)
 	dir := filepath.Dir(path)
 	if deleted(r) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
+		}
+		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
+			if err := removeFolders(path); err != nil {
+				return err
+			}
 		}
 	}
 	f, err := os.CreateTemp(dir, ".konsolai-undo-*")
@@ -270,7 +338,7 @@ func restore(base string, r store.FileChangeRow) error {
 	if fi, err := os.Stat(path); err == nil {
 		mode = fi.Mode().Perm()
 	} else if deleted(r) {
-		mode = 0o644
+		mode = deletedMode(r)
 	}
 	if old, ok := oldMode(r); ok {
 		mode = mode&^0o111 | old&0o111
