@@ -25,6 +25,9 @@ var (
 	// ErrGitNeedsHost says this git command cannot run in the box: it, or the
 	// repository's settings, would run other programs or lose their effect.
 	ErrGitNeedsHost = errors.New("sandbox: run this git command outside the sandbox")
+	// ErrDiskLimit says the command wrote too much and was stopped. The layer
+	// is dropped.
+	ErrDiskLimit = errors.New("sandbox: the command wrote too much")
 	// ErrLayerGone says the layer was dropped: closed, or its last command was
 	// cancelled or could not be stopped.
 	ErrLayerGone = errors.New("sandbox: the staging layer was dropped")
@@ -53,6 +56,10 @@ type Status struct {
 	// Reason and Fix are set when State is not Active.
 	Reason string
 	Fix    string
+	// Desktop says that a command with network can also reach programs of the
+	// desktop session, such as X11: the kernel is too old to close their
+	// sockets. The network question must say so.
+	Desktop bool
 }
 
 // Label is the short text a frontend shows, or "" when the box is active.
@@ -138,10 +145,13 @@ type Layer interface {
 	// Keep copies the changed planned files to the project and takes them out
 	// of the layer.
 	Keep(ctx context.Context, r KeepRequest) (Report, error)
-	// Leftovers lists the changed files outside the plan.
+	// Leftovers lists the changed files outside the plan. A new folder that
+	// git ignores is one entry.
 	Leftovers(ctx context.Context) ([]Entry, error)
 	// KeepLeftovers copies the leftovers the user chose. Each name is a file,
-	// or a folder with everything below it.
+	// a folder with everything below it, or "." for the files in the project
+	// root. A folder with more than MaxFolderFiles is refused, unless it is one
+	// Leftovers entry.
 	KeepLeftovers(ctx context.Context, names []string, r KeepRequest) (Report, error)
 	// RunGit runs approved git commands in a fresh layer over the real
 	// project, where nothing but git itself runs: no hook, filter or shell. So
@@ -207,6 +217,9 @@ type Change struct {
 	Approval string
 	// Link is the target when the file is a symbolic link.
 	Link string
+	// Files is above zero when Path is a new folder kept as a whole. AfterHash
+	// is then its mark (see MarkFolder), and no content is stored.
+	Files int
 }
 
 // Held is a change that needs its own yes: it can run code later, or its diff
@@ -235,6 +248,8 @@ const (
 	Deleted Kind = "deleted"
 	Linked  Kind = "link"
 	Special Kind = "special"
+	// Folder is a new folder that git ignores. It is kept as a whole.
+	Folder Kind = "folder"
 )
 
 // Entry is one changed file still in the layer.
@@ -247,4 +262,6 @@ type Entry struct {
 	// RunsCode says the file can run code later.
 	RunsCode bool
 	Reason   string
+	// Files counts the files of a Folder.
+	Files int
 }
