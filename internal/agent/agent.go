@@ -17,6 +17,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
@@ -283,23 +285,29 @@ type Config struct {
 	// StoredTask is what the transcript records as the user message. Empty means
 	// task itself; a frontend that adds model-only context sets it so the stored
 	// message stays exactly what the user typed.
-	StoredTask        string
-	AutoApprove       bool
-	Approve           string
-	TopP              float64
-	ExploreBudget     int
-	ExploreNote       string
-	Trace             bool
-	SessionID         string
-	Intent            string
-	Task              string
-	RouterTime        time.Duration
-	Err               io.Writer
-	Stats             *Stats
-	Plain             bool
-	HideStats         bool
-	OnShell           func(output string)
-	Guard             *safety.Guard
+	StoredTask    string
+	AutoApprove   bool
+	Approve       string
+	TopP          float64
+	ExploreBudget int
+	ExploreNote   string
+	Trace         bool
+	SessionID     string
+	Intent        string
+	Task          string
+	RouterTime    time.Duration
+	Err           io.Writer
+	Stats         *Stats
+	Plain         bool
+	HideStats     bool
+	OnShell       func(output string)
+	Guard         *safety.Guard
+	// Box is the turn's sandbox, the one run_shell uses. nil means commands run
+	// on the host.
+	Box *staging.Box
+	// Yes is the --yes flag alone: AutoApprove is also set by the all_safe
+	// approval mode, where a user is there to answer.
+	Yes               bool
 	ResumePlan        bool
 	PlanFiles         []string
 	PlanCmds          []string
@@ -468,6 +476,8 @@ type runState struct {
 	// shellOK maps a run_shell command that succeeded this turn (whitespace
 	// normalized, with its cwd) to its step; a file change clears it.
 	shellOK map[string]int
+	// kept maps files that commands changed in the project to their names.
+	kept map[string]string
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -533,6 +543,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	specs := cfg.Tools.Specs()
 	state := &runState{
 		written:      make(map[string]string),
+		kept:         make(map[string]string),
 		seenFail:     make(map[string]struct{}),
 		shellOK:      make(map[string]int),
 		seenRead:     make(map[string]struct{}),
@@ -543,6 +554,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	}
 	if state.planApproved && cfg.Guard != nil {
 		cfg.Guard.AllowPlanFiles(state.planFiles)
+	}
+	if state.planApproved {
+		cfg.setBoxPlan(state.planFiles)
 	}
 	st := Stats{Pricing: cfg.Pricing, Serving: cfg.Serving}
 	st.RouterTime = cfg.RouterTime
@@ -1107,6 +1121,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 			}
 			approvedAll := false
+			accessRunsWritten := false
 			if outside && cfg.Approve == "in_plan" && kind == tools.Mutating {
 				reason := "outside the plan"
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
@@ -1117,9 +1132,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "rejected", IsError: true, Output: tm.Content, ToolCallID: call.ID})
 				continue
 			}
-			if !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
+			access := accessQuestion(action)
+			if kind == tools.ReadOnly {
+				if _, dup := state.seenRead[call.Function.Name+"\x00"+canonicalJSON(call.Function.Arguments)]; dup {
+					access = "" // answered below without running
+				}
+			}
+			if access != "" || !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
 				_, isCmd := commandOf(action)
-				if outside && state.approvedAll && isCmd && !cfg.AutoApprove && writeOutsideDisplay == "" {
+				if access == "" && outside && state.approvedAll && isCmd && !cfg.AutoApprove && writeOutsideDisplay == "" {
 					approvedAll = true
 					decision = "approved_all"
 				} else {
@@ -1156,7 +1177,25 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							Choices: []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceApproveAll, interaction.ChoiceQuit},
 						}})
 					}
-					if writeOutsideDisplay != "" || previewWarnsOutsideProject(preview) {
+					if access != "" {
+						// The question about what leaves the sandbox stands for the
+						// ordinary one, and no earlier "yes for all" answers it.
+						if outside {
+							access = "⚠ outside plan. " + access
+						}
+						command, _ := commandOf(action)
+						for _, files := range []map[string]string{state.written, state.kept} {
+							if target, ok := writtenRunTarget(cfg.Guard, files, command, actionCwd(action, cfg.Guard)); ok {
+								access += " It runs " + target + ", which was changed in this turn."
+								accessRunsWritten = true
+								break
+							}
+						}
+						d, reason, err = cfg.askAccess(ctx, action, access)
+						if d == interaction.Reject && reason == nobodyToAsk {
+							state.refused = true
+						}
+					} else if writeOutsideDisplay != "" || previewWarnsOutsideProject(preview) {
 						// WEB-33b: an approval whose card warns "outside the project"
 						// must ALWAYS ask: it takes the same never-auto question as a
 						// code-running write / remote confirmation, so all_safe,
@@ -1213,7 +1252,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					case interaction.Approve:
 						state.userRejectKey, state.userRejects = "", 0
 						decision = "approved"
-						if cfg.AutoApprove {
+						if cfg.AutoApprove && access == "" {
 							decision = "auto"
 						}
 						if kind == tools.Plan {
@@ -1228,6 +1267,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.setBoxPlan(state.planFiles)
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 							startPlanProgress(cfg, state, action)
 						}
@@ -1248,6 +1288,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.setBoxPlan(state.planFiles)
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 							startPlanProgress(cfg, state, action)
 						}
@@ -1355,7 +1396,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					}
 				}
 			}
-			if !codeRunning && call.Function.Name == "run_shell" {
+			if !codeRunning && !accessRunsWritten && call.Function.Name == "run_shell" {
 				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
 					cwd := actionCwd(action, cfg.Guard)
 					if target, written := writtenRunTarget(cfg.Guard, state.written, cmdAction.PlanCommand(), cwd); written {
@@ -1381,8 +1422,37 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if !codeRunning {
 				liveCtx, flushLive := cfg.toolLiveOutput(tools.WithCallID(ctx, call.ID), call)
 				result, err = action.Run(liveCtx)
+				if errors.Is(err, tools.ErrNeedsAccess) {
+					// Only git shows that late that the sandbox cannot do it.
+					d, reason, aerr := cfg.askAccess(ctx, action, accessQuestion(action))
+					switch {
+					case aerr != nil:
+						return aerr
+					case d == interaction.Quit:
+						return ErrAborted
+					case d == interaction.Approve:
+						decision = "approved"
+						result, err = action.Run(liveCtx)
+					default:
+						decision = "rejected"
+						state.refused = state.refused || reason == nobodyToAsk
+						result, err = tools.Result{Output: "user rejected: " + accessQuestion(action) + " " + reason, IsError: true,
+							Meta: "rejected", ErrorLine: approvalRefusedReason(reason)}, nil
+					}
+				}
 				if flushLive != nil {
 					flushLive()
+				}
+			}
+			var kept []sandbox.Change
+			if err == nil {
+				var note string
+				var kerr error
+				if kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action); note != "" {
+					result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
+				}
+				if kerr != nil {
+					return kerr
 				}
 			}
 			elapsed := time.Since(start)
@@ -1434,8 +1504,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				clear(state.shellOK)
 			}
 			if result.Change != nil {
-				_ = rec.FileChange(ctx, *result.Change)
-				liveChange = result.Change
+				change := *result.Change
+				change.Path = projectPath(cfg.Guard, change.Path)
+				_ = rec.FileChange(ctx, change)
+				liveChange = &change
+				cfg.syncBox(change.Path)
 				if !result.IsError {
 					recordWrittenFile(cfg.Guard, state, result.Change.Path)
 				}
@@ -1525,10 +1598,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				// page renders the change after the call it belongs to.
 				cfg.emitFileChanged(*liveChange)
 			}
+			for _, c := range kept {
+				cfg.emitFileChanged(changeOf(c))
+			}
 			// B6: a failed check command whose output shows a local service is
 			// unreachable gets ONE user question instead of a blind retry loop.
 			// The detection is a hint: the action's recorded exit code is unchanged.
-			if call.Function.Name == "run_shell" && result.IsError && !state.serviceHintAsked {
+			if call.Function.Name == "run_shell" && result.IsError && !state.serviceHintAsked && !offline(action) {
 				if hostPort, ok := LocalServiceFailure(result.Output); ok {
 					state.serviceHintAsked = true
 					if asker, ok := cfg.Confirmer.(ServiceHintConfirmer); ok {
@@ -1552,6 +1628,16 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							result = retried
 							if retryErr != nil {
 								result = tools.Result{Output: retryErr.Error(), IsError: true, Meta: retryErr.Error()}
+							}
+							again, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
+							if kerr != nil {
+								return kerr
+							}
+							if note != "" {
+								result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
+							}
+							for _, c := range again {
+								cfg.emitFileChanged(changeOf(c))
 							}
 						}
 					}
@@ -1803,5 +1889,9 @@ func approvalRefusedReason(typed string) string {
 // command with its whitespace normalized, and the directory it runs in.
 func shellOKKey(action tools.Action, g *safety.Guard) string {
 	cmd, _ := commandOf(action)
-	return strings.Join(strings.Fields(cmd), " ") + "\x00" + actionCwd(action, g)
+	key := strings.Join(strings.Fields(cmd), " ") + "\x00" + actionCwd(action, g)
+	if a, ok := action.(interface{ AccessKey() string }); ok {
+		key += "\x00" + a.AccessKey()
+	}
+	return key
 }
