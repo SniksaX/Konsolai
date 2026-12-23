@@ -1845,6 +1845,7 @@ export function ChatView({
             {...(onRetry !== undefined ? { onRetry } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
+            folder={safeText(session.folder)}
             {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
             {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
           />
