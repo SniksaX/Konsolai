@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
 // The Mask functions turn a caller's row into the row that may be kept: secrets
@@ -78,8 +79,11 @@ func MaskFileChange(c FileChangeIn) FileChangeRow {
 		SessionID: c.SessionID, Seq: c.Seq, Path: c.Path, ExistedBefore: c.ExistedBefore,
 		AfterHash: c.AfterHash, Diff: redact.String(c.Diff),
 	}
+	// A folder's record holds no content, whatever its name, such as a virtual
+	// environment called .env.
+	_, folder := sandbox.FolderFiles(c.AfterHash)
 	switch {
-	case redact.SensitivePath(c.Path):
+	case redact.SensitivePath(c.Path) && !folder:
 		row.UndoBlocked = "sensitive file"
 	case c.ExistedBefore && len(c.Before) > maxBefore:
 		row.UndoBlocked = "too large"
