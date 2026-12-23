@@ -78,6 +78,8 @@ func (s Status) Label() string {
 type Engine interface {
 	// Status probes once and remembers the answer.
 	Status(ctx context.Context) Status
+	// CheckProject says why this project folder cannot be sandboxed, or nil.
+	CheckProject(dir string) error
 	// Open creates an empty layer over the project.
 	Open(ctx context.Context, t Turn) (Layer, error)
 }
