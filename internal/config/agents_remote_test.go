@@ -16,10 +16,10 @@ func TestScoutRemotePolicyNeverPrompts(t *testing.T) {
 		wantErr string
 	}{
 		{name: "not asked", wantErr: "never asks"},
-		{name: "declined", decide: func() { remoteDecision().Remember(false) }, wantErr: "never asks"},
-		{name: "agreed", decide: func() { remoteDecision().Remember(true) }},
+		{name: "declined", decide: func() { remoteDecision().Remember(allowRemoteHost, false) }, wantErr: "never asks"},
+		{name: "agreed", decide: func() { remoteDecision().Remember(allowRemoteHost, true) }},
 		{name: "token cap reached", setup: func(p *Config) { p.Privacy.SessionTokenCap = 10 },
-			decide: func() { remoteDecision().Remember(true); remoteDecision().NoteTokens(11) }, wantErr: "session_token_cap"},
+			decide: func() { remoteDecision().Remember(allowRemoteHost, true); remoteDecision().NoteTokens(11) }, wantErr: "session_token_cap"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +55,7 @@ func TestScoutRemotePolicyRefusesOtherPublicHost(t *testing.T) {
 	interactive := true
 	prompts := 0
 	allowRemoteRuntime(t, &interactive, &prompts, true)
-	remoteDecision().Remember(true)
+	remoteDecision().Remember(allowRemoteHost, true)
 	p := allowRemoteProfile()
 	p.Models["far"] = Model{Endpoint: "https://198.51.100.7/v1", Model: "f"}
 	p.Models["near"] = Model{Endpoint: "http://" + allowRemoteHost + "/v1", Model: "n"}
