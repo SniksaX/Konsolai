@@ -1,5 +1,8 @@
 ## Unreleased
 
+### Added
+- First-run setup in the web page. While no config file exists, `konsolai web` finds local Ollama, llama.cpp and vLLM servers, tests the model you pick, writes the config file on Save and opens the chat on that model without a restart. Skip keeps the built-in defaults.
+
 ### Changed
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
 
