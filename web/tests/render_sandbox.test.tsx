@@ -99,3 +99,28 @@ test("a kept folder is no link and a deleted file says so", () => {
   assert.match(changes, /change-file__summary">new folder, 4312 files</);
   assert.match(changes, /change-file__summary">deleted</);
 });
+
+test("a file link starts at the session's folder", () => {
+  const paths = ["sub/a.go", "b.go", "/etc/notes"];
+  const file_changes = paths.map((path, index) => ({ ...CHANGES[1], seq: 3 + index, path, after_hash: "h", is_deleted: false }));
+  const session = { ...loadJSON<SessionDetail>("build-detail.json"), file_changes, folder: "sub" } as SessionDetail;
+  const [turn] = buildConversation({ session, turnActive: false, now: 0 });
+  const links = (folder: string): string[] => {
+    const html = renderToString(
+      React.createElement(WorkCard, { view: turn!.work, files: turn!.files, commands: turn!.commands, notes: [], folder, onOpenFile: nothing, defaultOpen: true }),
+    );
+    return [...html.matchAll(/work-files__link" title="Open ([^"]+)"/g)].map((match) => match[1]!).sort();
+  };
+  assert.deepEqual(links("sub"), ["sub/a.go"]);
+  assert.deepEqual(links(""), ["b.go", "sub/a.go"]);
+  assert.match(chat({ session, turnActive: false, onOpenFile: nothing }), /title="Open sub\/a\.go"/);
+  assert.equal(chat({ session, turnActive: false, onOpenFile: nothing }).includes('title="Open b.go"'), false);
+});
+
+test("the Changes view says when older changes are missing", () => {
+  const session = { ...loadJSON<SessionDetail>("build-detail.json"), file_changes: CHANGES } as SessionDetail;
+  const text = (more: boolean): string =>
+    renderToString(React.createElement(ChangesView, { session: { ...session, file_changes_more: more }, onRefresh: nothing, onBackToChat: nothing })).replaceAll("<!-- -->", "");
+  assert.match(text(true), /· the newest 2 changed files/);
+  assert.match(text(false), /· 2 changed files/);
+});
