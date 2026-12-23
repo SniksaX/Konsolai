@@ -108,6 +108,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if r.FastClient != nil {
 		r.FastClient.SetTraceIdentity(r.Profile.Name, r.Profile.FastModelID())
 	}
+	setReasoningHeadroom(r.Client, r.Profile, r.Profile.Roles.Main)
+	setReasoningHeadroom(r.FastClient, r.Profile, r.Profile.Roles.Fast)
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}
@@ -265,6 +267,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			endPrecreatedSession(ctx, mem, req.SessionID, 1)
 			return Result{ExitCode: 1}
 		}
+		if dec.Reason == "fallback" && !config.IsRemoteRefusal(routeErr) && ctx.Err() == nil && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "the router model could not classify this message; continuing as " + string(dec.Intent)})
+		}
 		// A data question about an MCP server must run where the MCP tools are.
 		if req.Intent == "" {
 			dec = r.mcpRouteFloor(ctx, dec, req.Text)
@@ -335,6 +340,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
 		before := client.EstimatePromptTokens(history, nil)
 		sum, upto, cerr := CompactMessages(ctx, client, history)
+		if cerr != nil && ctx.Err() == nil && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "history not compacted: " + strings.TrimPrefix(ModelErrorLine(client.Endpoint(), cerr, req.Trace), "konsolai: ")})
+		}
 		if cerr == nil && sum != "" {
 			PersistCompact(ctx, mem, sessionID, r.Profile.Name, cwd, sum, upto, history)
 			if r.Ingest != nil {
@@ -802,7 +810,6 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
-		cfg.ReasoningHeadroom = r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main)
 		cfg.AnswerPanel = r.Profile.AnswerPanelOn()
 		cfg.JSONMaxLines = r.Profile.JSONMaxLines()
 		cfg.TopP = r.Profile.LLM.TopP
@@ -997,9 +1004,16 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	gate := &answerGate{dst: nil, onRelease: func() {
 		r.emitBadge(req, string(dec.Intent), false)
 	}}
-	tokCap := r.Profile.AnswerEffortCap(string(dec.EffectiveEffort()))
-	answerTools := answerEscalateTools(client, main)
-	out, calls, usage, streamErr := streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
+	call := answerCall{
+		msgs: msgs, tools: answerEscalateTools(client, main), think: think,
+		out: gate, errw: r.errw(),
+		temp: r.Profile.TemperatureFor("answer"), topP: r.Profile.LLM.TopP,
+		tokenCap:    r.Profile.AnswerEffortCap(string(dec.EffectiveEffort())),
+		thinkBudget: r.Profile.ThinkingMaxTokens(),
+		retryTokens: r.Profile.TokenCap("answer") + r.Profile.ThinkingMaxTokens(),
+		trace:       r.callTrace(), sink: r.Sink,
+	}
+	out, calls, usage, streamErr := streamAnswer(ctx, client, call)
 	cut := errors.Is(streamErr, llm.ErrTruncated)
 	fastEmpty := streamErr == nil && !usedMain && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released
 	if (streamErr != nil && !cut && !usedMain && !gate.released) || fastEmpty {
@@ -1010,15 +1024,16 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		client = main
 		usedMain = true
 		gate.reset()
-		answerTools = answerEscalateTools(client, main)
-		out, calls, usage, streamErr = streamAnswer(ctx, client, msgs, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
+		call.tools = answerEscalateTools(client, main)
+		out, calls, usage, streamErr = streamAnswer(ctx, client, call)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
 	// The terminal sink renders the answer panel from AnswerEnded. A nil sink
 	// draws nothing, so the core never owns the panel here.
 	if streamErr == nil && strings.TrimSpace(out) == "" && len(calls) == 0 && !gate.released {
 		gate.reset()
-		out, calls, usage, streamErr = streamAnswer(ctx, client, []llm.Message{system, user}, think, req.Plain, gate, r.errw(), r.Profile.TemperatureFor("answer"), r.Profile.LLM.TopP, tokCap, answerTools, r.Profile.ThinkingMaxTokens(), r.Profile.ReasoningHeadroomFor(r.Profile.Roles.Main), r.callTrace(), r.Sink)
+		call.msgs = []llm.Message{system, user}
+		out, calls, usage, streamErr = streamAnswer(ctx, client, call)
 		cut = errors.Is(streamErr, llm.ErrTruncated)
 	}
 	modelTime := time.Since(t0)
@@ -1134,12 +1149,12 @@ func SanitizeAnswerHistory(hist []llm.Message) []llm.Message {
 
 // StreamAnswer streams one answer into the given terminal sink. With no sink
 // it returns the text without drawing anything.
-func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, plain bool, outw, errw io.Writer, temp, topP float64, sinks ...event.Sink) (string, llm.Usage, error) {
+func StreamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, _ bool, outw, errw io.Writer, temp, topP float64, sinks ...event.Sink) (string, llm.Usage, error) {
 	var sink event.Sink
 	if len(sinks) > 0 {
 		sink = sinks[0]
 	}
-	out, _, usage, err := streamAnswer(ctx, client, msgs, think, plain, outw, errw, temp, topP, 0, nil, 0, 0, nil, sink)
+	out, _, usage, err := streamAnswer(ctx, client, answerCall{msgs: msgs, think: think, out: outw, errw: errw, temp: temp, topP: topP, sink: sink})
 	return out, usage, err
 }
 
@@ -1150,7 +1165,38 @@ func answerEscalateTools(client, main *llm.Client) []llm.ToolSpec {
 	return []llm.ToolSpec{EscalateTool}
 }
 
-func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, think, _ bool, outw, errw io.Writer, temp, topP float64, tokenCap int, tools []llm.ToolSpec, thinkBudget, reasoningHeadroom int, trace func(llm.CallTrace), sink event.Sink) (string, []llm.ToolCall, llm.Usage, error) {
+// answerCall is one streamed answer request.
+type answerCall struct {
+	msgs  []llm.Message
+	tools []llm.ToolSpec
+	think bool
+	out   io.Writer
+	errw  io.Writer
+	temp  float64
+	topP  float64
+	// tokenCap limits the visible answer; 0 keeps the default cap.
+	tokenCap int
+	// thinkBudget is the thinking budget of a thinking answer. The client adds
+	// it, or the headroom of a model that reasons, on top of the cap.
+	thinkBudget int
+	// retryTokens is the total cap of the one retry after a reply that was all
+	// reasoning.
+	retryTokens int
+	trace       func(llm.CallTrace)
+	sink        event.Sink
+}
+
+// maxTokens caps the visible answer inside the room PrepareCall found.
+func (a answerCall) maxTokens(room int) int {
+	if a.tokenCap > 0 {
+		return min(room, a.tokenCap)
+	}
+	return room
+}
+
+func streamAnswer(ctx context.Context, client *llm.Client, call answerCall) (string, []llm.ToolCall, llm.Usage, error) {
+	msgs, tools, sink := call.msgs, call.tools, call.sink
+	outw, errw := call.out, call.errw
 	if errw == nil {
 		errw = io.Discard
 	}
@@ -1202,27 +1248,25 @@ func streamAnswer(ctx context.Context, client *llm.Client, msgs []llm.Message, t
 		busyStop()
 		return "", nil, llm.Usage{}, err
 	}
-	maxTok += reasoningHeadroom
-	if tokenCap > 0 && maxTok > tokenCap {
-		maxTok = tokenCap
-	}
 	if elide.Count > 0 {
 		fmt.Fprintln(errw, agent.FormatElide(elide, client.ContextWindow()))
 	}
+	temp := call.temp
 	if temp <= 0 {
 		temp = 0.3
 	}
 	budget := 0
-	if think {
-		budget = thinkBudget
+	if call.think {
+		budget = call.thinkBudget
 		if budget <= 0 {
 			budget = 4096
 		}
 	}
 	msg, usage, err := client.StreamTools(ctx, msgs, tools, llm.ChatOptions{
-		Thinking: think, ThinkingBudget: budget, Temperature: temp, TopP: topP, MaxTokens: maxTok,
-		Trace:       trace,
-		OnReasoning: onReasoning,
+		Thinking: call.think, ThinkingBudget: budget, Temperature: temp, TopP: call.topP, MaxTokens: call.maxTokens(maxTok),
+		ReasoningRetryTokens: call.retryTokens,
+		Trace:                call.trace,
+		OnReasoning:          onReasoning,
 		OnProgress: func(p llm.Progress) {
 			busySet(agent.ProgressLabel("thinking", p))
 			if progress != nil {
