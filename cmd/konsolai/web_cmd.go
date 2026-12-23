@@ -115,13 +115,18 @@ func runWebCommand(args []string) int {
 		"model", profile.MainModelID(), "approval", approvalName, "history", history)
 	var storeWarningMu sync.Mutex
 	storeWarning := ""
-	mem := memory.NewGuard(st, func(err error) {
+	onStoreFail := func(err error) {
 		line := config.DisableLine(profile.Database.URL, err)
 		storeWarningMu.Lock()
 		storeWarning = line
 		storeWarningMu.Unlock()
 		trace.Error("store", "guard stopped the store", "line", line, "error", err)
-	})
+	}
+	// Turns record into the service the page reads, database or not.
+	mem := memory.NewGuardService(svc, onStoreFail)
+	if st != nil {
+		mem = memory.NewGuard(st, onStoreFail)
+	}
 	mem.SetOnResume(func() {
 		storeWarningMu.Lock()
 		storeWarning = ""
