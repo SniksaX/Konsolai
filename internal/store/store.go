@@ -1172,9 +1172,14 @@ func (s *Store) PruneIfDue(ctx context.Context, retentionDays int) error {
 	if retentionDays < 1 {
 		retentionDays = 90
 	}
-	if _, err := s.pool.Exec(ctx, `
-		DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)`, retentionDays); err != nil {
-		return fmt.Errorf("store: prune sessions: %w", err)
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)`, retentionDays); err != nil {
+			return fmt.Errorf("store: prune sessions: %w", err)
+		}
+		return pruneChunks(ctx, tx, retentionDays)
+	}); err != nil {
+		return err
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM web_cache WHERE expires_at < now()`); err != nil {
 		return fmt.Errorf("store: prune web cache: %w", err)

@@ -46,9 +46,9 @@ In v0.8.0 only the main agent starts scouts, through its `scout` tool. Add a cha
 
 In the v0.8.0 measurement (`docs/performance.md`, 18 lookup runs on the local llama.cpp server, 9 with agents on) the `scout` tool was offered in every agents-on run and the model called it in none. Tune the `scout` tool description and the system prompt guidance on when to start scouts (broad, independent searches), then measure again on the local llama.cpp server with the same method: same questions plus at least one broad question, three runs each, medians and raw values.
 
-## v0.9: host-keyed remote consent
+## Scouts on another remote host
 
-The remote-model consent is one decision per process (`corestate.RemoteDecision`): an answer given for one host also covers another. v0.8.0 works around it for scouts by limiting `agents.model` to the main model's host or a loopback or private host. Key the decision by host, so a scout (or a fast model) on another public host asks its own question, and then lift the scout host rule.
+The remote-model consent is one decision per host (`corestate.RemoteDecision`). `agents.model` is still limited to the main model's host or a loopback or private host, because a scout never asks a question. Let the parent turn ask for the scout's host first, then lift that rule.
 
 ## v0.9: writer agents
 
@@ -56,4 +56,4 @@ Scouts are read-only. Agents that edit files or run mutating commands need confl
 
 ## v0.9.0: persist the effort preset per session
 
-`/set effort` and the web composer's Effort select are kept in memory: a restart, `/new` in another process or a reloaded page starts again at `medium`. Store the preset on the session row (a new nullable column, so a migration), return it in the session detail, and let the page and the REPL restore it when a session is continued. Agent names (`/agents rename`) are in memory too and could be stored on `agent_runs` the same way.
+`/set effort` and the web composer's Effort select are kept in memory: a restart, `/new` in another process or a reloaded page starts again at `medium`. Store the preset on the session row (a new nullable column, so a migration), return it in the session detail, and let the page and the REPL restore it when a session is continued. Agent names are already stored, in the `name` column of `agent_runs` (migration 0021).

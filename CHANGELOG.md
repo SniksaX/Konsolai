@@ -1,4 +1,13 @@
-## v0.9.0 (in progress)
+## Unreleased
+
+### Changed
+- Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
+
+### Fixed
+- Two projects that contain the same file (two clones, a vendored copy) can both index and recall it. Before, only the first one stored it, and the other was marked as indexed with nothing to recall. Run `/index` once in each project that was missing files.
+- A model's `thinking_mode` and `reasoning_effort` apply from startup. They were left out of requests until the model was changed or chosen again.
+
+## v0.9.0
 
 ### Added
 - Agent names: `agent_started` and `agent_ended` carry `name` (omitted when empty). A scout's default name comes from its task (two or three words, slug style, unique in the session, masked first), else its id. Rename one with `/agents rename <id> <name>` or `POST /api/turns/{id}/agents/{agent}/rename`; the id stays the key everywhere. A finished scout's name and effort are stored with its run, so `/agents` and a reloaded page show them after a restart. `/agents` adds a NAME column when a scout has a name.

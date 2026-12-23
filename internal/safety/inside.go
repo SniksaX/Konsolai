@@ -9,8 +9,7 @@ var ErrOutsideRoot = fmt.Errorf("outside the project")
 // a location outside the project root and the extra roots (named or plan
 // roots). It is stricter than CheckCommandPaths, which lets a read-only
 // segment read anywhere the user can; scouts use it to stay inside the
-// project. Like the sensitive-file check, expansions and globs the shell
-// resolves itself are not judged, only literal paths and a glob's parent.
+// project. A path that cannot be resolved ahead of time is refused.
 func (g *Guard) CheckReadInside(cmd, dir string) error {
 	if g == nil {
 		return nil
@@ -19,12 +18,12 @@ func (g *Guard) CheckReadInside(cmd, dir string) error {
 		dir = g.Base()
 	}
 	for _, seg := range SplitSegments(cmd) {
-		for _, p := range readTargets(seg) {
-			raw, err := g.resolveRaw(p, dir)
-			if err != nil {
-				return fmt.Errorf("safety: read %s: %w", p, err)
-			}
-			if !g.InsideAllowed(raw) {
+		targets, unresolved := g.readTargets(seg, dir)
+		if unresolved {
+			return fmt.Errorf("safety: read %s: %w", seg, ErrOutsideRoot)
+		}
+		for _, p := range targets {
+			if !g.InsideAllowed(p) {
 				return fmt.Errorf("safety: read %s: %w", p, ErrOutsideRoot)
 			}
 		}

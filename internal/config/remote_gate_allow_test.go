@@ -51,7 +51,7 @@ func TestRemoteCallPolicyAllowRemoteConsentsNonInteractive(t *testing.T) {
 	if prompts != 0 {
 		t.Fatalf("--allow-remote asked the confirmation %d times", prompts)
 	}
-	asked, agreed, _ := rt.Remote().Snapshot()
+	asked, agreed, _ := rt.Remote().Snapshot(allowRemoteHost)
 	if !asked || !agreed {
 		t.Fatalf("consent not remembered: asked=%v agreed=%v", asked, agreed)
 	}
@@ -81,7 +81,7 @@ func TestRemoteCallPolicyWithoutAllowRemoteRefusesNonInteractive(t *testing.T) {
 	if prompts != 0 {
 		t.Fatalf("the non-interactive refusal prompted %d times", prompts)
 	}
-	asked, agreed, _ := rt.Remote().Snapshot()
+	asked, agreed, _ := rt.Remote().Snapshot(allowRemoteHost)
 	if asked || agreed {
 		t.Fatalf("the refusal remembered a decision: asked=%v agreed=%v", asked, agreed)
 	}
@@ -135,7 +135,7 @@ func TestRemoteCallPolicyAllowRemoteCannotOverridePrivacy(t *testing.T) {
 	if prompts != 0 {
 		t.Fatalf("privacy refusal asked %d times", prompts)
 	}
-	if asked, agreed, _ := rt.Remote().Snapshot(); asked || agreed {
+	if asked, agreed, _ := rt.Remote().Snapshot(allowRemoteHost); asked || agreed {
 		t.Fatalf("privacy refusal remembered a decision: asked=%v agreed=%v", asked, agreed)
 	}
 }

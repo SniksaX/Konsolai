@@ -141,7 +141,7 @@ func TestR24OneShotRemoteGateIgnoresAssumeYes(t *testing.T) {
 	if !config.IsRemoteRefusal(err) {
 		t.Fatalf("remote refusal %q is not classified for exit code 6", err)
 	}
-	asked, agreed, _ := config.Runtime().Remote().Snapshot()
+	asked, agreed, _ := config.Runtime().Remote().Snapshot(config.URLHost(profile.Models[model].Endpoint))
 	if asked || agreed {
 		t.Fatalf("the non-interactive --yes path remembered a remote decision (asked=%v agreed=%v)", asked, agreed)
 	}

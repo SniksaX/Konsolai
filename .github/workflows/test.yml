@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [dev, prod]
   push:
-    branches: [prod]
+    branches: [dev, prod]
     tags: ["v*"]
 
 permissions:

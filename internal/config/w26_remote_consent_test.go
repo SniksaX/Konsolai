@@ -58,7 +58,7 @@ func TestW26EOFWithoutAnAnswerIsNotRemembered(t *testing.T) {
 	if !strings.Contains(err.Error(), "this run cannot read an answer (stdin is not a terminal)") {
 		t.Fatalf("EOF refusal is not the non-interactive message: %v", err)
 	}
-	if asked, agreed, _ := rt.Remote().Snapshot(); asked || agreed {
+	if asked, agreed, _ := rt.Remote().Snapshot(allowRemoteHost); asked || agreed {
 		t.Fatalf("an unanswerable EOF was remembered: asked=%v agreed=%v", asked, agreed)
 	}
 	// A later run that can answer is still asked.

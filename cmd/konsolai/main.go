@@ -268,16 +268,16 @@ func run() int {
 		}
 	}
 	mem := memory.NewGuard(st, func(err error) {
-		line := storeDisabledStatusLine(config.DisableLine(prof.Database.URL, err))
-		trace.Error("store", "guard disabled the store", "line", line, "error", err)
+		line := config.DisableLine(prof.Database.URL, err)
+		var paused *config.HistoryPausedError
+		if !errors.As(err, &paused) {
+			line = storeDisabledStatusLine(line)
+		}
+		trace.Error("store", "guard stopped the store", "line", line, "error", err)
 		fmt.Fprintln(os.Stderr, ui.Dim(line))
 	})
 	mem.SetIsolatedTimeout(prof.IsolatedTimeout())
-	if s := mem.Store(); s != nil {
-		if err := s.PruneIfDue(ctx, prof.Memory.RetentionDays); err != nil {
-			mem.Fail(err)
-		}
-	}
+	pruneHistory(ctx, mem.Service(), prof.Memory.RetentionDays, os.Stderr)
 	// Dead-owner startup cleanup: one shared session/store function closes the
 	// sessions a dead process left active, so a crash never leaves a session
 	// "active" forever. Best-effort: it logs one line and the run continues.
@@ -604,6 +604,22 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetModelName(name)
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
+	c.SetThinkingMode(m.ChatThinking())
+	c.SetReasoningEffort(m.ChatReasoningEffort())
+}
+
+// pruneHistory applies the retention at startup. A failure is only reported:
+// the prune runs again at the next start and the history stays on.
+func pruneHistory(ctx context.Context, svc interface {
+	PruneIfDue(context.Context, int) error
+}, days int, errw io.Writer) {
+	if svc == nil {
+		return
+	}
+	if err := svc.PruneIfDue(ctx, days); err != nil && ctx.Err() == nil {
+		trace.Error("store", "prune failed", "error", err)
+		fmt.Fprintln(errw, "konsolai: old history was not cleaned up:", err)
+	}
 }
 
 // storeDisabledStatusLine is the one TUI status-bar line shown when the store

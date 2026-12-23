@@ -135,7 +135,7 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 	}
 
 	decision := remoteDecision()
-	asked, agreed, tokens := decision.Snapshot()
+	asked, agreed, tokens := decision.Snapshot(host)
 	declineHint := ""
 	if decision.CommandHint() {
 		declineHint = "; run /remote allow to reset"
@@ -160,7 +160,7 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 	// and only a non-interactive run needs it. A TTY still asks explicitly, and
 	// the "asked" branch above keeps an earlier decline authoritative.
 	if allowRemote && !decision.Interactive() {
-		decision.Remember(true)
+		decision.Remember(host, true)
 		return nil
 	}
 	if !decision.Interactive() {
@@ -176,12 +176,12 @@ func (c Config) remoteCallErrorConsent(role, model string, assumeYes, allowRemot
 				// decline.
 				return newRemoteRefusal("config: model %q is remote (%s); this run cannot read an answer (stdin is not a terminal); pass --allow-remote to send prompts to %s, or set privacy.allow_remote", model, host, host)
 			}
-			decision.Remember(false)
+			decision.Remember(host, false)
 			return newRemoteRefusal("config: remote confirmation got no answer; remote use declined for this process%s", declineHint)
 		}
 		return fmt.Errorf("config: remote confirmation: %w", err)
 	}
-	decision.Remember(okAsk)
+	decision.Remember(host, okAsk)
 	if !okAsk {
 		return newRemoteRefusal("config: remote use declined; model %q (%s) is refused for this process%s", model, host, declineHint)
 	}

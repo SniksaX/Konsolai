@@ -69,6 +69,44 @@
     },
     {
       "id": "5",
+      "event": "model_status",
+      "data": {
+        "data": {
+          "elapsed_ms": 0,
+          "phase": "waiting_first_token",
+          "tokens": 0
+        },
+        "type": "model_status",
+        "version": 1
+      }
+    },
+    {
+      "id": "6",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "label": "thinking",
+          "on": true
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "7",
+      "event": "busy",
+      "data": {
+        "data": {
+          "id": "answer",
+          "on": false
+        },
+        "type": "busy",
+        "version": 1
+      }
+    },
+    {
+      "id": "8",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -82,7 +120,7 @@
       }
     },
     {
-      "id": "6",
+      "id": "9",
       "event": "stream_closed",
       "data": {
         "exit_code": 6,

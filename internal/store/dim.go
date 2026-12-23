@@ -112,6 +112,9 @@ func (s *Store) ResetEmbeddingDim(ctx context.Context, dim int) error {
 			return fmt.Errorf("store: reset embedding dim: %w", err)
 		}
 	}
+	if err := applyChunkKey(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO meta (key, value) VALUES ('rag', 'ready')
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`); err != nil {
 		return fmt.Errorf("store: reset embedding dim: %w", err)

@@ -257,10 +257,21 @@ func fallback(request string, inRepo bool) Decision {
 		d.Intent = Lookup
 	case q:
 		d.Intent = Answer
+	case shortUnknown(request):
+		// "merci" or "continue": an answer can still escalate to a tool turn.
+		d.Intent = Answer
 	default:
 		d.Intent = Act
 	}
 	return d
+}
+
+// maxShortWords is the length of a message treated as a reaction or follow-up.
+const maxShortWords = 4
+
+// shortUnknown reports a few words that name no known action.
+func shortUnknown(request string) bool {
+	return len(strings.Fields(request)) <= maxShortWords && !hasWord(fold(request), defaultVerbs)
 }
 
 func Schema() json.RawMessage { return decisionSchema }

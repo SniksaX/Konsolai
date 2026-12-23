@@ -152,13 +152,13 @@ Remote use is allowed by default and gated by three keys:
 | `privacy.remote_roles` | `main`, `fast` | roles that may point at a remote model; empty means no restriction |
 | `privacy.session_token_cap` | `0` | stop remote calls after this many tokens; `0` = off |
 
-The first remote call in a process asks once on the terminal:
+The first call to each remote host in a process asks once on the terminal:
 
 ```
 this sends your prompts and file contents to api.openai.com [y/N]:
 ```
 
-In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for the rest of the process: an agreed remote model is not asked again, and a decline refuses every remote model until the process exits. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
+In the REPL the question opens in the normal editor, so history, arrows and paste work; Ctrl+C and Ctrl+D count as no. In a one-shot run the answer is read from stdin, so the question is only asked when stdin is actually a terminal (a terminal on stdout or stderr is not enough: the answer could never be read there). The remote-model confirmation is never skipped by `--yes` or `/yes`: when the run cannot read an answer it refuses the remote model before sending anything and before printing a question (the configured privacy setting and the explicit `--allow-remote` entry flag are the only non-interactive exemptions), and when stdin is a terminal it asks the explicit y/N question. Only `y` or `yes` agrees, and the answer is remembered for that host for the rest of the process: an agreed host is not asked again, a decline refuses every model on that host until the process exits, and another host asks its own question. The cap adds the token usage each remote call reports; once the total passes it, the next remote call stops with a `privacy.session_token_cap` error.
 
 A non-interactive run (cron, CI, a script) cannot answer that question, so it refuses the remote model before sending anything. To opt in explicitly for that process, pass the root flag `--allow-remote`; it is a command-line flag, not a config key:
 

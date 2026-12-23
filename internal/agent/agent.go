@@ -316,9 +316,6 @@ type Config struct {
 	// ToolChoiceMode is named, required or auto for a forced tool. Empty is
 	// named, the local-server default.
 	ToolChoiceMode string
-	// ReasoningHeadroom is added to the output cap for a reasoning model, so
-	// its reasoning tokens do not consume the whole answer budget.
-	ReasoningHeadroom int
 	// AnswerPanel frames the final answer on a TTY; JSONMaxLines caps JSON.
 	AnswerPanel  bool
 	JSONMaxLines int
@@ -663,7 +660,6 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), planProgressSpec())
 		}
 		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-		maxTok += cfg.ReasoningHeadroom
 		if err != nil {
 			return err
 		}
@@ -764,7 +760,6 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			label = "thinking"
 			_, maxTok, elide, err = cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
-			maxTok += cfg.ReasoningHeadroom
 			if err != nil {
 				return err
 			}

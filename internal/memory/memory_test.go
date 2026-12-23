@@ -95,14 +95,14 @@ func TestRecorderBestEffort(t *testing.T) {
 	if disabled != 1 {
 		t.Fatalf("disabled %d", disabled)
 	}
-	if !f.closed {
-		t.Fatal("want close on disable")
+	if f.closed {
+		t.Fatal("a failed write must pause the store, not close it")
 	}
 	if err := rec.Message(context.Background(), llm.Message{Role: llm.RoleUser, Content: "y"}); err != nil {
 		t.Fatal(err)
 	}
 	if disabled != 1 {
-		t.Fatal("disable once")
+		t.Fatal("report once")
 	}
 }
 
@@ -175,7 +175,7 @@ func TestFailIgnoresCancel(t *testing.T) {
 	rec := NewRecorder(g, "s", "")
 	_ = rec.Message(context.Background(), llm.Message{Content: "x"})
 	if n != 1 {
-		t.Fatalf("real error should disable, n=%d", n)
+		t.Fatalf("real error should be reported, n=%d", n)
 	}
 }
 

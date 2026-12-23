@@ -23,17 +23,15 @@ const (
 )
 
 type webFetchTool struct {
-	cache  WebCache
-	client *http.Client
-	onWeb  func(url, title, text string)
-	busy   Busy
+	cache WebCache
+	onWeb func(url, title, text string)
+	busy  Busy
 }
 
 func newWebFetch(cache WebCache, onWeb func(url, title, text string)) *webFetchTool {
 	return &webFetchTool{
-		cache:  cache,
-		client: &http.Client{Timeout: webFetchTimeout},
-		onWeb:  onWeb,
+		cache: cache,
+		onWeb: onWeb,
 	}
 }
 
@@ -54,12 +52,14 @@ type webFetchArgs struct {
 }
 
 type webFetchAction struct {
-	cache  WebCache
-	client *http.Client
-	url    string
-	kind   ActionKind
-	onWeb  func(url, title, text string)
-	busy   Busy
+	cache WebCache
+	url   string
+	host  string
+	kind  ActionKind
+	// privateOK says the host was already private when the question was asked.
+	privateOK bool
+	onWeb     func(url, title, text string)
+	busy      Busy
 }
 
 var fetchAllowSuffixes = []string{
@@ -148,7 +148,7 @@ func (t *webFetchTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("tools: web_fetch: url must be an absolute http or https URL")
 	}
-	return &webFetchAction{cache: t.cache, client: t.client, url: u.String(), kind: classifyFetchURL(u), onWeb: t.onWeb, busy: t.busy}, nil
+	return &webFetchAction{cache: t.cache, url: u.String(), host: u.Hostname(), kind: classifyFetchURL(u), privateOK: hostPrivate(u.Hostname()), onWeb: t.onWeb, busy: t.busy}, nil
 }
 
 func (a *webFetchAction) Summary() string  { return "fetch " + a.url }
@@ -164,7 +164,7 @@ func (a *webFetchAction) Run(ctx context.Context) (Result, error) {
 		defer stop()
 	}
 	if title, text, ok := a.cache.Get(ctx, a.url); ok {
-		out := formatFetched(title, text)
+		out := wrapWebPage(a.url, formatFetched(title, text))
 		return Result{Output: out, Meta: formatSize(int64(len(out))) + " cached", Bytes: len(out), Lines: strings.Count(out, "\n")}, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)
@@ -172,7 +172,7 @@ func (a *webFetchAction) Run(ctx context.Context) (Result, error) {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
 	req.Header.Set("User-Agent", "konsolai")
-	resp, err := a.client.Do(req)
+	resp, err := a.httpClient().Do(req)
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
@@ -195,7 +195,7 @@ func (a *webFetchAction) Run(ctx context.Context) (Result, error) {
 	if a.onWeb != nil && strings.TrimSpace(text) != "" {
 		a.onWeb(a.url, title, text)
 	}
-	out := formatFetched(title, text)
+	out := wrapWebPage(a.url, formatFetched(title, text))
 	return Result{Output: out, Meta: formatSize(int64(len(out))), Bytes: len(out), Lines: strings.Count(out, "\n")}, nil
 }
 

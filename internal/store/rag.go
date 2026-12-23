@@ -94,7 +94,7 @@ func (s *Store) InsertChunk(ctx context.Context, in ChunkIn) (bool, error) {
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO memory_chunks (profile, project_id, source, ref, content, content_hash, embedding)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::vector)
-		ON CONFLICT (profile, source, content_hash) DO NOTHING
+		ON CONFLICT (profile, source, COALESCE(project_id, 0), content_hash) DO NOTHING
 		RETURNING id`,
 		in.Profile, in.ProjectID, in.Source, in.Ref, in.Content, hash, VectorLiteral(in.Embedding),
 	).Scan(&id)
@@ -260,7 +260,7 @@ func (s *Store) PersistCodeFile(ctx context.Context, profile string, projectID i
 		err := tx.QueryRow(ctx, `
 			INSERT INTO memory_chunks (profile, project_id, source, ref, content, content_hash, embedding)
 			VALUES ($1, $2, $3, $4, $5, $6, $7::vector)
-			ON CONFLICT (profile, source, content_hash) DO NOTHING
+			ON CONFLICT (profile, source, COALESCE(project_id, 0), content_hash) DO NOTHING
 			RETURNING id`,
 			profile, projectID, "code", in.Ref, in.Content, hash, VectorLiteral(in.Embedding),
 		).Scan(&id)

@@ -124,6 +124,8 @@ type Client struct {
 	probeTimeout       time.Duration
 	remoteProbeTimeout time.Duration
 	thinkingMode       string
+	reasoningHeadroom  int
+	reasoningKnown     bool
 	reasoningEffort    string
 	// hookMu guards the optional per-turn hooks (pre-request policy, usage
 	// observer) and the last reasoning fallback note. The web frontend shares
@@ -1020,6 +1022,11 @@ type ChatOptions struct {
 	// chat_template_kwargs receive it as thinking_budget. Others get it
 	// added to MaxTokens.
 	ThinkingBudget int
+	// ReasoningRetryTokens is the smallest total cap of the one retry after a
+	// reply that was all reasoning. 0 keeps the cap plus the headroom.
+	ReasoningRetryTokens int
+	// reasoningRetry marks that retry.
+	reasoningRetry bool
 	// Trace observes one completed model call (F9 deeper trajectory). It is
 	// called once per successful completion, after the response is read; a nil
 	// callback disables the measurement. It must never affect the call result.
@@ -1412,6 +1419,23 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 				}
 			}
 		}
+		if errors.Is(err, ErrReasoningTruncated) && !opts.reasoningRetry {
+			sent := c.outputTokens(msgs, tools, opts, false)
+			if !opts.Thinking || !c.sendThinkKwargs {
+				// A local server told to think says nothing about the default.
+				c.llmPolicy().MarkReasons(toolChoiceKey(c.baseURL, c.ModelID()))
+			}
+			if c.outputTokens(msgs, tools, opts, true) > sent {
+				// No answer text was shown: retry once with room to reason.
+				if hook := c.usageObserver(); hook != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+					hook(usage)
+				}
+				opts.reasoningRetry = true
+				attempt--
+				skipWait = true
+				continue
+			}
+		}
 		if hook := c.usageObserver(); hook != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
 			hook(usage)
 		}
@@ -1648,10 +1672,7 @@ func (c *Client) completeAttempt(ctx context.Context, msgs []Message, tools []To
 	if err != nil {
 		return Message{}, Usage{}, err, false
 	}
-	maxTok := opts.MaxTokens
-	if opts.Thinking && opts.ThinkingBudget > 0 && !c.sendThinkKwargs {
-		maxTok += opts.ThinkingBudget
-	}
+	maxTok := c.outputTokens(msgs, tools, opts, opts.reasoningRetry)
 	reqBody := chatRequest{
 		Model:         model,
 		Messages:      payloadMessages(msgs, len(tools) > 0),
