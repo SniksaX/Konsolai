@@ -1,3 +1,12 @@
+## Unreleased
+
+### Changed
+- Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
+
+### Fixed
+- Two projects that contain the same file (two clones, a vendored copy) can both index and recall it. Before, only the first one stored it, and the other was marked as indexed with nothing to recall. Run `/index` once in each project that was missing files.
+- A model's `thinking_mode` and `reasoning_effort` apply from startup. They were left out of requests until the model was changed or chosen again.
+
 ## v0.9.0
 
 ### Added
