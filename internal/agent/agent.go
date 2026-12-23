@@ -109,12 +109,8 @@ func recordWrittenFile(guard *safety.Guard, state *runState, display string) {
 	if display == "" {
 		return
 	}
-	abs := filepath.FromSlash(display)
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(guard.Base(), abs)
-	}
-	abs = safety.ResolvePhysical(abs)
-	if abs == "" {
+	abs, err := guard.ResolvePath(display)
+	if err != nil {
 		return
 	}
 	state.written[abs] = display
@@ -556,7 +552,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		cfg.Guard.AllowPlanFiles(state.planFiles)
 	}
 	if state.planApproved {
-		cfg.setBoxPlan(state.planFiles)
+		cfg.Box.SetPlan(state.planFiles)
 	}
 	st := Stats{Pricing: cfg.Pricing, Serving: cfg.Serving}
 	st.RouterTime = cfg.RouterTime
@@ -1122,6 +1118,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			approvedAll := false
 			accessRunsWritten := false
+			planNote := ""
 			if outside && cfg.Approve == "in_plan" && kind == tools.Mutating {
 				reason := "outside the plan"
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: reason})
@@ -1191,10 +1188,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 								break
 							}
 						}
-						d, reason, err = cfg.askAccess(ctx, action, access)
-						if d == interaction.Reject && reason == nobodyToAsk {
-							state.refused = true
-						}
+						d, reason, err = cfg.askAccess(ctx, state, action, access)
 					} else if writeOutsideDisplay != "" || previewWarnsOutsideProject(preview) {
 						// WEB-33b: an approval whose card warns "outside the project"
 						// must ALWAYS ask: it takes the same never-auto question as a
@@ -1267,7 +1261,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
-							cfg.setBoxPlan(state.planFiles)
+							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
+								return err
+							}
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 							startPlanProgress(cfg, state, action)
 						}
@@ -1288,7 +1284,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
-							cfg.setBoxPlan(state.planFiles)
+							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
+								return err
+							}
 							cfg, specs = offerPlannedTools(cfg, specs, state.planTools)
 							startPlanProgress(cfg, state, action)
 						}
@@ -1424,7 +1422,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				result, err = action.Run(liveCtx)
 				if errors.Is(err, tools.ErrNeedsAccess) {
 					// Only git shows that late that the sandbox cannot do it.
-					d, reason, aerr := cfg.askAccess(ctx, action, accessQuestion(action))
+					d, reason, aerr := cfg.askAccess(ctx, state, action, accessQuestion(action))
 					switch {
 					case aerr != nil:
 						return aerr
@@ -1435,8 +1433,10 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						result, err = action.Run(liveCtx)
 					default:
 						decision = "rejected"
-						state.refused = state.refused || reason == nobodyToAsk
-						result, err = tools.Result{Output: "user rejected: " + accessQuestion(action) + " " + reason, IsError: true,
+						if reason == "" {
+							reason = accessQuestion(action)
+						}
+						result, err = tools.Result{Output: "user rejected: " + reason, IsError: true,
 							Meta: "rejected", ErrorLine: approvalRefusedReason(reason)}, nil
 					}
 				}
@@ -1446,12 +1446,18 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 			var kept []sandbox.Change
 			if err == nil {
-				var note string
+				note := planNote
 				var kerr error
-				if kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action); note != "" {
+				if kind != tools.Plan {
+					kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
+				}
+				if note != "" {
 					result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
 				}
 				if kerr != nil {
+					// The user stopped at a question about one file. The command ran,
+					// and other files may already be in the project.
+					cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
 					return kerr
 				}
 			}
@@ -1609,11 +1615,11 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.serviceHintAsked = true
 					if asker, ok := cfg.Confirmer.(ServiceHintConfirmer); ok {
 						cmd, _ := commandOf(action)
-						decision, herr := asker.ConfirmServiceHint(cmd, hostPort)
+						hint, herr := asker.ConfirmServiceHint(cmd, hostPort)
 						if herr != nil {
 							return herr
 						}
-						switch decision {
+						switch hint {
 						case ServiceHintStop:
 							return ErrAborted
 						case ServiceHintRetry:
@@ -1631,6 +1637,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							}
 							again, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
+								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, again)
 								return kerr
 							}
 							if note != "" {
