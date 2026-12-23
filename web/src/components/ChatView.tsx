@@ -23,6 +23,8 @@ import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsS
 import { createLiveState, planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, turnOutcomeLabel } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
+import { groupNumbers } from "../answer";
+import { parseUnifiedDiff } from "../diff";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { shouldStickToBottom } from "../layout";
 import type { TurnSummary } from "../turnSummary";
@@ -36,6 +38,7 @@ import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import "../styles.css";
 import { CommandResults } from "./CommandResultView";
 import { CollapsibleText } from "./CollapsibleText";
+import { DiffBlock } from "./DiffBlock";
 import { TurnView } from "./TurnView";
 import type { TurnViewProps } from "./TurnView";
 import { TodoPanel } from "./TodoPanel";
@@ -134,6 +137,8 @@ export interface ChatViewProps {
   readonly effort?: EffortPreset;
   readonly onEffortChange?: (effort: EffortPreset) => void;
   readonly history: HistoryMode;
+  /** The badge text when shell commands run without the sandbox, or "". */
+  readonly sandbox?: string;
   readonly onSend: (text: string, model: string) => void;
   readonly onStop: () => void;
   /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
@@ -313,6 +318,8 @@ const QUESTION_TAG: Record<string, string> = {
   undo_confirm: "Undo file changes",
   sensitive_write: "Code-running write",
   run_written_file: "Run a written file",
+  host_command: "Needs more access",
+  keep_files: "Keep files",
 };
 
 // A plan_approval question shows the plan grid only when it approves THIS
@@ -560,6 +567,92 @@ export function ClarifyCard({
   );
 }
 
+/** KeepFilesCard asks which groups of files, changed outside the plan, to keep. */
+function KeepFilesCard({
+  question,
+  answering,
+  onAnswer,
+}: {
+  readonly question: Question;
+  readonly answering: boolean;
+  readonly onAnswer: (decision: Decision, text?: string) => void;
+}): React.ReactElement {
+  const safe = readQuestionLoose(question);
+  const groups = safe.options ?? [];
+  const [checked, setChecked] = React.useState<Record<number, boolean>>({});
+  const numbers = groupNumbers(groups.map((_, index) => checked[index] === true));
+  return (
+    <section className="card card--question card--pending card--clarify" role="group" aria-label="Keep files" aria-busy={answering}>
+      <p className="card__waiting" role="status">
+        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
+      </p>
+      <header className="card__header">
+        <span className="tag tag--ask">Keep files</span>
+        <h2>{safe.title.length > 0 ? safe.title : "Keep these files?"}</h2>
+      </header>
+      <ul className="clarify-options">
+        {groups.map((group, index) => (
+          <li key={`${index}-${group}`}>
+            <label className="clarify-option">
+              <input
+                type="checkbox"
+                checked={checked[index] === true}
+                disabled={answering}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  const on = event.target.checked;
+                  setChecked((previous) => ({ ...previous, [index]: on }));
+                }}
+              />
+              <span>{group}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {safe.detail.length > 0 ? (
+        <div className="question-preview">
+          <span className="question-preview__label muted">files</span>
+          <CollapsibleText text={safe.detail} label="files" bodyClassName="card__detail card__detail--scroll" maxLines={12} />
+        </div>
+      ) : null}
+      <p className="card__note">
+        <IconWarning /> This question is never answered automatically, even with approve-all.
+      </p>
+      <div className="question-actions">
+        <button
+          type="button"
+          className="button button--primary"
+          disabled={answering || numbers.length === 0}
+          onClick={() => {
+            onAnswer("keep_some", numbers);
+          }}
+        >
+          Keep selected
+        </button>
+        <button
+          type="button"
+          className="button button--outline"
+          disabled={answering}
+          onClick={() => {
+            onAnswer("approve");
+          }}
+        >
+          Keep all
+        </button>
+        <button
+          type="button"
+          className="button button--ghost"
+          disabled={answering}
+          onClick={() => {
+            onAnswer("reject");
+          }}
+        >
+          Keep nothing
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function QuestionCard({
   question,
   plan,
@@ -576,6 +669,9 @@ function QuestionCard({
   if (question.kind === "clarify") {
     return <ClarifyCard question={question} answering={answering} onAnswer={onAnswer} onCancel={onCancel} />;
   }
+  if (question.kind === "keep_files") {
+    return <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
   // Defensive read: a malformed or unknown-kind question still renders a
   // generic card with a heading and its offered choices instead of throwing.
   const safe = readQuestionLoose(question);
@@ -586,7 +682,7 @@ function QuestionCard({
     (choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0,
   );
   const localService = isLocalServiceQuestion({ kind, title, detail, choices });
-  const neverAuto = kind === "sensitive_write" || kind === "run_written_file";
+  const neverAuto = kind === "sensitive_write" || kind === "run_written_file" || kind === "host_command";
   const tag = localService
     ? "Local service"
     : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
@@ -595,6 +691,7 @@ function QuestionCard({
   const safePlan = readPlan(plan);
   const matchedPlan =
     kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
+  const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write";
   return (
     <section className="card card--question card--pending" role="group" aria-label={tag} aria-busy={answering}>
@@ -669,7 +766,9 @@ function QuestionCard({
           </ul>
         </div>
       ) : null}
-      {detail.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
+      {isDiff ? (
+        <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
+      ) : detail.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
         <div className="question-preview">
           <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
           <CollapsibleText text={numbered ? numberedPreview(detail) : detail} label="preview" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} />
@@ -793,6 +892,7 @@ function StatsFooter({
   stats,
   session,
   history,
+  sandbox,
   outcome,
   turnActive,
   liveCounts,
@@ -800,6 +900,7 @@ function StatsFooter({
   readonly stats: TurnStats | null;
   readonly session: SessionDetail | null;
   readonly history: HistoryMode;
+  readonly sandbox: string;
   readonly outcome: TurnOutcome | null;
   readonly turnActive: boolean;
   readonly liveCounts: { readonly messages: number; readonly actions: number } | null;
@@ -872,6 +973,11 @@ function StatsFooter({
             title="Sessions live in memory only: messages, tool activity and changes are lost when Konsolai restarts"
           >
             history not saved, lost on restart
+          </span>
+        ) : null}
+        {sandbox.length > 0 ? (
+          <span className="badge badge--warn" title="The model's shell commands run without the sandbox. /doctor says why.">
+            {sandbox}
           </span>
         ) : null}
       </span>
@@ -1417,6 +1523,7 @@ export function ChatView({
   effort,
   onEffortChange,
   history,
+  sandbox = "",
   onSend,
   onStop,
   onAnswer,
@@ -1793,7 +1900,7 @@ export function ChatView({
         {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
       />
       {status !== null ? <StatusBar view={status} {...(onEffortChange !== undefined ? { effort: effort ?? DEFAULT_EFFORT } : {})} /> : null}
-      <StatsFooter stats={stats} session={session} history={history} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
+      <StatsFooter stats={stats} session={session} history={history} sandbox={sandbox} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
     </div>
   );
 }
