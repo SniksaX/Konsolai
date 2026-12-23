@@ -191,6 +191,10 @@ func ownedByRoot(p string) bool {
 	return unix.Lstat(p, &st) == nil && st.Uid == 0
 }
 
+// SystemTool returns the path of a program in the system folders that only
+// root can change, or "".
+func SystemTool(name string) string { return systemTool(name) }
+
 // systemTool finds a program in the system folders. The user's PATH is not
 // used: a file there must not become the sandbox.
 func systemTool(name string) string {
