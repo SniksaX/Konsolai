@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { answerLabel, answerRequest, groupNumbers } from "../src/answer.ts";
 import { changeSummary, mergeLiveFileChanges, readFileChanges } from "../src/diff.ts";
 import { reduceLive, createLiveState, readQuestion } from "../src/live.ts";
-import { mergeSummaryFiles } from "../src/workSummary.ts";
+import { mergeSummaryFiles, openablePath } from "../src/workSummary.ts";
 import type { Question } from "../src/types.ts";
 
 const KEEP = readQuestion({
@@ -68,4 +68,13 @@ test("a folder and a deleted file read the same live and stored", () => {
 test("the files table knows a folder", () => {
   const [folder] = mergeSummaryFiles([{ path: "node_modules", isNew: true, fileCount: 4312 }]);
   assert.equal(folder?.fileCount, 4312);
+});
+
+test("a changed file opens below the session's folder only", () => {
+  assert.equal(openablePath("a.go"), "a.go");
+  assert.equal(openablePath("sub/a.go", "sub"), "a.go");
+  assert.equal(openablePath("sub/sub/a.go", "sub"), "sub/a.go");
+  assert.equal(openablePath("subway/a.go", "sub"), null);
+  assert.equal(openablePath("a.go", "sub"), null);
+  assert.equal(openablePath("/etc/notes"), null);
 });
