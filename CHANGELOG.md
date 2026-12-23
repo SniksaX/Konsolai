@@ -1,4 +1,4 @@
-## v0.9.0 (in progress)
+## v0.9.0
 
 ### Added
 - Agent names: `agent_started` and `agent_ended` carry `name` (omitted when empty). A scout's default name comes from its task (two or three words, slug style, unique in the session, masked first), else its id. Rename one with `/agents rename <id> <name>` or `POST /api/turns/{id}/agents/{agent}/rename`; the id stays the key everywhere. A finished scout's name and effort are stored with its run, so `/agents` and a reloaded page show them after a restart. `/agents` adds a NAME column when a scout has a name.
