@@ -28,6 +28,8 @@ export interface StatusModel {
 }
 
 export interface StatusResponse {
+  /** The badge text when shell commands run without the sandbox; absent otherwise. */
+  readonly sandbox?: string;
   readonly models: readonly StatusModel[];
 }
 
@@ -60,6 +62,8 @@ export interface Bootstrap {
   readonly approval_mode?: ApprovalPolicy;
   /** WEB-30 T2: the runtime store-disabled banner line; absent when healthy. */
   readonly store_warning?: string;
+  /** The badge text when shell commands run without the sandbox; absent otherwise. */
+  readonly sandbox?: string;
   /** True while no config file exists: the page offers the first-run setup. */
   readonly setup_needed?: boolean;
 }
@@ -202,6 +206,8 @@ export interface FileChange {
   readonly removed?: number;
   readonly is_new?: boolean;
   readonly is_deleted?: boolean;
+  /** Set when path is a new folder kept as one change. */
+  readonly file_count?: number;
 }
 
 export interface SessionDetail {
@@ -343,7 +349,9 @@ export type QuestionKind =
   | "undo_confirm"
   | "sensitive_write"
   | "run_written_file"
-  | "clarify";
+  | "clarify"
+  | "host_command"
+  | "keep_files";
 
 /** The wire answer values the core offers; yes/no cover remote and MCP
  * confirmations, which the server maps onto approve/reject. */
@@ -359,7 +367,9 @@ export type Decision =
   | "option_2"
   | "option_3"
   | "option_4"
-  | "skip";
+  | "skip"
+  // Some groups of a keep_files question; text holds their numbers.
+  | "keep_some";
 
 export interface QuestionChoice {
   readonly label: string;
@@ -373,7 +383,7 @@ export interface Question {
   readonly detail: string;
   readonly choices: readonly QuestionChoice[];
   readonly default?: string;
-  /** v0.8.2: the clarifying question's three option texts; absent otherwise. */
+  /** The clarifying question's three option texts, or the groups of a keep_files question. */
   readonly options?: readonly string[];
 }
 
@@ -381,7 +391,7 @@ export interface AnswerRequest {
   readonly question_id: string;
   /** The stable decision id of one offered choice; the label is presentation only. */
   readonly decision: Decision;
-  /** v0.8.2: the typed answer, only with a clarifying question's option_4. */
+  /** The typed answer of a clarifying question's option_4, or the group numbers of keep_some. */
   readonly text?: string;
 }
 
@@ -469,6 +479,8 @@ export interface FileChangedData {
   /** v0.8 R6: live file_changed carries the stored-change fields. */
   readonly is_new?: boolean;
   readonly is_deleted?: boolean;
+  /** Set when path is a new folder kept as one change. */
+  readonly file_count?: number;
   readonly lines_added?: number;
   readonly lines_removed?: number;
   readonly diff?: string;
