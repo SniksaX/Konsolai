@@ -226,7 +226,7 @@ By default, nothing that changes your files runs until you answer y. Build and h
 | Cannot reach the model server | Run `konsolai /doctor`. Check that the endpoint answers `<endpoint>/models`, that it ends in `/v1`, and that the model id exists. In a container, the host is `host.docker.internal`, not `localhost`. |
 | Memory offline | Memory is off when `database.url` is empty, or it disables itself after the first store error and prints one line. Start the local database with `docker compose up -d`, then check `konsolai /doctor`. |
 | Where is the config file? | `konsolai /config path` prints the active path and the resolved path. Order: `--config`, then `KONSOLAI_CONFIG`, then `$XDG_CONFIG_HOME/konsolai/config.yaml` or `~/.config/konsolai/config.yaml`. |
-| Exit code 6 | A write that runs code later, or a run of a file written earlier in the turn, was refused: by `--yes`, by a non-interactive run, or by answering no. Approve it in the REPL, or write the file yourself. |
+| Exit code 6 | A write that runs code later, or a run of a file written earlier in the turn, was refused: by `--yes`, by a non-interactive run, or by answering no. The same code means that `--yes` refused a shell command because it needs the network, or because there is no sandbox here (`/doctor` says why). Approve it in the REPL, write the file yourself, install `bubblewrap`, or set `safety.sandbox: off`. |
 | `the configuration is changed only through /set` | The agent cannot edit the config file. Use `/set` or `/config`. |
 | Something else is wrong | Run `konsolai /doctor` first. Each `✗` line carries the fix it expects. |
 
