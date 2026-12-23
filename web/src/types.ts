@@ -219,6 +219,10 @@ export interface SessionDetail {
   readonly messages: readonly Message[];
   readonly actions: readonly SessionAction[];
   readonly file_changes: readonly FileChange[];
+  /** Older file changes exist and are not in file_changes. */
+  readonly file_changes_more?: boolean;
+  /** The session's folder below the project root, when it is not the root. */
+  readonly folder?: string;
   /** R2: more (older) messages exist before this page. */
   readonly has_more?: boolean;
   /** R2: opaque cursor for the next older page (null on the oldest page). */
