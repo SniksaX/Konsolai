@@ -75,7 +75,7 @@ function countFile(change: FileChange): TurnSummaryFile {
     added: Math.max(0, parsed.added),
     removed: Math.max(0, parsed.removed),
     isNew: change.existed === false,
-    isDeleted: change.existed === true && change.after_hash === null,
+    isDeleted: change.is_deleted === true || (change.existed === true && change.after_hash === null),
   };
 }
 
