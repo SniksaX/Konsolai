@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
@@ -349,6 +348,22 @@ func TestTurnUndoesFilesOutsideTheProject(t *testing.T) {
 	}
 }
 
+// cancelOn cancels the turn when a command prints word.
+type cancelOn struct {
+	*traceSink
+	word   string
+	cancel func()
+	seen   bool
+}
+
+func (c *cancelOn) Emit(e event.Event) {
+	if o, ok := e.(event.ToolOutput); ok && strings.Contains(o.Delta, c.word) {
+		c.seen = true
+		c.cancel()
+	}
+	c.traceSink.Emit(e)
+}
+
 // A cancelled turn keeps nothing of its last command and asks nothing.
 func TestTurnCancelled(t *testing.T) {
 	e := boxEngine(t)
@@ -357,13 +372,13 @@ func TestTurnCancelled(t *testing.T) {
 		b.yes = auto
 		ctx, cancel := context.WithCancel(context.Background())
 		b.ctx = ctx
-		go func() {
-			// The command shows no file outside its box, so the time decides.
-			time.Sleep(1500 * time.Millisecond)
-			cancel()
-		}()
-		b.run(planCall([]string{"a.txt"}, "make"), sh("s1", "echo two > a.txt; echo x > extra.txt; sleep 60"))
+		r := &cancelOn{traceSink: b.sink, word: "both written", cancel: cancel}
+		b.events = r
+		b.run(planCall([]string{"a.txt"}, "make"), sh("s1", "echo two > a.txt; echo x > extra.txt; echo both written; sleep 60"))
 		cancel()
+		if !r.seen {
+			t.Error("the command never ran")
+		}
 		if b.res.ExitCode != 130 {
 			t.Errorf("yes %v: exit %d", auto, b.res.ExitCode)
 		}
@@ -380,7 +395,7 @@ func TestTurnCancelled(t *testing.T) {
 func TestTurnTimeout(t *testing.T) {
 	b := newBoxTurn(t, boxEngine(t))
 	b.run(planCall([]string{"a.txt"}, "make"),
-		matrixCall("s1", "run_shell", `{"cmd":"echo two > a.txt; echo x > extra.txt; sleep 60","timeout_sec":2}`))
+		matrixCall("s1", "run_shell", `{"cmd":"echo two > a.txt; echo x > extra.txt; sleep 60","timeout_sec":5}`))
 	b.want("a.txt", "two\n")
 	b.want("extra.txt", "x\n")
 	if n := len(b.user.of(interaction.KeepFiles)); n != 1 {
