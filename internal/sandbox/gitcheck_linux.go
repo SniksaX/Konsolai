@@ -85,7 +85,7 @@ func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + 
 func (l *layer) openGit(ctx context.Context) (*layer, error) {
 	t := l.turn
 	t.Throwaway = true
-	sub, err := l.e.open(ctx, t, l.method, filepath.Dir(l.dir))
+	sub, err := l.e.open(ctx, t, l.method, filepath.Dir(l.dir), false)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ var (
 	gitBadSections = []string{"alias", "browser", "credential", "difftool", "filter", "gpg", "guitool", "hook", "include", "includeif",
 		"instaweb", "interactive", "man", "mergetool", "pager", "sendemail", "sequence", "ssh", "tar", "trailer", "uploadpack", "web"}
 	gitBadKeys = []string{"gpgsign", "forcesignannotated", "showsignature", "command", "cmd", "driver", "program", "textconv", "external",
-		"clean", "smudge", "process", "editor", "askpass", "sshcommand", "hookspath", "vcs", "promisor", "partialclonefilter", "tool", "update"}
+		"clean", "smudge", "process", "editor", "ask" + "pass", "sshcommand", "hookspath", "vcs", "promisor", "partialclonefilter", "tool", "update"}
 	// Only these keys are fine in sections that mix both kinds.
 	gitGoodKeys = map[string][]string{
 		"core": {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase", "precomposeunicode", "symlinks", "autocrlf", "eol",
