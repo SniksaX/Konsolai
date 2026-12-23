@@ -22,14 +22,14 @@ func TestTwoRuntimesDoNotShareRemoteDecision(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("A ask = %v, %v", ok, err)
 	}
-	a.Remote().Remember(false)
+	a.Remote().Remember("api.example", false)
 	a.Remote().NoteTokens(50)
 
-	asked, agreed, tokens := a.Remote().Snapshot()
+	asked, agreed, tokens := a.Remote().Snapshot("api.example")
 	if !asked || agreed || tokens != 50 {
 		t.Fatalf("A snapshot asked=%v agreed=%v tokens=%d", asked, agreed, tokens)
 	}
-	if asked, agreed, tokens := b.Remote().Snapshot(); asked || agreed || tokens != 0 {
+	if asked, agreed, tokens := b.Remote().Snapshot("api.example"); asked || agreed || tokens != 0 {
 		t.Fatalf("B leaked A's decision: asked=%v agreed=%v tokens=%d", asked, agreed, tokens)
 	}
 
@@ -38,14 +38,14 @@ func TestTwoRuntimesDoNotShareRemoteDecision(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("B ask = %v, %v", ok, err)
 	}
-	b.Remote().Remember(true)
+	b.Remote().Remember("api.example", true)
 	if promptsA.Load() != 1 || promptsB.Load() != 1 {
 		t.Fatalf("prompt counts A=%d B=%d", promptsA.Load(), promptsB.Load())
 	}
-	if _, agreed, _ := b.Remote().Snapshot(); !agreed {
+	if _, agreed, _ := b.Remote().Snapshot("api.example"); !agreed {
 		t.Fatal("B did not remember its allow")
 	}
-	if _, agreed, _ := a.Remote().Snapshot(); agreed {
+	if _, agreed, _ := a.Remote().Snapshot("api.example"); agreed {
 		t.Fatal("A changed after B allowed")
 	}
 }
@@ -79,10 +79,10 @@ func TestRemotePromptHooksAndNilHook(t *testing.T) {
 
 func TestRemoteResetKeepsHooks(t *testing.T) {
 	rt := New(Options{RemotePrompt: func(string) (bool, error) { return true, nil }})
-	rt.Remote().Remember(false)
+	rt.Remote().Remember("api.example", false)
 	rt.Remote().NoteTokens(9)
 	rt.Remote().Reset()
-	asked, agreed, tokens := rt.Remote().Snapshot()
+	asked, agreed, tokens := rt.Remote().Snapshot("api.example")
 	if asked || agreed || tokens != 0 {
 		t.Fatalf("reset snapshot asked=%v agreed=%v tokens=%d", asked, agreed, tokens)
 	}
