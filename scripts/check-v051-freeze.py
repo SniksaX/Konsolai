@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 12 later ones (0010-0021, 21 in all) may only be
+must be untouched, and the 13 later ones (0010-0022, 22 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -246,6 +246,12 @@ def main() -> int:
             # (agent_runs.name, agent_runs.effort, llm_calls.agent); no
             # existing column changes.
             "internal/store/migrations/0021_agent_tasks.sql",
+            # Review finding 5: one approved migration is explicitly pinned
+            # here. It is not additive: it replaces the unique constraint of
+            # memory_chunks by a unique index that includes the project, and
+            # deletes memory_files rows whose chunks another project owns. No
+            # chunk is changed or deleted.
+            "internal/store/migrations/0022_chunk_project_key.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
