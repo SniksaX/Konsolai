@@ -1,0 +1,24 @@
+//go:build !linux
+
+package sandbox
+
+import "context"
+
+// Options configures New.
+type Options struct {
+	// Dir holds the staging layers and the private caches.
+	Dir string
+	// Home is the user's real home folder.
+	Home string
+}
+
+type noEngine struct{}
+
+// New returns an engine that reports no sandbox: only Linux has one.
+func New(Options) Engine { return noEngine{} }
+
+func (noEngine) Status(context.Context) Status {
+	return Status{State: Unsupported, Reason: "the sandbox needs Linux"}
+}
+
+func (noEngine) Open(context.Context, Turn) (Layer, error) { return nil, ErrUnavailable }
