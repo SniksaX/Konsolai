@@ -215,6 +215,7 @@ test("ChatView renders every question kind and every offered choice", () => {
     "undo_confirm",
     "sensitive_write",
     "run_written_file",
+    "host_command",
   ];
   for (const kind of kinds) {
     const html = renderChat({
@@ -1832,7 +1833,7 @@ test("R3 the composer approval selector is per session and explains never-auto",
   const ask = renderChat({ approvalMode: "ask" });
   assert.match(ask, /<option value="ask" selected="">Ask<\/option>/);
   assert.match(ask, /<option value="all_safe">Don&#x27;t ask<\/option>/);
-  assert.match(ask, /never covers code-running writes, written-file runs, remote confirmations or private MCP server consents\./);
+  assert.match(ask, /never covers code-running writes, written-file runs, .*, remote confirmations or private MCP server consents\./);
   const allSafe = renderChat({ approvalMode: "all_safe" });
   assert.match(allSafe, /<option value="all_safe" selected="">Don&#x27;t ask<\/option>/);
   // The never-auto question kinds still render their cards (no auto answer).
@@ -2338,7 +2339,7 @@ test("WEB-24 F8 Don't ask hides auto-answered cards and the plan, never-auto kin
   assert.match(ask, /card--question/);
   const allSafe = renderChat({ approvalMode: "all_safe", question: outside });
   assert.equal(allSafe.includes("card--question"), false);
-  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private"]) {
+  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private", "host_command", "keep_files"]) {
     const card = renderChat({ approvalMode: "all_safe", question: { ...outside, kind } as never });
     assert.match(card, /card--question/, kind);
   }
