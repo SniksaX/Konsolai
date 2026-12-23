@@ -16,7 +16,7 @@ import (
 // --yes and "all" never answer. Before, the code-running write fell back to the
 // ordinary prompt and running a file written this turn was refused unasked.
 func TestWrapperPassesEveryQuestionOn(t *testing.T) {
-	keys := strings.NewReader("yyyy")
+	keys := strings.NewReader("yyyyy")
 	ui.SetKeyReader(func() (byte, error) { return keys.ReadByte() })
 	defer ui.SetKeyReader(nil)
 	var out bytes.Buffer
@@ -33,11 +33,18 @@ func TestWrapperPassesEveryQuestionOn(t *testing.T) {
 	if err != nil || a.Choice != interaction.ChoiceApprove {
 		t.Fatalf("host command: %+v %v", a, err)
 	}
-	if keys.Len() != 1 {
-		t.Fatalf("%d of 3 questions reached the user", 4-keys.Len())
+	if keys.Len() != 2 {
+		t.Fatalf("%d of 3 questions reached the user", 5-keys.Len())
 	}
 
+	// Piped text leaves the terminal, where the user still answers.
 	c.tty = false
+	defer func(f func() bool) { hasTerminal = f }(hasTerminal)
+	hasTerminal = func() bool { return true }
+	if a, err := c.AskQuestion(context.Background(), interaction.HostCommandQuestion("needs the network", "npm ci")); err != nil || a.Choice != interaction.ChoiceApprove {
+		t.Fatalf("with piped text: %+v %v", a, err)
+	}
+	hasTerminal = func() bool { return false }
 	if _, err := c.AskQuestion(context.Background(), interaction.HostCommandQuestion("needs the network", "npm ci")); !errors.Is(err, agent.ErrNobodyToAsk) {
 		t.Fatalf("without a terminal: %v", err)
 	}
