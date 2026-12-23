@@ -26,6 +26,9 @@ jobs:
     env:
       KONSOLAI_TEST_TIMEOUT_SCALE: "5"
       KONSOLAI_TEST_DOCKER: "1"
+      # The sandbox tests fail, not skip, when this method cannot start here.
+      # The sandbox job below covers the other one.
+      KONSOLAI_TEST_SANDBOX: unshare
     services:
       postgres:
         image: pgvector/pgvector:pg17-trixie@sha256:7a7e9f22015b67edb4bef5c59daeebcd7e74bfa570df6ce60ae01237c8648a84
@@ -49,6 +52,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Set up the shell sandbox
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu blocks unprivileged user namespaces through AppArmor.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Install PDF tools
         run: |
@@ -105,6 +118,42 @@ jobs:
               echo "no retries"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  sandbox:
+    # Both ways to mount the staging layer. The runner's bubblewrap is too old
+    # for --overlay, so the tests run in the image's Debian, which has it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build the sandbox tests
+        run: CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/sandbox.test" ./internal/sandbox
+
+      - name: Attack the sandbox
+        run: |
+          set -euo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          image=$(sed -n 's/^FROM \(debian:[^ ]*\) AS base$/\1/p' Dockerfile)
+          docker build -t sandbox-test - <<EOF
+          FROM ${image}
+          RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap ca-certificates git util-linux
+          EOF
+          # The container's own limits would stop the inner box, so they are off.
+          docker run --rm --user 1000:1000 --env HOME=/tmp \
+            --env KONSOLAI_TEST_SANDBOX=overlay,unshare --env PATH=/usr/local/go/bin:/usr/bin:/bin \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+            --volume "$(go env GOROOT):/usr/local/go:ro" --volume "$RUNNER_TEMP/sandbox.test:/sandbox.test:ro" \
+            --tmpfs /tmp:exec,mode=1777 sandbox-test /sandbox.test -test.v
 
   eval:
     # K4 retrieval gate: deterministic ci mode over the frozen corpus, in a
@@ -252,6 +301,7 @@ jobs:
     env:
       KONSOLAI_TEST_TIMEOUT_SCALE: "10"
       KONSOLAI_TEST_DOCKER: "1"
+      KONSOLAI_TEST_SANDBOX: unshare
     services:
       postgres:
         image: pgvector/pgvector:pg17-trixie@sha256:7a7e9f22015b67edb4bef5c59daeebcd7e74bfa570df6ce60ae01237c8648a84
@@ -275,6 +325,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Set up the shell sandbox
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu blocks unprivileged user namespaces through AppArmor.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Install PDF tools
         run: |
