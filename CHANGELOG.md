@@ -1,9 +1,13 @@
 ## Unreleased
 
+### Added
+- First-run setup in the web page. While no config file exists, `konsolai web` finds local Ollama, llama.cpp and vLLM servers, tests the model you pick, writes the config file on Save and opens the chat on that model without a restart. Skip keeps the built-in defaults.
+
 ### Changed
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
 
 ### Fixed
+- `konsolai web` without a database keeps the session: answers, tool activity, file changes and the Trajectory no longer disappear when the turn ends, and a follow-up question sees the earlier exchange. It is all in memory, bounded, masked like stored history, and lost on restart; the page now says so. The conversation is no longer copied to the local last-session file in this mode. Limits are in docs/web.md.
 - Two projects that contain the same file (two clones, a vendored copy) can both index and recall it. Before, only the first one stored it, and the other was marked as indexed with nothing to recall. Run `/index` once in each project that was missing files.
 - A model's `thinking_mode` and `reasoning_effort` apply from startup. They were left out of requests until the model was changed or chosen again.
 

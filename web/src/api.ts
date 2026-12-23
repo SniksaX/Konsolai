@@ -180,7 +180,12 @@ export interface WebClient {
   getProfiles?(): Promise<unknown>;
   setProfile?(input: { readonly name: string }): Promise<unknown>;
   getModels?(): Promise<unknown>;
-  addModel?(input: { readonly name: string; readonly model: string; readonly endpoint: string }): Promise<unknown>;
+  /** setup: the first-run save; it creates the config file and goes live. */
+  addModel?(input: { readonly name: string; readonly model: string; readonly endpoint: string; readonly setup?: true }): Promise<unknown>;
+  /** First-run setup: the local model servers that answer. */
+  setupServers?(): Promise<unknown>;
+  /** First-run setup: ask one detected model for a short reply. */
+  testSetupModel?(input: { readonly server: string; readonly model: string }): Promise<unknown>;
   updateModel?(name: string, patch: Readonly<Record<string, unknown>>): Promise<unknown>;
   deleteModel?(name: string): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
@@ -619,7 +624,18 @@ export class ApiClient implements WebClient {
     return this.request<unknown>("/api/config/models");
   }
 
-  async addModel(input: { readonly name: string; readonly model: string; readonly endpoint: string }): Promise<unknown> {
+  async setupServers(): Promise<unknown> {
+    return this.request<unknown>("/api/setup/servers");
+  }
+
+  async testSetupModel(input: { readonly server: string; readonly model: string }): Promise<unknown> {
+    return this.request<unknown>("/api/setup/test", {
+      method: "POST",
+      body: JSON.stringify({ server: input.server, model: input.model }),
+    });
+  }
+
+  async addModel(input: { readonly name: string; readonly model: string; readonly endpoint: string; readonly setup?: true }): Promise<unknown> {
     return this.request<unknown>("/api/config/models", {
       method: "POST",
       body: JSON.stringify(input),

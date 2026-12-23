@@ -428,7 +428,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 		r.Ingest.EnqueueTurn(projectID, req.Text, answer, sessionID, title, 0)
 	}
-	if mem.Service() == nil {
+	if mem.Service() == nil && !mem.InMemory() {
 		title := req.Text
 		if utf8.RuneCountInString(title) > 80 {
 			title = string([]rune(title)[:80])

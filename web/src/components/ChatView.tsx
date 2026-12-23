@@ -866,7 +866,14 @@ function StatsFooter({
             <IconClock /> {formatTokens(stats.prompt_tokens)} prompt
           </React.Fragment>
         ) : null}
-        {history === "not-saved" ? <span className="badge badge--warn">history not saved</span> : null}
+        {history === "not-saved" ? (
+          <span
+            className="badge badge--warn"
+            title="Sessions live in memory only: messages, tool activity and changes are lost when Konsolai restarts"
+          >
+            history not saved, lost on restart
+          </span>
+        ) : null}
       </span>
     </footer>
   );

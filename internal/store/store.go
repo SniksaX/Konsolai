@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -611,15 +610,7 @@ func (s *Store) NextSeq(ctx context.Context, sessionID string) (int, error) {
 func (s *Store) AppendMessage(ctx context.Context, sessionID string, seq int, m Message) error {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
-	content := redact.String(m.Content)
-	var calls []byte
-	if len(m.ToolCalls) > 0 {
-		calls = redact.JSON(m.ToolCalls)
-	}
-	tok := m.TokenEstimate
-	if tok == 0 {
-		tok = (len(content) + len(calls)) / 4
-	}
+	m = MaskMessage(m)
 	var toolCallID *string
 	if m.ToolCallID != "" {
 		toolCallID = &m.ToolCallID
@@ -627,7 +618,7 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID string, seq int, m 
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, token_estimate, cwd)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
-		sessionID, seq, m.Role, content, nullableJSON(calls), toolCallID, tok, m.CWD)
+		sessionID, seq, m.Role, m.Content, nullableJSON(m.ToolCalls), toolCallID, m.TokenEstimate, m.CWD)
 	if err != nil {
 		storeWriteError("messages", "append", err)
 		return fmt.Errorf("store: append message: %w", err)
@@ -842,61 +833,22 @@ func (s *Store) ListFileChangesPage(ctx context.Context, sessionID string, limit
 func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
-	args := a.Args
-	if len(args) == 0 {
-		args = []byte("{}")
+	row, full, err := MaskAction(a)
+	if err != nil {
+		storeWriteError("actions", "insert", err)
+		return err
 	}
-	args = redact.JSON(args)
-	if !json.Valid(args) {
-		// Tool arguments can be arbitrary model text. Postgres jsonb rejects
-		// invalid JSON (22P02), so store the redacted text as a JSON string.
-		quoted, err := json.Marshal(redact.String(string(a.Args)))
-		if err != nil {
-			storeWriteError("actions", "insert", err)
-			return fmt.Errorf("store: record action args: %w", err)
-		}
-		args = quoted
+	var reason, toolCallID *string
+	if row.RejectReason != "" {
+		reason = &row.RejectReason
 	}
-	out := clipString(redact.String(a.Output), maxOutput)
-	full := a.FullOutput
-	if full == "" {
-		full = a.Output
+	if row.ToolCallID != "" {
+		toolCallID = &row.ToolCallID
 	}
-	full = clipString(redact.String(full), maxFullOutput)
-	var reason *string
-	if a.RejectReason != "" {
-		r := redact.String(a.RejectReason)
-		reason = &r
-	}
-	meta := redact.String(a.Meta)
-	var startedAt *time.Time
-	if !a.StartedAt.IsZero() {
-		started := a.StartedAt.UTC()
-		startedAt = &started
-	}
-	var toolCallID *string
-	if a.ToolCallID != "" {
-		id := a.ToolCallID
-		toolCallID = &id
-	}
-	// A shell run that timed out or whose command could not start must not look
-	// like "exit not recorded" next to the normal exit codes: record the shell
-	// conventions 124 (timeout) and 127 (command not found / could not execute).
-	exitCode := a.ExitCode
-	if a.Tool == "run_shell" && a.IsError {
-		switch {
-		case strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") && (exitCode == nil || *exitCode < 0):
-			code := 124
-			exitCode = &code
-		case exitCode == nil && (a.Decision == "auto" || a.Decision == "approved" || a.Decision == "approved_all"):
-			code := 127
-			exitCode = &code
-		}
-	}
-	_, err := s.pool.Exec(ctx, `
+	_, err = s.pool.Exec(ctx, `
 		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id, exit_code)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		a.SessionID, a.Seq, a.Tool, args, a.Kind, a.Decision, reason, a.IsError, meta, int(a.Duration/time.Millisecond), out, full, startedAt, toolCallID, exitCode)
+		a.SessionID, row.Seq, row.Tool, row.Args, row.Kind, row.Decision, reason, row.IsError, row.Meta, row.DurationMS, row.Output, full, row.StartedAt, toolCallID, row.ExitCode)
 	if err != nil {
 		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
@@ -905,26 +857,13 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 }
 
 func (s *Store) RecordFileChange(ctx context.Context, c FileChangeIn) error {
-	diffText := redact.String(c.Diff)
-	var before []byte
-	var beforeHash *string
-	var blocked *string
-	switch {
-	case redact.SensitivePath(c.Path):
-		reason := "sensitive file"
-		blocked = &reason
-	case c.ExistedBefore && len(c.Before) > maxBefore:
-		reason := "too large"
-		blocked = &reason
-	case c.ExistedBefore:
-		if masked := redact.String(string(c.Before)); masked != string(c.Before) {
-			reason := "redacted content"
-			blocked = &reason
-			break
-		}
-		before = c.Before
-		h := sha256Hex(c.Before)
-		beforeHash = &h
+	row := MaskFileChange(c)
+	var beforeHash, blocked *string
+	if row.BeforeHash != "" {
+		beforeHash = &row.BeforeHash
+	}
+	if row.UndoBlocked != "" {
+		blocked = &row.UndoBlocked
 	}
 	// The query timeout starts after the redaction above: masking a large diff
 	// is CPU work, not database time.
@@ -933,7 +872,7 @@ func (s *Store) RecordFileChange(ctx context.Context, c FileChangeIn) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO file_changes (session_id, seq, path, existed_before, before_content, before_hash, after_hash, diff, undo_blocked)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		c.SessionID, c.Seq, c.Path, c.ExistedBefore, before, beforeHash, c.AfterHash, diffText, blocked)
+		row.SessionID, row.Seq, row.Path, row.ExistedBefore, row.BeforeContent, beforeHash, row.AfterHash, row.Diff, blocked)
 	if err != nil {
 		storeWriteError("file_changes", "insert", err)
 		return fmt.Errorf("store: record file change: %w", err)

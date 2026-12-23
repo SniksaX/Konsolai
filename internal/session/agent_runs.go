@@ -28,10 +28,19 @@ func (p *Postgres) ListAgentRuns(ctx context.Context, sessionID string) ([]store
 	return s.ListAgentRuns(ctx, sessionID)
 }
 
-// RecordAgentRun appends one scout run for an in-memory session. The memory
-// backend keeps no action rows, so the run keeps its tool call id and no
-// parent action id.
+// memoryAgentRun masks a run like the store and bounds its texts.
+func memoryAgentRun(run store.AgentRun) store.AgentRun {
+	run = store.MaskAgentRun(run)
+	run.Task, run.Summary = clipText(run.Task, maxTextBytes), clipText(run.Summary, maxTextBytes)
+	run.Error, run.Transcript = clipText(run.Error, maxTextBytes), ownJSON(run.Transcript)
+	return run
+}
+
+// RecordAgentRun appends one scout run for an in-memory session. In-memory
+// actions have no row id, so the run keeps its tool call id and no parent
+// action id.
 func (m *Memory) RecordAgentRun(_ context.Context, sessionID string, run store.AgentRun) (int64, error) {
+	run = memoryAgentRun(run)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -46,12 +55,12 @@ func (m *Memory) RecordAgentRun(_ context.Context, sessionID string, run store.A
 		id = runs[len(runs)-1].ID + 1
 	}
 	run.ID, run.ParentActionID = id, nil
-	run.Transcript = append([]byte(nil), run.Transcript...)
 	runs = append(runs, run)
 	if len(runs) > memoryAgentRunCap {
 		runs = append([]store.AgentRun(nil), runs[len(runs)-memoryAgentRunCap:]...)
 	}
 	m.agentRuns[sessionID] = runs
+	m.settle(sessionID, false)
 	return id, nil
 }
 
@@ -86,6 +95,7 @@ func (p *Postgres) UpdateAgentRunTranscript(ctx context.Context, sessionID strin
 
 // UpdateAgentRunTranscript updates one in-memory scout run in place.
 func (m *Memory) UpdateAgentRunTranscript(_ context.Context, sessionID string, turn int, agent string, run store.AgentRun) error {
+	run = memoryAgentRun(run)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -103,7 +113,7 @@ func (m *Memory) UpdateAgentRunTranscript(_ context.Context, sessionID string, t
 		return nil
 	}
 	stored := runs[index]
-	stored.Transcript = append([]byte(nil), run.Transcript...)
+	stored.Transcript = run.Transcript
 	stored.TokensIn, stored.TokensOut = run.TokensIn, run.TokensOut
 	stored.Status, stored.Summary, stored.Error = run.Status, run.Summary, run.Error
 	if run.EndedAt != nil {
@@ -116,5 +126,8 @@ func (m *Memory) UpdateAgentRunTranscript(_ context.Context, sessionID string, t
 		stored.Effort = run.Effort
 	}
 	runs[index] = stored
+	if _, ok := m.sessions[sessionID]; ok {
+		m.settle(sessionID, false)
+	}
 	return nil
 }

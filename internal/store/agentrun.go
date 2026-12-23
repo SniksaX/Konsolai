@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/SniksaX/Konsolai/internal/redact"
 )
 
 // AgentRun is one stored read-only scout (v0.8) behind a parent "scout" tool
@@ -52,10 +50,7 @@ func (s *Store) RecordAgentRun(ctx context.Context, sessionID string, run AgentR
 	}
 	// The task, summary and error are masked here whatever the caller passed,
 	// like a message or an action, before the query timeout starts.
-	run.Task = redact.String(run.Task)
-	run.Summary = redact.String(run.Summary)
-	run.Error = redact.String(run.Error)
-	run.Name = redact.String(run.Name)
+	run = MaskAgentRun(run)
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	if model := run.Model; len(model) > 200 {
@@ -138,8 +133,7 @@ func (s *Store) UpdateAgentRunTranscript(ctx context.Context, sessionID string, 
 	if sessionID == "" {
 		return fmt.Errorf("store: update agent run: empty session")
 	}
-	run.Summary = redact.String(run.Summary)
-	run.Error = redact.String(run.Error)
+	run = MaskAgentRun(run)
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	tag, err := s.pool.Exec(ctx, `

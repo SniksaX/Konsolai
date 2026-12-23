@@ -60,6 +60,8 @@ export interface Bootstrap {
   readonly approval_mode?: ApprovalPolicy;
   /** WEB-30 T2: the runtime store-disabled banner line; absent when healthy. */
   readonly store_warning?: string;
+  /** True while no config file exists: the page offers the first-run setup. */
+  readonly setup_needed?: boolean;
 }
 
 export interface SessionSummary {

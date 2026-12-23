@@ -29,6 +29,10 @@ func (m *Memory) UpdateAgentTask(_ context.Context, sessionID string, task store
 
 // RecordAgentTask records one task for an in-memory session.
 func (m *Memory) RecordAgentTask(_ context.Context, sessionID string, task store.AgentTask) (int64, error) {
+	task = store.MaskAgentTask(task)
+	task.Title, task.Brief = clipText(task.Title, maxTextBytes), clipText(task.Brief, maxTextBytes)
+	task.Acceptance = clipText(task.Acceptance, maxTextBytes)
+	task.Targets, task.DependsOn = ownJSON(task.Targets), ownJSON(task.DependsOn)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.check(); err != nil {
@@ -44,7 +48,8 @@ func (m *Memory) RecordAgentTask(_ context.Context, sessionID string, task store
 	}
 	task.ID = next
 	tasks = append(tasks, task)
-	m.agentTasks[sessionID] = tasks
+	m.agentTasks[sessionID] = newest(tasks, maxAgentTasksPerSession)
+	m.settle(sessionID, false)
 	return next, nil
 }
 

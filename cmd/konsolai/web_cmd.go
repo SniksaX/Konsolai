@@ -12,14 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/SniksaX/Konsolai/internal/app"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
@@ -114,13 +115,18 @@ func runWebCommand(args []string) int {
 		"model", profile.MainModelID(), "approval", approvalName, "history", history)
 	var storeWarningMu sync.Mutex
 	storeWarning := ""
-	mem := memory.NewGuard(st, func(err error) {
+	onStoreFail := func(err error) {
 		line := config.DisableLine(profile.Database.URL, err)
 		storeWarningMu.Lock()
 		storeWarning = line
 		storeWarningMu.Unlock()
 		trace.Error("store", "guard stopped the store", "line", line, "error", err)
-	})
+	}
+	// Turns record into the service the page reads, database or not.
+	mem := memory.NewGuardService(svc, onStoreFail)
+	if st != nil {
+		mem = memory.NewGuard(st, onStoreFail)
+	}
 	mem.SetOnResume(func() {
 		storeWarningMu.Lock()
 		storeWarning = ""
@@ -128,25 +134,6 @@ func runWebCommand(args []string) int {
 	})
 	mem.SetIsolatedTimeout(profile.IsolatedTimeout())
 	pruneHistory(ctx, mem.Service(), profile.Memory.RetentionDays, os.Stderr)
-	client := llm.New(profile.MainEndpoint(), profile.MainModelID())
-	applyModelOptions(client, profile, profile.Roles.Main)
-	client.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
-	client.SetThinkKwargs(profile.MainThinking())
-	if profile.Main().Context > 0 {
-		client.PinContext(profile.Main().Context)
-	}
-	client.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
-	var fastClient *llm.Client
-	if profile.FastOn() {
-		fastClient = llm.NewFast(profile.FastEndpoint(), profile.FastModelID())
-		applyModelOptions(fastClient, profile, profile.Roles.Fast)
-		fastClient.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
-		fastClient.SetThinkKwargs(profile.FastThinking())
-		if fm, ok := profile.FastModel(); ok && fm.Context > 0 {
-			fastClient.PinContext(fm.Context)
-		}
-		fastClient.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
-	}
 	// Concurrent turns each have their own page interactor. The remote-use
 	// decision is one process decision (corestate.Runtime), so the question of
 	// whichever running turn is reachable answers it; the runtime remembers the
@@ -173,10 +160,6 @@ func runWebCommand(args []string) int {
 		return web.RemotePrompt(ask)(host)
 	}
 	rt := corestate.New(corestate.Options{RemotePrompt: remoteAsk, RemoteInteractive: func() bool { return true }})
-	client.SetRuntime(rt)
-	if fastClient != nil {
-		fastClient.SetRuntime(rt)
-	}
 	// The private MCP-server confirmation reaches the page through the same
 	// interactor as the plan questions; turn.Runner rebinds the hook per turn.
 	var mcpRT *turn.MCPRuntime
@@ -186,39 +169,17 @@ func runWebCommand(args []string) int {
 		mcpRT = m
 		defer mcpRT.Close()
 	}
-	// A page-selected model gets its own client; the endpoint and key stay in
-	// this entry, the runner only names the model. Clients are cached for the
-	// process and the runner attaches the corestate runtime per turn.
-	var modelMu sync.Mutex
-	modelClients := map[string]*llm.Client{}
-	modelClient := func(name string) (*llm.Client, error) {
-		modelMu.Lock()
-		defer modelMu.Unlock()
-		if c, ok := modelClients[name]; ok {
-			return c, nil
-		}
-		m, ok := profile.Models[name]
-		if !ok {
-			return nil, fmt.Errorf("unknown model %q", name)
-		}
-		c := llm.New(m.Endpoint, m.Model)
-		applyModelOptions(c, profile, name)
-		c.SetIdleTimeout(time.Duration(profile.LLM.IdleTimeoutSeconds) * time.Second)
-		c.SetThinkKwargs(m.ThinkingKwargs)
-		if m.Context > 0 {
-			c.PinContext(m.Context)
-		}
-		c.SetRetry(profile.LLM.Retries, time.Duration(profile.LLM.RetryWaitMS)*time.Millisecond)
-		modelClients[name] = c
-		return c, nil
+	build := func(profile config.Profile) *webCore {
+		return newWebCore(app.WebStarterOptions{
+			Profile: profile, Config: configSvc, Mem: mem, Runtime: rt, MCPRuntime: mcpRT,
+			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
+		})
 	}
-	webStarterOptions := app.WebStarterOptions{
-		Profile: profile, Config: configSvc, Client: client, FastClient: fastClient, Mem: mem,
-		Runtime: rt, MCPRuntime: mcpRT, ModelClient: modelClient,
-		Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
-	}
-	startTurn := app.WebStarter(webStarterOptions)
-	startAgentTurn := app.AgentStarter(webStarterOptions)
+	// Everything built from the profile sits behind one pointer: the first-run
+	// setup replaces it once, after it wrote the config file. Database, MCP and
+	// approval settings cannot change there, so they stay as started.
+	var core atomic.Pointer[webCore]
+	core.Store(build(profile))
 	// The page command API runs only Data-class commands from the same registry
 	// the terminal dispatches. The Env writers are discarded and the interactor
 	// is the non-interactive policy: a command question is refused instead of
@@ -226,7 +187,7 @@ func runWebCommand(args []string) int {
 	// reachable from the route.
 	commandEnv := func(context.Context) *commands.Env {
 		return &commands.Env{
-			Profile: profile, Cwd: filepath.Clean(cwd), Version: version,
+			Profile: core.Load().profile, Cwd: filepath.Clean(cwd), Version: version,
 			Mem: mem, ConfigSvc: configSvc,
 			Out: io.Discard, Err: io.Discard,
 			Interactor: interaction.NewNonInteractive(false),
@@ -239,6 +200,7 @@ func runWebCommand(args []string) int {
 	// GET /api/status probes the endpoint behind each exposed model name. The
 	// endpoint and key stay in this package; the page only gets the label.
 	statusProbe := func(ctx context.Context, name, model string) llm.ProbeResult {
+		profile := core.Load().profile
 		role := profile.Roles.Main
 		endpoint := profile.MainEndpoint()
 		if strings.EqualFold(strings.TrimSpace(name), "fast") {
@@ -251,20 +213,6 @@ func runWebCommand(args []string) int {
 		c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
 		return c.Probe(ctx)
 	}
-	models := []web.Model{{
-		Name:   "main",
-		Model:  profile.MainModelID(),
-		Remote: config.URLIsRemote(profile.MainEndpoint()),
-		Status: "checking",
-	}}
-	if ep := strings.TrimSpace(profile.FastEndpoint()); ep != "" {
-		models = append(models, web.Model{
-			Name:   "fast",
-			Model:  profile.FastModelID(),
-			Remote: config.URLIsRemote(ep),
-			Status: "checking",
-		})
-	}
 	approval := strings.TrimSpace(profile.Agent.Approve)
 	if approval == "" {
 		approval = "ask"
@@ -274,6 +222,7 @@ func runWebCommand(args []string) int {
 	web.ConfigureConfig(web.ConfigWiring{
 		Service: configSvc,
 		Probe: func(ctx context.Context, name string, m config.Model) llm.ProbeResult {
+			profile := core.Load().profile
 			c := llm.New(m.Endpoint, m.Model)
 			applyModelOptions(c, profile, name)
 			c.SetProbeTimeout(profile.ProbeTimeout())
@@ -290,16 +239,30 @@ func runWebCommand(args []string) int {
 			Version:     version,
 			History:     history,
 			Approval:    approval,
-			Models:      models,
+			Models:      webModelRows(profile),
 			StatusProbe: statusProbe,
 			Commands:    &web.CommandsOptions{Registry: commands.Default(), Env: commandEnv},
 			ProjectID: func(ctx context.Context, dir string) *int64 {
 				return turn.UpsertProject(ctx, mem, dir)
 			},
-			Port:           *port,
-			MaxTurns:       *maxTurns,
-			StartTurn:      startTurn,
-			StartAgentTurn: startAgentTurn,
+			Port:     *port,
+			MaxTurns: *maxTurns,
+			StartTurn: func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
+				return core.Load().startTurn(ctx, req, sink, ask)
+			},
+			StartAgentTurn: func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
+				return core.Load().startAgentTurn(ctx, req)
+			},
+			Setup: &web.SetupOptions{
+				Test: func(ctx context.Context, m config.Model) error {
+					return testSetupModel(ctx, core.Load().profile, m)
+				},
+				Reload: func(cfg config.Config) []web.Model {
+					mcpRT.UseProfile(cfg)
+					core.Store(build(cfg))
+					return webModelRows(cfg)
+				},
+			},
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()

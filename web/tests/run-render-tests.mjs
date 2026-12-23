@@ -27,6 +27,7 @@ const entries = [
   ["render_group5.test.tsx", "tests/render_group5.test.tsx", "render_group5.test.mjs"],
   ["render_v083_fixes.test.tsx", "tests/render_v083_fixes.test.tsx", "render_v083_fixes.test.mjs"],
   ["render_v090.test.tsx", "tests/render_v090.test.tsx", "render_v090.test.mjs"],
+  ["render_setup.test.tsx", "tests/render_setup.test.tsx", "render_setup.test.mjs"],
 ];
 
 let exitCode = 0;

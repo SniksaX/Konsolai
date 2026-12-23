@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/SniksaX/Konsolai/internal/redact"
 )
 
 // AgentTask is one task a lead hands to an agent (v0.9.0, migration 0021).
@@ -43,9 +41,7 @@ func (s *Store) RecordAgentTask(ctx context.Context, sessionID string, task Agen
 	if sessionID == "" {
 		return 0, fmt.Errorf("store: record agent task: empty session")
 	}
-	task.Title = redact.String(task.Title)
-	task.Brief = redact.String(task.Brief)
-	task.Acceptance = redact.String(task.Acceptance)
+	task = MaskAgentTask(task)
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	var id int64

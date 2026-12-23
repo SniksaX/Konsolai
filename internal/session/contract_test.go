@@ -365,8 +365,8 @@ func TestMemoryConcurrentAppends(t *testing.T) {
 	}
 }
 
-// TestMemoryBackendIsNotUsedByEntryPoints keeps the in-memory backend an
-// explicit test/frontend choice: no entry point may silently select it.
+// TestMemoryBackendIsNotUsedByEntryPoints keeps the in-memory backend a choice
+// of `konsolai web` alone: no other entry point may silently select it.
 func TestMemoryBackendIsNotUsedByEntryPoints(t *testing.T) {
 	for _, dir := range []string{"../../cmd/konsolai", "../../internal/repl"} {
 		entries, err := os.ReadDir(dir)

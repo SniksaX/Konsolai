@@ -1,0 +1,112 @@
+/* First-run setup screen (components/SetupScreen.tsx). Colours come from the
+   palette variables only. */
+
+.setup {
+  display: grid;
+  place-items: start center;
+  height: 100dvh;
+  padding: 6vh 20px 40px;
+  overflow-y: auto;
+}
+
+.setup__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(600px, 100%);
+  padding: 28px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.setup__panel h1 {
+  font-size: 20px;
+}
+
+.setup__panel p {
+  margin: 0;
+}
+
+.setup__status:empty {
+  display: none;
+}
+
+.setup__error {
+  color: var(--bad);
+}
+
+.setup__server {
+  max-height: 40vh;
+  margin: 0;
+  padding: 8px 14px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.setup__server legend {
+  padding: 0 6px;
+  font-weight: 600;
+}
+
+.setup__model {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.setup__model span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+}
+
+.setup__commands {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.setup__commands dd {
+  margin: 4px 0 0;
+}
+
+.setup__commands code {
+  display: block;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.setup__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.setup__manual summary {
+  cursor: pointer;
+}
+
+.setup__manual-form {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin-top: 12px;
+}
+
+.setup__manual-form .field {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+
+.setup__manual-form .field input {
+  width: 100%;
+}
