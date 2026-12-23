@@ -10,9 +10,8 @@ import (
 var (
 	reCommandSub = regexp.MustCompile(`\$\(`)
 	reHeredoc    = regexp.MustCompile(`<<`)
-	reSedWrite   = regexp.MustCompile(`(?:^|[;\n])\s*w\s+\S+|/w(?:\s|$)`)
-	reSedQuotedW = regexp.MustCompile(`['"]w\s+\S+`)
 	reAwkSystem  = regexp.MustCompile(`(?i)system\s*\(`)
+	reParamOp    = regexp.MustCompile(`\$\{(?:[^A-Za-z_]|\w+[^\w}])`)
 	reAssign     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 )
 
@@ -23,6 +22,11 @@ func IsReadOnlyCommand(cmd string) bool {
 		return false
 	}
 	if strings.Contains(cmd, "`") || reCommandSub.MatchString(cmd) || reHeredoc.MatchString(cmd) {
+		return false
+	}
+	// Process substitution runs a command; ANSI-C quotes and ${...} operators
+	// can build a word the flag check does not see.
+	if strings.Contains(cmd, "<(") || strings.Contains(cmd, "$'") || reParamOp.MatchString(cmd) {
 		return false
 	}
 	if hasBadRedirect(cmd) || hasBareAmpersand(cmd) || hasSubshellAssignment(cmd) {
@@ -91,156 +95,152 @@ func SegmentBinary(seg string) string {
 	return ""
 }
 
+// systemBinDirs are the only directories a command may be named from; any other
+// path runs that file, whatever its name is.
+var systemBinDirs = map[string]bool{
+	"/bin": true, "/usr/bin": true, "/usr/local/bin": true, "/sbin": true, "/usr/sbin": true,
+}
+
 func isReadOnlySegment(seg string) bool {
-	seg = strings.TrimSpace(seg)
-	if seg == "" {
+	words, ok := quotedWords(seg)
+	if !ok || len(words) == 0 {
 		return false
 	}
-	words := strings.Fields(seg)
-	if len(words) == 0 {
+	raw := strings.Fields(seg)[0]
+	cmd := words[0].text
+	if raw != cmd || reAssign.MatchString(cmd) {
 		return false
 	}
-	if reAssign.MatchString(words[0]) {
-		return false
+	if strings.Contains(cmd, "/") {
+		if !systemBinDirs[filepath.Dir(cmd)] {
+			return false
+		}
+		cmd = filepath.Base(cmd)
 	}
-	cmd := filepath.Base(words[0])
-	args := words[1:]
+	if cmd == "[" || cmd == "[[" {
+		return words[len(words)-1].text == map[string]string{"[": "]", "[[": "]]"}[cmd]
+	}
+	if anyFlagReaders[cmd] {
+		return true
+	}
+	args := make([]string, 0, len(words)-1)
+	for _, w := range words[1:] {
+		// The shell can turn these words into an option the check never sees.
+		if w.mayBecomeFlag() {
+			return false
+		}
+		args = append(args, w.text)
+	}
+	if len(args) == 1 && hasName(versionOnly[cmd], args[0]) {
+		return true
+	}
+	if _, ok := flagReaderSubs[cmd]; ok {
+		return subcommandOK(cmd, args)
+	}
 	switch cmd {
-	case "true", "false":
-		return true
-	case "test":
-		return true
-	case "[":
-		return words[len(words)-1] == "]"
-	case "[[":
-		return words[len(words)-1] == "]]"
-	case "ls", "pwd", "cat", "head", "tail", "wc", "file", "stat", "du", "df", "free",
-		"uname", "whoami", "id", "hostname", "date", "uptime", "which", "whereis", "type",
-		"env", "printenv", "echo", "ps", "pgrep", "ss", "lsof", "ip", "dig", "nslookup",
-		"grep", "rg", "tree", "sort", "uniq", "cut", "tr", "jq", "diff", "cmp",
-		"md5sum", "sha256sum", "realpath", "readlink", "basename", "dirname",
-		"journalctl", "desktop-file-validate", "dpkg-query":
-		return true
-	case "xargs":
-		return false
 	case "find":
 		return findOK(args)
 	case "awk":
-		return !reAwkSystem.MatchString(seg)
+		return awkOK(args)
 	case "sed":
-		return sedOK(args, seg)
+		return sedOK(args)
+	case "date":
+		return dateOK(args)
 	case "command":
-		return len(args) > 0 && args[0] == "-v"
+		return commandOK(args)
 	case "ping":
 		return hasDashC(args)
-	case "systemctl":
-		return firstSub(args) == "status"
+	case "ip":
+		return ipOK(args)
 	case "docker":
 		return dockerOK(args)
 	case "git":
 		return gitOK(args)
 	case "go":
 		return goOK(args)
-	case "node":
-		return nodeOK(args)
-	case "npm":
-		return npmOK(args)
-	case "pnpm":
-		return pnpmOK(args)
-	case "python3":
-		return hasWord(args, "--version")
-	case "pip":
-		sub := firstSub(args)
-		return sub == "list" || sub == "show"
-	case "cargo", "rustc":
-		return hasWord(args, "--version")
-	case "pacman":
-		return pacmanOK(args)
-	case "yay", "paru":
-		return aurOK(args)
+	case "pacman", "yay", "paru":
+		return queryOK(args, rePacmanQuery, "")
 	case "dpkg":
 		return dpkgOK(args)
 	case "rpm":
 		return rpmOK(args)
 	case "flatpak":
-		sub := firstSub(args)
-		return sub == "list" || sub == "info"
+		return len(args) > 0 && (args[0] == "list" || args[0] == "info")
 	case "snap":
-		return firstSub(args) == "list"
-	case "apt":
-		sub := firstSub(args)
-		return sub == "list" || sub == "show" || sub == "policy"
+		return len(args) > 0 && args[0] == "list"
 	case "xdg-mime":
-		return firstSub(args) == "query"
-	default:
-		return false
+		return len(args) > 0 && args[0] == "query"
 	}
-}
-
-func findOK(args []string) bool {
-	for _, w := range args {
-		switch {
-		case w == "-delete", w == "-exec", w == "-execdir", w == "-ok":
-			return false
-		case strings.HasPrefix(w, "-fprint"):
-			return false
-		}
+	if spec, ok := flagReaders[cmd]; ok {
+		_, ok := spec.parse(args)
+		return ok
 	}
-	return true
-}
-
-func sedOK(args []string, seg string) bool {
-	for _, w := range args {
-		if w == "-i" || (strings.HasPrefix(w, "-i") && len(w) > 2) {
-			return false
-		}
-	}
-	return !reSedWrite.MatchString(seg) && !reSedQuotedW.MatchString(seg)
+	return false
 }
 
 func dockerOK(args []string) bool {
-	switch firstSub(args) {
-	case "ps", "images", "logs", "inspect":
-		return true
-	default:
+	return len(args) > 0 && hasName("ps images logs inspect", args[0])
+}
+
+// gitWriteFlags are accepted by the diff family; git also takes any unique
+// prefix of a long option, so a shortened spelling counts.
+var gitWriteFlags = []string{"output", "ext-diff", "textconv", "upload-pack", "exec"}
+
+func gitWriteFlag(w string) bool {
+	name, _, _ := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+	if !strings.HasPrefix(w, "--") || name == "" {
 		return false
 	}
+	for _, f := range gitWriteFlags {
+		if strings.HasPrefix(f, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func gitOK(args []string) bool {
-	sub := firstSub(args)
-	rest := afterSub(args, sub)
+	for len(args) > 0 && hasName("--no-pager -P --no-optional-locks", args[0]) {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	sub, rest := args[0], args[1:]
+	for _, w := range rest {
+		if gitWriteFlag(w) {
+			return false
+		}
+	}
 	switch sub {
 	case "status", "log", "diff", "show", "ls-files", "blame",
 		"ls-tree", "show-ref", "for-each-ref", "rev-list", "rev-parse",
-		"describe", "shortlog", "ls-remote", "merge-base", "name-rev":
+		"describe", "shortlog", "merge-base", "name-rev":
 		return true
+	case "ls-remote":
+		return gitLsRemoteOK(rest)
 	case "cat-file":
-		return hasWord(args, "-p") || hasWord(args, "-t") || hasWord(args, "-s")
+		return hasWord(rest, "-p") || hasWord(rest, "-t") || hasWord(rest, "-s")
 	case "branch":
 		return gitBranchListOK(rest)
 	case "tag":
 		return gitTagListOK(rest)
-	case "stash":
-		return firstSub(rest) == "list"
+	case "stash", "worktree":
+		return len(rest) > 0 && rest[0] == "list"
 	case "config":
 		return gitConfigReadOK(rest)
-	case "worktree":
-		return firstSub(rest) == "list"
 	case "remote":
-		return hasWord(args, "-v") || hasWord(args, "--verbose")
+		return len(rest) == 1 && (rest[0] == "-v" || rest[0] == "--verbose")
 	default:
 		return false
 	}
 }
 
-func afterSub(args []string, sub string) []string {
-	for i, w := range args {
-		if w == sub {
-			return args[i+1:]
-		}
-	}
-	return nil
+// gitLsRemoteOK accepts a configured remote name only: a URL sends a request
+// of the model's choice, and a path runs upload-pack there.
+func gitLsRemoteOK(args []string) bool {
+	use, ok := flagSpec{short: "hqt", long: "heads tags branches refs quiet symref exit-code get-url", maxArgs: -1}.parse(args)
+	return ok && (len(use.args) == 0 || !strings.ContainsAny(use.args[0], ":/"))
 }
 
 func gitBranchListOK(args []string) bool {
@@ -252,8 +252,10 @@ func gitBranchListOK(args []string) bool {
 			continue
 		}
 		switch w {
-		case "-a", "-r", "-v", "-vv", "-l", "--list", "--show-current":
+		case "-l", "--list":
 			sawList = true
+			continue
+		case "-a", "-r", "-v", "-vv", "--show-current":
 			continue
 		case "--contains", "--merged", "--no-merged":
 			needVal = true
@@ -263,6 +265,7 @@ func gitBranchListOK(args []string) bool {
 			continue
 		}
 		if gitBranchCombo(w) {
+			sawList = sawList || strings.Contains(w, "l")
 			continue
 		}
 		if strings.HasPrefix(w, "-") {
@@ -317,92 +320,6 @@ func gitConfigReadOK(args []string) bool {
 		}
 	}
 	return false
-}
-
-func dpkgOK(args []string) bool {
-	for _, w := range args {
-		if w == "-l" || w == "-L" || w == "-S" || w == "--list" || w == "--listfiles" || w == "--search" {
-			return true
-		}
-		if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && len(w) > 1 {
-			ok := true
-			for _, r := range w[1:] {
-				if r != 'l' && r != 'L' && r != 'S' {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func rpmOK(args []string) bool {
-	for _, w := range args {
-		if strings.HasPrefix(w, "-q") || strings.HasPrefix(w, "--query") {
-			return true
-		}
-	}
-	return false
-}
-
-func aurOK(args []string) bool {
-	for _, w := range args {
-		if strings.HasPrefix(w, "-Q") || w == "-Ss" || w == "-Si" {
-			return true
-		}
-	}
-	return false
-}
-
-func goOK(args []string) bool {
-	switch firstSub(args) {
-	case "version", "env", "list", "doc":
-		return true
-	default:
-		return false
-	}
-}
-
-func nodeOK(args []string) bool {
-	return hasWord(args, "-v") || hasWord(args, "--version")
-}
-
-func npmOK(args []string) bool {
-	if hasWord(args, "-v") {
-		return true
-	}
-	sub := firstSub(args)
-	return sub == "ls" || sub == "view"
-}
-
-func pnpmOK(args []string) bool {
-	if hasWord(args, "-v") {
-		return true
-	}
-	return firstSub(args) == "ls"
-}
-
-func pacmanOK(args []string) bool {
-	for _, w := range args {
-		if strings.HasPrefix(w, "-Q") || w == "-Ss" || w == "-Si" {
-			return true
-		}
-	}
-	return false
-}
-
-func firstSub(args []string) string {
-	for _, w := range args {
-		if strings.HasPrefix(w, "-") {
-			continue
-		}
-		return w
-	}
-	return ""
 }
 
 func hasWord(args []string, want string) bool {
@@ -535,6 +452,10 @@ func splitIf(cmd string) ([]string, bool) {
 	condStart, thenStart, elseStart := 0, 0, 0
 	stage := 0
 	for _, t := range toks {
+		if stage == 4 {
+			// Anything after fi is not part of the checked branches.
+			return nil, false
+		}
 		switch t.word {
 		case "if":
 			if stage != 0 {
