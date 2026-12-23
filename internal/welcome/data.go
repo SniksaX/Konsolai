@@ -71,6 +71,7 @@ type Data struct {
 	Up          int
 	Total       int
 	MCP         MCPCount // configured and connected MCP servers; zero total hides it
+	Sandbox     string   // warns that commands run without a sandbox; "" hides it
 	Session     Session
 	Recent      []Recent // last 4; empty means no sessions
 	Placeholder string
@@ -137,6 +138,9 @@ type Input struct {
 	// Gather re-queries it for every repaint, so a server that connects after
 	// the first paint updates the line.
 	MCP func() (up, total int)
+	// Sandbox returns the warning about the shell sandbox, or "". It may wait
+	// for the machine check: Gather asks it like a probe.
+	Sandbox func(context.Context) string
 }
 
 // resolveInput fills zero gather budgets from the built-in profile.
@@ -226,6 +230,18 @@ func Gather(ctx context.Context, in Input) (Data, error) {
 	}
 	run(func() { loadGit(probeCtx, in.CWD, g, in.GitTimeout) })
 	run(func() { loadMemory(probeCtx, in, g, now) })
+	if in.Sandbox != nil {
+		run(func() {
+			label := in.Sandbox(probeCtx)
+			if label == "" {
+				return
+			}
+			g.mu.Lock()
+			g.d.Sandbox = label
+			g.mu.Unlock()
+			g.publish(g.take())
+		})
+	}
 
 	done := make(chan struct{})
 	go func() {
