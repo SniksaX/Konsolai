@@ -115,7 +115,7 @@ export function ChangesView({
                   <span className="change-file__path">{change.path}</span>
                   <span className="change-file__summary">{changeSummary(change)}</span>
                   {streaming && livePaths.has(change.path) ? <span className="tag tag--live">live</span> : null}
-                  {!change.existed ? <span className="tag tag--plan">new</span> : null}
+                  {!change.existed && change.fileCount === 0 ? <span className="tag tag--plan">new</span> : null}
                   {change.truncated ? <span className="badge badge--warn">truncated</span> : null}
                   {change.diff === null ? <span className="badge badge--muted">no diff</span> : null}
                 </button>
