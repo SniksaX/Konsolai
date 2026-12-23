@@ -95,9 +95,23 @@ func (p *Prompter) confirm(summary, preview string, force bool) (Decision, strin
 	return p.prompt(summary, preview)
 }
 
+// ConfirmHostCommand asks about one command. It offers no "all", because a yes
+// counts for this command only.
+func (p *Prompter) ConfirmHostCommand(summary, preview string) (Decision, string, error) {
+	return p.promptWith(summary, preview, false)
+}
+
 // prompt renders the historical question and reads one decision. It has no
 // auto-answer path; Confirm/ConfirmForced/ConfirmSensitive decide that first.
 func (p *Prompter) prompt(summary, preview string) (Decision, string, error) {
+	return p.promptWith(summary, preview, true)
+}
+
+func (p *Prompter) promptWith(summary, preview string, all bool) (Decision, string, error) {
+	options, hint := PromptOptions(), "answer y, n, a or q"
+	if !all {
+		options, hint = promptOptionsWithoutAll(), "answer y, n or q"
+	}
 	w := p.writer()
 	BeforeOutput()
 	fmt.Fprintln(w)
@@ -116,15 +130,15 @@ func (p *Prompter) prompt(summary, preview string) (Decision, string, error) {
 	}
 	// Only the options line repeats after a stray key; the summary and preview stay put.
 	for {
-		fmt.Fprint(w, PromptOptions())
+		fmt.Fprint(w, options)
 		b, err := p.nextKey()
 		if err != nil {
 			fmt.Fprintln(w)
 			return 0, "", fmt.Errorf("ui: read prompt: %w", err)
 		}
 		d, ok := decisionFor(b)
-		if !ok {
-			fmt.Fprintln(w, "  "+Current().Warn("answer y, n, a or q"))
+		if !ok || d == ApproveAll && !all {
+			fmt.Fprintln(w, "  "+Current().Warn(hint))
 			continue
 		}
 		if d == ApproveAll {

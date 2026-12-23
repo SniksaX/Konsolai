@@ -11,16 +11,17 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
 var askRestore = confirmRestoreAnyway
 
-func shouldForceRestore(yes bool, ia interaction.Interactor) (bool, error) {
+func shouldForceRestore(yes bool, ia interaction.Interactor, title string) (bool, error) {
 	if yes {
 		return false, nil
 	}
-	return askRestore(ia)
+	return askRestore(ia, title)
 }
 
 func runHistory(ctx context.Context, mem *memory.Guard, profile string) int {
@@ -159,19 +160,24 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 		base = repo.Root(cwd)
 	}
 	for _, r := range rows {
-		if r.UndoBlocked != "" {
+		state, err := undo.Check(base, r)
+		switch {
+		case err == nil && state == undo.Done:
+			fmt.Printf("%s: already as it was before\n", r.Path)
+		case r.UndoBlocked != "":
 			fmt.Printf("%s: skipped (%s)\n", r.Path, r.UndoBlocked)
 			continue
-		}
-		if !r.ExistedBefore {
-			cur, err := undo.Current(base, r)
-			if err != nil {
-				fmt.Printf("%s: %v\n", r.Path, err)
-				continue
-			}
-			if !undo.Matches(cur, r) {
-				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
-				ok, err := shouldForceRestore(yes, ia)
+		case err != nil:
+			fmt.Printf("%s: %v\n", r.Path, err)
+			continue
+		default:
+			if state == undo.Changed {
+				title, err := describeChanged(base, r)
+				if err != nil {
+					fmt.Printf("%s: %v\n", r.Path, err)
+					continue
+				}
+				ok, err := shouldForceRestore(yes, ia, title)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "konsolai:", err)
 					return 1
@@ -181,29 +187,7 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 					continue
 				}
 			}
-			if err := undo.Remove(base, r); err != nil {
-				fmt.Printf("%s: %v\n", r.Path, err)
-				continue
-			}
-		} else {
-			cur, err := undo.Current(base, r)
-			if err != nil {
-				fmt.Printf("%s: %v\n", r.Path, err)
-				continue
-			}
-			if !undo.Matches(cur, r) {
-				fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
-				ok, err := shouldForceRestore(yes, ia)
-				if err != nil {
-					fmt.Fprintln(os.Stderr, "konsolai:", err)
-					return 1
-				}
-				if !ok {
-					fmt.Printf("%s: modified since, skipped\n", r.Path)
-					continue
-				}
-			}
-			if err := undo.Restore(base, r); err != nil {
+			if err := undo.Undo(base, r); err != nil {
 				fmt.Printf("%s: %v\n", r.Path, err)
 				continue
 			}
@@ -213,15 +197,34 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 			return 1
 		}
 	}
-	fmt.Println("undo covers file edits only; shell command effects are not reverted")
+	fmt.Println("undo covers files changed by tools and files kept from sandboxed commands; not .git, commits or commands run outside the sandbox")
 	return 0
 }
 
-func confirmRestoreAnyway(ia interaction.Interactor) (bool, error) {
+// describeChanged prints what is on disk instead of the recorded change and
+// returns the question for it.
+func describeChanged(base string, r store.FileChangeRow) (title string, err error) {
+	if recorded, ok := undo.Folder(r); ok {
+		now, err := undo.FolderNow(base, r)
+		if err != nil {
+			return "", err
+		}
+		fmt.Printf("%s: changed since: %d files now, %d recorded\n", r.Path, now, recorded)
+		return "delete the folder and everything in it anyway?", nil
+	}
+	cur, err := undo.Current(base, r)
+	if err != nil {
+		return "", err
+	}
+	fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
+	return "restore the file anyway?", nil
+}
+
+func confirmRestoreAnyway(ia interaction.Interactor, title string) (bool, error) {
 	if ia != nil {
 		ans, err := ia.Ask(context.Background(), interaction.Question{
 			Kind:    interaction.UndoConfirm,
-			Title:   "restore the file anyway?",
+			Title:   title,
 			Choices: []interaction.Choice{interaction.ChoiceYes, interaction.ChoiceNo},
 			Default: interaction.ChoiceNo,
 		})
@@ -235,7 +238,7 @@ func confirmRestoreAnyway(ia interaction.Interactor) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
-	fmt.Fprint(f, "[r]estore anyway [s]kip ")
+	fmt.Fprint(f, title+" [r]estore [s]kip ")
 	sc := bufio.NewScanner(f)
 	if !sc.Scan() {
 		return false, sc.Err()

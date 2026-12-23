@@ -42,6 +42,7 @@ func setDispatchForms() []setForm {
 		{name: "alias top_p show", args: []string{"top_p"}, data: true, runnable: true},
 		{name: "alias top_p write", args: []string{"top_p", "0.5"}, data: true, runnable: true},
 		{name: "alias approve", args: []string{"approve", "in_plan"}, data: true, runnable: true},
+		{name: "alias sandbox", args: []string{"sandbox", "off"}, data: true, runnable: true},
 		{name: "alias trace", args: []string{"trace", "on"}, data: true, runnable: true},
 		{name: "alias stats", args: []string{"stats", "off"}, data: true, runnable: true},
 		{name: "alias badge", args: []string{"badge", "on"}, data: true, runnable: true},

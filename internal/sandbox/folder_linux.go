@@ -1,0 +1,274 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
+)
+
+// wholeFolders replaces the files of each new folder that git ignores, such as
+// node_modules, by one entry.
+func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) {
+	fresh := map[string]bool{} // a folder on the way, and whether it is new
+	var ask []string
+	for _, e := range all {
+		if e.Kind == Deleted {
+			continue
+		}
+		for i, c := range e.Path {
+			if c != '/' {
+				continue
+			}
+			dir := e.Path[:i]
+			isNew, known := fresh[dir]
+			if !known {
+				_, err := os.Lstat(filepath.Join(l.turn.Project, dir))
+				isNew = errors.Is(err, os.ErrNotExist)
+				fresh[dir] = isNew
+				// A folder like .husky runs its files whatever git ignores.
+				if isNew && !hasGitPart(dir) && !hidesText(dir) && !safety.CodeRunningFolder(dir, l.turn.ExtraSensitive) {
+					ask = append(ask, dir)
+				}
+			}
+		}
+	}
+	ignored, err := l.ignoredFolders(ctx, ask)
+	if err != nil || len(ignored) == 0 {
+		return all, err
+	}
+	at := map[string]int{}
+	var out []Entry
+	for _, e := range all {
+		dir := ""
+		for i, c := range e.Path {
+			if c == '/' && ignored[e.Path[:i]] {
+				dir = e.Path[:i]
+				break
+			}
+		}
+		if dir == "" {
+			out = append(out, e)
+			continue
+		}
+		i, ok := at[dir]
+		if !ok {
+			i = len(out)
+			at[dir] = i
+			out = append(out, Entry{Path: dir, Kind: Folder, Reason: "a new folder that git ignores"})
+		}
+		if e.Kind == Added || e.Kind == Linked {
+			out[i].Files++
+		}
+	}
+	return out, nil
+}
+
+// ignoredFolders asks git, with the ignore rules of the project and of the
+// user. The rules a command staged do not count.
+func (l *layer) ignoredFolders(ctx context.Context, dirs []string) (map[string]bool, error) {
+	if len(dirs) == 0 || systemTool("git") == "" {
+		return nil, nil
+	}
+	if fi, err := os.Lstat(filepath.Join(l.turn.Project, ".git")); err != nil || !fi.IsDir() {
+		return nil, nil
+	}
+	sub, err := l.openGit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer sub.Close()
+	// The folder does not exist for git, so it is asked about a file in it.
+	const probe = "/konsolai-probe"
+	var in bytes.Buffer
+	for _, d := range dirs {
+		in.WriteString(d + probe + "\x00")
+	}
+	if err := os.WriteFile(filepath.Join(sub.dir, "tmp", "dirs"), in.Bytes(), 0o600); err != nil {
+		return nil, err
+	}
+	out, err := sub.Run(ctx, Command{Line: "git check-ignore -z --stdin < /tmp/dirs > /tmp/ignored", ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if out.ExitCode != 0 {
+		return nil, nil // nothing is ignored, or git cannot read the repository
+	}
+	list, err := sub.readTmp("ignored")
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for _, p := range strings.Split(string(list), "\x00") {
+		if d, ok := strings.CutSuffix(p, probe); ok {
+			ignored[d] = true
+		}
+	}
+	return ignored, nil
+}
+
+// keepFolder copies a new folder to the project as one change: a copy next to
+// its place, then one rename. What may not be kept is left out and reported.
+func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, r KeepRequest, rep *Report) error {
+	refuse := func(p, why string) { rep.Refused = append(rep.Refused, Refusal{p, why}) }
+	if err := checkParents(root, dir); err != nil {
+		refuse(dir, err.Error())
+		return nil
+	}
+	if _, err := root.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		refuse(dir, reasonConflict)
+		return nil
+	}
+	parent := path.Dir(dir)
+	if err := root.MkdirAll(parent, 0o777); err != nil {
+		refuse(dir, err.Error())
+		return nil
+	}
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	tmp := path.Join(parent, ".konsolai-keep-"+hex.EncodeToString(id[:]))
+	c := folderCopy{ctx: ctx, l: l, root: root, dir: dir, tmp: tmp, umask: umask(), minFree: l.e.minFree}
+	err := c.folder("")
+	if err == nil {
+		change := Change{Path: dir, Files: len(c.items), AfterHash: markOf(c.items),
+			Diff: fmt.Sprintf("new folder: %d files, contents not stored\n", len(c.items))}
+		if err = r.Record(change); err != nil {
+			err = fmt.Errorf("its change could not be recorded: %w", err)
+		} else if err = root.Rename(tmp, dir); err == nil {
+			rep.Kept = append(rep.Kept, change)
+			rep.Refused = append(rep.Refused, c.left...)
+			_, err = l.refresh(dir)
+			return err
+		}
+	}
+	_ = root.RemoveAll(tmp)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	refuse(dir, err.Error())
+	return nil
+}
+
+type folderCopy struct {
+	ctx      context.Context
+	l        *layer
+	root     *os.Root
+	dir, tmp string
+	umask    os.FileMode
+	minFree  int64
+	written  int64
+	items    []folderItem
+	left     []Refusal
+}
+
+func (c *folderCopy) folder(rel string) error {
+	from := filepath.Join(c.l.dir, "up", c.dir, rel)
+	if err := accessible(from); err != nil {
+		return err
+	}
+	if err := c.root.Mkdir(path.Join(c.tmp, rel), 0o777); err != nil {
+		return err
+	}
+	list, err := os.ReadDir(from)
+	if err != nil {
+		return err
+	}
+	for _, d := range list {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		name := path.Join(rel, d.Name())
+		src := filepath.Join(from, d.Name())
+		leave := func(why string) { c.left = append(c.left, Refusal{path.Join(c.dir, name), why}) }
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case hidesText(d.Name()):
+			leave(reasonName)
+		case strings.EqualFold(d.Name(), ".git"):
+			leave(reasonGit)
+		case fi.IsDir():
+			err = c.folder(name)
+		case fi.Mode()&os.ModeSymlink != 0:
+			var target string
+			if target, err = os.Readlink(src); err != nil {
+				return err
+			}
+			if !staysInside(name, target) {
+				leave("the link leaves the folder: " + target)
+				continue
+			}
+			c.items = append(c.items, folderItem{path: name, link: target})
+			err = c.root.Symlink(target, path.Join(c.tmp, name))
+		case fi.Mode().IsRegular():
+			c.items = append(c.items, folderItem{path: name, size: fi.Size()})
+			err = c.file(src, path.Join(c.tmp, name), fi)
+		case isDeletedMark(fi):
+		default:
+			leave("it is a pipe, a socket or a device")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isDeletedMark(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && fi.Mode()&os.ModeCharDevice != 0 && st.Rdev == 0
+}
+
+// staysInside allows only a link that names a place in the folder without
+// leaving it on the way. All links of the folder obey this, so no chain of
+// them leads out either.
+func staysInside(rel, target string) bool {
+	if target == "" || path.IsAbs(target) || hidesText(target) || upAfterName(target) {
+		return false
+	}
+	return filepath.IsLocal(path.Join(path.Dir(rel), target)) && !hasGitPart(target)
+}
+
+func (c *folderCopy) file(from, to string, fi os.FileInfo) error {
+	if fi.Mode().Perm()&0o400 == 0 {
+		if err := os.Chmod(from, fi.Mode().Perm()|0o400); err != nil {
+			return err
+		}
+	}
+	src, err := os.OpenFile(from, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if got, err := src.Stat(); err != nil || !got.Mode().IsRegular() || !os.SameFile(got, fi) {
+		return errNotRegular
+	}
+	if c.written += fi.Size(); c.written > 64<<20 {
+		c.written = 0
+		if free, ok := freeSpace(c.l.turn.Project); ok && free < c.minFree {
+			return fmt.Errorf("less than %s is free on the disk", size(c.minFree))
+		}
+	}
+	mode := 0o666 &^ c.umask
+	if fi.Mode()&0o100 != 0 {
+		mode = 0o777 &^ c.umask
+	}
+	dst, err := c.root.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	return errors.Join(err, dst.Close())
+}

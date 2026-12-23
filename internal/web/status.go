@@ -69,7 +69,7 @@ func newStatusSource(probe StatusProbe, window time.Duration) *statusSource {
 // serveHTTP answers GET /api/status. The security middleware runs first, so
 // the token, cookie, Host and Origin checks have already passed. Any method
 // other than GET is 405.
-func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, models []Model) {
+func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, models []Model, sandbox string) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
@@ -78,7 +78,11 @@ func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, model
 	for _, m := range models {
 		rows = append(rows, src.view(m.Name, m.Model, m.Remote))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": rows})
+	body := map[string]any{"models": rows}
+	if sandbox != "" {
+		body["sandbox"] = sandbox
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // view returns the cached row for one model and starts one background probe

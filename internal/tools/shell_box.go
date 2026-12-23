@@ -1,0 +1,270 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// ErrNeedsAccess says the command did not run, because it turned out to need
+// more than the sandbox gives. AccessQuestion then has the question.
+var ErrNeedsAccess = errors.New("the command needs the user's yes to run outside the sandbox")
+
+// systemTool finds a program that only root can change; tests replace it.
+var systemTool = sandbox.SystemTool
+
+// shellPlace is where a command runs.
+type shellPlace int
+
+const (
+	// onHost is today's shell, with the user's access.
+	onHost shellPlace = iota
+	// asCheck runs a host check (ps, ss) with system programs and a clean
+	// environment.
+	asCheck
+	// inBox, withNetwork and asGit run in the sandbox.
+	inBox
+	withNetwork
+	asGit
+)
+
+// boxScratch is the scratch folder in the sandbox.
+const boxScratch = "/tmp/scratch"
+
+const boxDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+	"Only changes to files of the approved plan reach the project. Other changed files stay in the sandbox: later run_shell calls see them, " +
+	"read_file and the other tools do not, and the user decides about them when the turn ends. " +
+	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. " +
+	"To commit, run git as a command of its own."
+
+const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},`
+
+// place decides where the command runs and what the user must be asked.
+func (t *shellTool) place(a *shellAction, needs string) error {
+	b := t.box
+	if needs != "" && needs != "network" && needs != "host" {
+		return errors.New(`tools: run_shell: needs must be "network" or "host"`)
+	}
+	a.box = b
+	if b.Off() {
+		a.ask = "No sandbox on this machine: " + b.Reason + ". This command runs with your full access to files and network."
+		return nil
+	}
+	why := ""
+	if programs, ok := safety.HostCheck(a.cmd); ok && needs == "" {
+		if b.BoxOnly {
+			return errors.New("run_shell: scouts run inside a sandbox and cannot see the machine's processes, ports or services; leave this to the lead")
+		}
+		if missing := notSystem(programs); missing == "" {
+			a.place = asCheck
+			return nil
+		} else {
+			why = missing + " is not a system program"
+		}
+	}
+	if why == "" {
+		why = t.hostReason(a, needs)
+	}
+	switch network := needs == "network" || safety.NeedsNetwork(a.cmd); {
+	case why != "" && b.BoxOnly:
+		return fmt.Errorf("run_shell: scouts cannot run outside the sandbox: %s", why)
+	case why != "":
+		a.askHost(why)
+		if a.cwd == boxScratch {
+			dir, err := t.scratch.Dir()
+			if err != nil {
+				return fmt.Errorf("tools: run_shell: scratch directory: %w", err)
+			}
+			a.cwd = dir
+		}
+	case network && b.BoxOnly:
+		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
+	case network:
+		a.place = withNetwork
+		a.ask = "This command gets the whole network, including localhost. It can send the project's files out."
+		if b.Desktop {
+			a.ask += " This kernel cannot close your desktop to it, so it could also type into your other windows."
+		}
+	default:
+		a.place = inBox
+		if a.kind != ReadOnly {
+			if git, ok := safety.PlainGit(a.cmd); ok {
+				a.place, a.git = asGit, git
+			}
+		}
+	}
+	return nil
+}
+
+func (a *shellAction) askHost(why string) {
+	a.place = onHost
+	a.ask = "This command runs outside the sandbox: " + why + ". It has your full access to files and network."
+}
+
+// hostReason says why the sandbox cannot run the command, or "".
+func (t *shellTool) hostReason(a *shellAction, needs string) string {
+	home, _ := os.UserHomeDir()
+	if a.cwd != boxScratch && !within(t.guard.Root(), a.cwd) {
+		return "it runs in " + safety.DisplayRoots([]string{a.cwd}, home) + ", outside the project"
+	}
+	if p := t.guard.OutsidePath(a.cmd, a.cwd); p != "" {
+		return "it uses " + safety.DisplayRoots([]string{p}, home) + ", outside the project"
+	}
+	if name := safety.NeedsHost(a.cmd); name != "" {
+		return name + " works with your services or keys"
+	}
+	if t.box.GitHost != "" && a.kind != ReadOnly {
+		if git, ok := safety.PlainGit(a.cmd); ok && makesCommit(git) {
+			return t.box.GitHost
+		}
+	}
+	if needs == "host" {
+		return "the model asks for something outside the project"
+	}
+	return ""
+}
+
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func makesCommit(git [][]string) bool {
+	for _, args := range git {
+		switch args[0] {
+		case "commit", "merge", "cherry-pick", "revert", "tag":
+			return true
+		}
+	}
+	return false
+}
+
+func notSystem(programs []string) string {
+	for _, p := range append([]string{"bash"}, programs...) {
+		if systemTool(p) == "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// AccessQuestion is what the user must agree to before Run, or "".
+func (a *shellAction) AccessQuestion() string { return a.ask }
+
+// Offline reports a command without any network, so a failed connection says
+// nothing about the service.
+func (a *shellAction) Offline() bool { return a.place == inBox || a.place == asGit }
+
+// Boxed reports that the command's changes wait for staging.Box.Keep.
+func (a *shellAction) Boxed() bool { return a.place >= inBox }
+
+// AccessKey tells the same command with other rights, or after the layer was
+// lost, apart.
+func (a *shellAction) AccessKey() string { return fmt.Sprint(int(a.place), a.box.Drops()) }
+
+// start runs the command and returns its exit code.
+func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
+	switch a.place {
+	case inBox, withNetwork:
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, ReadOnly: a.kind == ReadOnly, Out: out})
+		return o.ExitCode, err
+	case asGit:
+		dir := a.cwd
+		if dir == boxScratch {
+			return 0, errors.New("git needs a folder of the project")
+		}
+		o, err := a.box.RunGit(ctx, sandbox.GitCommand{Args: a.git, Dir: dir, Out: out})
+		return o.ExitCode, err
+	}
+	cmd := exec.CommandContext(ctx, "bash", "-o", "pipefail", "-c", a.cmd)
+	cmd.Env = a.hostEnv()
+	if a.place == asCheck {
+		cmd = exec.CommandContext(ctx, systemTool("bash"), "--noprofile", "--norc", "-o", "pipefail", "-c", a.cmd)
+		cmd.Env = checkEnv(os.Environ())
+	}
+	cmd.Dir = a.cwd
+	cmd.Stdin = nil
+	prepareProcessGroup(cmd)
+	cmd.WaitDelay = a.waitDelay
+	cmd.Stdout = out
+	cmd.Stderr = out
+	runErr := cmd.Run()
+	// F14: the call owns its process group. A child started with "&" must not
+	// outlive the call, so the leftover group is terminated and reaped here,
+	// before the result (and its captured output) is produced.
+	terminateProcessGroup(cmd)
+	var ee *exec.ExitError
+	if runErr != nil && !errors.As(runErr, &ee) && ctx.Err() == nil {
+		return -1, runErr
+	}
+	return exitCode(runErr), nil
+}
+
+// checkEnv holds nothing that can change which program runs.
+func checkEnv(environ []string) []string {
+	env := []string{"PATH=/usr/bin:/bin", "HOME=/", "PAGER=cat", "SYSTEMD_PAGER=cat"}
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "LANG" || strings.HasPrefix(name, "LC_") || name == "XDG_RUNTIME_DIR" {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// boxLine changes to the command's folder inside the box, where it can exist
+// although the project does not have it yet.
+func (a *shellAction) boxLine() string {
+	switch a.cwd {
+	case a.guard.Base():
+		return a.cmd
+	case boxScratch:
+		return "mkdir -p " + boxScratch + " && cd " + boxScratch + "; " + a.cmd
+	}
+	dir := shellQuote(a.cwd)
+	return "cd " + dir + " 2>/dev/null || { echo " + shellQuote("cwd does not exist: "+a.cwd+a.scratchHint) + " >&2; exit 1; }; " + a.cmd
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// boxError turns an error of the sandbox into the tool result.
+func (a *shellAction) boxError(err error, output string) (Result, error) {
+	if errors.Is(err, sandbox.ErrGitNeedsHost) {
+		a.askHost("git cannot do this in the sandbox (" + strings.TrimPrefix(err.Error(), sandbox.ErrGitNeedsHost.Error()+": ") + ")")
+		return Result{}, ErrNeedsAccess
+	}
+	msg := strings.TrimPrefix(err.Error(), "sandbox: ")
+	text := "the command failed in the sandbox: " + msg
+	if output != "" {
+		text += "\n" + output
+	}
+	return Result{Output: text, IsError: true, Meta: msg, ErrorLine: msg}, nil
+}
+
+var offlineSigns = []string{
+	"could not resolve host", "temporary failure in name resolution", "name or service not known", "network is unreachable", "enotfound", "eai_again",
+	"getaddrinfo", "no address associated with hostname", "connection refused", "econnrefused", "could not connect to server", "failed to connect to", "server misbehaving",
+}
+
+// offlineNote tells the model why a connection failed.
+func (a *shellAction) offlineNote(output string) string {
+	low := strings.ToLower(output)
+	for _, sign := range offlineSigns {
+		if !strings.Contains(low, sign) {
+			continue
+		}
+		if a.box.BoxOnly {
+			return "\nnote: the sandbox has no network, not even localhost."
+		}
+		return "\nnote: this command had no network, not even localhost. If it needs one, call run_shell again with \"needs\": \"network\". The user is asked."
+	}
+	return ""
+}

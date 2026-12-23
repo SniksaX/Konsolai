@@ -35,14 +35,18 @@ AGENTS_LINES = [
 ]
 # v0.9.0 adds one llm key, llm.sticky_slots, pinned the same way.
 STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off"
+# The shell sandbox adds one safety key, safety.sandbox, pinned the same way.
+SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
 ADDED_ONLY = {
     "config.example.yaml": [
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
+        "  " + SANDBOX_LINE,
     ] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
         STICKY_LINE,
+        SANDBOX_LINE,
     ] + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -54,6 +58,7 @@ ADDED_ONLY = {
         "  agents.token_budget          20000",
         "  agents.max_parallel          0",
         "  llm.sticky_slots             auto",
+        "  safety.sandbox               auto",
     ],
 }
 PAIR_ONLY = {
@@ -75,6 +80,7 @@ AGENTS_INSERT = re.compile(
     r"\1  token_budget: 20000   # tokens one scout may spend before it must summarize\\n"
     r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
 )
+SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
@@ -199,7 +205,7 @@ def main() -> int:
                 continue
             stripped = CONST_INSERT.sub("", new, count=1)
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
-            stripped = STICKY_INSERT.sub("", stripped, count=1)
+            stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 

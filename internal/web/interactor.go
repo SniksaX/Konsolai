@@ -63,19 +63,8 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 	t.turn.pending[id] = p
 	t.turn.mu.Unlock()
 
-	choices := make([]map[string]string, 0, len(q.Choices))
-	for _, c := range q.Choices {
-		choices = append(choices, map[string]string{"label": c.Label(), "decision": string(c)})
-	}
-	fields := map[string]any{
-		"question_id": id, "kind": q.Kind.String(), "title": q.Title, "detail": q.Detail,
-		"choices": choices, "default": string(q.Default), "started_at": frameTime(),
-	}
-	if len(q.Options) > 0 {
-		// v0.8.2: the clarifying question's three option texts (option_1 to
-		// option_3); absent for every other kind.
-		fields["options"] = q.Options
-	}
+	fields := questionFields(p)
+	fields["started_at"] = frameTime()
 	payload, _ := json.Marshal(fields)
 	t.turn.publish("question", questionFrame(payload))
 
@@ -109,8 +98,8 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	if !ok {
 		return 400, "choice is not offered"
 	}
-	// Typed text is accepted only for a clarifying question's option_4, where
-	// it is trimmed, capped and must not be empty.
+	// Text is accepted only for a clarifying question's option_4 (typed) and a
+	// keep_files question's keep_some (group numbers).
 	text, err := p.q.ValidateText(ans.Choice, ans.Text)
 	if err != nil {
 		return 400, err.Error()

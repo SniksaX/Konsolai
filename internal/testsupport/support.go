@@ -276,6 +276,17 @@ func (a ConfirmerAdapter) ConfirmForced(summary, preview string) (interaction.De
 	return ans.Decision(), "", err
 }
 
+// ConfirmSensitive and AskQuestion ask the scripted interactor too, so a test
+// sees every question of a turn.
+func (a ConfirmerAdapter) ConfirmSensitive(summary, preview string) (interaction.Decision, string, error) {
+	ans, err := a.f.Ask(context.Background(), interaction.SensitiveWriteQuestion(summary, preview))
+	return ans.Decision(), "", err
+}
+
+func (a ConfirmerAdapter) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	return a.f.Ask(ctx, q)
+}
+
 // NewConfirmerAdapter adapts a scripted interactor to agent.Confirmer.
 func NewConfirmerAdapter(f *ScriptedInteractor) ConfirmerAdapter { return ConfirmerAdapter{f: f} }
 

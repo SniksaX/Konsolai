@@ -58,7 +58,7 @@ Exit codes of a one-shot run:
 | 3 | Aborted: you quit at an approval prompt |
 | 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass |
 | 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), or answered with tool-call markup; the reason names the last check when there is one |
-| 6 | Refused: a code-running write, or a run of a file the turn wrote, was refused; the turn ended without it |
+| 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it |
 | 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check |
 | 130 | Interrupted (Ctrl-C) |
 
@@ -81,7 +81,7 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
 - `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
-- `/undo` restores files changed in recent sessions.
+- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote and what was kept from sandboxed commands, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or what commands outside the sandbox did.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
 
@@ -125,6 +125,8 @@ v0.9.0 effort presets: how hard a turn works.
 The agent's file tools refuse to write the active config, its backups and the secrets file: `write_file`, `edit_file` and `export_doc` refuse them with the `/set` pointer, `run_shell` refuses a command that mentions them (redirection, `tee`, `sed -i`, `mv`, `cp`, `truncate` and interpreter writes included), and `read_file` returns a masked view while a secrets read is refused. Only the user's `/set` changes the configuration; `/config show` is the inspection path.
 
 `/status` adds a count line and per-server `mcp` rows after `rerank`: the count reads `N configured` until the first server connects and `U/T up` afterwards (or `mcp not configured` with no server), and the rows carry state, transport, trust, tool count, private marker, unresolved env names and one short error, plus `server: tool` lines. `/doctor` adds one `mcp <name>` line per server after the remote-model lines: `✓` connected, disabled or not yet connected, `!` down or an unresolved env variable, with the fix. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, and a `--trace` stats line adds `mcp=N` when the turn called an MCP tool.
+
+`/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one.
 
 ## Slash commands
 

@@ -133,6 +133,13 @@ func (g *Guard) Disabled() bool {
 	return g.off()
 }
 
+// Paused reports a pause after a transient failure of a history that is in use.
+func (g *Guard) Paused() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.disabled && !isNilBackend(g.store) && g.off()
+}
+
 func (g *Guard) Store() *store.Store {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -358,21 +365,33 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 	return nil
 }
 
+// errPaused says a write came during the pause after a failed one.
+var errPaused = errors.New("the history is paused after an error")
+
+// FileChange returns an error when the history is in use and did not take this
+// change, also during a pause: the sandbox writes a file only when its record
+// is there. Without a history there is nothing to report.
 func (r *Recorder) FileChange(ctx context.Context, c tools.FileChange) error {
+	if r.sessionID != "" && r.g.Paused() {
+		return errPaused
+	}
+	var failed error
 	r.do(func(s Backend) error {
 		seq, err := s.NextSeq(ctx, r.sessionID)
 		if err != nil {
+			failed = err
 			return err
 		}
 		if err := s.RecordFileChange(ctx, store.FileChangeIn{
 			SessionID: r.sessionID, Seq: seq, Path: c.Path, ExistedBefore: c.ExistedBefore,
 			Before: c.Before, AfterHash: c.AfterHash, Diff: c.Diff,
 		}); err != nil {
+			failed = err
 			return err
 		}
 		return s.TouchSession(ctx, r.sessionID)
 	})
-	return nil
+	return failed
 }
 
 var (

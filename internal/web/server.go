@@ -161,6 +161,11 @@ type Options struct {
 	// show a visible banner instead of silently running without persistence.
 	StoreWarning func() string
 
+	// Sandbox returns the badge text when shell commands run without the
+	// sandbox, such as "no sandbox", and "" otherwise. It must not block: every
+	// bootstrap and status request calls it.
+	Sandbox func() string
+
 	// Setup is the first-run setup screen. Nil never offers it.
 	Setup *SetupOptions
 
@@ -537,6 +542,13 @@ func (s *Server) storeWarning() string {
 	return strings.TrimSpace(s.opts.StoreWarning())
 }
 
+func (s *Server) sandboxLabel() string {
+	if s.opts.Sandbox == nil {
+		return ""
+	}
+	return s.opts.Sandbox()
+}
+
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
@@ -557,6 +569,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if warning := s.storeWarning(); warning != "" {
 		payload["store_warning"] = warning
 	}
+	if label := s.sandboxLabel(); label != "" {
+		payload["sandbox"] = label
+	}
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
@@ -571,7 +586,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	src, models := s.statusSrc, s.models
 	s.mu.Unlock()
-	src.serveHTTP(w, r, models)
+	src.serveHTTP(w, r, models, s.sandboxLabel())
 }
 
 // modelRows is the current model list. The slice is replaced, never edited.
@@ -764,6 +779,8 @@ type fileChangeJSON struct {
 	Removed   int  `json:"removed"`
 	IsNew     bool `json:"is_new"`
 	IsDeleted bool `json:"is_deleted"`
+	// FileCount is set when Path is a new folder kept as one change.
+	FileCount int `json:"file_count,omitempty"`
 }
 
 func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
@@ -809,7 +826,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
-	changes, _, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
+	changes, moreChanges, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
 	var nextCursor *string
 	if hasMore && len(msgs) > 0 {
 		cursor := encodeMessageCursor(msgs[0].Seq)
@@ -824,6 +841,12 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
+	if moreChanges {
+		detail["file_changes_more"] = true
+	}
+	if folder := sessionFolder(sess.CWD); folder != "" {
+		detail["folder"] = folder
+	}
 	// Group 4: the additive agent task board is present only for a session
 	// that actually spawned agents, so old session details (and the frozen
 	// live-API fixtures) keep their exact bytes.

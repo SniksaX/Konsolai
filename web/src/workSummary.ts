@@ -11,6 +11,8 @@ export interface SummaryFile {
   readonly removed: number;
   readonly isNew: boolean;
   readonly isDeleted: boolean;
+  /** Above 0 when path is a new folder kept as one change. */
+  readonly fileCount: number;
 }
 
 export interface SummaryFileInput {
@@ -19,6 +21,7 @@ export interface SummaryFileInput {
   readonly removed?: number;
   readonly isNew?: boolean;
   readonly isDeleted?: boolean;
+  readonly fileCount?: number;
 }
 
 /** A file inside a folder group: name is the part shown under the folder. */
@@ -36,6 +39,21 @@ export interface GroupedFiles {
   readonly grouped: boolean;
   readonly total: number;
   readonly groups: readonly SummaryFileGroup[];
+}
+
+/**
+ * openablePath turns the path of a changed file, which starts at the project
+ * root, into one the file view opens, which starts at the session's folder.
+ * null: the file is outside that folder and cannot be opened.
+ */
+export function openablePath(path: string, folder = ""): string | null {
+  if (path.startsWith("/")) {
+    return null;
+  }
+  if (folder === "") {
+    return path;
+  }
+  return path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null;
 }
 
 /** Above this many files the table groups them by folder. */
@@ -72,6 +90,7 @@ export function mergeSummaryFiles(changes: readonly SummaryFileInput[]): readonl
       removed: (previous?.removed ?? 0) + count(change.removed),
       isNew: previous === undefined ? change.isNew === true : previous.isNew,
       isDeleted: change.isDeleted === true,
+      fileCount: count(change.fileCount),
     });
   }
   return order.map((path) => merged.get(path) as SummaryFile);

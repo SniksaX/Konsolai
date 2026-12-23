@@ -44,7 +44,9 @@ func TestGuardServiceDisabledMidTurn(t *testing.T) {
 	if err := rec.Action(ctx, agent.ActionRecord{Tool: "write_file", Decision: "code_running_refused"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rec.FileChange(ctx, tools.FileChange{Path: "a.txt"}); err != nil {
+	// The sandbox must know that this change has no record. The other tools
+	// ignore the answer.
+	if err := rec.FileChange(ctx, tools.FileChange{Path: "a.txt"}); !errors.Is(err, errPaused) {
 		t.Fatal(err)
 	}
 	g.Fail(errors.New("boom"))

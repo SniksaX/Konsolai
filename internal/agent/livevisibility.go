@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -189,7 +190,8 @@ func (cfg *Config) emitFileChanged(change tools.FileChange) {
 // new-file marker, the line deltas and the capped unified diff with its
 // truncation flags.
 func fileChangedEvent(change tools.FileChange) event.FileChanged {
-	diffText := change.Diff
+	// Masked before the cut: half of a private key no longer looks like one.
+	diffText := redact.String(change.Diff)
 	original := len(diffText)
 	truncated := false
 	if original > maxFileChangedDiff {
@@ -201,15 +203,17 @@ func fileChangedEvent(change tools.FileChange) event.FileChanged {
 		truncated = true
 	}
 	added, removed := unifiedDiffStat(change.Diff)
+	files, _ := sandbox.FolderFiles(change.AfterHash)
 	return event.FileChanged{
 		Path:          change.Path,
 		IsNew:         !change.ExistedBefore,
-		IsDeleted:     false,
+		IsDeleted:     change.ExistedBefore && change.AfterHash == "",
 		LinesAdded:    added,
 		LinesRemoved:  removed,
 		Diff:          diffText,
 		Truncated:     truncated,
 		OriginalBytes: original,
+		FileCount:     files,
 	}
 }
 

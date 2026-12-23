@@ -294,12 +294,10 @@ func TestLiveModelStatusCarriesNoPromptOrModelInternals(t *testing.T) {
 	}
 }
 
-// TestLiveFileChangeIsTheUserFileContent pins the live file_changed frame: the
-// path is the tool's display path, the diff is the user's own file content, and
-// the frame adds no server paths beyond the diff header the tool produced.
-// The live frame is raw (like live tool output) while the stored row is
-// redacted; that split is reported to the Lead as a review note.
-func TestLiveFileChangeIsTheUserFileContent(t *testing.T) {
+// TestLiveFileChangeIsMaskedLikeTheStoredOne pins the live file_changed frame:
+// the path is the tool's display path, the diff is masked like the stored row,
+// and the frame adds no server paths beyond the diff header the tool produced.
+func TestLiveFileChangeIsMaskedLikeTheStoredOne(t *testing.T) {
 	secret := r5ReviewSecret()
 	server := r5ReviewStart(t, r5ReviewTurn(secret)...)
 	frames, _, sessionID := server.runReviewTurn("show the secret")
@@ -315,8 +313,8 @@ func TestLiveFileChangeIsTheUserFileContent(t *testing.T) {
 			t.Fatalf("file_changed path %v, want the tool's relative display path", payload["path"])
 		}
 		diff, _ := payload["diff"].(string)
-		if !strings.Contains(diff, "file-"+secret) {
-			t.Fatalf("live diff does not carry the user file content: %q", diff)
+		if strings.Contains(diff, secret) || !strings.Contains(diff, "+file-") {
+			t.Fatalf("live diff is not the masked file content: %q", diff)
 		}
 		if !strings.Contains(diff, "--- a/out.txt") || !strings.Contains(diff, "+++ b/out.txt") {
 			t.Fatalf("live diff headers not the tool diff: %q", diff)
@@ -326,7 +324,7 @@ func TestLiveFileChangeIsTheUserFileContent(t *testing.T) {
 		t.Fatalf("%d file_changed frames, want one", changes)
 	}
 
-	// The stored row is redacted (the store's policy), unlike the live frame.
+	// The store masks its row too.
 	changesRows, err := server.service.ListFileChanges(context.Background(), sessionID)
 	if err != nil {
 		t.Fatal(err)

@@ -78,6 +78,18 @@ func mcpStatusLine(pal ui.Palette, d Data) string {
 	return pal.Muted("mcp") + " " + pal.Meta(value)
 }
 
+// extraLines are the lines the degraded layouts paint under the status strip.
+func extraLines(pal ui.Palette, d Data, width int) []string {
+	var out []string
+	if m := mcpStatusLine(pal, d); m != "" {
+		out = append(out, clip("  "+m, width))
+	}
+	if d.Sandbox != "" {
+		out = append(out, clip("  "+pal.Warn(d.Sandbox), width))
+	}
+	return out
+}
+
 func modelName(m Model) string {
 	if strings.TrimSpace(m.Name) != "" {
 		return m.Name
@@ -196,7 +208,7 @@ func fitTail(s string, width int) string {
 	return out
 }
 
-func sessionLines(pal ui.Palette, inner int, s Session, mcp MCPCount) []string {
+func sessionLines(pal ui.Palette, inner int, s Session, mcp MCPCount, sandbox string) []string {
 	if inner <= 0 {
 		return nil
 	}
@@ -232,6 +244,9 @@ func sessionLines(pal ui.Palette, inner int, s Session, mcp MCPCount) []string {
 		// Configured servers are the denominator; only a live session is up, and
 		// until one connects the line reads "N configured" instead of 0/N.
 		rows = append(rows, kvLine(pal, inner, "mcp", value, false, pal.Meta))
+	}
+	if sandbox != "" {
+		rows = append(rows, kvLine(pal, inner, "sandbox", sandbox, false, pal.Warn))
 	}
 	return rows
 }

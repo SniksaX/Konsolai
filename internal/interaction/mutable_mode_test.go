@@ -54,12 +54,12 @@ func TestApprovalModePolicyTogglesMidFlight(t *testing.T) {
 }
 
 // TestApprovalModePolicyNeverAutoKindsInBothModes is the mutable-mode version
-// of the F8 matrix over every question kind: the four never-auto kinds reach
+// of the F8 matrix over every question kind: the never-auto kinds reach
 // the transport in BOTH modes, while every ordinary kind follows the mode.
 func TestApprovalModePolicyNeverAutoKindsInBothModes(t *testing.T) {
 	neverAuto := approvalModeNeverAutoKinds()
-	if len(neverAuto) != 4 {
-		t.Fatalf("never-auto list has %d kinds, want the documented four", len(neverAuto))
+	if len(neverAuto) != 6 {
+		t.Fatalf("never-auto list has %d kinds, want the documented six", len(neverAuto))
 	}
 	for _, kind := range allQuestionKinds() {
 		for _, allSafe := range []bool{false, true} {

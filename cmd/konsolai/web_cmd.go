@@ -24,6 +24,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/trace"
@@ -169,10 +171,14 @@ func runWebCommand(args []string) int {
 		mcpRT = m
 		defer mcpRT.Close()
 	}
+	// One engine per process: it checks the machine once.
+	engine := sandbox.New(sandbox.Options{})
+	sandboxInfo := commands.NewSandboxInfo(engine, repo.Root(cwd), func() bool { return configSvc.Snapshot().SandboxOff() })
+	sandboxInfo.Label() // starts the check, so the page finds the answer
 	build := func(profile config.Profile) *webCore {
 		return newWebCore(app.WebStarterOptions{
 			Profile: profile, Config: configSvc, Mem: mem, Runtime: rt, MCPRuntime: mcpRT,
-			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk,
+			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk, Sandbox: engine,
 		})
 	}
 	// Everything built from the profile sits behind one pointer: the first-run
@@ -188,7 +194,7 @@ func runWebCommand(args []string) int {
 	commandEnv := func(context.Context) *commands.Env {
 		return &commands.Env{
 			Profile: core.Load().profile, Cwd: filepath.Clean(cwd), Version: version,
-			Mem: mem, ConfigSvc: configSvc,
+			Mem: mem, ConfigSvc: configSvc, Sandbox: sandboxInfo,
 			Out: io.Discard, Err: io.Discard,
 			Interactor: interaction.NewNonInteractive(false),
 		}
@@ -263,6 +269,7 @@ func runWebCommand(args []string) int {
 					return webModelRows(cfg)
 				},
 			},
+			Sandbox: sandboxInfo.Label,
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()

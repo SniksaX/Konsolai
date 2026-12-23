@@ -148,6 +148,14 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 		return i.askMCPPrivate(ctx, q)
 	case interaction.Clarify:
 		return i.askClarify(ctx, q)
+	case interaction.HostCommand:
+		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
+	case interaction.KeepFiles:
+		return i.askKeepFiles(ctx, q)
 	default:
 		return interaction.Answer{}, fmt.Errorf("ui: interactor: unknown question kind %v", q.Kind)
 	}
@@ -304,6 +312,122 @@ func (i *Interactor) askClarify(ctx context.Context, q interaction.Question) (in
 		}
 	}
 	return interaction.Answer{Choice: interaction.ChoiceSkip}, nil
+}
+
+// keepGroupLines caps the files shown of one group, so that no group can push
+// another one off the screen.
+const keepGroupLines = 10
+
+// keepFilesBlock is the terminal rendering of the question at the end of a
+// turn: the groups with their numbers, then the files of each. cut reports that
+// some files are only counted.
+func keepFilesBlock(q interaction.Question, most int) (text string, cut bool) {
+	var b strings.Builder
+	b.WriteString("? " + q.Title + "\n")
+	for n, group := range q.Options {
+		fmt.Fprintf(&b, "  %d) %s\n", n+1, group)
+	}
+	if q.Detail != "" {
+		shown := 0
+		more := func() {
+			if shown > most {
+				fmt.Fprintf(&b, "        and %d more\n", shown-most)
+				cut = true
+			}
+			shown = 0
+		}
+		for _, line := range strings.Split(q.Detail, "\n") {
+			if !strings.HasPrefix(line, " ") {
+				more() // the next group starts
+			} else if shown++; shown > most {
+				continue
+			}
+			b.WriteString("     " + line + "\n")
+		}
+		more()
+	}
+	return b.String(), cut
+}
+
+const (
+	keepFilesPrompt     = "keep [y] all, [n] none, or numbers like 1,3: "
+	keepFilesPromptMore = "keep [y] all, [n] none, numbers like 1,3, or [l] to list every file: "
+)
+
+// askKeepFiles reads y, n or group numbers. Three unreadable answers keep
+// nothing.
+func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	out := i.opts.Err
+	if out == nil {
+		out = os.Stderr
+	}
+	read := func(prompt string) (string, error) { return i.promptLine(ctx, prompt) }
+	if i.lineReader() != nil {
+		PauseLive()
+		defer ResumeLive()
+	} else if i.opts.In == nil && !CanReadPromptAnswer() {
+		// Piped stdin is context for the model; the user can still answer on the
+		// terminal, as for the other questions.
+		tty, err := os.OpenFile(ttyPath, os.O_RDONLY, 0)
+		if err != nil {
+			return interaction.Answer{}, io.EOF
+		}
+		defer tty.Close()
+		in := bufio.NewReader(tty)
+		read = func(prompt string) (string, error) { return readPromptLine(ctx, prompt, in, out) }
+	}
+	short, cut := keepFilesBlock(q, keepGroupLines)
+	prompt := keepFilesPrompt
+	if cut {
+		prompt = keepFilesPromptMore
+	}
+	fmt.Fprint(out, short)
+	for attempt := 0; attempt < 3; attempt++ {
+		line, err := read(prompt)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		switch line = strings.ToLower(strings.TrimSpace(line)); line {
+		case "y", "yes", "a", "all":
+			return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+		case "n", "no", "none", "q":
+			return interaction.Answer{Choice: interaction.ChoiceReject}, nil
+		case "l", "list":
+			if cut {
+				full, _ := keepFilesBlock(q, len(q.Detail))
+				fmt.Fprint(out, full)
+				cut, attempt = false, attempt-1
+				continue
+			}
+		}
+		if groups, err := q.ValidateText(interaction.ChoiceKeepSome, line); err == nil {
+			return interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: groups}, nil
+		}
+	}
+	return interaction.Answer{Choice: interaction.ChoiceReject}, nil
+}
+
+// AskQuestion implements agent.QuestionAsker. A yes to one file does not count
+// for the next question, so no "all" is offered here.
+func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if q.Kind == interaction.SensitiveWrite {
+		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
+	}
+	return i.Ask(ctx, q)
+}
+
+// ConfirmRunWritten implements agent's question before running a file that was
+// written earlier in the turn.
+func (i *Interactor) ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error) {
+	ans, err := i.Ask(context.Background(), interaction.RunWrittenFileSummaryQuestion(summary, preview))
+	if err != nil {
+		return interaction.Cancelled, "", err
+	}
+	return ans.Decision(), "", nil
 }
 
 // Confirm implements agent.Confirmer so the same interactor can be handed to

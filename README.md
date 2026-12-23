@@ -47,7 +47,7 @@ Other install paths:
 
 | Path | Command | Notes |
 | --- | --- | --- |
-| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:latest` | Mount a config file before the first run. Use `ghcr.io/sniksax/konsolai:latest-full` to add Chromium for PDF export. |
+| Docker image | `docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work -v "$PWD/config.yaml":/config/config.yaml ghcr.io/sniksax/konsolai:latest` | Mount a config file before the first run. Use `ghcr.io/sniksax/konsolai:latest-full` to add Chromium for PDF export. Shell commands run in the container without a second sandbox inside it. |
 | Go install | `go install github.com/SniksaX/Konsolai/cmd/konsolai@latest` | Installs into `$(go env GOPATH)/bin`. |
 | Source build | `git clone https://github.com/SniksaX/Konsolai.git && cd Konsolai && scripts/build.sh` | Needs the Go version in `go.mod`; writes `~/.local/bin/konsolai`. |
 
@@ -104,7 +104,7 @@ If no model server is listening, the REPL still starts. The first request stops 
 konsolai: a model probe could not reach localhost:8000; this turn made no chat call. Run /doctor to check the endpoint.
 ```
 
-`/doctor` checks the config file and its mode, the main and fast endpoints, the embedding and rerank endpoints, the database, Chromium, the clipboard backend, git, and the terminal. Every failed check prints its own fix.
+`/doctor` checks the config file and its mode, the main and fast endpoints, the embedding and rerank endpoints, the database, Chromium, the clipboard backend, git, the terminal, and the shell sandbox. Every failed check prints its own fix.
 
 ```sh
 konsolai /doctor
@@ -120,6 +120,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 | Go 1.27.1 | Build from source only | The version in `go.mod`. Release binaries and the Docker image already include the toolchain. |
 | Postgres with pgvector | Memory, session history and RAG | Off when `database.url` is empty. `docker compose up -d` starts a local one. |
 | Embedding and rerank servers | RAG recall | Both are optional. The client posts `/embed` and `/rerank`. |
+| bubblewrap | Shell sandbox on Linux | Your distribution's `bubblewrap` package. Without it, or on macOS, Konsolai shows `no sandbox`. |
 | Headless Chromium | PDF and Mermaid export | `/pdf`, `/pdf` from a plan, and `export_doc`. `KONSOLAI_CHROME` overrides the search. |
 | Clipboard tool | `/copy` | `wl-copy`, `xclip`, `xsel`, or OSC 52 on the TTY. |
 
@@ -225,7 +226,7 @@ By default, nothing that changes your files runs until you answer y. Build and h
 | Cannot reach the model server | Run `konsolai /doctor`. Check that the endpoint answers `<endpoint>/models`, that it ends in `/v1`, and that the model id exists. In a container, the host is `host.docker.internal`, not `localhost`. |
 | Memory offline | Memory is off when `database.url` is empty, or it disables itself after the first store error and prints one line. Start the local database with `docker compose up -d`, then check `konsolai /doctor`. |
 | Where is the config file? | `konsolai /config path` prints the active path and the resolved path. Order: `--config`, then `KONSOLAI_CONFIG`, then `$XDG_CONFIG_HOME/konsolai/config.yaml` or `~/.config/konsolai/config.yaml`. |
-| Exit code 6 | A write that runs code later, or a run of a file written earlier in the turn, was refused: by `--yes`, by a non-interactive run, or by answering no. Approve it in the REPL, or write the file yourself. |
+| Exit code 6 | A write that runs code later, or a run of a file written earlier in the turn, was refused: by `--yes`, by a non-interactive run, or by answering no. The same code means that `--yes` refused a shell command because it needs the network, or because there is no sandbox here (`/doctor` says why). Approve it in the REPL, write the file yourself, install `bubblewrap`, or set `safety.sandbox: off`. |
 | `the configuration is changed only through /set` | The agent cannot edit the config file. Use `/set` or `/config`. |
 | Something else is wrong | Run `konsolai /doctor` first. Each `✗` line carries the fix it expects. |
 

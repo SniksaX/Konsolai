@@ -87,6 +87,8 @@ export interface LiveFileChange {
   readonly diff: string;
   readonly truncated: boolean;
   readonly originalBytes: number | null;
+  /** Above 0 when path is a new folder kept as one change. */
+  readonly fileCount?: number;
 }
 
 /** The turn this tab is following, locally started or reattached. */
@@ -355,7 +357,8 @@ export function sanitizeReason(value: unknown): string {
 
 // yes/no are the remote_confirm and mcp_private choices; the server maps them
 // onto approve/reject, so they must stay selectable on the page.
-// option_1 to option_4 and skip are the clarifying question's choices (v0.8.2).
+// option_1 to option_4 and skip are the clarifying question's choices (v0.8.2),
+// keep_some belongs to keep_files.
 const DECISIONS: ReadonlySet<string> = new Set([
   "approve",
   "reject",
@@ -368,6 +371,7 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "option_3",
   "option_4",
   "skip",
+  "keep_some",
 ]);
 const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
 
@@ -1864,6 +1868,7 @@ function applyFrame(
         diff: str(data["diff"]),
         truncated: data["truncated"] === true,
         originalBytes: num(data["original_bytes"]),
+        ...((num(data["file_count"]) ?? 0) > 0 ? { fileCount: num(data["file_count"]) ?? 0 } : {}),
       };
       const changes: LiveFileChange[] = [];
       let replaced = false;

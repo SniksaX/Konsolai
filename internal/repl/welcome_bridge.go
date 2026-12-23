@@ -286,6 +286,9 @@ func welcomeInput(env *commands.Env, info banner.Info) welcome.Input {
 		return env.Profile.ModelAPIKey(name)
 	}
 	in.MCP = mcpWelcomeCount(env)
+	if env.Sandbox != nil {
+		in.Sandbox = env.Sandbox.Wait
+	}
 	return in
 }
 

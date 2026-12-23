@@ -85,6 +85,9 @@ export function parseUnifiedDiff(value: unknown): ParsedDiff {
 export interface FileChangeView {
   readonly path: string;
   readonly existed: boolean;
+  readonly deleted: boolean;
+  /** Above 0 when path is a new folder kept as one change. */
+  readonly fileCount: number;
   /** R2 cap marker is part of the text; the view must not cap it again. */
   readonly diff: string | null;
   /** The server already capped this diff (R2). */
@@ -107,6 +110,8 @@ export function readFileChange(value: unknown): FileChangeView | null {
   return {
     path,
     existed: readBool(record["existed"]) === true,
+    deleted: readBool(record["is_deleted"]) === true,
+    fileCount: Math.max(0, Math.trunc(readNumber(record["file_count"]) ?? 0)),
     diff: diff.length > 0 ? diff : null,
     truncated: readBool(record["diff_truncated"]) === true,
     bytes: readNumber(record["diff_bytes"]) === null ? null : Math.max(0, Math.trunc(readNumber(record["diff_bytes"]) as number)),
@@ -126,10 +131,21 @@ export function readFileChanges(value: unknown): readonly FileChangeView[] {
   return changes;
 }
 
-/** changeSummary renders "new" or the added/removed counts for one file. */
+/** folderText is what a new folder kept as one change shows instead of counts. */
+export function folderText(files: number): string {
+  return `new folder, ${files} file${files === 1 ? "" : "s"}`;
+}
+
+/** changeSummary renders "new", "deleted" or the added/removed counts for one file. */
 export function changeSummary(change: FileChangeView): string {
+  if (change.fileCount > 0) {
+    return folderText(change.fileCount);
+  }
   if (!change.existed) {
     return "new file";
+  }
+  if (change.deleted) {
+    return "deleted";
   }
   const parts: string[] = [];
   if (change.parsed.added > 0) {
@@ -162,6 +178,7 @@ export interface LiveFileChangeInput {
   readonly diff: string;
   readonly truncated: boolean;
   readonly originalBytes: number | null;
+  readonly fileCount?: number;
 }
 
 /**
@@ -198,6 +215,8 @@ function liveChangeView(change: LiveFileChangeInput): FileChangeView {
   return {
     path: change.path,
     existed: !change.isNew,
+    deleted: change.isDeleted,
+    fileCount: change.fileCount ?? 0,
     diff: change.diff.length > 0 ? change.diff : null,
     truncated: change.truncated === true,
     bytes: change.originalBytes,

@@ -1,0 +1,269 @@
+// Package sandbox runs shell commands so that only the files of the approved
+// plan reach the project. A command sees the project through a staging layer:
+// its writes land there, and Keep copies the planned files out once every
+// process of the command is dead.
+//
+// Engine is the seam for another backend (a microVM). The one implementation
+// here uses bubblewrap and overlayfs and exists on Linux only.
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"io"
+)
+
+var (
+	// ErrUnavailable says no safe sandbox exists here; Status has the reason.
+	ErrUnavailable = errors.New("sandbox: not available")
+	// ErrUnsafeProject says this project folder cannot be sandboxed.
+	ErrUnsafeProject = errors.New("sandbox: this project folder cannot be sandboxed")
+	// ErrNotStarted says the box failed before the command ran.
+	ErrNotStarted = errors.New("sandbox: the box did not start")
+	// ErrKilled says something outside killed the box while the command ran.
+	ErrKilled = errors.New("sandbox: the box was killed while the command ran")
+	// ErrGitNeedsHost says this git command cannot run in the box: it, or the
+	// repository's settings, would run other programs or lose their effect.
+	ErrGitNeedsHost = errors.New("sandbox: run this git command outside the sandbox")
+	// ErrDiskLimit says the command wrote too much and was stopped. The layer
+	// is dropped.
+	ErrDiskLimit = errors.New("sandbox: the command wrote too much")
+	// ErrLayerGone says the layer was dropped: closed, or its last command was
+	// cancelled or could not be stopped.
+	ErrLayerGone = errors.New("sandbox: the staging layer was dropped")
+)
+
+// State says what protects a shell command on this machine.
+type State int
+
+const (
+	// Active: commands run in the box.
+	Active State = iota
+	// Unavailable: Linux, but no safe box can start.
+	Unavailable
+	// Container: Konsolai itself runs in a container and no inner box starts.
+	Container
+	// Unsupported: this system has no engine (macOS, Windows).
+	Unsupported
+)
+
+// Status is the result of probing the machine.
+type Status struct {
+	State State
+	// Method is how the staging layer is mounted: "overlay" (bubblewrap
+	// mounts it) or "unshare" (an outer user namespace mounts it).
+	Method string
+	// Reason and Fix are set when State is not Active.
+	Reason string
+	Fix    string
+	// Desktop says that a command with network can also reach programs of the
+	// desktop session, such as X11: the kernel is too old to close their
+	// sockets. The network question must say so.
+	Desktop bool
+}
+
+// Label is the short text a frontend shows, or "" when the box is active.
+func (s Status) Label() string {
+	switch s.State {
+	case Active:
+		return ""
+	case Container:
+		return "container, no inner sandbox"
+	default:
+		return "no sandbox"
+	}
+}
+
+// Engine starts staging layers.
+type Engine interface {
+	// Status probes once and remembers the answer.
+	Status(ctx context.Context) Status
+	// CheckProject says why this project folder cannot be sandboxed, or nil.
+	CheckProject(dir string) error
+	// Open creates an empty layer over the project.
+	Open(ctx context.Context, t Turn) (Layer, error)
+}
+
+// Turn describes one staging layer.
+type Turn struct {
+	// Project is the project root.
+	Project string
+	// Hide lists files and folders the box must see as empty, such as the
+	// Konsolai configuration when it lies inside the project.
+	Hide []string
+	// ExtraSensitive are the safety.extra_sensitive_paths globs.
+	ExtraSensitive []string
+	// GitName and GitEmail identify commits; the real git configuration is
+	// not visible in the box.
+	GitName, GitEmail string
+	// GitIgnore is the user's global ignore file, if any. RunGit obeys it.
+	GitIgnore string
+	// Throwaway gives the layer its own empty caches. Scouts and git commands
+	// use it: nothing an earlier command left behind can reach them.
+	Throwaway bool
+}
+
+// Command is one bash command line.
+type Command struct {
+	Line string
+	// Dir is an absolute folder in the project, or below /tmp in the box. ""
+	// is the project root.
+	Dir string
+	// Network opens all network, including localhost.
+	Network bool
+	// ReadOnly mounts the project read-only.
+	ReadOnly bool
+	// Out receives stdout and stderr. When a Write blocks for seconds after
+	// the command ended, Run returns without it, and it may finish later.
+	Out io.Writer
+}
+
+// Outcome is how a command ended.
+type Outcome struct {
+	ExitCode int
+	// OutputCut says that Out was too slow and missed the end.
+	OutputCut bool
+}
+
+// GitCommand is a list of git commands; each runs only when the one before
+// succeeded. The words are passed to git as they are, without a shell.
+type GitCommand struct {
+	// Args holds the words after "git", such as {"commit", "-m", "text"}.
+	Args [][]string
+	Dir  string
+	Out  io.Writer
+}
+
+// Layer is one turn's staging layer. Its methods are safe for concurrent use
+// and wait for a running command.
+type Layer interface {
+	// SetPlan names the files Keep may copy. Only an approved plan belongs
+	// here.
+	SetPlan(files []string)
+	// Run runs one command and returns when all its processes are dead. A
+	// timeout returns context.DeadlineExceeded and leaves the layer usable; a
+	// cancel returns context.Canceled and drops the layer.
+	Run(ctx context.Context, c Command) (Outcome, error)
+	// Keep copies the changed planned files to the project and takes them out
+	// of the layer.
+	Keep(ctx context.Context, r KeepRequest) (Report, error)
+	// Leftovers lists the changed files outside the plan. A new folder that
+	// git ignores is one entry.
+	Leftovers(ctx context.Context) ([]Entry, error)
+	// KeepLeftovers copies the leftovers the user chose. Each name is a file,
+	// a folder with everything below it, or "." for the files in the project
+	// root. A folder with more than MaxFolderFiles is refused, unless it is one
+	// Leftovers entry.
+	KeepLeftovers(ctx context.Context, names []string, r KeepRequest) (Report, error)
+	// RunGit runs approved git commands in a fresh layer over the real
+	// project, where nothing but git itself runs: no hook, filter or shell. So
+	// what it writes to .git is what git writes. ErrGitNeedsHost says that is
+	// not possible. The caller must close the result.
+	RunGit(ctx context.Context, c GitCommand) (Outcome, GitResult, error)
+	// Sync makes the layer show the project's current version of the paths.
+	// Every tool that writes a project file directly must call it.
+	Sync(paths ...string) error
+	// Close drops everything still staged.
+	Close() error
+}
+
+// GitResult is what one RunGit changed. The files in .git and the files of the
+// project are kept together or not at all: keeping only one side leaves a
+// branch whose files belong to another one.
+type GitResult interface {
+	Changes() GitChanges
+	// Keep copies the result to the project: everything, or nothing with the
+	// reasons in the report. filesApproved is the user's yes to the changed
+	// project files; it matters only when there are some.
+	Keep(ctx context.Context, filesApproved bool, r KeepRequest) (Report, error)
+	// Close drops what was not kept.
+	Close() error
+}
+
+// GitChanges lists what a git command did.
+type GitChanges struct {
+	// Files are the project files it changed.
+	Files []Entry
+	// Dropped are git settings it changed. They are never kept.
+	Dropped []string
+	// Blocked says why nothing of it can be kept, or is "".
+	Blocked string
+}
+
+// KeepRequest carries what copying needs from the caller.
+type KeepRequest struct {
+	// Record stores the snapshot and diff of a change. It runs before the file
+	// is written; an error refuses the file. It is required.
+	Record func(Change) error
+	// Approved lists held files the user approved, by path, with the
+	// Change.Approval the user saw. Anything else is held again.
+	Approved map[string]string
+}
+
+// Change is one file going from the layer to the project.
+type Change struct {
+	// Path is relative to the project root.
+	Path    string
+	Existed bool
+	Before  []byte
+	After   []byte
+	// Deleted removes the file; AfterHash is then empty.
+	Deleted bool
+	// AfterHash is the SHA-256 of After in hex.
+	AfterHash string
+	// Diff is the unified diff. It names what plain lines do not show: the
+	// execute bit, an empty file, the final newline. Characters that can hide
+	// text are written as <U+202E>.
+	Diff string
+	// Approval stands for the content, the mode and the kind of this change.
+	Approval string
+	// Link is the target when the file is a symbolic link.
+	Link string
+	// Files is above zero when Path is a new folder kept as a whole. AfterHash
+	// is then its mark (see MarkFolder), and no content is stored.
+	Files int
+}
+
+// Held is a change that needs its own yes: it can run code later, or its diff
+// cannot be shown.
+type Held struct {
+	Change
+	Reason string
+}
+
+// Refusal is a file that was not copied, with the reason.
+type Refusal struct{ Path, Reason string }
+
+// Report lists what one Keep did.
+type Report struct {
+	Kept    []Change
+	Held    []Held
+	Refused []Refusal
+}
+
+// Kind says what happened to a leftover file.
+type Kind string
+
+const (
+	Added   Kind = "new"
+	Changed Kind = "changed"
+	Deleted Kind = "deleted"
+	Linked  Kind = "link"
+	Special Kind = "special"
+	// Folder is a new folder that git ignores. It is kept as a whole.
+	Folder Kind = "folder"
+)
+
+// Entry is one changed file still in the layer.
+type Entry struct {
+	Path string
+	Kind Kind
+	// Never says the file may not be offered: git metadata, special files and
+	// links that leave the project. Reason says why.
+	Never bool
+	// RunsCode says the file can run code later.
+	RunsCode bool
+	Reason   string
+	// Files counts the files of a Folder.
+	Files int
+}

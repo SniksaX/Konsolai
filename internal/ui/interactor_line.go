@@ -57,6 +57,23 @@ func readPromptLine(ctx context.Context, prompt string, in *bufio.Reader, out io
 	return line, nil
 }
 
+// ttyPath is the terminal of this process. Tests replace it.
+var ttyPath = "/dev/tty"
+
+// HasTerminal reports whether someone can answer a question: an editor is
+// installed, stdin is a terminal, or stdin is a pipe and the terminal opens.
+func HasTerminal() bool {
+	if CanReadPromptAnswer() {
+		return true
+	}
+	f, err := os.OpenFile(ttyPath, os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
 // CanReadPromptAnswer reports whether a line prompt can be answered: the
 // frontend's editor is installed, or stdin is a real terminal (the historical
 // one-shot fallback reads os.Stdin). A character device such as /dev/null is

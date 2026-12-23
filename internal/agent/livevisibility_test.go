@@ -101,6 +101,22 @@ func TestFileChangedFrameCarriesCappedDiffAndNewFileMarker(t *testing.T) {
 	}
 }
 
+// TestFileChangedMasksBeforeTheCut: a secret that the cut goes through no longer
+// looks like one, so the mask comes first.
+func TestFileChangedMasksBeforeTheCut(t *testing.T) {
+	const body = "FAKEFAKEFAKEFAKE"
+	kind := "PRIVATE" + " KEY-----"
+	var d strings.Builder
+	d.WriteString("--- a/k\n+++ b/k\n")
+	for d.Len() < maxFileChangedDiff-200 {
+		d.WriteString("+line\n")
+	}
+	d.WriteString("+-----BEGIN " + kind + "\n" + strings.Repeat("+"+body+"\n", 40) + "+-----END " + kind + "\n")
+	if got := fileChangedEvent(tools.FileChange{Path: "k", AfterHash: "a", Diff: d.String()}); strings.Contains(got.Diff, body) {
+		t.Error("the cut left a part of a private key in the diff")
+	}
+}
+
 // TestAgentEmitsLiveVisibilityEvents is the end-to-end emission test: a real
 // agent run over the scripted model emits model_status before each call, live
 // tool_output while the shell runs, and one file_changed after the write, all

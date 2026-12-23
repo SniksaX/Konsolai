@@ -598,22 +598,23 @@ func notifySubs(subs []chan struct{}) {
 	}
 }
 
-// questionPayload builds the question object a question frame carries; the
-// active turn API publishes the very same object as pending_question.
-func questionPayload(p *pendingQuestion) []byte {
+// questionFields is the question object both a question frame and the active
+// turn API's pending_question carry.
+func questionFields(p *pendingQuestion) map[string]any {
 	choices := make([]map[string]string, 0, len(p.q.Choices))
 	for _, c := range p.q.Choices {
-		choices = append(choices, map[string]string{"label": string(c), "decision": string(c)})
+		choices = append(choices, map[string]string{"label": c.Label(), "decision": string(c)})
 	}
 	fields := map[string]any{
 		"question_id": p.id, "kind": p.q.Kind.String(), "title": p.q.Title, "detail": p.q.Detail,
 		"choices": choices, "default": string(p.q.Default),
 	}
 	if len(p.q.Options) > 0 {
+		// The option texts of a clarifying question or the groups of a
+		// keep_files question; absent for every other kind.
 		fields["options"] = p.q.Options
 	}
-	payload, _ := json.Marshal(fields)
-	return payload
+	return fields
 }
 
 // view snapshots the discovery fields of the running turn.
@@ -650,7 +651,8 @@ func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
 	if chosen == nil {
 		return nil
 	}
-	return questionPayload(chosen)
+	payload, _ := json.Marshal(questionFields(chosen))
+	return payload
 }
 
 // activeTurnViews snapshots every active turn for GET /api/turns/active and
@@ -1423,7 +1425,8 @@ func (s *Server) answerHTTP(w http.ResponseWriter, r *http.Request, turnID strin
 		QuestionID string `json:"question_id"`
 		Decision   string `json:"decision"`
 		// Text is the typed answer of a clarifying question's option_4
-		// (v0.8.2); any other question refuses it.
+		// (v0.8.2) or the group numbers of a keep_files question's keep_some;
+		// any other answer refuses it.
 		Text string `json:"text"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))

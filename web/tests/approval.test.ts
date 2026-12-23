@@ -12,8 +12,8 @@ import {
   shouldRenderQuestion,
 } from "../src/approval.ts";
 
-test("F8 the four never-auto kinds are the only ones under all_safe", () => {
-  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private"]) {
+test("F8 the never-auto kinds are the only ones under all_safe", () => {
+  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private", "host_command", "keep_files"]) {
     assert.equal(isNeverAutoQuestion(kind), true, kind);
     assert.equal(shouldRenderQuestion(kind, "all_safe"), true, kind);
   }
@@ -44,11 +44,11 @@ test("F8 an all_safe session never paints the plan card", () => {
 test("F8 the selector tooltip states the never-auto rule exactly", () => {
   assert.equal(
     APPROVAL_TOOLTIP,
-    "Don't ask never covers code-running writes, written-file runs, remote confirmations or private MCP server consents.",
+    "Don't ask never covers code-running writes, written-file runs, commands that leave the sandbox, keeping files outside the plan, remote confirmations or private MCP server consents.",
   );
   assert.equal(approvalTooltipFor("all_safe"), APPROVAL_TOOLTIP);
   assert.match(approvalTooltipFor("ask"), /Ask keeps every confirmation/);
-  assert.match(approvalTooltipFor("ask"), /code-running writes, written-file runs, remote confirmations or private MCP server consents/);
+  assert.match(approvalTooltipFor("ask"), /code-running writes, written-file runs, .*, remote confirmations or private MCP server consents/);
 });
 
 test("F8 answered cards follow the same all_safe suppression", () => {

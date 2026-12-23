@@ -125,6 +125,8 @@ const CASES = [
   ["run_written_file", ["Yes", "No", "Yes for all", "Quit"]],
   ["remote_confirm", ["Yes", "No"]],
   ["mcp_private", ["Yes", "No"]],
+  ["host_command", ["Yes", "No", "Quit"]],
+  ["keep_files", ["Yes", "Keep some", "No"]],
 ];
 
 async function main() {
@@ -216,7 +218,8 @@ async function arm(kind) {
     const decisions = first.question.choices.map((choice) => choice.decision);
     for (const decision of decisions) {
       const result = await settle(kind, null, async (turnId, question) => {
-        await tab.answer(turnId, { question_id: question.question_id, decision });
+        const text = decision === "keep_some" ? { text: "3,1" } : {};
+        await tab.answer(turnId, { question_id: question.question_id, decision, ...text });
       });
       check(result.answered, `${kind}: the question was never answered`);
       check(result.end !== null && result.end.data?.status === "finished", `${kind}/${decision}: turn did not finish`);
@@ -249,6 +252,15 @@ async function arm(kind) {
     ["plan_approval", async (turnId, question) => {
       await tab.answer(turnId, { question_id: "wrong-question-id", decision: "approve" });
     }, "wrong"],
+    ["host_command", async (turnId, question) => {
+      await tab.answer(turnId, { question_id: question.question_id, decision: "approve_all" });
+    }, "approve_all"],
+    ...["", "0", "4", "dist", "1;2"].map((text) => ["keep_files", async (turnId, question) => {
+      await tab.answer(turnId, { question_id: question.question_id, decision: "keep_some", text });
+    }, `keep_some:${text}`]),
+    ["keep_files", async (turnId, question) => {
+      await tab.answer(turnId, { question_id: question.question_id, decision: "approve", text: "1" });
+    }, "approve:1"],
   ];
   for (const [kind, refuse, label] of refusals) {
     await arm(kind);

@@ -700,6 +700,8 @@ export interface FileChangeLike {
   /** v0.8.3: the unified diff, shown collapsed under its write row. */
   readonly diff?: string;
   readonly diffTruncated?: boolean;
+  /** Above 0 when path is a new folder kept as one change. */
+  readonly fileCount?: number;
 }
 
 function normaliseChangePath(path: unknown): string {

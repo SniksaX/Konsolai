@@ -1,0 +1,408 @@
+package staging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// fakeLayer keeps files by rules a test sets. The real copy rules are tested
+// in the sandbox package.
+type fakeLayer struct {
+	plan   []string
+	staged map[string]sandbox.Entry
+	held   map[string]string // path to reason
+	runErr error
+	gone   bool
+	closed int
+	synced []string
+	git    *fakeGit
+}
+
+func (f *fakeLayer) SetPlan(p []string) { f.plan = p }
+func (f *fakeLayer) Run(context.Context, sandbox.Command) (sandbox.Outcome, error) {
+	return sandbox.Outcome{}, f.runErr
+}
+
+func (f *fakeLayer) copy(want func(string) bool, r sandbox.KeepRequest) (rep sandbox.Report, err error) {
+	if f.gone {
+		return rep, sandbox.ErrLayerGone
+	}
+	for p := range f.staged {
+		if !want(p) {
+			continue
+		}
+		c := sandbox.Change{Path: p, Diff: "+x", Approval: "ok " + p}
+		if why := f.held[p]; why != "" && r.Approved[p] != c.Approval {
+			rep.Held = append(rep.Held, sandbox.Held{Change: c, Reason: why})
+			continue
+		}
+		if err := r.Record(c); err != nil {
+			rep.Refused = append(rep.Refused, sandbox.Refusal{Path: p, Reason: err.Error()})
+			continue
+		}
+		rep.Kept = append(rep.Kept, c)
+		delete(f.staged, p)
+	}
+	return rep, nil
+}
+
+func (f *fakeLayer) planned(p string) bool {
+	for _, q := range f.plan {
+		if p == q {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeLayer) Keep(_ context.Context, r sandbox.KeepRequest) (sandbox.Report, error) {
+	return f.copy(f.planned, r)
+}
+
+func (f *fakeLayer) Leftovers(context.Context) (out []sandbox.Entry, err error) {
+	if f.gone {
+		return nil, sandbox.ErrLayerGone
+	}
+	for p, e := range f.staged {
+		if !f.planned(p) {
+			e.Path = p
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeLayer) KeepLeftovers(_ context.Context, names []string, r sandbox.KeepRequest) (sandbox.Report, error) {
+	return f.copy(func(p string) bool {
+		top, _, below := strings.Cut(p, "/")
+		for _, n := range names {
+			e := f.staged[p]
+			if !f.planned(p) && !e.Never && (n == p || below && n == top || !below && n == "." && e.Kind != sandbox.Folder) {
+				return true
+			}
+		}
+		return false
+	}, r)
+}
+
+func (f *fakeLayer) RunGit(context.Context, sandbox.GitCommand) (sandbox.Outcome, sandbox.GitResult, error) {
+	return sandbox.Outcome{}, f.git, nil
+}
+func (f *fakeLayer) Sync(p ...string) error { f.synced = append(f.synced, p...); return nil }
+func (f *fakeLayer) Close() error           { f.closed++; return nil }
+
+type fakeGit struct {
+	ch       sandbox.GitChanges
+	approved []bool
+	closed   bool
+}
+
+func (g *fakeGit) Changes() sandbox.GitChanges { return g.ch }
+func (g *fakeGit) Close() error                { g.closed = true; return nil }
+func (g *fakeGit) Keep(_ context.Context, ok bool, _ sandbox.KeepRequest) (rep sandbox.Report, err error) {
+	g.approved = append(g.approved, ok)
+	if !ok {
+		rep.Refused = []sandbox.Refusal{{Path: "a.go", Reason: "not approved"}}
+	}
+	return rep, nil
+}
+
+func box(layers ...*fakeLayer) *Box {
+	return New(Options{Open: func() (sandbox.Layer, error) {
+		l := layers[0]
+		layers = layers[1:]
+		return l, nil
+	}})
+}
+
+func files(paths ...string) map[string]sandbox.Entry {
+	m := map[string]sandbox.Entry{}
+	for _, p := range paths {
+		m[p] = sandbox.Entry{Kind: sandbox.Added}
+	}
+	return m
+}
+
+type answers struct {
+	Asker
+	asked    []string
+	question []interaction.Question
+	recorded []string
+}
+
+func asker(approve bool, answer interaction.Answer) *answers {
+	a := &answers{}
+	a.Record = func(c sandbox.Change) error { a.recorded = append(a.recorded, c.Path); return nil }
+	a.Approve = func(title, detail string) (bool, error) {
+		a.asked = append(a.asked, title+"|"+detail)
+		return approve, nil
+	}
+	a.Ask = func(q interaction.Question) (interaction.Answer, error) {
+		a.question = append(a.question, q)
+		return answer, nil
+	}
+	return a
+}
+
+func TestKeepAsksOncePerHeldVersion(t *testing.T) {
+	ctx := context.Background()
+	l := &fakeLayer{staged: files("a.go", "Makefile", "x/new.go"), held: map[string]string{"Makefile": "it runs code"}}
+	b := box(l)
+	b.SetPlan([]string{"a.go", "Makefile"})
+	no := asker(false, interaction.Answer{})
+	kept, note, err := b.Keep(ctx, no.Asker)
+	if err != nil || len(kept) != 1 || kept[0].Path != "a.go" || !reflect.DeepEqual(no.recorded, []string{"a.go"}) {
+		t.Fatalf("%v %v %v", kept, no.recorded, err)
+	}
+	if len(no.asked) != 1 || no.asked[0] != "keep Makefile: it runs code|+x" {
+		t.Errorf("asked %q", no.asked)
+	}
+	for _, want := range []string{"not kept: Makefile (it runs code, and the user did not approve it)", "x/new.go", "not in the approved plan"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("no %q in\n%s", want, note)
+		}
+	}
+	// The same version is neither asked nor told again.
+	if _, note, _ := b.Keep(ctx, no.Asker); note != "" || len(no.asked) != 1 {
+		t.Errorf("again: %q %q", note, no.asked)
+	}
+	// Another version is.
+	b.no["Makefile"] = "older"
+	yes := asker(true, interaction.Answer{})
+	kept, _, err = b.Keep(ctx, yes.Asker)
+	if err != nil || len(kept) != 1 || kept[0].Path != "Makefile" || len(yes.asked) != 1 {
+		t.Errorf("%v %v %q", kept, err, yes.asked)
+	}
+	if s := b.Summary(); s != "" {
+		t.Errorf("summary after the yes: %q", s)
+	}
+}
+
+func TestSettle(t *testing.T) {
+	entries := func() map[string]sandbox.Entry {
+		m := files("dist/a", "dist/b", "root.txt", "hook/run.sh", ".git")
+		m["node_modules"] = sandbox.Entry{Kind: sandbox.Folder, Files: 4312}
+		m[".git"] = sandbox.Entry{Never: true, Reason: "git metadata"}
+		m["hook/run.sh"] = sandbox.Entry{Kind: sandbox.Added, RunsCode: true}
+		for i := range sandbox.MaxFolderFiles + 1 {
+			m[fmt.Sprintf("big/%d", i)] = sandbox.Entry{Kind: sandbox.Added}
+		}
+		return m
+	}
+	held := map[string]string{"hook/run.sh": "it runs code"}
+	all := interaction.Answer{Choice: interaction.ChoiceApprove}
+	for name, c := range map[string]struct {
+		plan    bool
+		auto    bool
+		approve bool
+		nobody  bool
+		stopped bool
+		answer  interaction.Answer
+		kept    int
+		summary []string
+		not     []string
+	}{
+		"yes to all":            {plan: true, approve: true, answer: all, kept: 5, summary: []string{".git (git metadata)", "big/ (501 changed files"}, not: []string{"dist", "hook"}},
+		"yes, no to the hook":   {plan: true, answer: all, kept: 4, summary: []string{"hook/run.sh (it runs code, and"}, not: []string{"dist"}},
+		"some":                  {plan: true, answer: interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1"}, kept: 2, summary: []string{"node_modules/ (4312 files, you did not keep it)", "(project root) (1 file, you did not keep it)"}, not: []string{"dist"}},
+		"no":                    {answer: interaction.Answer{Choice: interaction.ChoiceReject}, summary: []string{"dist/ (2 files, you did not keep it)"}},
+		"cancelled":             {answer: interaction.Answer{Cancelled: true}, summary: []string{"dist/"}},
+		"nobody":                {plan: true, nobody: true, summary: []string{"dist/ (2 files, outside the plan, and nobody could be asked)"}},
+		"stopped":               {plan: true, stopped: true, summary: []string{"dist/ (2 files, the turn was stopped)"}},
+		"--yes with a plan":     {plan: true, auto: true, approve: true, answer: all, summary: []string{"dist/ (2 files, outside the plan)", "hook/"}},
+		"--yes without a plan":  {auto: true, approve: true, answer: all, kept: 4, summary: []string{"hook/run.sh"}, not: []string{"dist"}},
+		"nobody without a plan": {nobody: true, summary: []string{"dist/"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := box(&fakeLayer{staged: entries(), held: held})
+			b.layer.(*fakeLayer).staged = entries()
+			if c.plan {
+				b.SetPlan([]string{"planned.go"})
+			}
+			a := asker(c.approve, c.answer)
+			if c.nobody {
+				a.Ask, a.Approve = nil, nil
+			}
+			// "1" must be dist, so the order is fixed as in the real engine.
+			b.layer = ordered{b.layer.(*fakeLayer)}
+			end := Normal
+			if c.auto {
+				end = Auto
+			}
+			if c.stopped {
+				end = Stopped
+			}
+			kept, err := b.Settle(context.Background(), a.Asker, end)
+			if err != nil || len(kept) != c.kept || len(a.recorded) != c.kept {
+				t.Errorf("kept %d, recorded %d, want %d (%v)", len(kept), len(a.recorded), c.kept, err)
+			}
+			if want := !c.auto && !c.nobody && !c.stopped; (len(a.question) == 1) != want {
+				t.Errorf("%d questions", len(a.question))
+			}
+			if c.auto && len(a.asked) > 0 {
+				t.Errorf("--yes asked %q", a.asked)
+			}
+			s := b.Summary()
+			for _, want := range c.summary {
+				if !strings.Contains(s, want) {
+					t.Errorf("no %q in\n%s", want, s)
+				}
+			}
+			for _, bad := range c.not {
+				if strings.Contains(s, bad) {
+					t.Errorf("%q in\n%s", bad, s)
+				}
+			}
+			for _, q := range a.question {
+				text := q.Title + q.Detail + strings.Join(q.Options, "\n")
+				if strings.Contains(text, ".git\n") || strings.Contains(text, "big/") {
+					t.Errorf("the question offers what cannot be kept:\n%s", text)
+				}
+				if !strings.Contains(text, "node_modules/ · 4312 files, new and ignored by git") || !strings.Contains(text, "hook/ · 1 file, 1 runs code and asks again") {
+					t.Errorf("question:\n%s", text)
+				}
+			}
+		})
+	}
+}
+
+// TestSettleKeepsWaitingPlannedFiles: the history was away when their command
+// ended. A stopped turn lists them instead.
+func TestSettleKeepsWaitingPlannedFiles(t *testing.T) {
+	ctx := context.Background()
+	for end, want := range map[End]int{Normal: 1, Auto: 1, Stopped: 0} {
+		b := box(&fakeLayer{staged: files("a.go")})
+		b.SetPlan([]string{"a.go"})
+		a := asker(true, interaction.Answer{})
+		record := a.Record
+		a.Record = func(sandbox.Change) error { return errors.New("away") }
+		if kept, _, err := b.Keep(ctx, a.Asker); err != nil || len(kept) != 0 {
+			t.Fatal(kept, err)
+		}
+		delete(b.refused, "a.go") // so that only Settle can list it
+		a.Record = record
+		kept, err := b.Settle(ctx, a.Asker, end)
+		if err != nil || len(kept) != want || len(a.question) != 0 {
+			t.Errorf("end %d: kept %v, asked %d, %v", end, kept, len(a.question), err)
+		}
+		if listed := strings.Contains(b.Summary(), "(project root) (1 file, the turn was stopped)"); listed != (end == Stopped) {
+			t.Errorf("end %d: %q", end, b.Summary())
+		}
+	}
+}
+
+// ordered lists the leftovers as the real engine does, sorted by path.
+type ordered struct{ *fakeLayer }
+
+func (o ordered) Leftovers(ctx context.Context) ([]sandbox.Entry, error) {
+	var out []sandbox.Entry
+	left, err := o.fakeLayer.Leftovers(ctx)
+	for _, want := range []string{"dist/a", "dist/b", "hook/run.sh", "node_modules", "root.txt"} {
+		for _, e := range left {
+			if e.Path == want {
+				out = append(out, e)
+			}
+		}
+	}
+	for _, e := range left {
+		if e.Never || strings.HasPrefix(e.Path, "big/") {
+			out = append(out, e)
+		}
+	}
+	return out, err
+}
+
+// TestADroppedLayerIsReplaced: the next command works, with the plan, and both
+// the model and the user learn that the earlier files are gone.
+func TestADroppedLayerIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	first, second := &fakeLayer{staged: files("x")}, &fakeLayer{}
+	b := box(first, second)
+	b.SetPlan([]string{"a.go"})
+	if _, note, err := b.Keep(ctx, asker(true, interaction.Answer{}).Asker); err != nil || !strings.Contains(note, "x") {
+		t.Fatal(note, err)
+	}
+	first.runErr, first.gone = fmt.Errorf("%w: big", sandbox.ErrDiskLimit), true
+	_, err := b.Run(ctx, sandbox.Command{})
+	if !errors.Is(err, sandbox.ErrDiskLimit) || !strings.Contains(err.Error(), "are gone too") || first.closed != 1 {
+		t.Fatalf("%v, closed %d", err, first.closed)
+	}
+	if _, err := b.Run(ctx, sandbox.Command{}); err != nil || !reflect.DeepEqual(second.plan, []string{"a.go"}) {
+		t.Fatalf("%v, plan %q", err, second.plan)
+	}
+	if s := b.Summary(); !strings.Contains(s, "what earlier commands left in the sandbox") {
+		t.Errorf("summary %q", s)
+	}
+	// A network command that wrote too much leaves the turn's layer alone.
+	second.runErr = sandbox.ErrDiskLimit
+	if _, err := b.Run(ctx, sandbox.Command{Network: true}); err == nil || strings.Contains(err.Error(), "gone") || second.closed != 0 {
+		t.Errorf("%v, closed %d", err, second.closed)
+	}
+}
+
+func TestGitFilesNeedAYes(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		files   []string
+		plan    []string
+		nobody  bool
+		approve bool
+		asked   int
+		kept    bool
+	}{
+		"only .git":            {kept: true},
+		"planned files":        {files: []string{"a.go"}, plan: []string{"a.go"}, kept: true},
+		"yes":                  {files: []string{"a.go"}, plan: []string{"b.go"}, approve: true, asked: 1, kept: true},
+		"no":                   {files: []string{"a.go"}, asked: 1},
+		"--yes with a plan":    {files: []string{"a.go"}, plan: []string{"b.go"}, nobody: true},
+		"--yes without a plan": {files: []string{"a.go"}, nobody: true, kept: true},
+	} {
+		g := &fakeGit{ch: sandbox.GitChanges{Dropped: []string{".git/config"}}}
+		for _, f := range c.files {
+			g.ch.Files = append(g.ch.Files, sandbox.Entry{Path: f, Kind: sandbox.Changed})
+		}
+		b := box(&fakeLayer{git: g})
+		if c.plan != nil {
+			b.SetPlan(c.plan)
+		}
+		a := asker(c.approve, interaction.Answer{})
+		if c.nobody {
+			a.Approve = nil
+		}
+		if _, err := b.RunGit(ctx, sandbox.GitCommand{}); err != nil {
+			t.Fatal(err)
+		}
+		_, note, err := b.Keep(ctx, a.Asker)
+		if err != nil || len(a.asked) != c.asked || !reflect.DeepEqual(g.approved, []bool{c.kept}) || !g.closed {
+			t.Errorf("%s: %v, asked %q, approved %v, closed %v", name, err, a.asked, g.approved, g.closed)
+		}
+		if strings.Contains(note, "nothing of this git command") == c.kept || !strings.Contains(note, ".git/config") {
+			t.Errorf("%s: note %q", name, note)
+		}
+	}
+}
+
+func TestWithoutALayer(t *testing.T) {
+	ctx := context.Background()
+	b := New(Options{Open: func() (sandbox.Layer, error) { return nil, sandbox.ErrUnsafeProject }})
+	if !b.Off() || b.Reason != "this project folder cannot be sandboxed" {
+		t.Errorf("reason %q", b.Reason)
+	}
+	for _, b := range []*Box{b, nil} {
+		b.SetPlan([]string{"a"})
+		b.Close()
+		if err := b.Sync("a"); err != nil || b.Summary() != "" {
+			t.Error(err, b.Summary())
+		}
+		if kept, err := b.Settle(ctx, Asker{}, Auto); kept != nil || err != nil {
+			t.Error(kept, err)
+		}
+	}
+}

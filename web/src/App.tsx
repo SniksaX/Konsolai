@@ -130,8 +130,7 @@ import {
 import type { SessionLiveMap } from "./turns";
 import { useLiveTurns } from "./useLiveTurns";
 import type { StreamState } from "./useLiveTurns";
-import { decisionLabel } from "./format";
-import { clarifyAnswerLabel } from "./clarify";
+import { answerLabel, answerRequest } from "./answer";
 import { planApprovedFromLive } from "./plan";
 import { buildTurnSummary } from "./turnSummary";
 import {
@@ -405,6 +404,8 @@ export function App(): React.ReactElement {
   }, [session?.id]);
 
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
+  // The poll follows a changed setting; until it answers the bootstrap counts.
+  const [statusSandbox, setStatusSandbox] = React.useState<string | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   // v0.9.0: the composer's effort preset, sent with every turn (in memory).
@@ -1242,6 +1243,7 @@ export function App(): React.ReactElement {
         const response: StatusResponse = await status.call(client);
         if (!cancelled) {
           setStatusModels(response.models);
+          setStatusSandbox(response.sandbox ?? "");
           setStatusFailed(false);
         }
       } catch {
@@ -1693,19 +1695,8 @@ export function App(): React.ReactElement {
         return;
       }
       const target = current.question;
-      const choiceIndex = target.choices.findIndex((choice) => choice.decision === decision);
-      // v0.8.2: a clarifying answer shows the option text, the typed answer or
-      // "Skipped"; the typed text is sent only with option_4.
-      const label =
-        target.kind === "clarify"
-          ? clarifyAnswerLabel(target, decision, text)
-          : choiceIndex >= 0
-            ? target.choices[choiceIndex]?.label ?? decisionLabel(decision)
-            : decisionLabel(decision);
-      const request =
-        target.kind === "clarify" && decision === "option_4" && text !== undefined
-          ? { question_id: target.question_id, decision, text }
-          : { question_id: target.question_id, decision };
+      const label = answerLabel(target, decision, text);
+      const request = answerRequest(target, decision, text);
       setAnswering(true);
       void client
         .answer(current.turn.id, request)
@@ -2845,6 +2836,7 @@ export function App(): React.ReactElement {
                   notices={agentScope ? [] : visibleNotices}
                   turnActive={agentScope ? scopeData.agent?.status === "running" : turnActive}
                   history={bootstrap.history}
+                  sandbox={statusSandbox ?? bootstrap.sandbox ?? ""}
                   answering={agentScope ? false : answering}
                   stopping={agentScope ? false : selectedStopping || live.stopping}
                   regenerateUnavailable={agentScope ? true : regenerateUnavailable}

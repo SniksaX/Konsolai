@@ -88,3 +88,33 @@ func TestRegenerateContract(t *testing.T) {
 		})
 	}
 }
+
+// TestFolderMarkIsNotASensitiveFile: a folder's record holds no content, so
+// its name does not block the undo.
+func TestFolderMarkIsNotASensitiveFile(t *testing.T) {
+	for _, f := range serviceFactories(t) {
+		t.Run(f.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc := f.open(t)
+			id, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Model: "m", Title: "folder"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.AppendMessage(ctx, id, 1, store.Message{Role: "user", Content: "q"}); err != nil {
+				t.Fatal(err)
+			}
+			for i, hash := range []string{"folder:v1:3:ab", "ab"} {
+				if err := svc.RecordFileChange(ctx, store.FileChangeIn{SessionID: id, Seq: i + 2, Path: ".env", AfterHash: hash, Diff: "d"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows, err := svc.RegenerateFileChanges(ctx, "p", id)
+			if err != nil || len(rows) != 2 {
+				t.Fatalf("rows %+v %v", rows, err)
+			}
+			if rows[1].UndoBlocked != "" || rows[1].AfterHash != "folder:v1:3:ab" || rows[0].UndoBlocked != "sensitive file" {
+				t.Errorf("folder: %+v\nfile: %+v", rows[1], rows[0])
+			}
+		})
+	}
+}

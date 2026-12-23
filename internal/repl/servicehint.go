@@ -55,3 +55,31 @@ func (h *replServiceHint) ConfirmServiceHint(cmd, hostPort string) (agent.Servic
 		return agent.ServiceHintContinue, nil
 	}
 }
+
+// The embedded interface hides what the confirmer can do besides Confirm and
+// ConfirmForced, so the other questions are passed on here.
+
+func (h *replServiceHint) ConfirmSensitive(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := h.Confirmer.(interface {
+		ConfirmSensitive(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmSensitive(summary, preview)
+	}
+	return h.Confirmer.ConfirmForced(summary, preview)
+}
+
+func (h *replServiceHint) ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error) {
+	if ask, ok := h.Confirmer.(interface {
+		ConfirmRunWritten(summary, preview string) (interaction.Decision, string, error)
+	}); ok {
+		return ask.ConfirmRunWritten(summary, preview)
+	}
+	return interaction.Reject, "", nil
+}
+
+func (h *replServiceHint) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if ask, ok := h.Confirmer.(agent.QuestionAsker); ok {
+		return ask.AskQuestion(ctx, q)
+	}
+	return interaction.Answer{}, agent.ErrNobodyToAsk
+}

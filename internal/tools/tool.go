@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/staging"
 )
 
 type ActionKind int
@@ -137,6 +138,8 @@ type Options struct {
 	// Scratch is the turn's scratch directory for run_shell cwd "scratch";
 	// nil keeps "scratch" an ordinary project path.
 	Scratch *Scratch
+	// Box is the turn's sandbox for run_shell; nil runs commands on the host.
+	Box *staging.Box
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -171,6 +174,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay).withExtraSensitive(o.ExtraSensitive)
 	shell.quiet = o.Quiet
 	shell.scratch = o.Scratch
+	shell.box = o.Box
 	export := newExportDoc(g).withExtraSensitive(o.ExtraSensitive)
 	export.busy = o.Busy
 	list := []Tool{

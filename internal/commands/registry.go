@@ -94,7 +94,9 @@ type Env struct {
 	ConfigSvc *configsvc.Service
 	Session   map[string]string
 	MCP       MCPManager
-	seen      *serverSeen
+	// Sandbox reports the shell sandbox; nil shows nothing.
+	Sandbox *SandboxInfo
+	seen    *serverSeen
 	// Interactor is the typed confirmation seam. When set, commands that
 	// confirm through the adapter ask it first and fall back to Confirm only
 	// when it is nil.

@@ -1,6 +1,7 @@
 package interaction
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,8 @@ func TestKindString(t *testing.T) {
 		IndexConfirm:  "index_confirm",
 		RunConfirm:    "run_confirm",
 		UndoConfirm:   "undo_confirm",
+		HostCommand:   "host_command",
+		KeepFiles:     "keep_files",
 	}
 	for kind, name := range want {
 		if got := kind.String(); got != name {
@@ -115,5 +118,42 @@ func TestQuestionChoices(t *testing.T) {
 	}
 	if got := (Question{Title: " title only "}).Subject(); got != "title only" {
 		t.Fatalf("subject %q", got)
+	}
+}
+
+// TestKeepFilesAnswer: only known group numbers reach the turn, and "yes"
+// means every group.
+func TestKeepFilesAnswer(t *testing.T) {
+	q := KeepFilesQuestion("Keep?", "", []string{"dist", "node_modules", "src"})
+	for text, want := range map[string]string{"1,3": "1,3", " 3 1,1 ": "1,3", "2": "2"} {
+		if got, err := q.ValidateText(ChoiceKeepSome, text); err != nil || got != want {
+			t.Errorf("%q: %q %v", text, got, err)
+		}
+	}
+	for _, text := range []string{"", " , ", "0", "4", "-1", "src", "1;2", "../x"} {
+		if got, err := q.ValidateText(ChoiceKeepSome, text); err == nil {
+			t.Errorf("%q was accepted as %q", text, got)
+		}
+	}
+	if _, err := q.ValidateText(ChoiceApprove, "1"); err == nil {
+		t.Error("a text was accepted with yes")
+	}
+	for name, c := range map[string]struct {
+		answer Answer
+		want   string
+	}{
+		"all":       {Answer{Choice: ChoiceApprove}, "[0 1 2]"},
+		"some":      {Answer{Choice: ChoiceKeepSome, Text: "3,1"}, "[0 2]"},
+		"none":      {Answer{Choice: ChoiceReject}, "[]"},
+		"bad text":  {Answer{Choice: ChoiceKeepSome, Text: "9"}, "[]"},
+		"cancelled": {Answer{Choice: ChoiceApprove, Cancelled: true}, "[]"},
+		"other":     {Answer{Choice: ChoiceQuit}, "[]"},
+	} {
+		if got := fmt.Sprint(q.KeptGroups(c.answer)); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+	if got := ConfirmActionQuestion("x", "").KeptGroups(Answer{Choice: ChoiceApprove}); got != nil {
+		t.Errorf("another kind keeps %v", got)
 	}
 }

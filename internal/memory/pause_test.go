@@ -12,6 +12,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
 type flaky struct {
@@ -91,5 +92,54 @@ func TestRejectedRowDoesNotPause(t *testing.T) {
 	send(g, "for a deleted session")
 	if g.Disabled() || f.closed {
 		t.Fatal("one rejected row stopped the history")
+	}
+}
+
+type changeStore struct {
+	fake
+	err, touchErr error
+}
+
+func (c *changeStore) RecordFileChange(ctx context.Context, in store.FileChangeIn) error {
+	if c.err != nil {
+		return c.err
+	}
+	return c.fake.RecordFileChange(ctx, in)
+}
+
+func (c *changeStore) TouchSession(context.Context, string) error { return c.touchErr }
+
+// TestFileChangeReportsALostRecord: the sandbox writes a file only after its
+// change is recorded, so it must learn when the history did not take it, also
+// during a pause. No history is not an error.
+func TestFileChangeReportsALostRecord(t *testing.T) {
+	record := func(g *Guard, id string) error {
+		return NewRecorder(g, id, "").FileChange(context.Background(), tools.FileChange{Path: "a.go"})
+	}
+	if err := record(NewGuard(nil, nil), "s"); err != nil {
+		t.Errorf("no history: %v", err)
+	}
+	rejected := &pgconn.PgError{Code: "22021"}
+	s := &changeStore{err: rejected}
+	g := NewGuard(s, nil)
+	if err := record(g, ""); err != nil {
+		t.Errorf("a turn without a session: %v", err)
+	}
+	for range 2 {
+		if err := record(g, "s"); !errors.Is(err, rejected) || g.Disabled() {
+			t.Errorf("a rejected row: %v, disabled %v", err, g.Disabled())
+		}
+	}
+	s.err = context.DeadlineExceeded
+	if err := record(g, "s"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a failed write: %v", err)
+	}
+	if err := record(g, "s"); !errors.Is(err, errPaused) || !g.Disabled() {
+		t.Errorf("a paused history: %v, disabled %v", err, g.Disabled())
+	}
+	// The change itself was stored.
+	s = &changeStore{touchErr: context.DeadlineExceeded}
+	if err := record(NewGuard(s, nil), "s"); err != nil || s.files != 1 {
+		t.Errorf("a failed time stamp: %v, files %d", err, s.files)
 	}
 }

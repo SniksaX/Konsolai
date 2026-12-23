@@ -62,10 +62,10 @@ func commitKeyResult(env *Env, k config.Key, raw string, session, remove bool) (
 			env.Session[k.Path] = k.Present(c)
 		}
 	} else if env.ConfigSvc != nil {
-		if _, _, err := env.ConfigSvc.Apply(configsvc.Change{Key: k.Path, Value: k.Present(c), Remove: remove}); err != nil {
+		if _, _, err := env.ConfigSvc.Apply(configsvc.Change{Key: k.Path, Value: k.FileValue(c), Remove: remove}); err != nil {
 			return result.Result{Items: []result.Item{result.Error{Text: err.Error()}}, ExitCode: 1}, nil
 		}
-	} else if err := config.SetFileKey(configPath(env), k.Path, k.Present(c), remove); err != nil {
+	} else if err := config.SetFileKey(configPath(env), k.Path, k.FileValue(c), remove); err != nil {
 		return result.Result{Items: []result.Item{result.Error{Text: err.Error()}}, ExitCode: 1}, nil
 	}
 	applyLiveState(env, k)

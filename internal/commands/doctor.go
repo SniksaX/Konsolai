@@ -82,6 +82,9 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 		checkBinary("git", findGit(), "install git"),
 		checkTerminal(),
 	)
+	if env.Sandbox != nil {
+		out = append(out, env.Sandbox.check(ctx))
+	}
 	return out
 }
 

@@ -202,6 +202,11 @@ func PromptOptions() string {
 	return "[" + p.Accent("y") + "]es [" + p.Accent("n") + "]o [" + p.Accent("a") + "]ll [" + p.Accent("q") + "]uit"
 }
 
+func promptOptionsWithoutAll() string {
+	p := Current()
+	return "[" + p.Accent("y") + "]es [" + p.Accent("n") + "]o [" + p.Accent("q") + "]uit"
+}
+
 func IntentBadge(name string) string {
 	return IntentBadgeLine(name, false)
 }

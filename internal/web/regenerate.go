@@ -163,10 +163,10 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 }
 
 // undoLastAnswerFiles reverts the files the replaced answer changed, using the
-// same restore primitives as the /undo command. It never overwrites a file the
-// user edited since the answer: that is refused (400) instead. The recorded
-// rows are deleted with the transcript tail afterwards, so no reverted marker is
-// needed.
+// same restore primitives as the /undo command. All files are checked before the
+// first one is written. A file or folder the user changed since the answer is
+// never overwritten: that is refused (400) instead. The recorded rows are
+// deleted with the transcript tail afterwards, so no reverted marker is needed.
 func (s *Server) undoLastAnswerFiles(ctx context.Context, sess store.Session) (int, string, string) {
 	rows, err := s.opts.Sessions.RegenerateFileChanges(ctx, s.opts.Profile, sess.ID)
 	if err != nil {
@@ -179,23 +179,18 @@ func (s *Server) undoLastAnswerFiles(ctx context.Context, sess store.Session) (i
 	if sess.ProjectID != nil {
 		base = repo.Root(sess.CWD)
 	}
-	for _, row := range rows {
-		if row.UndoBlocked != "" {
-			return http.StatusBadRequest, "bad_request", "could not undo the last answer's files"
-		}
-		content, err := undo.Current(base, row)
-		if err != nil {
-			return http.StatusBadRequest, "bad_request", "could not undo the last answer's files"
-		}
-		if !undo.Matches(content, row) {
-			return http.StatusBadRequest, "bad_request", "the last answer's files were changed since; undo refused"
-		}
-		if row.ExistedBefore {
-			err = undo.Restore(base, row)
-		} else {
-			err = undo.Remove(base, row)
-		}
-		if err != nil {
+	todo, err := undo.Plan(base, rows)
+	var changed *undo.ChangedError
+	switch {
+	case errors.As(err, &changed) && changed.Folder:
+		return http.StatusBadRequest, "bad_request", "the folder " + changed.Path + " was changed since the last answer; undo refused, delete it yourself if you do not need it"
+	case errors.As(err, &changed):
+		return http.StatusBadRequest, "bad_request", "the last answer's files were changed since; undo refused"
+	case err != nil:
+		return http.StatusBadRequest, "bad_request", "could not undo the last answer's files"
+	}
+	for _, row := range todo {
+		if err := undo.Undo(base, row); err != nil {
 			return http.StatusInternalServerError, "internal", "could not regenerate"
 		}
 	}

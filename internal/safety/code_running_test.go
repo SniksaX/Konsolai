@@ -269,3 +269,20 @@ func TestResolvePhysical(t *testing.T) {
 		t.Fatalf("ResolvePhysical %q want %q", got, want)
 	}
 }
+
+// A newline in a name must not end the match of "**".
+func TestClassifyWriteNewlineInName(t *testing.T) {
+	root := t.TempDir()
+	class, _ := ClassifyWriteAt(root, filepath.Join(root, "a\nb", ".husky", "x"), nil)
+	if class != WriteConfirm {
+		t.Errorf("class = %v", class)
+	}
+}
+
+func TestCodeRunningFolder(t *testing.T) {
+	for rel, want := range map[string]bool{".husky": true, "web/.GitHub": true, "deploy": true, "docs": false, "src/deploy.go": false} {
+		if got := CodeRunningFolder(rel, []string{"deploy/**"}); got != want {
+			t.Errorf("%s: %v", rel, got)
+		}
+	}
+}

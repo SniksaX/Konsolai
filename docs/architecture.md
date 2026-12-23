@@ -15,6 +15,8 @@ Core packages decide and produce; they do not draw or read the terminal:
 | `mcp` | lazy MCP session manager, transports, env/header expansion |
 | `corestate` | per-frontend state object: remote-model policy, MCP private answers and per-call LLM policy hooks; one session handle per session |
 | `safety` | path and command guard, plan matching |
+| `sandbox` | the engine behind the shell sandbox: `Engine` and `Layer` (bubblewrap and overlayfs on Linux), the copy rules, the diffs. The interface is the seam for another backend, such as a microVM |
+| `staging` | one turn's use of the sandbox: `Box` keeps the layer open between commands, asks about held files and leftovers, and builds the turn's list of what was not kept |
 | `intent` | four-way intent router, action floor, language detection |
 | `agent` | tool loop and plan gate |
 | `tools` | shell, files, search, plan, recall, web fetch, remember, outline, export, MCP bridge |
@@ -79,7 +81,7 @@ A port is a typed boundary a frontend implements and the core calls. State lives
 - `Interactor.Ask(ctx context.Context, q Question) (Answer, error)`.
 - `Question{Kind, Title, Detail, Choices, Default}`; `Answer{Choice, Cancelled}`; the neutral `Decision` (`Approve`, `Reject`, `ApproveAll`, `Quit`, `Cancelled`) comes from `Answer.Decision()`.
 - Kinds: `PlanApproval`, `OutsidePlan`, `RemoteConfirm`, `MCPPrivate`, `SetConfirm`, `IndexConfirm`, `RunConfirm`, `UndoConfirm`.
-- Headless: `interaction.NewNonInteractive(yes)` accepts the ordinary questions with `--yes` and refuses them without; the never-auto questions (code-running writes, runs of a written file, the remote-model confirmation and the private-MCP consent) are always refused and never satisfied by `--yes`; a scripted double lives in `internal/interaction/fake`.
+- Headless: `interaction.NewNonInteractive(yes)` accepts the ordinary questions with `--yes` and refuses them without; the never-auto questions (code-running writes, runs of a written file, commands that leave the sandbox, keeping files outside the plan, the remote-model confirmation and the private-MCP consent) are always refused and never satisfied by `--yes`; a scripted double lives in `internal/interaction/fake`.
 - Terminal adapter: `ui.NewInteractor(ui.InteractorOptions{AutoApprove, Out, In, Err, LineReader})` implements `Ask` and `Reset`, the `agent.Confirmer` methods `Confirm`/`ConfirmForced`, `AskRemote` for `config.SetRemotePrompt`, and `AskMCPPrivate` for `Runner.MCPPrivateConfirm`. The editor hook is `ui.SetPromptLineReader` over `ui.PromptLineFromEditor`.
 - `commands.Env.Interactor` carries the typed port; `Env.Confirm` was retired and command confirmations (`/run`, `/index`, `/set`, undo, rag callback) route through it, with a fresh terminal prompt fallback when no interactor is installed.
 - `agent.Confirmer` returns neutral `interaction.Decision`; the terminal adapter `turn.prompterConfirmer` keeps the same prompt bytes and cancellation ownership.

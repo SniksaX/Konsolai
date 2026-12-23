@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -86,6 +88,9 @@ type Config struct {
 	// Options are the parent's tool options; Run forces the read-only shell
 	// and drops the spinners, the fact store and the web ingest hook.
 	Options tools.Options
+	// OpenBox opens the scout's own sandbox; Run closes it. The parent's box in
+	// Options is never used. nil, or a nil box, runs commands on the host.
+	OpenBox func(ctx context.Context, guard *safety.Guard) *staging.Box
 	RAG     bool
 	// MCP are the MCP tools the turn offers; only read-only ones are kept.
 	MCP []tools.Tool
@@ -232,7 +237,12 @@ func Registry(cfg Config) *tools.Registry {
 	mcp := readOnlyMCP(cfg.MCP)
 	reg := tools.NewRegistry(cfg.Guard, io.Discard, cfg.Files, cfg.WebCache, tools.NopFactStore{}, opts)
 	reg = reg.Add(mcp...)
-	return reg.Named(Names(cfg.RAG && opts.Recall != nil, mcp)...).Map(confine(cfg.Guard))
+	names := Names(cfg.RAG && opts.Recall != nil, mcp)
+	if opts.Box != nil && opts.Box.Reason != "" {
+		// Nobody approves a scout's commands, so without a sandbox it has none.
+		names = slices.DeleteFunc(names, func(n string) bool { return n == "run_shell" })
+	}
+	return reg.Named(names...).Map(confine(cfg.Guard))
 }
 
 // Run runs one scout to completion and never panics: a panic inside the
@@ -317,8 +327,14 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	if strings.TrimSpace(cfg.Lang) != "" {
 		prompt += "\n" + cfg.Lang
 	}
+	cfg.Options.Box = nil
+	if cfg.OpenBox != nil {
+		cfg.Options.Box = cfg.OpenBox(ctx, cfg.Guard)
+		defer cfg.Options.Box.Close()
+	}
 	acfg := agent.Config{
 		Client:          client,
+		Box:             cfg.Options.Box,
 		Tools:           Registry(cfg),
 		Confirmer:       &Confirmer{},
 		Out:             io.Discard,

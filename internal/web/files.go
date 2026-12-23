@@ -44,6 +44,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
@@ -174,6 +175,20 @@ func (s *Server) fileSessionRoot(r *http.Request, id string) (string, bool) {
 		return "", false
 	}
 	return resolved, true
+}
+
+// sessionFolder is a session's folder below its project root, or "" at the root.
+// The paths of file changes start at the root, those of the file routes at the
+// session's folder.
+func sessionFolder(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(repo.Root(cwd), cwd)
+	if err != nil || rel == "." {
+		return ""
+	}
+	return filepath.ToSlash(rel)
 }
 
 // fileHTTP answers GET /api/sessions/{id}/file?path=<rel>.

@@ -216,6 +216,8 @@ type FileChanged struct {
 	Diff          string `json:"diff"`
 	Truncated     bool   `json:"truncated"`
 	OriginalBytes int    `json:"original_bytes"`
+	// FileCount is above zero when Path is a new folder kept as one change.
+	FileCount int `json:"file_count,omitempty"`
 	// Historical fields, kept for existing constructors; never set by the core.
 	Kind      string `json:"kind,omitempty"`
 	Additions int    `json:"additions,omitempty"`
