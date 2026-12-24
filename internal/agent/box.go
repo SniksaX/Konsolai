@@ -32,6 +32,15 @@ const nobodyToAsk = "It needs the user's yes, and nobody can answer here."
 // ask puts a question that is never answered automatically. --yes does not
 // answer it either: it stands for the plan, not for what leaves the sandbox.
 func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	a, err := cfg.askPlain(ctx, q)
+	if a.Cancelled {
+		a = interaction.Answer{Choice: interaction.ChoiceReject}
+	}
+	return a, err
+}
+
+// askPlain is ask for a caller that tells a dismissed question from a no.
+func (cfg Config) askPlain(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	asker, ok := cfg.Confirmer.(QuestionAsker)
 	if !ok || cfg.Yes {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
@@ -41,9 +50,6 @@ func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.
 	cfg.asked.since(from)
 	if ctx.Err() != nil {
 		return a, ctx.Err()
-	}
-	if a.Cancelled {
-		a = interaction.Answer{Choice: interaction.ChoiceReject}
 	}
 	return a, err
 }
