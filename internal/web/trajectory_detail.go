@@ -148,6 +148,7 @@ func (s *Server) trajectoryDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	msgs, _ := svc.LoadMessages(r.Context(), id)
 	acts, _ := svc.ListActions(r.Context(), id)
+	acts = store.WithoutFlow(acts)
 	calls, _ := svc.ListLLMCalls(r.Context(), id)
 	runs, _ := svc.ListAgentRuns(r.Context(), id)
 	events := withAgentEvents(buildTrajectoryAt(msgs, acts, calls, sess.CWD), calls, runs, sess.CWD)

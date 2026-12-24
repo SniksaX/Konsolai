@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // TestQuestionFrameAndReloadAgree: a page that reloads sees the same question
@@ -21,6 +24,7 @@ func TestQuestionFrameAndReloadAgree(t *testing.T) {
 	for _, q := range []interaction.Question{
 		interaction.HostCommandQuestion("this command gets the network", "curl example.test"),
 		interaction.KeepFilesQuestion("keep?", "dist/a.js", []string{"dist (1 file)", "docs (2 files)"}),
+		interaction.ReviewQuestion("keep?", "check", "diff --git a/a b/a\n", []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceReject}),
 	} {
 		lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
 		done := make(chan struct{})
@@ -53,8 +57,68 @@ func TestQuestionFrameAndReloadAgree(t *testing.T) {
 		if got, _ := reloaded["options"].([]any); len(got) != len(q.Options) {
 			t.Errorf("%s: options %v", q.Kind, got)
 		}
+		if got, _ := reloaded["diff"].(string); got != q.Diff {
+			t.Errorf("%s: diff %q", q.Kind, got)
+		}
 		close(lt.cancelC)
 		<-done
+	}
+}
+
+// TestAnsweredQuestionLosesItsText: a question shows real secrets. Once it is
+// answered or stopped, no replay, trace or active turn has them.
+func TestAnsweredQuestionLosesItsText(t *testing.T) {
+	dir := t.TempDir()
+	log, err := trace.Open(dir, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Install(log)
+	defer log.Close()
+	key := "sk-" + strings.Repeat("Q7", 20)
+	for _, q := range []interaction.Question{interaction.SensitiveWriteQuestion("write "+key, "+KEY="+key),
+		interaction.ReviewQuestion("keep "+key+"?", "+KEY="+key, "+KEY="+key, []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject})} {
+		for _, stop := range []bool{false, true} {
+			lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = (&webTransport{turn: lt}).Ask(context.Background(), q)
+			}()
+			var id string
+			for i := 0; i < 1000 && id == ""; i++ {
+				time.Sleep(time.Millisecond)
+				lt.mu.Lock()
+				for id = range lt.pending {
+				}
+				lt.mu.Unlock()
+			}
+			if data := frameData(t, lt, "question"); data["detail"] != "+KEY="+key {
+				t.Fatalf("the user does not see the real text: %v", data)
+			}
+			if stop {
+				close(lt.cancelC)
+			} else if code, msg := lt.answer(id, interaction.Answer{Choice: interaction.ChoiceReject}); code != 204 {
+				t.Fatal(msg)
+			}
+			<-done
+			if q.Kind == interaction.KeepFiles {
+				// The turn can go on, so every open page hears that it is over.
+				if data := frameData(t, lt, "question_ended"); data["question_id"] != id {
+					t.Errorf("stop %v: the end frame says %v", stop, data)
+				}
+			}
+			lt.mu.Lock()
+			for _, f := range lt.frames {
+				if strings.Contains(string(f.data), key) {
+					t.Errorf("stop %v: the %s frame still has the text", stop, f.typ)
+				}
+			}
+			lt.mu.Unlock()
+		}
+	}
+	if b, err := os.ReadFile(log.Path()); err != nil || strings.Contains(string(b), key) {
+		t.Errorf("the trace has the text: %v", err)
 	}
 }
 

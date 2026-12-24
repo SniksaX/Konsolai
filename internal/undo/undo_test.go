@@ -212,6 +212,37 @@ func TestUndoOfAFolder(t *testing.T) {
 	}
 }
 
+// A folder can have two records: the second says that a link of it could not be
+// written. The newest one counts, and the older one is done with it.
+func TestUndoOfAFolderWithTwoRecords(t *testing.T) {
+	base := t.TempDir()
+	write(t, base, "node_modules/tool/cli", "x", 0o644)
+	bin := filepath.Join(base, "node_modules/.bin")
+	write(t, base, "node_modules/.bin/own", "x", 0o644)
+	lost := filepath.Join(bin, "lost")
+	for _, l := range []string{lost, filepath.Join(bin, "tool")} {
+		if err := os.Symlink("../tool/cli", l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := keepFolder(t, base, "node_modules/.bin")
+	if err := os.Remove(lost); err != nil {
+		t.Fatal(err)
+	}
+	second := keepFolder(t, base, "node_modules/.bin")
+	todo, err := Plan(base, []store.FileChangeRow{second, first})
+	if err != nil || len(todo) != 1 || todo[0].AfterHash != second.AfterHash {
+		t.Fatalf("%+v %v", todo, err)
+	}
+	if err := Undo(base, second); err != nil {
+		t.Fatal(err)
+	}
+	check(t, base, first, Done)
+	if _, err := os.Stat(filepath.Join(base, "node_modules/tool/cli")); err != nil {
+		t.Error("the target of the link was removed too")
+	}
+}
+
 // TestFolderPathsThatAreRefused: also a wrong record may not delete the
 // project, git's data or anything outside.
 func TestFolderPathsThatAreRefused(t *testing.T) {

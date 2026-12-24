@@ -106,6 +106,30 @@ func TestSandboxLabelNeverWaits(t *testing.T) {
 	}
 }
 
+// TestSandboxCloseWaitsForTheProbe: the probe works in the cache folder, so a
+// program that ends before it leaves files behind.
+func TestSandboxCloseWaitsForTheProbe(t *testing.T) {
+	e := &fakeEngine{st: sandbox.Status{State: sandbox.Active}, ready: make(chan struct{})}
+	s := NewSandboxInfo(e, "", func() bool { return false })
+	s.Label()
+	closed := make(chan struct{})
+	go func() { s.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close did not wait for the probe")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(e.ready)
+	<-closed
+
+	unused := newFakeEngine(sandbox.Status{State: sandbox.Active})
+	s = NewSandboxInfo(unused, "", func() bool { return false })
+	s.Close()
+	if s.Label(); unused.calls != 0 {
+		t.Fatal("a check started after Close")
+	}
+}
+
 // TestDoctorAndStatusShowTheSandbox: /set sandbox changes both rows at once,
 // because they read the config service.
 func TestDoctorAndStatusShowTheSandbox(t *testing.T) {

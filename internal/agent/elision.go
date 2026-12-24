@@ -208,6 +208,8 @@ type readSpan struct {
 	askedEnd   int
 	step       int
 	toolID     string
+	// at finds the version of abs that counts now, or is nil for the disk.
+	at func(abs string) string
 }
 
 func parseReadRange(raw string) (start, end int) {
@@ -326,6 +328,12 @@ func elideOneTool(msgs []llm.Message, spans *[]readSpan, seen map[string]struct{
 			for _, sp := range *spans {
 				if sp.toolID == id && sp.abs != "" {
 					abs = sp.abs
+					if rel == "" {
+						rel = filepath.Base(abs)
+					}
+					if sp.at != nil {
+						abs = sp.at(abs)
+					}
 					break
 				}
 			}
@@ -502,6 +510,16 @@ func prepareCall(client *llm.Client, msgs []llm.Message, tools []llm.ToolSpec, i
 // readNotePrefix starts the short reply for a read already in this turn.
 const readNotePrefix = "already read and unchanged"
 
+// currentPath is where the version of a file that the tools read lies on disk,
+// or "" when there is none.
+func (cfg Config) currentPath(abs string) string {
+	at, err := tools.CurrentPath(cfg.Guard, cfg.Box, abs)
+	if err != nil {
+		return ""
+	}
+	return at
+}
+
 func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, msgs []llm.Message, cfg Config) (bool, llm.Message) {
 	type hasResolved interface{ ResolvedPath() string }
 	rp, ok := action.(hasResolved)
@@ -509,13 +527,13 @@ func skipCoveredRead(action tools.Action, call llm.ToolCall, spans []readSpan, m
 		return false, llm.Message{}
 	}
 	abs := rp.ResolvedPath()
-	hash, err := fileSHA256(abs)
+	hash, err := fileSHA256(cfg.currentPath(abs))
 	if err != nil {
 		return false, llm.Message{}
 	}
 	start, end := parseReadRange(call.Function.Arguments)
 	if end < 1 {
-		end = fileLineCount(abs)
+		end = fileLineCount(cfg.currentPath(abs))
 	}
 	sp, ok := findReadSpan(spans, abs, hash, start, end)
 	if !ok || !spanVisible(sp, msgs) {

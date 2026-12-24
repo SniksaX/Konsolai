@@ -3,6 +3,7 @@ package sandbox
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -62,9 +63,28 @@ func Visible(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+var reColor = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// NoColors removes the codes that only set a color or a style. Everything else
+// that a terminal obeys stays, and Visible marks it.
+func NoColors(s string) string { return reColor.ReplaceAllString(s, "") }
+
 // VisibleName is Visible for a file name, which stays on one line.
 func VisibleName(s string) string {
 	return Visible(strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(s))
+}
+
+// ShownName is VisibleName for a name inside a sentence or a list. A name with
+// spaces, commas or other marks is put in quotes, so that it cannot read as two
+// names or as words of Konsolai.
+func ShownName(s string) string {
+	plain := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-/@+~", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) < 0 && !strings.HasSuffix(s, ".") {
+		return VisibleName(s)
+	}
+	return `"` + strings.ReplaceAll(VisibleName(s), `"`, `\"`) + `"`
 }
 
 const (
@@ -150,16 +170,21 @@ func inEmoji(r []rune, i int) bool {
 // is not this change's.
 func markDiff(text string) (marked, hidden string) {
 	lines := strings.SplitAfter(text, "\n")
+	// The header is told by its place: an added line can start with "++ b/".
+	header := 0
+	if strings.HasPrefix(text, "--- ") {
+		header = 2
+	}
 	var b strings.Builder
 	empty := 0
-	for _, l := range lines {
+	for i, l := range lines {
 		body, end := strings.CutSuffix(l, "\n")
 		sign, rest := "", body
 		if body != "" {
 			sign, rest = body[:1], body[1:]
 		}
 		m, why := markLine(rest)
-		if sign == "+" && !strings.HasPrefix(body, "+++ b/") {
+		if sign == "+" && i >= header {
 			if strings.TrimSpace(rest) == "" {
 				empty++
 			} else {

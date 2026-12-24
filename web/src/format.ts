@@ -140,6 +140,12 @@ export function decisionLabel(decision: Decision): string {
   if (decision === "keep_some") {
     return "Keep some";
   }
+  if (decision === "change") {
+    return "Change something";
+  }
+  if (decision === "continue") {
+    return "Continue";
+  }
   if (decision === "skip") {
     return "Skipped";
   }

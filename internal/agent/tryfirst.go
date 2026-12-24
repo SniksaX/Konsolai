@@ -1,0 +1,235 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/tools"
+)
+
+// A try-first turn has no plan to approve. The model works in the sandbox at
+// once, and the user decides at the end, with the diffs and a fresh check.
+
+var (
+	// ErrWorkTime ends a round of a try-first turn after its working time.
+	ErrWorkTime = errors.New("agent: the time limit was reached")
+	// ErrSameFailure ends a round whose command keeps failing the same way.
+	ErrSameFailure = errors.New("agent: the same command failed the same way")
+	// ErrSandboxLost ends a try-first turn whose sandbox is gone.
+	ErrSandboxLost = errors.New("agent: the sandbox was lost")
+)
+
+const (
+	sameFailNote = 3
+	sameFailStop = 5
+)
+
+const (
+	// TryFirstExploreNote replaces the note that asks for a plan.
+	TryFirstExploreNote = "note: you have read enough to start. Make the first change now, or call finish if nothing has to change."
+	startNote           = "Nothing has changed yet, and nobody has to approve a plan. Do the work now with the tools. If nothing has to change, call finish and say why."
+	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed; try another way, or call finish and say what is missing."
+	mcpWaitsReason      = "in this turn the project's files wait in the sandbox, and an MCP server cannot see them; use write_file or edit_file"
+	mcpWhereReason      = "the folder of this MCP server is not known, so the file could be in the project, whose files wait in the sandbox in this turn; use write_file or edit_file, or give a full path outside the project"
+)
+
+const tryFirstRules = `You work in a sandbox copy of the project. Nothing you change reaches the project until the user has seen all of it, with the diffs, at the end of the turn.
+So do not ask for permission and do not wait: start at once, run the project's own tests, build or linter, read what fails, fix it, and run them again.
+In a larger task, say in one or two sentences what you will do, in the same message as your first tool call.
+MCP servers and background agents see the project without your changes.
+A command with network sees them only when you name them. To add a dependency, call run_shell with needs "network" and list in files the changed files that the command reads or writes, such as package.json and package-lock.json. The user is asked every time. A check with network counts only when it got all your changes.
+Do not change a test only to make it pass. If a test is wrong, say so in the summary.
+Do not commit: the user can ask for that after keeping the changes.
+In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. "2>&1 | tail -20" at the end is fine, for a check and for an install: the exit code is still that of the command in front, so do not run it again only to have it without tail. Only tail with a line count is read like that; after any other pipe it does not count. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
+
+// TryFirstPrompt turns the prompt of a plan-first turn into the one of a
+// try-first turn: every line about plans and export goes.
+func TryFirstPrompt(base string) string {
+	var out []string
+	for _, line := range strings.Split(base, "\n") {
+		switch {
+		case strings.HasPrefix(line, "  2. Call propose_plan"):
+			line = "  2. Start. There is no plan to approve."
+		case strings.Contains(line, "propose_plan"), strings.Contains(line, "export_doc"):
+			continue
+		}
+		out = append(out, strings.Replace(line, "Plan only what the user asked for.", "Do only what the user asked for.", 1))
+	}
+	return strings.Join(out, "\n") + "\n" + tryFirstRules
+}
+
+// numbers hides what differs between two runs of a command that fails for the
+// same reason: dates, times, addresses, counters.
+var numbers = regexp.MustCompile(`[0-9]+(?:[-/][0-9]+){2}|[0-9]+(?::[0-9]+)+(?:[.,][0-9]+)?(?:[+-][0-9]{2}:?[0-9]{2})?|0x[0-9a-fA-F]+|[0-9]+(?:\.[0-9]+)*`)
+
+// counted are words whose number says how far the work is: "7 errors" and then
+// "3 errors" is progress. ERROR and WARNING are levels of a log, with a process
+// or a time next to them.
+var counted = map[string]bool{
+	"error": true, "errors": true, "fail": true, "failed": true, "failure": true, "failures": true, "failing": true,
+	"problem": true, "problems": true, "issue": true, "issues": true, "warning": true, "warnings": true,
+	"pass": true, "passed": true, "passing": true,
+}
+
+func isCounted(word string) bool {
+	return word != "ERROR" && word != "WARNING" && counted[strings.ToLower(word)]
+}
+
+// sameResult is an output without the numbers that say nothing.
+func sameResult(output string) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range numbers.FindAllStringIndex(output, -1) {
+		from, to := at[0], at[1]
+		b.WriteString(output[last:from])
+		if n := output[from:to]; !strings.ContainsAny(n, ".x:/-") && counts(output, from, to) {
+			b.WriteString(n)
+		} else {
+			b.WriteString("#")
+		}
+		last = to
+	}
+	b.WriteString(output[last:])
+	return b.String()
+}
+
+// counts reports a number with one of the counted words next to it, as in
+// "3 failed", "errors: 3" or "fail 3".
+func counts(s string, from, to int) bool {
+	after := strings.TrimLeft(s[to:min(len(s), to+20)], " \t")
+	word := after[:len(after)-len(strings.TrimLeftFunc(after, unicode.IsLetter))]
+	if after != s[to:min(len(s), to+20)] && isCounted(word) {
+		return true
+	}
+	if to < len(s) && unicode.IsLetter(rune(s[to])) {
+		return false // a time, such as 3s
+	}
+	before := strings.TrimRight(s[max(0, from-20):from], " \t:=")
+	word = before[len(strings.TrimRightFunc(before, unicode.IsLetter)):]
+	return isCounted(word)
+}
+
+// sameFailure counts how often a command failed with the same result.
+func (s *runState) sameFailure(folder, cmd, output string) int {
+	if s.fails == nil {
+		s.fails = map[string]int{}
+	}
+	key := folder + "\x00" + foldSpace(cmd) + "\x00" + sameResult(output)
+	s.fails[key]++
+	return s.fails[key]
+}
+
+// waits reports an action that changes the sandbox only. It needs no question:
+// the user sees its result at the end.
+func (cfg Config) waits(action tools.Action) bool {
+	w, ok := action.(interface{ Waits() bool })
+	return cfg.TryFirst && ok && w.Waits()
+}
+
+// lost ends a try-first turn whose sandbox is gone.
+func (cfg Config) lost() error {
+	if !cfg.TryFirst {
+		return nil
+	}
+	if why := cfg.Box.Lost(); why != "" {
+		return fmt.Errorf("%w: %s", ErrSandboxLost, why)
+	}
+	return nil
+}
+
+// asked counts the questions of a turn and the time the user took.
+type asked struct {
+	n    int
+	took time.Duration
+}
+
+func (a *asked) since(start time.Time) {
+	if a != nil {
+		a.n++
+		a.took += time.Since(start)
+	}
+}
+
+func (a *asked) time() time.Duration {
+	if a == nil {
+		return 0
+	}
+	return a.took
+}
+
+// carry is what a turn keeps between its rounds. A plan-first turn has one.
+type carry struct {
+	msgs    []llm.Message
+	userIdx int
+	task    string
+	state   *runState
+	st      Stats
+	tools   *tools.Registry
+	// yes and no remember the answers about single files, by path, with the
+	// version the user saw.
+	yes, no map[string]string
+}
+
+// nextRound clears what counts against one round only.
+func (s *runState) nextRound() {
+	s.stall, s.explore, s.consecFail, s.prepRejects, s.userRejects = 0, 0, 0, 0, 0
+	s.prepRejectKey, s.userRejectKey, s.check = "", "", ""
+	s.noteSent, s.toolsGone, s.goneNoteAdded, s.refused, s.shellFail, s.markupNudged = false, false, false, false, false, false
+	s.checkNoted = false
+	s.readonlyAfterNote, s.work = 0, 0
+	s.fails = nil
+	clear(s.seenFail)
+}
+
+// Run works on one request. In a try-first turn it also asks the user at the
+// end, and goes on when the user wants something changed.
+func Run(ctx context.Context, cfg Config, systemContext, task string) error {
+	c := &carry{task: task}
+	cfg.asked = &asked{}
+	defer func() { cfg.endStats(c) }()
+	err := cfg.steps(ctx, systemContext, c)
+	for cfg.TryFirst && c.state != nil {
+		again, reviewed := cfg.review(ctx, c, err)
+		if !again {
+			return reviewed
+		}
+		err = cfg.steps(ctx, systemContext, c)
+	}
+	return err
+}
+
+// limitReason says in plain words why a round stopped early, and whether going
+// on can help. An empty reason is a normal end.
+func (cfg Config) limitReason(err error) (reason string, goOn bool) {
+	switch {
+	case err == nil, errors.Is(err, ErrRefused):
+		return "", false
+	case errors.Is(err, ErrSandboxLost):
+		return strings.TrimPrefix(err.Error(), "agent: "), false
+	case errors.Is(err, ErrContextOverflow):
+		return "the conversation no longer fits the model", false
+	case errors.Is(err, ErrMaxSteps):
+		return fmt.Sprintf("the step limit was reached (%d steps)", cfg.MaxSteps), true
+	case errors.Is(err, ErrWorkTime):
+		return fmt.Sprintf("the time limit was reached (%s of work)", minutes(cfg.WorkLimit)), true
+	case errors.Is(err, ErrStalled):
+		return "three steps in a row brought nothing new", true
+	}
+	return strings.TrimPrefix(err.Error(), "agent: "), true
+}
+
+func minutes(d time.Duration) string {
+	if d < 2*time.Minute && d != time.Minute {
+		return d.String()
+	}
+	if d == time.Minute {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", int(d/time.Minute))
+}

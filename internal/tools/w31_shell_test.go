@@ -49,6 +49,43 @@ func TestW31ShellStructuredExitCode(t *testing.T) {
 	}
 }
 
+// The error line is masked before it is cut to its length.
+func TestShellErrorLineIsMasked(t *testing.T) {
+	key := "ghp_" + strings.Repeat("z9Q8", 9)
+	for _, before := range []string{"", strings.Repeat("x", 185) + " "} {
+		if got := shellErrorLine(before+key+"\nmore", "exit 1"); strings.Contains(got, "ghp_") || !strings.Contains(got, "[REDACTED") {
+			t.Errorf("error line %q", got)
+		}
+	}
+}
+
+// The check that finish names is split as run_shell splits a command.
+func TestCheckPlace(t *testing.T) {
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := g.ResolvePath("sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for check, want := range map[string][2]string{
+		"":                       {"", ""},
+		" sh t.sh ":              {"sh t.sh", ""},
+		"cd sub && sh t.sh":      {"sh t.sh", sub},
+		"cd 'sub' ; sh t.sh":     {"sh t.sh", sub},
+		"cd . && sh t.sh":        {"sh t.sh", g.Base()},
+		"cd scratch && sh t.sh":  {"sh t.sh", boxScratch},
+		"cd sub || sh t.sh":      {"cd sub || sh t.sh", ""},
+		"cd ../out && sh t.sh":   {"sh t.sh", "../out"},
+		"sh a.sh && cd x && y z": {"sh a.sh && cd x && y z", ""},
+	} {
+		if cmd, folder := CheckPlace(g, check); cmd != want[0] || folder != want[1] {
+			t.Errorf("%q: %q in %q, want %q", check, cmd, folder, want)
+		}
+	}
+}
+
 func TestW31ReadonlyShellRecordsExitCode(t *testing.T) {
 	g, err := safety.New(t.TempDir())
 	if err != nil {

@@ -103,6 +103,7 @@ var friendlyPaths = map[string]string{
 	"sticky_slots":  "llm.sticky_slots",
 	"sandbox":       "safety.sandbox",
 	"approve":       "agent.approve",
+	"flow":          "agent.flow",
 	"plan":          "agent.plan.act_low",
 	"trace":         "ui.trace",
 	"stats":         "ui.stats",

@@ -5,9 +5,11 @@
 package staging
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +28,9 @@ type Options struct {
 	// BoxOnly refuses every command that needs more than the box, without a
 	// question. Scouts use it.
 	BoxOnly bool
+	// TryFirst says that no plan names the files, so every change waits in the
+	// layer until the user has seen it.
+	TryFirst bool
 	// GitHost says why the user's git settings need commits to run outside the
 	// box, or is "".
 	GitHost string
@@ -46,6 +51,14 @@ type Box struct {
 	plan    []string
 	// refused maps a path to why it did not reach the project.
 	refused map[string]string
+	// links is refused for links to other packages in node_modules.
+	links map[string]string
+	// caches says which tool caches were left out, when no question said it.
+	caches string
+	// stays are folders of packages that are not copied in any case. locks says
+	// of the files that the last question kept whether they are in the project.
+	stays []sandbox.Stay
+	locks map[string]bool
 	// no maps a held file to the Approval the user said no to.
 	no map[string]string
 	// unasked marks those of no that nobody was asked about.
@@ -54,12 +67,19 @@ type Box struct {
 	staged string
 	// drops counts the layers that were lost with files in them.
 	drops int
+	// wrote are the files of this turn that are in the project already.
+	wrote map[string]bool
+	// saved is a copy of what waits, and lost why it was needed. old says that
+	// the last copy failed. All are only used in a try-first turn.
+	saved sandbox.Saved
+	old   bool
+	lost  string
 }
 
 // New opens the first layer at once, so a project that cannot be sandboxed is
 // known before the model runs anything.
 func New(o Options) *Box {
-	b := &Box{Options: o, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
+	b := &Box{Options: o, refused: map[string]string{}, links: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 	if _, err := b.open(); err != nil {
 		return None(strings.TrimPrefix(err.Error(), "sandbox: "))
 	}
@@ -68,7 +88,7 @@ func New(o Options) *Box {
 
 // None is the box of a machine without a sandbox.
 func None(reason string) *Box {
-	return &Box{Reason: reason, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
+	return &Box{Reason: reason, refused: map[string]string{}, links: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 }
 
 // Off reports that no layer exists, so commands run on the host.
@@ -134,8 +154,63 @@ func (b *Box) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, erro
 	if err != nil {
 		return sandbox.Outcome{}, err
 	}
+	b.save(ctx)
 	out, err := l.Run(ctx, c)
 	return out, b.after(err)
+}
+
+// Changes lists what waits in the layer. Without one it is empty.
+func (b *Box) Changes(ctx context.Context) (sandbox.Changes, error) {
+	if b.Off() {
+		return sandbox.Changes{}, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.Changes{}, nil
+	}
+	c, err := b.layer.Changed(ctx)
+	if errors.Is(err, sandbox.ErrLayerGone) {
+		return sandbox.Changes{}, nil
+	}
+	return c, err
+}
+
+// Read returns the version of a project file that waits in the layer. Without
+// one, Staged is false.
+func (b *Box) Read(ctx context.Context, rel string) (sandbox.File, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.File{}, nil
+	}
+	f, err := b.layer.Read(ctx, rel)
+	if errors.Is(err, sandbox.ErrLayerGone) {
+		return sandbox.File{}, nil
+	}
+	return f, err
+}
+
+// Lend reads waiting files for the question about a command with network.
+func (b *Box) Lend(ctx context.Context, paths []string) ([]sandbox.Loan, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return nil, sandbox.ErrLayerGone
+	}
+	return b.layer.Lend(ctx, paths)
+}
+
+// Stage puts a file into the layer for a file tool. seen is the version the
+// tool edited.
+func (b *Box) Stage(ctx context.Context, rel string, seen sandbox.File, data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, err := b.open()
+	if err != nil {
+		return err
+	}
+	return l.Stage(ctx, rel, seen, data)
 }
 
 // RunGit runs git commands. Keep copies their result.
@@ -161,12 +236,15 @@ func (b *Box) after(err error) error {
 		return err
 	case errors.Is(err, context.Canceled), errors.Is(err, sandbox.ErrKilled), errors.Is(err, sandbox.ErrLayerGone), errors.Is(err, sandbox.ErrDiskLimit):
 		// The layer says itself whether it survived.
-		if _, gone := b.layer.Leftovers(context.Background()); errors.Is(gone, sandbox.ErrLayerGone) {
+		if _, _, gone := b.layer.Leftovers(context.Background()); errors.Is(gone, sandbox.ErrLayerGone) {
 			why := "the command was stopped"
 			if !errors.Is(err, context.Canceled) {
 				why = strings.TrimPrefix(err.Error(), "sandbox: ")
 			}
 			b.drop(why)
+			if b.TryFirst && !errors.Is(err, context.Canceled) {
+				return b.restore(why)
+			}
 			if !errors.Is(err, context.Canceled) {
 				return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
 			}
@@ -192,11 +270,27 @@ func (b *Box) Sync(paths ...string) error {
 	defer b.mu.Unlock()
 	for _, p := range paths {
 		delete(b.refused, sandbox.VisibleName(p))
+		b.inProject(p)
 	}
 	if b.layer == nil {
 		return nil
 	}
 	return b.layer.Sync(paths...)
+}
+
+func (b *Box) inProject(rel string) {
+	if b.wrote == nil {
+		b.wrote = map[string]bool{}
+	}
+	b.wrote[rel] = true
+}
+
+// Wrote lists the files of this turn that are in the project already, so that a
+// command with network sees them.
+func (b *Box) Wrote() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Sorted(maps.Keys(b.wrote))
 }
 
 // Close drops everything that was not kept.
@@ -253,7 +347,7 @@ func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note st
 		defer b.closeGit()
 		return b.keepGit(ctx, a)
 	}
-	if b.layer == nil {
+	if b.layer == nil || b.TryFirst {
 		return nil, "", nil
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
@@ -267,11 +361,11 @@ func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note st
 	if err != nil {
 		return kept, strings.Join(lines, "\n"), err
 	}
-	left, err := b.layer.Leftovers(ctx)
+	left, packages, err := b.layer.Leftovers(ctx)
 	if err != nil {
 		return kept, strings.Join(lines, "\n"), err
 	}
-	if s := b.describe(left); s != b.staged {
+	if s := b.describe(left, packages.Stays); s != b.staged {
 		b.staged = s
 		if s != "" {
 			lines = append(lines, s)
@@ -293,11 +387,14 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 		if asked {
 			// The diff is not masked: what a mask hides could be the code the
 			// user is asked about.
-			ok, err = a.Approve("keep "+sandbox.VisibleName(h.Path)+": "+h.Reason, h.Diff)
+			ok, err = a.Approve("keep "+sandbox.VisibleName(h.Path)+": "+h.Reason, cmp.Or(h.Show, h.Diff))
 			if errors.Is(err, ErrNobody) {
 				ok, asked, err = false, false, nil
 			}
 			if err != nil {
+				for _, p := range rep.Waiting {
+					rep.Refused = append(rep.Refused, sandbox.Refusal{Path: p, Reason: stopped})
+				}
 				return rep, err
 			}
 		}
@@ -311,12 +408,13 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 		}
 		b.no[h.Path] = h.Approval
 	}
-	if len(yes) == 0 {
+	if len(yes) == 0 && len(rep.Waiting) == 0 {
 		return rep, nil
 	}
 	again, err := keep(yes)
 	again.Kept = append(rep.Kept, again.Kept...)
 	again.Refused = append(rep.Refused, again.Refused...)
+	again.Links = append(rep.Links, again.Links...)
 	return again, err
 }
 
@@ -335,6 +433,9 @@ func (b *Box) note(rep sandbox.Report, silent string) []string {
 	for _, r := range rep.Refused {
 		add(r.Path, r.Reason)
 	}
+	for _, l := range rep.Links {
+		b.links[sandbox.VisibleName(l.Path)] = sandbox.VisibleName(l.Reason)
+	}
 	for _, h := range rep.Held {
 		why := "the user did not approve it"
 		if b.no[h.Path] != h.Approval || b.unasked[h.Path] {
@@ -344,22 +445,26 @@ func (b *Box) note(rep sandbox.Report, silent string) []string {
 	}
 	for _, c := range rep.Kept {
 		delete(b.refused, sandbox.VisibleName(c.Path))
+		b.inProject(c.Path)
 	}
 	return out
 }
 
 // describe tells the model which files wait in the box. The other tools read
 // the project and do not see them.
-func (b *Box) describe(left []sandbox.Entry) string {
+func (b *Box) describe(left []sandbox.Entry, stays []sandbox.Stay) string {
 	var names []string
 	git := false
 	for _, e := range left {
 		switch {
-		case !e.Never:
+		case !e.Never, e.Files > 0:
 			names = append(names, entryName(e))
 		case strings.EqualFold(e.Path, ".git") || strings.HasSuffix(strings.ToLower(e.Path), "/.git"):
 			git = true
 		}
+	}
+	for _, s := range stays {
+		names = append(names, fmt.Sprintf("%s/ (%d files; the user installs them in the project after this turn)", sandbox.VisibleName(s.Path), s.Files))
 	}
 	var lines []string
 	if len(names) > 0 {
@@ -491,7 +596,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	} else {
 		b.layer.SetPlan(nil) // so that waiting planned files are listed too
 	}
-	left, err := b.layer.Leftovers(ctx)
+	left, packages, err := b.layer.Leftovers(ctx)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrLayerGone) {
 			return kept, nil
@@ -502,11 +607,15 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		// These are listed one by one, with their own reason.
 		left = slices.DeleteFunc(left, func(e sandbox.Entry) bool { return b.refused[sandbox.VisibleName(e.Path)] != "" })
 	}
+	if end != Stopped {
+		b.caches = packages.LeftOut()
+	}
+	b.stays = packages.Stays
+	offered, left := sandbox.PackageGroups(left, packages)
 	groups, never := sandbox.Groups(left)
 	for _, e := range never {
 		b.refused[sandbox.VisibleName(e.Path)] = sandbox.VisibleName(e.Reason)
 	}
-	var offered []sandbox.Group
 	for _, g := range groups {
 		if g.TooMany {
 			b.refused[groupPath(g)] = fmt.Sprintf("%d changed files, and git does not ignore the folder; at most %d are kept", g.Files, sandbox.MaxFolderFiles)
@@ -532,7 +641,8 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	case a.Ask == nil:
 		why += ", and " + a.silent(nil)
 	default:
-		q := question(offered, b.planned)
+		q := question(offered, b.planned, b.caches, b.stays)
+		b.caches = ""
 		var answer interaction.Answer
 		answer, asked = a.Ask(q)
 		switch {
@@ -546,14 +656,23 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		}
 	}
 	keep := map[int]bool{}
+	answered := end == Normal
 	// The files are named one by one: a folder's name would also stand for the
 	// groups below it, such as web/ for web/node_modules/.
-	var names []string
+	var names, without []string
 	for _, i := range chosen {
 		keep[i] = true
 		for _, e := range offered[i].Entries {
 			names = append(names, e.Path)
 		}
+	}
+	if len(offered) > 1 && offered[0].Label != "" && offered[1].Label != "" && keep[0] != keep[1] {
+		// The two groups of packages can share a folder.
+		kept := 0
+		if keep[1] {
+			kept = 1
+		}
+		without = offered[kept].Without
 	}
 	for i, g := range offered {
 		if !keep[i] {
@@ -564,21 +683,32 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		return kept, asked
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
-		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes})
+		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Without: without, Packages: answered})
 	})
 	b.note(rep, a.silent(err))
+	b.locks = map[string]bool{}
+	for _, c := range rep.Kept {
+		b.locks[c.Path] = !c.Deleted
+	}
 	return append(kept, rep.Kept...), err
 }
 
 // question builds the one question of the turn.
-func question(groups []sandbox.Group, planned bool) interaction.Question {
+func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay) interaction.Question {
 	title := "Commands changed files outside the plan. Keep them?"
 	if !planned {
 		title = "Commands changed these files. Keep them?"
 	}
 	var labels []string
 	var detail strings.Builder
+	links := 0
 	for i, g := range groups {
+		if g.Label != "" {
+			labels = append(labels, g.Label)
+			links += g.Links
+			fmt.Fprintf(&detail, "%d. %s\n", i+1, strings.Join(g.Lines, "\n   "))
+			continue
+		}
 		label := groupPath(g) + " · " + count(g.Files)
 		switch {
 		case g.Whole:
@@ -587,6 +717,10 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 			label += ", 1 runs code and asks again"
 		case g.RunsCode > 1:
 			label += fmt.Sprintf(", %d run code and ask again", g.RunsCode)
+		}
+		if g.Links > 0 {
+			label += ", " + sandbox.LinksTo(g.Links)
+			links += g.Links
 		}
 		labels = append(labels, label)
 		if g.Whole {
@@ -600,10 +734,31 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, sandbox.VisibleName(e.Path))
 		}
 	}
+	if links > 0 {
+		fmt.Fprintf(&detail, "Among them: %s. A link is kept only when that package is in the project or you keep it too.\n", sandbox.LinksTo(links))
+	}
+	staged := map[string]bool{}
+	for _, g := range groups {
+		for _, e := range g.Entries {
+			staged[e.Path] = e.Kind != sandbox.Deleted
+		}
+	}
+	for _, s := range stays {
+		detail.WriteString(strings.Join(s.Lines(), "\n") + "\n")
+	}
+	if len(stays) > 0 {
+		detail.WriteString("  To get the new packages, run this in the project after you keep the changes:\n    " + sandbox.ToRun(stays, staged) + "\n")
+	}
+	if caches != "" {
+		detail.WriteString(caches + "\n")
+	}
 	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
 }
 
 func groupPath(g sandbox.Group) string {
+	if g.Label != "" {
+		return g.Label
+	}
 	if g.Name == "." {
 		return "(project root)"
 	}
@@ -632,23 +787,44 @@ func (b *Box) Summary() string {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.refused) == 0 {
+	var out []string
+	list := func(title string, why map[string]string, most int) {
+		if len(why) == 0 {
+			return
+		}
+		out = append(out, title)
+		for i, p := range slices.Sorted(maps.Keys(why)) {
+			if i == most {
+				out = append(out, fmt.Sprintf("  and %d more", len(why)-most))
+				break
+			}
+			out = append(out, fmt.Sprintf("  %s (%s)", p, why[p]))
+		}
+	}
+	list("not kept from the sandbox:", b.refused, 12)
+	list("links to other packages that were left out:", b.links, sandbox.MaxLinks)
+	if b.caches != "" {
+		out = append(out, b.caches)
+	}
+	for _, s := range b.stays {
+		out = append(out, s.Lines()...)
+	}
+	if len(b.stays) > 0 && len(b.wrote) > 0 {
+		out = append(out, "  To get the new packages, run this in the project:", "    "+sandbox.ToRun(b.stays, b.locks))
+	}
+	return strings.Join(out, "\n")
+}
+
+// StayNote tells the model about folders of packages that were not copied, or is
+// "".
+func (b *Box) StayNote() string {
+	if b.Off() {
 		return ""
 	}
-	paths := make([]string, 0, len(b.refused))
-	for p := range b.refused {
-		paths = append(paths, p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.stays) == 0 {
+		return ""
 	}
-	sort.Strings(paths)
-	const most = 12
-	var out strings.Builder
-	out.WriteString("not kept from the sandbox:")
-	for i, p := range paths {
-		if i == most {
-			fmt.Fprintf(&out, "\n  and %d more", len(paths)-most)
-			break
-		}
-		fmt.Fprintf(&out, "\n  %s (%s)", p, b.refused[p])
-	}
-	return out.String()
+	return sandbox.StayNote(b.stays, b.locks)
 }

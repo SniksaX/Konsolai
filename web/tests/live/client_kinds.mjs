@@ -127,6 +127,9 @@ const CASES = [
   ["mcp_private", ["Yes", "No"]],
   ["host_command", ["Yes", "No", "Quit"]],
   ["keep_files", ["Yes", "Keep some", "No"]],
+  // The keep_files question at the end of a turn that worked first.
+  ["review", ["Yes", "Change something", "Continue", "No"]],
+  ["check_running", ["Skip"]],
 ];
 
 async function main() {
@@ -218,7 +221,7 @@ async function arm(kind) {
     const decisions = first.question.choices.map((choice) => choice.decision);
     for (const decision of decisions) {
       const result = await settle(kind, null, async (turnId, question) => {
-        const text = decision === "keep_some" ? { text: "3,1" } : {};
+        const text = decision === "keep_some" ? { text: "3,1" } : decision === "change" ? { text: " use two " } : {};
         await tab.answer(turnId, { question_id: question.question_id, decision, ...text });
       });
       check(result.answered, `${kind}: the question was never answered`);
@@ -261,6 +264,12 @@ async function arm(kind) {
     ["keep_files", async (turnId, question) => {
       await tab.answer(turnId, { question_id: question.question_id, decision: "approve", text: "1" });
     }, "approve:1"],
+    ...["", "  "].map((text) => ["review", async (turnId, question) => {
+      await tab.answer(turnId, { question_id: question.question_id, decision: "change", text });
+    }, `change:${text}`]),
+    ["review", async (turnId, question) => {
+      await tab.answer(turnId, { question_id: question.question_id, decision: "keep_some", text: "1" });
+    }, "keep_some"],
   ];
   for (const [kind, refuse, label] of refusals) {
     await arm(kind);

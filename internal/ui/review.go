@@ -1,0 +1,130 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+)
+
+const (
+	reviewTextPrompt = "what should change (empty goes back): "
+	skipHint         = "checking the result again (Ctrl+C skips only this check): "
+)
+
+// askReview shows the whole change and reads one answer. An unreadable line
+// asks again: the work of the turn must not get lost through a typing error.
+// rest returns the other lines of a paste, or is nil.
+func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out io.Writer, readLine func(prompt string) (string, error), rest func() string) (interaction.Answer, error) {
+	late := 0
+	read := func(prompt string) (string, error) {
+		for {
+			line, err := readLine(prompt)
+			if err == nil || ctx.Err() != nil || !lineCancelled(err) || !checkJustEnded() || late == maxLate {
+				return line, err
+			}
+			late++ // this Ctrl+C was meant for the check
+		}
+	}
+	if q.Diff != "" {
+		fmt.Fprint(out, ColorDiff(strings.TrimSuffix(q.Diff, "\n"))+"\n\n")
+	}
+	if q.Detail != "" {
+		fmt.Fprint(out, q.Detail+"\n\n")
+	}
+	fmt.Fprint(out, "? "+q.Title+"\n")
+	var options, keys []string
+	for _, o := range []struct {
+		choice interaction.Choice
+		text   string
+	}{
+		{interaction.ChoiceApprove, "[y] keep all"},
+		{interaction.ChoiceChange, "[c] change something"},
+		{interaction.ChoiceContinue, "[g] go on"},
+		{interaction.ChoiceReject, "[n] keep nothing"},
+	} {
+		if q.ChoiceAllowed(o.choice) {
+			options, keys = append(options, o.text), append(keys, o.text[1:2])
+		}
+	}
+	prompt := "choice [" + strings.Join(keys, "/") + "]: "
+	for {
+		// As text, so that they stay on the screen whatever the editor draws.
+		fmt.Fprintln(out, strings.Join(options, ", "))
+		line, err := read(prompt)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		choice := interaction.Choice("")
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "y", "yes":
+			choice = interaction.ChoiceApprove
+		case "c", "change":
+			choice = interaction.ChoiceChange
+		case "g", "go", "go on", "continue":
+			choice = interaction.ChoiceContinue
+		case "n", "no":
+			choice = interaction.ChoiceReject
+		}
+		if choice == "" || !q.ChoiceAllowed(choice) {
+			continue
+		}
+		if choice != interaction.ChoiceChange {
+			return interaction.Answer{Choice: choice}, nil
+		}
+		text, err := read(reviewTextPrompt)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		if rest != nil { // also after an empty line: a paste can begin with one
+			text = plainText(text + rest())
+		}
+		if len([]rune(strings.TrimSpace(text))) > interaction.ChangeTextMax {
+			fmt.Fprintf(out, "only the first %d characters are used\n", interaction.ChangeTextMax)
+		}
+		if text, err = q.ValidateText(choice, text); err == nil {
+			return interaction.Answer{Choice: choice, Text: text}, nil
+		}
+	}
+}
+
+// maxLate bounds how many late Ctrl+C one question ignores.
+const maxLate = 3
+
+// plainText drops the control characters of pasted text.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r", "\n"))
+}
+
+// WatchCheck implements agent.CheckWatcher: Ctrl+C skips the check. Its hint has
+// a line of its own, whether the spinner of the check started before it or not.
+func (i *Interactor) WatchCheck(ctx context.Context, command string) bool {
+	out := i.opts.Err
+	if out == nil {
+		out = os.Stderr
+	}
+	aboveSpinner(func() {
+		stickyErase()
+		fmt.Fprintln(out, Current().Muted(skipHint+strings.Join(strings.Fields(command), " ")))
+	})
+	skipped := make(chan struct{})
+	defer SkipOnInterrupt(func() { close(skipped) })()
+	select {
+	case <-skipped:
+		if hookTTY() && spinnerOff.Load() {
+			fmt.Fprintln(out) // ends the ^C of the terminal, no spinner clears it
+		}
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}

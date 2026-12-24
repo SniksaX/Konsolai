@@ -149,6 +149,8 @@ export interface LiveState {
   readonly liveActions: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** The id of the question that ended last. */
+  readonly endedQuestion: string | null;
   /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
   readonly modelState: LiveModelState | null;
   /**
@@ -215,6 +217,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "reasoning_delta",
   "plan_progress",
   "question",
+  "question_ended",
   "context_reset",
   "stream_closed",
 ];
@@ -281,6 +284,7 @@ export function createLiveState(now = Date.now()): LiveState {
     liveMessages: 0,
     liveActions: 0,
     turnStartedAt: null,
+    endedQuestion: null,
     modelState: null,
     liveStep: 0,
     toolOutputs: {},
@@ -358,7 +362,7 @@ export function sanitizeReason(value: unknown): string {
 // yes/no are the remote_confirm and mcp_private choices; the server maps them
 // onto approve/reject, so they must stay selectable on the page.
 // option_1 to option_4 and skip are the clarifying question's choices (v0.8.2),
-// keep_some belongs to keep_files.
+// keep_some, change and continue belong to keep_files.
 const DECISIONS: ReadonlySet<string> = new Set([
   "approve",
   "reject",
@@ -372,7 +376,11 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "option_4",
   "skip",
   "keep_some",
+  "change",
+  "continue",
 ]);
+/** The busy id of the check that runs before the question at the end. */
+const LAST_CHECK = "last-check";
 const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
 
 function readChoice(value: unknown): QuestionChoice | null {
@@ -423,7 +431,10 @@ export function readQuestion(value: unknown): Question | null {
   const options = Array.isArray(rawOptions)
     ? rawOptions.filter((option): option is string => typeof option === "string")
     : [];
-  const withOptions: Question = options.length > 0 ? { ...question, options } : question;
+  const diff = str(value["diff"]);
+  const base: Question = value["plain"] === true ? { ...question, plain: true } : question;
+  const withDiff: Question = diff.length > 0 ? { ...base, diff } : base;
+  const withOptions: Question = options.length > 0 ? { ...withDiff, options } : withDiff;
   const fallback = str(value["default"]).trim();
   if (fallback.length > 0) {
     return { ...withOptions, default: fallback };
@@ -1161,6 +1172,7 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
     liveMessages: 1,
     question: active.pending_question,
+    turnStartedAt: Number.isFinite(Date.parse(active.started_at)) ? Date.parse(active.started_at) : null,
     ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
       ? {
           plan: { summary: active.plan.summary, ...(active.plan.steps.length > 0 ? { steps: active.plan.steps } : {}) },
@@ -1251,7 +1263,7 @@ export function healPendingQuestion(state: LiveState, active: unknown): LiveStat
     return state;
   }
   const pending = snapshot.pending_question;
-  if (state.answered.some((item) => item.question.question_id === pending.question_id)) {
+  if (state.answered.some((item) => item.question.question_id === pending.question_id) || state.endedQuestion === pending.question_id) {
     return state;
   }
   if (state.question !== null && state.question.question_id === pending.question_id) {
@@ -1598,7 +1610,9 @@ function applyFrame(
     case "busy": {
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
-      return { ...state, busyLabel: on ? label.length > 0 ? label : "working" : null };
+      // Nobody has to answer the check card: it ends with the check.
+      const checked = !on && data?.["id"] === LAST_CHECK && state.question?.kind === "check_running";
+      return { ...state, ...(checked ? { question: null } : {}), busyLabel: on ? label.length > 0 ? label : "working" : null };
     }
     case "plan_progress": {
       // v0.8.3: the to-do panel. Step is the 1-based index in plan.steps.
@@ -1834,6 +1848,12 @@ function applyFrame(
       const question = readQuestion(data);
       return question === null ? state : applyQuestion(state, question, now, frameId === null ? -1 : frameId);
     }
+    case "question_ended": {
+      // Answered in another tab, or over by itself. A snapshot taken before
+      // must not bring it back.
+      const ended = data === null ? "" : str(data["question_id"]);
+      return ended.length === 0 ? state : { ...clearQuestion(state, ended), endedQuestion: ended };
+    }
     case "diff_stat": {
       if (data === null) {
         return state;
@@ -2060,8 +2080,10 @@ function applyFrame(
       );
     }
     case "context_reset": {
+      // The end of the open question may be among the lost frames. One that
+      // still waits comes back with the next snapshot.
       const reason = data !== null ? str(data["reason"]).trim() : "";
-      return withNotice(state, {
+      return withNotice({ ...state, question: null }, {
         level: "warn",
         text: reason.length > 0 ? reason : "the event stream restarted; resynchronising the session",
       });

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
@@ -114,6 +115,10 @@ func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interacti
 // and lets the policy map cancellation.
 func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	switch q.Kind {
+	case interaction.SensitiveWrite, interaction.RunWrittenFile, interaction.HostCommand:
+		i.forgetTyped() // no setting answers these, and no old key either
+	}
+	switch q.Kind {
 	case interaction.SensitiveWrite:
 		p := i.prompter()
 		d, _, err := p.ConfirmSensitive(q.Title, q.Detail)
@@ -149,7 +154,9 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 	case interaction.Clarify:
 		return i.askClarify(ctx, q)
 	case interaction.HostCommand:
-		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
+		p := i.prompter()
+		p.ShowDiff(q.Diff) // first, so that a long diff does not push the question away
+		d, _, err := p.ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err
 		}
@@ -362,9 +369,13 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 		out = os.Stderr
 	}
 	read := func(prompt string) (string, error) { return i.promptLine(ctx, prompt) }
+	// from is the terminal, when lines are read from it without an editor.
+	var from *os.File
 	if i.lineReader() != nil {
 		PauseLive()
 		defer ResumeLive()
+	} else if i.opts.In == nil && CanReadPromptAnswer() {
+		from = os.Stdin
 	} else if i.opts.In == nil && !CanReadPromptAnswer() {
 		// Piped stdin is context for the model; the user can still answer on the
 		// terminal, as for the other questions.
@@ -373,8 +384,19 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 			return interaction.Answer{}, io.EOF
 		}
 		defer tty.Close()
+		from = tty
 		in := bufio.NewReader(tty)
 		read = func(prompt string) (string, error) { return readPromptLine(ctx, prompt, in, out) }
+	}
+	if len(q.Options) == 0 {
+		i.forgetTyped()
+		if from == nil {
+			return i.askReview(ctx, q, out, read, nil)
+		}
+		if from == os.Stdin && i.in != nil {
+			_, _ = i.in.Discard(i.in.Buffered())
+		}
+		return i.askReview(ctx, q, out, read, func() string { return drain(from, 50*time.Millisecond) })
 	}
 	short, cut := keepFilesBlock(q, keepGroupLines)
 	prompt := keepFilesPrompt
@@ -411,6 +433,7 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 // for the next question, so no "all" is offered here.
 func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	if q.Kind == interaction.SensitiveWrite {
+		i.forgetTyped()
 		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err

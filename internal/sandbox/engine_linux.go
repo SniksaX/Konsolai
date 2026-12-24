@@ -43,6 +43,8 @@ type engine struct {
 	// maxBytes is the most a turn may stage; minFree is what must stay free on
 	// the disk.
 	maxBytes, minFree int64
+	// watchEvery is the time between two looks at the disk.
+	watchEvery time.Duration
 	// bwrapPath replaces the lookup in tests.
 	bwrapPath string
 
@@ -65,7 +67,8 @@ func New(o Options) Engine { return newEngine(o) }
 
 func newEngine(o Options) *engine {
 	e := &engine{base: o.Dir, home: o.Home, uid: os.Getuid(), gid: os.Getgid(),
-		methods: []string{methodOverlay, methodUnshare}, maxBytes: defaultMaxBytes, minFree: defaultMinFree}
+		methods: []string{methodOverlay, methodUnshare}, maxBytes: defaultMaxBytes, minFree: defaultMinFree,
+		watchEvery: defaultWatchEvery}
 	if e.home == "" {
 		e.home, _ = os.UserHomeDir()
 	}
@@ -220,7 +223,7 @@ type probeFolder struct {
 
 func (p probeFolder) close() {
 	_ = removeTree(p.dir)
-	p.lock.Close()
+	release(p.lock)
 }
 
 // probeFolder creates the folder for the self tests and removes the ones a

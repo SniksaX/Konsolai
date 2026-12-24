@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -86,12 +87,10 @@ func TestFileChangedFramePathPassesAbsolutePathsThrough(t *testing.T) {
 }
 
 func TestUnifiedDiffStatIgnoresHeaders(t *testing.T) {
-	// Header lines are skipped; a content line that begins with "+++"/"---" is
-	// indistinguishable from a header under this rule (counted as a header, not
-	// as a change). The counters are display-only, so this is pinned as the
-	// current behaviour rather than treated as a data bug.
-	diff := "--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,3 @@\n context\n-removed\n+added\n+added too\n--- not a header line\n"
-	added, removed := unifiedDiffStat(diff)
+	// Header lines are skipped. The last line stands behind the hunk's own
+	// lines, so it is a header too.
+	text := "--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,3 @@\n context\n-removed\n+added\n+added too\n--- not a header line\n"
+	added, removed := diff.Count(text)
 	if added != 2 || removed != 1 {
 		t.Fatalf("added=%d removed=%d, want 2/1 for this diff", added, removed)
 	}

@@ -7,7 +7,20 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
+
+// The reason goes to the page and to the log, so it holds no secret, also when
+// the tool gave it as a line of its own.
+func TestToolErrorReasonIsMasked(t *testing.T) {
+	key := "ghp_" + strings.Repeat("z9Q8", 9)
+	for name, r := range map[string]tools.Result{"line": {ErrorLine: "bad " + key}, "output": {Output: "bad " + key}} {
+		r.IsError = true
+		if got := toolErrorReason(r, ""); strings.Contains(got, key) || !strings.HasPrefix(got, "bad [REDACTED") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
 
 // TestFailedToolCarriesAnErrorReason: a failed tool that is not a shell (here
 // outline on a missing file) still reports a short one-line reason on its

@@ -314,7 +314,12 @@ func checkDatabase(ctx context.Context, env *Env) doctorCheck {
 	if ver != latest {
 		mark = "✗"
 		detail = fmt.Sprintf("reachable, pgvector %s, schema %d want %d", vecText, ver, latest)
-		fixes = append(fixes, "reopen konsolai so migrations run")
+		if ver > latest {
+			detail += ", this konsolai is too old for the database"
+			fixes = append(fixes, "update konsolai")
+		} else {
+			fixes = append(fixes, "reopen konsolai so migrations run")
+		}
 	}
 	return doctorCheck{mark: mark, name: "database", detail: detail, fix: strings.Join(fixes, "; ")}
 }

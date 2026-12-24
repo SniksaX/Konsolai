@@ -34,9 +34,14 @@ const META_PREFIXES = [
   "\\ No newline",
 ];
 
-function classify(line: string): DiffLineKind {
+// classify sorts one line. inHunk says the last hunk still expects lines: such
+// a line is told by its place, because the added line "++ b/x" reads "+++ b/x".
+function classify(line: string, inHunk: boolean): DiffLineKind {
   if (line.startsWith(HUNK_PREFIX)) {
     return "hunk";
+  }
+  if (inHunk && !line.startsWith("\\")) {
+    return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "context";
   }
   for (const prefix of META_PREFIXES) {
     if (line.startsWith(prefix)) {
@@ -50,6 +55,12 @@ function classify(line: string): DiffLineKind {
     return "del";
   }
   return "context";
+}
+
+/** hunkSize reads the line counts of "@@ -1,2 +3,4 @@"; one line is the default. */
+function hunkSize(line: string): [number, number] {
+  const match = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+  return match === null ? [0, 0] : [Number(match[1] ?? 1), Number(match[2] ?? 1)];
 }
 
 /** parseUnifiedDiff splits a unified diff into highlighted lines and counts. */
@@ -67,18 +78,40 @@ export function parseUnifiedDiff(value: unknown): ParsedDiff {
   let added = 0;
   let removed = 0;
   let hasHunks = false;
+  let left = 0;
+  let right = 0;
   for (const raw of rawLines) {
-    const kind = classify(raw);
+    const kind = classify(raw, left > 0 || right > 0);
     if (kind === "add") {
       added += 1;
+      right -= 1;
     } else if (kind === "del") {
       removed += 1;
+      left -= 1;
     } else if (kind === "hunk") {
       hasHunks = true;
+      [left, right] = hunkSize(raw);
+    } else if (raw.startsWith(" ")) {
+      left -= 1;
+      right -= 1;
     }
     lines.push({ kind, text: raw });
   }
   return { lines, added, removed, hasHunks };
+}
+
+/** splitDiffs cuts a text of several git diffs into one per file. */
+export function splitDiffs(value: string): readonly { readonly path: string; readonly diff: string }[] {
+  return value
+    .split(/^(?=diff --git )/m)
+    .filter((part) => part.trim().length > 0)
+    .map((part) => {
+      const end = part.indexOf("\n");
+      const head = end < 0 ? part : part.slice(0, end);
+      // Both names are the same, so the second one starts in the middle.
+      const names = head.slice("diff --git ".length);
+      return { path: names.slice(Math.ceil(names.length / 2) + "b/".length), diff: end < 0 ? "" : part.slice(end + 1) };
+    });
 }
 
 /** One file change as the Changes view renders it. */

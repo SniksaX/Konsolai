@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"time"
 )
 
 var (
@@ -28,6 +30,14 @@ var (
 	// ErrDiskLimit says the command wrote too much and was stopped. The layer
 	// is dropped.
 	ErrDiskLimit = errors.New("sandbox: the command wrote too much")
+	// ErrDrafts says a command with network changed files that already wait in
+	// the layer and that it did not get (see Command.Lend). It could not see them,
+	// so nothing it wrote was taken; the layer is as before.
+	ErrDrafts = errors.New("sandbox: the command would overwrite files that wait in the sandbox")
+	// ErrMoved says that a file, or the layer, is not what the caller saw.
+	ErrMoved = errors.New("sandbox: it changed meanwhile")
+	// ErrLink says that a path leads through a link that a command made.
+	ErrLink = errors.New("sandbox: a command made a link here, and the file tools do not follow it")
 	// ErrLayerGone says the layer was dropped: closed, or its last command was
 	// cancelled or could not be stopped.
 	ErrLayerGone = errors.New("sandbox: the staging layer was dropped")
@@ -101,6 +111,9 @@ type Turn struct {
 	// Throwaway gives the layer its own empty caches. Scouts and git commands
 	// use it: nothing an earlier command left behind can reach them.
 	Throwaway bool
+	// Since is when the turn began, or zero for the time of Open. A setting of the
+	// project that changed later is not the one the user started with.
+	Since time.Time
 }
 
 // Command is one bash command line.
@@ -111,6 +124,12 @@ type Command struct {
 	Dir string
 	// Network opens all network, including localhost.
 	Network bool
+	// Lend are files that wait in the layer and that a command with network
+	// gets, by path, with the Approval of the Loan that the user saw. Another
+	// version stops the command before it starts, with ErrMoved.
+	Lend map[string]string
+	// Install is set for a command with network that is one plain install.
+	Install *PlainInstall
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
 	// Out receives stdout and stderr. When a Write blocks for seconds after
@@ -123,6 +142,9 @@ type Outcome struct {
 	ExitCode int
 	// OutputCut says that Out was too slow and missed the end.
 	OutputCut bool
+	// Replaced are new files of an earlier network command that this one wrote
+	// again.
+	Replaced []string
 }
 
 // GitCommand is a list of git commands; each runs only when the one before
@@ -147,9 +169,43 @@ type Layer interface {
 	// Keep copies the changed planned files to the project and takes them out
 	// of the layer.
 	Keep(ctx context.Context, r KeepRequest) (Report, error)
+	// Changed lists every path whose version waits in the layer, without .git.
+	// It is quick and says nothing about what may be kept.
+	Changed(ctx context.Context) (Changes, error)
+	// Read returns the version of a file that waits in the layer. rel is
+	// relative to the project root.
+	Read(ctx context.Context, rel string) (File, error)
+	// Stage puts a file into the layer, as if a command had written it. seen is
+	// the version the caller edited; ErrMoved says there is another one now.
+	Stage(ctx context.Context, rel string, seen File, data []byte) error
+	// Lend reads waiting files for a question about a command with network that
+	// needs them.
+	Lend(ctx context.Context, paths []string) ([]Loan, error)
+	// Preview reads everything the layer would bring to the project, planned or
+	// not, and writes nothing.
+	Preview(ctx context.Context) (Preview, error)
+	// PackageLinks finds the links to another package in node_modules among the
+	// chosen files and folders of a Preview. kept are those whose target will be
+	// in the project with this choice; left are the others, with the reason. without is Selection.Without.
+	PackageLinks(ctx context.Context, files, folders, without []string) (kept []string, left []Refusal, err error)
+	// KeepAll copies what the user chose from a Preview: everything, or nothing
+	// with the reasons in the report.
+	KeepAll(ctx context.Context, s Selection) (Report, error)
+	// Recheck runs a command again, offline, in a new layer that holds only the
+	// chosen files, with an empty home and /tmp. The caches are those from
+	// before this layer was opened. Nothing it writes stays. moved lists the
+	// project files that changed while it ran.
+	Recheck(ctx context.Context, c Check) (out Outcome, moved []string, err error)
+	// Save copies what waits into memory, for a layer that gets lost. last is
+	// the copy before, or nil; it saves reading files again.
+	Save(ctx context.Context, last Saved) (Saved, error)
+	// Restore puts a copy into this fresh layer. A file that changed in the
+	// project since is a conflict, as before.
+	Restore(ctx context.Context, s Saved) error
 	// Leftovers lists the changed files outside the plan. A new folder that
-	// git ignores is one entry.
-	Leftovers(ctx context.Context) ([]Entry, error)
+	// git ignores, or one of installed packages, is one entry. Tool caches are left out. The Packages sort what
+	// is in folders of installed packages.
+	Leftovers(ctx context.Context) ([]Entry, Packages, error)
 	// KeepLeftovers copies the leftovers the user chose. Each name is a file,
 	// a folder with everything below it, or "." for the files in the project
 	// root. A folder with more than MaxFolderFiles is refused, unless it is one
@@ -165,6 +221,125 @@ type Layer interface {
 	Sync(paths ...string) error
 	// Close drops everything still staged.
 	Close() error
+}
+
+// File is one file as Read finds it.
+type File struct {
+	// Staged says that the layer has its own version. When it is false, the
+	// project's version counts and the other fields are empty.
+	Staged bool
+	// Exists is false when a command deleted the file.
+	Exists bool
+	Dir    bool
+	Data   []byte
+	Mode   os.FileMode
+	// Path is where the staged file lies until the next command runs.
+	Path string
+}
+
+// Loan is a waiting file that a command with network can get.
+type Loan struct {
+	// Change is what the user must see. Approval stands for this version.
+	Change
+	// Online is Waiting.Online: the user already let it come from outside.
+	Online bool
+	// Package says that it is also part of an installed package. There can be
+	// thousands, so Change holds no text. Kind is what happened to it.
+	Package bool
+	Kind    Kind
+	// Held is why it can run code later, or "".
+	Held string
+	// Runs says that the file may be executed.
+	Runs bool
+	// Refuse says why it cannot be given, or is "".
+	Refuse string
+}
+
+// Saved is a copy of what waited in a layer.
+type Saved interface {
+	Len() int
+	// Left are files that did not fit.
+	Left() []string
+}
+
+// Preview is everything that waits in a layer, ready to be shown.
+type Preview struct {
+	// Offers can be kept. One with a Reason needs a yes of its own.
+	Offers []Held
+	// Folders are the entries of Kind Folder.
+	Folders []Entry
+	// Refused can never be kept.
+	Refused []Refusal
+	// Conflicts are files that also changed in the project.
+	Conflicts []string
+	// Packages sort those of Offers and Folders that are in folders of installed
+	// packages.
+	Packages
+	// Mark is Changes.Mark.
+	Mark string
+}
+
+// Selection is what the user chose from a Preview.
+type Selection struct {
+	// Approved maps the path of each chosen offer to its Approval.
+	Approved map[string]string
+	Folders  []string
+	// Without are parts of Folders that are left out, see Package.Paths.
+	Without []string
+	// Links are those PackageLinks keeps with them.
+	Links []string
+	Mark  string
+	// Record is KeepRequest.Record. A change that has to be taken back is
+	// recorded a second time, the other way round.
+	Record func(Change) error
+}
+
+// Check is a command for Recheck.
+type Check struct {
+	Line string
+	Dir  string
+	// Files and Folders are paths of a Preview.
+	Files, Folders []string
+	// Without is Selection.Without.
+	Without []string
+	// Stays are paths of Packages.Stays. The command sees them as the turn left
+	// them, though they are not copied.
+	Stays []string
+	// Links are those PackageLinks keeps with them. The others are not there.
+	Links []string
+	Out   io.Writer
+}
+
+// Changes is what waits in a layer.
+type Changes struct {
+	List []Waiting
+	// Mark changes with every write to the project folder of the layer.
+	Mark string
+	// folders are those that hide the project's folder, or that could not be
+	// looked into. What appears in them later was there before.
+	folders []string
+	// same are staged files that do not differ from the project's.
+	same []Waiting
+}
+
+// Waiting is one path of Changes. A deleted folder is one path.
+type Waiting struct {
+	Path string
+	// Kind is Added, Changed, Deleted, Linked or Special.
+	Kind Kind
+	// Online says that a command with network left it like this, without any of
+	// the turn's own work in it. Fetched says so of a new file: another download
+	// can replace it.
+	Online, Fetched bool
+	// stamp is the staged file.
+	stamp fingerprint
+}
+
+// fingerprint identifies one version of a project file.
+type fingerprint struct {
+	exists           bool
+	dev, ino         uint64
+	size, mtim, ctim int64
 }
 
 // GitResult is what one RunGit changed. The files in .git and the files of the
@@ -198,6 +373,13 @@ type KeepRequest struct {
 	// Approved lists held files the user approved, by path, with the
 	// Change.Approval the user saw. Anything else is held again.
 	Approved map[string]string
+	// Without are parts of the chosen folders that are left out.
+	Without []string
+	// Packages says that the user answered the question about the installed
+	// packages: what is in Packages needs no other yes, except an odd lock file.
+	Packages bool
+	// known are the paths in Packages.
+	known map[string]bool
 }
 
 // Change is one file going from the layer to the project.
@@ -229,6 +411,11 @@ type Change struct {
 type Held struct {
 	Change
 	Reason string
+	// Show is what the question about Reason shows instead of Diff, or "".
+	Show string
+	// Install says that a plain install left the file like this, and Other that
+	// it is in Packages.Others. Only Preview sets them.
+	Install, Other bool
 }
 
 // Refusal is a file that was not copied, with the reason.
@@ -239,6 +426,12 @@ type Report struct {
 	Kept    []Change
 	Held    []Held
 	Refused []Refusal
+	// Links are links to another package in node_modules that were left out.
+	Links []Refusal
+	// Waiting are chosen folders and links that KeepLeftovers did not look at,
+	// because they can point to a file in Held. Call it again with Approved,
+	// also when nothing was approved.
+	Waiting []string
 }
 
 // Kind says what happened to a leftover file.
@@ -250,7 +443,8 @@ const (
 	Deleted Kind = "deleted"
 	Linked  Kind = "link"
 	Special Kind = "special"
-	// Folder is a new folder that git ignores. It is kept as a whole.
+	// Folder is a new folder that git ignores, or a new one in a folder of
+	// installed packages that git does not track. It is kept as a whole.
 	Folder Kind = "folder"
 )
 
@@ -266,4 +460,24 @@ type Entry struct {
 	Reason   string
 	// Files counts the files of a Folder.
 	Files int
+	// Version and Left are set by Preview for a Folder. Version changes with
+	// every write to it, and Left is what a copy leaves out.
+	Version string
+	Left    []Refusal
+	// Links counts the links to another package of the same node_modules, which
+	// are among Files. PackageLinks says which of them can be kept.
+	Links int
+	links []folderItem
+	// hide are parts that are left out without a word: tool caches, and what the
+	// user did not agree to.
+	hide []string
+	// Packages says of a Folder that it holds installed packages, which need no
+	// question about the folder. Installed and Others count its files there.
+	Packages          bool
+	Installed, Others int
+	// Install and Other are those of Held, for a single file.
+	Install, Other bool
+	// Group names the folder whose files are counted together with this one, when
+	// it is not the top folder.
+	Group string
 }

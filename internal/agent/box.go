@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
@@ -32,16 +34,24 @@ const nobodyToAsk = "It needs the user's yes, and nobody can answer here."
 // ask puts a question that is never answered automatically. --yes does not
 // answer it either: it stands for the plan, not for what leaves the sandbox.
 func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	a, err := cfg.askPlain(ctx, q)
+	if a.Cancelled {
+		a = interaction.Answer{Choice: interaction.ChoiceReject}
+	}
+	return a, err
+}
+
+// askPlain is ask for a caller that tells a dismissed question from a no.
+func (cfg Config) askPlain(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	asker, ok := cfg.Confirmer.(QuestionAsker)
 	if !ok || cfg.Yes {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
+	from := time.Now()
 	a, err := asker.AskQuestion(ctx, q)
+	cfg.asked.since(from)
 	if ctx.Err() != nil {
 		return a, ctx.Err()
-	}
-	if a.Cancelled {
-		a = interaction.Answer{Choice: interaction.ChoiceReject}
 	}
 	return a, err
 }
@@ -49,6 +59,18 @@ func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.
 func (cfg Config) canAsk() bool {
 	_, ok := cfg.Confirmer.(QuestionAsker)
 	return ok && !cfg.Yes
+}
+
+// CanAsk reports whether somebody can answer a question of the sandbox. A
+// frontend that can be without a user has a CanAnswer method.
+func CanAsk(c Confirmer) bool {
+	if _, ok := c.(QuestionAsker); !ok {
+		return false
+	}
+	if a, ok := c.(interface{ CanAnswer() bool }); ok {
+		return a.CanAnswer()
+	}
+	return true
 }
 
 // accessQuestion is what the user must agree to before the command runs.
@@ -78,7 +100,11 @@ func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.A
 	if note := safety.InstallNote(command); note != "" {
 		question += " Also, " + note + "."
 	}
-	answer, err := cfg.ask(ctx, interaction.HostCommandQuestion(sandbox.VisibleName(question), sandbox.Visible(command)))
+	q := interaction.HostCommandQuestion(sandbox.VisibleName(question), sandbox.Visible(command))
+	if l, ok := action.(interface{ Lending() tools.Lending }); ok {
+		q.Detail, q.Diff = lendingText(command, l.Lending())
+	}
+	answer, err := cfg.ask(ctx, q)
 	if errors.Is(err, ErrNobodyToAsk) {
 		return refuse()
 	}
@@ -92,6 +118,93 @@ func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.A
 	return interaction.Reject, "", nil
 }
 
+// lendingText is the detail and the diff of the question about a command with
+// network while files wait in the sandbox. It shows the real text, so it goes to
+// the user only. Without waiting files it is the command alone. One with several
+// lines is still marked, so that it cannot imitate such a question.
+func lendingText(command string, l tools.Lending) (detail, diff string) {
+	if len(l.Files)+len(l.Packages)+len(l.Unseen)+len(l.Downloads) == 0 && !strings.Contains(strings.TrimSpace(command), "\n") {
+		return sandbox.Visible(command), ""
+	}
+	var b, scripts, diffs strings.Builder
+	if len(l.Files)+len(l.Packages) > 0 {
+		b.WriteString("Gets these files as they wait in the sandbox:\n")
+	}
+	for _, f := range l.Packages {
+		b.WriteString("  packages " + sandbox.ShownName(f.Path+"/") + "  " + files(f.Files))
+		if f.Deleted > 0 {
+			fmt.Fprintf(&b, ", %d deleted", f.Deleted)
+		}
+		b.WriteString("  (not shown: commands with network that you allowed left them like this; the command can run them)\n")
+	}
+	for _, f := range l.Files {
+		plus, minus := diffCount(f.Diff)
+		fmt.Fprintf(&b, "  %-8s %s  +%d -%d", changeKind(f.Change), sandbox.ShownName(f.Path), plus, minus)
+		switch {
+		case f.Hidden:
+			b.WriteString("  (not shown: it is long, and a command with network that you allowed wrote it)")
+		default:
+			diffs.WriteString(withHeader(sandbox.Held{Change: f.Change}))
+		}
+		b.WriteString("\n")
+		if f.Scripts != "" {
+			fmt.Fprintf(&scripts, "  %s: %s\n", sandbox.ShownName(f.Path), sandbox.VisibleName(f.Scripts))
+		}
+	}
+	if len(l.Unseen) > 0 {
+		b.WriteString("Does not see these waiting changes, and cannot overwrite them:\n  " + unseenList(l.Unseen) + "\n")
+	}
+	if len(l.Downloads) > 0 {
+		b.WriteString("Does not see these files of earlier downloads, and can replace them:\n  " + unseenList(l.Downloads) + "\n")
+	}
+	if scripts.Len() > 0 {
+		b.WriteString("Can run with network:\n" + scripts.String())
+	}
+	// The command comes last and marked, so that no line of it can pass for one
+	// of Konsolai.
+	b.WriteString("Command:\n" + quoted(strings.TrimSpace(command)))
+	return strings.TrimSuffix(b.String(), "\n"), diffs.String()
+}
+
+// unseenList names the waiting files that a command does not see. Installed
+// packages, and folders when the list is long, are one entry with a count, so
+// that thousands of files cannot hide the one that matters.
+func unseenList(paths []string) string {
+	const most = 30
+	count := map[string]int{}
+	var names []string
+	for depth := 4; depth == 4 || depth > 0 && len(names) > most; depth-- {
+		clear(count)
+		names = nil
+		for _, p := range paths {
+			if dir := safety.ToolCache(p); dir != "" {
+				p = dir + "/"
+			} else if dir := safety.DependencyFolder(p); dir != "" {
+				p = dir + "/"
+			} else if parts := strings.Split(p, "/"); depth < 4 && len(parts) > depth {
+				p = strings.Join(parts[:depth], "/") + "/"
+			}
+			if count[p]++; count[p] == 1 {
+				names = append(names, p)
+			}
+		}
+	}
+	var list []string
+	for i, n := range names {
+		if i == most {
+			return fmt.Sprintf("%s and %d more", strings.Join(list, ", "), len(names)-most)
+		}
+		text := sandbox.ShownName(n)
+		if count[n] == 1 && strings.HasSuffix(n, "/") {
+			text += " (1 file)"
+		} else if strings.HasSuffix(n, "/") {
+			text += fmt.Sprintf(" (%d files)", count[n])
+		}
+		list = append(list, text)
+	}
+	return strings.Join(list, ", ")
+}
+
 // shownDir is the folder of a command when it is not the one the user started
 // in.
 func (cfg Config) shownDir(action tools.Action) string {
@@ -103,9 +216,9 @@ func (cfg Config) shownDir(action tools.Action) string {
 		if rel == "." {
 			return "the project root"
 		}
-		return filepath.ToSlash(rel) + "/"
+		return sandbox.ShownName(filepath.ToSlash(rel) + "/")
 	}
-	return dir
+	return sandbox.ShownName(dir)
 }
 
 // boxAsker connects the box to this turn's questions and records.
@@ -118,7 +231,9 @@ func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
 		return a
 	}
 	a.Approve = func(title, detail string) (bool, error) {
-		answer, err := cfg.ask(ctx, interaction.SensitiveWriteQuestion(title, detail))
+		q := interaction.SensitiveWriteQuestion(title, detail)
+		q.Plain = true
+		answer, err := cfg.ask(ctx, q)
 		if err != nil {
 			return false, err
 		}
@@ -240,6 +355,13 @@ func projectPath(guard *safety.Guard, path string) string {
 // the files outside the plan, then one short list of what was not kept. A
 // stopped turn asks nothing and keeps nothing more.
 func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
+	if cfg.TryFirst {
+		// Run asked already. What is left are git settings of a git command.
+		if list := cfg.Box.Summary(); list != "" {
+			sinkWarnLine(cfg, list)
+		}
+		return nil
+	}
 	if cfg.Box.Off() {
 		return nil
 	}
@@ -267,8 +389,32 @@ func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
 	if list := cfg.Box.Summary(); list != "" {
 		sinkWarnLine(cfg, list)
 	}
+	if note := cfg.Box.StayNote(); note != "" {
+		_ = rec.Message(context.WithoutCancel(ctx), llm.Outcome(note))
+	}
 	if err == nil && end != staging.Stopped && cfg.Box.HeldBack() {
 		err = ErrRefused
 	}
 	return err
+}
+
+// prepareAgain prepares a command for a second run after a yes to the first. A
+// command with network got files that wait in the sandbox, and its first run can
+// have changed them or left new ones. changed says that the yes no longer covers
+// it: other versions, or another waiting file that it needs.
+func prepareAgain(tool tools.Tool, action tools.Action, args string) (again tools.Action, changed bool) {
+	was, ok := action.(interface {
+		AccessKey() string
+		Ran() tools.ShellRun
+		Boxed() bool
+	})
+	if !ok || !was.Boxed() || was.Ran().Place != tools.WithNetwork {
+		return action, false
+	}
+	next, err := tool.Prepare(args)
+	if err != nil {
+		return nil, true
+	}
+	now, ok := next.(interface{ AccessKey() string })
+	return next, !ok || now.AccessKey() != was.AccessKey()
 }

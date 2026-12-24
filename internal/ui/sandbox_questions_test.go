@@ -14,9 +14,33 @@ import (
 
 const hostCommandRecording = "\n" +
 	"This command gets the whole network\n" +
-	"    1 npm ci\n" +
+	"    npm ci\n" +
 	"[y]es [n]o [q]uit  answer y, n or q\n" +
 	"[y]es [n]o [q]uit  ✓ approved\n\n"
+
+// TestSensitiveQuestionHasNoLineNumbers: Konsolai's own text in a question of
+// the sandbox is no file. The content of a file keeps its numbers.
+func TestSensitiveQuestionHasNoLineNumbers(t *testing.T) {
+	defer ForceTheme(Palette{})()
+	SetKeyReader(func() (byte, error) { return 'y', nil })
+	defer SetKeyReader(nil)
+	const detail = "node_modules/a  1 file\nnode_modules/b  2 files"
+	var out bytes.Buffer
+	i := NewInteractor(InteractorOptions{Out: &out, Err: &out})
+	if _, err := i.AskQuestion(context.Background(), interaction.SensitiveWriteQuestion("keep these 2 parts?", detail)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\n    node_modules/a  1 file\n    node_modules/b  2 files\n") {
+		t.Errorf("%q", out.String())
+	}
+	out.Reset()
+	if _, _, err := i.ConfirmSensitive("write run.sh", detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "    1 node_modules/a") {
+		t.Errorf("%q", out.String())
+	}
+}
 
 // TestHostCommandPrompt: no "all" is offered or accepted, and /yes does not
 // answer.
@@ -36,6 +60,31 @@ func TestHostCommandPrompt(t *testing.T) {
 	}
 	if keys.Len() != 0 {
 		t.Fatal("the question was answered without the user")
+	}
+}
+
+// TestHostCommandDiff: the diffs of the files that the command gets come before
+// the question, so that the question stays on the screen.
+func TestHostCommandDiff(t *testing.T) {
+	defer ForceTheme(Palette{})()
+	keys := strings.NewReader("n")
+	SetKeyReader(func() (byte, error) { return keys.ReadByte() })
+	defer SetKeyReader(nil)
+	var out bytes.Buffer
+	i := NewInteractor(InteractorOptions{Out: &out, Err: &out})
+	q := interaction.HostCommandQuestion("This command gets the whole network", "Command:\n  | npm ci")
+	q.Diff = "diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n-{}\n+{\"a\":1}\n"
+	got, err := i.AskQuestion(context.Background(), q)
+	if err != nil || got.Choice != interaction.ChoiceReject {
+		t.Fatalf("answer %+v err=%v", got, err)
+	}
+	at := 0
+	for _, want := range []string{"    diff --git a/package.json b/package.json\n", "    -{}\n", "    +{\"a\":1}\n", "\nThis command gets the whole network\n", "npm ci\n", "[y]es [n]o [q]uit"} {
+		n := strings.Index(out.String()[at:], want)
+		if n < 0 {
+			t.Fatalf("%q is missing or too early in:\n%s", want, out.String())
+		}
+		at += n + len(want)
 	}
 }
 

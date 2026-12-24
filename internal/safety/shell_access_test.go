@@ -90,6 +90,7 @@ func TestNeedsNetworkAndHost(t *testing.T) {
 		"npm install": true, "npm ci && npm test": true, "npm test": false, "npm run build": false, "yarn": true, "yarn test": false,
 		"python3 -m pip install x": true, "python3 a.py": false, "go get x@v1": true, "go build ./...": false, "go test ./...": false,
 		"curl -s localhost:8080": true, "echo curl": false, "FOO=1 npm install": true, "pip list": false, "cargo build": false, "cargo add x": true,
+		"npm --prefix web install": true, "npm -w add test": false, "pnpm -w add x": true, "pnpm -C web add x": true, "yarn --cwd web": true, "python3 -m pip": false, "npm": false, "A=1": false,
 	} {
 		if got := NeedsNetwork(cmd); got != want {
 			t.Errorf("%s: %v", cmd, got)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -247,18 +248,7 @@ func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, r
 
 // diffLineCounts counts the added and removed lines of a unified diff (the
 // full stored diff, never the capped API copy).
-func diffLineCounts(diff string) (added, removed int) {
-	for _, line := range strings.Split(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			removed++
-		}
-	}
-	return added, removed
-}
+func diffLineCounts(text string) (added, removed int) { return diff.Count(text) }
 
 // actionReason returns the recorded refusal reason, falling back to the first
 // error line of the recorded tool message (gate rejects carry no reject_reason).

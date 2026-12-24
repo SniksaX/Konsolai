@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/staging"
 )
@@ -89,6 +90,11 @@ type Result struct {
 	Final   bool
 	Meta    string
 	Change  *FileChange
+	// Draft names a project file that was written in the sandbox only. Change
+	// is then nil: the project did not change.
+	Draft string
+	// Check is the command a finish call names as the turn's check, or "".
+	Check string
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
@@ -105,6 +111,13 @@ type Result struct {
 	// tools with no process and for old/unknown results). A killed process is a
 	// negative code; a timeout carries the last known code.
 	ExitCode *int
+	// Dropped says that a command with network ran, but that nothing it wrote was
+	// taken. ExitCode is its exit code when that is known.
+	Dropped bool
+	// NoTests says that the output of a shell call shows a test run that
+	// executed no test. Cut says that it ended with "| tail" and that the end of
+	// the output shows no test, so nobody knows whether one ran.
+	NoTests, Cut bool
 	// ErrorLine is the first meaningful stderr/output line of a failed shell
 	// call (empty for success); the trace shows it truncated and redacted.
 	ErrorLine string
@@ -171,6 +184,8 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	if facts == nil {
 		facts = NopFactStore{}
 	}
+	view := fileView{guard: g, box: o.Box}
+	files = view.files(files, repo.Ignored)
 	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay).withExtraSensitive(o.ExtraSensitive)
 	shell.quiet = o.Quiet
 	shell.scratch = o.Scratch
@@ -203,6 +218,9 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	for _, t := range list {
 		if c, ok := t.(interface{ setConfig(configPort) }); ok {
 			c.setConfig(port)
+		}
+		if c, ok := t.(interface{ setView(fileView) }); ok {
+			c.setView(view)
 		}
 	}
 	byName := make(map[string]Tool, len(list))

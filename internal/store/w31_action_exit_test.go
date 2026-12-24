@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -87,6 +88,13 @@ func TestW31SessionLastReasonPersistsAndClears(t *testing.T) {
 	rows, err := s.NumberedSessions(ctx, "p", nil, "/tmp/w31", 10, false)
 	if err != nil || len(rows) != 1 || rows[0].LastReason == "" {
 		t.Fatalf("list last_reason %+v err %v", rows, err)
+	}
+	key := "ghp_" + strings.Repeat("z9Q8", 9)
+	if err := s.SetSessionLastReason(ctx, id, "last check passed: MYVAR="+key+" sh t.sh"); err != nil {
+		t.Fatal(err)
+	}
+	if sess, err = s.SessionByID(ctx, id); err != nil || strings.Contains(sess.LastReason, key) || !strings.Contains(sess.LastReason, "sh t.sh") {
+		t.Fatalf("last_reason %q, %v", sess.LastReason, err)
 	}
 	if err := s.SetSessionLastReason(ctx, id, ""); err != nil {
 		t.Fatal(err)

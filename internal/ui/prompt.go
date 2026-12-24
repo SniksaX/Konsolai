@@ -84,6 +84,9 @@ func (p *Prompter) nextKey() (byte, error) {
 		if b == 0 || b == '\r' || b == '\n' {
 			continue
 		}
+		if b == 0x1b && p.read == nil && skipSequence(p.readKey) {
+			continue // a user who scrolls in a long diff does not want to quit
+		}
 		return b, nil
 	}
 }
@@ -95,8 +98,18 @@ func (p *Prompter) confirm(summary, preview string, force bool) (Decision, strin
 	return p.prompt(summary, preview)
 }
 
+// ShowDiff prints the diffs that belong to the next question.
+func (p *Prompter) ShowDiff(text string) {
+	if text == "" {
+		return
+	}
+	BeforeOutput()
+	fmt.Fprint(p.writer(), "\n"+Indent(ColorDiff(strings.TrimSuffix(text, "\n")), 4)+"\n")
+}
+
 // ConfirmHostCommand asks about one command. It offers no "all", because a yes
-// counts for this command only.
+// counts for this command only. The preview is a diff or Konsolai's own text,
+// which gets no line numbers.
 func (p *Prompter) ConfirmHostCommand(summary, preview string) (Decision, string, error) {
 	return p.promptWith(summary, preview, false)
 }
@@ -123,8 +136,10 @@ func (p *Prompter) promptWith(summary, preview string, all bool) (Decision, stri
 			if !strings.HasSuffix(body, "\n") {
 				body += "\n"
 			}
-		} else {
+		} else if all {
 			body = Numbered(preview)
+		} else {
+			body = strings.TrimRight(preview, "\n") + "\n"
 		}
 		fmt.Fprint(w, Indent(body, 4))
 	}

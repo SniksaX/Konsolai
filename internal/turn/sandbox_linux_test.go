@@ -62,6 +62,16 @@ func (noEngine) Status(context.Context) sandbox.Status {
 type boxUser struct {
 	asked  []interaction.Question
 	answer func(q interaction.Question) interaction.Answer
+	// watch answers the card of the last check, or is nil.
+	watch func(ctx context.Context, command string) bool
+}
+
+func (u *boxUser) WatchCheck(ctx context.Context, command string) bool {
+	if u.watch == nil {
+		<-ctx.Done()
+		return false
+	}
+	return u.watch(ctx, command)
 }
 
 func (u *boxUser) ask(q interaction.Question) (interaction.Answer, error) {
@@ -111,7 +121,10 @@ type boxTurn struct {
 	intent string
 	text   string
 	cwd    string
+	flow   string
 	ctx    context.Context
+	// setup changes the runner before the turn, or is nil.
+	setup func(*Runner)
 	// service is the history the turn writes to, or nil for mem itself.
 	service func(*session.Memory) session.Service
 
@@ -174,13 +187,20 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	b.t.Helper()
 	calls = append(calls, matrixCall("end", "finish", `{"summary":"done"}`))
 	r := testRunner(b.t, scriptModelBodies(b.t, calls, &b.bodies), b.user)
-	b.mem = session.NewMemory(session.MemoryOptions{})
+	fresh := b.mem == nil
+	if fresh {
+		b.mem = session.NewMemory(session.MemoryOptions{})
+	}
 	var svc session.Service = b.mem
 	if b.service != nil {
 		svc = b.service(b.mem)
 	}
 	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
+	r.Profile.Agent.Flow = b.flow
+	if b.setup != nil {
+		b.setup(r)
+	}
 	if b.events != nil {
 		r.Sink = b.events
 	}
@@ -188,7 +208,7 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	if cwd == "" {
 		cwd = b.dir
 	}
-	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: true, Yes: b.yes, Attended: b.repl})
+	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl})
 }
 
 // model is everything the model was sent.
@@ -266,6 +286,30 @@ func TestTurnKeepsThePlanAndAsksOnce(t *testing.T) {
 	if c := ch["docs/d.txt"]; !c.IsNew {
 		t.Errorf("event of docs/d.txt: %+v", c)
 	}
+}
+
+// A plan with commands only is valid, whatever its words say. What the commands
+// change waits for the question at the end.
+func TestTurnPlanWithCommandsOnly(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.user.answer = func(q interaction.Question) interaction.Answer {
+		if q.Kind == interaction.KeepFiles {
+			has(t, "the question", q.Detail, "a.txt", "new.txt")
+			return interaction.Answer{Choice: interaction.ChoiceReject}
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	cmd := "echo two > a.txt; echo n > new.txt"
+	args, _ := json.Marshal(map[string]any{"summary": "update a.txt", "steps": []string{"add new.txt"}, "commands": []string{cmd}})
+	b.run(matrixCall("plan", "propose_plan", string(args)), sh("s1", cmd))
+	if b.user.kinds() != "keep_files" {
+		t.Errorf("asked: %s", b.user.kinds())
+	}
+	if strings.Contains(b.model(), "files is required") {
+		t.Error("the plan was rejected")
+	}
+	b.want("a.txt", "one\n")
+	b.want("new.txt", "(none)")
 }
 
 // Every kept file goes through the same record as edit_file, so undo works.
@@ -514,6 +558,24 @@ func TestTurnCommandsSeeOtherTools(t *testing.T) {
 	if strings.Contains(b.user.kinds(), "keep_files") {
 		t.Errorf("asked about a file another tool wrote: %s", b.user.kinds())
 	}
+}
+
+// A command with network does not see what waits in the sandbox. It is refused
+// before anything runs when it names such a file, and its files are not taken
+// when it writes one anyway.
+func TestTurnNetworkCommandKeepsWhatWaits(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.run(sh("s1", "echo draft > notes.txt"),
+		shNeeds("s2", "cp notes.txt sent.txt", "network"),
+		shNeeds("s3", `python3 -c "open('no'+'tes.txt','w').write('new')"`, "network"),
+		sh("s4", "cat notes.txt | sed 's/^/still /'"))
+	m := b.model()
+	has(t, "the model's messages", m, "could need or overwrite notes.txt", "Nothing ran and nothing was lost", "files that wait in the sandbox: notes.txt", "still draft")
+	if k := b.user.kinds(); k != "host_command keep_files" {
+		t.Errorf("asked: %s", k)
+	}
+	b.want("notes.txt", "draft\n")
+	b.want("sent.txt", "(none)")
 }
 
 // The question about access also says that the command runs a file written in

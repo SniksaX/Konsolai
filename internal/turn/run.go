@@ -21,6 +21,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -631,9 +632,16 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
 	for attempt := 0; attempt < 2; attempt++ {
+		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
 		// A lookup keeps nothing, so its box starts empty and ends with it.
-		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup)
+		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
 		defer box.Close()
+		if tryFirst && box.Off() {
+			tryFirst, planWhy = false, "there is no sandbox"
+		}
+		if planWhy != "" && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
+		}
 		if attempt == 0 && box != nil && box.Reason != "" && r.Sandbox.Status(ctx).State == sandbox.Active {
 			// The machine is fine and this project is not, so no label says it.
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
@@ -819,6 +827,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if note := tools.MCPUnloadedNote(mcpUnloaded); note != "" {
 			sys += "\n" + note
 		}
+		if tryFirst {
+			tryFirstConfig(&cfg, isGit(root))
+		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
 		cfg.AnswerPanel = r.Profile.AnswerPanelOn()
@@ -854,6 +865,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if serr := agent.SettleBox(ctx, cfg, stopped); serr != nil && err == nil {
 			err = serr
 		}
+		recordFlow(ctx, cfg, err)
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
 				r.Sink.Emit(event.DiffStat{Files: lines})
@@ -880,7 +892,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrStalled) {
 			// A stop right after a passing check is not a failure: the most
 			// recent verification succeeded, the model only never called finish.
-			if lastCheck != nil && lastCheck.ExitCode == 0 {
+			if lastCheck.Passed() {
 				r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
 				fmt.Fprintf(r.errw(), "konsolai: done with warnings: %s\n", r.lastReason)
 				return ExitDoneWithWarnings, "", tok, true
@@ -891,8 +903,17 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
 			return 4, "", tok, true
 		}
+		if code := limitCode(err); code != 0 {
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
+			return code, "", tok, true
+		}
 		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
-			checks := checkRows(lastCheck, lastCheckActions(ctx, mem, sessionID))
+			var stored []store.ActionRow
+			if cfg.Stats == nil {
+				stored = lastCheckActions(ctx, mem, sessionID)
+			}
+			checks := checkRows(lastCheck, stored)
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
@@ -1550,6 +1571,8 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 		reason = "stopped after rejected actions"
 	case errors.Is(err, agent.ErrStalled):
 		reason = "stopped after steps with no new result"
+	case limitCode(err) != 0:
+		reason = "stopped: " + strings.TrimPrefix(err.Error(), "agent: ")
 	case errors.Is(err, agent.ErrMarkupLeak):
 		reason = "model answered with tool-call markup"
 	case errors.Is(err, agent.ErrNoAnswer):
@@ -1559,7 +1582,9 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 		return ""
 	}
 	if cmd, code, ok := lastCheck(checks, cwd); ok {
-		if code == 0 {
+		if len(checks) == 1 && checks[0].Meta == noTestsRan {
+			reason += fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
+		} else if code == 0 {
 			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
 		} else {
 			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
@@ -1576,8 +1601,14 @@ func checkRows(last *agent.CheckRun, stored []store.ActionRow) []store.ActionRow
 	}
 	args, _ := json.Marshal(map[string]string{"cmd": last.Cmd})
 	code := last.ExitCode
-	return []store.ActionRow{{Tool: "run_shell", Args: args, ExitCode: &code}}
+	row := store.ActionRow{Tool: "run_shell", Args: args, ExitCode: &code}
+	if last.NoTests {
+		row.Meta = noTestsRan
+	}
+	return []store.ActionRow{row}
 }
+
+const noTestsRan = "no tests ran"
 
 // lastCheckActions reads the last stored actions of the turn so its reason can
 // name a failing check; a missing/unavailable store simply yields none.
@@ -1635,9 +1666,10 @@ func newestCheck(checks []store.ActionRow, cwd string, failedOnly bool) (string,
 }
 
 // displayCheckCommand shortens a command for the reason: the workspace root is
-// ".", the home directory "~", one line and a short cap (display only).
+// ".", the home directory "~", one line and a short cap (display only). Secrets
+// are masked first: the reason is stored, and a cut one no longer looks like one.
 func displayCheckCommand(cmd, cwd string) string {
-	cmd = strings.TrimSpace(cmd)
+	cmd = strings.TrimSpace(redact.String(cmd))
 	if cwd != "" {
 		if clean := filepath.Clean(cwd); clean != "" && clean != "/" {
 			cmd = strings.ReplaceAll(cmd, clean, ".")

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/SniksaX/Konsolai/internal/redact"
 )
@@ -89,6 +90,46 @@ func ClassifyWriteAt(root, resolvedPath string, extraPatterns []string) (WriteCl
 	}
 	class, reason := classifyWrite(root, ResolvePhysical(resolvedPath), extraPatterns, gitDirs)
 	return class, reason
+}
+
+// WriteClassifier is ClassifyWriteAt for many paths at once: it looks at each
+// folder only one time. Use it for one list and then drop it, because it does
+// not see folders that change later.
+type WriteClassifier struct {
+	root  string
+	extra []string
+	dirs  map[string]writeFolder
+}
+
+type writeFolder struct {
+	physical string
+	gitDirs  []string
+	workRoot string
+}
+
+// NewWriteClassifier prepares a classifier for paths of one project.
+func NewWriteClassifier(root string, extraPatterns []string) *WriteClassifier {
+	return &WriteClassifier{root: root, extra: extraPatterns, dirs: map[string]writeFolder{}}
+}
+
+// At answers exactly as ClassifyWriteAt does.
+func (c *WriteClassifier) At(resolvedPath string) (WriteClass, string) {
+	p := filepath.Clean(resolvedPath)
+	fi, err := os.Lstat(p)
+	if !filepath.IsAbs(p) || err == nil && (fi.IsDir() || fi.Mode()&os.ModeSymlink != 0) {
+		return ClassifyWriteAt(c.root, resolvedPath, c.extra)
+	}
+	dir := filepath.Dir(p)
+	f, ok := c.dirs[dir]
+	if !ok {
+		f.physical = ResolvePhysical(dir)
+		f.gitDirs, f.workRoot = gitMetaFor(p)
+		if strings.TrimSpace(c.root) != "" {
+			f.workRoot = ResolvePhysical(c.root)
+		}
+		c.dirs[dir] = f
+	}
+	return classifyWrite(f.workRoot, filepath.Join(f.physical, filepath.Base(p)), c.extra, f.gitDirs)
 }
 
 func classifyWrite(root, abs string, extraPatterns, gitDirs []string) (WriteClass, string) {
@@ -327,9 +368,24 @@ func CodeRunningFolder(rel string, extraPatterns []string) bool {
 	return false
 }
 
-// globRegexp compiles a case-insensitive glob with **, * and ?. The s flag
-// lets ** cross a newline, which a file name can hold.
+// globs holds every compiled pattern. There are few: the built-in ones and
+// those of the configuration.
+var globs sync.Map
+
 func globRegexp(pattern string) (*regexp.Regexp, error) {
+	if re, ok := globs.Load(pattern); ok {
+		return re.(*regexp.Regexp), nil
+	}
+	re, err := compileGlob(pattern)
+	if err == nil {
+		globs.Store(pattern, re)
+	}
+	return re, err
+}
+
+// compileGlob compiles a case-insensitive glob with **, * and ?. The s flag
+// lets ** cross a newline, which a file name can hold.
+func compileGlob(pattern string) (*regexp.Regexp, error) {
 	var b strings.Builder
 	b.WriteString("(?is)^")
 	for i := 0; i < len(pattern); i++ {
@@ -436,7 +492,9 @@ func InstallNote(cmd string) string {
 				continue
 			}
 			switch verb {
-			case "install", "add", "i":
+			case "install", "add", "i", "ci", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "ic", "clean-install", "install-clean", "isntall-clean",
+				"install-test", "it", "install-ci-test", "cit", "clean-install-test", "sit", "update", "up", "upgrade", "udpate", "rebuild", "rb", "link", "ln", "dedupe", "ddp",
+				"pack", "publish":
 				return "this can run package lifecycle scripts"
 			}
 		case "pip", "pip3":

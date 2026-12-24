@@ -13,7 +13,7 @@ import {
 } from "../src/approval.ts";
 
 test("F8 the never-auto kinds are the only ones under all_safe", () => {
-  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private", "host_command", "keep_files"]) {
+  for (const kind of ["sensitive_write", "run_written_file", "remote_confirm", "mcp_private", "host_command", "keep_files", "check_running"]) {
     assert.equal(isNeverAutoQuestion(kind), true, kind);
     assert.equal(shouldRenderQuestion(kind, "all_safe"), true, kind);
   }

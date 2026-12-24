@@ -295,6 +295,18 @@ func BeforeOutput() {
 	stickyErase()
 }
 
+// aboveSpinner runs print, which writes whole lines, while no spinner paints. A
+// spinner that is shown goes to the next free line.
+func aboveSpinner(print func()) {
+	tty := hookTTY() && !spinnerOff.Load()
+	outMu.Lock()
+	defer outMu.Unlock()
+	if tty && !promptOwned() {
+		fmt.Fprint(hookWriter(), clearLine)
+	}
+	print()
+}
+
 func formatElapsed(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }

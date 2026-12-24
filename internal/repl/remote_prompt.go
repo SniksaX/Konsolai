@@ -75,6 +75,21 @@ func wireRemotePrompt(i interaction.Interactor) (restore func()) {
 	return func() { config.SetRemotePrompt(nil) }
 }
 
+// answerReader reads the answer to a question through the editor. A folded paste
+// comes back as its text.
+func answerReader(rd LineReader, pastes *PasteStore) func(ctx context.Context, prompt string) (string, error) {
+	read := rd.ReadLine
+	if a, ok := rd.(interface {
+		ReadAnswer(ctx context.Context, prompt string) (string, error)
+	}); ok {
+		read = a.ReadAnswer
+	}
+	return func(ctx context.Context, prompt string) (string, error) {
+		line, err := read(ctx, prompt)
+		return pastes.Expand(line), err
+	}
+}
+
 // installEditorPromptReader lets the terminal interactor use the REPL editor
 // for its line questions. The returned func removes the hook on exit.
 func installEditorPromptReader(read func(ctx context.Context, prompt string) (string, error)) (restore func()) {

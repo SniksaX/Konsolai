@@ -221,9 +221,7 @@ func Run(ctx context.Context, cfg Config) int {
 	if s, ok := rd.(interface{ SetMenuEnv(*commands.Env) }); ok {
 		s.SetMenuEnv(env)
 	}
-	editorRead := func(ctx context.Context, prompt string) (string, error) {
-		return rd.ReadLine(ctx, prompt)
-	}
+	editorRead := answerReader(rd, st.pastes)
 	commands.SetEditorLineReader(editorRead)
 	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool {
 		st.mu.Lock()
@@ -256,7 +254,11 @@ func Run(ctx context.Context, cfg Config) int {
 	}
 	bindWelcome(welcome, rd)
 	if kr, ok := rd.(interface{ ReadKey() (byte, error) }); ok {
-		ui.SetKeyReader(kr.ReadKey)
+		var drop func()
+		if d, ok := rd.(interface{ DropKeys() }); ok {
+			drop = d.DropKeys
+		}
+		ui.SetTerminalKeys(kr.ReadKey, drop)
 		defer ui.SetKeyReader(nil)
 	}
 	paintClear := func() { st.afterClear(out, env, info) }
@@ -446,7 +448,7 @@ func Run(ctx context.Context, cfg Config) int {
 			line = st.mode.Hist.Format() + line
 			st.mode.Hist.Clear()
 		}
-		turnCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+		turnCtx, cancel := ui.InterruptContext(ctx)
 		st.mu.Lock()
 		st.cancel = cancel
 		turnID, turnCwd, resumeIdle := st.id, st.cwd, st.resumeIdle

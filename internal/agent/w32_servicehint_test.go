@@ -94,12 +94,21 @@ func TestLocalServiceHintAsksOnceAndDoesNotRetry(t *testing.T) {
 // re-runs the command exactly once, still with a single question.
 func TestLocalServiceHintRetryRunsTheCheckOnce(t *testing.T) {
 	confirm := &hintConfirm{stubConfirm: stubConfirm{d: 0}, decision: ServiceHintRetry}
-	root, _, err := setupCfg(t, []llm.Message{
-		failingServiceShell("1"),
+	st := &Stats{}
+	const cmd = "sh check.sh attempts.txt"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "check.sh"), []byte("echo run >> attempts.txt; test $(wc -l < attempts.txt) = 2 && exit 0; echo dial tcp 127.0.0.1:5432: connect: connection refused; exit 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runIn(t, root, []llm.Message{
+		assistant(call("1", "run_shell", `{"command":"`+cmd+`"}`)),
 		assistant(call("2", "finish", `{"summary":"checked the service"}`)),
-	}, confirm, Config{Intent: "act"})
+	}, confirm, Config{Intent: "act", Stats: st})
 	if err != nil {
 		t.Fatalf("turn error: %v", err)
+	}
+	if st.LastCheck == nil || st.LastCheck.ExitCode != 0 {
+		t.Errorf("the last check is not the one after the retry: %+v", st.LastCheck)
 	}
 	if confirm.asked != 1 {
 		t.Fatalf("asked %d times, want one", confirm.asked)

@@ -275,6 +275,16 @@ func (w webConfirmer) AskQuestion(ctx context.Context, q interaction.Question) (
 	return w.ask.Ask(ctx, q)
 }
 
+// WatchCheck implements agent.CheckWatcher: the card goes away when the check
+// ends.
+func (w webConfirmer) WatchCheck(ctx context.Context, command string) bool {
+	if w.ask == nil {
+		return false
+	}
+	a, err := w.ask.Ask(ctx, interaction.CheckRunningQuestion(command))
+	return err == nil && a.Choice == interaction.ChoiceSkip
+}
+
 // AskClarification asks the model's clarifying question on the page. The page
 // policy never auto-answers it; Stop (or the widget's cancel) ends the turn.
 func (w webConfirmer) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {

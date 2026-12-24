@@ -13,6 +13,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
@@ -115,6 +116,34 @@ type fnReader struct{ fn func() (string, error) }
 
 func (f *fnReader) ReadLine(context.Context, string) (string, error) { return f.fn() }
 func (f *fnReader) Close() error                                     { return nil }
+
+// A long paste is a chip on the screen. A question of a turn gets its text, as
+// the main prompt does.
+func TestAPasteAtAQuestionIsExpanded(t *testing.T) {
+	pastes := NewPasteStore()
+	text := strings.Repeat("a line of a log\n", 40)
+	chip, ok := pastes.MaybeChip(text)
+	if !ok {
+		t.Fatal("no chip")
+	}
+	n, got := 0, ""
+	rd := &fnReader{}
+	rd.fn = func() (string, error) {
+		switch n++; n {
+		case 1: // the main prompt; the turn asks something now
+			got, _ = ui.PromptLineFromEditor()(context.Background(), "what should change: ")
+			return "", ErrEOF
+		case 2:
+			return "see " + chip, nil
+		}
+		return "", ErrEOF
+	}
+	env := &commands.Env{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Cwd: t.TempDir(), Profile: config.Profile{Name: "p"}}
+	Run(context.Background(), Config{Env: env, Reg: commands.Default(), Reader: rd, Pastes: pastes, Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Version: "v"})
+	if got != "see "+text {
+		t.Errorf("the question got %q", got)
+	}
+}
 
 func TestGitBranchFromHEAD(t *testing.T) {
 	dir := t.TempDir()

@@ -35,8 +35,8 @@ func TestProposePlanStillNeedsActionsOrTools(t *testing.T) {
 		t.Fatalf("a plan with no action: %v", err)
 	}
 	// Tools do not excuse a plan that also writes a file without naming it.
-	_, err = tool.Prepare(`{"summary":"s","steps":["write main.go"],"commands":["touch main.go"],"tools":["billy__count_items"]}`)
+	_, err = tool.Prepare(`{"summary":"s","steps":["write main.go"]}`)
 	if err == nil || !strings.Contains(err.Error(), "files is required") {
-		t.Fatalf("a file write with tools but no files: %v", err)
+		t.Fatalf("a file write without files or commands: %v", err)
 	}
 }

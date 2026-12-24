@@ -153,6 +153,48 @@ func TestProposePlanEditStillRequiresFiles(t *testing.T) {
 	}
 }
 
+// TestProposePlanWithCommandsNeedsNoFiles: the words of a plan do not decide
+// whether it is valid. A model that had to name a file listed an unrelated one.
+func TestProposePlanWithCommandsNeedsNoFiles(t *testing.T) {
+	g, err := safety.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := NewRegistry(g, nil, nil, nil, nil).Get("propose_plan")
+	for _, c := range []struct{ summary, command string }{
+		{"Check the response headers", "curl -sI https://example.com"},
+		{"Update the packages listed in package.json", "npm update"},
+		{"Add a header and write out.txt", `curl -s -H "Accept: application/json" https://example.com -o out.txt`},
+		{"s", "python3 tools/report.py --from 2026-01-01 --to 2026-02-01 --format csv --out report.csv"},
+	} {
+		raw, _ := json.Marshal(map[string]any{"summary": c.summary, "steps": []string{"write the result"}, "commands": []string{c.command}})
+		act, err := tool.Prepare(string(raw))
+		if err != nil {
+			t.Errorf("%s: %v", c.command, err)
+			continue
+		}
+		p := act.(*proposePlanAction)
+		if len(p.files) != 0 || len(p.commands) != 1 || p.commands[0] != c.command {
+			t.Errorf("files %q, commands %q", p.files, p.commands)
+		}
+		// The user must see what they approve.
+		if !strings.Contains(act.Preview(), "commands: ") {
+			t.Errorf("%s: the plan does not show it:\n%s", c.command, act.Preview())
+		}
+	}
+	// Steps alone can be prose, which is not a command.
+	for _, steps := range []string{`["Refactor parser","Run tests"]`, `["Remove old files","Delete build output"]`, `["Refactor the login handler"]`} {
+		if _, err := tool.Prepare(`{"summary":"Improve login","steps":` + steps + `}`); err == nil {
+			t.Errorf("accepted without commands and files: %s", steps)
+		}
+	}
+	// An error about something else must not ask for files either.
+	_, err = tool.Prepare(`{"summary":"update main.go","steps":["x"],"commands":["sudo make install"]}`)
+	if err == nil || strings.Contains(err.Error(), "files may be omitted: no") {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestProposePlanProseShowsShape(t *testing.T) {
 	g, err := safety.New(t.TempDir())
 	if err != nil {

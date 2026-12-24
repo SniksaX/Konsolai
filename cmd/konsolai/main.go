@@ -321,6 +321,7 @@ func run() int {
 	// One engine per process: it checks the machine once.
 	engine := sandbox.New(sandbox.Options{})
 	sandboxInfo := commands.NewSandboxInfo(engine, repo.Root(cwd), func() bool { return configSvc.Snapshot().SandboxOff() })
+	defer sandboxInfo.Close()
 	runner := app.NewRunner(app.RunnerOptions{
 		Profile:     prof,
 		Config:      configSvc,
@@ -472,7 +473,7 @@ func run() int {
 		return 2
 	}
 
-	turnCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	turnCtx, cancel := ui.InterruptContext(ctx)
 	defer cancel()
 	if line := sandboxInfo.Notice(turnCtx); line != "" {
 		fmt.Fprintln(os.Stderr, ui.Current().Warn(line))
@@ -494,6 +495,9 @@ func installSecondInterruptExit() {
 	go func() {
 		n := 0
 		for range ch {
+			if ui.InterruptSkips() {
+				continue
+			}
 			n++
 			if n >= 2 {
 				os.Exit(130)

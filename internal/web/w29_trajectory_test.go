@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 )
 
@@ -104,6 +105,8 @@ func TestW29StoredToolTurnTrajectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list actions: %v", err)
 	}
+	// The row about the turn itself is no tool call.
+	actions = store.WithoutFlow(actions)
 
 	// Every provider call is exactly one ASSISTANT/model event with timing.
 	var modelEvents []w29Event

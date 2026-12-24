@@ -281,6 +281,33 @@ func TestRegenerateRunning(t *testing.T) {
 	stream.collectUntilClosed()
 }
 
+// The running turn names its stored user message, also when a regenerate uses an
+// earlier one again.
+func TestActiveTurnNamesItsUserMessage(t *testing.T) {
+	server, ctrl := startControlledServer(t)
+	check := func(turnID, session, text string) {
+		t.Helper()
+		<-ctrl.started
+		msgs, err := server.sessions.LoadMessages(context.Background(), session)
+		if err != nil || len(msgs) == 0 {
+			t.Fatalf("%+v %v", msgs, err)
+		}
+		last := msgs[len(msgs)-1]
+		if active := server.activeTurnFor(turnID); active == nil || active.UserSeq != last.Seq || last.Content != text {
+			t.Errorf("active turn %+v, want user_seq %d of %q", active, last.Seq, last.Content)
+		}
+	}
+	id := server.createSession("seq")
+	server.seedConversation(id)
+	status, turnID, _, raw := server.postRegenerate(id, `{}`)
+	if status != http.StatusCreated {
+		t.Fatalf("POST regenerate: status %d body %s", status, raw)
+	}
+	check(turnID, id, "second question")
+	turnID, id = server.postTurnIDs("hello", "")
+	check(turnID, id, "hello")
+}
+
 // TestRegenerateDeletesTailAndKeepsFiles: regenerate without undo_files deletes
 // the old answer's messages, actions and file-change rows, keeps the files on
 // disk, and appends the new answer.

@@ -165,6 +165,11 @@ func (l *layer) refresh(rel string) (dropped string, err error) {
 	}
 	l.staleWork = true
 	delete(l.mirror, rel)
+	for p := range l.brought {
+		if p == rel || strings.HasPrefix(p, rel+"/") {
+			delete(l.brought, p)
+		}
+	}
 	hiding := false
 	for i, name := range parts {
 		cur = filepath.Join(cur, name)
@@ -246,19 +251,16 @@ func (l *layer) resetWork() error {
 	return nil
 }
 
-// fingerprint identifies one version of a project file.
-type fingerprint struct {
-	exists           bool
-	dev, ino         uint64
-	size, mtim, ctim int64
-}
-
 func fingerprintFrom(fi os.FileInfo) fingerprint {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fingerprint{}
 	}
 	return fingerprint{true, uint64(st.Dev), st.Ino, st.Size, syscall.TimespecToNsec(st.Mtim), syscall.TimespecToNsec(st.Ctim)}
+}
+
+func fingerprintAt(st *unix.Stat_t) fingerprint {
+	return fingerprint{true, uint64(st.Dev), st.Ino, st.Size, unix.TimespecToNsec(st.Mtim), unix.TimespecToNsec(st.Ctim)}
 }
 
 func (l *layer) fingerprintOf(rel string) fingerprint {

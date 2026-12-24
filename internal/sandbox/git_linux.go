@@ -257,7 +257,7 @@ func (g *gitResult) Keep(ctx context.Context, filesApproved bool, r KeepRequest)
 		case v.refuse != "":
 			refuse(e.Path, v.refuse)
 		case v.held != "":
-			rep.Held = append(rep.Held, Held{v.write.Change, v.held})
+			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held})
 		case v.write != nil:
 			if used += len(v.write.Before) + len(v.write.After); used > maxKeepBytes {
 				refuse(e.Path, reasonBudget)

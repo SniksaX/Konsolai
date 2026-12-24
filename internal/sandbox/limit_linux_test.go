@@ -3,10 +3,12 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,6 +45,84 @@ func TestDiskLimit(t *testing.T) {
 	})
 }
 
+// TestDiskLimitOfAFastCommand: a command can write gigabytes and end before the
+// first look at the disk.
+func TestDiskLimitOfAFastCommand(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		e.maxBytes, e.watchEvery = 64<<20, time.Hour
+		b := newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
+		over := func(what string, err error) {
+			t.Helper()
+			if !errors.Is(err, ErrDiskLimit) {
+				t.Errorf("%s: %v", what, err)
+			}
+			if _, err := b.l.Keep(context.Background(), b.request(nil)); !errors.Is(err, ErrLayerGone) {
+				t.Errorf("%s: Keep: %v", what, err)
+			}
+			if got := b.read("a.go"); strings.Contains(got, "b") {
+				t.Errorf("%s: a.go is %q", what, got)
+			}
+			if err := b.l.Close(); err != nil {
+				t.Error(err)
+			}
+			if n := diskUse(e.base); n > 32<<20 {
+				t.Errorf("%s: %d MB stay on the disk", what, n>>20)
+			}
+		}
+		// fallocate takes the space at once.
+		_, err := b.l.Run(context.Background(), Command{Line: "echo b > a.go; fallocate -l 100M big"})
+		over("at the end", err)
+
+		// Several small commands count together.
+		b = newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
+		for i := range 3 {
+			if _, err = b.l.Run(context.Background(), Command{Line: fmt.Sprintf("fallocate -l 30M big%d", i)}); err != nil {
+				break
+			}
+		}
+		over("together", err)
+
+		// Data can reach the disk after the command that wrote it.
+		b = newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
+		b.run("echo b > a.go")
+		if err := os.WriteFile(filepath.Join(b.l.dir, "up/late"), make([]byte, 100<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out := &signal{word: "ran", then: func() { t.Error("the next command ran") }}
+		_, err = b.l.Run(context.Background(), Command{Line: "echo ran", Out: out})
+		over("before the next command", err)
+
+		// A folder that cannot be listed does not hide what is in it.
+		b = newBox(t, e, map[string]string{"a.go": "a\n"}, "a.go")
+		b.run("mkdir d; fallocate -l 30M d/big; chmod 000 d")
+		e.maxBytes = 16 << 20
+		_, err = b.l.Run(context.Background(), Command{Line: "true"})
+		over("in a closed folder", err)
+		e.maxBytes = 64 << 20
+		// Data behind very deep folders is not measured, so it is refused.
+		b = newBox(t, e, nil)
+		_, err = b.l.Run(context.Background(), Command{Line: "for i in $(seq 310); do mkdir d && cd d; done; fallocate -l 100M big"})
+		over("in very deep folders", err)
+		// A file with several names is one file.
+		b = newBox(t, e, nil)
+		b.run("fallocate -l 30M a; for i in 1 2 3 4; do ln a l$i; done")
+		b.run("true")
+		if err := b.l.Close(); err != nil {
+			t.Error(err)
+		}
+		// The caches have a limit of their own.
+		b = newBox(t, e, nil)
+		_, err = b.l.Run(context.Background(), Command{Line: "mkdir -p $GOCACHE; fallocate -l 150M $GOCACHE/big"})
+		over("in the caches", err)
+		// Looking inside must not leave a trace.
+		b = newBox(t, e, nil)
+		b.run("mkdir -p d/e; echo x > d/e/f; chmod 000 d/e; chmod 100 d")
+		if out, _ := b.run("stat -c %a d d/e"); out != "100\n0\n" {
+			t.Errorf("modes %q", out)
+		}
+	})
+}
+
 // TestLowDisk: the limit is also what the disk has left.
 func TestLowDisk(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
@@ -53,6 +133,14 @@ func TestLowDisk(t *testing.T) {
 		if !errors.Is(err, ErrDiskLimit) {
 			t.Errorf("%v", err)
 		}
+		if err := b.l.Close(); err != nil {
+			t.Error(err)
+		}
+		b, e.watchEvery = newBox(t, e, nil), time.Hour
+		if _, err := b.l.Run(context.Background(), Command{Line: "fallocate -l 100M big"}); !errors.Is(err, ErrDiskLimit) {
+			t.Errorf("a fast command: %v", err)
+		}
+		e.watchEvery = defaultWatchEvery
 		if err := b.l.Close(); err != nil {
 			t.Error(err)
 		}

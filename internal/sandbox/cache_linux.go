@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,11 +16,15 @@ import (
 // Caches outlive a turn, so they could carry something from an offline command
 // to a later one with network. There are two sets per project:
 //
-//	shared/   written by network commands only. Offline commands read it.
-//	own/      written by offline commands only: an overlay above shared.
+//	shared/   from network commands only. Offline commands read it.
+//	own/      from offline commands only, on top of shared.
 //
 // What a network command reads was therefore written by a network command, and
 // the user approved each of those.
+//
+// A turn only reads both sets. What it writes goes to its own folders, cache for
+// offline and net for network commands, and moves to the two sets when the turn
+// ends. So Recheck finds the caches as they were before the turn.
 
 // lastingCaches are the only folders that outlive a turn. They hold downloads
 // and compiled files. Configuration, start scripts and everything unknown end
@@ -28,9 +33,12 @@ var lastingCaches = []string{
 	"go-build", "npm/_cacache", "yarn", "pip", "uv", "cargo/registry/index", "cargo/registry/cache", "gradle/caches/modules-2",
 }
 
+// sharedWait is how long the end of a turn waits for another Konsolai.
+const sharedWait = time.Second
+
 // overlayParts are the folders one overlay mount needs. low1 and up are used
 // by the unshare method, which binds the lower folders to fixed names.
-var overlayParts = []string{"up", "work", "view", "low1", "low2"}
+var overlayParts = []string{"up", "work", "view", "low1", "low2", "low3", "low4"}
 
 func makeOverlay(dir string) error {
 	for _, d := range overlayParts {
@@ -49,68 +57,58 @@ type overlay struct {
 	at    string
 }
 
-// openCaches prepares the folders a layer needs. The layers of one project
-// share them, and one overlay can be mounted once, so a second layer gets
-// private folders that end with it.
+// openCaches prepares the folders a layer needs. Only one layer of a project
+// may add to own.
 func (l *layer) openCaches(state string) error {
 	l.shared = filepath.Join(state, "shared")
 	l.gomod = overlay{dir: filepath.Join(l.dir, "gomod"), at: boxGoMod}
 	l.cache = overlay{dir: filepath.Join(l.dir, "cache"), at: boxCache}
+	l.netGomod = overlay{dir: filepath.Join(l.dir, "netgomod"), at: boxGoMod}
+	l.netCache = overlay{dir: filepath.Join(l.dir, "netcache"), at: boxCache}
 	l.gomodReal = goModCache(l.e.home)
 	l.gomodShared = filepath.Join(l.shared, "gomod")
 	if l.gomodReal != "" {
-		// overlayfs refuses an upper folder that was used over another lower
-		// folder, so a recreated module cache gets a new one.
+		// Its files stand on this one module cache, so a new one gets its own.
 		var st unix.Stat_t
 		if err := unix.Stat(l.gomodReal, &st); err != nil {
 			return err
 		}
 		l.gomodShared = filepath.Join(l.shared, fmt.Sprintf("gomod-%x-%x", st.Dev, st.Ino))
 	}
-	if !l.turn.Throwaway && !l.network {
+	if l.lastingTurn() {
 		own := filepath.Join(state, "own")
 		lock, err := tryLock(own + ".lock")
 		if err == nil {
 			l.locks = append(l.locks, lock)
-			l.cache.dir = own
-			if err := makeOverlay(own); err != nil {
+			if err := os.MkdirAll(filepath.Join(own, "up"), 0o700); err != nil {
 				return err
 			}
 			if err := prune(filepath.Join(own, "up")); err != nil {
 				return err
 			}
-			if err := freshWork(own); err != nil {
-				return err
-			}
+			l.own = own
 		} else if !errors.Is(err, unix.EWOULDBLOCK) {
 			return err
 		}
-		// A crash can leave more than the lasting folders.
-		if lock, err := l.lockShared(unix.LOCK_EX); err != nil {
+	}
+	for _, o := range []overlay{l.cache, l.gomod, l.netCache, l.netGomod} {
+		if err := makeOverlay(o.dir); err != nil {
 			return err
-		} else if lock != nil {
-			defer lock.Close()
-			if err := prune(filepath.Join(l.shared, "cache")); err != nil {
-				return err
-			}
 		}
 	}
-	if err := makeOverlay(l.cache.dir); err != nil {
-		return err
-	}
-	return makeOverlay(l.gomod.dir)
+	return nil
 }
+
+// lastingTurn reports a layer whose caches move to the lasting ones.
+func (l *layer) lastingTurn() bool { return !l.turn.Throwaway && !l.network }
 
 // lockShared locks the folders of the network commands: LOCK_EX to write,
 // LOCK_SH to read. nil without an error says another Konsolai uses them.
 func (l *layer) lockShared(how int) (*os.File, error) {
-	for _, d := range []string{filepath.Join(l.shared, "cache"), l.gomodShared} {
+	for _, d := range []string{filepath.Join(l.shared, "cache"), filepath.Join(l.gomodShared, "up")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
-	}
-	if err := makeOverlay(l.gomodShared); err != nil {
-		return nil, err
 	}
 	lock, err := lockFile(l.shared+".lock", how)
 	if errors.Is(err, unix.EWOULDBLOCK) {
@@ -119,35 +117,80 @@ func (l *layer) lockShared(how int) (*os.File, error) {
 	return lock, err
 }
 
-// mounts lists the overlays of the next command, and the folder for the caches
-// when they need none. A network command writes to the shared folders
-// themselves, an offline one above them. The caller closes the lock.
-func (l *layer) mounts() (list []overlay, cacheDir string, lock *os.File, err error) {
+// mounts lists the overlays of the next command. The caller closes the lock.
+func (l *layer) mounts() (list []overlay, lock *os.File, err error) {
 	gomod, cache := l.gomod, l.cache
-	if l.gomodReal != "" {
-		gomod.lower = []string{l.gomodReal}
+	from := l // whose lasting caches lie below
+	switch {
+	case l.above != nil:
+		gomod, cache = l.above.netGomod, l.above.netCache
+	case l.recheck != nil:
+		from = l.recheck
 	}
-	if !l.turn.Throwaway {
-		how := unix.LOCK_SH
-		if l.network {
-			how = unix.LOCK_EX
+	up := func(dir string) string { return filepath.Join(dir, "up") }
+	if l.usedNetwork {
+		// A network command that passed the limit took them away.
+		if err := errors.Join(makeOverlay(l.netCache.dir), makeOverlay(l.netGomod.dir)); err != nil {
+			return nil, nil, err
 		}
-		if lock, err = l.lockShared(how); err != nil {
-			return nil, "", nil, err
+	}
+	if from.lastingTurn() || l.above != nil {
+		if lock, err = l.lockShared(unix.LOCK_SH); err != nil {
+			return nil, nil, err
+		}
+		if from == l && l.above == nil {
+			gomod.lower = append(gomod.lower, up(l.netGomod.dir))
+		}
+		if from.own != "" {
+			cache.lower = append(cache.lower, up(from.own))
+		}
+		if from == l && l.above == nil {
+			cache.lower = append(cache.lower, up(l.netCache.dir))
+		}
+		// Without the lock another Konsolai is writing: this command works
+		// without the downloads of earlier turns.
+		if lock != nil {
+			gomod.lower = append(gomod.lower, up(l.gomodShared))
+			cache.lower = append(cache.lower, filepath.Join(l.shared, "cache"))
+		}
+	}
+	if l.gomodReal != "" {
+		gomod.lower = append(gomod.lower, l.gomodReal)
+	}
+	return []overlay{gomod, cache}, lock, nil
+}
+
+// keepCaches moves what the turn added to the caches to the lasting ones. A
+// cache is only a help, so another Konsolai that uses them has the right of way.
+func (l *layer) keepCaches() error {
+	if !l.lastingTurn() || l.wipe != nil {
+		return nil
+	}
+	m := merger{l: l, sub: l}
+	move := func(from, to string) error { return m.join(filepath.Join(from, "up"), to, "") }
+	var err error
+	if l.own != "" {
+		err = errors.Join(prune(filepath.Join(l.cache.dir, "up")), move(l.cache.dir, filepath.Join(l.own, "up")))
+	}
+	if !l.usedNetwork {
+		return err
+	}
+	var lock *os.File
+	for end := time.Now().Add(sharedWait); ; time.Sleep(20 * time.Millisecond) {
+		var lockErr error
+		if lock, lockErr = l.lockShared(unix.LOCK_EX); lockErr != nil {
+			return errors.Join(err, lockErr)
+		}
+		if lock != nil || time.Now().After(end) {
+			break
 		}
 	}
 	if lock == nil {
-		// Another Konsolai is writing: this command works without the
-		// downloads of earlier turns.
-		return []overlay{gomod}, filepath.Join(l.cache.dir, "up"), nil, nil
+		return err
 	}
-	if l.network {
-		gomod.dir = l.gomodShared
-		return []overlay{gomod}, filepath.Join(l.shared, "cache"), lock, nil
-	}
-	gomod.lower = append([]string{filepath.Join(l.gomodShared, "up")}, gomod.lower...)
-	cache.lower = []string{filepath.Join(l.shared, "cache")}
-	return []overlay{gomod, cache}, "", lock, nil
+	defer release(lock)
+	return errors.Join(err, prune(filepath.Join(l.netCache.dir, "up")),
+		move(l.netCache.dir, filepath.Join(l.shared, "cache")), move(l.netGomod.dir, filepath.Join(l.gomodShared, "up")))
 }
 
 // lasting sorts a path below a cache folder: it outlives the turn, or it is a
@@ -206,7 +249,8 @@ func freshWork(dir string) error {
 
 // runNetwork runs a command with network in a layer of its own over the real
 // project: it sees nothing that waits in this layer, because an offline
-// command may have prepared it. What it wrote is then merged into this layer.
+// command may have prepared it. The exception are the files in c.Lend, which the
+// user saw. What it wrote is then merged into this layer.
 func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	sub, err := l.e.open(ctx, l.turn, l.method, filepath.Dir(l.dir), true)
 	if err != nil {
@@ -214,6 +258,20 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	}
 	defer sub.Close()
 	sub.extraRO, sub.above = l.extraRO, l
+	if l.index == nil && !c.ReadOnly {
+		// Without it nobody knows what the command deleted in a folder that it
+		// replaced.
+		if l.index, err = l.startIndex(); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if err := l.give(sub, c.Lend); err != nil {
+		return Outcome{}, err
+	}
+	l.usedNetwork = true
+	if err := errors.Join(makeOverlay(l.netCache.dir), makeOverlay(l.netGomod.dir)); err != nil {
+		return Outcome{}, err
+	}
 	out, err := sub.Run(ctx, c)
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -224,7 +282,33 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	case c.ReadOnly:
 		return out, err
 	}
-	if mergeErr := l.absorb(sub); mergeErr != nil {
+	lost, replaced, mergeErr := l.overwrites(sub)
+	if mergeErr == nil && len(lost) > 0 {
+		if err != nil {
+			return out, fmt.Errorf("%w; %w", err, draftsError(lost))
+		}
+		return out, draftsError(lost)
+	}
+	out.Replaced = replaced
+	if mergeErr == nil {
+		var before Changes
+		if before, mergeErr = l.changed(context.Background(), true); mergeErr == nil {
+			mergeErr = errors.Join(l.dropRemoved(sub), l.absorb(sub))
+		}
+		if mergeErr == nil {
+			in, dir := c.Install, ""
+			if err != nil || out.ExitCode != 0 {
+				in = nil // nobody knows what it left
+			}
+			if in != nil {
+				if dir, mergeErr = filepath.Rel(l.turn.Project, in.Dir); mergeErr != nil || !filepath.IsLocal(dir) {
+					in, mergeErr = nil, nil
+				}
+			}
+			mergeErr = l.noteBrought(sub, before, in, dir)
+		}
+	}
+	if mergeErr != nil {
 		l.gone = true
 		return out, fmt.Errorf("%w: the command's files could not be merged: %v", ErrLayerGone, mergeErr)
 	}

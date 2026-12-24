@@ -9,15 +9,18 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/redact"
 )
 
 // questionFrame builds the wire payload of a question frame: the same
 // version-stamped envelope every event frame carries, so the browser's SSE
 // parser (which rejects a frame without "version") accepts a pending question.
 // The inner object is the question payload itself.
-func questionFrame(payload []byte) []byte {
+func questionFrame(payload []byte) []byte { return webFrame("question", payload) }
+
+func webFrame(typ string, payload []byte) []byte {
 	env, err := json.Marshal(map[string]any{
-		"version": event.Version, "type": "question", "data": json.RawMessage(payload),
+		"version": event.Version, "type": typ, "data": json.RawMessage(payload),
 	})
 	if err != nil {
 		return payload
@@ -27,8 +30,10 @@ func questionFrame(payload []byte) []byte {
 
 type pendingQuestion struct {
 	id string
-	q  interaction.Question
-	ch chan interaction.Answer
+	// frame is the question's place in the turn's frames.
+	frame uint64
+	q     interaction.Question
+	ch    chan interaction.Answer
 }
 
 // webTransport publishes a question as an SSE frame and blocks for the answer.
@@ -56,17 +61,18 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 	id := fmt.Sprintf("q%d-%d", time.Now().UnixNano(), len(q.Choices))
 	ch := make(chan interaction.Answer, 1)
 	p := &pendingQuestion{id: id, q: q, ch: ch}
+	fields := questionFields(p)
+	fields["started_at"] = frameTime()
+	payload, _ := json.Marshal(fields)
 	t.turn.mu.Lock()
 	if t.turn.pending == nil {
 		t.turn.pending = map[string]*pendingQuestion{}
 	}
 	t.turn.pending[id] = p
+	subs := t.turn.appendLocked("question", questionFrame(payload))
+	p.frame = t.turn.nextID
 	t.turn.mu.Unlock()
-
-	fields := questionFields(p)
-	fields["started_at"] = frameTime()
-	payload, _ := json.Marshal(fields)
-	t.turn.publish("question", questionFrame(payload))
+	notifySubs(subs)
 
 	select {
 	case ans := <-ch:
@@ -114,10 +120,39 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	return 204, ""
 }
 
+// goesOn reports a question after which the same turn can work for a long time.
+// Every open page then hears that it ended.
+func goesOn(q interaction.Question) bool {
+	return q.Kind == interaction.CheckRunning || q.Kind == interaction.KeepFiles && len(q.Options) == 0
+}
+
+// dropQuestion ends a question. It shows the real text of files and commands,
+// also of secrets, so the frame that stays for a replay loses it.
 func (lt *liveTurn) dropQuestion(id string) {
 	lt.mu.Lock()
+	p := lt.pending[id]
 	delete(lt.pending, id)
-	lt.mu.Unlock()
+	if p == nil {
+		lt.mu.Unlock()
+		return
+	}
+	defer func() {
+		var subs []chan struct{}
+		if goesOn(p.q) {
+			payload, _ := json.Marshal(map[string]string{"question_id": id})
+			subs = lt.appendLocked("question_ended", webFrame("question_ended", payload))
+		}
+		lt.mu.Unlock()
+		notifySubs(subs)
+	}()
+	for i := range lt.frames {
+		if lt.frames[i].id == p.frame {
+			gone := *p
+			gone.q.Title, gone.q.Detail, gone.q.Diff, gone.q.Options = redact.String(p.q.Title), "", "", nil
+			payload, _ := json.Marshal(questionFields(&gone))
+			lt.frames[i].data = questionFrame(payload)
+		}
+	}
 }
 
 var _ interaction.Transport = (*webTransport)(nil)

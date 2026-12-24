@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
@@ -202,7 +203,7 @@ func fileChangedEvent(change tools.FileChange) event.FileChanged {
 		diffText = diffText[:cut] + fmt.Sprintf("\n\n[diff truncated: showing the first %d of %d bytes]", cut, original)
 		truncated = true
 	}
-	added, removed := unifiedDiffStat(change.Diff)
+	added, removed := diff.Count(change.Diff)
 	files, _ := sandbox.FolderFiles(change.AfterHash)
 	return event.FileChanged{
 		Path:          change.Path,
@@ -215,20 +216,4 @@ func fileChangedEvent(change tools.FileChange) event.FileChanged {
 		OriginalBytes: original,
 		FileCount:     files,
 	}
-}
-
-// unifiedDiffStat counts the added and removed lines of one unified diff. The
-// header lines (---/+++) are not counted.
-func unifiedDiffStat(diffText string) (added, removed int) {
-	for _, line := range strings.Split(diffText, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
-			continue
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			removed++
-		}
-	}
-	return added, removed
 }

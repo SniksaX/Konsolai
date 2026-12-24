@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
 // The WEB-33 write-scope rule for MCP tools: a mutating MCP call must not write
@@ -43,6 +44,33 @@ func outsideProjectTarget(targets []string, guard *safety.Guard) (target, displa
 		}
 	}
 	return "", ""
+}
+
+// insideProject reports a target in the project, which is more than the
+// workspace when the user started in a subfolder.
+func insideProject(targets []string, guard *safety.Guard) bool {
+	if guard == nil {
+		return false
+	}
+	root := canonicalPath(guard.Root())
+	for _, target := range targets {
+		if target != "" && pathWithin(root, canonicalPath(target)) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpRefusal says why a try-first turn does not run a call that writes files,
+// or is "".
+func mcpRefusal(action tools.Action, targets []string, guard *safety.Guard) string {
+	if insideProject(targets, guard) {
+		return mcpWaitsReason
+	}
+	if a, ok := action.(interface{ UnknownTarget() string }); ok && a.UnknownTarget() != "" {
+		return mcpWhereReason
+	}
+	return ""
 }
 
 // displayProjectPath shortens a path under the home directory to ~/..., the

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,6 +104,11 @@ type pending struct {
 	Change
 	fp   fingerprint
 	mode os.FileMode
+	// oldMode, wrote and newDir help to take the change back: the mode before,
+	// the file that write made, and the first folder it had to make.
+	oldMode os.FileMode
+	wrote   fingerprint
+	newDir  string
 }
 
 // verdict is what prepare decided: write it, hold it, refuse it, or nothing
@@ -110,6 +116,8 @@ type pending struct {
 type verdict struct {
 	write        *pending
 	held, refuse string
+	// show is Held.Show.
+	show string
 }
 
 // prepare reads both versions of a path and decides. It writes nothing.
@@ -150,6 +158,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		p.mode = old.mode
 	}
 	oldMode := p.mode
+	p.oldMode = oldMode
 	if kind == upGone {
 		if !old.fp.exists {
 			return verdict{}
@@ -175,16 +184,20 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		return verdict{refuse: reasonConflict}
 	}
 	hidden := p.describe(oldMode, p.mode)
-	never, reason := l.classify(rel, old.data, p.After)
+	never, reason := l.classify(l.writeClass, rel, old.data, p.After)
 	if never {
 		return verdict{refuse: reason}
 	}
+	show := ""
 	if reason == "" {
 		reason = hidden
+		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
+			_, reason, show = l.readLock(rel, old.data, p.After)
+		}
 	}
-	if reason != "" {
+	if reason != "" && !r.known[rel] {
 		if r.Approved[rel] != p.Approval {
-			return verdict{write: p, held: reason}
+			return verdict{write: p, held: reason, show: show}
 		}
 	}
 	return verdict{write: p}
@@ -209,8 +222,8 @@ func (l *layer) conflict(rel string, now fingerprint) bool { return l.was(rel) !
 
 // classify applies the rules edit_file and write_file have for files that run
 // code later.
-func (l *layer) classify(rel string, before, after []byte) (never bool, reason string) {
-	class, why := safety.ClassifyWriteAt(l.turn.Project, filepath.Join(l.turn.Project, rel), l.turn.ExtraSensitive)
+func (l *layer) classify(at func(string) (safety.WriteClass, string), rel string, before, after []byte) (never bool, reason string) {
+	class, why := at(filepath.Join(l.turn.Project, rel))
 	if class == safety.WriteNever {
 		return true, reasonGit
 	}
@@ -220,7 +233,8 @@ func (l *layer) classify(rel string, before, after []byte) (never bool, reason s
 		case err != nil:
 			return false, "this file can run code later: package.json is not valid JSON"
 		case sensitive:
-			return false, "this file runs code later: package.json " + what
+			// The text comes from the file, so it may not look like Konsolai's.
+			return false, "this file runs code later: package.json " + VisibleName(strings.ReplaceAll(what, "\n", "; "))
 		}
 		return false, ""
 	}
@@ -228,6 +242,10 @@ func (l *layer) classify(rel string, before, after []byte) (never bool, reason s
 		return false, why
 	}
 	return false, ""
+}
+
+func (l *layer) writeClass(p string) (safety.WriteClass, string) {
+	return safety.ClassifyWriteAt(l.turn.Project, p, l.turn.ExtraSensitive)
 }
 
 var errNoRecord = errors.New("sandbox: a KeepRequest needs Record")
@@ -290,7 +308,7 @@ func (l *layer) copyOut(ctx context.Context, rels []string, r KeepRequest, rep *
 				settled = append(settled, rel)
 			}
 		case v.held != "":
-			rep.Held = append(rep.Held, Held{v.write.Change, v.held})
+			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show})
 		case v.write != nil:
 			if err := commit(root, v.write, r.Record); err != nil {
 				rep.Refused = append(rep.Refused, Refusal{rel, err.Error()})
@@ -348,9 +366,20 @@ func write(root *os.Root, p *pending) error {
 		return err
 	}
 	dir := path.Dir(p.Path)
+	for d := dir; d != "."; d = path.Dir(d) {
+		if _, err := root.Lstat(d); err == nil {
+			break
+		}
+		p.newDir = d
+	}
 	if err := root.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
+	defer func() {
+		if fi, err := root.Lstat(p.Path); err == nil {
+			p.wrote = fingerprintFrom(fi)
+		}
+	}()
 	if p.Link != "" {
 		if err := unchanged(root, p); err != nil {
 			return err
@@ -400,25 +429,20 @@ func place(root *os.Root, tmp, name string, replace bool) error {
 }
 
 // Leftovers implements Layer.
-func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
+func (l *layer) Leftovers(ctx context.Context) ([]Entry, Packages, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.gone {
-		return nil, ErrLayerGone
+		return nil, Packages{}, ErrLayerGone
 	}
-	all, err := l.scan(ctx, "")
+	l.tracked = nil // the user can have changed it meanwhile
+	sorted, all, err := l.sortedScan(ctx)
 	if err != nil {
-		return nil, err
+		return nil, Packages{}, err
 	}
 	var out []Entry
 	git := map[string]bool{}
-	if all, err = l.wholeFolders(ctx, all); err != nil {
-		return nil, err
-	}
 	for _, e := range all {
-		if hasString(l.plan, e.Path) {
-			continue
-		}
 		if !hasGitPart(e.Path) {
 			out = append(out, e)
 			continue
@@ -432,7 +456,34 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, nil
+	return out, sorted.Packages, nil
+}
+
+// sortedScan is scan with wholeFolders, without tool caches and planned files,
+// and with everything in folders of packages sorted.
+func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	sorted := l.sortPackages(ctx, now)
+	files, err := l.scan(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	files = slices.DeleteFunc(sorted.keep(files), func(e Entry) bool { return hasString(l.plan, e.Path) })
+	all, err := l.wholeFolders(ctx, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, all, count := sorted.stay(files, all, nil)
+	return sorted, all, sorted.place(ctx, files, all, count)
+}
+
+// leftOnline reports a staged file that is as a command with network left it.
+func (l *layer) leftOnline(rel string) bool {
+	_, stamp := l.origin(rel, upFile)
+	return l.isOnline(rel, stamp)
 }
 
 // gitPartEnd is where the first .git part of rel ends.
@@ -461,41 +512,51 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if r.Record == nil {
 		return rep, errNoRecord
 	}
-	all, err := l.scan(ctx, "")
+	sorted, all, err := l.sortedScan(ctx)
 	if err != nil {
 		return rep, err
 	}
-	if all, err = l.wholeFolders(ctx, all); err != nil {
-		return rep, err
+	leave := sorted.without(r.Without)
+	if r.Packages {
+		r.known = map[string]bool{}
+		for rel := range sorted.part {
+			r.known[rel] = safety.DependencyFolder(rel) != ""
+		}
 	}
-	var files, folders []string
-	var links, list []Entry
+	var files, folders, linked []string
+	var links, last, list []Entry
 	count := map[string]int{}
 	for _, e := range all {
-		if hasString(l.plan, e.Path) || !chosen(names, e.Path) {
+		if !chosen(names, e.Path) {
 			continue
 		}
 		if e.Kind == Folder {
-			folders = append(folders, e.Path)
+			if e.Links > 0 {
+				linked = append(linked, e.Path)
+			} else {
+				folders = append(folders, e.Path)
+			}
 			continue
 		}
 		list = append(list, e)
 		if !e.Never {
-			count[topFolder(e.Path)]++
+			count[e.Group]++
 		}
 	}
 	for top, n := range count {
 		if n > MaxFolderFiles {
-			rep.Refused = append(rep.Refused, Refusal{top, fmt.Sprintf("it has %d changed files; at most %d are kept from a folder that git does not ignore", n, MaxFolderFiles)})
+			rep.Refused = append(rep.Refused, Refusal{top, tooManyFiles(n)})
 		}
 	}
 	for _, e := range list {
-		if count[topFolder(e.Path)] > MaxFolderFiles {
+		if count[e.Group] > MaxFolderFiles {
 			continue
 		}
 		switch {
 		case e.Never:
 			rep.Refused = append(rep.Refused, Refusal{e.Path, e.Reason})
+		case e.Links > 0:
+			last = append(last, e)
 		case e.Kind == Linked:
 			links = append(links, e)
 		default:
@@ -505,8 +566,8 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if err := l.copyOut(ctx, files, r, &rep, false); err != nil {
 		return rep, err
 	}
-	// Links come last: their targets then exist and can be checked.
-	if err := l.copyLinks(links, r, &rep); err != nil || len(folders) == 0 {
+	// Links come after the files: their targets then exist and can be checked.
+	if err := l.copyLinks(links, r, &rep); err != nil || len(folders)+len(linked)+len(last) == 0 {
 		return rep, err
 	}
 	root, err := os.OpenRoot(l.turn.Project)
@@ -515,11 +576,36 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	}
 	defer root.Close()
 	for _, dir := range folders {
-		if err := l.keepFolder(ctx, root, dir, r, &rep); err != nil {
+		if err := l.keepFolder(ctx, root, dir, leave, r, &rep); err != nil {
 			return rep, err
 		}
 	}
-	return rep, nil
+	// Links to other packages come last of all, when it is known which packages
+	// are in the project.
+	if r.Approved == nil {
+		// What runs code is only held here, so that all of it is asked at once.
+		err := l.copyLinks(slices.DeleteFunc(slices.Clone(last), func(e Entry) bool { return !e.RunsCode || r.known[e.Path] }), r, &rep)
+		if err != nil {
+			return rep, err
+		}
+		if len(rep.Held) > 0 {
+			rep.Waiting = linked
+			for _, e := range last {
+				if !e.RunsCode || r.known[e.Path] {
+					rep.Waiting = append(rep.Waiting, e.Path)
+				}
+			}
+			return rep, nil
+		}
+	}
+	var later []string
+	for _, e := range last {
+		later = append(later, e.Path)
+	}
+	if err := l.keepLinked(ctx, root, linked, later, leave, r, &rep); err != nil {
+		return rep, err
+	}
+	return rep, l.copyLinks(last, r, &rep)
 }
 
 func chosen(names []string, rel string) bool {
@@ -539,24 +625,22 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 	}
 	defer root.Close()
 	for _, e := range links {
-		target, err := os.Readlink(filepath.Join(l.dir, "up", e.Path))
-		if err != nil {
-			return err
-		}
-		refuse := ""
-		p := &pending{Change: Change{Path: e.Path, Link: target, AfterHash: hashOf([]byte(target)), Approval: hashOf([]byte("link\x00" + target)),
-			Diff: "new link\n--- /dev/null\n+++ b/" + e.Path + "\n@@ -0,0 +1 @@\n+" + target + "\n"}}
-		if why := l.badLink(e.Path, target); why != "" {
-			refuse = why
-		} else if l.fingerprintOf(e.Path).exists {
-			refuse = "a link cannot replace a file of the project"
-		} else if err := unchanged(root, p); err != nil {
-			refuse = err.Error()
-		} else if e.RunsCode && r.Approved[e.Path] != p.Approval {
-			rep.Held = append(rep.Held, Held{p.Change, e.Reason})
+		v := l.prepareLink(root, e)
+		p, refuse := v.write, v.refuse
+		if refuse == "" && e.RunsCode && !r.known[e.Path] && r.Approved[e.Path] != p.Approval {
+			rep.Held = append(rep.Held, Held{Change: p.Change, Reason: e.Reason})
 			continue
-		} else if err := commit(root, p, r.Record); err != nil {
-			refuse = err.Error()
+		}
+		if refuse == "" && e.Links > 0 {
+			if why := l.future(nil, nil, nil).dangles(e.Path, p.Link); why != "" {
+				rep.Links = append(rep.Links, Refusal{e.Path, why})
+				continue
+			}
+		}
+		if refuse == "" {
+			if err := commit(root, p, r.Record); err != nil {
+				refuse = err.Error()
+			}
 		}
 		if refuse != "" {
 			rep.Refused = append(rep.Refused, Refusal{e.Path, refuse})
@@ -568,6 +652,30 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 		}
 	}
 	return nil
+}
+
+// prepareLink is prepare for a new link.
+func (l *layer) prepareLink(root *os.Root, e Entry) verdict {
+	target, err := os.Readlink(filepath.Join(l.dir, "up", e.Path))
+	if err != nil {
+		return verdict{refuse: err.Error()}
+	}
+	p := &pending{Change: Change{Path: e.Path, Link: target, AfterHash: hashOf([]byte(target)), Approval: hashOf([]byte("link\x00" + target)),
+		Diff: "new link\n--- /dev/null\n+++ b/" + e.Path + "\n@@ -0,0 +1 @@\n+" + target + "\n"}}
+	if why := l.badLink(e.Path, target); why != "" {
+		return verdict{refuse: why}
+	}
+	if l.fingerprintOf(e.Path).exists {
+		return verdict{refuse: "a link cannot replace a file of the project"}
+	}
+	if err := unchanged(root, p); err != nil {
+		return verdict{refuse: err.Error()}
+	}
+	v := verdict{write: p}
+	if e.RunsCode {
+		v.held = e.Reason
+	}
+	return v
 }
 
 // badLink allows only a relative link that stays in the project, both as
@@ -617,6 +725,7 @@ func upAfterName(target string) bool {
 // scan lists every file below dir that differs between layer and project.
 func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 	var out []Entry
+	classes := safety.NewWriteClassifier(l.turn.Project, l.turn.ExtraSensitive)
 	up := func(rel string) string { return filepath.Join(l.dir, "up", rel) }
 	real := func(rel string) string { return filepath.Join(l.turn.Project, rel) }
 	// foreign says the project has no real folder at dir (a link, for
@@ -638,7 +747,7 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 				}
 				after, _ = readSmall(up(rel))
 			}
-			e.Never, e.Reason = l.classify(rel, before, after)
+			e.Never, e.Reason = l.classify(classes.At, rel, before, after)
 			e.RunsCode = !e.Never && e.Reason != ""
 			if kind == Linked && !e.Never {
 				target, _ := os.Readlink(up(rel))
@@ -647,6 +756,8 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 				}
 				if why := l.badLink(rel, target); why != "" {
 					e.Never, e.RunsCode, e.Reason = true, false, why
+				} else if _, ok := otherPackage(rel, target); ok {
+					e.Links = 1
 				}
 			}
 		}
@@ -697,7 +808,7 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 			seen[d.Name()] = true
 			rel := path.Join(dir, d.Name())
 			if len(up(rel)) >= unix.PathMax-256 || len(real(rel)) >= unix.PathMax-256 {
-				out = append(out, Entry{Path: dir, Kind: Special, Never: true, Reason: "its path is too long"})
+				out = append(out, Entry{Path: dir, Kind: Special, Never: true, Reason: reasonTooLong})
 				return nil
 			}
 			fi, err := os.Lstat(up(rel))

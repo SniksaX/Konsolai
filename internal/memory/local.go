@@ -60,7 +60,7 @@ func redactMessage(m llm.Message) llm.Message {
 func keepNonSystem(msgs []llm.Message) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs))
 	for _, m := range msgs {
-		if m.Role == llm.RoleSystem {
+		if m.Role == llm.RoleSystem && !llm.IsOutcome(m) {
 			continue
 		}
 		out = append(out, redactMessage(m))

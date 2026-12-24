@@ -87,15 +87,33 @@ interface StoredTurn {
   readonly notes: readonly string[];
 }
 
+/** How the stored line about the changes of a turn that worked first begins. */
+const OUTCOME_PREFIX = "Changes of this turn: ";
+
+/** isOutcome recognises a line that says what became of a turn's changes. */
+function isOutcome(message: Message): boolean {
+  return message.role === "system" && text(message.content).startsWith(OUTCOME_PREFIX);
+}
+
 /** An internal reminder is never the user's words: it is one muted note. */
 function reminderNote(message: Message): string {
+  if (isOutcome(message)) {
+    return text(message.content);
+  }
   return text(message.content).includes("propose_plan")
     ? "the agent was reminded to propose a plan"
     : "an internal reminder was sent to the agent";
 }
 
 function notesIn(reminders: readonly Message[], from: number | null, to: number | null): readonly string[] {
-  return reminders.filter((message) => inRange(seqOf(message), from, to)).map(reminderNote);
+  const own = reminders.filter((message) => inRange(seqOf(message), from, to));
+  // Only the last outcome counts. "proposed" is over once the user answered,
+  // and the agent is told so in a later line.
+  let outcome = own.filter(isOutcome).at(-1);
+  if (outcome !== undefined && outcome !== own.at(-1) && text(outcome.content).startsWith(`${OUTCOME_PREFIX}proposed`)) {
+    outcome = undefined;
+  }
+  return own.filter((message) => !isOutcome(message) || message === outcome).map(reminderNote);
 }
 
 function text(value: unknown): string {
@@ -260,6 +278,8 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
       : warningReason !== null
         ? { status: "done_with_warnings", exitCode: 7, reason: warningReason }
         : { status: "finished", exitCode: 0 };
+  // The answer of the model can sound done although nothing was kept.
+  const dropped = turn.notes.some((note) => note.startsWith(`${OUTCOME_PREFIX}dropped`));
   const messagesForNarration = turn.messages.map((message) => ({
     seq: message.seq,
     role: message.role,
@@ -268,7 +288,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     toolCalls: message.tool_calls,
   }));
   const fileChanges = turn.changes.map(storedChangeLike);
-  const work = buildAnswerView({
+  const built = buildAnswerView({
     sessionId: text(session.id),
     actions: turn.actions,
     turnActive: false,
@@ -281,6 +301,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     durationMs,
     rateLimits: Array.isArray(turn.stats?.rate_limits) ? turn.stats.rate_limits : [],
   });
+  const work = dropped && built.header.chip === "ok" ? { ...built, header: { ...built.header, chip: "cancelled" as const } } : built;
   const started = timeMs(turn.stats?.started_at);
   const finishedAt = started !== null && durationMs !== null ? started + durationMs : last ? timeMs(session.updated_at) : null;
   const hasAnswer = answerText.trim().length > 0 || answerHtml !== null;
@@ -456,6 +477,26 @@ function liveTurnPending(live: LiveState | undefined, turnActive: boolean): live
 }
 
 /**
+ * runningFrom is the index of the first stored turn that belongs to the running
+ * one, or -1. A turn that worked first stores its answer before the last
+ * question, and a change the user typed there is one more user message.
+ */
+function runningFrom(stored: readonly StoredTurn[], session: SessionDetail, live: LiveState): number {
+  const active = session.active_turn;
+  if (active === null || active === undefined || typeof active.user_seq !== "number" || active.turn_id !== live.turn?.id) {
+    return -1;
+  }
+  const first = active.user_seq;
+  // The user message can be older than the loaded page. The page then begins
+  // inside the running turn.
+  const head = stored[0];
+  if (head !== undefined && head.userSeq === null && (seqOf(head.messages[0] ?? {}) ?? 0) > first) {
+    return 0;
+  }
+  return stored.findIndex((turn) => turn.userSeq !== null && turn.userSeq >= first);
+}
+
+/**
  * buildConversation returns the turns in chronological order. The live turn
  * replaces the last stored turn when that stored turn is the same turn (a
  * reattach after a reload, or a page refreshed while the turn ran); otherwise
@@ -502,14 +543,14 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
     }
     return views;
   }
-  const sameTurn =
-    lastStored !== null &&
-    lastStored.userSeq !== null &&
-    finalAnswer(lastStored.messages) === null &&
-    (live.optimisticUser === null || live.optimisticUser.trim() === lastStored.userText.trim());
-  const before = sameTurn ? stored.slice(0, -1) : stored;
+  const isPrompt = (turn: StoredTurn): boolean => live.optimisticUser === null || live.optimisticUser.trim() === turn.userText.trim();
+  let own = running ? runningFrom(stored, session, live) : -1;
+  if (own < 0 && lastStored !== null && lastStored.userSeq !== null && finalAnswer(lastStored.messages) === null && isPrompt(lastStored)) {
+    own = stored.length - 1;
+  }
+  const before = own >= 0 ? stored.slice(0, own) : stored;
   const views = before.map((turn, index) => storedTurnView(session, turn, index, false));
-  views.push(liveTurnView(live, sameTurn ? lastStored : null, input.turnActive, input.now, true, text(session.id)));
+  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true, text(session.id)));
   return views;
 }
 

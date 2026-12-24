@@ -111,6 +111,14 @@ func (t *trajectoryTrace) onCall(trace llm.CallTrace) {
 	}
 }
 
+// onUserMessage starts a new turn for the rows that follow. Turns are counted by
+// the user's messages, and one can come in the middle of a run.
+func (t *trajectoryTrace) onUserMessage() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.turn, t.step, t.agentSteps = 0, 0, nil
+}
+
 // onAssistantMessage consumes the pending trace of the assistant message just
 // stored and writes its llm_calls row. It is best-effort: a store failure never
 // changes the turn.

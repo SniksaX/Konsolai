@@ -119,6 +119,7 @@ import {
   approvalForTurn,
   DRAFT_SESSION_KEY,
   moveState,
+  needsAnswer,
   runningCount,
   runningSessionIds,
   runningTurnViews,
@@ -637,7 +638,8 @@ export function App(): React.ReactElement {
   const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
   turnActiveRef.current = turnActive;
-  const waitingForAnswer = live.question !== null || (turnForSession(activeTurns, selectedId)?.pending_question ?? null) !== null;
+  const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
+  const waitingForAnswer = needsAnswer(pendingQuestion);
   const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
   const runningSessions = runningSessionIds(activeTurns);
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
@@ -694,7 +696,9 @@ export function App(): React.ReactElement {
     connectionLost: selectedStreamState === "offline",
     working: turnActive || totalRunning > 0,
   }, attentionPalette);
-  const questionId = live.question?.question_id ?? selectedServerTurn?.pending_question?.question_id ?? null;
+  // The card of the last check needs no answer, so it calls nobody.
+  const asking = live.question ?? selectedServerTurn?.pending_question ?? null;
+  const questionId = asking === null || !needsAnswer(asking) ? null : asking.question_id;
 
   // ---- R5/R9/R11: workspaces, settings and themes -------------------------
   // R11: the palette comes from the server (bootstrap.themes); the client only
@@ -1713,6 +1717,9 @@ export function App(): React.ReactElement {
         })
         .catch((error: unknown) => {
           setAnswering(false);
+          if (isExpiredQuestionError(error) && target.kind === "check_running") {
+            return; // the check ended at the same moment
+          }
           if (isExpiredQuestionError(error)) {
             setLiveBySession((previous) =>
               withState(previous, key, (state) => clearQuestion(state, target.question_id), () => createLiveState()),

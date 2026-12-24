@@ -58,6 +58,8 @@ type liveTurn struct {
 	// this turn recorded.
 	baseActionSeq int
 	baseChangeSeq int
+	// userSeq is the stored user message of the turn, 0 without one.
+	userSeq int
 
 	mu        sync.Mutex
 	frames    []frame
@@ -83,11 +85,14 @@ type liveTurn struct {
 // GET /api/turns/active and embedded as active_turn in the bootstrap and in the
 // owning session's detail, so a reattaching page can rebuild its live state.
 type activeTurnJSON struct {
-	TurnID          string               `json:"turn_id"`
-	SessionID       string               `json:"session_id"`
-	Workspace       string               `json:"workspace"`
-	Status          string               `json:"status"`
-	StartedAt       string               `json:"started_at"`
+	TurnID    string `json:"turn_id"`
+	SessionID string `json:"session_id"`
+	Workspace string `json:"workspace"`
+	Status    string `json:"status"`
+	StartedAt string `json:"started_at"`
+	// UserSeq is the seq of the stored user message the turn answers, so a page
+	// finds the stored rows of the running turn. Absent without one.
+	UserSeq         int                  `json:"user_seq,omitempty"`
 	Intent          string               `json:"intent"`
 	Model           string               `json:"model"`
 	PendingQuestion json.RawMessage      `json:"pending_question"`
@@ -117,6 +122,12 @@ func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req T
 		subs: map[chan struct{}]struct{}{}, cancelC: make(chan struct{}),
 	}
 	s.snapshotTurnBaseline(ctx, lt)
+	if req.ReuseUserMessage && s.opts.Sessions != nil {
+		// It is stored by now, and nothing of the answer is.
+		if last, _, err := s.opts.Sessions.LoadMessagesPage(ctx, sessionID, 1, 0); err == nil && len(last) == 1 && last[0].Role == "user" {
+			lt.userSeq = last[0].Seq
+		}
+	}
 	return lt, tctx
 }
 
@@ -394,10 +405,10 @@ func classifyTurnError(captured string) string {
 	return sanitizeReason(line)
 }
 
-// sanitizeReason strips the core prefix and any URL, flattens the line and caps
-// its length. It is the last line of defence for the turn_ended reason.
+// sanitizeReason masks secrets, strips the core prefix and any URL, flattens the
+// line and caps its length. It is the last line of defence for the turn_ended reason.
 func sanitizeReason(line string) string {
-	s := strings.TrimSpace(line)
+	s := strings.TrimSpace(redact.String(line))
 	s = strings.TrimPrefix(s, "konsolai: ")
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
@@ -614,6 +625,13 @@ func questionFields(p *pendingQuestion) map[string]any {
 		// keep_files question; absent for every other kind.
 		fields["options"] = p.q.Options
 	}
+	if p.q.Diff != "" {
+		// The question at the end of a try-first turn carries what it is about.
+		fields["diff"] = p.q.Diff
+	}
+	if p.q.Plain {
+		fields["plain"] = true
+	}
 	return fields
 }
 
@@ -630,8 +648,8 @@ func (lt *liveTurn) view() activeTurnJSON {
 	return activeTurnJSON{
 		Plan: plan, PlanProgress: steps,
 		TurnID: lt.id, SessionID: lt.session, Workspace: lt.workspace, Status: "running",
-		StartedAt: lt.startedAt.UTC().Format(time.RFC3339),
-		Intent:    lt.intent, Model: lt.model,
+		StartedAt: lt.startedAt.UTC().Format(time.RFC3339), UserSeq: lt.userSeq,
+		Intent: lt.intent, Model: lt.model,
 		PendingQuestion: pending,
 		LastEventID:     lastEventID,
 		ModelState:      state,

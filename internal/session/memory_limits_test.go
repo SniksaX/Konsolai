@@ -311,3 +311,27 @@ func TestMemoryWebCacheHasAByteLimit(t *testing.T) {
 		t.Fatalf("newest kept %v, %d bytes", ok, used)
 	}
 }
+
+// The reason of the last turn names a command, so both backends mask it.
+func TestBackendsMaskTheLastReason(t *testing.T) {
+	key := "ghp_" + strings.Repeat("z9Q8", 9)
+	for _, f := range serviceFactories(t) {
+		t.Run(f.name, func(t *testing.T) {
+			svc, ctx := f.open(t), context.Background()
+			id, err := svc.CreateSession(ctx, store.NewSession{Profile: "p", CWD: "/w", Mode: "act", Title: "t"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := svc.(interface {
+				SetSessionLastReason(ctx context.Context, id, reason string) error
+			})
+			if err := w.SetSessionLastReason(ctx, id, "last check passed: MYVAR="+key+" sh t.sh"); err != nil {
+				t.Fatal(err)
+			}
+			s, err := svc.SessionByID(ctx, id)
+			if err != nil || strings.Contains(s.LastReason, key) || !strings.Contains(s.LastReason, "sh t.sh") {
+				t.Errorf("last reason %q, %v", s.LastReason, err)
+			}
+		})
+	}
+}

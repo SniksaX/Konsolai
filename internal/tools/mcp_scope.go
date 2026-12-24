@@ -1,10 +1,14 @@
 package tools
 
 import (
+	"context"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
 )
@@ -215,6 +219,71 @@ func (a *mcpAction) WriteTargets() ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// UnknownTarget is a path argument of a call that writes files, when no folder
+// of the server says what it is relative to. Otherwise it is "". Only arguments
+// that are named like a path count: "owner/name" can be a repository. A server
+// on another machine has no file of the project.
+func (a *mcpAction) UnknownTarget() string {
+	if targets, writes := a.WriteTargets(); !writes || len(targets) > 0 || a.elsewhere() {
+		return ""
+	}
+	for _, raw := range writeScopePaths(a.args) {
+		if strings.TrimSpace(raw) != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
+// elsewhere reports a server that is reached over the network and is not on
+// this machine.
+func (a *mcpAction) elsewhere() bool {
+	if a.bridge == nil {
+		return false
+	}
+	server, ok := a.bridge.profile.MCPServer(a.server)
+	if !ok || !strings.EqualFold(strings.TrimSpace(server.Transport), "http") {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(server.URL))
+	return err == nil && u.Hostname() != "" && !onThisMachine(u.Hostname())
+}
+
+func onThisMachine(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if name, err := os.Hostname(); err == nil && strings.EqualFold(host, name) {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".docker.internal") {
+		return true
+	}
+	ips := []net.IP{net.ParseIP(host)}
+	if ips[0] == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		found, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return false // the call does not reach it either
+		}
+		ips = nil
+		for _, a := range found {
+			ips = append(ips, a.IP)
+		}
+	}
+	own, _ := net.InterfaceAddrs()
+	for _, ip := range ips {
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return true
+		}
+		for _, a := range own {
+			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *mcpAction) serverRoots() []string {

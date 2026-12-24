@@ -42,6 +42,13 @@ func (s *SandboxInfo) probe() {
 	})
 }
 
+// Close waits for a check that is still running: it starts boxes and has a
+// folder in the cache folder, and both must be gone when the program ends.
+func (s *SandboxInfo) Close() {
+	s.start.Do(func() { close(s.done) }) // no check starts after this
+	<-s.done
+}
+
 // Label is "" while commands run in the sandbox, otherwise a short warning. It
 // never waits: until the first probe has answered it is "".
 func (s *SandboxInfo) Label() string {

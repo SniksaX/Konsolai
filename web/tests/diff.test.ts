@@ -39,6 +39,15 @@ test("parseUnifiedDiff classifies lines and counts additions/removals", () => {
   assert.equal(parsed.lines[8]?.text, "+added line");
 });
 
+test("parseUnifiedDiff tells a file header by its place", () => {
+  const parsed = parseUnifiedDiff("--- a/x.js\n+++ b/x.js\n@@ -1,2 +1,2 @@\n--- a/1;\n+++ b/1; <300 spaces>evil()\n ok\n--- a/y.js\n+++ b/y.js\n@@ -1 +1 @@\n-a\n+b\n");
+  assert.deepEqual(
+    parsed.lines.map((line) => line.kind),
+    ["meta", "meta", "hunk", "del", "add", "context", "meta", "meta", "hunk", "del", "add"],
+  );
+  assert.deepEqual([parsed.added, parsed.removed], [2, 2]);
+});
+
 test("parseUnifiedDiff handles empty, missing and odd input", () => {
   for (const value of [null, undefined, "", "   ", 42, {}, []]) {
     const parsed = parseUnifiedDiff(value);
