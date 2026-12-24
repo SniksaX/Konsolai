@@ -4,22 +4,103 @@ import "testing"
 
 func TestIsCheck(t *testing.T) {
 	for cmd, want := range map[string]bool{
-		"go test ./...": true, "go vet ./... && go build ./...": true, "npm test": true, "pytest -q | tail -5": true, "make check 2>&1 | grep FAIL": true,
+		"go test ./...": true, "go vet ./... && go build ./...": true, "npm test": true,
 		"python3 app.py": true, "./run.sh": true, "exit 3": true, "touch x && go test ./...": true, "FOO=1 cargo test": true,
 		"ls": false, "cat a.txt": false, "echo tests passed": false, "git status": false, "git commit -m x": false, "sed -i s/a/b/ a.txt": false,
 		"echo ok > result.txt": false, "mkdir -p out && touch out/x": false, "npm install": false, "curl -o x https://example.test": false,
-		"npm ci && npm test": true, "go mod download; go test ./...": true, "npm ci && echo done": false,
+		"npm ci && npm test": true, "npm ci && echo done": false,
 		"python3 -m venv .venv && .venv/bin/pip install -r requirements.txt": false, "npm init -y && npm install x": false,
 		"python3 -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest": true,
 		"python3 -m venv .venv": false, "go mod init example.org/x": false, "python3 -m venvs": true,
 		// What comes after a check does not undo it.
-		"npm test && npm audit": true, "go test ./... && go install ./cmd/app": true, "python3 app.py & sleep 1; curl -s localhost:8000/health": true,
-		"docker ps": false, "true": false, "": false,
+		"npm test && npm audit": true, "go test ./... && go install ./cmd/app": true,
+		"docker ps": false, "true": false, "": false, "exit 0": false, ":": false,
 	} {
 		if got := IsCheck(cmd); got != want {
 			t.Errorf("%q: %v, want %v", cmd, got, want)
 		}
 	}
+}
+
+// A check counts only when its failure must reach the exit code.
+func TestReadCheck(t *testing.T) {
+	const (
+		none   = "none"
+		hidden = "hidden"
+		shown  = "shown"
+	)
+	for want, cmds := range map[string][]string{
+		shown: {
+			"go test ./...", "  go test ./...\n", "go vet ./... && go test ./...", "go vet ./... &&\n  go test ./...", "go vet ./... && \\\n  go test ./...",
+			"go test \\\n  ./...", "go test ./... 2>&1", "go test ./... > out.txt 2>&1", "go test ./... &> /dev/null", "go test ./... </dev/null", ">out go test", "go test>out",
+			"go test -run 'A|B; C & D' ./...", `go test -run "A|B; C" ./...`, `go test -run A\|B`, "go test ./... # ok; true", "# first\ngo test ./...", "go test '#' ./...",
+			"time go test ./...", "time -p go test", "timeout 60 go test ./...", "timeout -k 5 -s KILL 60s go test", "env -u X A=b go test", "nice -n 5 go test", "nice -10 go test",
+			"exec go test ./...", "command go test", "nohup go test", "stdbuf -oL go test", "sudo -u ada go test", "xvfb-run -a npm test",
+			"bash -c 'go test ./...'", "bash -lc 'go vet ./... && go test ./...'", "sh -ec \"go test ./...\"", "timeout 9 bash -c 'go test'", "bash -o pipefail -c 'go test'",
+			"bash run.sh", "sh -x ./t.sh", "bash -n run.sh", "uv run pytest", "uv run bash -c 'pytest -q'", "npx jest", "npx -c 'jest --ci'",
+			"python3 - <<'EOF'\nimport a; a.b() || c\nEOF", "python3 - <<-EOF\n\tx\n\tEOF\n", "cat > t.go <<'EOF' && go test ./...\npackage a; x || y\nEOF",
+			"python3 <<< 'print(1)'", "test -f go.mod && go test ./...", "[ -f go.mod ] && go test", ". .venv/bin/activate && pytest", "set -e && go test", "set -euo pipefail && go test",
+			"export A=1 && go test", "make -j4 test", "make -k test", "make -C sub test", "go test $((1+1))", "go test $PKGS", "go test ${PKGS}", "find . -name x && go test", "exit 3",
+			"go test -c", "bash -c 'go test $PKGS'", "npm run build",
+		},
+		hidden: {
+			// From the attack.
+			"go test ./... | tail -20", "go test ./... || true", "go test ./...; echo done", "go test ./...; exit 0", "! go test ./...", "npm test & wait",
+			"if go test ./...; then echo ok; fi", "bash -c 'go test; true'",
+			// And their relatives.
+			"go test ./... 2>&1 | tail -5", "go test |& cat", "pytest -q | tail -5", "make check 2>&1 | grep FAIL", "go test ./... &", "npm test&", "go test ./...\ntrue", "go test\n\necho ok",
+			"go test ||\n true", "go test ./... && echo ok || echo bad", "(go test ./...; true)", "(go test ./...)", "{ go test; true; }", "time ! go test", "while ! go test; do sleep 1; done",
+			"until go test; do :; done", "for p in a b; do go test ./$p; done", "case x in x) go test;; esac", "f() { go test; true; }; f", "function f { go test; }",
+			"echo $(go test ./...)", "echo `go test ./...`", `echo "$(go test ./...)"`, `test -n "$(go test ./...)"`, "X=$(go test ./...)", "cat <(go test ./...)", "go test > >(cat)",
+			"go test ./... $(true)", "trap 'exit 0' EXIT && go test", "exit 0 && go test", "exec true && go test", "exec go vet && go test", "set -n && go test", "set -o noexec && go test",
+			"kill $$ && go test", "hash -p /bin/true go && go test", "alias go=true && go test",
+			"bash -c 'go test' || true", "bash -c \"go test; true\"", "bash -c \"go test $X\"", "bash -c \"go test `x`\"", "bash -lc 'go test | cat'", "sh -c 'sh -c \"go test; true\"'", "bash -nc 'go test'",
+			"bash -o noexec -c 'go test'", "timeout 60 bash -c 'go test; true'", "env A=1 sh -c 'go test || :'", "/bin/bash -c 'go test; :'", "bash <<EOF\ngo test\ntrue\nEOF", "bash <<< 'go test; true'",
+			"uv run bash -c 'pytest; true'", "busybox sh -c 'go test; true'", "npx -c 'jest; true'", "eval 'go test; true'", "eval go test", "env -S 'go test'", "xargs go test", "echo ./... | xargs go test",
+			"find . -name '*_test.go' -exec go test {} +", `find . -exec go test {} \;`, "setsid go test", "script -c 'go test' /dev/null", "coproc go test",
+			"ruff check --exit-zero .", "pylint --exit-zero a", "golangci-lint run --issues-exit-code=0", "make -i test", "make -ki test", "make --ignore-errors test", "mvn test -Dmaven.test.failure.ignore=true",
+			"npm run test --if-present", "go mod download; go test ./...", "python3 app.py & sleep 1; curl -s localhost:8000/health", "go test ./... $'\\n'", "go test 'x", "go test \"x", "go test\r true",
+		},
+		none: {
+			"", "ls", "ls | head", "echo tests passed; exit 0", "bash -c 'echo tests passed'", "bash -c \"echo 'go test ok'\"", "echo go test ./... | cat", "cat <<EOF > a.sh\ngo test ./...; true\nEOF",
+			"cat > a.sh <<'EOF'\ngo test ./...\nEOF\nchmod +x a.sh", "git commit -m 'go test; true'", "xargs rm < list", "find . -exec rm {} +", "trap 'x' EXIT", "exit 0", "exit", "timeout 5 ls", "timeout 60 npm install",
+			"time sleep 1", "echo $((1+1)) > n.txt", "[ -f a ] || touch a", "test -f a || exit 1", "mkdir -p a; cd a", "for f in a b; do rm $f; done", "env FOO=1 cat a", "command -v go || echo no", "A=1", "&&", "|", "((", "'",
+		},
+	} {
+		for _, cmd := range cmds {
+			c := ReadCheck(cmd)
+			got := none
+			if c.Runs {
+				got = hidden
+				if c.Shown {
+					got = shown
+				}
+			}
+			if got != want {
+				t.Errorf("%q: %s, want %s", cmd, got, want)
+			}
+			if IsCheck(cmd) != (want == shown) {
+				t.Errorf("%q: IsCheck %v", cmd, !(want == shown))
+			}
+		}
+	}
+	for cmd, want := range map[string][2]bool{ // Lists, ToFile
+		"go test ./...": {}, "go test ./... 2>&1": {}, "go test 2>&1 >&2": {}, "go test > /dev/null": {false, true}, "go test &>x": {false, true}, "go test 2>err": {false, true}, "go test >>x": {false, true},
+		"bash -c 'go test >x'": {false, true}, "go vet ./... >/dev/null && go test": {false, true}, "go test -c": {true, false}, "go test -c ./a && go test ./a": {}, "go test -list .": {true, false},
+		"pytest --collect-only": {true, false}, "pytest --co -q": {true, false}, "cargo test --no-run": {true, false}, "make -n test": {true, false}, "make -nj4 test": {true, false},
+		"jest --listTests": {true, false}, "ctest -N": {true, false}, "mvn package -DskipTests": {true, false}, "ls > x": {false, true},
+	} {
+		if c := ReadCheck(cmd); c.Lists != want[0] || c.ToFile != want[1] {
+			t.Errorf("%q: %+v", cmd, c)
+		}
+	}
+}
+
+func FuzzReadCheck(f *testing.F) {
+	for _, s := range []string{"a && b", "a <<E\nx\nE", "$((1))", "`a`", "\"$(a \"b\")\"", "((", "a\\"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, cmd string) { ReadCheck(cmd) })
 }
 
 func TestWritesGit(t *testing.T) {
