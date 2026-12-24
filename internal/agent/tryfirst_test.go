@@ -262,7 +262,7 @@ func TestDroppedRunIsListed(t *testing.T) {
 	run("sh t.sh", tools.Result{IsError: true, Dropped: true, ExitCode: &four})
 	run("sh u.sh", tools.Result{IsError: true, Dropped: true})
 	run("sh never.sh", tools.Result{IsError: true})
-	q := cfg.lastQuestion(c, proposal{}, "", "", "", false).Detail
+	q := cfg.lastQuestion(c, proposal{}, checked{}, "", "", false).Detail
 	for _, want := range []string{
 		"None of them is a check:\n  exit 4   sh t.sh\n           (of the changes it saw only a.txt)  (its result was not taken)\n",
 		"  exit ?   sh u.sh\n           (of the changes it saw only a.txt)  (its result was not taken)",
