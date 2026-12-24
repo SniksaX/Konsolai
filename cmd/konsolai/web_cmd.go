@@ -174,6 +174,7 @@ func runWebCommand(args []string) int {
 	// One engine per process: it checks the machine once.
 	engine := sandbox.New(sandbox.Options{})
 	sandboxInfo := commands.NewSandboxInfo(engine, repo.Root(cwd), func() bool { return configSvc.Snapshot().SandboxOff() })
+	defer sandboxInfo.Close()
 	sandboxInfo.Label() // starts the check, so the page finds the answer
 	build := func(profile config.Profile) *webCore {
 		return newWebCore(app.WebStarterOptions{
