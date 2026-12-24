@@ -632,6 +632,13 @@ func questionFields(p *pendingQuestion) map[string]any {
 	if p.q.Plain {
 		fields["plain"] = true
 	}
+	// The same as detail, as facts. Both are the real text and never masked.
+	if p.q.Review != nil {
+		fields["review"] = p.q.Review
+	}
+	if p.q.Access != nil {
+		fields["access"] = p.q.Access
+	}
 	return fields
 }
 
