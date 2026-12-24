@@ -22,11 +22,12 @@ import (
 
 const reasonTooLong = "its path is too long"
 
-// wholeFolders replaces the files of each new folder that git ignores, such as
-// node_modules, by one entry.
+// wholeFolders replaces the files of each new folder that git ignores, and of each
+// new one in a folder of installed packages that git does not track, by one entry.
 func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) {
 	fresh := map[string]bool{} // a folder on the way, and whether it is new
 	var ask []string
+	folded := map[string]bool{}
 	for _, e := range all {
 		if e.Kind == Deleted {
 			continue
@@ -43,21 +44,26 @@ func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) 
 				fresh[dir] = isNew
 				// A folder like .husky runs its files whatever git ignores.
 				if isNew && !hasGitPart(dir) && !hidesText(dir) && !safety.CodeRunningFolder(dir, l.turn.ExtraSensitive) {
-					ask = append(ask, dir)
+					if folded[dir] = l.top(dir+"/x") != ""; !folded[dir] {
+						ask = append(ask, dir)
+					}
 				}
 			}
 		}
 	}
 	ignored, err := l.ignoredFolders(ctx, ask)
-	if err != nil || len(ignored) == 0 {
+	if err != nil {
 		return all, err
+	}
+	for dir := range ignored {
+		folded[dir] = true
 	}
 	at := map[string]int{}
 	var out []Entry
 	for _, e := range all {
 		dir := ""
 		for i, c := range e.Path {
-			if c == '/' && ignored[e.Path[:i]] {
+			if c == '/' && folded[e.Path[:i]] {
 				dir = e.Path[:i]
 				break
 			}
@@ -70,7 +76,11 @@ func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) 
 		if !ok {
 			i = len(out)
 			at[dir] = i
-			out = append(out, Entry{Path: dir, Kind: Folder, Reason: "a new folder that git ignores"})
+			reason := "a new folder that git ignores"
+			if !ignored[dir] {
+				reason = "a new folder of installed packages"
+			}
+			out = append(out, Entry{Path: dir, Kind: Folder, Reason: reason})
 		}
 		if e.Kind == Added || e.Kind == Linked {
 			out[i].Files++
