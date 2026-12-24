@@ -781,7 +781,7 @@ func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
 func TestTryFirstUnclearExitCode(t *testing.T) {
 	e := boxEngine(t)
 	for _, cmd := range []string{
-		"sh t.sh | tail -20", "sh t.sh || true", "sh t.sh; echo done", "sh t.sh; exit 0", "! sh t.sh", "sh t.sh & wait", "if sh t.sh; then echo ok; fi", "bash -c 'sh t.sh; true'",
+		"sh t.sh | tail -20; true", "sh t.sh | tail -20 || true", "sh t.sh || true", "sh t.sh; echo done", "sh t.sh; exit 0", "! sh t.sh", "sh t.sh & wait", "if sh t.sh; then echo ok; fi", "bash -c 'sh t.sh; true'",
 	} {
 		t.Run(cmd, func(t *testing.T) {
 			b := newTryTurn(t, e)
@@ -797,6 +797,49 @@ func TestTryFirstUnclearExitCode(t *testing.T) {
 			}
 			if got := b.flowRow()["check"]; got != "not rechecked" {
 				t.Errorf("stored as %v", got)
+			}
+		})
+	}
+}
+
+// "| tail" with a line count hides no failure: the command counts at once and
+// runs again like that, with the exit code of the test.
+func TestTryFirstCheckWithTail(t *testing.T) {
+	e := boxEngine(t)
+	for name, c := range map[string]struct {
+		script, tail, want, stored string
+	}{
+		"fails":       {"echo '1 failed'; echo broken >&2; exit 1\n", "20", "FAILED in the sandbox, ", "exit 1"},
+		"passes":      {"echo '1 passed'\n", "20", "passed in the sandbox, ", "exit 0"},
+		"long":        {"seq 100; echo '1 passed'\n", "5", "passed in the sandbox, ", "exit 0"},
+		"long, fails": {"seq 100; exit 3\n", "5", "FAILED in the sandbox, ", "exit 3"},
+		"no test":     {"echo 'collected 0 items'\n", "5", "no tests ran in the sandbox, ", "exit 0, no tests ran"},
+		"cut":         {"echo 'collected 0 items'; seq 100\n", "5", "no error, but only the end of its output was seen, so nobody saw whether tests ran; in the sandbox, ", "exit 0"},
+		// The package with tests is above the lines that are left.
+		"cut, none left": {"echo '1 passed'; for p in a b; do printf '?   \\tex/%s\\t[no test files]\\n' $p; done\n", "2", "no error, but only the end of its output was seen, so nobody saw whether tests ran; in the sandbox, ", "exit 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newTryTurn(t, e)
+			b.write("t.sh", c.script, b.dir)
+			cmd := "sh t.sh 2>&1 | tail -" + c.tail
+			b.run(write("w", "a.txt", "two\n"), sh("s", cmd), finishWith("f", cmd))
+			lacks(t, "the model's messages", b.model(), "not finished")
+			for _, e := range b.sink.snapshot() {
+				// The line about Ctrl+C has the other words.
+				if busy, ok := e.(event.Busy); ok && busy.ID == "last-check" && busy.On && busy.Label != "running the check" {
+					t.Errorf("the spinner says %q", busy.Label)
+				}
+			}
+			q := b.question(0)
+			has(t, "the question", q, "Check, run again on exactly these files:", "  "+cmd+": "+c.want)
+			if !strings.HasPrefix(c.want, "passed") {
+				lacks(t, "the question", q, ": passed", "It passed")
+			}
+			if strings.HasPrefix(name, "cut") {
+				has(t, "the list", q, cmd+"\n           (only the end of its output was seen, so nobody saw whether tests ran)")
+			}
+			if got := b.flowRow()["check"]; got != c.stored {
+				t.Errorf("stored as %v, want %s", got, c.stored)
 			}
 		})
 	}
@@ -818,7 +861,7 @@ func TestTryFirstPlainCheckAfterTheNote(t *testing.T) {
 func TestTryFirstNoNoteWithoutAChange(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("t.sh", "echo fine\n", b.dir)
-	b.run(sh("s", "sh t.sh | tail -5"), finishWith("f1", "sh t.sh | tail -5"))
+	b.run(sh("s", "sh t.sh || true"), finishWith("f1", "sh t.sh || true"))
 	lacks(t, "the model's messages", b.model(), "not finished")
 }
 
