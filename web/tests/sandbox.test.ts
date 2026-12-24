@@ -5,9 +5,13 @@ import assert from "node:assert/strict";
 
 import { answerLabel, answerRequest, groupNumbers } from "../src/answer.ts";
 import { changeSummary, mergeLiveFileChanges, readFileChanges, splitDiffs } from "../src/diff.ts";
-import { reduceLive, createLiveState, readQuestion } from "../src/live.ts";
+import { buildConversation } from "../src/conversation.ts";
+import type { TurnView } from "../src/conversation.ts";
+import { attachActiveTurn, createLiveState, healPendingQuestion, readQuestion, reduceLive } from "../src/live.ts";
+import { runningTurnViews } from "../src/turns.ts";
 import { mergeSummaryFiles, openablePath } from "../src/workSummary.ts";
-import type { Question } from "../src/types.ts";
+import type { ActiveTurn, Question, SessionDetail } from "../src/types.ts";
+import { loadJSON } from "./v071/fixtures.ts";
 
 const KEEP = readQuestion({
   question_id: "q1",
@@ -83,6 +87,78 @@ test("the card of the last check goes away with the check, and nothing else does
   assert.equal(reduceLive(started, { type: "busy", data: off("last-check") }).question, null);
   const other = reduceLive(createLiveState(), { type: "question", data: card("sensitive_write") });
   assert.equal(reduceLive(other, { type: "busy", data: off("last-check") }).question?.kind, "sensitive_write");
+});
+
+test("a question that ended elsewhere goes away and no older snapshot brings it back", () => {
+  const data = (id: string, kind: string): Record<string, unknown> => ({
+    question_id: id, kind, title: "t", detail: "d", choices: [{ label: "No", decision: "reject" }],
+  });
+  const snapshot = {
+    turn_id: "t1", session_id: "s1", status: "running", started_at: "2026-12-05T14:57:09Z", intent: "act", model: "m", last_event_id: 5,
+    pending_question: data("c", "check_running"),
+  };
+  const checking = reduceLive(createLiveState(), { type: "question", data: data("c", "check_running") });
+  const ended = reduceLive(checking, { type: "question_ended", data: { question_id: "c" } });
+  assert.equal(ended.question, null);
+  assert.equal(healPendingQuestion(ended, snapshot).question, null);
+  const review = reduceLive(ended, { type: "question", data: data("r", "keep_files") });
+  assert.equal(healPendingQuestion(review, snapshot).question?.question_id, "r");
+  assert.equal(reduceLive(review, { type: "question_ended", data: { question_id: "c" } }).question?.question_id, "r");
+  // A page that missed the question still gets it from the snapshot.
+  assert.equal(healPendingQuestion(createLiveState(), snapshot).question?.question_id, "c");
+});
+
+test("the running check waits for nobody", () => {
+  const turn = {
+    turn_id: "t1", session_id: "s1", status: "running", started_at: "2026-12-05T14:57:09Z", intent: "act", model: "m", last_event_id: "5",
+    pending_question: { ...KEEP, kind: "check_running" },
+  } as ActiveTurn;
+  const waits = (active: ActiveTurn): boolean | undefined => runningTurnViews([active], {}, 0, new Set())[0]?.waitingForAnswer;
+  assert.equal(waits(turn), false);
+  assert.equal(waits({ ...turn, pending_question: KEEP }), true);
+});
+
+const STARTED = "2026-12-05T14:57:09Z";
+
+/** A stored turn that worked first; every row has its own seq. */
+function storedSession(rows: readonly (readonly [string, string])[], turns: readonly (readonly [number, string])[]): SessionDetail {
+  return {
+    ...loadJSON<SessionDetail>("build-detail.json"),
+    status: "failed", last_reason: "", actions: [], file_changes: [], turn_stats: null,
+    messages: rows.map(([role, content], index) => ({ seq: index + 1, role, content, html: null, tool_calls: null, tool_call_id: null, cwd: null })),
+    turns: turns.map(([user_seq, started_at], index) => ({ turn: index + 1, user_seq, started_at })),
+  } as unknown as SessionDetail;
+}
+
+test("a stored turn says what became of its changes", () => {
+  const rows = (last: string): readonly (readonly [string, string])[] => [
+    ["user", "fix it"], ["assistant", "I fixed it."], ["system", "Changes of this turn: proposed a.txt. Nothing is in the project yet."], ["system", `Changes of this turn: ${last}`],
+  ];
+  const view = (last: string): TurnView => buildConversation({ session: storedSession(rows(last), [[1, STARTED]]), turnActive: false, now: 0 })[0] as TurnView;
+  const dropped = view("dropped. The user did not keep them.");
+  assert.deepEqual(dropped.notes, ["Changes of this turn: dropped. The user did not keep them."]);
+  assert.equal(dropped.work.header.chip, "cancelled");
+  const kept = view("kept. These files are in the project now: a.txt.");
+  assert.deepEqual(kept.notes, ["Changes of this turn: kept. These files are in the project now: a.txt."]);
+  assert.equal(kept.work.header.chip, "ok");
+});
+
+test("a turn that waits at its last question shows once", () => {
+  const earlier: readonly (readonly [string, string])[] = [["user", "hello"], ["assistant", "hi"]];
+  const now = Date.parse(STARTED) + 60_000;
+  const live = attachActiveTurn({ turn_id: "t1", session_id: "s1", status: "running", started_at: STARTED, intent: "act", model: "m", last_event_id: "5", pending_question: null } as ActiveTurn, now);
+  const check = (rows: readonly (readonly [string, string])[], own: readonly (readonly [number, string])[], state = live): void => {
+    const turns = buildConversation({ session: storedSession([...earlier, ...rows], [[1, "2026-12-05T14:00:00Z"], ...own]), live: state, turnActive: true, now });
+    assert.deepEqual(turns.map((turn) => [turn.userText, turn.live]), [["hello", false], ["fix it", true]]);
+  };
+  const first: readonly (readonly [string, string])[] = [["user", "fix it"], ["assistant", "done"]];
+  check(first, [[3, STARTED]]);
+  check(first, [[3, STARTED]], { ...live, optimisticUser: "fix it" });
+  // A change typed at the question is a part of the same turn.
+  check([...first, ["user", "use two"], ["assistant", "done again"]], [[3, STARTED], [5, "2026-12-05T14:58:00Z"]]);
+  // The next turn does not swallow the one before it.
+  const next = buildConversation({ session: storedSession(earlier, [[1, "2026-12-05T14:00:00Z"]]), live, turnActive: true, now });
+  assert.deepEqual(next.map((turn) => [turn.userText, turn.live]), [["hello", false], ["", true]]);
 });
 
 const FOLDER_DIFF = "new folder: 4312 files, contents not stored\n";
