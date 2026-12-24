@@ -84,6 +84,9 @@ func (p *Prompter) nextKey() (byte, error) {
 		if b == 0 || b == '\r' || b == '\n' {
 			continue
 		}
+		if b == 0x1b && p.read == nil && skipSequence(p.readKey) {
+			continue // a user who scrolls in a long diff does not want to quit
+		}
 		return b, nil
 	}
 }
