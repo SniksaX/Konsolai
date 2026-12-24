@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -61,6 +63,11 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
 			cfg.sayNever(p)
 			c.st.Outcome = "no changes"
+			if cfg.Box.Lost() != "" {
+				c.st.Outcome = "stopped"
+				_ = rec.Message(ctx, llm.Outcome("dropped. The sandbox was lost, and the changes of this turn with it. None of them is in the project."))
+				cfg.say("the changes of this turn were lost with the sandbox; your project is as it was")
+			}
 			return false, stop
 		}
 		var pr proposal
@@ -80,7 +87,10 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 		}
 		q := cfg.lastQuestion(c, pr, check, reason, problem, goOn)
 		_ = rec.Message(ctx, llm.Outcome(fmt.Sprintf("proposed %s. Nothing is in the project yet.", names(pr))))
-		answer, err := cfg.ask(ctx, q)
+		answer, err := cfg.askPlain(ctx, q)
+		if err == nil && answer.Cancelled {
+			err = context.Canceled // Ctrl+C in an editor, which sends no signal
+		}
 		if err != nil && !errors.Is(err, ErrNobodyToAsk) {
 			return false, cfg.dropAll(ctx, rec, c, err)
 		}
@@ -132,6 +142,7 @@ func (cfg Config) dropAll(ctx context.Context, rec Recorder, c *carry, err error
 
 // goOn prepares the next round of the same turn.
 func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []string, text string) {
+	cfg.Box.GoOn()
 	add := func(m, stored llm.Message) {
 		c.msgs = append(c.msgs, m)
 		_ = rec.Message(ctx, stored)
@@ -148,6 +159,8 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		}
 		var list []string
 		for _, f := range conflicts {
+			delete(c.yes, f)
+			delete(c.no, f)
 			list = append(list, sandbox.VisibleName(f))
 		}
 		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
@@ -204,7 +217,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	}
 	var short []sandbox.Held
 	single := func(h sandbox.Held, why string) error {
-		ok, err := ask(h.Path, h.Approval, "keep "+sandbox.VisibleName(h.Path)+": "+why, h.Diff)
+		ok, err := ask(h.Path, seenAs(h), "keep "+sandbox.VisibleName(h.Path)+": "+why, h.Diff)
 		if ok {
 			pr.offers = append(pr.offers, h)
 		}
@@ -233,7 +246,11 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	}
 	for _, f := range p.Folders {
 		title := fmt.Sprintf("keep the new folder %s/ with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.VisibleName(f.Path), files(f.Files))
-		ok, err := ask(f.Path+"/", fmt.Sprint(f.Files), title, "")
+		detail := ""
+		if len(f.Left) > 0 {
+			detail = "Not copied with it:\n" + strings.Join(refusals(f.Left), "\n")
+		}
+		ok, err := ask(f.Path+"/", f.Version, title, detail)
 		if err != nil {
 			return pr, err
 		}
@@ -245,6 +262,26 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	slices.SortFunc(pr.offers, byPath)
 	slices.SortFunc(pr.shown, byPath)
 	return pr, nil
+}
+
+// seenAs stands for what the user sees of a file: the new version, and the one
+// of the project it replaces.
+func seenAs(h sandbox.Held) string {
+	sum := sha256.Sum256([]byte(h.Approval + "\x00" + h.Reason + "\x00" + h.Diff + "\x00" + string(h.Before)))
+	return hex.EncodeToString(sum[:])
+}
+
+// refusals is a list for the user, cut after the first ones.
+func refusals(list []sandbox.Refusal) []string {
+	const most = 30
+	var out []string
+	for i, r := range list {
+		if i == most {
+			return append(out, fmt.Sprintf("and %d more", len(list)-i))
+		}
+		out = append(out, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+	}
+	return out
 }
 
 func lineCount(s string) int { return strings.Count(s, "\n") }
@@ -292,7 +329,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	}
 	var b strings.Builder
 	show := func(exit int, output, what string) {
-		fmt.Fprintf(&b, "  %s\n  exit %d: %s\n", oneLine(run.cmd), exit, what)
+		fmt.Fprintf(&b, "  %s%s\n  exit %d: %s\n", wholeLine(run.cmd), run.where(), exit, what)
 		if output != "" {
 			b.WriteString(quoted(output))
 		}
@@ -338,7 +375,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	skipped := make(chan bool, 1)
 	if w, ok := cfg.Confirmer.(CheckWatcher); ok {
 		go func() {
-			skip := w.WatchCheck(limited, sandbox.Visible(run.cmd))
+			skip := w.WatchCheck(limited, sandbox.Visible(strings.TrimSpace(run.cmd))+run.where())
 			if skip {
 				cancel()
 			}
@@ -347,7 +384,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	} else {
 		skipped <- false
 	}
-	busy := startBusy(cfg, "last-check", "checking the result again: "+oneLine(run.cmd))
+	busy := startBusy(cfg, "last-check", "checking the result again")
 	start := time.Now()
 	res, moved, err := cfg.Box.Recheck(limited, check)
 	took := time.Since(start)
@@ -366,6 +403,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		return earlier(strings.TrimPrefix(err.Error(), "sandbox: ")), nil
 	}
 	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
+	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps}
 	what := "passed in the sandbox"
 	if res.ExitCode != 0 {
 		what = "FAILED in the sandbox"
@@ -469,8 +507,10 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 		added, removed = added+plus, removed+minus
 		text := fmt.Sprintf("%-8s %s  +%d -%d", changeKind(h.Change), sandbox.VisibleName(h.Path), plus, minus)
 		switch {
-		case h.Reason != "":
+		case h.Reason != "" && c.yes[h.Path] == seenAs(h):
 			text += "  (" + h.Reason + "; you approved it)"
+		case h.Reason != "":
+			text += "  (" + h.Reason + "; it needs a yes of its own)"
 		case !shown[h.Path] && len(pr.p.Conflicts) == 0:
 			text += "  (you approved its diff)"
 		}
@@ -491,18 +531,14 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	}
 	part("Runs or steers something later:", steers)
 	part("Files:", plain)
-	var not []string
-	for _, r := range append(slices.Clone(pr.out), pr.p.Refused...) {
-		not = append(not, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
-	}
-	part("Not kept in any case:", not)
+	part("Not kept in any case:", refusals(append(slices.Clone(pr.out), pr.p.Refused...)))
 	cmds := func(sandboxed bool) (out []string) {
 		runs := lastRuns(c.state.runs, sandboxed)
 		for i, r := range runs {
 			if i == 12 {
 				return append(out, fmt.Sprintf("and %d more", len(runs)-i))
 			}
-			out = append(out, fmt.Sprintf("exit %-3d %s", r.exit, oneLine(r.cmd)))
+			out = append(out, fmt.Sprintf("exit %-3d %s%s", r.exit, oneLine(r.cmd), r.where()))
 		}
 		return out
 	}
