@@ -72,12 +72,22 @@ func (b *Box) Waiting(ctx context.Context) int {
 	return 0
 }
 
-// save copies what waits before a command that can lose it.
-func (b *Box) save(ctx context.Context, c sandbox.Command) {
-	if !b.TryFirst || c.ReadOnly {
+// GoOn accepts the files that were saved, so that the turn can go on after its
+// sandbox was lost.
+func (b *Box) GoOn() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lost = ""
+}
+
+// save copies what waits before a command. One that only reads can lose the
+// sandbox too.
+func (b *Box) save(ctx context.Context) {
+	if !b.TryFirst {
 		return
 	}
-	if s, err := b.layer.Save(ctx, b.saved); err == nil {
+	s, err := b.layer.Save(ctx, b.saved)
+	if b.old = err != nil; !b.old {
 		b.saved = s
 	}
 }
@@ -85,6 +95,10 @@ func (b *Box) save(ctx context.Context, c sandbox.Command) {
 // restore opens a new layer with the files from before the lost command.
 func (b *Box) restore(why string) error {
 	if b.saved == nil || b.saved.Len() == 0 {
+		if b.old {
+			b.lost = why
+			return fmt.Errorf("%s. The turn ends here. The changes of this turn could not be saved and are gone", why)
+		}
 		return errors.New(why) // nothing waited
 	}
 	b.lost = why
@@ -102,6 +116,9 @@ func (b *Box) restore(why string) error {
 	text := why + ". The turn ends here. The changes from before this command are saved and wait for the user"
 	if left := b.saved.Left(); len(left) > 0 {
 		text += fmt.Sprintf(", except %d that were too large, such as %s", len(left), sandbox.VisibleName(left[0]))
+	}
+	if b.old {
+		text += ". What changed since the last copy could not be saved and is gone"
 	}
 	return errors.New(strings.TrimPrefix(text, "sandbox: "))
 }
