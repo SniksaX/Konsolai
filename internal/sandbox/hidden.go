@@ -3,6 +3,7 @@ package sandbox
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -61,6 +62,12 @@ func Visible(s string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+var reColor = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// NoColors removes the codes that only set a color or a style. Everything else
+// that a terminal obeys stays, and Visible marks it.
+func NoColors(s string) string { return reColor.ReplaceAllString(s, "") }
 
 // VisibleName is Visible for a file name, which stays on one line.
 func VisibleName(s string) string {
