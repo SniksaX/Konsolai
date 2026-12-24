@@ -31,7 +31,8 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		return p, err
 	}
 	p.Mark = now.Mark
-	sorted := l.sortPackages(now)
+	l.tracked = nil // the user can have changed it meanwhile
+	sorted := l.sortPackages(ctx, now)
 	files, err := l.scan(ctx, "")
 	if err != nil {
 		return p, err
@@ -49,14 +50,9 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	refuse := func(rel, why string) { p.Refused = append(p.Refused, Refusal{rel, why}) }
 	// A command can leave very many files. Those the file tools wrote were
 	// each named by the model.
-	count := map[string]int{}
-	for _, e := range all {
-		if !e.Never && e.Kind != Folder && !l.named[e.Path] {
-			count[topFolder(e.Path)]++
-		}
-	}
+	files, all, count := sorted.stay(files, all, l.named)
 	for top, n := range count {
-		if n > MaxFolderFiles {
+		if n > MaxFolderFiles && l.top(top+"/x") == "" {
 			refuse(top, tooManyFiles(n))
 		}
 	}
@@ -85,7 +81,7 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		case e.Never:
 			refuse(e.Path, e.Reason)
 			continue
-		case !l.named[e.Path] && count[topFolder(e.Path)] > MaxFolderFiles:
+		case !l.named[e.Path] && count[e.Group] > MaxFolderFiles:
 			continue
 		}
 		var v verdict
@@ -190,7 +186,7 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 			_ = root.RemoveAll(c.tmp)
 		}
 	}()
-	leave := l.sortPackages(now).without(s.Without)
+	leave := l.sortPackages(ctx, now).without(s.Without)
 	chosen := map[string]bool{}
 	for _, rel := range s.Links {
 		chosen[rel] = true
@@ -344,13 +340,31 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 	if err != nil {
 		return out, nil, err
 	}
-	leave := l.sortPackages(now).without(c.Without)
+	leave := l.sortPackages(ctx, now).without(c.Without)
 	for i, dir := range c.Folders {
 		o := overlay{lower: []string{filepath.Join(l.dir, "up", dir)}, dir: filepath.Join(sub.dir, fmt.Sprintf("folder%d", i)), at: filepath.Join(l.turn.Project, dir)}
 		if err := makeOverlay(o.dir); err != nil {
 			return out, nil, err
 		}
 		if err := l.hideLeft(ctx, dir, c.Links, leave, o); err != nil {
+			return out, nil, err
+		}
+		sub.folders = append(sub.folders, o)
+	}
+	for i, dir := range c.Stays {
+		// The project's folder lies below what the turn changed in it.
+		o := overlay{lower: []string{filepath.Join(l.dir, "up", dir)}, dir: filepath.Join(sub.dir, fmt.Sprintf("stays%d", i)), at: filepath.Join(l.turn.Project, dir)}
+		if !opaque(o.lower[0]) {
+			o.lower = append(o.lower, o.at)
+		}
+		if err := makeOverlay(o.dir); err != nil {
+			return out, nil, err
+		}
+		e := Entry{Path: dir}
+		if err := l.lookIn(ctx, &e, leave); err != nil {
+			return out, nil, err
+		}
+		if err := hideParts(o, e.hide); err != nil {
 			return out, nil, err
 		}
 		sub.folders = append(sub.folders, o)
@@ -378,6 +392,11 @@ func (l *layer) hideLeft(ctx context.Context, dir string, links []string, leave 
 			hide = append(hide, it.path)
 		}
 	}
+	return hideParts(o, hide)
+}
+
+// hideParts takes these paths of the top lower folder out of the view.
+func hideParts(o overlay, hide []string) error {
 	for _, rel := range hide {
 		for i, c := range rel {
 			if c != '/' {
