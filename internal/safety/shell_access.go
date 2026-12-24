@@ -193,34 +193,51 @@ var networkVerbs = map[string]string{
 	"poetry": "install add update", "go": "get install", "cargo": "add fetch install update", "bundle": "install update", "composer": "install require update",
 }
 
+// folderFlags are the flags in front of a subcommand that take the next word.
+var folderFlags = map[string]string{
+	"npm": "-w --workspace --prefix", "pnpm": "-C --dir -F --filter", "yarn": "--cwd", "bun": "--cwd", "go": "-C",
+	"uv": "--directory --project", "poetry": "-C --directory -P --project",
+}
+
 // NeedsNetwork reports whether a program of cmd downloads. It only saves a
 // failed try: the sandbox decides nothing on it.
 func NeedsNetwork(cmd string) bool {
 	for _, seg := range SplitSegments(cmd) {
-		name := SegmentBinary(seg)
-		if networkPrograms[name] {
+		if networkPrograms[SegmentBinary(seg)] || downloads(strings.Fields(seg)) {
 			return true
 		}
-		fields := strings.Fields(seg)
-		if name == "python" || name == "python3" {
-			if _, rest, ok := strings.Cut(seg, " -m pip "); ok {
-				name, fields = "pip", append([]string{"pip"}, strings.Fields(rest)...)
-			}
-		}
-		if verbs := networkVerbs[name]; verbs != "" {
-			for i, f := range fields {
-				if filepath.Base(f) != name {
-					continue
-				}
-				verb, ok := nextVerb(fields, i+1)
-				if ok && hasName(verbs, verb) || !ok && name == "yarn" {
-					return true
-				}
+	}
+	return false
+}
+
+// downloads reports a package manager with a subcommand that downloads. words
+// are those of one command.
+func downloads(words []string) bool {
+	for len(words) > 0 && reAssign.MatchString(words[0]) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	name, args := filepath.Base(words[0]), words[1:]
+	if name == "python" || name == "python3" {
+		for i, w := range args {
+			if w == "-m" && i+1 < len(args) && args[i+1] == "pip" {
+				name, args = "pip", args[i+2:]
 				break
 			}
 		}
 	}
-	return false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if hasName(folderFlags[name], args[0]) && len(args) > 1 {
+			args = args[1:]
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return name == "yarn"
+	}
+	return hasName(networkVerbs[name], strings.ToLower(args[0]))
 }
 
 // hostPrograms work through a service or a key of the user.
