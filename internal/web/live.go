@@ -405,10 +405,10 @@ func classifyTurnError(captured string) string {
 	return sanitizeReason(line)
 }
 
-// sanitizeReason strips the core prefix and any URL, flattens the line and caps
-// its length. It is the last line of defence for the turn_ended reason.
+// sanitizeReason masks secrets, strips the core prefix and any URL, flattens the
+// line and caps its length. It is the last line of defence for the turn_ended reason.
 func sanitizeReason(line string) string {
-	s := strings.TrimSpace(line)
+	s := strings.TrimSpace(redact.String(line))
 	s = strings.TrimPrefix(s, "konsolai: ")
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
