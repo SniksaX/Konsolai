@@ -8,7 +8,7 @@ import (
 // These list the changes after an install: 10000 files that git ignores, in
 // 1000 folders. Changed runs after every command, so it must stay below 100 ms.
 func BenchmarkLeftovers(b *testing.B) {
-	benchInstall(b, func(l *layer) error { _, err := l.Leftovers(context.Background()); return err })
+	benchInstall(b, func(l *layer) error { _, _, err := l.Leftovers(context.Background()); return err })
 }
 
 func BenchmarkChanged(b *testing.B) {
