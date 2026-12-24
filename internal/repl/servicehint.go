@@ -83,3 +83,10 @@ func (h *replServiceHint) AskQuestion(ctx context.Context, q interaction.Questio
 	}
 	return interaction.Answer{}, agent.ErrNobodyToAsk
 }
+
+func (h *replServiceHint) WatchCheck(ctx context.Context, command string) bool {
+	if w, ok := h.Confirmer.(agent.CheckWatcher); ok {
+		return w.WatchCheck(ctx, command)
+	}
+	return false
+}
