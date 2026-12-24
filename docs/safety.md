@@ -59,7 +59,7 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 - It cannot detect bad code inside a planned file. The diff is your only defense: read it before you run the file.
 - A command can read the whole project, including secrets such as `.env`. Offline it cannot send them, but its output goes to the model, and a command with network can send them anywhere.
 - MCP servers, `web_fetch`, `export_doc` and the file tools run outside it, under their own rules.
-- Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, its unkept files are gone, and the caches can be emptied. There is no limit on CPU, memory or the number of processes, only the command's timeout.
+- Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, all unkept files of the turn are gone, and the caches can be emptied. It is checked while a command runs, when it ends and before the next one, so a very fast command can pass the limit for a moment. There is no limit on CPU, memory or the number of processes, only the command's timeout.
 - `/undo` does not cover `.git`, or what a command did outside the sandbox or over the network.
 
 ## Shell process groups
@@ -96,7 +96,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 Some writes can run code later: build and task files (`Makefile`, `justfile`, `pyproject.toml`, `build.rs`, CI workflows, hooks, `.envrc`), anything under a root `scripts/` directory, `package.json` changes to `scripts`, `bin`, `type` or `main`, and project-relative globs in `safety.extra_sensitive_paths` (case-insensitive). A new file under those paths counts too. The same rule applies to file tools, exports, plans listing such files, and the statically visible write targets of a shell line (redirections, `tee`, `sed -i`, `mv`/`cp`/`ln`/`install`/`truncate`, `dd of=`, and interpreter writes).
 
 - **Never writable:** git metadata (`.git`, a gitdir pointer, `commondir`, git config writes, `git init --template`, `git update-index --chmod`). The agent refuses with "this is git metadata; the user changes it themselves"; reads stay as today.
-- **Confirm separately:** a code-running write gets its own prompt naming the file and reason, after the plan/outside-plan decision. Plan approval and `a` (approve all) do not cover it. With `--yes` or a non-interactive run it is refused and recorded as a tool error.
+- **Confirm separately:** a code-running write gets its own prompt naming the file and reason, after the plan/outside-plan decision. Plan approval and `a` (approve all) do not cover it. Text that looks like a secret is masked in the preview; the prompt then says how many characters are missing, because code can hide there. With `--yes` or a non-interactive run it is refused and recorded as a tool error.
 - Safe writes (source, `go.mod`, README, tests, `.gitignore`, dependency-only `package.json`) keep the normal path. The install note for `npm/pip/go/cargo install` is shown in the preview without blocking.
 
 ## Running a file written earlier in the turn
