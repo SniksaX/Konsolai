@@ -487,7 +487,8 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	// The historical capture and live display writers come first and in this
 	// order, so the captured Result.Output is byte-identical to before; a live
 	// output callback (web page) sits after them and only observes.
-	mw := io.MultiWriter(liveOutputWriters(ctx, []io.Writer{sink.Tee(lim), &cap})...)
+	var tests safety.TestScan
+	mw := io.MultiWriter(liveOutputWriters(ctx, []io.Writer{sink.Tee(lim), &cap, &tests})...)
 
 	code, runErr := a.start(ctx, mw)
 	lim.Flush()
@@ -548,6 +549,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		Meta:        fmt.Sprintf("exit %d", code),
 		HiddenLines: hidden,
 		ExitCode:    &code,
+		NoTests:     tests.None(),
 		ErrorLine:   errorLine,
 	}, nil
 }
