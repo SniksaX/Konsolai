@@ -69,17 +69,18 @@ With `agent.flow: try_first` an act or build turn has no plan to approve. The mo
 **During the turn**
 
 - What `write_file` and `edit_file` change in the project waits in the sandbox too, and every file tool and offline command sees it. A write outside the project folder asks and writes directly, as with a plan.
-- MCP servers and scouts see only your real project. An MCP tool that would write a file in the project is refused.
+- MCP servers and scouts see only your real project. An MCP tool that would write a file in the project is refused, also when nobody can tell where a relative path of its server leads.
 - Git commands that write work until the first change waits, so "create a branch, then fix this" works. After that they are refused; read-only git always works. After you keep the changes, send "commit these changes".
 - A command that needs the network still asks. It sees your project without the waiting changes. It is refused with the reason when it would need or overwrite one of them.
 
-**Before the question** each of these needs its own yes: a file that can run code later, a diff that cannot show everything, a diff above 400 lines (or what no longer fits in 1000 lines for all files), and each new folder that git ignores. A no leaves out only that file. The turn then ends with exit code 6.
+**Before the question** each of these needs its own yes: a file that can run code later, a diff that cannot show everything, a diff above 400 lines (or what no longer fits in 1000 lines for all files), and each new folder that git ignores. A no leaves out only that file. The turn then ends with exit code 6. A yes counts until the file, your own version of it, or the content of the folder changes. The question about a folder also lists what is never copied with it, such as links that lead out of it; the last check does not see those either.
 
 **The last check.** The model names the command that shows best that the result works. Konsolai runs it again, offline, in a new sandbox that holds your project and exactly the files you are about to be asked about, with an empty home and `/tmp`. You see the command, the exit code and the last lines, also when it fails, and which test files this turn changed. Konsolai never writes "tested" on the word of the model.
 
 - The build caches are those from when the turn started, read-only underneath, so this turn cannot fake them and a large project does not build from zero. Earlier turns of this project wrote those caches.
-- You see that it runs and can skip it (Ctrl+C in the terminal, a button on the page). It stops after 10 minutes. In both cases the question says "not rechecked".
+- You see that it runs and can skip it (Ctrl+C in the terminal, a button on the page). A Ctrl+C that comes up to a second after the check does not stop the turn. It stops after 10 minutes. In both cases the question says "not rechecked".
 - A check that ran with network or outside the sandbox is not run again: "ran once with network". It ran without the waiting changes.
+- The same command in two folders counts as two checks. If one of them failed, that one is run again and shown, with its folder.
 - Without any check, or when files changed after it, the question says "not tested since the last edit".
 - A pass only means that this command passed. The model could have changed the test: read the test files that the question names.
 
@@ -95,7 +96,7 @@ With `agent.flow: try_first` an act or build turn has no plan to approve. The mo
 
 If a file you would get has changed in your project meanwhile, nothing is copied, not even the other files, and the question names it. "Change something" then gives the model your version to work on. If another project file changed during the last check, the question says so. The copy itself is all or nothing for anything Konsolai can see before it starts. If the machine stops in the middle, what is already copied has its undo record.
 
-**Limits.** A round ends after the step limit, after 20 minutes of work in a build turn or 5 in an act turn (the time you take to answer does not count), when three steps bring nothing new, or when the same command failed five times with the same result. You then see the reason and the last results, and can keep what is there, go on or drop it. When the sandbox itself is lost, for example at its disk limit, the turn ends and offers the files from before that command as "not tested"; files above 64 MiB in total are not saved.
+**Limits.** A round ends after the step limit, after 20 minutes of work in a build turn or 5 in an act turn (the time you take to answer does not count), when three steps bring nothing new, or when the same command failed five times with the same result. Numbers in the output do not count as a difference, except those of errors, failures, warnings and passed tests. A command that only looks, such as `grep`, does not count. You then see the reason and the last results, and can keep what is there, go on or drop it. When the sandbox itself is lost, for example at its disk limit, the turn ends and offers the files from before that command as "not tested". You can keep them or say what should change; the model then goes on with them in a new sandbox. Files above 64 MiB in total are not saved, and a message says so when anything was lost.
 
 **When it plans first anyway.** With `--yes`, without anyone to ask, without a sandbox, for documents and with `approve: in_plan`, the turn asks for a plan as before and one line says why.
 
