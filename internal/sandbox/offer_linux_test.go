@@ -360,6 +360,63 @@ func TestRecheck(t *testing.T) {
 	})
 }
 
+// A yes to a new folder counts for the files it had, and what a copy leaves out
+// is named before the question and not there for the check.
+func TestPreviewLooksIntoAFolder(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{".gitignore": "deps/\n"})
+		git(t, b.project, "init", "-q")
+		b.run(`mkdir -p deps/x/.git deps/y; echo a > deps/f; ln -s f deps/in; ln -s /etc/hostname deps/out; echo c > deps/x/.git/config; echo k > deps/x/k; mkfifo deps/y/p`)
+		look := func() Entry {
+			t.Helper()
+			p, err := b.l.Preview(context.Background())
+			if err != nil || len(p.Folders) != 1 {
+				t.Fatalf("%+v %v", p, err)
+			}
+			var left, refused []string
+			for _, r := range p.Folders[0].Left {
+				left = append(left, r.Path)
+			}
+			for _, r := range p.Refused {
+				refused = append(refused, r.Path)
+			}
+			want(t, "left out", strings.Join(left, " "), "deps/out deps/x/.git deps/y/p")
+			want(t, "refused", strings.Join(refused, " "), strings.Join(left, " "))
+			return p.Folders[0]
+		}
+		first := look()
+		b.run("cat deps/f")
+		if look().Version != first.Version {
+			t.Error("a look at the folder changed its version")
+		}
+		b.run("echo b > deps/f")
+		if now := look(); now.Files != first.Files || now.Version == first.Version {
+			t.Errorf("another content has the version of the first: %+v", now)
+		}
+		var out bytes.Buffer
+		if _, _, err := b.l.Recheck(context.Background(), Check{Line: "cat deps/in deps/x/k; ls -A deps deps/x deps/y | tr '\\n' ' '", Folders: []string{"deps"}, Out: &out}); err != nil {
+			t.Fatal(err)
+		}
+		want(t, "what the check sees", out.String(), "b\nk\ndeps: f in x y  deps/x: k  deps/y: ")
+	})
+}
+
+// The reason for a question can hold text of the file. It stays on one line and
+// shows what a terminal would obey.
+func TestReasonIsPlainText(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, nil)
+		b.run(`printf '{"scripts":{"a":"x\342\200\256y"},"main":"m.js"}' > package.json`)
+		p, err := b.l.Preview(context.Background())
+		if err != nil || len(p.Offers) != 1 {
+			t.Fatalf("%+v %v", p, err)
+		}
+		if r := p.Offers[0].Reason; strings.ContainsAny(r, "\n\u202e") || !strings.Contains(r, "x<U+202E>y") || !strings.Contains(r, "; main: ") {
+			t.Errorf("reason %q", r)
+		}
+	})
+}
+
 // TestCachesPassToTheNextTurn: a program that starts while a turn ends has a
 // copy of its lock files for a moment. The next turn finds the caches anyway.
 func TestCachesPassToTheNextTurn(t *testing.T) {
