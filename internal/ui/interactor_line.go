@@ -50,11 +50,25 @@ func readPromptLine(ctx context.Context, prompt string, in *bufio.Reader, out io
 	if _, err := io.WriteString(out, prompt); err != nil {
 		return "", err
 	}
-	line, err := in.ReadString('\n')
-	if err != nil && strings.TrimSpace(line) == "" {
-		return "", err
+	type answer struct {
+		line string
+		err  error
 	}
-	return line, nil
+	read := make(chan answer, 1)
+	go func() {
+		line, err := in.ReadString('\n')
+		read <- answer{line, err}
+	}()
+	select {
+	case a := <-read:
+		if a.err != nil && strings.TrimSpace(a.line) == "" {
+			return "", a.err
+		}
+		return a.line, nil
+	case <-ctx.Done():
+		// The turn is over, so nobody else waits for the line.
+		return "", ctx.Err()
+	}
 }
 
 // ttyPath is the terminal of this process. Tests replace it.
