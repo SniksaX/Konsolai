@@ -18,6 +18,8 @@ var noCheck = map[string]bool{
 	"unset": true, "shopt": true, "alias": true, "trap": true, "enable": true, "hash": true, "umask": true, "ulimit": true, "read": true,
 	"for": true, "case": true, "select": true, "function": true, "fi": true, "done": true, "esac": true, "}": true,
 	"test": true, "[": true, "[[": true, "date": true, "seq": true, "env": true, "printenv": true, "which": true, "type": true,
+	"xxd": true, "od": true, "hexdump": true, "nl": true, "tac": true, "rev": true, "fold": true, "column": true, "paste": true, "comm": true, "split": true, "csplit": true, "less": true, "more": true,
+	"base64": true, "base32": true, "expr": true, "tput": true, "clear": true, "reset": true, "locale": true, "mktemp": true, "nproc": true, "sync": true, "code": true,
 	"docker": true, "docker-compose": true, "podman": true, "kubectl": true, "gh": true, "ssh": true, "scp": true, "sftp": true, "systemctl": true,
 }
 
@@ -123,6 +125,7 @@ func (p *shellReader) read(closing byte) {
 	var text strings.Builder
 	var quote []quoteKind
 	open := false
+	params := 0 // the unquoted ${...} that are still open
 	// skip says what the next word is: the target of a redirect.
 	const (
 		argument = iota
@@ -243,6 +246,10 @@ func (p *shellReader) read(closing byte) {
 				case strings.HasPrefix(s[p.i:], "$("):
 					p.i += 2
 					inner(')')
+				case strings.HasPrefix(s[p.i:], "${"):
+					p.plain = p.plain && plainParam(s[p.i:])
+					put('$', quoteDouble)
+					p.i++
 				case s[p.i] == '`':
 					p.i++
 					inner('`')
@@ -260,6 +267,19 @@ func (p *shellReader) read(closing byte) {
 		case next("$("):
 			p.i += 2
 			inner(')')
+		case next("${"):
+			params++
+			put('$', quoteNone)
+			put('{', quoteNone)
+			p.i += 2
+		case params > 0 && c == '}':
+			params--
+			put(c, quoteNone)
+			p.i++
+		case params > 0 && strings.IndexByte(" \t\n<>&", c) >= 0:
+			p.plain = false // bash goes on with the same word
+			put(c, quoteNone)
+			p.i++
 		case next("<("), next(">("):
 			p.i += 2
 			inner(')')
@@ -335,6 +355,31 @@ func (p *shellReader) read(closing byte) {
 	}
 }
 
+// plainParam reports a ${...} at the start of s, inside double quotes, that
+// holds no quote. Bash can read such a quote as the start of a string of its
+// own, so the outer one ends later than it looks. "${ x; }" runs a command.
+func plainParam(s string) bool {
+	if len(s) < 3 || strings.IndexByte(" \t\n|", s[2]) >= 0 {
+		return false
+	}
+	depth := 0
+	for i := range len(s) {
+		switch s[i] {
+		case '"', '\'', '\\':
+			return false
+		case '{':
+			if s[i-1] == '$' {
+				depth++
+			}
+		case '}':
+			if depth--; depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // arithmetic leaves $((...)), which runs no command. One that holds a
 // substitution is not read.
 func (p *shellReader) arithmetic() {
@@ -379,7 +424,75 @@ var changing = map[string]bool{
 }
 
 // ignoring are flags that turn failures into a success, for any program.
-var ignoring = regexp.MustCompile(`^(?:--exit-zero|--issues-exit-code=0|--issues-exit-code|--fail-never|-fn|--ignore-errors|-Dmaven\.test\.(?:failure|error)\.ignore(?:=true)?|--if-present)$`)
+var ignoring = regexp.MustCompile(`^(?:--exit-zero|--issues-exit-code=0|--issues-exit-code|--fail-never|-fn|--ignore-errors|-Dmaven\.test\.(?:failure|error)\.ignore(?:=true)?|--if-present(?:=true)?)$`)
+
+// reMakeFlags is an assignment that make reads as flags.
+var reMakeFlags = regexp.MustCompile(`^(?:GNU)?MAKEFLAGS\+?=(.*)$`)
+
+// setsMakeFlags reports flags for make other than -j and -k: they can ignore
+// failures or run nothing.
+func setsMakeFlags(w quotedWord) bool {
+	m := reMakeFlags.FindStringSubmatch(w.text)
+	return m != nil && strings.Trim(m[1], " -jk0123456789") != ""
+}
+
+// ownFlags are commands that pass their flags to a program of the project.
+var ownFlags = regexp.MustCompile(`^(?:uv run )?(?:\S*/)?(?:go run (?:-\S+ )*(?:\.\S*|\S+\.go)|cargo run (?:.* )?--|(?:(?:python[0-9.]*|node|bun|deno|ruby|php|perl|sh|bash) (?:run )?(?:-\S+ )*)?\S+\.(?:py|[cm]?[jt]sx?|rb|php|pl|sh)) `)
+
+// tellVersion are programs that print their version for -v alone. For others,
+// such as pytest and ctest, it means verbose.
+var tellVersion = regexp.MustCompile(`^(?:node|npm|npx|pnpm|yarn|bun|bunx|deno|tsc|php|ruby|perl|python[0-9.]*|java|javac|gcc|g\+\+|cc|c\+\+|clang|clang\+\+|rustc|cargo|make|gmake|cmake|go|openssl|sqlite3)$`)
+
+// npmKeeps are npm subcommands that change or show the package itself.
+var npmKeeps = map[string]bool{
+	"pkg": true, "version": true, "root": true, "prefix": true, "help": true, "prune": true, "dedupe": true, "ddp": true, "rebuild": true, "rb": true, "set": true, "get": true, "config": true, "link": true,
+}
+
+// asksOnly reports a command that prints a version or a help text, or that only
+// tidies up.
+func asksOnly(words []quotedWord) bool {
+	name := filepath.Base(words[0].text)
+	if len(words) == 2 {
+		switch word := words[1].text; {
+		case tellVersion.MatchString(name) && slices.Contains([]string{"-v", "-V", "-version"}, word),
+			word == "version" && (name == "go" || name == "openssl"),
+			(name == "npm" || name == "pnpm") && (word == "run" || word == "run-script"): // it lists the scripts
+			return true
+		}
+	}
+	if len(words) > 1 && (name == "npm" || name == "pnpm") && npmKeeps[words[1].text] || name == "go" && len(words) > 1 && words[1].text == "help" {
+		return true
+	}
+	if name == "gofmt" || name == "goimports" || name == "gofumpt" {
+		return slices.ContainsFunc(words, func(w quotedWord) bool { return w.text == "-w" })
+	}
+	return words[len(words)-1].text == "--version" || slices.ContainsFunc(words, func(w quotedWord) bool { return w.text == "--help" })
+}
+
+// programName is the name that a program is known by. A path outside the
+// system folders is a script of the project, whatever its last part is.
+func programName(word string) string {
+	if strings.Contains(word, "/") && !systemBinDirs[filepath.Dir(word)] {
+		return word
+	}
+	return filepath.Base(word)
+}
+
+// madeUp reports a command word that the shell puts together, so it can be any
+// program. A variable in front of the last slash only names the folder.
+func madeUp(w quotedWord) bool {
+	if w.text == "[" || w.text == "[[" {
+		return false
+	}
+	last := strings.LastIndexByte(w.text, '/')
+	for i, q := range w.quote {
+		c := w.text[i]
+		if q == quoteNone && strings.IndexByte("{*?[", c) >= 0 && (c != '{' || i == 0 || w.text[i-1] != '$') || q != quoteLiteral && c == '$' && i > last {
+			return true
+		}
+	}
+	return reParamOp.MatchString(w.text)
+}
 
 var shells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "ash": true}
 
@@ -387,14 +500,18 @@ var shells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true
 // may not reach the exit code, also when the command itself is no check.
 func (c shellCommand) check(depth int, last, only bool) (got Check, hides bool) {
 	words := c.words
+	hides = slices.ContainsFunc(words, setsMakeFlags)
 	for {
 		for len(words) > 0 && reAssign.MatchString(words[0].text) {
 			words = words[1:]
 		}
 		if len(words) == 0 {
-			return Check{}, false
+			return Check{}, hides
 		}
-		name := filepath.Base(words[0].text)
+		if madeUp(words[0]) {
+			return Check{Runs: true}, true
+		}
+		name := programName(words[0].text)
 		if hiding[name] {
 			got, _ := shellCommand{words: dropFlags(words[1:], "")}.check(depth+1, true, true)
 			return got, true
@@ -405,7 +522,7 @@ func (c shellCommand) check(depth int, last, only bool) (got Check, hides bool) 
 			words = dropFlags(words[1:], "")
 		case "command", "builtin":
 			if len(words) > 1 && strings.HasPrefix(words[1].text, "-") && strings.ContainsAny(words[1].text, "vV") {
-				return Check{}, false
+				return Check{}, hides
 			}
 			words = dropFlags(words[1:], "")
 		case "exec":
@@ -422,7 +539,22 @@ func (c shellCommand) check(depth int, last, only bool) (got Check, hides bool) 
 			if words = dropFlags(words[1:], "ks"); len(words) > 0 {
 				words = words[1:] // the time
 			}
+		case "taskset":
+			if words = dropFlags(words[1:], ""); len(words) > 0 {
+				words = words[1:] // the processors
+			}
+		case "flock":
+			if words = dropFlags(words[1:], "wE"); len(words) > 0 {
+				words = words[1:] // the lock file
+			}
+			if len(words) > 0 && (words[0].text == "-c" || words[0].text == "--command") {
+				words = asScript(words[1:])
+			}
 		default:
+			if name == "bun" && len(words) > 1 && words[1].text == "exec" {
+				words = asScript(words[2:])
+				continue
+			}
 			got, more := c.program(words, depth, only)
 			return got, hides || more
 		}
@@ -433,14 +565,19 @@ func (c shellCommand) check(depth int, last, only bool) (got Check, hides bool) 
 	}
 }
 
+// asScript is a shell that runs the text in words.
+func asScript(words []quotedWord) []quotedWord {
+	return append([]quotedWord{{text: "sh"}, {text: "-c"}}, words...)
+}
+
 // program is check for a command that starts no other one, except a shell.
 func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Check, hides bool) {
-	name := filepath.Base(words[0].text)
+	name, base := programName(words[0].text), filepath.Base(words[0].text)
 	line := joinWords(words)
 	switch {
 	case changing[name]:
 		return Check{}, true
-	case name == "set":
+	case name == "set" || name == "shopt":
 		for _, w := range words[1:] {
 			if w.text == "noexec" || strings.HasPrefix(w.text, "-") && strings.Contains(w.text, "n") && !strings.HasPrefix(w.text, "--") {
 				hides = true
@@ -460,7 +597,7 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 			}
 		}
 		return Check{}, false
-	case shells[name]:
+	case shells[base]:
 		script, given, ok := shellScript(words[1:])
 		switch {
 		case !ok:
@@ -471,10 +608,14 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 			return Check{Runs: true}, true // its commands are in the text
 		}
 	}
-	if noCheck[name] || IsReadOnlyCommand(line) || NeedsNetwork(line) || setup.MatchString(line) {
+	var plain []string
+	for _, w := range words {
+		plain = append(plain, w.text)
+	}
+	if noCheck[name] || networkPrograms[name] || downloads(plain) || IsReadOnlyCommand(line) || setup.MatchString(line) || asksOnly(words) && !ownFlags.MatchString(line) {
 		return Check{}, false
 	}
-	got = Check{Runs: true, Shown: true, Lists: listsOnly(name, words[1:])}
+	got = Check{Runs: true, Shown: true, Lists: listsOnly(base, words[1:])}
 	for i, w := range words[1:] {
 		got.Shown = got.Shown && !ignoring.MatchString(w.text)
 		// A runner such as uv run or npx can start a shell too.
@@ -484,11 +625,17 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 				got.Shown = got.Shown && ok && inner.Runs && inner.Shown
 			}
 		}
-		if (name == "npx" || name == "npm") && (w.text == "-c" || w.text == "--call") && i+2 < len(words) {
-			got.Shown = got.Shown && readCheck(words[i+2].text, depth+1).Shown
+		if flag, script, given := strings.Cut(w.text, "="); (base == "npx" || base == "npm") && (flag == "-c" || flag == "--call") {
+			if !given && i+2 < len(words) {
+				script = words[i+2].text
+			}
+			got.Shown = got.Shown && readCheck(script, depth+1).Shown
 		}
 	}
-	if (name == "make" || name == "gmake") && hasShortFlag(words[1:], "iqt") {
+	if base == "gofmt" || base == "goimports" || base == "gofumpt" {
+		got.Shown = false // they print the bad files and succeed
+	}
+	if (base == "make" || base == "gmake") && (hasShortFlag(words[1:], "iqtE") || hasLongFlag(words[1:], "--ignore-errors", "--question", "--touch", "--eval")) {
 		got.Shown = false
 	}
 	return got, false
@@ -511,7 +658,8 @@ func shellScript(args []quotedWord) (script string, given, ok bool) {
 		default:
 			command = command || strings.Contains(w, "c")
 			noexec = noexec || strings.Contains(w, "n")
-			if last := w[len(w)-1]; last == 'o' || last == 'O' {
+			// Each of them takes one more word, also in the middle of a group.
+			for range strings.Count(w, "o") + strings.Count(w, "O") {
 				if len(args) > 0 && args[0].text == "noexec" {
 					noexec = true
 				}
@@ -539,9 +687,24 @@ func shellScript(args []quotedWord) (script string, given, ok bool) {
 func listsOnly(name string, args []quotedWord) bool {
 	has := func(flags ...string) bool {
 		return slices.ContainsFunc(args, func(w quotedWord) bool {
-			flag, _, _ := strings.Cut(w.text, "=")
-			return slices.Contains(flags, flag)
+			flag, value, _ := strings.Cut(w.text, "=")
+			return value != "false" && slices.Contains(flags, flag)
 		})
+	}
+	// starts reports the runner tool, also behind npx and the like, with the
+	// word next right after it, or with any when that is empty.
+	starts := func(tool, next string) bool {
+		for i := range len(args) + 1 {
+			word := name
+			if i > 0 {
+				word = filepath.Base(args[i-1].text)
+			}
+			word, _, _ = strings.Cut(word, "@") // the version
+			if word == tool && (next == "" || i < len(args) && args[i].text == next) {
+				return true
+			}
+		}
+		return false
 	}
 	sub := ""
 	if len(args) > 0 {
@@ -549,21 +712,53 @@ func listsOnly(name string, args []quotedWord) bool {
 	}
 	switch name {
 	case "go":
+		// What follows -args is for the tests.
+		if i := slices.IndexFunc(args, func(w quotedWord) bool { return w.text == "-args" || w.text == "--args" }); i >= 0 {
+			args = args[:i]
+		}
 		return sub == "test" && has("-c", "-list", "--list", "-n", "-test.list")
 	case "cargo":
-		return (sub == "test" || sub == "nextest" || sub == "t") && has("--no-run", "--list", "list")
+		return (sub == "test" || sub == "nextest" || sub == "t") && has("--no-run", "--list") || starts("nextest", "list")
 	case "make", "gmake":
-		return has("--dry-run", "--just-print", "--recon") || hasShortFlag(args, "n")
+		return hasLongFlag(args, "--dry-run", "--just-print", "--recon") || hasShortFlag(args, "n")
 	case "ctest":
 		return has("-N", "--show-only")
+	}
+	if starts("playwright", "") && has("--list") || starts("vitest", "list") {
+		return true
 	}
 	return has("--collect-only", "--collectonly", "--co", "--listTests", "--list-tests", "-DskipTests", "-Dmaven.test.skip")
 }
 
+// hasLongFlag also finds a flag that is cut short, which GNU programs accept.
+func hasLongFlag(args []quotedWord, flags ...string) bool {
+	return slices.ContainsFunc(args, func(w quotedWord) bool {
+		name, _, _ := strings.Cut(w.text, "=")
+		return len(name) > 2 && slices.ContainsFunc(flags, func(flag string) bool { return strings.HasPrefix(flag, name) })
+	})
+}
+
 func hasShortFlag(args []quotedWord, letters string) bool {
 	return slices.ContainsFunc(args, func(w quotedWord) bool {
-		return len(w.text) > 1 && w.text[0] == '-' && w.text[1] != '-' && strings.Trim(w.text[1:], "abdeijkmnpqrstwBLRSW0123456789") == "" && strings.ContainsAny(w.text[1:], letters)
+		return len(w.text) > 1 && w.text[0] == '-' && w.text[1] != '-' && strings.Trim(w.text[1:], "abdeijkmnpqrstwBELRSW0123456789") == "" && strings.ContainsAny(w.text[1:], letters)
 	})
+}
+
+// longValued are the long flags with a value of the programs that start another
+// one. Without "=" the next word is the value.
+var longValued = []string{
+	"--kill-after", "--signal", "--adjustment", "--class", "--classdata", "--input", "--output", "--error", "--unset", "--chdir", "--user", "--group", "--host", "--prompt", "--role", "--type",
+	"--close-from", "--server-num", "--server-args", "--auth-file", "--error-file",
+}
+
+// takesNext reports a flag whose value is the next word. valued are the letters
+// of the short ones.
+func takesNext(w, valued string) bool {
+	if strings.HasPrefix(w, "--") {
+		// GNU programs accept a flag that is cut short.
+		return len(w) > 3 && slices.ContainsFunc(longValued, func(f string) bool { return strings.HasPrefix(f, w) })
+	}
+	return valued != "" && strings.IndexAny(w, valued) == len(w)-1
 }
 
 // dropFlags drops leading flags. The letters in valued take the next word when
@@ -575,7 +770,7 @@ func dropFlags(words []quotedWord, valued string) []quotedWord {
 		if w == "--" {
 			break
 		}
-		if len(w) == 2 && strings.IndexByte(valued, w[1]) >= 0 && len(words) > 0 {
+		if takesNext(w, valued) && len(words) > 0 {
 			words = words[1:]
 		}
 	}
@@ -589,7 +784,7 @@ func envCommand(words []quotedWord) (rest []quotedWord, ok bool) {
 		switch {
 		case strings.HasPrefix(w, "-S"), strings.HasPrefix(w, "--split-string"), strings.HasPrefix(w, "-") && strings.HasSuffix(w, "S"):
 			return words[1:], false
-		case w == "-u" || w == "-C":
+		case strings.HasPrefix(w, "-") && takesNext(w, "uC"):
 			words = words[min(2, len(words)):]
 		case strings.HasPrefix(w, "-"), reAssign.MatchString(w):
 			words = words[1:]
