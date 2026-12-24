@@ -115,6 +115,10 @@ func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interacti
 // and lets the policy map cancellation.
 func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	switch q.Kind {
+	case interaction.SensitiveWrite, interaction.RunWrittenFile, interaction.HostCommand:
+		i.forgetTyped() // no setting answers these, and no old key either
+	}
+	switch q.Kind {
 	case interaction.SensitiveWrite:
 		p := i.prompter()
 		d, _, err := p.ConfirmSensitive(q.Title, q.Detail)
