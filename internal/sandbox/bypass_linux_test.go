@@ -158,6 +158,18 @@ mkdir -p $'x\n/.github'; echo n > $'x\n/.github/w.yml'; echo n > $'a\x1b[2K'; ec
 	})
 }
 
+// TestAddedLineIsNoHeader: "++ b/1;" is code, and as an added line it looks
+// like the header of the diff.
+func TestAddedLineIsNoHeader(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{"old.js": "a\n"}, "old.js", "new.js", "ok.js")
+		b.run(`printf '++ b/1;%300sevil()\n' >> old.js; printf '++ b/1; \342\200\256 x\n' > new.js; echo '++ b/1;' > ok.js`)
+		rep := b.keep()
+		want(t, "held", held(rep), "old.js new.js")
+		want(t, "kept", kept(rep), "ok.js")
+	})
+}
+
 // TestDiffNamesEveryChange: some changes have no line of their own.
 func TestDiffNamesEveryChange(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
