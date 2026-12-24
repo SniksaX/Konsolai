@@ -13,12 +13,18 @@ type Install struct {
 	// Folders are the names of the folders it fills, and Locks those of its lock
 	// files.
 	Folders, Locks []string
+	// Again is the command that installs what the lock file lists, or "" for a
+	// package manager without one. A flag of the first command that it cannot do
+	// without is in it.
+	Again string
 }
 
 // installer says what is plain for a package manager. Everything else, also a
 // flag that is not listed, makes the command more than one plain install.
 type installer struct {
 	verbs, locks string
+	// again is the command that installs what the lock file lists.
+	again string
 	// flags stand alone, or with =true or =false. values take a value.
 	flags, values string
 	// urls says that its lock file shows a package that comes from an address, so
@@ -35,20 +41,23 @@ const (
 	pythonFlags  = "-U --upgrade --no-cache-dir --no-deps --pre -q --quiet -v --verbose -y --yes --no-input --no-color --disable-pip-version-check --require-hashes --only-binary --prefer-binary"
 	pythonValues = "-r --requirement -c --constraint -i --index-url --extra-index-url"
 	projectFlags = "--dev --no-dev --frozen --locked --all-extras --all-groups --no-interaction -n --no-ansi --no-root --quiet -q --verbose -v --upgrade -U"
-	projectArgs  = "--group -G --extra -E --with --without --only --index-url --extra-index-url"
+	// againFlags keep the scripts of packages from running, or let npm accept
+	// versions that it refuses without them.
+	againFlags  = "--ignore-scripts --no-scripts --legacy-peer-deps --force -f"
+	projectArgs = "--group -G --extra -E --with --without --only --index-url --extra-index-url"
 )
 
 var installers = map[string]installer{
-	"npm": {verbs: "install i add ci clean-install uninstall un remove rm update up upgrade dedupe prune", locks: "package-lock.json npm-shrinkwrap.json",
+	"npm": {verbs: "install i add ci clean-install uninstall un remove rm update up upgrade dedupe prune", locks: "package-lock.json npm-shrinkwrap.json", again: "npm install",
 		flags: nodeFlags, values: nodeValues + " -w --workspace", urls: true},
-	"pnpm":     {verbs: "install i add uninstall un remove rm update up upgrade dedupe prune", locks: "pnpm-lock.yaml", flags: nodeFlags, values: nodeValues},
-	"yarn":     {verbs: "install add remove upgrade up", locks: "yarn.lock", flags: nodeFlags, values: nodeValues},
-	"bun":      {verbs: "install i add a remove rm update", locks: "bun.lock bun.lockb", flags: nodeFlags + " -d", values: nodeValues},
+	"pnpm":     {verbs: "install i add uninstall un remove rm update up upgrade dedupe prune", locks: "pnpm-lock.yaml", again: "pnpm install", flags: nodeFlags, values: nodeValues},
+	"yarn":     {verbs: "install add remove upgrade up", locks: "yarn.lock", again: "yarn install", flags: nodeFlags, values: nodeValues},
+	"bun":      {verbs: "install i add a remove rm update", locks: "bun.lock bun.lockb", again: "bun install", flags: nodeFlags + " -d", values: nodeValues},
 	"pip":      {verbs: "install uninstall", flags: pythonFlags, values: pythonValues},
 	"pip3":     {verbs: "install uninstall", flags: pythonFlags, values: pythonValues},
-	"uv":       {verbs: "sync add remove", locks: "uv.lock", flags: projectFlags, values: projectArgs},
-	"poetry":   {verbs: "install add remove update", locks: "poetry.lock", flags: projectFlags, values: projectArgs},
-	"composer": {verbs: "install require remove update", locks: "composer.lock", flags: "--no-interaction -n --no-dev --dev --prefer-dist --no-progress --no-scripts --optimize-autoloader -o --no-ansi --quiet -q"},
+	"uv":       {verbs: "sync add remove", locks: "uv.lock", again: "uv sync", flags: projectFlags, values: projectArgs},
+	"poetry":   {verbs: "install add remove update", locks: "poetry.lock", again: "poetry install", flags: projectFlags, values: projectArgs},
+	"composer": {verbs: "install require remove update", locks: "composer.lock", again: "composer install", flags: "--no-interaction -n --no-dev --dev --prefer-dist --no-progress --no-scripts --optimize-autoloader -o --no-ansi --quiet -q"},
 }
 
 var (
@@ -92,7 +101,7 @@ func PlainInstall(cmd string) (Install, bool) {
 	if !known {
 		return Install{}, false
 	}
-	out := Install{Folders: strings.Fields(packageFolders[name]), Locks: strings.Fields(how.locks)}
+	out := Install{Folders: strings.Fields(packageFolders[name]), Locks: strings.Fields(how.locks), Again: how.again}
 	verb, args := "", words[1:]
 	if len(args) > 0 && !strings.HasPrefix(args[0].text, "-") {
 		verb, args = args[0].text, args[1:]
@@ -106,6 +115,9 @@ func PlainInstall(cmd string) (Install, bool) {
 			flag, value, given := strings.Cut(word, "=")
 			switch {
 			case hasName(how.flags, flag) && (!given || reTrueFalse.MatchString(value)):
+				if out.Again != "" && hasName(againFlags, flag) && value != "false" {
+					out.Again += " " + flag
+				}
 			case hasName(how.values, flag):
 				if !given {
 					if i++; i == len(args) || strings.HasPrefix(args[i].text, "-") {
