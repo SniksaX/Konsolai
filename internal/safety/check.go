@@ -23,15 +23,18 @@ func WritesGit(cmd string) bool {
 
 // IsCheck reports a command whose exit code can say something about the
 // project's code: tests, a build, a linter, a script. Looks, edits, git and
-// downloads are none.
+// downloads are none, and what comes before a download only prepares it.
 func IsCheck(cmd string) bool {
 	if IsReadOnlyCommand(cmd) {
 		return false
 	}
+	check := false
 	for _, seg := range SplitSegments(cmd) {
-		if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) && !NeedsNetwork(seg) {
-			return true
+		if NeedsNetwork(seg) {
+			check = false
+		} else if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) {
+			check = true
 		}
 	}
-	return false
+	return check
 }
