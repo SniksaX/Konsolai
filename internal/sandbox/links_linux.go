@@ -63,10 +63,11 @@ type future struct {
 	files   map[string]bool
 	above   map[string]bool // the folders that files need
 	folders []string
+	leave   *leaving
 }
 
-func (l *layer) future(files, folders []string) *future {
-	f := &future{l: l, files: map[string]bool{}, above: map[string]bool{}, folders: folders}
+func (l *layer) future(files, folders []string, leave *leaving) *future {
+	f := &future{l: l, files: map[string]bool{}, above: map[string]bool{}, folders: folders, leave: leave}
 	for _, rel := range files {
 		f.files[rel] = true
 		if kind, _, err := l.look(rel); err != nil || kind != upFile && kind != upLink {
@@ -109,7 +110,7 @@ func (f *future) at(rel string) spot {
 			continue
 		}
 		fi, err := os.Lstat(up)
-		if err != nil || isDeletedMark(fi) {
+		if err != nil || isDeletedMark(fi) || f.leave.out(rel, fi.IsDir()) {
 			return spot{}
 		}
 		target, why, other, err := folderPart(d, up, rel[len(d)+1:], fi)
@@ -213,7 +214,7 @@ func wantsFolder(target string) bool {
 }
 
 // PackageLinks implements Layer.
-func (l *layer) PackageLinks(ctx context.Context, files, folders []string) (kept []string, left []Refusal, err error) {
+func (l *layer) PackageLinks(ctx context.Context, files, folders, without []string) (kept []string, left []Refusal, err error) {
 	if err := l.mu.lock(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -221,7 +222,12 @@ func (l *layer) PackageLinks(ctx context.Context, files, folders []string) (kept
 	if l.gone {
 		return nil, nil, ErrLayerGone
 	}
-	f := l.future(files, folders)
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	leave := l.sortPackages(now).without(without)
+	f := l.future(files, folders, leave)
 	add := func(rel, why string) {
 		if why == "" {
 			kept = append(kept, rel)
@@ -231,7 +237,7 @@ func (l *layer) PackageLinks(ctx context.Context, files, folders []string) (kept
 	}
 	for _, dir := range folders {
 		e := Entry{Path: dir}
-		if err := l.lookIn(ctx, &e); err != nil {
+		if err := l.lookIn(ctx, &e, leave); err != nil {
 			return nil, nil, err
 		}
 		for _, it := range e.links {
@@ -254,7 +260,7 @@ func (l *layer) PackageLinks(ctx context.Context, files, folders []string) (kept
 // writeLinks writes the chosen links of a folder that is in its place already.
 // Each one is checked again against the real files.
 func (l *layer) writeLinks(root *os.Root, c *folderCopy) (failed []Refusal) {
-	now := l.future(nil, nil)
+	now := l.future(nil, nil, nil)
 	for _, it := range c.late {
 		rel := path.Join(c.dir, it.path)
 		err := checkParents(root, rel)
