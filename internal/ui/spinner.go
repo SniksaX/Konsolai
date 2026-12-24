@@ -45,6 +45,10 @@ func PromptOwned() bool { return promptOwned() }
 // PauseLive clears a painted spinner line and blocks spinner paints while a
 // modal prompt owns the terminal.
 func PauseLive() {
+	if liveOwned.Load() || Look() {
+		holdLive()
+		return
+	}
 	if !hookTTY() || spinnerOff.Load() {
 		return
 	}
@@ -188,7 +192,7 @@ func StartAfter(label string, delay time.Duration) func() {
 }
 
 func startLiveAfter(label string, delay time.Duration) *Live {
-	if promptOwned() || !hookTTY() || spinnerOff.Load() {
+	if promptOwned() || liveOwned.Load() || !hookTTY() || spinnerOff.Load() {
 		return &Live{}
 	}
 	s := &spinner{
@@ -277,7 +281,7 @@ func (s *spinner) Stop() {
 
 // ResetDisplay clears a leftover spinner line and shows the cursor.
 func ResetDisplay() {
-	if !hookTTY() || spinnerOff.Load() {
+	if liveOwned.Load() || !hookTTY() || spinnerOff.Load() {
 		return
 	}
 	outMu.Lock()
@@ -298,7 +302,7 @@ func BeforeOutput() {
 // aboveSpinner runs print, which writes whole lines, while no spinner paints. A
 // spinner that is shown goes to the next free line.
 func aboveSpinner(print func()) {
-	tty := hookTTY() && !spinnerOff.Load()
+	tty := hookTTY() && !spinnerOff.Load() && !liveOwned.Load()
 	outMu.Lock()
 	defer outMu.Unlock()
 	if tty && !promptOwned() {
