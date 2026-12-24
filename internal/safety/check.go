@@ -11,6 +11,16 @@ var noCheck = map[string]bool{
 	"docker": true, "docker-compose": true, "podman": true, "kubectl": true, "gh": true, "ssh": true, "scp": true, "sftp": true, "systemctl": true,
 }
 
+// WritesGit reports a git command that can change the repository.
+func WritesGit(cmd string) bool {
+	for _, seg := range SplitSegments(cmd) {
+		if SegmentBinary(seg) == "git" && !IsReadOnlyCommand(seg) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsCheck reports a command whose exit code can say something about the
 // project's code: tests, a build, a linter, a script. Looks, edits, git and
 // downloads are none.
