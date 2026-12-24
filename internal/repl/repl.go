@@ -446,7 +446,7 @@ func Run(ctx context.Context, cfg Config) int {
 			line = st.mode.Hist.Format() + line
 			st.mode.Hist.Clear()
 		}
-		turnCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+		turnCtx, cancel := ui.InterruptContext(ctx)
 		st.mu.Lock()
 		st.cancel = cancel
 		turnID, turnCwd, resumeIdle := st.id, st.cwd, st.resumeIdle
