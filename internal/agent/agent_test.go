@@ -307,6 +307,13 @@ func testRun(ctx context.Context, cfg Config, system, task string) error {
 func setupCfg(t *testing.T, replies []llm.Message, confirm Confirmer, extra Config) (string, *replay, error) {
 	t.Helper()
 	root := t.TempDir()
+	rep, err := runIn(t, root, replies, confirm, extra)
+	return root, rep, err
+}
+
+// runIn is setupCfg for a project the test has prepared.
+func runIn(t *testing.T, root string, replies []llm.Message, confirm Confirmer, extra Config) (*replay, error) {
+	t.Helper()
 	g, err := safety.New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +347,7 @@ func setupCfg(t *testing.T, replies []llm.Message, confirm Confirmer, extra Conf
 		extra.MaxSteps = 15
 	}
 	err = testRun(context.Background(), extra, "sys", "do the task")
-	return root, rep, err
+	return rep, err
 }
 
 func TestPlanGateBlocksMutating(t *testing.T) {
