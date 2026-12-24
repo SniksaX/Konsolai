@@ -22,6 +22,10 @@ type TestScan struct {
 	// files are the files that node counts as one test each because they hold
 	// none. unittest is the last "Ran N tests".
 	files, unittest int
+	// suites are the names that node announced as a suite, for those that look
+	// like a file. unitRan says that a progress line of unittest shows a test.
+	suites  map[string]bool
+	unitRan bool
 }
 
 // maxTestLine bounds one line. The words stand near its start.
@@ -31,37 +35,47 @@ var (
 	reANSI  = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 	reLevel = regexp.MustCompile(`^\[(?:INFO|WARNING|ERROR)\] `)
 	// reWords spares the other lines the rest.
-	reWords = regexp.MustCompile(`(?i)test|spec|example|pass|fail|ok|skip|pending|runs|bench|\.\.0|deselected|successful|collected`)
+	reWords = regexp.MustCompile(`(?i)test|spec|example|pass|fail|ok|skip|pending|runs|bench|\.\.0|deselected|successful|collected|coverage|flaky|▶|^[.sFExu]+$`)
 
 	reNoTests = regexp.MustCompile(`(?i)\[no test files\]|\bno tests? to run\b|\bno tests? ran\b|\bnotests\b` +
 		`|\bno (?:tests?|specs|examples) (?:was |were )?(?:found|collected|executed|run|selected|specified)\b|\bno test (?:files?|modules?|suites?) (?:was |were )?found\b` +
-		`|\bno test is available\b|\bcould(?:n't| not) find any (?:files to test|tests)\b|:\S*test\S* no-source\b|\btests are skipped\b` +
-		`|\bcollected 0 items\b|^[\s=]*\d+(?:/\d+)? tests? collected\b|^1\.\.0\b|\b0 test files matching\b|\bmatched 0 tests\b|\bran 0 (?:tests|of \d+ specs)\b`)
+		`|\bno test is available\b|\bcould(?:n't| not) find any (?:files to test|tests)\b|:\S*test no-source\b|\btests are skipped\b` +
+		`|\bcollected 0 items\b|^[\s=]*\d+(?:/\d+)? tests? collected\b|^1\.\.0\b|\b0 test files matching\b|\bmatched 0 tests\b|\bran 0 (?:tests|of \d+ specs)\b` +
+		`|\[  PASSED  \] 0 tests\b|(?:^\t\S+\t\t|"Output":"\\t[^\s"\\]+\\t\\t)coverage: 0\.0% of statements\b`)
 
 	// reSuites are lines that count files, not tests.
 	reSuites = regexp.MustCompile(`(?i)^\s*(?:test suites|test files|suites)\b`)
-	reOnly   = regexp.MustCompile(`(?i)^[\s=]*(?:tests:?\s+)?(?:\d+ (?:skipped|skip|deselected|pending|todo|warnings?)(?:, )?)+(?:\s*\(\d+\)|, \d+ total|\s*\d+ total| in [\d.]+m?s)?[\s=]*$`)
+	reOnly   = regexp.MustCompile(`(?i)^[\s=]*(?:tests:?\s+)?(?:\d+ (?:skipped|skip|deselected|pending|todo|warnings?)(?:, | \| )?)+(?:\s*\(\d+\)|, \d+ total|\s*\d+ total| in [\d.]+m?s)?[\s=]*$`)
 	reZero   = regexp.MustCompile(`(?i)^\s*tests:?\s+0 total\b`)
 
 	// "3 passed", "3 tests passed" and "pass 3", "Passed: 3".
-	reCount = regexp.MustCompile(`(?i)(?:^|[^\w.])(\d+) (?:tests? |specs? )?(passed|passing|pass|successful|succeeded|failed|failing|fail)\b`)
+	reCount = regexp.MustCompile(`(?i)(?:^|[^\w.])(\d+) (?:tests? |specs? )?(passed|passing|pass|successful|succeeded|failed|failing|fail|flaky)\b`)
 	reNamed = regexp.MustCompile(`(?i)(?:^\s*[#ℹ] |[\s,])(pass|passed|fail|failed)(?:: *| )(\d+)\b`)
 	// "3 tests, 1 failure", "Tests run: 3, Failures: 1", "OK (3 tests, ...)".
-	reTotal   = regexp.MustCompile(`(?i)^\s*(?:ok \(|(?:tests run|tests): *|files=\d+, tests=|[#ℹ] tests |(?:\S+ )*?executed |ran )?(\d+)(?: tests?| examples?| runs| of \d+ specs)?,? *(?:$|\S)`)
-	reTotalOf = regexp.MustCompile(`(?i)^\s*(?:ok \(\d+ tests?|tests run: *\d+,|tests: *\d+, |files=\d+, tests=\d+|[#ℹ] tests \d+|.*\bexecuted \d+ tests?,|ran \d+ of \d+ specs|\d+ (?:tests?|examples?|runs), )`)
+	reTotal   = regexp.MustCompile(`(?i)^\s*(?:ok \(|(?:tests run|tests): *|files=\d+, tests=|[#ℹ] tests |(?:\S+ )*?(?:executed |test run with )|ran |done (?:\d+ runs, )?)?(\d+)(?: tests?| examples?| runs| of \d+ specs)?,? *(?:$|\S)`)
+	reTotalOf = regexp.MustCompile(`(?i)^\s*(?:ok \(\d+ tests?|tests run: *\d+,|tests: *\d+, |files=\d+, tests=\d+|[#ℹ] tests \d+|.*\bexecuted \d+ tests?,|ran \d+ of \d+ specs|.*\btest run with \d+ tests?\b|done (?:\d+ runs, )?\d+ tests?\b|\d+ (?:tests?|examples?|runs|doctests?|property|properties), )`)
+	// reMore are the other kinds of tests in a total of ExUnit.
+	reMore    = regexp.MustCompile(`, (\d+) (?:tests?|property|properties)\b`)
 	reSkipped = regexp.MustCompile(`(?i)(?:skipped|incomplete): *(\d+)|(\d+) (?:skipped|skips|pending|excluded|ignored)\b`)
-	reDone    = regexp.MustCompile(`(?i)\btests failed out of [1-9]|\[  PASSED  \] [1-9]\d* tests?|\ball tests (?:passed|successful)\b|^> Task :\S*test$`)
+	reDone    = regexp.MustCompile(`(?i)\[  (?:PASSED|FAILED)  \] [1-9]\d* tests?|\ball tests (?:passed|successful)\b|^> Task :\S*test(?: UP-TO-DATE| FROM-CACHE)?$`)
 
+	// reCTest is the result of one test of ctest. Its total also counts the skipped ones.
+	reCTest     = regexp.MustCompile(`^\s*\d+/\d+ Test\s+#\d+: `)
+	reCTestNone = regexp.MustCompile(`\*\*\*(?:Skipped|Not Run)\b`)
 	reGoOK      = regexp.MustCompile(`^ok  \t\S+\t`)
-	reGoFail    = regexp.MustCompile(`^FAIL\t\S+\t`)
+	reGoFail    = regexp.MustCompile(`^FAIL\t\S+\t[\d.]+s|"Output":"FAIL\\t[^\s"\\]+\\t[\d.]+s`)
 	reGoVerdict = regexp.MustCompile(`^\s*--- (PASS|FAIL|SKIP|BENCH): |"Action":"(pass|fail|skip)".*"Test":"`)
+	// reGoPrinted is a verdict behind the text of a test that ends no line.
+	reGoPrinted = regexp.MustCompile(`--- (?:PASS|FAIL|SKIP|BENCH): \S+ \([\d.]+s\)$`)
 	reGoBench   = regexp.MustCompile(`^Benchmark\S+\s+\d+\s`)
 	reTAP       = regexp.MustCompile(`^\s*(?:not )?ok \d+\b`)
 	reTAPSkip   = regexp.MustCompile(`(?i)# (?:skip|todo)\b`)
 	// reNodeFile is a file that node lists as a test because it has none.
-	reNodeFile  = regexp.MustCompile(`^(?:✔|ok \d+ -) \S+\.[cm]?[jt]sx?(?: \([\d.]+ms\))?$`)
+	reNodeFile  = regexp.MustCompile(`^(?:✔|ok \d+ -) (\S+\.[cm]?[jt]sx?)(?: \([\d.]+ms\))?$`)
+	reNodeSuite = regexp.MustCompile(`^▶ (\S+\.[cm]?[jt]sx?)$`)
 	reUnittest  = regexp.MustCompile(`^Ran (\d+) tests? in `)
 	reUnitSkips = regexp.MustCompile(`^OK \(.*?\bskipped=(\d+)`)
+	reUnitRan   = regexp.MustCompile(`^[.sFExu]*[.FExu][.sFExu]*$|\.\.\. (?:ok|expected failure)$`)
 )
 
 // Write takes the next part of the output.
@@ -96,8 +110,12 @@ func (t *TestScan) None() bool {
 }
 
 func (t *TestScan) end() {
-	if reWords.Match(t.line) {
-		line := bytes.TrimRight(reANSI.ReplaceAll(t.line, nil), " \t")
+	line := t.line
+	if bytes.IndexByte(line, '\x1b') >= 0 {
+		line = reANSI.ReplaceAll(line, nil)
+	}
+	if reWords.Match(line) {
+		line = bytes.TrimRight(line, " \t")
 		t.read(string(reLevel.ReplaceAll(line, nil)))
 	}
 	t.line = t.line[:0]
@@ -112,6 +130,9 @@ func (t *TestScan) count(ran bool) {
 }
 
 func (t *TestScan) read(line string) {
+	if at := reGoPrinted.FindStringIndex(line); at != nil {
+		line = line[at[0]:]
+	}
 	switch m := reGoVerdict.FindStringSubmatch(line); {
 	case m != nil:
 		if m[1] == "SKIP" || m[2] == "skip" {
@@ -126,6 +147,9 @@ func (t *TestScan) read(line string) {
 	case reGoBench.MatchString(line):
 		t.tests++
 		return
+	case reCTest.MatchString(line):
+		t.count(!reCTestNone.MatchString(line))
+		return
 	case reNoTests.MatchString(line), reZero.MatchString(line), reOnly.MatchString(line):
 		t.none++
 		return
@@ -135,9 +159,7 @@ func (t *TestScan) read(line string) {
 		t.tests, t.skips = 0, 0
 		return
 	case reGoFail.MatchString(line):
-		if t.tests > 0 { // else it did not build
-			t.ran++
-		}
+		t.ran++ // one that does not build has no time
 		t.tests, t.skips = 0, 0
 		return
 	case reDone.MatchString(line):
@@ -145,8 +167,19 @@ func (t *TestScan) read(line string) {
 		return
 	case reSuites.MatchString(line):
 		return
+	case reNodeSuite.MatchString(line):
+		if t.suites == nil {
+			t.suites = map[string]bool{}
+		}
+		t.suites[reNodeSuite.FindStringSubmatch(line)[1]] = true
+		return
 	case reNodeFile.MatchString(line):
-		t.files++
+		if !t.suites[reNodeFile.FindStringSubmatch(line)[1]] {
+			t.files++
+		}
+		return
+	case reUnitRan.MatchString(line):
+		t.unitRan = true
 		return
 	case reTAP.MatchString(line):
 		t.count(!reTAPSkip.MatchString(line))
@@ -158,17 +191,21 @@ func (t *TestScan) read(line string) {
 		return
 	}
 	if m := reUnitSkips.FindStringSubmatch(line); m != nil && t.unittest > 0 {
-		if number(m[1]) >= t.unittest {
+		// A skipped class is in this number and not in the other one.
+		if number(m[1]) >= t.unittest && !t.unitRan {
 			t.ran--
 			t.none++
 		}
-		t.unittest = 0
+		t.unittest, t.unitRan = 0, false
 		return
 	}
 	if reTotalOf.MatchString(line) {
 		n := 0
-		if m := reTotal.FindStringSubmatch(line); m != nil {
-			n = number(m[1])
+		if m := reTotal.FindStringSubmatchIndex(line); m != nil {
+			n = number(line[m[2]:m[3]])
+			for _, more := range reMore.FindAllStringSubmatch(line[m[3]:], -1) {
+				n += number(more[1])
+			}
 		}
 		for _, m := range reSkipped.FindAllStringSubmatch(line, -1) {
 			n -= number(m[1] + m[2])
