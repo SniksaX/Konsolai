@@ -540,6 +540,24 @@ func TestTurnCommandsSeeOtherTools(t *testing.T) {
 	}
 }
 
+// A command with network does not see what waits in the sandbox. It is refused
+// before anything runs when it names such a file, and its files are not taken
+// when it writes one anyway.
+func TestTurnNetworkCommandKeepsWhatWaits(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.run(sh("s1", "echo draft > notes.txt"),
+		shNeeds("s2", "cp notes.txt sent.txt", "network"),
+		shNeeds("s3", `python3 -c "open('no'+'tes.txt','w').write('new')"`, "network"),
+		sh("s4", "cat notes.txt | sed 's/^/still /'"))
+	m := b.model()
+	has(t, "the model's messages", m, "could need or overwrite notes.txt", "Nothing ran and nothing was lost", "files that wait in the sandbox: notes.txt", "still draft")
+	if k := b.user.kinds(); k != "host_command keep_files" {
+		t.Errorf("asked: %s", k)
+	}
+	b.want("notes.txt", "draft\n")
+	b.want("sent.txt", "(none)")
+}
+
 // The question about access also says that the command runs a file written in
 // this turn, and it is asked once.
 func TestTurnNamesWrittenFilesInTheQuestion(t *testing.T) {
