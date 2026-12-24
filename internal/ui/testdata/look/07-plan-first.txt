@@ -1,0 +1,25 @@
+› The upload test fails about one run in twenty. Find the race and fix it.
+
+ ✓ Read 6 files
+ ✓ Search                armRetry                                                  4 hits
+
+ The retry timer can start before the first send is recorded, so a fast failure arms two timers.
+
+╭─ Run this plan? ──────────────────────────────────────────────────────── 2 edits, 1 command ─╮
+│                                                                                              │
+│  1  edit  internal/upload/worker.go             arm the timer after the outcome              │
+│  2  edit  internal/upload/upload_test.go        fail when two timers are armed               │
+│  3  run   go test ./internal/upload -count=20                                                │
+│                                                                                              │
+│  Linux keeps every command inside this plan. Any other file it changes stays out             │
+│  of your project until you say yes at the end.                                               │
+│                                                                                              │
+╰─ y run it · a run it and stop asking · n reject · q stop ────────────────────────────────────╯
+
+ ✓ Plan approved
+
+ ✓ 1  edit  internal/upload/worker.go
+ ⠋ 2  edit  internal/upload/upload_test.go
+   3  run   go test ./internal/upload -count=20
+
+ Running the plan   1 of 3 · 9s                                                     ctrl+c stops
