@@ -657,6 +657,9 @@ function KeepFilesCard({
 /** More files than this start folded, so that the buttons stay near. */
 const OPEN_DIFFS = 5;
 
+/** What was typed at one review question, while another view hides the card. */
+let reviewDraft = { id: "", typing: false, text: "" };
+
 /**
  * ReviewCard is the one question at the end of a turn that worked first: what
  * changed, what the last check said, and what happens now.
@@ -671,8 +674,12 @@ function ReviewCard({
   readonly onAnswer: (decision: Decision, text?: string) => void;
 }): React.ReactElement {
   const safe = readQuestionLoose(question);
-  const [typing, setTyping] = React.useState(false);
-  const [draft, setDraft] = React.useState("");
+  const id = question.question_id;
+  const [typing, setTyping] = React.useState(reviewDraft.id === id && reviewDraft.typing);
+  const [draft, setDraft] = React.useState(reviewDraft.id === id ? reviewDraft.text : "");
+  React.useEffect(() => {
+    reviewDraft = { id, typing, text: draft };
+  }, [id, typing, draft]);
   const field = React.useRef<HTMLTextAreaElement>(null);
   React.useEffect(() => {
     if (typing) {
