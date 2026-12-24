@@ -212,6 +212,41 @@ func notSystem(programs []string) string {
 // AccessQuestion is what the user must agree to before Run, or "".
 func (a *shellAction) AccessQuestion() string { return a.ask }
 
+// ShellRun says where a command ran, so that the last check of a turn can run
+// again.
+type ShellRun struct {
+	// Place is InSandbox, WithNetwork or OnHost.
+	Place     string
+	Line, Dir string
+	// Scratch says that it ran in the scratch folder, not in the project.
+	Scratch bool
+}
+
+const (
+	InSandbox   = "sandbox"
+	WithNetwork = "network"
+	OnHost      = "host"
+)
+
+// Ran is where the command runs.
+func (a *shellAction) Ran() ShellRun {
+	r := ShellRun{Place: OnHost, Scratch: a.cwd == boxScratch}
+	switch a.place {
+	case inBox, asGit:
+		r.Place = InSandbox
+	case withNetwork:
+		r.Place = WithNetwork
+	}
+	if a.guard != nil {
+		r.Line, r.Dir = a.boxLine(), a.guard.Base()
+	}
+	return r
+}
+
+// Waits reports that the command only changes the sandbox, and that the user
+// decides about it at the end of the turn.
+func (a *shellAction) Waits() bool { return a.place == inBox && a.box.TryFirst }
+
 // Offline reports a command without any network, so a failed connection says
 // nothing about the service.
 func (a *shellAction) Offline() bool { return a.place == inBox || a.place == asGit }
@@ -312,6 +347,9 @@ var offlineSigns = []string{
 	"getaddrinfo", "no address associated with hostname", "connection refused", "econnrefused", "could not connect to server", "failed to connect to", "server misbehaving",
 }
 
+// OfflineNote starts the note under a command that failed without network.
+const OfflineNote = "note: this command had no network, not even localhost"
+
 // offlineNote tells the model why a connection failed.
 func (a *shellAction) offlineNote(output string) string {
 	low := strings.ToLower(output)
@@ -322,7 +360,7 @@ func (a *shellAction) offlineNote(output string) string {
 		if a.box.BoxOnly {
 			return "\nnote: the sandbox has no network, not even localhost."
 		}
-		return "\nnote: this command had no network, not even localhost. If it needs one, call run_shell again with \"needs\": \"network\". The user is asked."
+		return "\n" + OfflineNote + ". If it needs one, call run_shell again with \"needs\": \"network\". The user is asked."
 	}
 	return ""
 }
