@@ -21,6 +21,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
+	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -1665,9 +1666,10 @@ func newestCheck(checks []store.ActionRow, cwd string, failedOnly bool) (string,
 }
 
 // displayCheckCommand shortens a command for the reason: the workspace root is
-// ".", the home directory "~", one line and a short cap (display only).
+// ".", the home directory "~", one line and a short cap (display only). Secrets
+// are masked first: the reason is stored, and a cut one no longer looks like one.
 func displayCheckCommand(cmd, cwd string) string {
-	cmd = strings.TrimSpace(cmd)
+	cmd = strings.TrimSpace(redact.String(cmd))
 	if cwd != "" {
 		if clean := filepath.Clean(cwd); clean != "" && clean != "/" {
 			cmd = strings.ReplaceAll(cmd, clean, ".")
