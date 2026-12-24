@@ -47,6 +47,13 @@ func TestTypedAheadAnswersNoFileQuestion(t *testing.T) {
 	r := rd.(*rlReader)
 	ui.SetTerminalKeys(r.ReadKey, r.DropKeys)
 	t.Cleanup(func() { ui.SetKeyReader(nil) })
+	for look, quit := range map[bool]string{true: "stop", false: "uit"} {
+		typedAhead(t, look, quit, r, screen)
+	}
+}
+
+func typedAhead(t *testing.T, look bool, quit string, r *rlReader, screen *os.File) {
+	defer ui.SetLook(look)()
 	for name, typed := range map[string]func(){
 		"in the terminal": func() { _, _ = io.WriteString(screen, "yes please\n"); time.Sleep(50 * time.Millisecond) },
 		"in readline":     func() { r.sh.Keys.Feed(false, []rune("yes please\r")...) },
@@ -70,9 +77,9 @@ func TestTypedAheadAnswersNoFileQuestion(t *testing.T) {
 			},
 		} {
 			typed()
-			w := &typeWhen{keys: screen, text: "uit"}
+			w := &typeWhen{keys: screen, text: quit}
 			if got, err := ask(ui.NewInteractor(ui.InteractorOptions{Out: w, Err: w})); err != nil || got != interaction.Reject {
-				t.Errorf("%s, %s: %v %v", kind, name, got, err)
+				t.Errorf("look %v, %s, %s: %v %v", look, kind, name, got, err)
 			}
 		}
 	}
