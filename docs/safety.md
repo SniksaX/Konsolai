@@ -69,7 +69,7 @@ With `agent.flow: try_first` an act or build turn has no plan to approve. The mo
 **During the turn**
 
 - What `write_file` and `edit_file` change in the project waits in the sandbox too, and every file tool and offline command sees it. A write outside the project folder asks and writes directly, as with a plan.
-- MCP servers and scouts see only your real project. An MCP tool that would write a file in the project is refused, also when nobody can tell where a relative path of its server leads.
+- MCP servers and scouts see only your real project. An MCP tool that would write a file in the project is refused, also when nobody can tell where a relative path of its server leads. A server that is reached over the network on another machine is not concerned.
 - Git commands that write work until the first change waits, so "create a branch, then fix this" works. After that they are refused; read-only git always works. After you keep the changes, send "commit these changes".
 - A command that needs the network still asks. It sees your project without the waiting changes. It is refused with the reason when it would need or overwrite one of them.
 
