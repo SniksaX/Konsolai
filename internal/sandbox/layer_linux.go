@@ -166,6 +166,13 @@ func lockFile(p string, how int) (*os.File, error) {
 	return f, nil
 }
 
+// release ends a lock at once. A program that starts at this moment holds a copy
+// of every open file for an instant, so closing alone can leave the lock taken.
+func release(f *os.File) {
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	_ = f.Close()
+}
+
 func waitLock(ctx context.Context, p string) (*os.File, error) {
 	for {
 		f, err := tryLock(p)
@@ -208,7 +215,7 @@ func sweep(state, prefix string) {
 			continue
 		}
 		_ = removeTree(dir)
-		lock.Close()
+		release(lock)
 	}
 }
 
@@ -225,12 +232,12 @@ func (l *layer) Close() error {
 			if lockErr != nil {
 				continue // another Konsolai uses it
 			}
-			defer lock.Close()
+			defer release(lock)
 		}
 		err = errors.Join(err, removeTree(dir))
 	}
 	for _, f := range l.locks {
-		f.Close()
+		release(f)
 	}
 	l.locks = nil
 	return err
@@ -433,7 +440,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 		return Outcome{}, err
 	}
 	if sharedLock != nil {
-		defer sharedLock.Close()
+		defer release(sharedLock)
 	}
 	bin, args := l.e.tools.bwrap, l.args(c, overlays)
 	if l.method == methodUnshare {
