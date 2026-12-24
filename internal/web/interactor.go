@@ -16,9 +16,11 @@ import (
 // version-stamped envelope every event frame carries, so the browser's SSE
 // parser (which rejects a frame without "version") accepts a pending question.
 // The inner object is the question payload itself.
-func questionFrame(payload []byte) []byte {
+func questionFrame(payload []byte) []byte { return webFrame("question", payload) }
+
+func webFrame(typ string, payload []byte) []byte {
 	env, err := json.Marshal(map[string]any{
-		"version": event.Version, "type": "question", "data": json.RawMessage(payload),
+		"version": event.Version, "type": typ, "data": json.RawMessage(payload),
 	})
 	if err != nil {
 		return payload
@@ -118,16 +120,31 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	return 204, ""
 }
 
+// goesOn reports a question after which the same turn can work for a long time.
+// Every open page then hears that it ended.
+func goesOn(q interaction.Question) bool {
+	return q.Kind == interaction.CheckRunning || q.Kind == interaction.KeepFiles && len(q.Options) == 0
+}
+
 // dropQuestion ends a question. It shows the real text of files and commands,
 // also of secrets, so the frame that stays for a replay loses it.
 func (lt *liveTurn) dropQuestion(id string) {
 	lt.mu.Lock()
-	defer lt.mu.Unlock()
 	p := lt.pending[id]
 	delete(lt.pending, id)
 	if p == nil {
+		lt.mu.Unlock()
 		return
 	}
+	defer func() {
+		var subs []chan struct{}
+		if goesOn(p.q) {
+			payload, _ := json.Marshal(map[string]string{"question_id": id})
+			subs = lt.appendLocked("question_ended", webFrame("question_ended", payload))
+		}
+		lt.mu.Unlock()
+		notifySubs(subs)
+	}()
 	for i := range lt.frames {
 		if lt.frames[i].id == p.frame {
 			gone := *p
