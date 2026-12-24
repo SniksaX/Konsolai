@@ -202,6 +202,7 @@ data: <event JSON as internal/event.Marshal>
 event: question
 data: {"version":1,"type":"question","data":{"question_id":"…","kind":"plan_approval","title":"…","detail":"…","choices":[{"label":"…","decision":"approve"}]}}
 ```
+When the last check of a turn that worked first is over, or its last question was answered in any tab, `event: question_ended` with `{"question_id":"…"}` follows, because the same turn can go on for a long time. The other questions have no such frame.
 The remote-model and private MCP-server confirmations reach the page the same way, as `remote_confirm` and `mcp_private` questions; their answers are remembered by the process runtime.
 `turn_started` names the session the turn belongs to:
 ```
