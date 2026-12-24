@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 type finishTool struct {
@@ -67,6 +68,24 @@ func (a *finishAction) Kind() ActionKind { return Final }
 
 // CheckCommand is the command that the call names as the turn's check.
 func (a *finishAction) CheckCommand() string { return a.check }
+
+// CheckPlace splits the check that finish names as run_shell splits a command:
+// the command without a leading cd, and the folder that it runs in. folder is
+// empty when the check names none.
+func CheckPlace(guard *safety.Guard, check string) (cmd, folder string) {
+	cmd, dir, ok := rewriteLeadingCD(strings.TrimSpace(check), "")
+	switch {
+	case !ok:
+		return cmd, ""
+	case dir == ScratchCwd:
+		return cmd, boxScratch
+	case guard != nil:
+		if abs, err := guard.ResolvePath(dir); err == nil {
+			return cmd, abs
+		}
+	}
+	return cmd, dir
+}
 
 func (a *finishAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
