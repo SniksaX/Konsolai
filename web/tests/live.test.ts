@@ -101,6 +101,7 @@ test("reduceLive: every known frame type is accepted", () => {
     reasoning_delta: { delta: "thinking about it" },
     plan_progress: { step: 1, status: "in_progress" },
     question: QUESTION,
+    question_ended: { question_id: "q0" },
     context_reset: { reason: "stream restarted" },
     stream_closed: { reason: "turn_ended" },
   };
