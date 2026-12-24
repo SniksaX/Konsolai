@@ -80,8 +80,8 @@ func (r commandRun) doubt() string {
 // cutOutput is what is said about a run whose "| tail" shows no test.
 const cutOutput = "only the end of its output was seen, so nobody saw whether tests ran"
 
-// checked says in words how a check ended.
-func checked(exit int, noTests, toFile, cut bool) string {
+// howEnded says in words how a check ended.
+func howEnded(exit int, noTests, toFile, cut bool) string {
 	switch {
 	case exit != 0 && noTests:
 		return "FAILED, no tests ran"
