@@ -71,12 +71,17 @@ var (
 
 // PlainInstall reads a command that does one thing: a package manager installs,
 // updates or removes packages in the folder it runs in. Nothing else is in the
-// line, no variable, pipe or second command, and no flag that sends the packages
-// elsewhere or runs another program.
+// line, no variable or second command, and no flag that sends the packages
+// elsewhere or runs another program. The only pipe is a reTail at the end.
 func PlainInstall(cmd string) (Install, bool) {
 	cmd = strings.TrimSpace(cmd)
 	if strings.ContainsAny(cmd, "\n\r") {
 		return Install{}, false
+	}
+	if i := strings.LastIndexByte(cmd, '|'); i >= 0 {
+		if _, size := cutTail(cmd[i:]); size > 0 && i+size == len(cmd) {
+			cmd = strings.TrimSpace(cmd[:i])
+		}
 	}
 	words, ok := quotedWords(cmd)
 	if !ok || len(words) == 0 {
