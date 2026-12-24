@@ -124,7 +124,7 @@ func fallbackChangeBullets(changes []store.FileChangeRow, workspace string) []st
 			bullets = append(bullets, fmt.Sprintf("- `%s` new folder, %d files", path, files))
 			continue
 		}
-		added, removed := fallbackDiffCounts(change.Diff)
+		added, removed := diffLineCounts(change.Diff)
 		bullets = append(bullets, fmt.Sprintf("- `%s` +%d −%d", path, added, removed))
 	}
 	return bullets
@@ -151,22 +151,6 @@ func fallbackVerificationBullets(actions []store.ActionRow, workspace string) []
 		bullets = append(bullets, fmt.Sprintf("- `%s` (exit %d)", command, *action.ExitCode))
 	}
 	return bullets
-}
-
-// fallbackDiffCounts counts the added/removed lines of one stored unified diff.
-// Header lines (+++ / ---) are not changes; an empty diff counts as +0 −0.
-func fallbackDiffCounts(diff string) (added, removed int) {
-	for _, line := range strings.Split(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
-			continue
-		case strings.HasPrefix(line, "+"):
-			added++
-		case strings.HasPrefix(line, "-"):
-			removed++
-		}
-	}
-	return added, removed
 }
 
 // fallbackDisplayPath makes a stored path safe to show: workspace-relative when
