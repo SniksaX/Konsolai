@@ -62,6 +62,45 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 - Disk use is limited: 2 GiB per turn, 4 GiB for the project's caches, and at least 1 GiB must stay free. A command over the limit is stopped, all unkept files of the turn are gone, and the caches can be emptied. It is checked while a command runs, when it ends and before the next one, so a very fast command can pass the limit for a moment. There is no limit on CPU, memory or the number of processes, only the command's timeout.
 - `/undo` does not cover `.git`, or what a command did outside the sandbox or over the network.
 
+## Work first, ask at the end
+
+With `agent.flow: try_first` an act or build turn has no plan to approve. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. The default is `plan_first`, which is everything above.
+
+**During the turn**
+
+- What `write_file` and `edit_file` change in the project waits in the sandbox too, and every file tool and offline command sees it. A write outside the project folder asks and writes directly, as with a plan.
+- MCP servers and scouts see only your real project. An MCP tool that would write a file in the project is refused.
+- Git commands that write work until the first change waits, so "create a branch, then fix this" works. After that they are refused; read-only git always works. After you keep the changes, send "commit these changes".
+- A command that needs the network still asks. It sees your project without the waiting changes. It is refused with the reason when it would need or overwrite one of them.
+
+**Before the question** each of these needs its own yes: a file that can run code later, a diff that cannot show everything, a diff above 400 lines (or what no longer fits in 1000 lines for all files), and each new folder that git ignores. A no leaves out only that file. The turn then ends with exit code 6.
+
+**The last check.** The model names the command that shows best that the result works. Konsolai runs it again, offline, in a new sandbox that holds your project and exactly the files you are about to be asked about, with an empty home and `/tmp`. You see the command, the exit code and the last lines, also when it fails, and which test files this turn changed. Konsolai never writes "tested" on the word of the model.
+
+- The build caches are those from when the turn started, read-only underneath, so this turn cannot fake them and a large project does not build from zero. Earlier turns of this project wrote those caches.
+- You see that it runs and can skip it (Ctrl+C in the terminal, a button on the page). It stops after 10 minutes. In both cases the question says "not rechecked".
+- A check that ran with network or outside the sandbox is not run again: "ran once with network". It ran without the waiting changes.
+- Without any check, or when files changed after it, the question says "not tested since the last edit".
+- A pass only means that this command passed. The model could have changed the test: read the test files that the question names.
+
+**The question and what each answer leaves on disk**
+
+| Answer | Your project | The sandbox |
+|---|---|---|
+| Keep all | Every offered file, each recorded for `/undo` first | Gone when the turn ends |
+| Change something | Nothing | Stays. The model goes on with what you typed, and you are asked again |
+| Continue, only after a limit | Nothing | Stays. The limits start again |
+| Keep nothing | Nothing, exit code 6 | Gone when the turn ends |
+| Ctrl+C or Stop | Nothing, exit code 130 | Gone |
+
+If a file you would get has changed in your project meanwhile, nothing is copied, not even the other files, and the question names it. "Change something" then gives the model your version to work on. If another project file changed during the last check, the question says so. The copy itself is all or nothing for anything Konsolai can see before it starts. If the machine stops in the middle, what is already copied has its undo record.
+
+**Limits.** A round ends after the step limit, after 20 minutes of work in a build turn or 5 in an act turn (the time you take to answer does not count), when three steps bring nothing new, or when the same command failed five times with the same result. You then see the reason and the last results, and can keep what is there, go on or drop it. When the sandbox itself is lost, for example at its disk limit, the turn ends and offers the files from before that command as "not tested"; files above 64 MiB in total are not saved.
+
+**When it plans first anyway.** With `--yes`, without anyone to ask, without a sandbox, for documents and with `approve: in_plan`, the turn asks for a plan as before and one line says why.
+
+The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
+
 ## Shell process groups
 
 A `run_shell` call runs in its own process group. When the call returns (a normal exit, a nonzero exit or `timeout_sec`) and when the turn ends, is cancelled or is stopped, the whole group is terminated: SIGTERM first, then SIGKILL for anything still alive after a short bounded grace. A child started with `&` (a dev server, a watcher, a background job that redirected its output) therefore does not survive the call that started it. A child that detaches itself into a new session or process group with `setsid`/`daemon()` is outside the group and is not covered. The tool runs `bash`, so this is the Unix behaviour; on a platform without Unix process groups the fallback terminates only the direct process and background children may survive.
@@ -88,6 +127,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - A write that can run code later (see Code-running paths).
 - Running a file the agent wrote earlier in the same turn.
 - A shell command that needs the network or the machine outside the sandbox, or any command when Linux has no sandbox.
+- Keeping what a turn changed in the sandbox, at the end of the turn.
 - The confirmation before a request goes to a remote model.
 - The consent for a private MCP server.
 
