@@ -30,8 +30,8 @@ var (
 	// is dropped.
 	ErrDiskLimit = errors.New("sandbox: the command wrote too much")
 	// ErrDrafts says a command with network changed files that already wait in
-	// the layer. It could not see them, so nothing it wrote was taken; the layer
-	// is as before.
+	// the layer and that it did not get (see Command.Lend). It could not see them,
+	// so nothing it wrote was taken; the layer is as before.
 	ErrDrafts = errors.New("sandbox: the command would overwrite files that wait in the sandbox")
 	// ErrMoved says that a file, or the layer, is not what the caller saw.
 	ErrMoved = errors.New("sandbox: it changed meanwhile")
@@ -120,6 +120,10 @@ type Command struct {
 	Dir string
 	// Network opens all network, including localhost.
 	Network bool
+	// Lend are files that wait in the layer and that a command with network
+	// gets, by path, with the Approval of the Loan that the user saw. Another
+	// version stops the command before it starts, with ErrMoved.
+	Lend map[string]string
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
 	// Out receives stdout and stderr. When a Write blocks for seconds after
@@ -168,6 +172,9 @@ type Layer interface {
 	// Stage puts a file into the layer, as if a command had written it. seen is
 	// the version the caller edited; ErrMoved says there is another one now.
 	Stage(ctx context.Context, rel string, seen File, data []byte) error
+	// Lend reads waiting files for a question about a command with network that
+	// needs them.
+	Lend(ctx context.Context, paths []string) ([]Loan, error)
 	// Preview reads everything the layer would bring to the project, planned or
 	// not, and writes nothing.
 	Preview(ctx context.Context) (Preview, error)
@@ -219,6 +226,24 @@ type File struct {
 	Path string
 }
 
+// Loan is a waiting file that a command with network can get.
+type Loan struct {
+	// Change is what the user must see. Approval stands for this version.
+	Change
+	// Online is Waiting.Online: the user already let it come from outside.
+	Online bool
+	// Package says that it is also part of an installed package. There can be
+	// thousands, so Change holds no text. Kind is what happened to it.
+	Package bool
+	Kind    Kind
+	// Held is why it can run code later, or "".
+	Held string
+	// Runs says that the file may be executed.
+	Runs bool
+	// Refuse says why it cannot be given, or is "".
+	Refuse string
+}
+
 // Saved is a copy of what waited in a layer.
 type Saved interface {
 	Len() int
@@ -265,6 +290,11 @@ type Changes struct {
 	List []Waiting
 	// Mark changes with every write to the project folder of the layer.
 	Mark string
+	// folders are those that hide the project's folder, or that could not be
+	// looked into. What appears in them later was there before.
+	folders []string
+	// same are staged files that do not differ from the project's.
+	same []Waiting
 }
 
 // Waiting is one path of Changes. A deleted folder is one path.
@@ -272,9 +302,19 @@ type Waiting struct {
 	Path string
 	// Kind is Added, Changed, Deleted, Linked or Special.
 	Kind Kind
-	// Fetched says a command with network wrote this new file and nothing
-	// touched it since.
-	Fetched bool
+	// Online says that a command with network left it like this, without any of
+	// the turn's own work in it. Fetched says so of a new file: another download
+	// can replace it.
+	Online, Fetched bool
+	// stamp is the staged file.
+	stamp fingerprint
+}
+
+// fingerprint identifies one version of a project file.
+type fingerprint struct {
+	exists           bool
+	dev, ino         uint64
+	size, mtim, ctim int64
 }
 
 // GitResult is what one RunGit changed. The files in .git and the files of the
