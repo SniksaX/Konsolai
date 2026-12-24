@@ -98,6 +98,15 @@ func (p *Prompter) confirm(summary, preview string, force bool) (Decision, strin
 	return p.prompt(summary, preview)
 }
 
+// ShowDiff prints the diffs that belong to the next question.
+func (p *Prompter) ShowDiff(text string) {
+	if text == "" {
+		return
+	}
+	BeforeOutput()
+	fmt.Fprint(p.writer(), "\n"+Indent(ColorDiff(strings.TrimSuffix(text, "\n")), 4)+"\n")
+}
+
 // ConfirmHostCommand asks about one command. It offers no "all", because a yes
 // counts for this command only.
 func (p *Prompter) ConfirmHostCommand(summary, preview string) (Decision, string, error) {
