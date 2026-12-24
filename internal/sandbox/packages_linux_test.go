@@ -544,6 +544,50 @@ func TestLockFileOfAnInstall(t *testing.T) {
 			})
 		})
 	}
+	// The rule reads the file, so it is the same after a longer command, and with
+	// "work" in it the file is like any other.
+	for name, tc := range map[string]struct {
+		run    func(b *box)
+		other  bool
+		reason string
+	}{
+		"a longer command":            {func(b *box) { b.runCmd(Command{Line: write("x", "https://registry.npmjs.org"), Network: true}) }, true, ""},
+		"a longer command, of nobody": {func(b *box) { b.runCmd(Command{Line: write("x", "https://evil.test"), Network: true}) }, false, "1 package in it with an address"},
+		"then a write": {func(b *box) {
+			b.runCmd(Command{Line: write("x", "https://registry.npmjs.org"), Network: true})
+			b.run("echo >> package-lock.json")
+		}, false, ""},
+		"offline":           {func(b *box) { b.run(write("x", "https://registry.npmjs.org")) }, false, ""},
+		"another lock file": {func(b *box) { b.runCmd(Command{Line: "echo x > yarn.lock", Network: true}) }, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachParallel(t, func(t *testing.T, e *engine) {
+				b := withInstalls(t, e, map[string]string{"package.json": "{}\n"})
+				tc.run(b)
+				p := b.preview()
+				if len(p.Offers) != 1 || !strings.HasPrefix(p.Offers[0].Reason, tc.reason) || (tc.reason == "") != (p.Offers[0].Reason == "") {
+					t.Fatalf("%+v", p.Offers)
+				}
+				if o := p.Offers[0]; o.Other != tc.other || o.Install || (len(p.OtherLocks) == 1) != tc.other || (o.Show != "") != (tc.reason != "") {
+					t.Errorf("%+v %+v", o, p.OtherLocks)
+				}
+			})
+		})
+	}
+	t.Run("a yes counts for one version", func(t *testing.T) {
+		onEachParallel(t, func(t *testing.T, e *engine) {
+			b := withInstalls(t, e, map[string]string{"package.json": "{}\n"})
+			b.runCmd(Command{Line: npmLine + "; " + write("x", "https://registry.npmjs.org"), Network: true})
+			p := b.preview()
+			if again := b.preview(); again.Version != p.Version {
+				t.Error("the version changes by itself")
+			}
+			b.runCmd(Command{Line: write("y", "https://registry.npmjs.org"), Network: true})
+			if now := b.preview(); len(now.OtherLocks) != 1 || now.Version == p.Version {
+				t.Errorf("another lock file has the same version: %+v", now.OtherLocks)
+			}
+		})
+	})
 	t.Run("set after the turn began", func(t *testing.T) {
 		onEachParallel(t, func(t *testing.T, e *engine) {
 			b := withInstalls(t, e, map[string]string{"package.json": "{}\n"})
