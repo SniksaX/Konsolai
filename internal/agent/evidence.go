@@ -159,8 +159,10 @@ const (
 	evidenceWidth = 200
 )
 
-// lastLines keeps the end of an output, short enough for a question.
+// lastLines keeps the end of an output, short enough for a question and without
+// its colors.
 func lastLines(output string) string {
+	output = sandbox.NoColors(output)
 	lines := strings.Split(strings.TrimRight(output, "\n\r\t "), "\n")
 	var out []string
 	for i := len(lines) - 1; i >= 0 && len(out) < evidenceLines; i-- {
