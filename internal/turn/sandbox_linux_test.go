@@ -62,6 +62,16 @@ func (noEngine) Status(context.Context) sandbox.Status {
 type boxUser struct {
 	asked  []interaction.Question
 	answer func(q interaction.Question) interaction.Answer
+	// watch answers the card of the last check, or is nil.
+	watch func(ctx context.Context, command string) bool
+}
+
+func (u *boxUser) WatchCheck(ctx context.Context, command string) bool {
+	if u.watch == nil {
+		<-ctx.Done()
+		return false
+	}
+	return u.watch(ctx, command)
 }
 
 func (u *boxUser) ask(q interaction.Question) (interaction.Answer, error) {
@@ -111,7 +121,10 @@ type boxTurn struct {
 	intent string
 	text   string
 	cwd    string
+	flow   string
 	ctx    context.Context
+	// setup changes the runner before the turn, or is nil.
+	setup func(*Runner)
 	// service is the history the turn writes to, or nil for mem itself.
 	service func(*session.Memory) session.Service
 
@@ -174,13 +187,20 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	b.t.Helper()
 	calls = append(calls, matrixCall("end", "finish", `{"summary":"done"}`))
 	r := testRunner(b.t, scriptModelBodies(b.t, calls, &b.bodies), b.user)
-	b.mem = session.NewMemory(session.MemoryOptions{})
+	fresh := b.mem == nil
+	if fresh {
+		b.mem = session.NewMemory(session.MemoryOptions{})
+	}
 	var svc session.Service = b.mem
 	if b.service != nil {
 		svc = b.service(b.mem)
 	}
 	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
+	r.Profile.Agent.Flow = b.flow
+	if b.setup != nil {
+		b.setup(r)
+	}
 	if b.events != nil {
 		r.Sink = b.events
 	}
@@ -188,7 +208,7 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	if cwd == "" {
 		cwd = b.dir
 	}
-	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: true, Yes: b.yes, Attended: b.repl})
+	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl})
 }
 
 // model is everything the model was sent.
