@@ -18,6 +18,8 @@
 - The question about a file that runs code shows the whole text as it is. It masked everything that looks like a secret and cut new files after 20 lines, and code can hide in both. The text is only shown, never stored, logged or sent to a model.
 - A command with network can no longer replace files that wait in the sandbox, which it cannot see. It is refused when it names one, and nothing it wrote is taken when it changes one anyway.
 - "Last check" and exit code 7 count only commands that can check something, such as tests, a build or a script, and not after a later change. `ls` or `echo` counted before.
+- A command whose exit code can hide a failed test (`go test ./... | tail`, `|| true`, `; echo done`, `! go test`, `bash -c 'go test; true'`) no longer counts as a check. With `try_first` the question says "the exit code does not show whether it passed", and the model is told to run the plain command.
+- A check that ran no test says "no tests ran", not "passed", and does not lead to exit code 7.
 - The same check may run again in a turn after any other command that can change something. It was refused when that command's text did not show a write.
 - Listing changed files after a command is about eight times faster in projects with many ignored files.
 - An added line that starts with `++ b/` no longer passes as a diff header: it is counted, coloured and checked for hidden characters like any other line.
