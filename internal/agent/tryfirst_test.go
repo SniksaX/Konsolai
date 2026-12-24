@@ -343,6 +343,20 @@ func TestQuotedOutput(t *testing.T) {
 	}
 }
 
+// The end of an output has no colors. Every other control character stays, and
+// the question marks it.
+func TestOutputWithoutColors(t *testing.T) {
+	got := quoted(lastLines("\x1b[32m✓\x1b[39m a \x1b[1;38;5;2mpassed\x1b[0m\x1b[m \x1b[4:3mx\x1b[2J\x1b]0;t\a\x1b[31"))
+	for _, want := range []string{"✓ a passed x", "<U+001B>[2J", "<U+001B>]0;t<U+0007>", "<U+001B>[31"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "\x1b") || strings.Contains(got, "[32m") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestMinutes(t *testing.T) {
 	for d, want := range map[time.Duration]string{20 * time.Minute: "20 minutes", time.Minute: "1 minute", time.Second: "1s"} {
 		if got := minutes(d); got != want {
