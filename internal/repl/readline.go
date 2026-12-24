@@ -33,7 +33,11 @@ type rlReader struct {
 	shellOn     bool
 	framed      bool
 	placeholder string
+	answering   bool
 	phMu        sync.Mutex
+	// rows and row are the last row of the input and the row of the cursor at
+	// the last redraw, counted from the row of the prompt.
+	rows, row int
 }
 
 type gatedHistory struct {
@@ -209,6 +213,7 @@ func NewReadline(completer func(line []rune, cursor int) readline.Completions, f
 	}
 	sh.Hint.SetProvider(func(line []rune, cursor int) []rune {
 		r.syncPlaceholder(line)
+		r.makeRoom(line, cursor)
 		s := string(line)
 		if r.menu != nil {
 			r.menu.Sync(s)
@@ -272,13 +277,24 @@ func (r *rlReader) SetPlaceholder(s string) {
 	r.phMu.Unlock()
 }
 
+// currentPlaceholder is empty while a question waits: the hint belongs to the
+// main prompt.
 func (r *rlReader) currentPlaceholder() string {
 	if r == nil {
 		return ""
 	}
 	r.phMu.Lock()
 	defer r.phMu.Unlock()
+	if r.answering {
+		return ""
+	}
 	return r.placeholder
+}
+
+func (r *rlReader) setAnswering(on bool) {
+	r.phMu.Lock()
+	r.answering = on
+	r.phMu.Unlock()
 }
 
 func (r *rlReader) syncPlaceholder(line []rune) {
@@ -633,6 +649,36 @@ func (r *rlReader) printTopRule() {
 	fmt.Fprint(os.Stdout, frameRule(width)+strings.Repeat("\n", 1+rows)+theme.CursorUp(rows))
 }
 
+// makeRoom keeps a free row below an input that grows by several rows at once,
+// as a paste does, for the same reason as printTopRule. readline asks for the
+// hint before it writes the frame, so the cursor still stands where the last
+// redraw left it. Old rows below it go too: a line that wraps does not clear
+// the row it ends on.
+func (r *rlReader) makeRoom(line []rune, cursor int) {
+	if !r.framed {
+		return
+	}
+	width, indent := theme.TermWidth(), theme.VisibleWidth(r.prompt)
+	rows := rowsBelow(string(line), indent, width)
+	if n := rows + 1 - r.row; rows > r.rows && n > 0 {
+		fmt.Fprint(os.Stdout, "\r\n"+theme.ClearBelow+strings.Repeat("\n", n-1)+theme.CursorUp(n))
+	}
+	r.rows, r.row = rows, rowsBelow(string(line[:min(max(cursor, 0), len(line))]), indent, width)
+}
+
+// rowsBelow is how many rows below the prompt the text ends, counted as
+// readline does: each line begins at indent, a tab is five columns wide.
+func rowsBelow(text string, indent, width int) int {
+	if width < 1 {
+		width = 80
+	}
+	rows := strings.Count(text, "\n")
+	for _, l := range strings.Split(strings.ReplaceAll(text, "\t", "     "), "\n") {
+		rows += (indent + theme.VisibleWidth(l)) / width
+	}
+	return rows
+}
+
 func (r *rlReader) ReadKey() (byte, error) {
 	if r == nil || r.sh == nil || r.sh.Keys == nil {
 		return 0, io.EOF
@@ -681,6 +727,7 @@ func (r *rlReader) DropKeys() {
 func (r *rlReader) ReadLine(_ context.Context, prompt string) (string, error) {
 	r.innerPrompt = prompt
 	r.prompt = prompt
+	r.rows, r.row = 0, 0
 	r.printTopRule()
 	line, err := r.sh.Readline()
 	if err != nil {
@@ -693,6 +740,13 @@ func (r *rlReader) ReadLine(_ context.Context, prompt string) (string, error) {
 		return line, err
 	}
 	return line, nil
+}
+
+// ReadAnswer is ReadLine for a question: no hint of the main prompt in the box.
+func (r *rlReader) ReadAnswer(ctx context.Context, prompt string) (string, error) {
+	r.setAnswering(true)
+	defer r.setAnswering(false)
+	return r.ReadLine(ctx, prompt)
 }
 
 func (r *rlReader) Close() error { return nil }
