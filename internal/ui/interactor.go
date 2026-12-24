@@ -154,7 +154,9 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 	case interaction.Clarify:
 		return i.askClarify(ctx, q)
 	case interaction.HostCommand:
-		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
+		p := i.prompter()
+		p.ShowDiff(q.Diff) // first, so that a long diff does not push the question away
+		d, _, err := p.ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err
 		}
