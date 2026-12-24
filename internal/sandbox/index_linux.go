@@ -22,17 +22,24 @@ type projectIndex struct {
 // unknown equals no real version.
 var unknown = fingerprint{exists: true, size: -1}
 
-func (l *layer) startIndex() (*projectIndex, error) {
-	// The file system's own clock, comparable with a file's ctime.
+// clock is the time of the file system, comparable with a file's ctime.
+func (l *layer) clock() (int64, error) {
 	p := filepath.Join(l.dir, "etc", "clock")
 	if err := os.WriteFile(p, []byte{'.'}, 0o600); err != nil {
-		return nil, err
+		return 0, err
 	}
 	fi, err := os.Lstat(p)
 	if err != nil {
+		return 0, err
+	}
+	return fingerprintFrom(fi).ctim, nil
+}
+
+func (l *layer) startIndex() (*projectIndex, error) {
+	start, err := l.clock()
+	if err != nil {
 		return nil, err
 	}
-	start := fingerprintFrom(fi).ctim
 	x := &projectIndex{done: make(chan struct{}), files: map[string]fingerprint{}}
 	root := l.turn.Project
 	go func() {
