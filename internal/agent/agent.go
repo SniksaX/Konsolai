@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -365,8 +366,8 @@ type Stats struct {
 	MaxStep          time.Duration
 	Pricing          Pricing
 	Serving          Model
-	// LastCheck is this turn's most recent run_shell result with an exit code,
-	// so the turn-end reason names the newest check and its real result.
+	// LastCheck is the turn's last command that checked something (see
+	// safety.IsCheck), or nil when nothing did since the last change.
 	LastCheck *CheckRun
 }
 
@@ -1495,12 +1496,18 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			})
 			if call.Function.Name == "run_shell" && result.ExitCode != nil {
 				if cmd, ok := commandOf(action); ok {
-					st.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *result.ExitCode, Step: st.Steps}
+					if safety.IsCheck(cmd) {
+						st.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *result.ExitCode, Step: st.Steps}
+					} else if kind != tools.ReadOnly {
+						st.LastCheck = nil // it may have changed what was checked
+					}
+					if kind != tools.ReadOnly {
+						// Any other command that is not only a look makes earlier checks
+						// new again: it may have changed files, caches or installed tools.
+						key := shellOKKey(action, cfg.Guard)
+						maps.DeleteFunc(state.shellOK, func(k string, _ int) bool { return k != key })
+					}
 					if *result.ExitCode == 0 && !result.IsError {
-						if len(shellWrittenTargets(cmd)) > 0 {
-							// A command that writes files makes earlier checks new again.
-							clear(state.shellOK)
-						}
 						if _, seen := state.shellOK[shellOKKey(action, cfg.Guard)]; !seen {
 							state.shellOK[shellOKKey(action, cfg.Guard)] = st.Steps
 						}
@@ -1510,6 +1517,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if result.Change != nil && !result.IsError {
 				// A changed file makes the same command a new check.
 				clear(state.shellOK)
+				st.LastCheck = nil
 			}
 			if result.Change != nil {
 				change := *result.Change
