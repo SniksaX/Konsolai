@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -76,8 +77,11 @@ func TestAnsweredQuestionLosesItsText(t *testing.T) {
 	trace.Install(log)
 	defer log.Close()
 	key := "sk-" + strings.Repeat("Q7", 20)
-	for _, q := range []interaction.Question{interaction.SensitiveWriteQuestion("write "+key, "+KEY="+key),
-		interaction.ReviewQuestion("keep "+key+"?", "+KEY="+key, "+KEY="+key, []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject})} {
+	review := interaction.ReviewQuestion("keep "+key+"?", "+KEY="+key, "+KEY="+key, []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject})
+	review.Review = &interaction.Review{Check: &interaction.ReviewCheck{Output: key}}
+	access := interaction.HostCommandQuestion("run with network", "+KEY="+key)
+	access.Access = &interaction.Access{Command: key, Network: true}
+	for _, q := range []interaction.Question{interaction.SensitiveWriteQuestion("write "+key, "+KEY="+key), review, access} {
 		for _, stop := range []bool{false, true} {
 			lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
 			done := make(chan struct{})
@@ -95,6 +99,10 @@ func TestAnsweredQuestionLosesItsText(t *testing.T) {
 			}
 			if data := frameData(t, lt, "question"); data["detail"] != "+KEY="+key {
 				t.Fatalf("the user does not see the real text: %v", data)
+			}
+			data := frameData(t, lt, "question")
+			if facts := fmt.Sprint(data["review"], data["access"]); (q.Review != nil || q.Access != nil) != strings.Contains(facts, key) {
+				t.Fatalf("%s: the facts are %s", q.Kind, facts)
 			}
 			if stop {
 				close(lt.cancelC)
