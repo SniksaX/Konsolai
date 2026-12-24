@@ -5,6 +5,7 @@
 - Shell sandbox on Linux: every shell command from the model runs in bubblewrap, without network, without your home folder, and only the files of the approved plan reach the project. The other changed files are listed once at the end of the turn with a question. A command that needs the network, localhost or something outside the project asks for that one command. Every file kept from a command goes through the same snapshot and diff as a file edit, so Changes and `/undo` cover it, also new folders such as `node_modules`. `/doctor`, `/status`, the footer and the web page show `no sandbox` when there is none. Limits are in docs/safety.md.
 - `safety.sandbox: auto|off` (default `auto`), also `/set sandbox`.
 - `agent.flow: plan_first|try_first` (default `plan_first`), also `/set flow`. With `try_first` the model works in the sandbox at once: it edits, runs the tests and fixes what fails without a plan or a question. At the end Konsolai runs the check again on exactly the changed files and asks once, with every diff. You can keep all, say what should change, go on after a limit, or keep nothing. It is all or nothing: a file that changed in your project meanwhile stops the whole copy. Details in docs/safety.md.
+- A dependency can be added while changes wait in the sandbox. The model names the waiting files that a command with network needs, such as `package.json`, and the question shows the command, their diffs, the waiting files it will not see, and which of the given ones can run scripts with network. Installed packages such as `node_modules` are given as a whole folder and counted, not shown. The yes counts for that command and those versions, and the result stays in the sandbox. Two installs in a row keep both.
 - Every act and build turn stores its flow, questions, times and outcome as one row in the `actions` table, so the two flows can be compared.
 
 ### Changed
@@ -16,9 +17,11 @@
 - `/doctor` says "update konsolai" when the database is newer than the program.
 - The sandbox's disk limit also stops a command that writes everything in an instant: it is checked again when a command ends and before the next one.
 - The question about a file that runs code shows the whole text as it is. It masked everything that looks like a secret and cut new files after 20 lines, and code can hide in both. The text is only shown, never stored, logged or sent to a model.
-- A command with network can no longer replace files that wait in the sandbox, which it cannot see. It is refused when it names one, and nothing it wrote is taken when it changes one anyway.
+- A command with network can no longer replace files that wait in the sandbox, which it cannot see. It is refused when it needs one that the question did not show, and nothing it wrote is taken when it changes one anyway.
 - "Last check" and exit code 7 count only commands that can check something, such as tests, a build or a script, and not after a later change. `ls` or `echo` counted before.
 - A command whose exit code can hide a failed test (`go test ./... | tail`, `|| true`, `; echo done`, `! go test`, `bash -c 'go test; true'`) no longer counts as a check. With `try_first` the question says "the exit code does not show whether it passed", and the model is told to run the plain command.
+- With `try_first`, commands that ran with network or outside the sandbox without the waiting changes are listed apart and no longer count as a check. A check with network does not count either when you leave out a file that it saw, or when a command outside the sandbox ran after it.
+- The first error line of a failed command, the reason a turn ended and the debug log are masked like the history. A secret that was cut in the middle could stay readable.
 - A check that ran no test says "no tests ran", not "passed", and does not lead to exit code 7.
 - The same check may run again in a turn after any other command that can change something. It was refused when that command's text did not show a write.
 - Listing changed files after a command is about eight times faster in projects with many ignored files.
