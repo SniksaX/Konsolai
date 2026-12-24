@@ -398,6 +398,15 @@ type CheckRun struct {
 	Step     int
 }
 
+// noteCheck keeps the last check of the work in LastCheck.
+func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, exit int) {
+	if safety.IsCheck(cmd) {
+		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: exit, Step: s.Steps}
+	} else if kind != tools.ReadOnly {
+		s.LastCheck = nil // it may have changed what was checked
+	}
+}
+
 func (s *Stats) noteModel(d time.Duration) {
 	s.ModelTime += d
 	if d > s.MaxStep {
@@ -972,8 +981,8 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if why := cfg.Box.Lost(); cfg.TryFirst && why != "" {
-				return fmt.Errorf("%w: %s", ErrSandboxLost, why)
+			if err := cfg.lost(); err != nil {
+				return err
 			}
 			if call.Function.Name == ClarifyToolName {
 				from := time.Now()
@@ -1108,10 +1117,14 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if kind == tools.Mutating {
 				if scope, ok := action.(tools.WriteScope); ok {
 					targets, filesystemLike := scope.WriteTargets()
-					if cfg.TryFirst && filesystemLike && insideProject(targets, cfg.Guard) {
-						emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: mcpWaitsReason})
+					refusal := ""
+					if cfg.TryFirst && filesystemLike {
+						refusal = mcpRefusal(action, targets, cfg.Guard)
+					}
+					if refusal != "" {
+						emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: refusal})
 						st.Rejects++
-						tm := llm.Message{Role: llm.RoleTool, Content: "error: " + mcpWaitsReason, ToolCallID: call.ID}
+						tm := llm.Message{Role: llm.RoleTool, Content: "error: " + refusal, ToolCallID: call.ID}
 						msgs = append(msgs, tm)
 						_ = rec.Message(ctx, tm)
 						_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "invalid", IsError: true, Output: tm.Content, ToolCallID: call.ID})
@@ -1593,11 +1606,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if call.Function.Name == "run_shell" && result.ExitCode != nil {
 				cfg.noteRun(ctx, state, action, result)
 				if cmd, ok := commandOf(action); ok {
-					if safety.IsCheck(cmd) {
-						st.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *result.ExitCode, Step: st.Steps}
-					} else if kind != tools.ReadOnly {
-						st.LastCheck = nil // it may have changed what was checked
-					}
+					st.noteCheck(cmd, kind, *result.ExitCode)
 					if kind != tools.ReadOnly {
 						// Any other command that is not only a look makes earlier checks
 						// new again: it may have changed files, caches or installed tools.
@@ -1611,6 +1620,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					}
 				}
 			}
+			if kind == tools.Mutating && !result.IsError {
+				state.acted = true
+			}
 			if result.Change != nil && !result.IsError {
 				// A changed file makes the same command a new check.
 				clear(state.shellOK)
@@ -1621,7 +1633,6 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				clear(state.shellOK)
 				clear(state.seenRead)
 				st.LastCheck = nil
-				state.acted = true
 			}
 			if result.Change != nil {
 				change := *result.Change
@@ -1752,6 +1763,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if retryErr != nil {
 								result = tools.Result{Output: retryErr.Error(), IsError: true, Meta: retryErr.Error()}
 							}
+							if result.ExitCode != nil {
+								cfg.noteRun(ctx, state, action, result)
+								st.noteCheck(cmd, kind, *result.ExitCode)
+							}
 							again, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
 								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, again)
@@ -1781,8 +1796,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					// After an edit the same failure is news, so it is counted, up
 					// to a limit. A missing network is no failure of the work.
 					cmd, _ := commandOf(action)
-					if !strings.Contains(result.Output, tools.OfflineNote) {
-						sameFails = max(sameFails, state.sameFailure(cmd, result.Output))
+					looks := kind == tools.ReadOnly // such as a grep that finds nothing
+					if !looks && !strings.Contains(result.Output, tools.OfflineNote) {
+						sameFails = max(sameFails, state.sameFailure(actionCwd(action, cfg.Guard), cmd, result.Output))
 					}
 					if sameFails >= sameFailNote {
 						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops.", sameFails, sameFailStop)
@@ -1815,6 +1831,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if call.Function.Name == "run_shell" && result.IsError {
 				state.shellFail = true
 			}
+		}
+		if err := cfg.lost(); err != nil {
+			return err // before the model says that all is done
 		}
 		if sameFails >= sameFailStop {
 			return fmt.Errorf("%w %d times", ErrSameFailure, sameFails)
