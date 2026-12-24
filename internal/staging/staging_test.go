@@ -66,6 +66,17 @@ func (f *fakeLayer) Keep(_ context.Context, r sandbox.KeepRequest) (sandbox.Repo
 	return f.copy(f.planned, r)
 }
 
+func (f *fakeLayer) Changed(context.Context) (c sandbox.Changes, err error) {
+	if f.gone {
+		return c, sandbox.ErrLayerGone
+	}
+	for p, e := range f.staged {
+		c.List = append(c.List, sandbox.Waiting{Path: p, Kind: e.Kind})
+		c.Mark += p
+	}
+	return c, nil
+}
+
 func (f *fakeLayer) Leftovers(context.Context) (out []sandbox.Entry, err error) {
 	if f.gone {
 		return nil, sandbox.ErrLayerGone
