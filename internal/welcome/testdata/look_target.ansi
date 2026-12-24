@@ -1,0 +1,11 @@
+  slug-demo         [38;2;184;150;106mmain, clean[0m
+  deepseek-flash    [38;2;255;209;102mremote[0m[38;2;184;150;106m, online[0m
+  Sandbox on        [38;2;184;150;106mtries first in a sealed copy, asks you at the end[0m
+  [38;2;184;150;106mMemory paused     the embed endpoint does not answer[0m
+
+  [38;2;217;138;53mRecent[0m
+  [38;2;255;160;51m›[0m Fix the welcome screen before the theme preview                                  [38;2;184;150;106mbuild[0m    [38;2;184;150;106m5m[0m
+  [38;2;255;160;51m›[0m Look up the theme roles                                                         [38;2;184;150;106mlookup[0m    [38;2;184;150;106m2h[0m
+  [38;2;255;160;51m›[0m Why does the retry test fail once a week?                                       [38;2;184;150;106manswer[0m    [38;2;184;150;106m1d[0m
+
+  [38;2;255;160;51m/[0m [38;2;184;150;106mcommands[0m     [38;2;255;160;51m@[0m [38;2;184;150;106mfiles[0m     [38;2;255;160;51m![0m [38;2;184;150;106mshell[0m     [38;2;255;160;51m?[0m [38;2;184;150;106mhelp[0m
