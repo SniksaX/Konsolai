@@ -19,7 +19,7 @@ func toolErrorReason(r tools.Result, root string) string {
 		return ""
 	}
 	if r.ErrorLine != "" {
-		return r.ErrorLine
+		return redact.String(r.ErrorLine)
 	}
 	line := strings.TrimSpace(displayMeta(r))
 	if root = strings.TrimRight(root, "/"); root != "" {
