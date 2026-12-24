@@ -15,7 +15,6 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
-	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
@@ -1362,17 +1361,17 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					result = tools.Result{Output: "refused: " + action.Summary() + " runs code later; the user must approve this write themselves", IsError: true,
 						ErrorLine: "refused: runs code later; the user must approve this write"}
 				default:
-					summary := "runs code later: " + action.Summary()
-					preview, hidden := redact.Explain(action.Preview())
+					// The user decides about the real text, also where it looks
+					// like a secret: code can stand there. It goes to the
+					// question only.
+					summary := "runs code later: " + sandbox.VisibleName(action.Summary())
+					preview := sandbox.Visible(strings.ReplaceAll(action.Preview(), "\r\n", "\n"))
 					// The sensitive reason is the heading, not preview content:
 					// the prompter numbers preview lines, so leaving the reason
 					// in the preview shifted the file content to line 2+. The
 					// trailing newline keeps the historical blank line between
 					// the heading and the numbered file preview.
 					summary += "\n" + reason + "\n"
-					if note := hidden.String(); note != "" {
-						summary += note + "\n"
-					}
 					if strings.TrimSpace(preview) == "" {
 						preview = ""
 					}
