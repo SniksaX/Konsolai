@@ -13,7 +13,8 @@ import (
 )
 
 // MaxFolderFiles is the most files KeepLeftovers copies one by one from a top
-// folder. A new folder that git ignores has no limit: it is kept as a whole.
+// folder, or from a folder of installed packages. A new folder that git ignores and
+// a new one of packages have no limit: they are kept as a whole.
 const MaxFolderFiles = 500
 
 // folderMark starts the AfterHash of a folder kept as a whole. The hash of a
@@ -84,8 +85,9 @@ func MarkFolder(dir string) (string, error) {
 	return markOf(items), nil
 }
 
-// Group is one line of the question at the end of a turn: a top folder, or a
-// new folder that git ignores, or the files without a folder.
+// Group is one line of the question at the end of a turn: a top folder, a folder
+// of installed packages, a new folder that git ignores, or the files without a
+// folder.
 type Group struct {
 	// Name is what KeepLeftovers takes. "." stands for the files in the
 	// project root.
@@ -200,7 +202,7 @@ func Groups(list []Entry) (groups []Group, never []Entry) {
 			groups = append(groups, Group{Name: e.Path, Files: e.Files, Links: e.Links, Whole: true, Entries: []Entry{e}})
 			continue
 		}
-		name := topFolder(e.Path)
+		name := cmp.Or(e.Group, topFolder(e.Path))
 		i, ok := at[name]
 		if !ok {
 			i = len(groups)
