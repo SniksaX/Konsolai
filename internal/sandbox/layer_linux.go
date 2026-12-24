@@ -56,8 +56,10 @@ type layer struct {
 	cache, gomod                   overlay
 	shared, gomodShared, gomodReal string
 	sharedLock                     *os.File
-	// wipe lists caches that grew too large.
-	wipe []string
+	// wipe lists caches that grew too large. cachesDue is when to measure them
+	// again.
+	wipe      []string
+	cachesDue time.Time
 
 	// git is set in a layer that runs only git.
 	git *gitBox
@@ -253,6 +255,13 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 	if err := l.fingerprintPlan(); err != nil {
 		return Outcome{}, err
 	}
+	// Data can reach the disk after the command that wrote it.
+	if !l.network {
+		if why := l.overLimit(0); why != "" {
+			l.gone = true
+			return Outcome{}, fmt.Errorf("%w: %s", ErrDiskLimit, why)
+		}
+	}
 	if c.Network && !l.network {
 		return l.runNetwork(ctx, c)
 	}
@@ -445,6 +454,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	}
 	filter.w.Close()
 
+	disk := l.watchDisk()
 	cmd := exec.Command(bin, args...)
 	// --clearenv is not enough: the box can read the environment bubblewrap
 	// itself was started with.
@@ -483,7 +493,7 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	defer endWatch()
 	tooMuch := make(chan string, 1)
 	go func() {
-		why := l.watchDisk(watch)
+		why := disk.run(watch)
 		if why != "" {
 			kill()
 		}
@@ -542,7 +552,11 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 		l.gone = true
 		return Outcome{}, fmt.Errorf("%w: a process could not be stopped", ErrLayerGone)
 	}
-	if why := <-tooMuch; why != "" {
+	why := <-tooMuch
+	if why == "" && !errors.Is(ctx.Err(), context.Canceled) {
+		why = disk.end()
+	}
+	if why != "" {
 		l.gone = true
 		return Outcome{ExitCode: -1, OutputCut: cut}, fmt.Errorf("%w: %s", ErrDiskLimit, why)
 	}
