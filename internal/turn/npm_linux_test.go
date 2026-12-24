@@ -19,14 +19,34 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
 // newRegistry serves packages to the real npm. The keys are name@version, the
 // values their files besides package.json. A cli.js is the program of a package.
+// Two keys are no files: #deps names other packages, and #install is a script.
 func newRegistry(t *testing.T, packages map[string]map[string]string) string {
+	return serveRegistry(t, packages, httptest.NewServer)
+}
+
+func serveRegistry(t *testing.T, packages map[string]map[string]string, start func(http.Handler) *httptest.Server) string {
 	t.Helper()
+	extra := func(id string) (out map[string]any) {
+		out = map[string]any{}
+		if names := strings.Fields(packages[id]["#deps"]); len(names) > 0 {
+			deps := map[string]string{}
+			for _, n := range names {
+				deps[n] = "*"
+			}
+			out["dependencies"] = deps
+		}
+		if script := packages[id]["#install"]; script != "" {
+			out["scripts"] = map[string]string{"install": script}
+		}
+		return out
+	}
 	packed := map[string][]byte{}
 	for id, files := range packages {
 		name, version, _ := strings.Cut(id, "@")
@@ -39,19 +59,23 @@ func newRegistry(t *testing.T, packages map[string]map[string]string) string {
 			}
 			_, _ = w.Write([]byte(text))
 		}
-		bin := ""
+		doc := extra(id)
+		doc["name"], doc["version"], doc["main"] = name, version, "i.js"
 		if files["cli.js"] != "" {
-			bin = `,"bin":"cli.js"`
+			doc["bin"] = "cli.js"
 		}
-		add("package.json", fmt.Sprintf(`{"name":%q,"version":%q,"main":"i.js"%s}`, name, version, bin))
+		text, _ := json.Marshal(doc)
+		add("package.json", string(text))
 		for name, text := range files {
-			add(name, text)
+			if name[0] != '#' {
+				add(name, text)
+			}
 		}
 		_, _ = w.Close(), z.Close()
 		packed[id] = out.Bytes()
 	}
 	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, file, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		if data, ok := packed[strings.TrimSuffix(file, ".tgz")]; ok {
 			_, _ = w.Write(data)
@@ -66,6 +90,10 @@ func newRegistry(t *testing.T, packages map[string]map[string]string) string {
 				if packages[id]["cli.js"] != "" {
 					about["bin"] = map[string]string{name: "cli.js"}
 				}
+				for k, v := range extra(id) {
+					about[k] = v
+				}
+				about["hasInstallScript"] = packages[id]["#install"] != ""
 				versions[version], last = about, max(last, version)
 			}
 		}
@@ -164,7 +192,7 @@ func TestTurnNpmUninstall(t *testing.T) {
 }
 
 // A build leaves a binary cache in node_modules. The next install works without
-// it, the question says so, and the cache stays.
+// it, the question says so, and the cache is not offered.
 func TestTurnNpmAfterABuild(t *testing.T) {
 	b, npm := newNpmTurn(t)
 	b.write("build.js", "require('left'); const fs = require('fs'); fs.mkdirSync('node_modules/.cache/p', {recursive: true}); fs.writeFileSync('node_modules/.cache/p/0.pack', Buffer.from([1, 0, 2]))\n", b.dir)
@@ -176,8 +204,8 @@ func TestTurnNpmAfterABuild(t *testing.T) {
 	has(t, "the model's messages", b.model(), "cannot get node_modules/.cache/p/0.pack", "It is a cache that a command without network wrote. Delete node_modules/.cache without network")
 	has(t, "the second question", q.Detail, "  packages node_modules/  ", "cannot overwrite them:\n  node_modules/.cache/ (1 file)\n")
 	has(t, "package.json", b.read("package.json"), `"left"`, `"right"`)
-	b.want("node_modules/.cache/p/0.pack", "\x01\x00\x02")
-	has(t, "the last question", b.question(0), "passed in the sandbox")
+	b.want("node_modules/.cache/p/0.pack", "(none)")
+	has(t, "the last question", b.question(0), "passed in the sandbox", "Left out: 1 tool cache in node_modules (.cache)\n")
 }
 
 const (
@@ -243,19 +271,21 @@ func TestTurnNpmFirstProgram(t *testing.T) {
 	b, npm := withPackages(t, "try_first")
 	before := len(b.records())
 	b.run(shLent("1", npm+"tool"), sh("c", program), finishWith("f", program))
-	var folders []string
-	for _, q := range b.user.of(interaction.SensitiveWrite) {
-		folders = append(folders, q.Title+q.Detail)
+	// The registry of these tests is plain http, so its lock file asks.
+	if qs := b.user.of(interaction.SensitiveWrite); len(qs) != 1 || !strings.HasPrefix(qs[0].Title, "keep package-lock.json: 1 package in it") {
+		t.Errorf("asked %s", b.titles())
 	}
-	has(t, "the questions about folders", strings.Join(folders, "\n"), "node_modules/.bin/ with 1 file (1 link to another package in node_modules)?", "node_modules/tool/ with 3 files?")
-	has(t, "the last question", b.question(0), "passed in the sandbox", "tool runs", "Among them: 1 link to another package in node_modules.")
-	lacks(t, "the last question", b.question(0), "left out")
+	has(t, "the last question", b.question(0), "passed in the sandbox", "tool runs", "  1 package, 4 files, 1 program in node_modules\n")
+	lacks(t, "the last question", b.question(0), "left out", "Among them")
 	b.want(program, runs)
 	if b.target() != "../tool/cli.js" {
 		t.Errorf("the link points to %q", b.target())
 	}
 	b.undone(before)
 }
+
+// changeTool is an offline change, so the package needs a yes of its own.
+var changeTool = sh("x", "echo '// x' >> node_modules/tool/i.js")
 
 // Without the package there is no link to it, and the last check does not find
 // the program either.
@@ -264,7 +294,7 @@ func TestTurnNpmNoToTheProgram(t *testing.T) {
 		t.Run(fmt.Sprintf("the user has the file: %v", users), func(t *testing.T) {
 			b, npm := withPackages(t, "try_first")
 			b.user.answer = func(q interaction.Question) interaction.Answer {
-				if !strings.Contains(q.Title, "node_modules/tool/") {
+				if !strings.Contains(q.Title, "of the installed packages") {
 					return interaction.Answer{Choice: interaction.ChoiceApprove}
 				}
 				if users {
@@ -272,15 +302,15 @@ func TestTurnNpmNoToTheProgram(t *testing.T) {
 				}
 				return interaction.Answer{Choice: interaction.ChoiceReject}
 			}
-			b.run(shLent("1", npm+"tool"), sh("c", "sh "+program+" || node "+program), finishWith("f", "node "+program))
+			b.run(shLent("1", npm+"tool"), changeTool, sh("c", "sh "+program+" || node "+program), finishWith("f", "node "+program))
 			q := b.question(0)
 			if users {
-				has(t, "the last question", q, "Among them: 1 link to another package in node_modules.")
+				has(t, "the last question", q, "  1 file, 1 program in node_modules\n", "node_modules/tool (you did not approve it)")
 				has(t, "what the link leads to", b.read(program), "of the user")
 				return
 			}
 			has(t, "the last question", q, "Links to other packages in node_modules that are left out:\n  "+noProgram)
-			lacks(t, "the last question", q, "Among them", "passed in the sandbox")
+			lacks(t, "the last question", q, "Among them", "1 program", "passed in the sandbox")
 			has(t, "the history", b.stored(), "These links were left out, because what they point to is not in the project: "+program)
 			if _, err := os.Lstat(filepath.Join(b.dir, "node_modules/.bin")); err == nil {
 				t.Error(".bin was made for nothing")
@@ -301,7 +331,7 @@ func TestTurnNpmUserMakesBin(t *testing.T) {
 	}, yes)
 	b.run(shLent("1", npm+"tool"), sh("c", program), finishWith("f", program))
 	has(t, "the second question", b.question(1), "Nothing was copied: node_modules/.bin (you changed it in the project meanwhile)",
-		"passed in the sandbox", "link     node_modules/.bin/tool", "Among them: 1 link to another package in node_modules.")
+		"passed in the sandbox", "  1 package, 4 files, 1 program in node_modules\n")
 	b.want(program, runs)
 	b.want("node_modules/.bin/mine", "mine\n")
 }
@@ -309,8 +339,8 @@ func TestTurnNpmUserMakesBin(t *testing.T) {
 // The same with a plan, where one question decides at the end.
 func TestTurnNpmProgramWithAPlan(t *testing.T) {
 	for name, answer := range map[string]interaction.Answer{
-		"all":            {Choice: interaction.ChoiceApprove},
-		"only the links": {Choice: interaction.ChoiceKeepSome},
+		"all":              {Choice: interaction.ChoiceApprove},
+		"only the program": {Choice: interaction.ChoiceKeepSome},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, npm := withPackages(t, "plan_first")
@@ -319,25 +349,30 @@ func TestTurnNpmProgramWithAPlan(t *testing.T) {
 					return interaction.Answer{Choice: interaction.ChoiceApprove}
 				}
 				for i, o := range q.Options {
-					if strings.HasPrefix(o, "node_modules/.bin/") {
+					if strings.HasPrefix(o, "Installed by ") {
 						answer.Text = fmt.Sprint(i + 1)
 					}
 				}
 				return answer
 			}
 			before := len(b.records())
-			b.run(planCall([]string{"package.json", "package-lock.json"}, "npm"), shNeeds("1", npm+"tool", "network"))
+			steps := []llm.Message{planCall([]string{"package.json", "package-lock.json"}, "npm"), shNeeds("1", npm+"tool", "network")}
+			if name != "all" {
+				steps = append(steps, changeTool)
+			}
+			b.run(steps...)
 			qs := b.last()
 			if len(qs) != 1 {
 				t.Fatalf("%d questions at the end\n%s", len(qs), b.stored())
 			}
-			has(t, "the question", strings.Join(qs[0].Options, "\n")+"\n"+qs[0].Detail, "node_modules/.bin/ · 1 file, new and ignored by git, 1 link to another package in node_modules",
-				"Among them: 1 link to another package in node_modules. A link is kept only when")
+			has(t, "the question", strings.Join(qs[0].Options, "\n")+"\n"+qs[0].Detail, "Installed by \""+npm+"tool\", which you approved: ", "1 program in node_modules")
 			if name == "all" {
+				has(t, "the question", qs[0].Detail, "  1 package, 4 files, 1 program in node_modules\n")
 				b.want(program, runs)
 				b.undone(before)
 				return
 			}
+			has(t, "the question", strings.Join(qs[0].Options, "\n"), "Other parts of the installed packages: node_modules/tool, 3 files")
 			has(t, "the note at the end", b.warnings(), "links to other packages that were left out:\n  "+noProgram)
 			b.want(program, "(none)")
 			if b.target() != "" {
