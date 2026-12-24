@@ -59,7 +59,7 @@ Exit codes of a one-shot run:
 | 4 | Max steps: the step budget ran out before the task finished, and the turn's last check did not pass. With `agent.flow: try_first` also: the working time ran out, whatever the last check said |
 | 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one |
 | 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it. With `agent.flow: try_first` also: you kept nothing, or left a file out |
-| 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \| tail`), is no such check |
+| 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
 | 130 | Interrupted (Ctrl-C) |
 
 A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
