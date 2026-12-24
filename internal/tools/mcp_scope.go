@@ -217,6 +217,21 @@ func (a *mcpAction) WriteTargets() ([]string, bool) {
 	return nil, false
 }
 
+// UnknownTarget is a path argument of a call that writes files, when no folder
+// of the server says what it is relative to. Otherwise it is "". Only arguments
+// that are named like a path count: "owner/name" can be a repository.
+func (a *mcpAction) UnknownTarget() string {
+	if targets, writes := a.WriteTargets(); !writes || len(targets) > 0 {
+		return ""
+	}
+	for _, raw := range writeScopePaths(a.args) {
+		if strings.TrimSpace(raw) != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
 func (a *mcpAction) serverRoots() []string {
 	if a == nil || a.bridge == nil {
 		return nil
