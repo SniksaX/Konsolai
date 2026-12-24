@@ -194,7 +194,7 @@ func (t *shellTool) coversInstall(a *shellAction) string {
 			return "Git tracks files in " + sandbox.ShownName(d) + ", so the end of this turn shows what it changes there file by file."
 		}
 	}
-	return "The last question of this turn covers what it installs, in one line."
+	return interaction.InstallWaits
 }
 
 // checkGit refuses git commands that write while changes wait in a try-first
