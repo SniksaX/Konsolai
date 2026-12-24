@@ -115,8 +115,9 @@ type Result struct {
 	// taken. ExitCode is its exit code when that is known.
 	Dropped bool
 	// NoTests says that the output of a shell call shows a test run that
-	// executed no test.
-	NoTests bool
+	// executed no test. Cut says that it ended with "| tail" and that the end of
+	// the output shows no test, so nobody knows whether one ran.
+	NoTests, Cut bool
 	// ErrorLine is the first meaningful stderr/output line of a failed shell
 	// call (empty for success); the trace shows it truncated and redacted.
 	ErrorLine string
