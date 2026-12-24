@@ -103,6 +103,11 @@ type pending struct {
 	Change
 	fp   fingerprint
 	mode os.FileMode
+	// oldMode, wrote and newDir help to take the change back: the mode before,
+	// the file that write made, and the first folder it had to make.
+	oldMode os.FileMode
+	wrote   fingerprint
+	newDir  string
 }
 
 // verdict is what prepare decided: write it, hold it, refuse it, or nothing
@@ -150,6 +155,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		p.mode = old.mode
 	}
 	oldMode := p.mode
+	p.oldMode = oldMode
 	if kind == upGone {
 		if !old.fp.exists {
 			return verdict{}
@@ -352,9 +358,20 @@ func write(root *os.Root, p *pending) error {
 		return err
 	}
 	dir := path.Dir(p.Path)
+	for d := dir; d != "."; d = path.Dir(d) {
+		if _, err := root.Lstat(d); err == nil {
+			break
+		}
+		p.newDir = d
+	}
 	if err := root.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
+	defer func() {
+		if fi, err := root.Lstat(p.Path); err == nil {
+			p.wrote = fingerprintFrom(fi)
+		}
+	}()
 	if p.Link != "" {
 		if err := unchanged(root, p); err != nil {
 			return err
@@ -490,7 +507,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	}
 	for top, n := range count {
 		if n > MaxFolderFiles {
-			rep.Refused = append(rep.Refused, Refusal{top, fmt.Sprintf("it has %d changed files; at most %d are kept from a folder that git does not ignore", n, MaxFolderFiles)})
+			rep.Refused = append(rep.Refused, Refusal{top, tooManyFiles(n)})
 		}
 	}
 	for _, e := range list {
@@ -543,24 +560,16 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 	}
 	defer root.Close()
 	for _, e := range links {
-		target, err := os.Readlink(filepath.Join(l.dir, "up", e.Path))
-		if err != nil {
-			return err
-		}
-		refuse := ""
-		p := &pending{Change: Change{Path: e.Path, Link: target, AfterHash: hashOf([]byte(target)), Approval: hashOf([]byte("link\x00" + target)),
-			Diff: "new link\n--- /dev/null\n+++ b/" + e.Path + "\n@@ -0,0 +1 @@\n+" + target + "\n"}}
-		if why := l.badLink(e.Path, target); why != "" {
-			refuse = why
-		} else if l.fingerprintOf(e.Path).exists {
-			refuse = "a link cannot replace a file of the project"
-		} else if err := unchanged(root, p); err != nil {
-			refuse = err.Error()
-		} else if e.RunsCode && r.Approved[e.Path] != p.Approval {
+		v := l.prepareLink(root, e)
+		p, refuse := v.write, v.refuse
+		if refuse == "" && e.RunsCode && r.Approved[e.Path] != p.Approval {
 			rep.Held = append(rep.Held, Held{p.Change, e.Reason})
 			continue
-		} else if err := commit(root, p, r.Record); err != nil {
-			refuse = err.Error()
+		}
+		if refuse == "" {
+			if err := commit(root, p, r.Record); err != nil {
+				refuse = err.Error()
+			}
 		}
 		if refuse != "" {
 			rep.Refused = append(rep.Refused, Refusal{e.Path, refuse})
@@ -572,6 +581,30 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 		}
 	}
 	return nil
+}
+
+// prepareLink is prepare for a new link.
+func (l *layer) prepareLink(root *os.Root, e Entry) verdict {
+	target, err := os.Readlink(filepath.Join(l.dir, "up", e.Path))
+	if err != nil {
+		return verdict{refuse: err.Error()}
+	}
+	p := &pending{Change: Change{Path: e.Path, Link: target, AfterHash: hashOf([]byte(target)), Approval: hashOf([]byte("link\x00" + target)),
+		Diff: "new link\n--- /dev/null\n+++ b/" + e.Path + "\n@@ -0,0 +1 @@\n+" + target + "\n"}}
+	if why := l.badLink(e.Path, target); why != "" {
+		return verdict{refuse: why}
+	}
+	if l.fingerprintOf(e.Path).exists {
+		return verdict{refuse: "a link cannot replace a file of the project"}
+	}
+	if err := unchanged(root, p); err != nil {
+		return verdict{refuse: err.Error()}
+	}
+	v := verdict{write: p}
+	if e.RunsCode {
+		v.held = e.Reason
+	}
+	return v
 }
 
 // badLink allows only a relative link that stays in the project, both as
