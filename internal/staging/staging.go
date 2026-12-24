@@ -57,9 +57,10 @@ type Box struct {
 	staged string
 	// drops counts the layers that were lost with files in them.
 	drops int
-	// saved is a copy of what waits, and lost why it was needed. Both are only
-	// used in a try-first turn.
+	// saved is a copy of what waits, and lost why it was needed. old says that
+	// the last copy failed. All are only used in a try-first turn.
 	saved sandbox.Saved
+	old   bool
 	lost  string
 }
 
@@ -141,7 +142,7 @@ func (b *Box) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, erro
 	if err != nil {
 		return sandbox.Outcome{}, err
 	}
-	b.save(ctx, c)
+	b.save(ctx)
 	out, err := l.Run(ctx, c)
 	return out, b.after(err)
 }
