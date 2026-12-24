@@ -226,7 +226,8 @@ func (l *layer) classify(at func(string) (safety.WriteClass, string), rel string
 		case err != nil:
 			return false, "this file can run code later: package.json is not valid JSON"
 		case sensitive:
-			return false, "this file runs code later: package.json " + what
+			// The text comes from the file, so it may not look like Konsolai's.
+			return false, "this file runs code later: package.json " + VisibleName(strings.ReplaceAll(what, "\n", "; "))
 		}
 		return false, ""
 	}
