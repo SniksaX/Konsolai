@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,6 +116,9 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		}
 		a.place, a.unseen = withNetwork, len(a.lending.Unseen)+len(a.lending.Downloads)
 		a.ask = "This command gets the whole network, including localhost. It can send the project's files out." + a.lending.title()
+		if a.install = t.plainInstall(a); a.install != nil {
+			a.ask += " The last question of this turn covers what it installs, in one line."
+		}
 		if b.Desktop {
 			a.ask += " This kernel cannot close your desktop to it, so it could also type into your other windows."
 		}
@@ -127,6 +131,42 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		}
 	}
 	return nil
+}
+
+// plainInstall says what the command installs when it is one plain install, or
+// nil. It is not plain when something of this turn's own work could run in it:
+// its author could then put anything into the installed packages.
+func (t *shellTool) plainInstall(a *shellAction) *sandbox.PlainInstall {
+	in, ok := safety.PlainInstall(a.cmd)
+	dir := t.projectDir(a)
+	if !ok || dir == "" {
+		return nil
+	}
+	for _, f := range a.lending.Files {
+		runs := f.Scripts != ""
+		if path.Base(f.Path) == "package.json" {
+			runs = !f.Deleted && safety.RunsOnInstall(f.After) // no other script of it runs
+		}
+		if runs {
+			return nil
+		}
+	}
+	wrote := t.box.Wrote()
+	for _, rel := range wrote {
+		if safety.SteersInstall(rel) {
+			return nil
+		}
+	}
+	for at := dir; len(wrote) > 0; at = path.Dir(at) {
+		text, err := os.ReadFile(filepath.Join(t.guard.Root(), at, "package.json"))
+		if err == nil && safety.RunsOnInstall(text) || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if at == "." {
+			break
+		}
+	}
+	return &sandbox.PlainInstall{Text: strings.TrimSpace(a.cmd), Dir: a.cwd, Folders: in.Folders, Locks: in.Locks}
 }
 
 // checkGit refuses git commands that write while changes wait in a try-first
@@ -276,7 +316,7 @@ func (a *shellAction) AccessKey() string {
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, ReadOnly: a.kind == ReadOnly, Out: out})
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
