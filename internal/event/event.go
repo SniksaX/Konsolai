@@ -94,6 +94,10 @@ type Plan struct {
 	Commands      []string `json:"commands,omitempty"`
 	MCPTools      []string `json:"mcp_tools,omitempty"`
 	AbsolutePaths []string `json:"absolute_paths,omitempty"`
+	// Later are those of Files that run code later, so that each asks again.
+	// Sealed says that commands run in the sandbox. Both are for the terminal.
+	Later  []string `json:"-"`
+	Sealed bool     `json:"-"`
 }
 
 // TurnStarted opens one turn.
@@ -167,6 +171,9 @@ type ToolFinished struct {
 	Duration time.Duration `json:"duration_ns"`
 	// Agent is the scout id when a child agent made the call.
 	Agent string `json:"agent,omitempty"`
+	// Place is where a shell command ran: sealed, network or host, see
+	// interaction.PlaceSealed. It is empty for every other tool.
+	Place string `json:"place,omitempty"`
 }
 
 // ToolRejected reports a refused tool call.
@@ -233,6 +240,17 @@ type StatsReady struct {
 type Notice struct {
 	Level string `json:"level"`
 	Text  string `json:"text"`
+	// Kept is set when Text says what a try-first turn kept. It is for the
+	// terminal, which draws it.
+	Kept *Kept `json:"-"`
+}
+
+// Kept is what the user said yes to at the end of a turn.
+type Kept struct {
+	// Size names it, such as "3 files" and "35 packages".
+	Size []string
+	// Commit says that the project is a git repository.
+	Commit bool
 }
 
 // TurnEnded closes one turn.
