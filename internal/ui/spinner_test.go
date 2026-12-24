@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/event"
 )
 
 func TestSpinnerFramesOnFakeTTY(t *testing.T) {
@@ -232,5 +234,37 @@ func TestSpinnerCallSiteLabels(t *testing.T) {
 		if !strings.Contains(buf.String(), hideCursor) || !strings.Contains(buf.String(), label) {
 			t.Fatalf("%s: %q", label, buf.String())
 		}
+	}
+}
+
+// A notice in the middle of a wait has a line of its own: the text of the
+// spinner is erased before it, in the same write order.
+func TestNoticeAboveTheSpinner(t *testing.T) {
+	defer ForceTheme(Palette{})()
+	const text = "the router model could not classify this message"
+	var buf safeBuffer
+	defer TestHook(&buf, true, 2*time.Millisecond, nil)()
+	stop := Start("choosing a model")
+	time.Sleep(20 * time.Millisecond)
+	NewEventSink(EventSinkOptions{Out: &buf, Err: &buf}).Emit(event.Notice{Level: event.LevelWarn, Text: text})
+	time.Sleep(20 * time.Millisecond)
+	stop()
+	before, after, ok := strings.Cut(buf.String(), text+"\n")
+	if !ok || !strings.Contains(before, "choosing a model") || !strings.HasSuffix(before, clearLine) {
+		t.Fatalf("%q", buf.String())
+	}
+	if !strings.Contains(after, "choosing a model") {
+		t.Errorf("the spinner stopped: %q", after)
+	}
+}
+
+// Without a spinner a notice is its text and nothing else.
+func TestNoticeWithoutATerminal(t *testing.T) {
+	defer ForceTheme(Palette{})()
+	var buf safeBuffer
+	defer TestHook(&buf, false, time.Millisecond, nil)()
+	NewEventSink(EventSinkOptions{Out: &buf, Err: &buf}).Emit(event.Notice{Level: event.LevelWarn, Text: "x"})
+	if buf.String() != "x\n" {
+		t.Errorf("%q", buf.String())
 	}
 }
