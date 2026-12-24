@@ -412,7 +412,17 @@ func oneLine(s string) string {
 func (a *proposePlanAction) PlanSteps() []string    { return a.steps }
 func (a *proposePlanAction) PlanFiles() []string    { return a.files }
 func (a *proposePlanAction) PlanCommands() []string { return a.commands }
-func (a *proposePlanAction) PlanTools() []string    { return a.tools }
+
+// PlanLaterFiles are those of PlanFiles that run code later.
+func (a *proposePlanAction) PlanLaterFiles() (out []string) {
+	for _, f := range a.files {
+		if _, later := a.sensitiveFiles[f]; later {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+func (a *proposePlanAction) PlanTools() []string { return a.tools }
 func (a *proposePlanAction) PlanText() string {
 	var b strings.Builder
 	b.WriteString(a.summary)
