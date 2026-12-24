@@ -435,6 +435,7 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, Packages, error) {
 	if l.gone {
 		return nil, Packages{}, ErrLayerGone
 	}
+	l.tracked = nil // the user can have changed it meanwhile
 	sorted, all, err := l.sortedScan(ctx)
 	if err != nil {
 		return nil, Packages{}, err
@@ -465,7 +466,7 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	sorted := l.sortPackages(now)
+	sorted := l.sortPackages(ctx, now)
 	files, err := l.scan(ctx, "")
 	if err != nil {
 		return nil, nil, err
@@ -475,12 +476,7 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	count := map[string]int{}
-	for _, e := range all {
-		if !e.Never && e.Kind != Folder {
-			count[topFolder(e.Path)]++
-		}
-	}
+	files, all, count := sorted.stay(files, all, nil)
 	return sorted, all, sorted.place(ctx, files, all, count)
 }
 
@@ -544,7 +540,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 		}
 		list = append(list, e)
 		if !e.Never {
-			count[topFolder(e.Path)]++
+			count[e.Group]++
 		}
 	}
 	for top, n := range count {
@@ -553,7 +549,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 		}
 	}
 	for _, e := range list {
-		if count[topFolder(e.Path)] > MaxFolderFiles {
+		if count[e.Group] > MaxFolderFiles {
 			continue
 		}
 		switch {
