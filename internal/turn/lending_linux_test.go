@@ -294,7 +294,7 @@ func TestTurnLendingRetry(t *testing.T) {
 		"changed its file": {"echo ran >> deps.txt; " + refused,
 			[]string{"connection refused", "note: the command ran once", "mine\\nran\\n"}, []string{"exit 1   sh svc.sh"}, []string{"ran\\nran", "Nothing ran"}},
 		"left a new file": {"test -f up && { echo all good; exit 0; }; echo bad > schema.txt; " + refused,
-			[]string{"all good"}, []string{"exit 1: ran once with network", "None of them is a check:\n  exit 0   sh svc.sh\n           (of the changes it saw only deps.txt)"}, []string{"note: the command ran once", "exit 0: ran once"}},
+			[]string{"all good"}, []string{"  sh svc.sh: ran once with network, ", ", exit 1\n", "None of them is a check:\n  exit 0   sh svc.sh\n           (of the changes it saw only deps.txt)"}, []string{"note: the command ran once", "exit 0\n  |", "ran once with network, on these"}},
 		"changed nothing": {"test -f up && { echo all good; exit 0; }; " + refused,
 			[]string{"all good"}, []string{"ran once with network, on these changes"}, []string{"note: the command ran once", "Not tested"}},
 	} {
