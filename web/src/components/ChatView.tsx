@@ -23,8 +23,8 @@ import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsS
 import { createLiveState, planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, turnOutcomeLabel } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
-import { groupNumbers } from "../answer";
-import { parseUnifiedDiff } from "../diff";
+import { CHANGE_TEXT_MAX, groupNumbers } from "../answer";
+import { parseUnifiedDiff, splitDiffs } from "../diff";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { shouldStickToBottom } from "../layout";
 import type { TurnSummary } from "../turnSummary";
@@ -320,6 +320,7 @@ const QUESTION_TAG: Record<string, string> = {
   run_written_file: "Run a written file",
   host_command: "Needs more access",
   keep_files: "Keep files",
+  check_running: "Last check",
 };
 
 // A plan_approval question shows the plan grid only when it approves THIS
@@ -653,6 +654,149 @@ function KeepFilesCard({
   );
 }
 
+/** More files than this start folded, so that the buttons stay near. */
+const OPEN_DIFFS = 5;
+
+/**
+ * ReviewCard is the one question at the end of a turn that worked first: what
+ * changed, what the last check said, and what happens now.
+ */
+function ReviewCard({
+  question,
+  answering,
+  onAnswer,
+}: {
+  readonly question: Question;
+  readonly answering: boolean;
+  readonly onAnswer: (decision: Decision, text?: string) => void;
+}): React.ReactElement {
+  const safe = readQuestionLoose(question);
+  const [typing, setTyping] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const field = React.useRef<HTMLTextAreaElement>(null);
+  React.useEffect(() => {
+    if (typing) {
+      field.current?.focus();
+    }
+  }, [typing]);
+  const offers = (decision: Decision): boolean => safe.choices.some((choice) => choice.decision === decision);
+  const files = splitDiffs(safe.diff ?? "");
+  const wish = draft.trim();
+  return (
+    <section className="card card--question card--pending" role="group" aria-label="Keep the changes" aria-busy={answering}>
+      <p className="card__waiting" role="status">
+        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
+      </p>
+      <header className="card__header">
+        <span className="tag tag--ask">Keep files</span>
+        <h2>{safe.title.length > 0 ? safe.title : "Keep these changes?"}</h2>
+      </header>
+      {safe.detail.length > 0 ? (
+        <div className="question-preview">
+          <CollapsibleText text={safe.detail} label="check and files" bodyClassName="card__detail card__detail--scroll" maxLines={60} maxChars={16000} />
+        </div>
+      ) : null}
+      {files.map((file, index) => (
+        <details key={`${index}-${file.path}`} className="review-file" open={files.length <= OPEN_DIFFS}>
+          <summary>{file.path}</summary>
+          <DiffBlock diff={file.diff} path={file.path} />
+        </details>
+      ))}
+      <p className="card__note">
+        <IconWarning /> Nothing is in your project yet. This question is never answered automatically, even with approve-all.
+      </p>
+      {typing ? (
+        <form
+          className="review-change"
+          onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            if (wish.length > 0) {
+              onAnswer("change", wish);
+            }
+          }}
+        >
+          <textarea
+            ref={field}
+            className="review-change__input"
+            aria-label="What should change"
+            placeholder="What should change?"
+            rows={3}
+            maxLength={CHANGE_TEXT_MAX}
+            value={draft}
+            disabled={answering}
+            onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+              setDraft(event.target.value);
+            }}
+          />
+          <div className="question-actions">
+            <button type="submit" className="button button--primary" disabled={answering || wish.length === 0}>
+              {answering ? "Sending…" : "Send"}
+            </button>
+            <button
+              type="button"
+              className="button button--ghost"
+              disabled={answering}
+              onClick={() => {
+                setTyping(false);
+              }}
+            >
+              Back
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="question-actions">
+          {offers("approve") ? (
+            <button type="button" className="button button--primary" disabled={answering} onClick={() => { onAnswer("approve"); }}>
+              Keep all
+            </button>
+          ) : null}
+          {offers("change") ? (
+            <button type="button" className="button button--outline" disabled={answering} onClick={() => { setTyping(true); }}>
+              Change something
+            </button>
+          ) : null}
+          {offers("continue") ? (
+            <button type="button" className="button button--outline" disabled={answering} onClick={() => { onAnswer("continue"); }}>
+              Continue
+            </button>
+          ) : null}
+          <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("reject"); }}>
+            Keep nothing
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** CheckRunningCard shows the last check while it runs. */
+function CheckRunningCard({
+  question,
+  answering,
+  onAnswer,
+}: {
+  readonly question: Question;
+  readonly answering: boolean;
+  readonly onAnswer: (decision: Decision, text?: string) => void;
+}): React.ReactElement {
+  const safe = readQuestionLoose(question);
+  return (
+    <section className="card card--question" role="group" aria-label="Last check" aria-busy={true}>
+      <header className="card__header">
+        <span className="tag">Last check</span>
+        <h2>{safe.title}</h2>
+      </header>
+      <CollapsibleText text={safe.detail} label="command" bodyClassName="card__detail card__detail--scroll" maxLines={6} />
+      <div className="question-actions">
+        <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("skip"); }}>
+          Skip the check
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function QuestionCard({
   question,
   plan,
@@ -668,6 +812,12 @@ function QuestionCard({
 }): React.ReactElement {
   if (question.kind === "clarify") {
     return <ClarifyCard question={question} answering={answering} onAnswer={onAnswer} onCancel={onCancel} />;
+  }
+  if (question.kind === "check_running") {
+    return <CheckRunningCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (question.kind === "keep_files" && (question.options ?? []).length === 0) {
+    return <ReviewCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   if (question.kind === "keep_files") {
     return <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />;
