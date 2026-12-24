@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func (b *box) preview() Preview {
@@ -354,6 +356,27 @@ func TestRecheck(t *testing.T) {
 		b.reopen(Turn{})
 		if out, _ := b.run(`cat "$GOCACHE/old" "$GOCACHE/new" "$GOCACHE/net"`); out != "2\n1\n1\n" {
 			t.Errorf("the caches of the next turn: %q", out)
+		}
+	})
+}
+
+// TestCachesPassToTheNextTurn: a program that starts while a turn ends has a
+// copy of its lock files for a moment. The next turn finds the caches anyway.
+func TestCachesPassToTheNextTurn(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, nil)
+		b.run(`mkdir -p "$GOCACHE"; echo 1 > "$GOCACHE/built"`)
+		for _, f := range b.l.locks {
+			fd, err := unix.Dup(int(f.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd)
+		}
+		_ = b.l.Close()
+		b.reopen(Turn{})
+		if out, _ := b.run(`cat "$GOCACHE/built"`); out != "1\n" {
+			t.Errorf("the build cache is gone: %q", out)
 		}
 	})
 }
