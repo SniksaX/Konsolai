@@ -631,9 +631,16 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
 	for attempt := 0; attempt < 2; attempt++ {
+		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
 		// A lookup keeps nothing, so its box starts empty and ends with it.
-		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup)
+		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
 		defer box.Close()
+		if tryFirst && box.Off() {
+			tryFirst, planWhy = false, "there is no sandbox"
+		}
+		if planWhy != "" && r.Sink != nil {
+			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
+		}
 		if attempt == 0 && box != nil && box.Reason != "" && r.Sandbox.Status(ctx).State == sandbox.Active {
 			// The machine is fine and this project is not, so no label says it.
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
@@ -819,6 +826,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if note := tools.MCPUnloadedNote(mcpUnloaded); note != "" {
 			sys += "\n" + note
 		}
+		if tryFirst {
+			tryFirstConfig(&cfg, isGit(root))
+		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
 		cfg.AnswerPanel = r.Profile.AnswerPanelOn()
@@ -854,6 +864,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if serr := agent.SettleBox(ctx, cfg, stopped); serr != nil && err == nil {
 			err = serr
 		}
+		recordFlow(ctx, cfg, err)
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
 				r.Sink.Emit(event.DiffStat{Files: lines})
@@ -890,6 +901,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped after %d steps without finishing\n", cfg.MaxSteps)
 			return 4, "", tok, true
+		}
+		if code := limitCode(err); code != 0 {
+			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
+			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
+			return code, "", tok, true
 		}
 		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
 			var stored []store.ActionRow
@@ -1554,6 +1570,8 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 		reason = "stopped after rejected actions"
 	case errors.Is(err, agent.ErrStalled):
 		reason = "stopped after steps with no new result"
+	case limitCode(err) != 0:
+		reason = "stopped: " + strings.TrimPrefix(err.Error(), "agent: ")
 	case errors.Is(err, agent.ErrMarkupLeak):
 		reason = "model answered with tool-call markup"
 	case errors.Is(err, agent.ErrNoAnswer):
