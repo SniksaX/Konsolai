@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/creack/pty"
 )
 
 func reviewQuestion(goOn bool) interaction.Question {
@@ -135,7 +138,127 @@ func TestInterruptAfterTheCheck(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	i := NewInteractor(InteractorOptions{Err: &bytes.Buffer{}})
-	if i.WatchCheck(ctx, "x") || InterruptSkips() {
+	if i.WatchCheck(ctx, "x") {
+		t.Error("nobody skipped the check")
+	}
+	// One that comes a moment late was meant for the check.
+	if !InterruptSkips() {
+		t.Error("a late Ctrl+C stops the turn")
+	}
+	forgetCheck()
+	if InterruptSkips() {
 		t.Error("the check that ended still takes Ctrl+C")
+	}
+}
+
+// forgetCheck is the time after lateSkip.
+func forgetCheck() {
+	interrupt.mu.Lock()
+	defer interrupt.mu.Unlock()
+	interrupt.at, interrupt.ended = time.Time{}, time.Time{}
+}
+
+// In an editor Ctrl+C is a key. One that comes right after the check does not
+// answer the question.
+func TestLateKeyAfterTheCheck(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		forgetCheck()
+		if late {
+			SkipOnInterrupt(func() {})()
+		}
+		n := 0
+		i := NewInteractor(InteractorOptions{Err: &bytes.Buffer{}, LineReader: func(context.Context, string) (string, error) {
+			if n++; n == 1 {
+				return "", context.Canceled
+			}
+			return "y", nil
+		}})
+		got, err := i.AskQuestion(context.Background(), reviewQuestion(false))
+		if err != nil || got.Cancelled == late || (got.Choice == interaction.ChoiceApprove) != late {
+			t.Errorf("late %v: %+v %v", late, got, err)
+		}
+	}
+	forgetCheck()
+	SkipOnInterrupt(func() {})()
+	n := 0
+	i := NewInteractor(InteractorOptions{Err: &bytes.Buffer{}, LineReader: func(context.Context, string) (string, error) { n++; return "", io.EOF }})
+	if got, _ := i.AskQuestion(context.Background(), reviewQuestion(false)); !got.Cancelled || n > maxLate+1 {
+		t.Errorf("without input: %+v after %d prompts", got, n)
+	}
+	forgetCheck()
+}
+
+// typist is a user at a real terminal: it types when a text appears.
+type typist struct {
+	mu    sync.Mutex
+	seen  strings.Builder
+	keys  io.Writer
+	steps [][2]string // the text to wait for, and what to type then
+}
+
+func (u *typist) Write(p []byte) (int, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.seen.Write(p)
+	for len(u.steps) > 0 && strings.Contains(u.seen.String(), u.steps[0][0]) {
+		u.seen.Reset()
+		keys := u.steps[0][1]
+		u.steps = u.steps[1:]
+		time.AfterFunc(30*time.Millisecond, func() { _, _ = io.WriteString(u.keys, keys) })
+	}
+	return len(p), nil
+}
+
+// atTerminal puts stdin on a terminal of the test.
+func atTerminal(t *testing.T, steps ...[2]string) (*Interactor, *typist) {
+	t.Helper()
+	screen, tty, err := pty.Open()
+	if err != nil {
+		t.Skip(err)
+	}
+	old := os.Stdin
+	os.Stdin = tty
+	t.Cleanup(func() { os.Stdin = old; _ = tty.Close(); _ = screen.Close() })
+	go func() { _, _ = io.Copy(io.Discard, screen) }() // the echo
+	u := &typist{keys: screen, steps: steps}
+	return NewInteractor(InteractorOptions{Out: u, Err: u}), u
+}
+
+// Every line of a paste belongs to the text, and none answers a question that
+// the user has not seen.
+func TestPasteAtTheReview(t *testing.T) {
+	const menu = "keep nothing: "
+	i, u := atTerminal(t, [2]string{menu, "c\n"}, [2]string{"goes back): ", "please also\ny\nhandle\x07 this"}, [2]string{menu, "n\n"})
+	got, err := i.AskQuestion(context.Background(), reviewQuestion(false))
+	if err != nil || got.Choice != interaction.ChoiceChange || got.Text != "please also\ny\nhandle this" {
+		t.Errorf("%+v %v", got, err)
+	}
+	if _, err := io.WriteString(u.keys, "y\n"); err != nil { // typed too early
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got, err = i.AskQuestion(context.Background(), reviewQuestion(false)); err != nil || got.Choice != interaction.ChoiceReject {
+		t.Errorf("the second question: %+v %v", got, err)
+	}
+}
+
+// Scrolling in a long diff does not answer the question about it. Esc does.
+func TestArrowsAtAQuestion(t *testing.T) {
+	const menu = "uit"
+	q := interaction.SensitiveWriteQuestion("keep Makefile: it runs code", "diff --git a/Makefile b/Makefile\n@@ -0,0 +1,1 @@\n+x\n")
+	for keys, want := range map[string]interaction.Choice{"\x1b[A\x1b[5~\x1b[1;5B\x1bOyn": interaction.ChoiceReject, "\x1b[By": interaction.ChoiceApprove, "\x1b": interaction.ChoiceQuit} {
+		i, _ := atTerminal(t, [2]string{menu, keys})
+		if got, err := i.AskQuestion(context.Background(), q); err != nil || got.Choice != want {
+			t.Errorf("%q: %+v %v, want %s", keys, got, err, want)
+		}
+	}
+}
+
+func TestLongTextSaysThatItIsCut(t *testing.T) {
+	read, _ := scriptedLines("c", strings.Repeat("x", interaction.ChangeTextMax+5))
+	var out bytes.Buffer
+	got, err := NewInteractor(InteractorOptions{LineReader: read, Err: &out}).AskQuestion(context.Background(), reviewQuestion(false))
+	if err != nil || len(got.Text) != interaction.ChangeTextMax || !strings.Contains(out.String(), "only the first 4000 characters are used") {
+		t.Errorf("%d characters, %v:\n%s", len(got.Text), err, out.String())
 	}
 }
