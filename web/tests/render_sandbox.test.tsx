@@ -186,3 +186,14 @@ test("the Changes view says when older changes are missing", () => {
   assert.match(text(true), /· the newest 2 changed files/);
   assert.match(text(false), /· 2 changed files/);
 });
+
+test("a question of the sandbox has no line numbers, and a file has", () => {
+  const question = {
+    question_id: "q", kind: "sensitive_write", title: "keep this part of the installed packages?",
+    detail: "node_modules/a  1 file\nnode_modules/b  2 files", choices: [{ label: "Yes", decision: "approve" }, { label: "No", decision: "reject" }],
+  };
+  const plain = chat({ question: { ...question, plain: true } });
+  assert.match(plain, /node_modules\/a {2}1 file/);
+  assert.equal(plain.includes("preview (numbered)"), false);
+  assert.match(chat({ question }), /preview \(numbered\)/);
+});
