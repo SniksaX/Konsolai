@@ -381,15 +381,15 @@ func TestTryFirstAsksSingly(t *testing.T) {
 	has(t, "the history", b.stored(), "The user did not keep: Makefile")
 }
 
-// A check that needed the network is shown as it was and does not run again.
+// A command with network from before the change is listed, and is no check.
 func TestTryFirstNetworkCheck(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("t.sh", "#!/bin/sh\necho ran\n", b.dir)
 	b.run(shNeeds("s", "sh t.sh", "network"), write("w", "a.txt", "two\n"), finishWith("f", "sh t.sh"))
 	q := b.question(0)
-	has(t, "the question", q, "Check, not rechecked: it ran once with network", "ran once with network, without the changes that wait", "Not tested since the last edit",
-		"With network or outside the sandbox, so without these changes:")
-	lacks(t, "the question", q, "run again on exactly")
+	has(t, "the question", q, "Not tested since the last edit: what ran with network or outside the sandbox did not see these changes, so it is no check of them.",
+		"With network or outside the sandbox, so without these changes or some of them. None of them is a check:\n  exit 0   sh t.sh")
+	lacks(t, "the question", q, "Check, ", "passed")
 	b.want("a.txt", "two\n")
 }
 
@@ -457,13 +457,13 @@ func TestTryFirstNextTurn(t *testing.T) {
 	lacks(t, "what is summarised", b.model(), "a note")
 }
 
-// Before step g a network command that would need or overwrite a waiting file
-// is refused, and nothing is lost.
+// A command with network that would need or overwrite a waiting file that the
+// model did not name is refused, and nothing is lost.
 func TestTryFirstNetworkNeedsADraft(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("pkg.json", "{}\n", b.dir)
 	b.run(write("w", "pkg.json", "{\"a\":1}\n"), shNeeds("s", "cat pkg.json; echo over > pkg.json", "network"))
-	has(t, "the model's messages", b.model(), "pkg.json")
+	has(t, "the model's messages", b.model(), "this one could need or overwrite pkg.json. Nothing ran")
 	b.want("pkg.json", "{\"a\":1}\n")
 	if k := b.user.kinds(); k != "keep_files" {
 		t.Errorf("asked %s", k)
@@ -637,7 +637,7 @@ func TestTryFirstCheckInAnotherFolder(t *testing.T) {
 	b.write("sub/t.sh", "echo sub broken; exit 4\n", b.dir)
 	check := "sh t.sh " + strings.Repeat("word ", 60) + "end" // shown whole
 	b.run(write("w", "a.txt", "two\n"), shIn("s1", check, "sub"), sh("s2", check), finishWith("f", check))
-	has(t, "the question", b.question(0), "FAILED in the sandbox", check+"  (in sub/)", "| sub broken", "exit 4   sh t.sh", "exit 0   sh t.sh")
+	has(t, "the question", b.question(0), "FAILED in the sandbox", check+"\n  (in sub/)\n", "| sub broken", "exit 4   sh t.sh", "exit 0   sh t.sh")
 }
 
 // A yes to one file counts for the change the user saw. When the project's
@@ -808,7 +808,7 @@ func TestTryFirstPlainCheckAfterTheNote(t *testing.T) {
 	b.write("t.sh", "echo broken; exit 1\n", b.dir)
 	b.run(write("w", "a.txt", "two\n"), sh("s", "sh t.sh || true"), finishWith("f1", ""), sh("p", "sh t.sh"), finishWith("f2", "sh t.sh"))
 	q := b.question(0)
-	has(t, "the question", q, "Check, run again on exactly these files:", "exit 1: FAILED in the sandbox", "exit 0   sh t.sh || true  (the exit code does not show whether it passed)")
+	has(t, "the question", q, "Check, run again on exactly these files:", "exit 1: FAILED in the sandbox", "exit 0   sh t.sh || true\n           (the exit code does not show whether it passed)")
 	if len(b.last()) != 1 {
 		t.Errorf("%d questions", len(b.last()))
 	}
@@ -852,7 +852,7 @@ func TestTryFirstNoTestsRan(t *testing.T) {
 				lacks(t, "the question", q, ": passed", "It passed")
 			}
 			if strings.Contains(c.stored, "no tests") {
-				has(t, "the list", q, cmd+"  (no tests ran)")
+				has(t, "the list", q, cmd+"\n           (no tests ran)")
 			}
 			if got := b.flowRow()["check"]; got != c.stored {
 				t.Errorf("stored as %v, want %s", got, c.stored)
