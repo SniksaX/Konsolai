@@ -27,6 +27,15 @@ func TestAgentNameIsMasked(t *testing.T) {
 	}
 }
 
+// A busy label is free text too: it can name a command.
+func TestBusyLabelIsMasked(t *testing.T) {
+	key := "sk-" + strings.Repeat("Q7", 20)
+	got, ok := maskLiveEvent(event.Busy{ID: "b", Label: "running sh t.sh " + key, On: true}).(event.Busy)
+	if !ok || strings.Contains(got.Label, key) || !strings.Contains(got.Label, "sh t.sh") || got.ID != "b" || !got.On {
+		t.Errorf("busy %+v", got)
+	}
+}
+
 // TestAgentEffortIsMasked: the effort on agent_started (v0.9.0) is free text
 // on the frame, so it goes through maskLiveEvent too.
 func TestAgentEffortIsMasked(t *testing.T) {
