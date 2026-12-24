@@ -3,7 +3,6 @@ package ui
 import (
 	"bytes"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,43 +29,31 @@ func TestTranscriptAgentsBlock(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
-			sink.Emit(event.ToolStarted{ID: "s1", Tool: "scout", Description: "Send two scouts"})
+			w := min(width, 100)
+			spin := " " + spinFrame(sink.tr.now()) + " "
+			sink.Emit(event.ToolStarted{ID: "s1", Tool: "scout", Summary: "scout", Description: "Send two scouts"})
 			agentFrames(sink)
-			got := scr.lines()
-			if len(got) != 3 || got[0] != "  ▸ scout · Send two scouts" {
-				t.Fatalf("live block\n%s", strings.Join(got, "\n"))
+			step := ""
+			if width >= 80 {
+				step = "  List the packages"
 			}
-			if !strings.HasPrefix(got[1], "  ⠋ repo-scan · running · List the") || !strings.HasSuffix(got[1], " · 1.5k tok · 12.0s") {
-				t.Fatalf("running agent line %q", got[1])
-			}
-			if got[2] != "  ⠋ deps-check · running · 12.0s" {
-				t.Fatalf("idle agent line %q", got[2])
-			}
-			// The agent's step and output never reach the lead's transcript.
-			if strings.Contains(strings.Join(got, "\n"), "example/internal/app") {
-				t.Fatal("an agent's output reached the transcript")
-			}
-			noWrap(t, width-1, got)
+			// The agent's output never reaches the lead's transcript.
+			trWant(t, scr, spin+"Send two scouts"+map[bool]string{true: "       scout"}[width >= 80], "",
+				trRow(w, spin+"repo-scan  running"+step, "1.5k tok    12s"),
+				trRow(w, spin+"deps-check  running", "12s"), "",
+				trRow(w, " Working   0s", "ctrl+c stops"))
 			sink.Emit(event.AgentEnded{Agent: "a2", Name: "deps-check", Status: event.AgentDone, TokensIn: 400, TokensOut: 50, DurationMS: 3000})
 			sink.Emit(event.AgentEnded{Agent: "a1", Name: "scanner", Status: event.AgentFailed, TokensIn: 2000, TokensOut: 400, DurationMS: 12500})
 			sink.Emit(event.ToolFinished{ID: "s1", Name: "scout", OK: true, Duration: 13 * time.Second})
 			sink.Emit(event.TurnEnded{Status: event.StatusFinished})
-			final := scr.lines()
-			if len(final) != 4 || final[1] != "    ✓ 13.0s" {
-				t.Fatalf("final\n%s", strings.Join(final, "\n"))
-			}
-			if !strings.HasPrefix(final[2], "  ✗ scanner · failed · List the") || !strings.HasSuffix(final[2], " · 2.4k tok · 12.5s") {
-				t.Fatalf("final agent line %q", final[2])
-			}
-			if final[3] != "  ✓ deps-check · done · 450 tok · 3.0s" {
-				t.Fatalf("final agent line %q", final[3])
-			}
-			noWrap(t, width-1, final)
+			want := []string{trRow(w, " ✓ Send two scouts"+map[bool]string{true: "       scout"}[width >= 80], "13s"), "",
+				trRow(w, " ✗ scanner  failed"+step, "2.4k tok    13s"),
+				trRow(w, " ✓ deps-check  done", "450 tok   3.0s")}
+			trWant(t, scr, want...)
+			noWrap(t, width, scr.lines())
 			// Nothing redraws after the turn: a later line lands under it.
 			sink.Emit(event.Notice{Text: "next"})
-			if after := scr.lines(); len(after) != len(final)+1 || after[len(after)-1] != "next" {
-				t.Fatalf("stray lines after the turn\n%s", strings.Join(after, "\n"))
-			}
+			trWant(t, scr, append(want, " next")...)
 		})
 	}
 }
@@ -80,10 +67,7 @@ func TestTranscriptAgentsBlockWithAnswer(t *testing.T) {
 	sink.Emit(event.AgentEnded{Agent: "a2", Status: event.AgentStopped, DurationMS: 2000})
 	sink.Emit(event.AnswerEnded{Text: "", Kind: event.AnswerStream})
 	sink.Emit(event.TurnEnded{Status: event.StatusFinished})
-	got := scr.lines()
-	if len(got) != 2 || !strings.HasPrefix(got[0], "  ✓ repo-scan · done") || got[1] != "  – deps-check · stopped · 2.0s" {
-		t.Fatalf("screen\n%s", strings.Join(got, "\n"))
-	}
+	trWant(t, scr, trRow(80, " ✓ repo-scan  done  List the packages", "15 tok   1.0s"), trRow(80, " – deps-check  stopped", "2.0s"))
 }
 
 // TestAgentFramesNonTTYUnchanged: the historical (non-TTY) sink does not opt
