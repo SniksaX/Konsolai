@@ -1,0 +1,16 @@
+
+  › KONSOLAI
+
+  slug-demo         main, clean
+  deepseek-flash    remote, online
+  No sandbox        commands run on your machine
+                    bubblewrap is not installed
+                    fix: install bubblewrap
+
+  Recent
+1 › Fix the welcome screen before the theme p…   build    5m
+2 › Look up the theme roles                     lookup    2h
+3 › Why does the retry test fail once a week?   answer    1d
+
+  / commands     @ files     ! shell     ? help
+
