@@ -296,12 +296,16 @@ func TestNoKeyAnswersAll(t *testing.T) {
 	for keys, want := range map[string]interaction.Decision{
 		"\x1b[A": interaction.Reject, "\x1b[[A": interaction.Reject, "\x1b[1;2A": interaction.Reject, "\x1bO1;2A": interaction.Reject,
 		"\x1b\x1b[A": interaction.Reject, "\x1b\x1bOA": interaction.Reject,
-		"\x1b\x00[A": interaction.Reject, "\x1b[\x00A": interaction.Reject, "\x1b[1;\x002A": interaction.Reject,
+		"\x1b[7$\x00\x00\x00": interaction.Reject,
+		"\x1b\x00[A":          interaction.Reject, "\x1b[\x00A": interaction.Reject, "\x1b[1;\x002A": interaction.Reject,
 		"\x1b": interaction.Quit, "\x1b\x1b": interaction.Quit, "\x1b[1;": interaction.Quit,
 	} {
 		if want == interaction.Reject {
 			keys += "n"
 			keyPause, keyEnd = 10*time.Second, 10*time.Second
+			if strings.Contains(keys, "$") { // it ends with a pause
+				keyPause = 10 * time.Millisecond
+			}
 		} else {
 			keyPause, keyEnd = 40*time.Millisecond, 40*time.Millisecond
 		}
