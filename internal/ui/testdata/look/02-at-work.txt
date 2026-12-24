@@ -1,0 +1,20 @@
+› Add vitest and write tests for slug.js. slug("Hello Big World") must give
+  "hello-big-world". If the tests fail, fix slug.js.
+
+ Trying it in a sealed copy. Your project stays as it is until you say yes.
+
+ ✓ Read 3 files
+ ✓ Install vitest        npm install --save-dev vitest                            network   3.5s
+ ✓ Write the tests       slug.test.mjs                                           +14
+ ✓ Set the test script   package.json                                             +4   -1
+ ✗ Run the tests         npm run test                                              exit 1   0.7s
+   │ slug.test.mjs:5   expected "hello-big-world", got "hello-big world"
+   │ slug.test.mjs:13  expected "hello-big-world", got "hello-  big  world"
+   │ Tests  2 failed | 1 passed (3)
+
+ Two tests fail: replace(' ', '-') changes only the first space.
+
+ ✓ Fix slug.js           slug.js                                                  +1   -1
+ ⠋ Run the tests         npm run test
+
+ Working in the sealed copy   6 steps · 14s                                         ctrl+c stops
