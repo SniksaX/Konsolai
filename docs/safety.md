@@ -80,6 +80,8 @@ With `agent.flow: try_first` an act or build turn has no plan to approve. The mo
 - The build caches are those from when the turn started, read-only underneath, so this turn cannot fake them and a large project does not build from zero. Earlier turns of this project wrote those caches.
 - You see that it runs and can skip it (Ctrl+C in the terminal, a button on the page). A Ctrl+C that comes up to a second after the check does not stop the turn. It stops after 10 minutes. In both cases the question says "not rechecked".
 - A check that ran with network or outside the sandbox is not run again: "ran once with network". It ran without the waiting changes.
+- A command counts as a check only when its failure must reach the exit code: one plain command, or a chain with `&&` only. After a pipe, `;`, `||`, `&` or `!`, inside `if`, a group or `$(...)`, or with a flag such as `--exit-zero`, it is not run again and the question says "the exit code does not show whether it passed". Konsolai tells the model once to run the plain command. What a script or a `make` target does with a failure inside is not checked: read it when it is among the changed files.
+- A run that executed no test says "no tests ran", never "passed". Konsolai reads that from the output of the common test runners. When the output goes to a file, it says that nobody saw whether tests ran.
 - The same command in two folders counts as two checks. If one of them failed, that one is run again and shown, with its folder.
 - Without any check, or when files changed after it, the question says "not tested since the last edit".
 - A pass only means that this command passed. The model could have changed the test: read the test files that the question names.
