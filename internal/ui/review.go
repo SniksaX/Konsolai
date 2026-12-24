@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
@@ -17,7 +18,18 @@ const (
 
 // askReview shows the whole change and reads one answer. An unreadable line
 // asks again: the work of the turn must not get lost through a typing error.
-func (i *Interactor) askReview(q interaction.Question, out io.Writer, read func(prompt string) (string, error)) (interaction.Answer, error) {
+// rest returns the other lines of a paste, or is nil.
+func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out io.Writer, readLine func(prompt string) (string, error), rest func() string) (interaction.Answer, error) {
+	late := 0
+	read := func(prompt string) (string, error) {
+		for {
+			line, err := readLine(prompt)
+			if err == nil || ctx.Err() != nil || !lineCancelled(err) || !checkJustEnded() || late == maxLate {
+				return line, err
+			}
+			late++ // this Ctrl+C was meant for the check
+		}
+	}
 	if q.Diff != "" {
 		fmt.Fprint(out, ColorDiff(strings.TrimSuffix(q.Diff, "\n"))+"\n\n")
 	}
@@ -66,10 +78,29 @@ func (i *Interactor) askReview(q interaction.Question, out io.Writer, read func(
 		if err != nil {
 			return interaction.Answer{}, err
 		}
+		if rest != nil && strings.TrimSpace(text) != "" {
+			text = plainText(text + rest())
+		}
+		if len([]rune(strings.TrimSpace(text))) > interaction.ChangeTextMax {
+			fmt.Fprintf(out, "only the first %d characters are used\n", interaction.ChangeTextMax)
+		}
 		if text, err = q.ValidateText(choice, text); err == nil {
 			return interaction.Answer{Choice: choice, Text: text}, nil
 		}
 	}
+}
+
+// maxLate bounds how many late Ctrl+C one question ignores.
+const maxLate = 3
+
+// plainText drops the control characters of pasted text.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r", "\n"))
 }
 
 // WatchCheck implements agent.CheckWatcher: Ctrl+C skips the check.
