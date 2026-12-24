@@ -164,7 +164,8 @@ type Question struct {
 	// empty for every other kind. omitempty keeps the confirm_required frame of
 	// every other kind as it was.
 	Options []string `json:",omitempty"`
-	// Diff holds the diffs of a ReviewQuestion, one file after the other.
+	// Diff holds the diffs of a ReviewQuestion, or of the files that a
+	// HostCommand gets, one file after the other.
 	Diff string `json:",omitempty"`
 }
 
@@ -315,7 +316,8 @@ func ClarifyQuestion(question string, options []string) Question {
 
 // HostCommandQuestion asks to run one command with more than the sandbox
 // gives. title says in plain words what the user allows. It is NEVER
-// auto-answerable, and a yes counts for this command only.
+// auto-answerable, and a yes counts for this command only. Set Diff when the
+// command gets files that the user must see.
 func HostCommandQuestion(title, command string) Question {
 	return Question{Kind: HostCommand, Title: title, Detail: command, Choices: neverAutoChoices(), Default: ChoiceReject}
 }
