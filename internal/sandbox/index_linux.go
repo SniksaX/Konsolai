@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 )
@@ -71,6 +73,46 @@ func (l *layer) startIndex() (*projectIndex, error) {
 		})
 	}()
 	return x, nil
+}
+
+// moved lists the files of the project that changed since the index was made. A
+// nil index knows of none.
+func (x *projectIndex) moved(ctx context.Context, root string) []string {
+	if x == nil {
+		return nil
+	}
+	<-x.done
+	var out []string
+	seen := map[string]bool{}
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return filepath.SkipAll
+		}
+		if err != nil || p == root {
+			return nil
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if fi, err := d.Info(); err == nil && !d.IsDir() {
+			rel := p[len(root)+1:]
+			seen[rel] = true
+			if was, ok := x.files[rel]; !ok || was != fingerprintFrom(fi) {
+				out = append(out, rel)
+			}
+		}
+		return nil
+	})
+	for rel := range x.files {
+		if !seen[rel] && !hasGitPart(rel) && ctx.Err() == nil {
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // stop ends the walk and waits for it. A nil index has none.
