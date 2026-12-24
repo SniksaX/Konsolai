@@ -121,7 +121,7 @@ The yes counts for this one command and exactly these versions. When a file chan
 
 **The question and what each answer leaves on disk**
 
-In the terminal the choices stand as text above the input box: `[y] keep all, [c] change something, [n] keep nothing`.
+In a terminal with colors the choices are the lower edge of the frame, above the input box: `y keep all · c change something · n keep nothing`. With `--plain`, `NO_COLOR` or a pipe they stand as text: `[y] keep all, [c] change something, [n] keep nothing`.
 
 | Answer | Your project | The sandbox |
 |---|---|---|
