@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -74,6 +75,12 @@ func (l *layer) wholeFolders(ctx context.Context, all []Entry) ([]Entry, error) 
 		if e.Kind == Added || e.Kind == Linked {
 			out[i].Files++
 		}
+		if e.Kind == Linked {
+			target, _ := os.Readlink(filepath.Join(l.dir, "up", e.Path))
+			if _, ok := otherPackage(e.Path, target); ok && !staysInside(e.Path[len(dir)+1:], target) {
+				out[i].Links++
+			}
+		}
 	}
 	return out, nil
 }
@@ -126,11 +133,8 @@ func (l *layer) ignoredFolders(ctx context.Context, dirs []string) (map[string]b
 func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, r KeepRequest, rep *Report) error {
 	c, err := l.copyFolder(ctx, root, dir)
 	if err == nil {
-		change := c.change()
-		if err = r.Record(change); err != nil {
-			err = fmt.Errorf("its change could not be recorded: %w", err)
-		} else if err = root.Rename(c.tmp, dir); err == nil {
-			rep.Kept = append(rep.Kept, change)
+		if err = c.place(r.Record); err == nil {
+			rep.Kept = append(rep.Kept, c.change())
 			rep.Refused = append(rep.Refused, c.left...)
 			_, err = l.refresh(dir)
 			return err
@@ -144,6 +148,81 @@ func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, r Kee
 	}
 	rep.Refused = append(rep.Refused, Refusal{dir, err.Error()})
 	return nil
+}
+
+// place records the finished copy and moves it to its place.
+func (c *folderCopy) place(record func(Change) error) error {
+	if err := record(c.change()); err != nil {
+		return fmt.Errorf("its change could not be recorded: %w", err)
+	}
+	return c.root.Rename(c.tmp, c.dir)
+}
+
+// keepLinked is keepFolder for folders with links to other packages. All of
+// them are in their place before the first of these links is written. later are
+// the links that come after them.
+func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []string, r KeepRequest, rep *Report) (err error) {
+	var copies []*folderCopy
+	var there []string
+	defer func() {
+		for _, c := range copies {
+			_ = root.RemoveAll(c.tmp)
+		}
+	}()
+	for _, dir := range dirs {
+		c, err := l.copyFolder(ctx, root, dir)
+		if c != nil {
+			copies = append(copies, c)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			rep.Refused = append(rep.Refused, Refusal{dir, err.Error()})
+			continue
+		}
+		there = append(there, dir)
+	}
+	f := l.future(later, there)
+	var placed []*folderCopy
+	for _, c := range copies {
+		if !hasString(there, c.dir) {
+			continue
+		}
+		yes := map[string]bool{}
+		for _, it := range c.other {
+			rel := path.Join(c.dir, it.path)
+			if why := f.missing(rel, it.link); why != "" {
+				rep.Links = append(rep.Links, Refusal{rel, why})
+			} else {
+				yes[rel] = true
+			}
+		}
+		c.choose(yes)
+		if len(c.items) == 0 {
+			continue // it held nothing but such links
+		}
+		if err := c.place(r.Record); err != nil {
+			rep.Refused = append(rep.Refused, Refusal{c.dir, err.Error()})
+			continue
+		}
+		placed = append(placed, c)
+	}
+	for _, c := range placed {
+		if failed := l.writeLinks(root, c); len(failed) > 0 {
+			rep.Links = append(rep.Links, failed...)
+			c.drop(failed)
+			// The newest record of a folder counts, so /undo finds it as it is.
+			if recordErr := r.Record(c.change()); recordErr != nil {
+				err = errors.Join(err, fmt.Errorf("sandbox: %s: its change could not be recorded: %w", VisibleName(c.dir), recordErr))
+			}
+		}
+		rep.Kept = append(rep.Kept, c.change())
+		rep.Refused = append(rep.Refused, c.left...)
+		_, refreshErr := l.refresh(c.dir)
+		err = errors.Join(err, refreshErr)
+	}
+	return err
 }
 
 // copyFolder makes the copy next to its place. The caller renames or removes
@@ -181,6 +260,25 @@ type folderCopy struct {
 	written  int64
 	items    []folderItem
 	left     []Refusal
+	// other are the links to other packages. late are the chosen ones, which
+	// are in items too but not in the copy: writeLinks writes them.
+	other, late []folderItem
+}
+
+// choose takes the links to other packages that are kept, by their full path.
+func (c *folderCopy) choose(yes map[string]bool) {
+	for _, it := range c.other {
+		if yes[path.Join(c.dir, it.path)] {
+			c.late = append(c.late, it)
+		}
+	}
+	c.items = append(c.items, c.late...)
+}
+
+func (c *folderCopy) drop(list []Refusal) {
+	c.items = slices.DeleteFunc(c.items, func(it folderItem) bool {
+		return slices.ContainsFunc(list, func(r Refusal) bool { return r.Path == path.Join(c.dir, it.path) })
+	})
 }
 
 func (c *folderCopy) folder(rel string) error {
@@ -205,9 +303,11 @@ func (c *folderCopy) folder(rel string) error {
 		if err != nil {
 			return err
 		}
-		target, why, err := folderPart(src, name, fi)
+		target, why, other, err := folderPart(c.dir, src, name, fi)
 		switch {
 		case err != nil:
+		case other:
+			c.other = append(c.other, folderItem{path: name, link: target})
 		case why != "":
 			c.left = append(c.left, Refusal{path.Join(c.dir, name), why})
 		case fi.IsDir():
@@ -226,28 +326,31 @@ func (c *folderCopy) folder(rel string) error {
 	return nil
 }
 
-// folderPart says why a part of a new folder is not copied, or "". target is
-// that of a link.
-func folderPart(src, name string, fi os.FileInfo) (target, why string, err error) {
+// folderPart says why a part of the new folder dir is not copied, or "". target
+// is that of a link. other says that it points to another package, so that the
+// rest of the answer decides about it (see links_linux.go).
+func folderPart(dir, src, name string, fi os.FileInfo) (target, why string, other bool, err error) {
 	switch {
 	case len(src) >= unix.PathMax-512: // the other places of the copy have longer names
-		return "", reasonTooLong, nil
+		return "", reasonTooLong, false, nil
 	case hidesText(fi.Name()):
-		return "", reasonName, nil
+		return "", reasonName, false, nil
 	case strings.EqualFold(fi.Name(), ".git"):
-		return "", reasonGit, nil
+		return "", reasonGit, false, nil
 	case fi.Mode()&os.ModeSymlink != 0:
 		if target, err = os.Readlink(src); err == nil && !staysInside(name, target) {
-			why = "the link leaves the folder: " + target
+			if _, other = otherPackage(path.Join(dir, name), target); !other {
+				why = "the link leaves the folder: " + target
+			}
 		}
-		return target, why, err
+		return target, why, other, err
 	case fi.IsDir(), fi.Mode().IsRegular(), isDeletedMark(fi):
-		return "", "", nil
+		return "", "", false, nil
 	}
-	return "", "it is a pipe, a socket or a device", nil
+	return "", "it is a pipe, a socket or a device", false, nil
 }
 
-// lookIn sets Version and Left of a new folder.
+// lookIn sets Version, Left and the links to other packages of a new folder.
 func (l *layer) lookIn(ctx context.Context, e *Entry) error {
 	top := filepath.Join(l.dir, "up", e.Path)
 	sum := sha256.New()
@@ -267,7 +370,10 @@ func (l *layer) lookIn(ctx context.Context, e *Entry) error {
 			return nil
 		}
 		name := p[len(top)+1:]
-		_, why, err := folderPart(p, name, fi)
+		target, why, other, err := folderPart(e.Path, p, name, fi)
+		if other {
+			e.links = append(e.links, folderItem{path: name, link: target})
+		}
 		if why != "" {
 			e.Left = append(e.Left, Refusal{path.Join(e.Path, name), why})
 			if fi.IsDir() {
