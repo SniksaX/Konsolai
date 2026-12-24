@@ -397,6 +397,8 @@ export interface Question {
   readonly options?: readonly string[];
   /** The diffs a keep_files question is about, one file after the other. */
   readonly diff?: string;
+  /** The detail is a diff or Konsolai's own text, so it gets no line numbers. */
+  readonly plain?: boolean;
 }
 
 export interface AnswerRequest {
