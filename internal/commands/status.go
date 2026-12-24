@@ -14,6 +14,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/turn"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 func runStatus(ctx context.Context, env *Env, args []string) int {
@@ -99,6 +100,19 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 		add("fast_endpoint", endpointHost(fastEp, env.Profile.ModelRemote(env.Profile.Roles.Fast))+"  "+fastReach)
 		add("fast_model", fastModel+fastNote)
 	}
+	modelsUp, models := 0, 0
+	count := func(reach string) {
+		models++
+		if strings.HasPrefix(reach, "ok") || strings.HasPrefix(reach, "slow") {
+			modelsUp++
+		}
+	}
+	if strings.TrimSpace(ep) != "" {
+		count(probe.reach)
+	}
+	if env.Profile.FastOn() {
+		count(fastReach)
+	}
 	routing := "main"
 	if env.Runner != nil && env.Runner.RouterSource != "" {
 		routing = env.Runner.RouterSource
@@ -107,6 +121,9 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 	}
 	add("routing", routing)
 	add("database", dbStatus(ctx, env))
+	if startCounts(env) {
+		add("memory", memoryCounts(ctx, env))
+	}
 	cwd := env.Cwd
 	if cwd == "" {
 		cwd, _ = os.Getwd()
@@ -125,7 +142,9 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 	if env.Profile.EmbedURL() == "" {
 		addMuted("embed", "not configured")
 	} else {
-		add("embed", turn.EndpointHost(env.Profile.EmbedURL())+"  "+httpReach(ctx, env.Profile.EmbedURL()))
+		reach := httpReach(ctx, env.Profile.EmbedURL())
+		count(reach)
+		add("embed", turn.EndpointHost(env.Profile.EmbedURL())+"  "+reach)
 	}
 	if model, index, state, _ := embedIndexState(ctx, env); state == embedMatch || state == embedMismatch {
 		add("embed dims", fmt.Sprintf("%d (index %d)", model, index))
@@ -133,7 +152,12 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 	if env.Profile.RerankURL() == "" {
 		addMuted("rerank", "not configured")
 	} else {
-		add("rerank", turn.EndpointHost(env.Profile.RerankURL())+"  "+httpReach(ctx, env.Profile.RerankURL()))
+		reach := httpReach(ctx, env.Profile.RerankURL())
+		count(reach)
+		add("rerank", turn.EndpointHost(env.Profile.RerankURL())+"  "+reach)
+	}
+	if startCounts(env) {
+		add("models", fmt.Sprintf("%d/%d up", modelsUp, models))
 	}
 	rows = append(rows, mcpStatusRows(ctx, env)...)
 	if env.Mem != nil && env.Mem.Store() != nil && env.Mem.Store().RAGAvailable(ctx) {
@@ -154,6 +178,38 @@ func statusData(ctx context.Context, env *Env, _ []string) (result.Result, error
 		add("rag", "unavailable")
 	}
 	return result.Result{Items: []result.Item{result.KeyValues{Rows: rows}}}, nil
+}
+
+// startCounts reports whether /status also shows the counts that the start
+// screen of the look leaves out. The web page and one-shot runs keep their rows.
+func startCounts(env *Env) bool { return env.InRepl && ui.Look() }
+
+func memoryCounts(ctx context.Context, env *Env) string {
+	if env.Mem == nil {
+		return "offline"
+	}
+	svc := env.Mem.Service()
+	if svc == nil {
+		return "offline"
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	facts, sessions, err := svc.WelcomeMemory(cctx, env.Profile.Name, env.ProjectID)
+	if err != nil {
+		return "offline"
+	}
+	return fmt.Sprintf("%d facts · %d sessions", facts, sessions)
+}
+
+// Why returns why commands run without a sandbox and what the user can do, as
+// /doctor says it. Both are "" while there is a sandbox.
+func (s *SandboxInfo) Why(ctx context.Context) (why, fix string) {
+	if s.Wait(ctx) == "" {
+		return "", ""
+	}
+	c := s.check(ctx)
+	_, why, _ = strings.Cut(c.detail, ": ")
+	return why, c.fix
 }
 
 // mcpStatusRows is the data form of writeMCPStatus: the same labels, count,
