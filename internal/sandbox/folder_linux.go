@@ -16,7 +16,10 @@ import (
 	"syscall"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"golang.org/x/sys/unix"
 )
+
+const reasonTooLong = "its path is too long"
 
 // wholeFolders replaces the files of each new folder that git ignores, such as
 // node_modules, by one entry.
@@ -227,6 +230,8 @@ func (c *folderCopy) folder(rel string) error {
 // that of a link.
 func folderPart(src, name string, fi os.FileInfo) (target, why string, err error) {
 	switch {
+	case len(src) >= unix.PathMax-512: // the other places of the copy have longer names
+		return "", reasonTooLong, nil
 	case hidesText(fi.Name()):
 		return "", reasonName, nil
 	case strings.EqualFold(fi.Name(), ".git"):
