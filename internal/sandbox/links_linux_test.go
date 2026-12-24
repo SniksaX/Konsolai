@@ -50,7 +50,7 @@ func (b *box) links(p Preview, folders ...string) (s Selection, left string) {
 	for _, o := range p.Offers {
 		files = append(files, o.Path)
 	}
-	kept, refused, err := b.l.PackageLinks(context.Background(), files, folders)
+	kept, refused, err := b.l.PackageLinks(context.Background(), files, folders, nil)
 	if err != nil {
 		b.t.Fatal(err)
 	}
