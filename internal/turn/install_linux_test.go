@@ -195,7 +195,9 @@ func TestTurnInstallAsksThreeTimes(t *testing.T) {
 				sameTree(t, was, tree(t, b.dir))
 				return interaction.Answer{Choice: interaction.ChoiceApprove}
 			})
-			b.run(append(slugSteps(b), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
+			// Models cut the output of most commands.
+			const install, check = npmQ + "--save-dev vitest 2>&1 | tail -20", "npm run test 2>&1 | tail -20"
+			b.run(append(slugSteps(b)[:3], shLent("i", install, "package.json"), sh("c", check), finishWith("f", check))...)
 			t.Log(b.question(len(b.last()) - 1))
 			if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
 				t.Fatalf("%d questions, want 3: the network, package.json and the last one\n%s", len(b.user.asked), b.titles())
@@ -212,9 +214,9 @@ func TestTurnInstallAsksThreeTimes(t *testing.T) {
 			}
 			q := b.question(0)
 			has(t, "the last question", q, "Keep these changes? 3 files (+", ") and 35 packages\n",
-				"Check, run again on exactly these files:\n  npm run test: passed in the sandbox, ", "  | ✓ slug.test.mjs (1 test)\n  |  Tests  1 passed\n",
+				"Check, run again on exactly these files:\n  "+check+": passed in the sandbox, ", "  | ✓ slug.test.mjs (1 test)\n  |  Tests  1 passed\n",
 				"Files:\n  changed  slug.js  +1 -1\n  new      slug.test.mjs  +7 -0  (test file)\n  changed  package.json  +", "  (you approved it)\n",
-				"Installed by \""+npmQ+"--save-dev vitest\", which you approved:\n  35 packages, ", " files, 5 programs in node_modules\n  package-lock.json  +", lock, ", 1 with an install script\n",
+				"Installed by \""+install+"\", which you approved:\n  35 packages, ", " files, 5 programs in node_modules\n  package-lock.json  +", lock, ", 1 with an install script\n",
 				"Left out: 2 tool caches in node_modules (.vite, .vitest-cache)\n", "Commands of this turn", "+module.exports = s => s.toLowerCase().replaceAll")
 			lacks(t, "the last question", q, "36 packages in", "\x1b", "U+001B", "Among them", "left out:", ".package-lock.json")
 			b.want("slug.js", slugNew)
@@ -292,19 +294,61 @@ func TestTurnMoreThanOneInstall(t *testing.T) {
 		b := newSlugTurn(t, "try_first", "old@1.0.0")
 		b.write("y.js", "require('fs').appendFileSync('node_modules/dep7/i.js', '// y')\n", b.dir)
 		b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev vitest && node y.js", "package.json"), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
+		if got := b.user.kinds(); got != "host_command sensitive_write sensitive_write keep_files" {
+			t.Fatalf("%d questions, want 4: the network, package.json, the packages and the last one\n%s", len(b.user.asked), b.titles())
+		}
 		lacks(t, "the question about the network", b.user.asked[0].Title, "covers what it installs")
-		about := 0
-		for _, q := range b.user.of(interaction.SensitiveWrite) {
-			if strings.Contains(q.Title, "of the installed packages") {
-				about++
-				has(t, "the question about the packages", q.Detail, "node_modules/dep1  ", "node_modules/dep34  ", "node_modules/.bin/vitest  ", "more than one plain install")
+		has(t, "the second question", b.user.asked[1].Title, "keep package.json")
+		const why = "a command with network that is more than one plain install left it"
+		const lock = "35 packages added or changed of 36 listed, all at 127.0.0.1:"
+		q, last := b.user.asked[2], b.question(0)
+		t.Log(q.Title + "\n" + q.Detail)
+		has(t, "the question about the packages", q.Title, " parts of the installed packages and package-lock.json? ")
+		has(t, "the question about the packages", q.Detail, "35 packages, ", " files, 5 programs in node_modules. Each of them: "+why+"\n  ", " dep1, ", " dep34, ", "\npackage-lock.json  "+lock)
+		lacks(t, "the question about the packages", q.Detail, "/.bin/", "@@", "\"resolved\"")
+		for name, text := range map[string]string{"the question about the packages": q.Detail, "the last question": last} {
+			if n := strings.Count(text, why); n != 1 {
+				t.Errorf("%s gives the reason %d times", name, n)
 			}
 		}
-		if about != 1 {
-			t.Fatalf("%d questions about the packages\n%s", about, b.titles())
+		lacks(t, "the last question", last, "Installed by", "\"resolved\"", "new      package-lock.json", "changed  package-lock.json")
+		has(t, "the last question", last, "Keep these changes? 3 files (+", ") and 35 packages\n", "Left by another command with network, without the diff:\n  package-lock.json  +", lock)
+		if b.read("package-lock.json") == "(none)" {
+			t.Error("the lock file was not kept")
 		}
-		lacks(t, "the last question", b.question(0), "Installed by")
-		has(t, "the last question", b.question(0), " and 35 packages\n")
+		b.want("node_modules/dep7/i.js", "module.exports = 'dep7'\n// y")
+	})
+	t.Run("and a no", func(t *testing.T) {
+		b := newSlugTurn(t, "try_first", "")
+		b.write("y.js", "", b.dir)
+		b.user.answer = func(q interaction.Question) interaction.Answer {
+			if strings.Contains(q.Title, "of the installed packages") {
+				return interaction.Answer{Choice: interaction.ChoiceReject}
+			}
+			return interaction.Answer{Choice: interaction.ChoiceApprove}
+		}
+		b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev vitest && node y.js", "package.json"), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
+		has(t, "the last question", b.question(0), "Not kept in any case:\n  35 packages, ", " files, 5 programs in node_modules. Each of them: you did not approve it\n    ", " dep34,", "  package-lock.json (you did not approve it)\n")
+		if n := strings.Count(b.question(0), "you did not approve it"); n != 2 {
+			t.Errorf("the reason stands there %d times", n)
+		}
+		lacks(t, "the last question", b.question(0), "without the diff")
+		b.want("package-lock.json", "(none)")
+		b.want("node_modules", "(none)")
+		b.want("slug.js", slugNew)
+	})
+	t.Run("only the lock file", func(t *testing.T) {
+		b := newSlugTurn(t, "try_first", "")
+		b.write("y.js", "", b.dir)
+		b.run(append(slugSteps(b)[:3], shLent("i", npmQ+"--save-dev --package-lock-only vitest && node y.js", "package.json"), finishWith("f", ""))...)
+		if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
+			t.Fatalf("asked %s\n%s", got, b.titles())
+		}
+		has(t, "the last question", b.question(0), ") and 1 lock file\n", "Left by another command with network, without the diff:\n  package-lock.json  +", "35 packages listed, all at 127.0.0.1:")
+		lacks(t, "the last question", b.question(0), "\"resolved\"")
+		if b.read("package-lock.json") == "(none)" {
+			t.Error("the lock file was not kept")
+		}
 	})
 	t.Run("then a write into another package", func(t *testing.T) {
 		b := newSlugTurn(t, "try_first", "old@1.0.0")
