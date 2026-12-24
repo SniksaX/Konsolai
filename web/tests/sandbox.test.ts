@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { answerLabel, answerRequest, groupNumbers } from "../src/answer.ts";
-import { changeSummary, mergeLiveFileChanges, readFileChanges } from "../src/diff.ts";
+import { changeSummary, mergeLiveFileChanges, readFileChanges, splitDiffs } from "../src/diff.ts";
 import { reduceLive, createLiveState, readQuestion } from "../src/live.ts";
 import { mergeSummaryFiles, openablePath } from "../src/workSummary.ts";
 import type { Question } from "../src/types.ts";
@@ -44,6 +44,45 @@ test("the answered line names what was kept", () => {
   assert.equal(answerLabel(KEEP, "approve"), "keep all");
   assert.equal(answerLabel(KEEP, "reject"), "keep nothing");
   assert.equal(answerLabel({ ...KEEP, kind: "host_command" } as Question, "approve"), "Yes");
+});
+
+const REVIEW = readQuestion({
+  question_id: "q2",
+  kind: "keep_files",
+  title: "Keep these changes? 2 files, +2 -1",
+  detail: "Check, run again on exactly these files:",
+  choices: [
+    { label: "Yes", decision: "approve" },
+    { label: "Change something", decision: "change" },
+    { label: "Continue", decision: "continue" },
+    { label: "No", decision: "reject" },
+  ],
+  diff: "diff --git a/a b.txt b/a b.txt\n--- a/a b.txt\n+++ b/a b.txt\n@@ -1 +1 @@\n-one\n+diff --git a/x b/x\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n",
+}) as Question;
+
+test("the question of a turn that worked first keeps its diffs and answers", () => {
+  assert.deepEqual(REVIEW.choices.map((choice) => choice.decision), ["approve", "change", "continue", "reject"]);
+  const files = splitDiffs(REVIEW.diff ?? "");
+  assert.deepEqual(files.map((file) => file.path), ["a b.txt", "run.sh"]);
+  assert.match(files[0]?.diff ?? "", /\+diff --git a\/x b\/x\n$/);
+  assert.equal(files[1]?.diff, "old mode 100644\nnew mode 100755\n");
+  assert.deepEqual(answerRequest(REVIEW, "change", "use two"), { question_id: "q2", decision: "change", text: "use two" });
+  assert.deepEqual(answerRequest(REVIEW, "continue", "x"), { question_id: "q2", decision: "continue" });
+  assert.equal(answerLabel(REVIEW, "change", "use two"), "change: use two");
+  assert.equal(answerLabel(REVIEW, "continue"), "go on");
+});
+
+test("the card of the last check goes away with the check, and nothing else does", () => {
+  const card = (kind: string): Record<string, unknown> => ({
+    question_id: "c", kind, title: "Checking the result again", detail: "go test ./...", choices: [{ label: "Skip", decision: "skip" }],
+  });
+  const off = (id: string): Record<string, unknown> => ({ id, on: false });
+  const started = reduceLive(createLiveState(), { type: "question", data: card("check_running") });
+  assert.equal(started.question?.kind, "check_running");
+  assert.equal(reduceLive(started, { type: "busy", data: off("agent-step") }).question?.kind, "check_running");
+  assert.equal(reduceLive(started, { type: "busy", data: off("last-check") }).question, null);
+  const other = reduceLive(createLiveState(), { type: "question", data: card("sensitive_write") });
+  assert.equal(reduceLive(other, { type: "busy", data: off("last-check") }).question?.kind, "sensitive_write");
 });
 
 const FOLDER_DIFF = "new folder: 4312 files, contents not stored\n";
