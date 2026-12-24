@@ -26,6 +26,9 @@ type Options struct {
 	// BoxOnly refuses every command that needs more than the box, without a
 	// question. Scouts use it.
 	BoxOnly bool
+	// TryFirst says that no plan names the files, so every change waits in the
+	// layer until the user has seen it.
+	TryFirst bool
 	// GitHost says why the user's git settings need commits to run outside the
 	// box, or is "".
 	GitHost string
@@ -136,6 +139,23 @@ func (b *Box) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, erro
 	}
 	out, err := l.Run(ctx, c)
 	return out, b.after(err)
+}
+
+// Changes lists what waits in the layer. Without one it is empty.
+func (b *Box) Changes(ctx context.Context) (sandbox.Changes, error) {
+	if b.Off() {
+		return sandbox.Changes{}, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.Changes{}, nil
+	}
+	c, err := b.layer.Changed(ctx)
+	if errors.Is(err, sandbox.ErrLayerGone) {
+		return sandbox.Changes{}, nil
+	}
+	return c, err
 }
 
 // RunGit runs git commands. Keep copies their result.
