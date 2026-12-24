@@ -387,7 +387,7 @@ type Stats struct {
 	Kept    int
 	Check   string
 	// LastCheck is the turn's last command that checked something (see
-	// safety.IsCheck), or nil when nothing did since the last change.
+	// safety.ReadCheck), or nil when nothing did since the last change.
 	LastCheck *CheckRun
 }
 
@@ -396,12 +396,17 @@ type CheckRun struct {
 	Cmd      string
 	ExitCode int
 	Step     int
+	// NoTests says that it executed no test, so it proves nothing.
+	NoTests bool
 }
 
+// Passed reports a check that proves something. No check is none.
+func (c *CheckRun) Passed() bool { return c != nil && c.ExitCode == 0 && !c.NoTests }
+
 // noteCheck keeps the last check of the work in LastCheck.
-func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, exit int) {
-	if safety.IsCheck(cmd) {
-		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: exit, Step: s.Steps}
+func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result) {
+	if c := safety.ReadCheck(cmd); c.Runs && c.Shown {
+		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
 	} else if kind != tools.ReadOnly {
 		s.LastCheck = nil // it may have changed what was checked
 	}
@@ -450,6 +455,7 @@ type runState struct {
 	clarifyClosed    bool
 	written          map[string]string
 	refused          bool
+	checkNoted       bool
 	seenFail         map[string]struct{}
 	seenRead         map[string]struct{}
 	prepRejectKey    string
@@ -1398,6 +1404,17 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 			}
 			finish := action.Kind() == tools.Final
+			if f, ok := action.(interface{ CheckCommand() string }); ok && cfg.TryFirst && !state.checkNoted && !state.toolsGone && step < cfg.MaxSteps-2 && cfg.Box.Waiting(ctx) > 0 {
+				if note := plainCheckNote(state.runs, f.CheckCommand()); note != "" {
+					// Once: after that the user sees that the check says nothing.
+					state.checkNoted = true
+					tm := llm.Message{Role: llm.RoleTool, Content: note, ToolCallID: call.ID}
+					msgs = append(msgs, tm)
+					_ = rec.Message(ctx, tm)
+					stepProgress = true
+					continue
+				}
+			}
 			if call.Function.Name == "read_file" {
 				if skipped, tm := skipCoveredRead(action, call, state.readSpans, msgs, cfg); skipped {
 					msgs = append(msgs, tm)
@@ -1606,7 +1623,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if call.Function.Name == "run_shell" && result.ExitCode != nil {
 				cfg.noteRun(ctx, state, action, result)
 				if cmd, ok := commandOf(action); ok {
-					st.noteCheck(cmd, kind, *result.ExitCode)
+					st.noteCheck(cmd, kind, result)
 					if kind != tools.ReadOnly {
 						// Any other command that is not only a look makes earlier checks
 						// new again: it may have changed files, caches or installed tools.
@@ -1765,7 +1782,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							}
 							if result.ExitCode != nil {
 								cfg.noteRun(ctx, state, action, result)
-								st.noteCheck(cmd, kind, *result.ExitCode)
+								st.noteCheck(cmd, kind, result)
 							}
 							again, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
