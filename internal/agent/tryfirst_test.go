@@ -55,6 +55,63 @@ func TestTryFirstRefusesMCPWritesInTheProject(t *testing.T) {
 	}
 }
 
+// Without a declared folder of the server nobody knows where a relative path
+// leads.
+func TestTryFirstRefusesMCPWritesToAnUnknownFolder(t *testing.T) {
+	for args, refused := range map[string]bool{`{"path":"package.json"}`: true, `{"path":"/elsewhere/x.txt"}`: false, `{"repo":"owner/name","title":"x"}`: false} {
+		workspace := t.TempDir()
+		caller := &scopeCaller{server: "fs", tools: []mcp.Tool{{Name: "write_file"}}}
+		guard, err := safety.New(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := scopeProfile(workspace)
+		server := profile.MCP.Servers["fs"]
+		server.Command, server.Args = "server", nil
+		profile.MCP.Servers["fs"] = server
+		reg, exposed := scopeTools(t, caller, profile, guard)
+		box := staging.New(staging.Options{TryFirst: true, Open: func() (sandbox.Layer, error) { return emptyLayer{}, nil }})
+		rec := &collectRec{}
+		if _, _, err = setupCfg(t, []llm.Message{assistant(call("m1", exposed[0].Exposed, args)), assistant(call("f1", "finish", `{"summary":"done"}`))},
+			stubConfirm{d: interaction.Approve}, Config{Guard: guard, Tools: &reg, Recorder: rec, Intent: "act", TryFirst: true, Box: box}); err != nil {
+			t.Fatal(err)
+		}
+		said := false
+		for _, a := range rec.acts {
+			said = said || strings.Contains(a.Output, "the folder of this MCP server is not known")
+		}
+		if said != refused || refused && caller.calls != 0 {
+			t.Errorf("%s: refused %v, %d calls: %+v", args, said, caller.calls, rec.acts)
+		}
+	}
+}
+
+// A change made through another server is work too: the model is not told that
+// nothing has changed.
+func TestTryFirstKnowsWorkOutsideTheSandbox(t *testing.T) {
+	workspace := t.TempDir()
+	guard, err := safety.New(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := &scopeCaller{server: "fs", tools: []mcp.Tool{{Name: "send"}}}
+	reg, exposed := scopeTools(t, caller, scopeProfile(workspace), guard)
+	box := staging.New(staging.Options{TryFirst: true, Open: func() (sandbox.Layer, error) { return emptyLayer{}, nil }})
+	rec := &collectRec{}
+	if _, _, err = setupCfg(t, []llm.Message{assistant(call("m1", exposed[0].Exposed, `{"text":"hello"}`)), {Role: llm.RoleAssistant, Content: "sent"}},
+		stubConfirm{d: interaction.Approve}, Config{Guard: guard, Tools: &reg, Recorder: rec, Intent: "act", TryFirst: true, Box: box}); err != nil {
+		t.Fatal(err)
+	}
+	if caller.calls != 1 {
+		t.Errorf("%d calls", caller.calls)
+	}
+	for _, m := range rec.msgs {
+		if m.Content == startNote {
+			t.Error("the model was told that nothing has changed")
+		}
+	}
+}
+
 func TestTryFirstPrompt(t *testing.T) {
 	for name, base := range map[string]string{"act": ActPrompt, "build": CodePrompt} {
 		got := TryFirstPrompt(base)
@@ -87,6 +144,21 @@ func TestTurnCheck(t *testing.T) {
 	if _, ok := turnCheck(runs[3:], "ls"); ok {
 		t.Error("ls became a check")
 	}
+	at := func(folder string, exit int) commandRun {
+		r := run("go test ./...", exit, true)
+		r.run.Folder = folder
+		return r
+	}
+	for name, runs := range map[string][]commandRun{
+		"failed first": {at("/p/api", 1), at("/p", 0)}, "failed last": {at("/p", 0), at("/p/api", 1)}, "fixed at the root": {at("/p", 1), at("/p/api", 1), at("/p", 0)},
+	} {
+		if got, ok := turnCheck(runs, "go test ./..."); !ok || got.exit != 1 || got.run.Folder != "/p/api" {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if got := lastRuns(runs, true); len(got) != 2 {
+			t.Errorf("%s: listed %+v", name, got)
+		}
+	}
 	last := lastRuns(append(runs, run("make", 2, true)), true)
 	if len(last) != 4 || last[0].cmd != "make" || last[1].cmd != "go test ./a" || last[1].exit != 0 {
 		t.Errorf("last runs: %+v", last)
@@ -96,15 +168,49 @@ func TestTurnCheck(t *testing.T) {
 func TestSameFailure(t *testing.T) {
 	s := &runState{}
 	for i, out := range []string{"0.01s at 0xc0001", "0.02s at 0xc0ffe", "12s at 0x1"} {
-		if n := s.sameFailure("go  test ./...", "FAIL "+out); n != i+1 {
+		if n := s.sameFailure("", "go  test ./...", "FAIL "+out); n != i+1 {
 			t.Errorf("run %d counted as %d", i+1, n)
 		}
 	}
-	if n := s.sameFailure("go test ./...", "FAIL TestOther"); n != 1 {
+	if n := s.sameFailure("", "go test ./...", "FAIL TestOther"); n != 1 {
 		t.Errorf("another failure counted as %d", n)
 	}
-	if n := s.sameFailure("go test ./b", "FAIL 0.01s at 0x1"); n != 1 {
+	if n := s.sameFailure("", "go test ./b", "FAIL 0.01s at 0x1"); n != 1 {
 		t.Errorf("another command counted as %d", n)
+	}
+	if n := s.sameFailure("api", "go test ./...", "FAIL 0.01s at 0x1"); n != 1 {
+		t.Errorf("the command in another folder counted as %d", n)
+	}
+}
+
+func TestSameResult(t *testing.T) {
+	for in, want := range map[string]string{
+		"Found 7 errors in 3 files (12ms)": "Found 7 errors in # files (#ms)",
+		"3 failed, 5 passed in 0.12s":      "3 failed, 5 passed in #s",
+		"# fail 3\n# pass 12":              "# fail 3\n# pass 12",
+		"Failures: 2, Errors: 1":           "Failures: 2, Errors: 1",
+		"FAIL\tpkg/a\t0.003s":              "FAIL\tpkg/a\t#s",
+		"failed 3s ago, failed 0.5":        "failed #s ago, failed #",
+		"a.go:12:3 at 0xc000 pid 77":       "a.go:#:# at # pid #",
+		"\x1b[31m4 failing\x1b[0m":         "\x1b[#m4 failing\x1b[#m",
+		"9":                                "#",
+		"":                                 "",
+	} {
+		if got := sameResult(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The user sees the whole command that runs again.
+func TestWholeLine(t *testing.T) {
+	long := "go test " + strings.Repeat("x", 500) + " || true"
+	if got := wholeLine(long); got != long {
+		t.Errorf("cut: %q", got)
+	}
+	got := wholeLine("start" + strings.Repeat("x", 5000) + "\n|| true")
+	if !strings.HasPrefix(got, "start") || !strings.HasSuffix(got, "<U+000A>|| true") || !strings.Contains(got, "characters not shown") || len(got) > 2100 {
+		t.Errorf("%q", got)
 	}
 }
 
