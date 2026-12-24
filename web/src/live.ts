@@ -358,7 +358,7 @@ export function sanitizeReason(value: unknown): string {
 // yes/no are the remote_confirm and mcp_private choices; the server maps them
 // onto approve/reject, so they must stay selectable on the page.
 // option_1 to option_4 and skip are the clarifying question's choices (v0.8.2),
-// keep_some belongs to keep_files.
+// keep_some, change and continue belong to keep_files.
 const DECISIONS: ReadonlySet<string> = new Set([
   "approve",
   "reject",
@@ -372,7 +372,11 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "option_4",
   "skip",
   "keep_some",
+  "change",
+  "continue",
 ]);
+/** The busy id of the check that runs before the question at the end. */
+const LAST_CHECK = "last-check";
 const NOTICE_LEVELS: ReadonlySet<string> = new Set(["info", "warn", "error", "muted"]);
 
 function readChoice(value: unknown): QuestionChoice | null {
@@ -423,7 +427,9 @@ export function readQuestion(value: unknown): Question | null {
   const options = Array.isArray(rawOptions)
     ? rawOptions.filter((option): option is string => typeof option === "string")
     : [];
-  const withOptions: Question = options.length > 0 ? { ...question, options } : question;
+  const diff = str(value["diff"]);
+  const withDiff: Question = diff.length > 0 ? { ...question, diff } : question;
+  const withOptions: Question = options.length > 0 ? { ...withDiff, options } : withDiff;
   const fallback = str(value["default"]).trim();
   if (fallback.length > 0) {
     return { ...withOptions, default: fallback };
@@ -1598,7 +1604,9 @@ function applyFrame(
     case "busy": {
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
-      return { ...state, busyLabel: on ? label.length > 0 ? label : "working" : null };
+      // Nobody has to answer the check card: it ends with the check.
+      const checked = !on && data?.["id"] === LAST_CHECK && state.question?.kind === "check_running";
+      return { ...state, ...(checked ? { question: null } : {}), busyLabel: on ? label.length > 0 ? label : "working" : null };
     }
     case "plan_progress": {
       // v0.8.3: the to-do panel. Step is the 1-based index in plan.steps.
