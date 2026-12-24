@@ -70,3 +70,25 @@ func TestRepeatedCommandRunsAfterAFileChange(t *testing.T) {
 		t.Fatalf("tool_rejected %+v", got)
 	}
 }
+
+// TestRepeatedCheckRunsAfterAnotherCommand: a command can change files in ways
+// that its text does not show, so the same check may run again after it.
+func TestRepeatedCheckRunsAfterAnotherCommand(t *testing.T) {
+	_, rep, err := setupCfg(t, []llm.Message{
+		assistant(call("1", "run_shell", `{"cmd":"bash -c 'echo ok'"}`)),
+		assistant(call("2", "run_shell", `{"cmd":"python3 -c 'open(\"b.txt\",\"w\").write(\"x\")' || true"}`)),
+		assistant(call("3", "run_shell", `{"cmd":"bash -c 'echo ok'"}`)),
+		assistant(call("4", "run_shell", `{"cmd":"cat b.txt"}`)),
+		assistant(call("5", "run_shell", `{"cmd":"bash -c 'echo ok'"}`)),
+		assistant(call("6", "finish", `{"summary":"done"}`)),
+	}, nil, Config{MaxSteps: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.toolContent("3"); strings.Contains(got, "already succeeded") {
+		t.Errorf("the check after another command was refused: %q", got)
+	}
+	if got := rep.toolContent("5"); !strings.Contains(got, "already succeeded") {
+		t.Errorf("the check after a look ran again: %q", got)
+	}
+}
