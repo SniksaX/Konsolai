@@ -487,6 +487,12 @@ function runningFrom(stored: readonly StoredTurn[], session: SessionDetail, live
     return -1;
   }
   const first = active.user_seq;
+  // The user message can be older than the loaded page. The page then begins
+  // inside the running turn.
+  const head = stored[0];
+  if (head !== undefined && head.userSeq === null && (seqOf(head.messages[0] ?? {}) ?? 0) > first) {
+    return 0;
+  }
   return stored.findIndex((turn) => turn.userSeq !== null && turn.userSeq >= first);
 }
 
