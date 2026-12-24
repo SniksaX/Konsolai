@@ -18,6 +18,7 @@ func TestKindString(t *testing.T) {
 		UndoConfirm:   "undo_confirm",
 		HostCommand:   "host_command",
 		KeepFiles:     "keep_files",
+		CheckRunning:  "check_running",
 	}
 	for kind, name := range want {
 		if got := kind.String(); got != name {
@@ -118,6 +119,29 @@ func TestQuestionChoices(t *testing.T) {
 	}
 	if got := (Question{Title: " title only "}).Subject(); got != "title only" {
 		t.Fatalf("subject %q", got)
+	}
+}
+
+// The question at the end of a try-first turn takes a text with "change" only,
+// and no group numbers.
+func TestReviewAnswer(t *testing.T) {
+	q := ReviewQuestion("Keep?", "", "", []Choice{ChoiceApprove, ChoiceChange, ChoiceReject})
+	if got, err := q.ValidateText(ChoiceChange, "  use two "); err != nil || got != "use two" {
+		t.Errorf("%q %v", got, err)
+	}
+	if got, err := q.ValidateText(ChoiceChange, strings.Repeat("é", ChangeTextMax+5)); err != nil || len([]rune(got)) != ChangeTextMax {
+		t.Errorf("%d characters, %v", len([]rune(got)), err)
+	}
+	if _, err := q.ValidateText(ChoiceChange, " \n "); err == nil {
+		t.Error("an empty change was accepted")
+	}
+	for _, c := range []Choice{ChoiceApprove, ChoiceContinue, ChoiceKeepSome} {
+		if _, err := q.ValidateText(c, "1"); err == nil {
+			t.Errorf("%s took a text", c)
+		}
+	}
+	if q.ChoiceAllowed(ChoiceContinue) || q.ChoiceAllowed(ChoiceKeepSome) || !q.ChoiceAllowed(ChoiceChange) {
+		t.Errorf("choices %v", q.Choices)
 	}
 }
 
