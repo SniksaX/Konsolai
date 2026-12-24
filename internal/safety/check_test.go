@@ -15,3 +15,15 @@ func TestIsCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestWritesGit(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"git status": false, "git diff | head": false, "git log --oneline": false, "ls; git show HEAD": false, "echo git commit": false,
+		"git commit -m x": true, "git add . && git commit -m x": true, "make && git commit -m x | cat": true, "git checkout -b x": true,
+		"git stash": true, "git push": true, "git branch new": true,
+	} {
+		if got := WritesGit(cmd); got != want {
+			t.Errorf("%q: %v, want %v", cmd, got, want)
+		}
+	}
+}
