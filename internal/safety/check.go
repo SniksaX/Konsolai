@@ -1,5 +1,7 @@
 package safety
 
+import "regexp"
+
 // noCheck are programs that move, print or fetch files. Their success says
 // nothing about the project's code.
 var noCheck = map[string]bool{
@@ -10,6 +12,9 @@ var noCheck = map[string]bool{
 	"sleep": true, "true": true, "export": true, "set": true, "source": true, ".": true, "cd": true, "pwd": true, "kill": true, "wait": true,
 	"docker": true, "docker-compose": true, "podman": true, "kubectl": true, "gh": true, "ssh": true, "scp": true, "sftp": true, "systemctl": true,
 }
+
+// setup matches commands that only prepare an empty environment or project.
+var setup = regexp.MustCompile(`^\s*(?:\w+=\S*\s+)*(?:\S*/)?(?:python[0-9.]*\s+-m\s+(?:venv|virtualenv)|virtualenv|uv\s+(?:venv|init)|(?:npm|pnpm|yarn|bun|cargo|poetry)\s+init|go\s+mod\s+init)(?:\s|$)`)
 
 // WritesGit reports a git command that can change the repository.
 func WritesGit(cmd string) bool {
@@ -23,18 +28,15 @@ func WritesGit(cmd string) bool {
 
 // IsCheck reports a command whose exit code can say something about the
 // project's code: tests, a build, a linter, a script. Looks, edits, git and
-// downloads are none, and what comes before a download only prepares it.
+// downloads are none, and neither is the start of an empty environment.
 func IsCheck(cmd string) bool {
 	if IsReadOnlyCommand(cmd) {
 		return false
 	}
-	check := false
 	for _, seg := range SplitSegments(cmd) {
-		if NeedsNetwork(seg) {
-			check = false
-		} else if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) {
-			check = true
+		if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) && !NeedsNetwork(seg) && !setup.MatchString(seg) {
+			return true
 		}
 	}
-	return check
+	return false
 }
