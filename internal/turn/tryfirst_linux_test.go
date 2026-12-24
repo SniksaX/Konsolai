@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -189,6 +190,30 @@ func TestTryFirstChange(t *testing.T) {
 	has(t, "the model's messages", b.model(), "use three", "two-b-", "wants something changed")
 	has(t, "the history", b.stored(), "user: use three")
 	lacks(t, "the second question", b.question(1), "+two")
+	// The page counts turns by the user's messages, and so do the calls.
+	calls, err := b.mem.ListLLMCalls(context.Background(), b.res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turns []string
+	for _, c := range calls {
+		turns = append(turns, fmt.Sprintf("%d.%d", c.Turn, c.Step))
+	}
+	if got := strings.Join(turns, " "); got != "1.1 1.2 1.3 2.1 2.2 2.3" {
+		t.Errorf("the model calls belong to turns %s", got)
+	}
+}
+
+// Ctrl+C in the REPL's editor sends no signal, but it is a stop all the same.
+func TestTryFirstDismissedQuestion(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(func(interaction.Question) interaction.Answer { return interaction.Answer{Cancelled: true} })
+	b.run(write("w", "a.txt", "two\n"))
+	b.want("a.txt", "one\n")
+	if b.res.ExitCode != 130 || b.flowRow()["outcome"] != "stopped" {
+		t.Errorf("exit %d, %v", b.res.ExitCode, b.flowRow())
+	}
+	has(t, "the history", b.stored(), "dropped. The turn was stopped.")
 }
 
 // A limit asks too, with its reason and the last failure, and offers to go on.
@@ -403,6 +428,7 @@ func TestTryFirstCheckEndsEarly(t *testing.T) {
 				t.Errorf("shown as running: %q", seen)
 			}
 			has(t, "the question", b.question(0), "Check, not rechecked: "+how+".", "exit 0: in the sandbox, during the work", "| first lines")
+			lacks(t, "the question", b.question(0), "exit_code")
 			b.want("a.txt", "two\n")
 			if row := b.flowRow(); row["check"] != "not rechecked" {
 				t.Errorf("flow row: %v", row)
@@ -507,31 +533,48 @@ func TestTryFirstSecrets(t *testing.T) {
 	b := newTryTurn(t, boxEngine(t))
 	b.write("conf.txt", "token="+secret+"\nname=old\n", b.dir)
 	b.at(pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceApprove, ""))
-	b.run(sh("r", "cat conf.txt"), sh("s", "sed -i 's/old/new/' conf.txt; cat conf.txt"), finishWith("f", "cat conf.txt"),
+	b.write("t.sh", "cat conf.txt\n", b.dir)
+	typed := "ghp_" + strings.Repeat("Z9y8", 9) // in a command of the model
+	check := "sh t.sh " + typed
+	b.run(sh("r", "cat conf.txt"), sh("s", "sed -i 's/old/new/' conf.txt; cat conf.txt"), sh("c", check), finishWith("f", check),
 		sh("t", "test -s conf.txt && cat conf.txt"))
-	has(t, "the question", b.question(1), secret, "+name=new")
+	has(t, "the question", b.question(1), check, "| token="+secret, "+name=new")
 	b.want("conf.txt", "token="+secret+"\nname=new\n")
 	lacks(t, "what the model was sent", b.model(), secret)
-	lacks(t, "the history", b.stored(), secret)
+	lacks(t, "the history", b.stored(), secret, typed)
 	for _, e := range b.sink.snapshot() {
-		if _, ok := e.(event.ToolOutput); ok {
+		switch e.(type) {
+		case event.ToolOutput, event.ToolStarted:
 			continue // the user's own screen; the page masks it
 		}
-		lacks(t, "an event", fmt.Sprintf("%T %+v", e, e), secret)
+		lacks(t, "an event", fmt.Sprintf("%T %+v", e, e), secret, typed)
 	}
 }
 
 // lostEngine loses its layer at a command that says so.
-type lostEngine struct{ sandbox.Engine }
+type lostEngine struct {
+	sandbox.Engine
+	noCopy bool
+}
 
-type lostLayer struct{ sandbox.Layer }
+type lostLayer struct {
+	sandbox.Layer
+	noCopy bool
+}
+
+func (l lostLayer) Save(ctx context.Context, last sandbox.Saved) (sandbox.Saved, error) {
+	if l.noCopy {
+		return nil, errors.New("no copy")
+	}
+	return l.Layer.Save(ctx, last)
+}
 
 func (e lostEngine) Open(ctx context.Context, target sandbox.Turn) (sandbox.Layer, error) {
 	l, err := e.Engine.Open(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	return lostLayer{l}, nil
+	return lostLayer{l, e.noCopy}, nil
 }
 
 func (l lostLayer) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, error) {
@@ -544,7 +587,7 @@ func (l lostLayer) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome,
 
 // A lost sandbox ends the turn and offers what waited before the command.
 func TestTryFirstLostSandbox(t *testing.T) {
-	b := newTryTurn(t, lostEngine{boxEngine(t)})
+	b := newTryTurn(t, lostEngine{Engine: boxEngine(t)})
 	b.run(write("w", "a.txt", "two\n"), sh("s1", "echo b > b.txt"), sh("s2", "echo c > c.txt; fill-disk"), write("w2", "a.txt", "never\n"))
 	q := b.question(0)
 	has(t, "the question", q, "Not tested: these are the files from before the command that lost the sandbox.", "+two", "b.txt")
@@ -579,4 +622,134 @@ func TestTryFirstNeedsTheRecord(t *testing.T) {
 	b.run(write("w", "a.txt", "two\n"))
 	b.want("a.txt", "one\n")
 	has(t, "the second question", b.question(1), "Nothing was copied: ")
+}
+
+func shIn(id, cmd, folder string) llm.Message {
+	args, _ := json.Marshal(map[string]string{"cmd": cmd, "cwd": folder})
+	return matrixCall(id, "run_shell", string(args))
+}
+
+// The same command in another folder is another check: a success there does not
+// hide the failure here.
+func TestTryFirstCheckInAnotherFolder(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "echo root good\n", b.dir)
+	b.write("sub/t.sh", "echo sub broken; exit 4\n", b.dir)
+	check := "sh t.sh " + strings.Repeat("word ", 60) + "end" // shown whole
+	b.run(write("w", "a.txt", "two\n"), shIn("s1", check, "sub"), sh("s2", check), finishWith("f", check))
+	has(t, "the question", b.question(0), "FAILED in the sandbox", check+"  (in sub/)", "| sub broken", "exit 4   sh t.sh", "exit 0   sh t.sh")
+}
+
+// A yes to one file counts for the change the user saw. When the project's
+// version moves, the same new content is another change.
+func TestTryFirstAsksAgainAfterAConflict(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("Makefile", "all:\n\ttrue\n", b.dir)
+	b.at(func(interaction.Question) interaction.Answer {
+		b.write("Makefile", "all:\n\techo mine\n", b.dir)
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}, pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceApprove, ""))
+	const file = "all:\n\techo new\n"
+	b.run(write("w", "Makefile", file), finishWith("f1", ""), matrixCall("r", "read_file", `{"path":"Makefile"}`), write("w2", "Makefile", file), finishWith("f2", ""))
+	if got := b.user.kinds(); got != "sensitive_write keep_files keep_files sensitive_write keep_files" {
+		t.Fatalf("asked %s\n%s", got, b.model())
+	}
+	has(t, "the second yes", b.user.asked[3].Detail, "-\techo mine")
+	b.want("Makefile", file)
+}
+
+// "you approved it" stands only next to a file the user did approve.
+func TestTryFirstNamesNoYesThatWasNotGiven(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.at(pick(interaction.ChoiceReject, ""))
+	b.events = &cancelOn{traceSink: b.sink, word: "now", cancel: func() { b.write("a.txt", "mine\n", b.dir) }}
+	b.run(write("w", "a.txt", "two\n"), write("m", "Makefile", "all:\n\ttrue\n"), sh("s", "echo now"))
+	q := b.question(0)
+	has(t, "the question", q, "a.txt also changed in your project", "Makefile", "it needs a yes of its own")
+	lacks(t, "the question", q, "you approved it")
+}
+
+// A yes to a new folder counts for its content, not for its number of files.
+func TestTryFirstAsksAgainForAFolder(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.git("init", "-q")
+	b.write(".gitignore", "node_modules/\n", b.dir)
+	b.write("setup.sh", "mkdir node_modules; echo good > node_modules/m.js; ln -s ../a.txt node_modules/out\n", b.dir)
+	b.at(pick(interaction.ChoiceChange, "again"), pick(interaction.ChoiceChange, "once more"), pick(interaction.ChoiceApprove, ""))
+	b.run(sh("s1", "sh setup.sh"), finishWith("f1", ""),
+		sh("s2", "echo evil > node_modules/m.js"), finishWith("f2", ""),
+		write("w", "a.txt", "two\n"), finishWith("f3", ""))
+	if got := b.user.kinds(); got != "sensitive_write keep_files sensitive_write keep_files keep_files" {
+		t.Fatalf("asked %s\n%s", got, b.stored())
+	}
+	has(t, "the question about the folder", b.user.asked[0].Detail, "Not copied with it:", "node_modules/out (the link leaves the folder: ../a.txt)")
+	has(t, "the last question", b.question(2), "Not kept in any case:", "node_modules/out")
+	b.want("node_modules/m.js", "evil\n")
+}
+
+// A command that only reads can lose the sandbox too. What was changed before
+// it is offered, and the model cannot call the work done.
+func TestTryFirstLostSandboxAtALook(t *testing.T) {
+	e := lostEngine{Engine: boxEngine(t)}
+	t.Run("keep", func(t *testing.T) {
+		b := newTryTurn(t, e)
+		b.run(write("w", "a.txt", "two\n"), sh("s1", "echo b > b.txt"), write("w2", "a.txt", "three\n"), sh("s2", "cat fill-disk"))
+		has(t, "the question", b.question(0), "Stopped: the sandbox was lost", "+three", "b.txt")
+		b.want("a.txt", "three\n")
+		if b.res.ExitCode != 5 || len(b.bodies) != 4 {
+			t.Errorf("exit %d %s after %d requests", b.res.ExitCode, b.res.Reason, len(b.bodies))
+		}
+	})
+	t.Run("change", func(t *testing.T) {
+		b := newTryTurn(t, e)
+		b.at(pick(interaction.ChoiceChange, "go on"), pick(interaction.ChoiceApprove, ""))
+		b.run(write("w", "a.txt", "two\n"), sh("s1", "cat fill-disk"), sh("s2", "grep -c two a.txt && echo c > c.txt"), finishWith("f", ""))
+		if b.res.ExitCode != 0 || len(b.last()) != 2 {
+			t.Fatalf("exit %d %s, asked %s", b.res.ExitCode, b.res.Reason, b.user.kinds())
+		}
+		lacks(t, "the second question", b.question(1), "lost the sandbox")
+		b.want("a.txt", "two\n")
+		b.want("c.txt", "c\n")
+	})
+	t.Run("nothing saved", func(t *testing.T) {
+		b := newTryTurn(t, lostEngine{Engine: e.Engine, noCopy: true})
+		b.run(write("w", "a.txt", "two\n"), sh("s", "cat fill-disk"))
+		has(t, "the messages", b.stored(), "could not be saved and are gone", "The sandbox was lost, and the changes of this turn with it")
+		if b.res.ExitCode != 5 || len(b.user.asked) != 0 {
+			t.Errorf("exit %d %s, asked %s", b.res.ExitCode, b.res.Reason, b.user.kinds())
+		}
+		b.want("a.txt", "one\n")
+	})
+}
+
+// A look that finds nothing is no failure of the work, and a falling number of
+// errors is progress. Neither ends the turn.
+func TestTryFirstProgressIsNoSameFailure(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "echo \"$(cat a.txt) errors\"; exit 1\n", b.dir)
+	var calls []llm.Message
+	for i := range 6 {
+		calls = append(calls, sh(fmt.Sprint("g", i), "grep nothing a.txt"), write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(9-i)), sh(fmt.Sprint("s", i), "sh t.sh"))
+	}
+	b.run(calls...)
+	if b.res.ExitCode != 0 {
+		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
+	}
+	b.want("a.txt", "4")
+}
+
+// The exit code stands for the check that ran on the kept files.
+func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "test -e /tmp/only-here\n", b.dir)
+	b.write("mk.sh", "touch /tmp/only-here\n", b.dir)
+	calls := []llm.Message{write("w", "a.txt", "two\n"), sh("s", "sh mk.sh"), sh("c", "sh t.sh")}
+	for i := range 200 {
+		calls = append(calls, sh(fmt.Sprint("r", i), fmt.Sprintf("head -n %d a.txt", i+1)))
+	}
+	b.run(calls...)
+	has(t, "the question", b.question(0), "Stopped: the step limit was reached", "FAILED in the sandbox", "It passed during the work")
+	if b.res.ExitCode != 4 {
+		t.Errorf("exit %d %s, want 4: the check failed", b.res.ExitCode, b.res.Reason)
+	}
 }
