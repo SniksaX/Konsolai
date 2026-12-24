@@ -105,17 +105,24 @@ func plainText(s string) string {
 	}, strings.ReplaceAll(s, "\r", "\n"))
 }
 
-// WatchCheck implements agent.CheckWatcher: Ctrl+C skips the check.
+// WatchCheck implements agent.CheckWatcher: Ctrl+C skips the check. Its hint has
+// a line of its own, whether the spinner of the check started before it or not.
 func (i *Interactor) WatchCheck(ctx context.Context, command string) bool {
 	out := i.opts.Err
 	if out == nil {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, Current().Muted(skipHint+strings.Join(strings.Fields(command), " ")))
+	aboveSpinner(func() {
+		stickyErase()
+		fmt.Fprintln(out, Current().Muted(skipHint+strings.Join(strings.Fields(command), " ")))
+	})
 	skipped := make(chan struct{})
 	defer SkipOnInterrupt(func() { close(skipped) })()
 	select {
 	case <-skipped:
+		if hookTTY() && spinnerOff.Load() {
+			fmt.Fprintln(out) // ends the ^C of the terminal, no spinner clears it
+		}
 		return true
 	case <-ctx.Done():
 		return false
