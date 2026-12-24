@@ -355,7 +355,9 @@ export type QuestionKind =
   | "run_written_file"
   | "clarify"
   | "host_command"
-  | "keep_files";
+  | "keep_files"
+  // The last check of a turn runs. The question goes away when it ends.
+  | "check_running";
 
 /** The wire answer values the core offers; yes/no cover remote and MCP
  * confirmations, which the server maps onto approve/reject. */
@@ -373,7 +375,11 @@ export type Decision =
   | "option_4"
   | "skip"
   // Some groups of a keep_files question; text holds their numbers.
-  | "keep_some";
+  | "keep_some"
+  // The keep_files question of a turn that worked first: go on with what the
+  // user typed, or as before.
+  | "change"
+  | "continue";
 
 export interface QuestionChoice {
   readonly label: string;
@@ -389,13 +395,15 @@ export interface Question {
   readonly default?: string;
   /** The clarifying question's three option texts, or the groups of a keep_files question. */
   readonly options?: readonly string[];
+  /** The diffs a keep_files question is about, one file after the other. */
+  readonly diff?: string;
 }
 
 export interface AnswerRequest {
   readonly question_id: string;
   /** The stable decision id of one offered choice; the label is presentation only. */
   readonly decision: Decision;
-  /** The typed answer of a clarifying question's option_4, or the group numbers of keep_some. */
+  /** The typed answer of a clarifying question's option_4, the group numbers of keep_some, or the text of change. */
   readonly text?: string;
 }
 
