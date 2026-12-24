@@ -1519,6 +1519,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				clear(state.shellOK)
 				st.LastCheck = nil
 			}
+			if result.Draft != "" && !result.IsError {
+				// The same command is a new check, and so is a listing.
+				clear(state.shellOK)
+				clear(state.seenRead)
+				st.LastCheck = nil
+			}
 			if result.Change != nil {
 				change := *result.Change
 				change.Path = projectPath(cfg.Guard, change.Path)
@@ -1545,7 +1551,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.exportedDoc = true
 				case "read_file":
 					if p, ok := action.(interface{ ResolvedPath() string }); ok {
-						if hash, err := fileSHA256(p.ResolvedPath()); err == nil {
+						if hash, err := fileSHA256(cfg.currentPath(p.ResolvedPath())); err == nil {
 							// Record only the lines the result actually showed: a
 							// capped read must not cover the tail it never returned.
 							start, end := result.ReadStart, result.ReadEnd
@@ -1557,13 +1563,13 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							if start > 0 && end >= start {
 								askedStart, askedEnd := parseReadRange(call.Function.Arguments)
 								if askedEnd < 1 {
-									askedEnd = fileLineCount(p.ResolvedPath())
+									askedEnd = fileLineCount(cfg.currentPath(p.ResolvedPath()))
 								}
 								state.readSpans = append(state.readSpans, readSpan{
 									abs: p.ResolvedPath(), hash: hash,
 									start: start, end: end,
 									askedStart: askedStart, askedEnd: askedEnd,
-									step: st.Steps, toolID: call.ID,
+									step: st.Steps, toolID: call.ID, at: cfg.currentPath,
 								})
 							}
 						}
