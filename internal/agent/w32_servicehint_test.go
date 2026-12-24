@@ -95,8 +95,12 @@ func TestLocalServiceHintAsksOnceAndDoesNotRetry(t *testing.T) {
 func TestLocalServiceHintRetryRunsTheCheckOnce(t *testing.T) {
 	confirm := &hintConfirm{stubConfirm: stubConfirm{d: 0}, decision: ServiceHintRetry}
 	st := &Stats{}
-	const cmd = "echo run >> attempts.txt; test $(wc -l < attempts.txt) = 2 && exit 0; echo dial tcp 127.0.0.1:5432: connect: connection refused; exit 1"
-	root, _, err := setupCfg(t, []llm.Message{
+	const cmd = "sh check.sh attempts.txt"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "check.sh"), []byte("echo run >> attempts.txt; test $(wc -l < attempts.txt) = 2 && exit 0; echo dial tcp 127.0.0.1:5432: connect: connection refused; exit 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runIn(t, root, []llm.Message{
 		assistant(call("1", "run_shell", `{"command":"`+cmd+`"}`)),
 		assistant(call("2", "finish", `{"summary":"checked the service"}`)),
 	}, confirm, Config{Intent: "act", Stats: st})
