@@ -238,13 +238,248 @@ func TestNewAnswerForNewParts(t *testing.T) {
 }
 
 // TestManyInstalledFiles: a folder that git does not ignore keeps its limit.
+// TestManyInstalledFiles: a new folder of packages is kept as a whole whatever its
+// size, also when git does not ignore it or is not there.
 func TestManyInstalledFiles(t *testing.T) {
+	for name, repository := range map[string]bool{"no git": false, "not ignored": true} {
+		t.Run(name, func(t *testing.T) {
+			onEachParallel(t, func(t *testing.T, e *engine) {
+				b := newBox(t, e, map[string]string{"x": "x\n", "web/x": "x\n"})
+				if repository {
+					git(t, b.project, "init", "-q")
+				}
+				b.install(fmt.Sprintf("for at in . web; do mkdir -p $at/node_modules/a; for i in $(seq %d); do echo $i > $at/node_modules/a/$i; done; done", MaxFolderFiles+1))
+				p := b.preview()
+				if len(p.Installs) != 1 || len(p.Others)+len(p.Offers)+len(p.Refused)+len(p.Stays) != 0 || len(p.Folders) != 2 {
+					t.Fatalf("%+v %+v %+v", p.Packages, p.Refused, p.Folders)
+				}
+				list, packages, err := b.l.Leftovers(context.Background())
+				if groups, rest := PackageGroups(list, packages); err != nil || len(groups) != 1 || len(rest) != 0 {
+					t.Errorf("%+v %+v %v", groups, rest, err)
+				}
+				if rep := b.keepAll(b.all(p)); len(rep.Kept) != 2 || len(rep.Refused) != 0 {
+					t.Errorf("%+v", rep)
+				}
+				want(t, "kept", b.read("web/node_modules/a/501"), "501\n")
+			})
+		})
+	}
+}
+
+// changeMany rewrites n files of the package big, which newLarge puts there.
+func changeMany(n int) string {
+	return fmt.Sprintf("for i in $(seq %d); do echo new > node_modules/big/$i; done", n)
+}
+
+func newLarge(t *testing.T, e *engine) *box {
+	t.Helper()
+	files := map[string]string{"package-lock.json": "{}\n", "node_modules/big/gone": "g\n", "node_modules/kept/i.js": "k\n"}
+	for i := range MaxFolderFiles + 1 {
+		files[fmt.Sprint("node_modules/big/", i+1)] = "old\n"
+	}
+	return withInstalls(t, e, files)
+}
+
+// TestFolderThatStays: a plain install over the limit takes nothing of the folder
+// out of the sandbox, not even a new package, and the last check sees all of it.
+func TestFolderThatStays(t *testing.T) {
+	const more = "; rm node_modules/big/gone; echo '{\"packages\":{}}' > package-lock.json; " + npmLine
+	for name, tc := range map[string]struct {
+		install, then string
+		files         int
+		why           string
+		more          bool
+	}{
+		"too many files":      {install: changeMany(MaxFolderFiles) + more, files: MaxFolderFiles + 2, why: "more than the 500"},
+		"one large file":      {install: "head -c 17000000 /dev/zero > node_modules/big/1" + more, files: 3, why: "one of them larger than 16 MB"},
+		"a folder of its own": {install: "cp -r node_modules/kept k; rm -rf node_modules; mkdir -p node_modules/big; mv k node_modules/kept; " + changeMany(MaxFolderFiles) + "; " + npmLine + "; echo '{\"packages\":{}}' > package-lock.json", files: MaxFolderFiles + 2, why: "more than the 500"},
+		"and a later change":  {install: changeMany(MaxFolderFiles) + more, then: "mkdir -p node_modules/.vite && echo c > node_modules/.vite/c; echo x > node_modules/big/x", files: MaxFolderFiles + 3, why: "more than the 500", more: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachParallel(t, func(t *testing.T, e *engine) {
+				b := newLarge(t, e)
+				b.install(tc.install)
+				if tc.then != "" {
+					b.run(tc.then)
+				}
+				b.run("mkdir src; echo s > src/s.js")
+				check := func(what string, p Packages) {
+					t.Helper()
+					if len(p.Stays) != 1 || len(p.Others) != 0 || len(p.Caches) != 0 {
+						t.Fatalf("%s: %+v", what, p)
+					}
+					// npm rewrites an unchanged file too, so it can count.
+					s := p.Stays[0]
+					if s.Path != "node_modules" || s.Files < tc.files || s.Files > tc.files+2 || !strings.Contains(s.Why, tc.why) || s.More != tc.more {
+						t.Errorf("%s: %+v, want %d files", what, s, tc.files)
+					}
+					want(t, what, said(p), "package-lock.json  0 packages listed, none added")
+				}
+				p := b.preview()
+				check("without a plan", p.Packages)
+				want(t, "offers", offers(p), "package-lock.json src/s.js")
+				if len(p.Folders)+len(p.Refused)+len(p.Conflicts) != 0 {
+					t.Errorf("%+v %+v", p.Folders, p.Refused)
+				}
+				list, packages, err := b.l.Leftovers(context.Background())
+				if err != nil || len(list) != 2 {
+					t.Fatalf("%+v %v", list, err)
+				}
+				check("with a plan", packages)
+
+				recheck := func(stays ...string) string {
+					var out bytes.Buffer
+					const see = "cat node_modules/big/2 node_modules/a/i.js node_modules/kept/i.js src/s.js 2>/dev/null; readlink node_modules/.bin/a; ls node_modules/big/gone node_modules/.vite 2>/dev/null; echo x > node_modules/kept/i.js"
+					if _, _, err := b.l.Recheck(context.Background(), Check{Line: see, Files: []string{"src/s.js"}, Stays: stays, Out: &out}); err != nil {
+						t.Fatal(err)
+					}
+					return out.String()
+				}
+				text := "new\n"
+				if name == "one large file" {
+					text = "old\n"
+				}
+				want(t, "the last check", recheck("node_modules"), text+"a\nk\ns\n../a/i.js\n")
+				want(t, "a check without them", recheck(), "old\nk\ns\nnode_modules/big/gone\n")
+				if rep := b.keepLeft(nil, "node_modules", "node_modules/a", "node_modules/big/1"); len(rep.Kept) != 0 {
+					t.Errorf("kept %s", kept(rep))
+				}
+				if rep := b.keepAll(b.all(p)); kept(rep) != "package-lock.json src/s.js" {
+					t.Errorf("kept %s, %+v", kept(rep), rep.Refused)
+				}
+				want(t, "an old package", b.read("node_modules/big/2")+b.read("node_modules/big/gone"), "old\ng\n")
+				if exists(b.path("node_modules/a")) || exists(b.path("node_modules/.bin")) {
+					t.Error("a part of the new install is in the project")
+				}
+			})
+		})
+	}
+}
+
+// TestLargeChangeWithoutAnInstall: nothing brings it back, so there is no command
+// to name, and the folder is refused.
+func TestLargeChangeWithoutAnInstall(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
-		b := newBox(t, e, map[string]string{"x": "x\n"})
-		b.install(fmt.Sprintf("mkdir -p node_modules/a; for i in $(seq %d); do echo $i > node_modules/a/$i; done", MaxFolderFiles+1))
+		b := newLarge(t, e)
+		b.run(changeMany(MaxFolderFiles+1) + "; mkdir node_modules/a; echo a > node_modules/a/i.js; echo s > s.js")
 		p := b.preview()
-		if len(p.Installs)+len(p.Others)+len(p.Offers) != 0 || len(p.Refused) != 1 || p.Refused[0].Path != "node_modules" {
+		if len(p.Stays)+len(p.Others)+len(p.Folders) != 0 || len(p.Refused) != 1 || p.Refused[0].Path != "node_modules" {
 			t.Errorf("%+v %+v", p.Packages, p.Refused)
+		}
+		want(t, "offers", offers(p), "s.js")
+		if e := b.leftovers()["node_modules"]; !e.Never || !strings.HasPrefix(e.Reason, "it has 501 changed files") {
+			t.Errorf("%+v", e)
+		}
+		if rep := b.keepLeft(nil, "node_modules", "s.js"); kept(rep) != "s.js" || refused(rep) == "" {
+			t.Errorf("%s, %s", kept(rep), refused(rep))
+		}
+	})
+}
+
+// TestFoldersCountAlone: the files of packages below a folder do not count for the
+// folder.
+func TestFoldersCountAlone(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := withInstalls(t, e, map[string]string{"web/node_modules/a/i.js": "a\n"})
+		b.run("for i in $(seq 300); do echo x > web/node_modules/a/$i; echo x > web/$i; done")
+		if p := b.preview(); len(p.Refused) != 0 || len(p.Offers) != 600 {
+			t.Errorf("%d offers, %+v", len(p.Offers), p.Refused)
+		}
+		groups, _ := Groups(values(b.leftovers()))
+		names := []string{}
+		for _, g := range groups {
+			names = append(names, fmt.Sprintf("%s %d %v", g.Name, g.Files, g.TooMany))
+		}
+		slices.Sort(names)
+		want(t, "groups", strings.Join(names, ", "), "web 300 false, web/node_modules 300 false")
+	})
+}
+
+// TestCommandToRun is the lock file's when there is one, and else the approved
+// commands.
+func TestCommandToRun(t *testing.T) {
+	npm := func(text, again string) *PlainInstall {
+		return &PlainInstall{Text: text, Folders: []string{"node_modules"}, Locks: []string{"package-lock.json", "npm-shrinkwrap.json"}, Again: again}
+	}
+	pip := &PlainInstall{Text: "pip install x", Folders: []string{"venv"}}
+	for name, tc := range map[string]struct {
+		dir      string
+		installs []*PlainInstall
+		lock     string
+		staged   map[string]bool
+		want     string
+	}{
+		"a lock file":             {installs: []*PlainInstall{npm("npm install a", "npm install")}, lock: "package-lock.json", want: "npm install"},
+		"a new one is kept":       {installs: []*PlainInstall{npm("npm install a", "npm install")}, staged: map[string]bool{"package-lock.json": true}, want: "npm install"},
+		"none":                    {installs: []*PlainInstall{npm("npm install a", "npm install")}, want: "npm install a"},
+		"it is deleted":           {installs: []*PlainInstall{npm("npm install a", "npm install")}, lock: "package-lock.json", staged: map[string]bool{"package-lock.json": false}, want: "npm install a"},
+		"two installs":            {installs: []*PlainInstall{npm("npm install a", "npm install --legacy-peer-deps"), npm("npm install b --ignore-scripts", "npm install --ignore-scripts")}, lock: "package-lock.json", want: "npm install --legacy-peer-deps --ignore-scripts"},
+		"two without a lock file": {installs: []*PlainInstall{npm("npm install a", "npm install"), npm("npm install b", "npm install")}, want: "npm install a && npm install b"},
+		"no lock files at all":    {installs: []*PlainInstall{pip}, want: "pip install x"},
+		"below":                   {dir: "my web", installs: []*PlainInstall{npm("npm install a", "npm install")}, lock: "my web/package-lock.json", want: "(cd 'my web' && npm install)"},
+		"below without":           {dir: "web", installs: []*PlainInstall{npm("npm install a", "npm install")}, want: "(cd web && npm install a)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachParallel(t, func(t *testing.T, e *engine) {
+				files := map[string]string{}
+				top := tc.installs[0].Folders[0]
+				if tc.dir != "" {
+					top = tc.dir + "/" + top
+				}
+				for i := range MaxFolderFiles + 1 {
+					files[fmt.Sprint(top, "/big/", i)] = "old\n"
+				}
+				if tc.lock != "" {
+					files[tc.lock] = "{}\n"
+				}
+				b := newBox(t, e, files)
+				for i, in := range tc.installs {
+					in := *in
+					in.Dir = b.path(tc.dir)
+					b.runCmd(Command{Line: fmt.Sprintf("cd '%s'; for i in $(seq %d %d); do echo x > big/$i; done; echo x > by%d", b.path(top), i, MaxFolderFiles*(1-i), i), Network: true, Install: &in})
+				}
+				p := b.preview()
+				if len(p.Stays) != 1 || p.Stays[0].More {
+					t.Fatalf("%+v", p.Packages)
+				}
+				want(t, "the command", ToRun(p.Stays, tc.staged), tc.want)
+			})
+		})
+	}
+}
+
+// TestTrackedPackages: a folder in which git tracks a file is like any other
+// folder of the project.
+func TestTrackedPackages(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{"vendor/a/b/c.php": "old\n", "web/vendor/a/b/c.php": "old\n"})
+		git(t, b.project, "init", "-q")
+		git(t, b.project, "add", "vendor")
+		in := &PlainInstall{Text: "composer install", Dir: b.project, Folders: []string{"vendor"}, Locks: []string{"composer.lock"}}
+		b.runCmd(Command{Line: "for at in . web; do cd $at; echo new >> vendor/a/b/c.php; mkdir -p vendor/x/y vendor/a/b/.cache; echo y > vendor/x/y/y.php; echo c > vendor/a/b/.cache/c; done; cd ..; echo {} > composer.lock", Network: true, Install: in})
+		p := b.preview()
+		want(t, "the packages", said(p.Packages), "2 packages, 3 files in web/vendor\n1 package was there before: 1 file replaced, 0 deleted\ncomposer.lock")
+		diffs := map[string]string{}
+		for _, o := range p.Offers {
+			if strings.HasPrefix(o.Path, "vendor/") {
+				diffs[o.Path] = o.Diff
+				if o.Install || o.Other {
+					t.Errorf("%s is sorted", o.Path)
+				}
+			}
+		}
+		if len(diffs) != 3 || !strings.Contains(diffs["vendor/a/b/c.php"], "+new") || !strings.Contains(diffs["vendor/x/y/y.php"], "+y") || diffs["vendor/a/b/.cache/c"] == "" {
+			t.Errorf("%+v", diffs)
+		}
+		// The limit is the one of every folder, and the reason too.
+		b.run("for i in $(seq 501); do echo x > vendor/a/b/$i; done")
+		if p := b.preview(); len(p.Stays) != 0 || len(p.Refused) != 1 || p.Refused[0].Path != "vendor" || strings.Contains(offers(p), " vendor/") {
+			t.Errorf("%+v %+v", p.Refused, p.Stays)
+		}
+		// git is asked again for each question.
+		git(t, b.project, "rm", "-q", "-r", "--cached", "vendor")
+		if p := b.preview(); len(p.Refused) != 0 || len(p.Stays) != 1 || p.Stays[0].Path != "vendor" || !p.Stays[0].More {
+			t.Errorf("%+v %+v", p.Refused, p.Stays)
 		}
 	})
 }
@@ -279,8 +514,8 @@ func TestLockFileOfAnInstall(t *testing.T) {
 	}{
 		"registry":           {install: write("x", "https://registry.npmjs.org")},
 		"of the project":     {install: write("x", "https://npm.example.test"), npmrc: "registry=https://npm.example.test/\n"},
-		"of nobody":          {install: write("x", "https://npm.example.test"), reason: "1 package in it not from registry.npmjs.org", show: "node_modules/x 1.0.0\n  from \"https://npm.example.test/x.tgz\"\n  a server that is no registry of this project"},
-		"plain http":         {install: write("x", "http://registry.npmjs.org"), reason: "1 package in it", show: "node_modules/x 1.0.0\n  from \"http://registry.npmjs.org/x.tgz\"\n  plain http, which others on the way can change"},
+		"of nobody":          {install: write("x", "https://npm.example.test"), reason: "1 package in it with an address that is not at registry.npmjs.org", show: "node_modules/x 1.0.0\n  address \"https://npm.example.test/x.tgz\"\n  a server that is no registry of this project"},
+		"plain http":         {install: write("x", "http://registry.npmjs.org"), reason: "1 package in it", show: "node_modules/x 1.0.0\n  address \"http://registry.npmjs.org/x.tgz\"\n  plain http, which others on the way can change"},
 		"no lock file":       {install: "echo '{' > package-lock.json", reason: "it cannot be read as a lock file"},
 		"changed by a write": {install: write("x", "https://evil.test"), then: "echo >> package-lock.json"},
 	} {
