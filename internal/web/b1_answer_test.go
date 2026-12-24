@@ -132,6 +132,10 @@ func b1Question(kind string) (interaction.Question, bool) {
 		return interaction.HostCommandQuestion("this command gets the network", "curl example.test"), true
 	case "keep_files":
 		return interaction.KeepFilesQuestion("keep these files?", "dist/a.js", []string{"dist (1 file)", "docs (2 files)", "tmp (3 files)"}), true
+	case "review":
+		return interaction.ReviewQuestion("keep these changes?", "check", "diff --git a/a b/a\n", []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceContinue, interaction.ChoiceReject}), true
+	case "check_running":
+		return interaction.CheckRunningQuestion("go test ./..."), true
 	}
 	return interaction.Question{}, false
 }
@@ -220,12 +224,19 @@ func TestQuestionKindAnswerContract(t *testing.T) {
 	for _, choice := range []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceKeepSome, interaction.ChoiceReject} {
 		expected = append(expected, expectation{"keep_files", choice, interaction.Answer{Choice: choice}.Decision()})
 	}
+	for _, choice := range []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceContinue, interaction.ChoiceReject} {
+		expected = append(expected, expectation{"review", choice, interaction.Answer{Choice: choice}.Decision()})
+	}
+	expected = append(expected, expectation{"check_running", interaction.ChoiceSkip, interaction.Answer{Choice: interaction.ChoiceSkip}.Decision()})
 	seen := map[string]bool{}
 	for {
 		select {
 		case got := <-answered:
 			if got.ans.Choice == interaction.ChoiceKeepSome && got.ans.Text != "1,3" {
 				t.Fatalf("keep_some delivered the groups %q, want 1,3", got.ans.Text)
+			}
+			if got.ans.Choice == interaction.ChoiceChange && got.ans.Text != "use two" {
+				t.Fatalf("change delivered the text %q", got.ans.Text)
 			}
 			for _, want := range expected {
 				if got.kind != want.kind || got.ans.Choice != want.choice {
