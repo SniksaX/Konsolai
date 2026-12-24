@@ -432,7 +432,8 @@ export function readQuestion(value: unknown): Question | null {
     ? rawOptions.filter((option): option is string => typeof option === "string")
     : [];
   const diff = str(value["diff"]);
-  const withDiff: Question = diff.length > 0 ? { ...question, diff } : question;
+  const base: Question = value["plain"] === true ? { ...question, plain: true } : question;
+  const withDiff: Question = diff.length > 0 ? { ...base, diff } : base;
   const withOptions: Question = options.length > 0 ? { ...withDiff, options } : withDiff;
   const fallback = str(value["default"]).trim();
   if (fallback.length > 0) {
