@@ -2634,6 +2634,10 @@ func TestSecuritySessionHistoryRoutes(t *testing.T) {
 	}
 	postEmpty(t, busySite, "/api/turns/active/cancel")
 	releaseCtrl()
+	// Stop answers before the turn has ended.
+	for end := time.Now().Add(securityDeadline); len(busySite.getActiveTurns()) > 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	status, raw = securityDoJSON(t, busySite, http.MethodPost, "/api/sessions/clear",
 		`{"scope":"project","confirm":"clear project history"}`)
 	if status != http.StatusOK {
