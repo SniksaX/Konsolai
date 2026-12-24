@@ -17,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
 )
 
@@ -131,6 +132,8 @@ type shellAction struct {
 	// ask is what the user must agree to first, or "".
 	ask string
 	git [][]string
+	// replaced are earlier downloads that this command wrote again.
+	replaced []string
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -492,8 +495,12 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 			if a.Boxed() {
 				code = -1
 			}
+			lost := ""
+			if errors.Is(runErr, sandbox.ErrDrafts) {
+				lost = "it would also have overwritten files that wait in the sandbox, so nothing it wrote was taken\n"
+			}
 			return Result{
-				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s", sec, code, redact.String(cap.String())),
+				Output:      fmt.Sprintf("timed out after %ds\nexit_code: %d\n%s%s", sec, code, lost, redact.String(cap.String())),
 				IsError:     true,
 				Meta:        fmt.Sprintf("timed out %ds", sec),
 				HiddenLines: hidden,
@@ -528,6 +535,9 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	note := ""
 	if code != 0 && a.Offline() {
 		note = a.offlineNote(cap.String())
+	}
+	if len(a.replaced) > 0 {
+		note += "\nnote: this command replaced files that an earlier download left in the sandbox: " + sandbox.VisibleName(strings.Join(a.replaced, ", "))
 	}
 	return Result{
 		Output:      fmt.Sprintf("exit_code: %d\n%s%s", code, redact.String(cap.String()), note),
