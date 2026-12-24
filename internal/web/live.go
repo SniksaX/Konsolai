@@ -629,6 +629,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 		// The question at the end of a try-first turn carries what it is about.
 		fields["diff"] = p.q.Diff
 	}
+	if p.q.Plain {
+		fields["plain"] = true
+	}
 	return fields
 }
 
