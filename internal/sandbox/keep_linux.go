@@ -175,7 +175,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 		return verdict{refuse: reasonConflict}
 	}
 	hidden := p.describe(oldMode, p.mode)
-	never, reason := l.classify(rel, old.data, p.After)
+	never, reason := l.classify(l.writeClass, rel, old.data, p.After)
 	if never {
 		return verdict{refuse: reason}
 	}
@@ -209,8 +209,8 @@ func (l *layer) conflict(rel string, now fingerprint) bool { return l.was(rel) !
 
 // classify applies the rules edit_file and write_file have for files that run
 // code later.
-func (l *layer) classify(rel string, before, after []byte) (never bool, reason string) {
-	class, why := safety.ClassifyWriteAt(l.turn.Project, filepath.Join(l.turn.Project, rel), l.turn.ExtraSensitive)
+func (l *layer) classify(at func(string) (safety.WriteClass, string), rel string, before, after []byte) (never bool, reason string) {
+	class, why := at(filepath.Join(l.turn.Project, rel))
 	if class == safety.WriteNever {
 		return true, reasonGit
 	}
@@ -228,6 +228,10 @@ func (l *layer) classify(rel string, before, after []byte) (never bool, reason s
 		return false, why
 	}
 	return false, ""
+}
+
+func (l *layer) writeClass(p string) (safety.WriteClass, string) {
+	return safety.ClassifyWriteAt(l.turn.Project, p, l.turn.ExtraSensitive)
 }
 
 var errNoRecord = errors.New("sandbox: a KeepRequest needs Record")
@@ -617,6 +621,7 @@ func upAfterName(target string) bool {
 // scan lists every file below dir that differs between layer and project.
 func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 	var out []Entry
+	classes := safety.NewWriteClassifier(l.turn.Project, l.turn.ExtraSensitive)
 	up := func(rel string) string { return filepath.Join(l.dir, "up", rel) }
 	real := func(rel string) string { return filepath.Join(l.turn.Project, rel) }
 	// foreign says the project has no real folder at dir (a link, for
@@ -638,7 +643,7 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 				}
 				after, _ = readSmall(up(rel))
 			}
-			e.Never, e.Reason = l.classify(rel, before, after)
+			e.Never, e.Reason = l.classify(classes.At, rel, before, after)
 			e.RunsCode = !e.Never && e.Reason != ""
 			if kind == Linked && !e.Never {
 				target, _ := os.Readlink(up(rel))
