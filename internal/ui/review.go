@@ -78,7 +78,7 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		if err != nil {
 			return interaction.Answer{}, err
 		}
-		if rest != nil && strings.TrimSpace(text) != "" {
+		if rest != nil { // also after an empty line: a paste can begin with one
 			text = plainText(text + rest())
 		}
 		if len([]rune(strings.TrimSpace(text))) > interaction.ChangeTextMax {
