@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -197,41 +198,81 @@ func (c *folderCopy) folder(rel string) error {
 		}
 		name := path.Join(rel, d.Name())
 		src := filepath.Join(from, d.Name())
-		leave := func(why string) { c.left = append(c.left, Refusal{path.Join(c.dir, name), why}) }
 		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
+		target, why, err := folderPart(src, name, fi)
 		switch {
-		case hidesText(d.Name()):
-			leave(reasonName)
-		case strings.EqualFold(d.Name(), ".git"):
-			leave(reasonGit)
+		case err != nil:
+		case why != "":
+			c.left = append(c.left, Refusal{path.Join(c.dir, name), why})
 		case fi.IsDir():
 			err = c.folder(name)
-		case fi.Mode()&os.ModeSymlink != 0:
-			var target string
-			if target, err = os.Readlink(src); err != nil {
-				return err
-			}
-			if !staysInside(name, target) {
-				leave("the link leaves the folder: " + target)
-				continue
-			}
+		case target != "":
 			c.items = append(c.items, folderItem{path: name, link: target})
 			err = c.root.Symlink(target, path.Join(c.tmp, name))
 		case fi.Mode().IsRegular():
 			c.items = append(c.items, folderItem{path: name, size: fi.Size()})
 			err = c.file(src, path.Join(c.tmp, name), fi)
-		case isDeletedMark(fi):
-		default:
-			leave("it is a pipe, a socket or a device")
 		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// folderPart says why a part of a new folder is not copied, or "". target is
+// that of a link.
+func folderPart(src, name string, fi os.FileInfo) (target, why string, err error) {
+	switch {
+	case hidesText(fi.Name()):
+		return "", reasonName, nil
+	case strings.EqualFold(fi.Name(), ".git"):
+		return "", reasonGit, nil
+	case fi.Mode()&os.ModeSymlink != 0:
+		if target, err = os.Readlink(src); err == nil && !staysInside(name, target) {
+			why = "the link leaves the folder: " + target
+		}
+		return target, why, err
+	case fi.IsDir(), fi.Mode().IsRegular(), isDeletedMark(fi):
+		return "", "", nil
+	}
+	return "", "it is a pipe, a socket or a device", nil
+}
+
+// lookIn sets Version and Left of a new folder.
+func (l *layer) lookIn(ctx context.Context, e *Entry) error {
+	top := filepath.Join(l.dir, "up", e.Path)
+	sum := sha256.New()
+	err := filepath.WalkDir(top, func(p string, d os.DirEntry, err error) error {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(sum, "%q %v %v\n", p, fi.Mode(), fingerprintFrom(fi))
+		if p == top {
+			return nil
+		}
+		name := p[len(top)+1:]
+		_, why, err := folderPart(p, name, fi)
+		if why != "" {
+			e.Left = append(e.Left, Refusal{path.Join(e.Path, name), why})
+			if fi.IsDir() {
+				return filepath.SkipDir
+			}
+		}
+		return err
+	})
+	e.Version = hex.EncodeToString(sum.Sum(nil))
+	return err
 }
 
 func isDeletedMark(fi os.FileInfo) bool {
