@@ -71,6 +71,11 @@ const (
 // it names before the turn. before is what node_modules holds already.
 func newSlugTurn(t *testing.T, flow, before string) *boxTurn {
 	t.Helper()
+	return newPackagesTurn(t, flow, manyPackages(), before)
+}
+
+func newPackagesTurn(t *testing.T, flow string, all map[string]map[string]string, before string) *boxTurn {
+	t.Helper()
 	if _, err := exec.LookPath("npm"); err != nil {
 		t.Skip("no npm here")
 	}
@@ -78,7 +83,7 @@ func newSlugTurn(t *testing.T, flow, before string) *boxTurn {
 	b.flow = flow
 	b.git("init", "-q")
 	b.write(".gitignore", "node_modules/\n", b.dir)
-	b.write(".npmrc", "strict-ssl=false\nregistry="+serveRegistry(t, manyPackages(), httptest.NewTLSServer)+"/\n", b.dir)
+	b.write(".npmrc", serveMany(t, all), b.dir)
 	b.write("slug.js", slugOld, b.dir)
 	b.write("package.json", slugPkg, b.dir)
 	if before != "" {
@@ -201,9 +206,9 @@ func TestTurnInstallAsksThreeTimes(t *testing.T) {
 			if before != "" {
 				listed = 36
 			}
-			lock := fmt.Sprintf("%d packages listed, all from 127.0.0.1:", listed)
+			lock := fmt.Sprintf("%d packages listed, all at 127.0.0.1:", listed)
 			if before != "" {
-				lock = "35 packages added or changed of 36 listed, all from 127.0.0.1:"
+				lock = "35 packages added or changed of 36 listed, all at 127.0.0.1:"
 			}
 			q := b.question(0)
 			has(t, "the last question", q, "Keep these changes? 3 files (+", ") and 35 packages\n",
@@ -342,10 +347,10 @@ func TestTurnInstallFromElsewhere(t *testing.T) {
 	}
 	t.Log(b.question(0))
 	q := b.user.asked[1]
-	has(t, "the question about the lock file", q.Title+"\n"+q.Detail, "keep package-lock.json: 1 package in it not from registry.npmjs.org or a registry that the project had set before this turn",
-		"node_modules/odd 1.0.0\n  from \""+other+"/odd/odd@1.0.0.tgz\"\n  plain http")
+	has(t, "the question about the lock file", q.Title+"\n"+q.Detail, "keep package-lock.json: 1 package in it with an address that is not at registry.npmjs.org or at a registry that the project had set before this turn",
+		"node_modules/odd 1.0.0\n  address \""+other+"/odd/odd@1.0.0.tgz\"\n  plain http")
 	lacks(t, "the question about the lock file", q.Detail, "dep1", "vitest")
-	has(t, "the last question", b.question(0), "1 not from a known registry", "(you approved it)", " and 36 packages")
+	has(t, "the last question", b.question(0), "1 not at a known registry", "(you approved it)", " and 36 packages")
 }
 
 // With a plan the packages are one line of the one question at the end.
