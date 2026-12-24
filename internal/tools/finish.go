@@ -22,7 +22,7 @@ func newFinish() *finishTool { return &finishTool{} }
 
 // tryFirstFinish names the command that Konsolai runs again before it asks the
 // user.
-const tryFirstFinish = `,"check":{"type":"string","description":"The one command that shows best that the result works, exactly as you ran it with run_shell in this turn. One plain command or a chain with && only, so that its exit code shows whether it passed. It runs once more on the final files, without network, before the user decides. Leave it out when nothing can be checked."}`
+const tryFirstFinish = `,"check":{"type":"string","description":"The one command that shows best that the result works, exactly as you ran it with run_shell in this turn. One plain command or a chain with && only, so that its exit code shows whether it passed; 2>&1 | tail -20 at the end is fine. It runs once more on the final files, without network, before the user decides. Leave it out when nothing can be checked."}`
 
 func (t *finishTool) Spec() llm.ToolSpec {
 	check := ""
