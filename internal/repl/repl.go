@@ -221,10 +221,7 @@ func Run(ctx context.Context, cfg Config) int {
 	if s, ok := rd.(interface{ SetMenuEnv(*commands.Env) }); ok {
 		s.SetMenuEnv(env)
 	}
-	editorRead := func(ctx context.Context, prompt string) (string, error) {
-		line, err := rd.ReadLine(ctx, prompt)
-		return st.pastes.Expand(line), err
-	}
+	editorRead := answerReader(rd, st.pastes)
 	commands.SetEditorLineReader(editorRead)
 	interactor := ui.NewInteractor(ui.InteractorOptions{AutoApprove: func() bool {
 		st.mu.Lock()
