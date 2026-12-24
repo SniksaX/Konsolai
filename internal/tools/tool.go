@@ -93,6 +93,8 @@ type Result struct {
 	// Draft names a project file that was written in the sandbox only. Change
 	// is then nil: the project did not change.
 	Draft string
+	// Check is the command a finish call names as the turn's check, or "".
+	Check string
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
