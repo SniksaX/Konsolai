@@ -57,6 +57,10 @@ type Box struct {
 	staged string
 	// drops counts the layers that were lost with files in them.
 	drops int
+	// saved is a copy of what waits, and lost why it was needed. Both are only
+	// used in a try-first turn.
+	saved sandbox.Saved
+	lost  string
 }
 
 // New opens the first layer at once, so a project that cannot be sandboxed is
@@ -137,6 +141,7 @@ func (b *Box) Run(ctx context.Context, c sandbox.Command) (sandbox.Outcome, erro
 	if err != nil {
 		return sandbox.Outcome{}, err
 	}
+	b.save(ctx, c)
 	out, err := l.Run(ctx, c)
 	return out, b.after(err)
 }
@@ -214,6 +219,9 @@ func (b *Box) after(err error) error {
 				why = strings.TrimPrefix(err.Error(), "sandbox: ")
 			}
 			b.drop(why)
+			if b.TryFirst && !errors.Is(err, context.Canceled) {
+				return b.restore(why)
+			}
 			if !errors.Is(err, context.Canceled) {
 				return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
 			}
@@ -300,7 +308,7 @@ func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note st
 		defer b.closeGit()
 		return b.keepGit(ctx, a)
 	}
-	if b.layer == nil {
+	if b.layer == nil || b.TryFirst {
 		return nil, "", nil
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
