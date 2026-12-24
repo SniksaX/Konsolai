@@ -154,7 +154,7 @@ func TestStallAfterAnEmptyCheckStaysFailed(t *testing.T) {
 	if want := "stopped after steps with no new result · no tests ran in the last check: sh none.sh (exit 0)"; res.ExitCode != 5 || res.Reason != want {
 		t.Errorf("exit %d, reason %q, want %q", res.ExitCode, res.Reason, want)
 	}
-	for _, cmd := range []string{"sh tests.sh | tail -20", "sh tests.sh || true", "sh tests.sh; echo done"} {
+	for _, cmd := range []string{"sh tests.sh | tail -f", "sh none.sh | tail -1", "sh tests.sh || true", "sh tests.sh; echo done"} {
 		if res, _ := stallAfter(t, shellCall("c1", cmd, "")); res.ExitCode != 5 || strings.Contains(res.Reason, "last check") {
 			t.Errorf("%s: exit %d, reason %q", cmd, res.ExitCode, res.Reason)
 		}
