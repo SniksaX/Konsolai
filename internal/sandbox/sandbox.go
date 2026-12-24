@@ -28,6 +28,10 @@ var (
 	// ErrDiskLimit says the command wrote too much and was stopped. The layer
 	// is dropped.
 	ErrDiskLimit = errors.New("sandbox: the command wrote too much")
+	// ErrDrafts says a command with network changed files that already wait in
+	// the layer. It could not see them, so nothing it wrote was taken; the layer
+	// is as before.
+	ErrDrafts = errors.New("sandbox: the command would overwrite files that wait in the sandbox")
 	// ErrLayerGone says the layer was dropped: closed, or its last command was
 	// cancelled or could not be stopped.
 	ErrLayerGone = errors.New("sandbox: the staging layer was dropped")
@@ -123,6 +127,9 @@ type Outcome struct {
 	ExitCode int
 	// OutputCut says that Out was too slow and missed the end.
 	OutputCut bool
+	// Replaced are new files of an earlier network command that this one wrote
+	// again.
+	Replaced []string
 }
 
 // GitCommand is a list of git commands; each runs only when the one before
@@ -147,6 +154,9 @@ type Layer interface {
 	// Keep copies the changed planned files to the project and takes them out
 	// of the layer.
 	Keep(ctx context.Context, r KeepRequest) (Report, error)
+	// Changed lists every path whose version waits in the layer, without .git.
+	// It is quick and says nothing about what may be kept.
+	Changed(ctx context.Context) (Changes, error)
 	// Leftovers lists the changed files outside the plan. A new folder that
 	// git ignores is one entry.
 	Leftovers(ctx context.Context) ([]Entry, error)
@@ -165,6 +175,23 @@ type Layer interface {
 	Sync(paths ...string) error
 	// Close drops everything still staged.
 	Close() error
+}
+
+// Changes is what waits in a layer.
+type Changes struct {
+	List []Waiting
+	// Mark changes with every write to the project folder of the layer.
+	Mark string
+}
+
+// Waiting is one path of Changes. A deleted folder is one path.
+type Waiting struct {
+	Path string
+	// Kind is Added, Changed, Deleted, Linked or Special.
+	Kind Kind
+	// Fetched says a command with network wrote this new file and nothing
+	// touched it since.
+	Fetched bool
 }
 
 // GitResult is what one RunGit changed. The files in .git and the files of the
