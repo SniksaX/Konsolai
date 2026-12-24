@@ -120,43 +120,51 @@ func (l *layer) ignoredFolders(ctx context.Context, dirs []string) (map[string]b
 // keepFolder copies a new folder to the project as one change: a copy next to
 // its place, then one rename. What may not be kept is left out and reported.
 func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, r KeepRequest, rep *Report) error {
-	refuse := func(p, why string) { rep.Refused = append(rep.Refused, Refusal{p, why}) }
-	if err := checkParents(root, dir); err != nil {
-		refuse(dir, err.Error())
-		return nil
-	}
-	if _, err := root.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		refuse(dir, reasonConflict)
-		return nil
-	}
-	parent := path.Dir(dir)
-	if err := root.MkdirAll(parent, 0o777); err != nil {
-		refuse(dir, err.Error())
-		return nil
-	}
-	var id [8]byte
-	_, _ = rand.Read(id[:])
-	tmp := path.Join(parent, ".konsolai-keep-"+hex.EncodeToString(id[:]))
-	c := folderCopy{ctx: ctx, l: l, root: root, dir: dir, tmp: tmp, umask: umask(), minFree: l.e.minFree}
-	err := c.folder("")
+	c, err := l.copyFolder(ctx, root, dir)
 	if err == nil {
-		change := Change{Path: dir, Files: len(c.items), AfterHash: markOf(c.items),
-			Diff: fmt.Sprintf("new folder: %d files, contents not stored\n", len(c.items))}
+		change := c.change()
 		if err = r.Record(change); err != nil {
 			err = fmt.Errorf("its change could not be recorded: %w", err)
-		} else if err = root.Rename(tmp, dir); err == nil {
+		} else if err = root.Rename(c.tmp, dir); err == nil {
 			rep.Kept = append(rep.Kept, change)
 			rep.Refused = append(rep.Refused, c.left...)
 			_, err = l.refresh(dir)
 			return err
 		}
 	}
-	_ = root.RemoveAll(tmp)
+	if c != nil {
+		_ = root.RemoveAll(c.tmp)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	refuse(dir, err.Error())
+	rep.Refused = append(rep.Refused, Refusal{dir, err.Error()})
 	return nil
+}
+
+// copyFolder makes the copy next to its place. The caller renames or removes
+// it, also after an error.
+func (l *layer) copyFolder(ctx context.Context, root *os.Root, dir string) (*folderCopy, error) {
+	if err := checkParents(root, dir); err != nil {
+		return nil, err
+	}
+	if _, err := root.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return nil, errConflict
+	}
+	parent := path.Dir(dir)
+	if err := root.MkdirAll(parent, 0o777); err != nil {
+		return nil, err
+	}
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	tmp := path.Join(parent, ".konsolai-keep-"+hex.EncodeToString(id[:]))
+	c := &folderCopy{ctx: ctx, l: l, root: root, dir: dir, tmp: tmp, umask: umask(), minFree: l.e.minFree}
+	return c, c.folder("")
+}
+
+func (c *folderCopy) change() Change {
+	return Change{Path: c.dir, Files: len(c.items), AfterHash: markOf(c.items),
+		Diff: fmt.Sprintf("new folder: %d files, contents not stored\n", len(c.items))}
 }
 
 type folderCopy struct {
