@@ -226,7 +226,7 @@ func (l *layer) PackageLinks(ctx context.Context, files, folders, without []stri
 	if err != nil {
 		return nil, nil, err
 	}
-	leave := l.sortPackages(now).without(without)
+	leave := l.sortPackages(ctx, now).without(without)
 	f := l.future(files, folders, leave)
 	add := func(rel, why string) {
 		if why == "" {
