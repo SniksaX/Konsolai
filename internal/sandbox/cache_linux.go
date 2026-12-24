@@ -188,7 +188,7 @@ func (l *layer) keepCaches() error {
 	if lock == nil {
 		return err
 	}
-	defer lock.Close()
+	defer release(lock)
 	return errors.Join(err, prune(filepath.Join(l.netCache.dir, "up")),
 		move(l.netCache.dir, filepath.Join(l.shared, "cache")), move(l.netGomod.dir, filepath.Join(l.gomodShared, "up")))
 }
