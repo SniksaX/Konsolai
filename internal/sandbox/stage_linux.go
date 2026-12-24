@@ -96,7 +96,7 @@ func (l *layer) Stage(ctx context.Context, rel string, seen File, data []byte) e
 	if fresh {
 		l.base[rel] = from
 	}
-	delete(l.fetched, rel)
+	delete(l.brought, rel)
 	l.named[rel] = true
 	return nil
 }
