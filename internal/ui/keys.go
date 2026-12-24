@@ -141,33 +141,38 @@ func skipSequence(read KeyReader) bool {
 	if st, err := term.MakeRaw(int(f.Fd())); err == nil {
 		defer func() { _ = term.Restore(int(f.Fd()), st) }()
 	}
-	pause := keyPause
-	return endOfKey(func() (byte, bool) {
+	return endOfKey(func(pause time.Duration) (byte, bool) {
 		if !waiting(f, pause) {
 			return 0, false
 		}
-		pause = keyEnd // the key has begun, so its end comes
 		b, err := read()
 		return b, err == nil
 	})
 }
 
-// endOfKey reads up to the last byte of a key and reports whether it came.
-func endOfKey(next func() (byte, bool)) bool {
-	b, ok := next()
+// endOfKey reads up to the last byte of a key and reports whether it came. next
+// waits for one byte.
+func endOfKey(next func(time.Duration) (byte, bool)) bool {
+	b, ok := next(keyPause)
 	for ok && b == 0x1b { // Alt and an arrow, in some terminals
-		b, ok = next()
+		b, ok = next(keyPause)
 	}
 	if !ok || b != '[' && b != 'O' {
 		return ok // Alt and a letter
 	}
-	c, ok := next()
+	c, ok := next(keyEnd)
 	if ok && b == '[' && c == '[' { // F1 to F5 of the Linux console
-		_, ok = next()
+		_, ok = next(keyEnd)
 		return ok
 	}
 	for ok && c >= 0x20 && c <= 0x3f { // such as 1;2 for Shift
-		c, ok = next()
+		if c == '$' { // the end of a key with Shift in rxvt
+			if c, ok = next(keyPause); !ok {
+				return true
+			}
+			continue
+		}
+		c, ok = next(keyEnd)
 	}
 	if ok && c == 0x1b {
 		return endOfKey(next)
