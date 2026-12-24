@@ -40,6 +40,17 @@ type Renderer struct {
 	fenceStarted bool
 	table        []string
 	pendingBlank bool
+	// width is where text wraps, or 0 for that of the terminal.
+	width int
+	// lead paints the next sentence as a heading.
+	lead bool
+}
+
+func (r *Renderer) wrapWidth() int {
+	if r.width > 0 {
+		return r.width
+	}
+	return theme.WrapWidth()
 }
 
 func NewRenderer(w io.Writer, plain bool) *Renderer {
@@ -279,6 +290,8 @@ func (r *Renderer) emitLine(s string) error {
 		return err
 	}
 	p := Current()
+	lead := r.lead
+	r.lead = false
 	switch {
 	case reHeading.MatchString(s):
 		m := reHeading.FindStringSubmatch(s)
@@ -296,8 +309,11 @@ func (r *Renderer) emitLine(s string) error {
 		_, err := io.WriteString(r.w, m[1]+p.Subtle("│ ")+inline(p, m[2])+"\n")
 		return err
 	default:
+		if lead && !r.plain {
+			return r.writeLead(s)
+		}
 		if !r.plain {
-			wrapped := theme.Wrap(s, theme.WrapWidth())
+			wrapped := theme.Wrap(s, r.wrapWidth())
 			var b strings.Builder
 			for i, ln := range strings.Split(wrapped, "\n") {
 				if i > 0 {
@@ -313,10 +329,40 @@ func (r *Renderer) emitLine(s string) error {
 	}
 }
 
+// reSentence is a word that ends a sentence, and not an abbreviation.
+var reSentence = regexp.MustCompile(`[^.]{2}[.!?:]["')\]]*$`)
+
+// writeLead writes a paragraph whose first sentence is a heading.
+func (r *Renderer) writeLead(s string) error {
+	p := Current()
+	left := 0
+	for i, w := range strings.Fields(s) {
+		left = i + 1
+		if reSentence.MatchString(w) {
+			break
+		}
+	}
+	var b strings.Builder
+	for _, ln := range strings.Split(theme.Wrap(s, r.wrapWidth()), "\n") {
+		words := strings.Split(ln, " ")
+		n := min(left, len(words))
+		left -= n
+		if n > 0 {
+			b.WriteString(p.Strong(theme.StripANSI(inline(p, strings.Join(words[:n], " ")))))
+			if n < len(words) {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteString(inline(p, strings.Join(words[n:], " ")) + "\n")
+	}
+	_, err := io.WriteString(r.w, b.String())
+	return err
+}
+
 func (r *Renderer) writeHanging(indent, marker, text string) error {
 	p := Current()
 	hang := theme.DisplayWidth(indent + theme.StripANSI(marker))
-	width := theme.WrapWidth()
+	width := r.wrapWidth()
 	bodyW := width - hang
 	if bodyW < 8 {
 		bodyW = 8
