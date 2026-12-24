@@ -11,6 +11,9 @@ func TestIsCheck(t *testing.T) {
 		"npm ci && npm test": true, "go mod download; go test ./...": true, "npm ci && echo done": false,
 		"python3 -m venv .venv && .venv/bin/pip install -r requirements.txt": false, "npm init -y && npm install x": false,
 		"python3 -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest": true,
+		"python3 -m venv .venv": false, "go mod init example.org/x": false, "python3 -m venvs": true,
+		// What comes after a check does not undo it.
+		"npm test && npm audit": true, "go test ./... && go install ./cmd/app": true, "python3 app.py & sleep 1; curl -s localhost:8000/health": true,
 		"docker ps": false, "true": false, "": false,
 	} {
 		if got := IsCheck(cmd); got != want {
