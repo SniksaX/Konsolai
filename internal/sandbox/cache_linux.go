@@ -224,7 +224,18 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	case c.ReadOnly:
 		return out, err
 	}
-	if mergeErr := l.absorb(sub); mergeErr != nil {
+	lost, replaced, mergeErr := l.overwrites(sub)
+	if mergeErr == nil && len(lost) > 0 {
+		if err != nil {
+			return out, fmt.Errorf("%w; %w", err, draftsError(lost))
+		}
+		return out, draftsError(lost)
+	}
+	out.Replaced = replaced
+	if mergeErr == nil {
+		mergeErr = l.absorb(sub)
+	}
+	if mergeErr != nil {
 		l.gone = true
 		return out, fmt.Errorf("%w: the command's files could not be merged: %v", ErrLayerGone, mergeErr)
 	}
