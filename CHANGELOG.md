@@ -13,7 +13,8 @@
 - A plan that only lists commands needs no files, whatever words it uses. What the commands change is asked at the end of the turn as usual.
 - `/doctor` says "update konsolai" when the database is newer than the program.
 - The sandbox's disk limit also stops a command that writes everything in an instant: it is checked again when a command ends and before the next one.
-- The question about a file that runs code says when its preview masks text, because code can hide there.
+- The question about a file that runs code shows the whole text as it is. It masked everything that looks like a secret and cut new files after 20 lines, and code can hide in both. The text is only shown, never stored, logged or sent to a model.
+- `konsolai web` waits for its sandbox check when it ends, so no check folder stays behind.
 - `/set <key> off` for keys that take a word (`think`, `sticky_slots`) wrote a wrongly quoted value.
 - `/undo` works for files changed in a session that was started in a subfolder of the project, and restores deleted files.
 - In the terminal, a write that can run code and a run of a file written in the same turn ask their own question. The first one fell back to the ordinary prompt, the second was refused without asking.
