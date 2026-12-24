@@ -158,6 +158,33 @@ func (b *Box) Changes(ctx context.Context) (sandbox.Changes, error) {
 	return c, err
 }
 
+// Read returns the version of a project file that waits in the layer. Without
+// one, Staged is false.
+func (b *Box) Read(ctx context.Context, rel string) (sandbox.File, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.File{}, nil
+	}
+	f, err := b.layer.Read(ctx, rel)
+	if errors.Is(err, sandbox.ErrLayerGone) {
+		return sandbox.File{}, nil
+	}
+	return f, err
+}
+
+// Stage puts a file into the layer for a file tool. seen is the version the
+// tool edited.
+func (b *Box) Stage(ctx context.Context, rel string, seen sandbox.File, data []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l, err := b.open()
+	if err != nil {
+		return err
+	}
+	return l.Stage(ctx, rel, seen, data)
+}
+
 // RunGit runs git commands. Keep copies their result.
 func (b *Box) RunGit(ctx context.Context, c sandbox.GitCommand) (sandbox.Outcome, error) {
 	b.mu.Lock()
