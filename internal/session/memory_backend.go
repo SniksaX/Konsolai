@@ -535,7 +535,7 @@ func (m *Memory) SetSessionLastReason(_ context.Context, id, reason string) erro
 	if !ok {
 		return errNoSession
 	}
-	s.LastReason = reason
+	s.LastReason = redact.String(reason)
 	return nil
 }
 
