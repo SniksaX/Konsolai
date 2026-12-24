@@ -182,7 +182,7 @@ func (l *layer) noteBrought(sub *layer, before Changes, in *PlainInstall, dir st
 	}
 	id := 0
 	if in != nil {
-		l.installs = append(l.installs, in.Text)
+		l.installs = append(l.installs, installRun{PlainInstall: *in, dir: filepath.ToSlash(dir), tops: map[string]bool{}})
 		id = len(l.installs)
 	}
 	for i, w := range c.all() {
@@ -201,6 +201,7 @@ func (l *layer) noteBrought(sub *layer, before Changes, in *PlainInstall, dir st
 			o := origin{stamp: w.stamp, work: sub.work[w.Path] || w.stamp.exists && sub.workNodes[w.stamp.ino] || moved && safety.DependencyFolder(w.Path) == ""}
 			if id > 0 && in.owns(dir, w.Path) {
 				o.install = id
+				l.installs[id-1].tops[safety.DependencyFolder(w.Path)] = true
 			}
 			l.brought[w.Path] = o
 		}
