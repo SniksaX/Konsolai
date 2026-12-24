@@ -64,15 +64,20 @@ func TryFirstPrompt(base string) string {
 }
 
 // numbers hides what differs between two runs of a command that fails for the
-// same reason: times, addresses, counters.
-var numbers = regexp.MustCompile(`0x[0-9a-fA-F]+|[0-9]+(\.[0-9]+)*`)
+// same reason: dates, times, addresses, counters.
+var numbers = regexp.MustCompile(`[0-9]+(?:[-/][0-9]+){2}|[0-9]+(?::[0-9]+)+(?:[.,][0-9]+)?(?:[+-][0-9]{2}:?[0-9]{2})?|0x[0-9a-fA-F]+|[0-9]+(?:\.[0-9]+)*`)
 
 // counted are words whose number says how far the work is: "7 errors" and then
-// "3 errors" is progress.
+// "3 errors" is progress. ERROR and WARNING are levels of a log, with a process
+// or a time next to them.
 var counted = map[string]bool{
 	"error": true, "errors": true, "fail": true, "failed": true, "failure": true, "failures": true, "failing": true,
 	"problem": true, "problems": true, "issue": true, "issues": true, "warning": true, "warnings": true,
 	"pass": true, "passed": true, "passing": true,
+}
+
+func isCounted(word string) bool {
+	return word != "ERROR" && word != "WARNING" && counted[strings.ToLower(word)]
 }
 
 // sameResult is an output without the numbers that say nothing.
@@ -82,7 +87,7 @@ func sameResult(output string) string {
 	for _, at := range numbers.FindAllStringIndex(output, -1) {
 		from, to := at[0], at[1]
 		b.WriteString(output[last:from])
-		if n := output[from:to]; !strings.ContainsAny(n, ".x") && counts(output, from, to) {
+		if n := output[from:to]; !strings.ContainsAny(n, ".x:/-") && counts(output, from, to) {
 			b.WriteString(n)
 		} else {
 			b.WriteString("#")
@@ -98,7 +103,7 @@ func sameResult(output string) string {
 func counts(s string, from, to int) bool {
 	after := strings.TrimLeft(s[to:min(len(s), to+20)], " \t")
 	word := after[:len(after)-len(strings.TrimLeftFunc(after, unicode.IsLetter))]
-	if after != s[to:min(len(s), to+20)] && counted[strings.ToLower(word)] {
+	if after != s[to:min(len(s), to+20)] && isCounted(word) {
 		return true
 	}
 	if to < len(s) && unicode.IsLetter(rune(s[to])) {
@@ -106,7 +111,7 @@ func counts(s string, from, to int) bool {
 	}
 	before := strings.TrimRight(s[max(0, from-20):from], " \t:=")
 	word = before[len(strings.TrimRightFunc(before, unicode.IsLetter)):]
-	return counted[strings.ToLower(word)]
+	return isCounted(word)
 }
 
 // sameFailure counts how often a command failed with the same result.
