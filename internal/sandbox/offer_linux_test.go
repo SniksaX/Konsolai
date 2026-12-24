@@ -360,6 +360,28 @@ func TestRecheck(t *testing.T) {
 	})
 }
 
+// "cmd | tail" ends with the exit code of cmd wherever a command runs, also in
+// the last check. safety.ReadCheck relies on it.
+func TestPipefail(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{"a": "a\n"})
+		b.run("echo b > a")
+		for line, code := range map[string]int{
+			"(echo x; exit 3) 2>&1 | tail -20": 3, "(seq 100000; exit 3) | tail -n 5": 3, "echo x 2>&1 | tail -20": 0, "exit 3 | tail -5 && echo no": 3, "echo x | tail -5 && exit 4": 4, "(exit 3) | tail -5; true": 0,
+		} {
+			for _, c := range []Command{{Line: line}, {Line: line, ReadOnly: true}, {Line: line, Network: true}} {
+				if _, got := b.runCmd(c); got != code {
+					t.Errorf("%q, network %v, only reads %v: exit %d, want %d", line, c.Network, c.ReadOnly, got, code)
+				}
+			}
+			var out bytes.Buffer
+			if o, _, err := b.l.Recheck(context.Background(), Check{Line: line, Files: []string{"a"}, Out: &out}); err != nil || o.ExitCode != code {
+				t.Errorf("%q in the last check: exit %d %v, want %d", line, o.ExitCode, err, code)
+			}
+		}
+	})
+}
+
 // A yes to a new folder counts for the files it had, and what a copy leaves out
 // is named before the question and not there for the check.
 // A path that is too long is left out of its folder. It takes no other change
