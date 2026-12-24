@@ -1,6 +1,7 @@
 package repl
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -58,7 +59,9 @@ type session struct {
 	pinRows    int
 	regionOn   bool
 	cancel     context.CancelFunc
-	warns      []string
+	// toldAtStart says that the start screen shows what the probes find.
+	toldAtStart bool
+	warns       []string
 }
 
 // nlWriter tracks whether the last byte written was a newline. The welcome
@@ -75,8 +78,9 @@ type nlWriter struct {
 func (n *nlWriter) Write(p []byte) (int, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if len(p) > 0 {
-		n.last = p[len(p)-1]
+	// Clearing what is below leaves the cursor where it was.
+	if text := bytes.TrimSuffix(p, []byte(theme.ClearBelow)); len(text) > 0 {
+		n.last = text[len(text)-1]
 		n.any = true
 	}
 	return n.w.Write(p)
@@ -182,6 +186,7 @@ func Run(ctx context.Context, cfg Config) int {
 		return 1
 	}
 	st.welcome = welcome
+	st.toldAtStart = tty && show && lookSplit(env.Profile.WelcomeLayout())
 
 	go probeBackground(ctx, env.Profile, errw, st)
 
@@ -220,6 +225,15 @@ func Run(ctx context.Context, cfg Config) int {
 	}
 	if s, ok := rd.(interface{ SetMenuEnv(*commands.Env) }); ok {
 		s.SetMenuEnv(env)
+	}
+	box, _ := rd.(*rlReader)
+	if box != nil {
+		flow := &nextFlow{ctx: ctx, cfg: cfg, wake: box.sh.Keys.RequestRefresh}
+		box.SetBox(func() string { return boxWordOf(st, flow) }, func() footerInfo { return sessionFacts(st, cfg) })
+		defer ui.SetBoxHooks(ui.BoxHooks{
+			Erase: func(line string) { box.EraseFrame(os.Stdout, line) },
+			Above: box.Above,
+		})()
 	}
 	editorRead := answerReader(rd, st.pastes)
 	commands.SetEditorLineReader(editorRead)
@@ -297,6 +311,7 @@ func Run(ctx context.Context, cfg Config) int {
 		}()
 		if env.Profile.PinnedHeader() {
 			st.holdHeader(out, welcome.rows)
+			welcome.setOnRows(func(n int) { st.holdHeader(out, n) })
 		}
 	}
 	defer func() { _ = rd.Close() }()
@@ -340,6 +355,12 @@ func Run(ctx context.Context, cfg Config) int {
 			return 0
 		default:
 		}
+		look := box != nil && box.framed && tty && ui.Look()
+		if look && errw == os.Stderr && term.IsTerminal(int(os.Stderr.Fd())) {
+			for _, m := range st.takeWarns() {
+				box.Note(m)
+			}
+		}
 		flushWarns(errw, st)
 		st.reapplyRegion(out)
 		ui.ResetDisplay()
@@ -353,6 +374,9 @@ func Run(ctx context.Context, cfg Config) int {
 		line, err := rd.ReadLine(ctx, prompt)
 		ui.HoldPrompt(false)
 		if err != nil {
+			if look {
+				box.EraseFrame(origOut, line)
+			}
 			if err == ErrEOF {
 				if shell {
 					setShell(false)
@@ -360,6 +384,16 @@ func Run(ctx context.Context, cfg Config) int {
 				}
 				endSession(ctx, env, st)
 				return 0
+			}
+			if err == ErrInterrupt && look {
+				if strings.TrimSpace(line) == "" {
+					box.Note(p.Muted("press Ctrl+D or type /exit to quit"))
+				} else {
+					st.welcome.freeze()
+					echoInput(out, line)
+					fmt.Fprintln(out)
+				}
+				continue
 			}
 			if err == ErrInterrupt {
 				if strings.TrimSpace(line) == "" {
@@ -373,6 +407,9 @@ func Run(ctx context.Context, cfg Config) int {
 		}
 		line = StripTerminalNoise(strings.TrimRight(line, "\n"))
 		if strings.TrimSpace(line) == "" {
+			if look {
+				box.EraseFrame(origOut, line)
+			}
 			continue
 		}
 		// The welcome is done: probe updates must not repaint over the session.
@@ -540,6 +577,10 @@ func clearEmptyPrompt(w io.Writer) {
 }
 
 func echoInput(w io.Writer, text string) {
+	if ui.Look() {
+		fmt.Fprintln(w, lookEcho(text))
+		return
+	}
 	limit := theme.TermWidth() - 4
 	if limit < 8 {
 		limit = 8
@@ -556,11 +597,14 @@ func echoBody(text string) string {
 	return theme.InputEcho(text)
 }
 
-func sessionFooter(st *session, cfg Config) string {
+func sessionFooter(st *session, cfg Config) string { return formatFooter(sessionFacts(st, cfg)) }
+
+// sessionFacts is what the status line shows.
+func sessionFacts(st *session, cfg Config) footerInfo {
 	st.mu.Lock()
 	cwd, down, ctxPct, showCtx, shell := st.cwd, st.down, st.ctxPct, st.showCtx, st.shell
 	st.mu.Unlock()
-	routing := "main"
+	routing, role := "main", ""
 	model := cfg.Model
 	remote := false
 	if cfg.Runner != nil && cfg.Runner.Serving.Valid() {
@@ -570,7 +614,7 @@ func sessionFooter(st *session, cfg Config) string {
 		serving := cfg.Runner.Serving
 		model = serving.Display()
 		if serving.Role != "" {
-			routing = serving.Role
+			routing, role = serving.Role, serving.Role
 		}
 		remote = serving.Remote
 	} else {
@@ -587,7 +631,7 @@ func sessionFooter(st *session, cfg Config) string {
 		}
 	}
 	info := footerInfo{
-		Cwd: cwd, Model: model, Routing: routing, Remote: remote,
+		Cwd: cwd, Model: model, Routing: routing, Role: role, Remote: remote,
 		CtxPct: ctxPct, ShowCtx: showCtx, Down: down, Shell: shell,
 	}
 	if name, mode := commands.ActiveInputMode(); mode != nil {
@@ -603,7 +647,7 @@ func sessionFooter(st *session, cfg Config) string {
 		info.CtxCells = p.CtxCells()
 		info.CtxNarrow = p.CtxNarrowCols()
 	}
-	return formatFooter(info)
+	return info
 }
 
 func wireEnv(env *commands.Env, st *session, cfg Config) {
@@ -622,6 +666,7 @@ func wireEnv(env *commands.Env, st *session, cfg Config) {
 			return st.switchDir(env, abs)
 		}
 	}
+	env.CurrentSession = func() string { return st.id }
 	env.OnYes = func(on bool) { st.yes = on; env.Yes = on }
 	env.OnTrace = func(on bool) { st.trace = on }
 	env.OnNewSession = func() {
@@ -894,22 +939,28 @@ func probeBackground(ctx context.Context, prof config.Profile, errw io.Writer, s
 func markDown(st *session, msg string) {
 	st.mu.Lock()
 	st.down = true
-	st.warns = append(st.warns, msg)
 	st.mu.Unlock()
+	addWarn(st, msg)
 }
 
 func addWarn(st *session, msg string) {
 	st.mu.Lock()
-	st.warns = append(st.warns, msg)
-	st.mu.Unlock()
+	defer st.mu.Unlock()
+	if !st.toldAtStart {
+		st.warns = append(st.warns, msg)
+	}
+}
+
+func (st *session) takeWarns() []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	msgs := st.warns
+	st.warns = nil
+	return msgs
 }
 
 func flushWarns(w io.Writer, st *session) {
-	st.mu.Lock()
-	msgs := st.warns
-	st.warns = nil
-	st.mu.Unlock()
-	for _, m := range msgs {
+	for _, m := range st.takeWarns() {
 		fmt.Fprintln(w, m)
 	}
 }
