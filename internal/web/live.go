@@ -614,6 +614,10 @@ func questionFields(p *pendingQuestion) map[string]any {
 		// keep_files question; absent for every other kind.
 		fields["options"] = p.q.Options
 	}
+	if p.q.Diff != "" {
+		// The question at the end of a try-first turn carries what it is about.
+		fields["diff"] = p.q.Diff
+	}
 	return fields
 }
 
