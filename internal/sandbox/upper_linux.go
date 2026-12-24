@@ -165,6 +165,11 @@ func (l *layer) refresh(rel string) (dropped string, err error) {
 	}
 	l.staleWork = true
 	delete(l.mirror, rel)
+	for p := range l.brought {
+		if p == rel || strings.HasPrefix(p, rel+"/") {
+			delete(l.brought, p)
+		}
+	}
 	hiding := false
 	for i, name := range parts {
 		cur = filepath.Join(cur, name)
