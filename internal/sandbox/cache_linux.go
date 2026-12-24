@@ -296,7 +296,16 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 			mergeErr = errors.Join(l.dropRemoved(sub), l.absorb(sub))
 		}
 		if mergeErr == nil {
-			mergeErr = l.noteBrought(sub, before)
+			in, dir := c.Install, ""
+			if err != nil || out.ExitCode != 0 {
+				in = nil // nobody knows what it left
+			}
+			if in != nil {
+				if dir, mergeErr = filepath.Rel(l.turn.Project, in.Dir); mergeErr != nil || !filepath.IsLocal(dir) {
+					in, mergeErr = nil, nil
+				}
+			}
+			mergeErr = l.noteBrought(sub, before, in, dir)
 		}
 	}
 	if mergeErr != nil {
