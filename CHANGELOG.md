@@ -22,6 +22,12 @@
 - Listing changed files after a command is about eight times faster in projects with many ignored files.
 - An added line that starts with `++ b/` no longer passes as a diff header: it is counted, coloured and checked for hidden characters like any other line.
 - `konsolai web` waits for its sandbox check when it ends, so no check folder stays behind.
+- Ctrl+C at a line prompt of a one-shot run ends it at once. It was noticed only after Enter.
+- An arrow or another key that sends an escape sequence no longer counts as Esc at an approval prompt, where it ended the turn.
+- A long paste at a question in the REPL reaches the model as its text. It got only the `[pasted #1 ...]` marker.
+- The reason shown for a changed `package.json` can no longer hold control characters of that file.
+- After a retry of a check whose local service was down, "Last check" shows the result of the retry.
+- The build caches of the sandbox no longer get lost for the next turn when another program starts at the moment a turn ends.
 - `/set <key> off` for keys that take a word (`think`, `sticky_slots`) wrote a wrongly quoted value.
 - `/undo` works for files changed in a session that was started in a subfolder of the project, and restores deleted files.
 - In the terminal, a write that can run code and a run of a file written in the same turn ask their own question. The first one fell back to the ordinary prompt, the second was refused without asking.
