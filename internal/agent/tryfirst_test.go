@@ -142,18 +142,20 @@ func TestTurnCheck(t *testing.T) {
 	run := func(cmd string, exit int, check bool) commandRun {
 		return commandRun{cmd: cmd, exit: exit, check: check, run: tools.ShellRun{Place: tools.InSandbox}}
 	}
+	all := func(commandRun) bool { return true }
+	named := func(cmd string) namedCheck { return namedCheck{text: cmd, cmd: cmd} }
 	runs := []commandRun{run("go test ./a", 1, true), run("go test ./a", 0, true), run("go vet ./...", 0, true), run("ls", 0, false)}
-	for named, want := range map[string]string{
+	for cmd, want := range map[string]string{
 		"":              "go vet ./...",
 		"go test  ./a ": "go test ./a",
 		"make release":  "go vet ./...", // it never ran
 		"ls":            "go vet ./...", // it checks nothing
 	} {
-		if got, ok := turnCheck(runs, named); !ok || got.cmd != want || got.exit != 0 {
-			t.Errorf("%q: %+v %v, want the last run of %s", named, got, ok, want)
+		if got, ok := turnCheck(runs, named(cmd), ""); !ok || got.cmd != want || got.exit != 0 {
+			t.Errorf("%q: %+v %v, want the last run of %s", cmd, got, ok, want)
 		}
 	}
-	if _, ok := turnCheck(runs[3:], "ls"); ok {
+	if _, ok := turnCheck(runs[3:], named("ls"), ""); ok {
 		t.Error("ls became a check")
 	}
 	at := func(folder string, exit int) commandRun {
@@ -164,22 +166,113 @@ func TestTurnCheck(t *testing.T) {
 	for name, runs := range map[string][]commandRun{
 		"failed first": {at("/p/api", 1), at("/p", 0)}, "failed last": {at("/p", 0), at("/p/api", 1)}, "fixed at the root": {at("/p", 1), at("/p/api", 1), at("/p", 0)},
 	} {
-		if got, ok := turnCheck(runs, "go test ./..."); !ok || got.exit != 1 || got.run.Folder != "/p/api" {
+		if got, ok := turnCheck(runs, named("go test ./..."), ""); !ok || got.exit != 1 || got.run.Folder != "/p/api" {
 			t.Errorf("%s: %+v", name, got)
 		}
-		if got := lastRuns(runs, true); len(got) != 2 {
+		if got := lastRuns(runs, all); len(got) != 2 {
 			t.Errorf("%s: listed %+v", name, got)
 		}
 	}
 	// The run with network came later, so the failure without it is history.
 	online := run("sh t.sh", 0, true)
 	online.run.Place = tools.WithNetwork
-	if got, ok := turnCheck([]commandRun{run("sh t.sh", 1, true), online}, "sh t.sh"); !ok || got.exit != 0 || got.run.Place != tools.WithNetwork {
+	online.mark = "m1"
+	if got, ok := turnCheck([]commandRun{run("sh t.sh", 1, true), online}, named("sh t.sh"), "m1"); !ok || got.exit != 0 || got.run.Place != tools.WithNetwork {
 		t.Errorf("after a run with network: %+v", got)
 	}
-	last := lastRuns(append(runs, run("make", 2, true)), true)
+	// It is no check when it missed a change, whether that waited or came later.
+	missed := online
+	missed.run.Unseen = 1
+	host := missed
+	host.run.Place = tools.OnHost
+	for name, r := range map[string]commandRun{"network": missed, "host": host} {
+		if got, ok := turnCheck([]commandRun{run("sh t.sh", 1, true), r}, named("sh t.sh"), "m1"); !ok || got.exit != 1 {
+			t.Errorf("%s on the old code hides the failure: %+v", name, got)
+		}
+		if got, ok := turnCheck([]commandRun{r}, named("sh t.sh"), "m1"); ok {
+			t.Errorf("%s on the old code is a check: %+v", name, got)
+		}
+	}
+	if got, ok := turnCheck([]commandRun{run("sh t.sh", 1, true), online}, named("sh t.sh"), "m2"); !ok || got.exit != 1 {
+		t.Errorf("a run with network before the last edit hides the failure: %+v", got)
+	}
+	overtaken, dropped := online, online
+	overtaken.overtaken, dropped.dropped = true, true
+	for name, r := range map[string]commandRun{"overtaken": overtaken, "dropped": dropped} {
+		if got, ok := turnCheck([]commandRun{r}, named("sh t.sh"), "m1"); ok {
+			t.Errorf("%s is a check: %+v", name, got)
+		}
+	}
+	inAPI := namedCheck{cmd: "go test ./...", folder: "/p"}
+	if got, ok := turnCheck([]commandRun{at("/p", 0), at("/p/api", 1)}, inAPI, ""); !ok || got.exit != 0 {
+		t.Errorf("a named folder: %+v", got)
+	}
+	last := lastRuns(append(runs, run("make", 2, true)), all)
 	if len(last) != 4 || last[0].cmd != "make" || last[1].cmd != "go test ./a" || last[1].exit != 0 {
 		t.Errorf("last runs: %+v", last)
+	}
+}
+
+func TestFoldSpace(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{" go  test\t./... ", "go test ./...", true},
+		{"sh t.sh  'a b'", "sh t.sh 'a b'", true},
+		{"sh t.sh 'a  b'", "sh t.sh 'a b'", false},
+		{`sh t.sh "a  b"`, `sh t.sh "a b"`, false},
+		{`sh t.sh "a \"  b"  c`, `sh t.sh "a \"  b" c`, true},
+		{`sh t.sh "a \"  b"`, `sh t.sh "a \" b"`, false},
+		{`sh t.sh 'a\'  b`, `sh t.sh 'a\' b`, true},
+		{`sh t.sh a\  b`, `sh t.sh a\ b`, false},
+		{`echo "$(echo "a  b")"`, `echo "$(echo "a b")"`, false},
+		{"cat <<E\na  b\nE", "cat <<E\na b\nE", false},
+		{"sh a\nsh b", "sh a sh b", false},
+	} {
+		if got := foldSpace(c.a) == foldSpace(c.b); got != c.same {
+			t.Errorf("%q and %q: same is %v", c.a, c.b, got)
+		}
+	}
+	s := &runState{}
+	s.sameFailure("", "sh t.sh 'a  b'", "x")
+	if n := s.sameFailure("", "sh t.sh 'a b'", "x"); n != 1 {
+		t.Errorf("another argument counted as %d", n)
+	}
+}
+
+// ranAction is a command that ran somewhere.
+type ranAction struct {
+	tools.Action
+	cmd string
+	run tools.ShellRun
+}
+
+func (a ranAction) Ran() tools.ShellRun    { return a.run }
+func (a ranAction) PlanCommand() string    { return a.cmd }
+func (a ranAction) Kind() tools.ActionKind { return tools.Mutating }
+
+// A command with network whose result was thrown away did run, so the question
+// names it, with its exit code when that is known.
+func TestDroppedRunIsListed(t *testing.T) {
+	cfg, c, four := Config{TryFirst: true}, &carry{state: &runState{}}, 4
+	run := func(cmd string, r tools.Result) {
+		cfg.noteRun(context.Background(), c.state, ranAction{cmd: cmd, run: tools.ShellRun{Place: tools.WithNetwork, Unseen: 1, Saw: []string{"a.txt"}}}, r)
+	}
+	run("sh t.sh", tools.Result{IsError: true, Dropped: true, ExitCode: &four})
+	run("sh u.sh", tools.Result{IsError: true, Dropped: true})
+	run("sh never.sh", tools.Result{IsError: true})
+	q := cfg.lastQuestion(c, proposal{}, "", "", "", false).Detail
+	for _, want := range []string{
+		"None of them is a check:\n  exit 4   sh t.sh\n           (of the changes it saw only a.txt)  (its result was not taken)\n",
+		"  exit ?   sh u.sh\n           (of the changes it saw only a.txt)  (its result was not taken)",
+	} {
+		if !strings.Contains(q, want) {
+			t.Errorf("no %q in\n%s", want, q)
+		}
+	}
+	if strings.Contains(q, "never.sh") {
+		t.Errorf("a command that did not run is listed:\n%s", q)
 	}
 }
 
