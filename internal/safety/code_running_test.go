@@ -262,7 +262,13 @@ func TestInstallNote(t *testing.T) {
 	positives := map[string]string{
 		"npm install":                     "lifecycle",
 		"npm i":                           "lifecycle",
+		"npm ci":                          "lifecycle",
 		"npm add left-pad":                "lifecycle",
+		"npm it --offline":                "lifecycle",
+		"npm install-test":                "lifecycle",
+		"npm cit":                         "lifecycle",
+		"npm publish --dry-run":           "lifecycle",
+		"pnpm rebuild":                    "lifecycle",
 		"pnpm install":                    "lifecycle",
 		"yarn add react":                  "lifecycle",
 		"python -m pip install requests":  "third-party",
