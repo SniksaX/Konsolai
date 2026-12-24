@@ -28,6 +28,8 @@ func (l *recordingLayer) Run(_ context.Context, c sandbox.Command) (sandbox.Outc
 
 func (emptyLayer) Close() error { return nil }
 
+func (emptyLayer) Changed(context.Context) (sandbox.Changes, error) { return sandbox.Changes{}, nil }
+
 func testBox(o staging.Options) *staging.Box {
 	o.Open = func() (sandbox.Layer, error) { return emptyLayer{}, nil }
 	return staging.New(o)
