@@ -257,6 +257,9 @@ func (t *sessionTap) Message(ctx context.Context, m llm.Message) error {
 			return err
 		}
 	}
+	if t.trace != nil && m.Role == llm.RoleUser {
+		t.trace.onUserMessage()
+	}
 	if t.trace != nil && m.Role == llm.RoleAssistant {
 		t.trace.onAssistantMessage(ctx)
 	}
