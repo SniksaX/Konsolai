@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
@@ -175,18 +176,18 @@ func ColorDiff(s string) string {
 		return s
 	}
 	var b bytes.Buffer
-	lines := bytes.Split([]byte(s), []byte("\n"))
-	for i, line := range lines {
-		t := string(line)
+	lines := strings.Split(s, "\n")
+	kinds := diff.Kinds(lines)
+	for i, t := range lines {
 		switch {
 		// File headers are not changes; colouring them as an add and a delete reads as one.
-		case strings.HasPrefix(t, "+++ "), strings.HasPrefix(t, "--- "), strings.HasPrefix(t, "diff "):
+		case kinds[i] == diff.Header && !strings.HasPrefix(t, "\\"):
 			t = p.Heading(t)
-		case len(t) > 0 && t[0] == '+':
+		case kinds[i] == diff.Added:
 			t = p.Success(t)
-		case len(t) > 0 && t[0] == '-':
+		case kinds[i] == diff.Removed:
 			t = p.Error(t)
-		case bytes.HasPrefix(line, []byte("@@")):
+		case kinds[i] == diff.Hunk:
 			t = p.Accent(t)
 		}
 		b.WriteString(t)
