@@ -22,7 +22,10 @@ const outlineCap = 24 << 10
 type outlineTool struct {
 	guard *safety.Guard
 	files FileLister
+	view  fileView
 }
+
+func (t *outlineTool) setView(v fileView) { t.view = v }
 
 func newOutline(g *safety.Guard, files FileLister) *outlineTool {
 	return &outlineTool{guard: g, files: files}
@@ -49,6 +52,7 @@ type outlineAction struct {
 	files   FileLister
 	path    string
 	display string
+	view    fileView
 }
 
 func (t *outlineTool) Prepare(rawArgs string) (Action, error) {
@@ -68,7 +72,7 @@ func (t *outlineTool) Prepare(rawArgs string) (Action, error) {
 	if fi, err := os.Stat(resolved); err == nil && !fi.IsDir() && safety.SensitiveRead(resolved) {
 		return nil, safety.ErrSensitiveFile
 	}
-	return &outlineAction{guard: t.guard, files: t.files, path: resolved, display: args.Path}, nil
+	return &outlineAction{guard: t.guard, files: t.files, path: resolved, display: args.Path, view: t.view}, nil
 }
 
 func (a *outlineAction) Summary() string  { return "outline " + a.display }
@@ -79,7 +83,7 @@ func (a *outlineAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	fi, err := os.Stat(a.path)
+	fi, _, err := a.view.stat(a.path)
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true, Meta: err.Error()}, nil
 	}
@@ -168,6 +172,9 @@ func (a *outlineAction) Run(ctx context.Context) (Result, error) {
 			continue
 		}
 		if safety.SensitiveRead(abs) {
+			continue
+		}
+		if abs, err = a.view.at(abs); err != nil {
 			continue
 		}
 		text, n := outlineFile(abs, rel)
