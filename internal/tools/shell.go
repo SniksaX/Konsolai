@@ -142,6 +142,8 @@ type shellAction struct {
 	// those the command gets to the version in the question.
 	lending Lending
 	lent    map[string]string
+	// install is set when the command is one plain install.
+	install *sandbox.PlainInstall
 	// unseen counts the waiting files that the command does not see.
 	unseen int
 	// replaced are files in the sandbox that this command did not see and
