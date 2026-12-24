@@ -2079,8 +2079,10 @@ function applyFrame(
       );
     }
     case "context_reset": {
+      // The end of the open question may be among the lost frames. One that
+      // still waits comes back with the next snapshot.
       const reason = data !== null ? str(data["reason"]).trim() : "";
-      return withNotice(state, {
+      return withNotice({ ...state, question: null }, {
         level: "warn",
         text: reason.length > 0 ? reason : "the event stream restarted; resynchronising the session",
       });
