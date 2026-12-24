@@ -25,6 +25,9 @@ func maskLiveEvent(e event.Event) event.Event {
 	case event.ToolRejected:
 		typed.Args = redact.String(typed.Args)
 		return typed
+	case event.Busy:
+		typed.Label = redact.String(typed.Label)
+		return typed
 	case event.FileChanged:
 		typed.Diff = redact.String(typed.Diff)
 		return typed
