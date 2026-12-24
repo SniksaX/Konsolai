@@ -195,6 +195,12 @@ test("a turn that waits at its last question shows once", () => {
   check([...first, ["user", "use two"], ["assistant", "done again"]], [[3, STARTED], [5, "2026-12-05T14:58:00Z"]]);
   // A regenerated turn keeps its old user message.
   check(first, [[3, "2026-12-05T09:00:00Z"]]);
+  // Its user message can be older than the loaded page.
+  const long = storedSession([["user", "fix it"], ["assistant", "one"], ["assistant", "two"], ["user", "use two"], ["assistant", "three"]], [[4, STARTED]]);
+  const tail = { ...long, messages: long.messages.slice(2), active_turn: { ...active, user_seq: 1 } } as SessionDetail;
+  assert.deepEqual(buildConversation({ session: tail, live, turnActive: true, now }).map((turn) => [turn.userText, turn.live]), [["", true]]);
+  const older = buildConversation({ session: { ...tail, active_turn: { ...active, user_seq: 4 } }, live, turnActive: true, now });
+  assert.deepEqual(older.map((turn) => [turn.userText, turn.live]), [["", false], ["use two", true]]);
   // The next turn does not swallow the one before it, however short that was.
   const next = buildConversation({ session: { ...storedSession(earlier, [[1, STARTED]]), active_turn: { ...active, turn_id: "t0", user_seq: 1 } }, live, turnActive: true, now });
   assert.deepEqual(next.map((turn) => [turn.userText, turn.live]), [["hello", false], ["", true]]);
