@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 )
 
 var (
@@ -110,6 +111,9 @@ type Turn struct {
 	// Throwaway gives the layer its own empty caches. Scouts and git commands
 	// use it: nothing an earlier command left behind can reach them.
 	Throwaway bool
+	// Since is when the turn began, or zero for the time of Open. A setting of the
+	// project that changed later is not the one the user started with.
+	Since time.Time
 }
 
 // Command is one bash command line.
@@ -124,6 +128,8 @@ type Command struct {
 	// gets, by path, with the Approval of the Loan that the user saw. Another
 	// version stops the command before it starts, with ErrMoved.
 	Lend map[string]string
+	// Install is set for a command with network that is one plain install.
+	Install *PlainInstall
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
 	// Out receives stdout and stderr. When a Write blocks for seconds after
@@ -180,8 +186,8 @@ type Layer interface {
 	Preview(ctx context.Context) (Preview, error)
 	// PackageLinks finds the links to another package in node_modules among the
 	// chosen files and folders of a Preview. kept are those whose target will be
-	// in the project with this choice; left are the others, with the reason.
-	PackageLinks(ctx context.Context, files, folders []string) (kept []string, left []Refusal, err error)
+	// in the project with this choice; left are the others, with the reason. without is Selection.Without.
+	PackageLinks(ctx context.Context, files, folders, without []string) (kept []string, left []Refusal, err error)
 	// KeepAll copies what the user chose from a Preview: everything, or nothing
 	// with the reasons in the report.
 	KeepAll(ctx context.Context, s Selection) (Report, error)
@@ -197,8 +203,9 @@ type Layer interface {
 	// project since is a conflict, as before.
 	Restore(ctx context.Context, s Saved) error
 	// Leftovers lists the changed files outside the plan. A new folder that
-	// git ignores is one entry.
-	Leftovers(ctx context.Context) ([]Entry, error)
+	// git ignores is one entry. Tool caches are left out. The Packages sort what
+	// is in folders of installed packages.
+	Leftovers(ctx context.Context) ([]Entry, Packages, error)
 	// KeepLeftovers copies the leftovers the user chose. Each name is a file,
 	// a folder with everything below it, or "." for the files in the project
 	// root. A folder with more than MaxFolderFiles is refused, unless it is one
@@ -265,6 +272,9 @@ type Preview struct {
 	Refused []Refusal
 	// Conflicts are files that also changed in the project.
 	Conflicts []string
+	// Packages sort those of Offers and Folders that are in folders of installed
+	// packages.
+	Packages
 	// Mark is Changes.Mark.
 	Mark string
 }
@@ -274,6 +284,8 @@ type Selection struct {
 	// Approved maps the path of each chosen offer to its Approval.
 	Approved map[string]string
 	Folders  []string
+	// Without are parts of Folders that are left out, see Package.Paths.
+	Without []string
 	// Links are those PackageLinks keeps with them.
 	Links []string
 	Mark  string
@@ -288,6 +300,8 @@ type Check struct {
 	Dir  string
 	// Files and Folders are paths of a Preview.
 	Files, Folders []string
+	// Without is Selection.Without.
+	Without []string
 	// Links are those PackageLinks keeps with them. The others are not there.
 	Links []string
 	Out   io.Writer
@@ -356,6 +370,13 @@ type KeepRequest struct {
 	// Approved lists held files the user approved, by path, with the
 	// Change.Approval the user saw. Anything else is held again.
 	Approved map[string]string
+	// Without are parts of the chosen folders that are left out.
+	Without []string
+	// Packages says that the user answered the question about the installed
+	// packages: what is in Packages needs no other yes, except an odd lock file.
+	Packages bool
+	// known are the paths in Packages.
+	known map[string]bool
 }
 
 // Change is one file going from the layer to the project.
@@ -387,6 +408,11 @@ type Change struct {
 type Held struct {
 	Change
 	Reason string
+	// Show is what the question about Reason shows instead of Diff, or "".
+	Show string
+	// Install says that a plain install left the file like this, and Other that
+	// it is in Packages.Others. Only Preview sets them.
+	Install, Other bool
 }
 
 // Refusal is a file that was not copied, with the reason.
@@ -438,4 +464,13 @@ type Entry struct {
 	// are among Files. PackageLinks says which of them can be kept.
 	Links int
 	links []folderItem
+	// hide are parts that are left out without a word: tool caches, and what the
+	// user did not agree to.
+	hide []string
+	// Packages says of a Folder that it holds installed packages, which need no
+	// question about the folder. Installed and Others count its files there.
+	Packages          bool
+	Installed, Others int
+	// Install and Other are those of Held, for a single file.
+	Install, Other bool
 }
