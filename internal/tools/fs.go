@@ -132,6 +132,9 @@ func (a *writeFileAction) Preview() string {
 	if a.overwrite {
 		return diff.Unified(a.display, a.oldText, a.content, 3)
 	}
+	if a.sensitive != "" {
+		return a.content // nothing that runs later may hide below the cut
+	}
 	return firstLines(a.content, previewLines)
 }
 
