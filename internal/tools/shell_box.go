@@ -88,6 +88,9 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 	case network && b.BoxOnly:
 		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
 	case network:
+		if err := t.checkDrafts(a); err != nil {
+			return err
+		}
 		a.place = withNetwork
 		a.ask = "This command gets the whole network, including localhost. It can send the project's files out."
 		if b.Desktop {
@@ -102,6 +105,25 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 		}
 	}
 	return nil
+}
+
+// checkDrafts refuses a command with network that needs or overwrites a file
+// that waits in the sandbox: it runs without those files.
+func (t *shellTool) checkDrafts(a *shellAction) error {
+	c, err := t.box.Changes(context.Background())
+	if err != nil {
+		return fmt.Errorf("tools: run_shell: %w", err)
+	}
+	drafts := make([]safety.Draft, len(c.List))
+	for i, w := range c.List {
+		drafts[i] = safety.Draft{Path: w.Path, Fetched: w.Fetched}
+	}
+	file := safety.NeededDraft(a.cmd, t.guard.Root(), a.cwd, drafts, t.box.TryFirst)
+	if file == "" {
+		return nil
+	}
+	return fmt.Errorf("run_shell: refused: a command with network cannot see the changes that wait in the sandbox, and this one could need or overwrite %s. "+
+		"Nothing ran and nothing was lost. Run it without network, or in the next turn, when the user has kept the changes", sandbox.VisibleName(file))
 }
 
 func (a *shellAction) askHost(why string) {
@@ -175,6 +197,7 @@ func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
 		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, ReadOnly: a.kind == ReadOnly, Out: out})
+		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
 		dir := a.cwd
@@ -243,6 +266,10 @@ func (a *shellAction) boxError(err error, output string) (Result, error) {
 	}
 	msg := strings.TrimPrefix(err.Error(), "sandbox: ")
 	text := "the command failed in the sandbox: " + msg
+	if errors.Is(err, sandbox.ErrDrafts) {
+		text = msg + ". It ran with network and could not see them, so nothing it wrote was taken and the waiting files are as before. " +
+			"Run it without network, or in the next turn, when the user has kept the changes."
+	}
 	if output != "" {
 		text += "\n" + output
 	}
