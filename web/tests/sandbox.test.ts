@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { answerLabel, answerRequest, groupNumbers } from "../src/answer.ts";
+import { answerLabel, answerRequest, groupNumbers, keepReviewDraft, reviewDraft } from "../src/answer.ts";
 import { changeSummary, mergeLiveFileChanges, readFileChanges, splitDiffs } from "../src/diff.ts";
 import { buildConversation } from "../src/conversation.ts";
 import type { TurnView } from "../src/conversation.ts";
@@ -108,6 +108,27 @@ test("a question that ended elsewhere goes away and no older snapshot brings it 
   assert.equal(healPendingQuestion(createLiveState(), snapshot).question?.question_id, "c");
 });
 
+test("a gap in the stream takes the question with it, and the snapshot brings it back", () => {
+  const review = { ...createLiveState(), question: REVIEW };
+  const after = reduceLive(review, { type: "context_reset", data: { reason: "last event id was evicted" } });
+  assert.equal(after.question, null);
+  const snapshot = {
+    turn_id: "t1", session_id: "s1", status: "running", started_at: "2026-12-05T14:57:09Z", intent: "act", model: "m", last_event_id: 5,
+    pending_question: REVIEW,
+  };
+  assert.equal(healPendingQuestion(after, { ...snapshot, pending_question: null }).question, null);
+  assert.equal(healPendingQuestion(after, snapshot).question?.question_id, "q2");
+});
+
+test("each review question keeps its own typed text", () => {
+  keepReviewDraft("a", { typing: true, text: "use two" });
+  keepReviewDraft("b", { typing: false, text: "" });
+  assert.deepEqual(reviewDraft("a"), { typing: true, text: "use two" });
+  assert.deepEqual(reviewDraft("b"), { typing: false, text: "" });
+  keepReviewDraft("a", { typing: false, text: "" });
+  assert.deepEqual(reviewDraft("a"), { typing: false, text: "" });
+});
+
 test("the running check waits for nobody", () => {
   const turn = {
     turn_id: "t1", session_id: "s1", status: "running", started_at: "2026-12-05T14:57:09Z", intent: "act", model: "m", last_event_id: "5",
@@ -143,12 +164,28 @@ test("a stored turn says what became of its changes", () => {
   assert.equal(kept.work.header.chip, "ok");
 });
 
+test("a typed change ends what was proposed before it", () => {
+  const session = storedSession([
+    ["user", "fix it"], ["assistant", "I fixed it."], ["system", "Changes of this turn: proposed a.txt. Nothing is in the project yet."],
+    ["system", "The user saw the changes and wants something changed."],
+    ["user", "use two"], ["assistant", "Done."], ["system", "Changes of this turn: proposed a.txt. Nothing is in the project yet."],
+    ["system", "Changes of this turn: kept. These files are in the project now: a.txt."],
+  ], [[1, STARTED], [5, STARTED]]);
+  const notes = buildConversation({ session, turnActive: false, now: 0 }).map((turn) => turn.notes.filter((note) => note.startsWith("Changes")));
+  assert.deepEqual(notes, [[], ["Changes of this turn: kept. These files are in the project now: a.txt."]]);
+  // Without an answer it still says that nothing was kept.
+  const open = storedSession([["user", "fix it"], ["assistant", "I fixed it."], ["system", "Changes of this turn: proposed a.txt. Nothing is in the project yet."], ["user", "hello"]], [[1, STARTED], [4, STARTED]]);
+  assert.match(buildConversation({ session: open, turnActive: false, now: 0 })[0]?.notes[0] ?? "", /proposed a.txt/);
+});
+
 test("a turn that waits at its last question shows once", () => {
   const earlier: readonly (readonly [string, string])[] = [["user", "hello"], ["assistant", "hi"]];
   const now = Date.parse(STARTED) + 60_000;
-  const live = attachActiveTurn({ turn_id: "t1", session_id: "s1", status: "running", started_at: STARTED, intent: "act", model: "m", last_event_id: "5", pending_question: null } as ActiveTurn, now);
+  const active = { turn_id: "t1", session_id: "s1", status: "running", started_at: STARTED, user_seq: 3, intent: "act", model: "m", last_event_id: "5", pending_question: null } as ActiveTurn;
+  const live = attachActiveTurn(active, now);
   const check = (rows: readonly (readonly [string, string])[], own: readonly (readonly [number, string])[], state = live): void => {
-    const turns = buildConversation({ session: storedSession([...earlier, ...rows], [[1, "2026-12-05T14:00:00Z"], ...own]), live: state, turnActive: true, now });
+    const session = { ...storedSession([...earlier, ...rows], [[1, "2026-12-05T14:57:08Z"], ...own]), active_turn: active };
+    const turns = buildConversation({ session, live: state, turnActive: true, now });
     assert.deepEqual(turns.map((turn) => [turn.userText, turn.live]), [["hello", false], ["fix it", true]]);
   };
   const first: readonly (readonly [string, string])[] = [["user", "fix it"], ["assistant", "done"]];
@@ -156,8 +193,10 @@ test("a turn that waits at its last question shows once", () => {
   check(first, [[3, STARTED]], { ...live, optimisticUser: "fix it" });
   // A change typed at the question is a part of the same turn.
   check([...first, ["user", "use two"], ["assistant", "done again"]], [[3, STARTED], [5, "2026-12-05T14:58:00Z"]]);
-  // The next turn does not swallow the one before it.
-  const next = buildConversation({ session: storedSession(earlier, [[1, "2026-12-05T14:00:00Z"]]), live, turnActive: true, now });
+  // A regenerated turn keeps its old user message.
+  check(first, [[3, "2026-12-05T09:00:00Z"]]);
+  // The next turn does not swallow the one before it, however short that was.
+  const next = buildConversation({ session: { ...storedSession(earlier, [[1, STARTED]]), active_turn: { ...active, turn_id: "t0", user_seq: 1 } }, live, turnActive: true, now });
   assert.deepEqual(next.map((turn) => [turn.userText, turn.live]), [["hello", false], ["", true]]);
 });
 
