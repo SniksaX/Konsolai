@@ -38,6 +38,9 @@ const (
 	// KeepFiles asks once, at the end of a turn, which files that commands
 	// changed outside the plan go to the project.
 	KeepFiles
+	// CheckRunning is shown while the last check of a turn runs, so that the
+	// user can skip it. It goes away without an answer when the check ends.
+	CheckRunning
 )
 
 // String returns the stable lowercase name of a Kind.
@@ -71,6 +74,8 @@ func (k Kind) String() string {
 		return "host_command"
 	case KeepFiles:
 		return "keep_files"
+	case CheckRunning:
+		return "check_running"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}
@@ -97,7 +102,15 @@ const (
 	// ChoiceKeepSome answers a KeepFiles question with some of its groups.
 	// Answer.Text holds their numbers, such as "1,3".
 	ChoiceKeepSome Choice = "keep_some"
+	// ChoiceChange and ChoiceContinue answer the KeepFiles question of a
+	// try-first turn. The turn goes on: with what the user typed (Answer.Text),
+	// or as before with new limits.
+	ChoiceChange   Choice = "change"
+	ChoiceContinue Choice = "continue"
 )
+
+// ChangeTextMax caps what the user types for ChoiceChange, in characters.
+const ChangeTextMax = 4000
 
 // ClarifyTextMax caps the typed answer of the clarifying question, in
 // characters.
@@ -128,6 +141,10 @@ func (c Choice) Label() string {
 		return "Skip"
 	case ChoiceKeepSome:
 		return "Keep some"
+	case ChoiceChange:
+		return "Change something"
+	case ChoiceContinue:
+		return "Continue"
 	default:
 		return string(c)
 	}
@@ -147,6 +164,8 @@ type Question struct {
 	// empty for every other kind. omitempty keeps the confirm_required frame of
 	// every other kind as it was.
 	Options []string `json:",omitempty"`
+	// Diff holds the diffs of a ReviewQuestion, one file after the other.
+	Diff string `json:",omitempty"`
 }
 
 // Answer is one typed answer. Cancelled is true when the user dismissed the
@@ -309,6 +328,17 @@ func KeepFilesQuestion(title, detail string, groups []string) Question {
 		Choices: []Choice{ChoiceApprove, ChoiceKeepSome, ChoiceReject}, Default: ChoiceReject}
 }
 
+// ReviewQuestion is the KeepFiles question at the end of a try-first turn. It
+// has no groups: a yes keeps everything that diff and detail show.
+func ReviewQuestion(title, detail, diff string, choices []Choice) Question {
+	return Question{Kind: KeepFiles, Title: title, Detail: detail, Diff: diff, Choices: choices, Default: ChoiceReject}
+}
+
+// CheckRunningQuestion lets the user skip the check that runs.
+func CheckRunningQuestion(command string) Question {
+	return Question{Kind: CheckRunning, Title: "Checking the result again", Detail: command, Choices: []Choice{ChoiceSkip}, Default: ChoiceSkip}
+}
+
 // KeptGroups returns the indexes of the groups a KeepFiles answer keeps.
 func (q Question) KeptGroups(a Answer) []int {
 	if q.Kind != KeepFiles || a.Cancelled {
@@ -348,8 +378,12 @@ func (q Question) groupNumbers(text string) ([]int, error) {
 // ValidateText checks the typed text of an answer. It is allowed for a Clarify
 // question's option_4, where it is trimmed, capped at ClarifyTextMax characters
 // and must not be empty, and for a KeepFiles question's keep_some, where it
-// must hold group numbers. It returns the text to deliver.
+// must hold group numbers. ChoiceChange needs a text too. It returns the text
+// to deliver.
 func (q Question) ValidateText(c Choice, text string) (string, error) {
+	if q.Kind == KeepFiles && c == ChoiceChange {
+		return typed(text, ChangeTextMax)
+	}
 	if q.Kind == KeepFiles && c == ChoiceKeepSome {
 		groups, err := q.groupNumbers(text)
 		if err != nil {
@@ -370,12 +404,16 @@ func (q Question) ValidateText(c Choice, text string) (string, error) {
 	if q.Kind != Clarify || c != ChoiceOption4 {
 		return "", fmt.Errorf("text is only accepted for something else")
 	}
+	return typed(text, ClarifyTextMax)
+}
+
+func typed(text string, most int) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", fmt.Errorf("the typed answer is empty")
 	}
-	if r := []rune(text); len(r) > ClarifyTextMax {
-		text = strings.TrimSpace(string(r[:ClarifyTextMax]))
+	if r := []rune(text); len(r) > most {
+		text = strings.TrimSpace(string(r[:most]))
 	}
 	return text, nil
 }
@@ -422,7 +460,7 @@ func (q Question) Subject() string {
 func (q Question) NeverAutoAnswered() bool {
 	return q.Kind == SensitiveWrite || q.Kind == RunWrittenFile ||
 		q.Kind == RemoteConfirm || q.Kind == MCPPrivate ||
-		q.Kind == HostCommand || q.Kind == KeepFiles
+		q.Kind == HostCommand || q.Kind == KeepFiles || q.Kind == CheckRunning
 }
 
 // ChoiceAllowed reports whether a choice is offered by the question.
