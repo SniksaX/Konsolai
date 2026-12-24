@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 // syncSink is a writer that is safe on its own, so a race reported by this
@@ -76,5 +78,20 @@ func TestNLWriterConcurrentWriters(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "\n") {
 		t.Fatalf("output must end with a newline after ensureNL, got %q", out[max(0, len(out)-10):])
+	}
+}
+
+// Clearing what is below does not leave an unfinished line.
+func TestNLWriterIgnoresClearing(t *testing.T) {
+	sink := &syncSink{}
+	n := &nlWriter{w: sink}
+	for _, c := range []struct{ write, want string }{
+		{"a\n" + theme.ClearBelow, ""}, {theme.ClearBelow, ""}, {"b" + theme.ClearBelow, "\n"},
+	} {
+		_, _ = io.WriteString(n, c.write)
+		before := len(sink.String())
+		if n.ensureNL(); sink.String()[before:] != c.want {
+			t.Errorf("after %q: %q", c.write, sink.String()[before:])
+		}
 	}
 }
