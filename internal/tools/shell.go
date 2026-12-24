@@ -84,6 +84,9 @@ func (t *shellTool) Spec() llm.ToolSpec {
 	boxed, needs := "", ""
 	if t.box != nil && !t.box.Off() {
 		boxed = boxDescription
+		if t.box.TryFirst {
+			boxed = tryFirstDescription
+		}
 		if !t.box.BoxOnly {
 			needs = boxNeeds
 		}
