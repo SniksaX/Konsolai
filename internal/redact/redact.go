@@ -191,7 +191,7 @@ var dottedReference = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][
 // maskKeyNames masks the literal value after a secret key name, whatever its
 // shape. A call (getPassword()), an identifier path (req.Token), a comparison
 // (==, =>) or a Go := assignment is left alone.
-func maskKeyNames(s string, hid func(old, masked string)) string {
+func maskKeyNames(s string) string {
 	locs := keyNameRe.FindAllStringSubmatchIndex(s, -1)
 	if len(locs) == 0 {
 		return s
@@ -240,9 +240,6 @@ func maskKeyNames(s string, hid func(old, masked string)) string {
 		if quoted {
 			masked = value[:1] + masked + value[:1]
 		}
-		if hid != nil {
-			hid(value, masked)
-		}
 		b.WriteString(s[last:loc[14]])
 		b.WriteString(masked)
 		last = end
@@ -254,37 +251,22 @@ func maskKeyNames(s string, hid func(old, masked string)) string {
 	return b.String()
 }
 
-func (r rule) mask(match string, hid func(old, masked string)) string {
-	masked := r.re.ReplaceAllString(match, r.repl)
-	if hid != nil {
-		hid(match, masked)
-	}
-	return masked
-}
-
-func String(s string) string { return mask(s, nil) }
-
-// mask tells hid, when it is set, about each replacement.
-func mask(s string, hid func(old, masked string)) string {
+func String(s string) string {
 	for _, r := range rules {
 		if r.name == "kv" {
 			// Secret key names first: their literal values go whatever the
 			// shape. A value an earlier shape rule already masked is kept.
-			s = maskKeyNames(s, hid)
+			s = maskKeyNames(s)
 			s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 				sub := r.re.FindStringSubmatch(m)
 				if len(sub) == 3 && (kvMarker(sub[1]) || strings.HasPrefix(sub[2], "[REDACTED:") || !secretLookingValue(sub[2])) {
 					return m
 				}
-				return r.mask(m, hid)
+				return r.re.ReplaceAllString(m, r.repl)
 			})
 			continue
 		}
-		if hid == nil {
-			s = r.re.ReplaceAllString(s, r.repl)
-			continue
-		}
-		s = r.re.ReplaceAllStringFunc(s, func(m string) string { return r.mask(m, hid) })
+		s = r.re.ReplaceAllString(s, r.repl)
 	}
 	return s
 }
