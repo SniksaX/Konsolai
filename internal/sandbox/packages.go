@@ -31,7 +31,11 @@ type Packages struct {
 	Installs []Installed
 	// Others is everything else that is new there.
 	Others []Package
-	// Version changes with every write to Others.
+	// OtherLocks are npm lock files as another command with network left them. One
+	// that names packages from other places is not in here: it needs a yes of its
+	// own.
+	OtherLocks []LockFile
+	// Version changes with every write to Others and OtherLocks.
 	Version string
 	// Caches are the folders of tools that are left out, see safety.ToolCache.
 	Caches []string
@@ -234,32 +238,127 @@ func (p Packages) LeftOut() string {
 	return "Left out: " + Count(len(p.Caches), "tool cache") + in + " (" + strings.Join(names, ", ") + ")"
 }
 
-// Question is the one question about Others.
+// Question is the one question about Others and OtherLocks.
 func (p Packages) Question() (title, detail string) {
-	var b strings.Builder
-	for i, o := range p.Others {
-		if i == MaxLinks {
-			fmt.Fprintf(&b, "and %d more\n", len(p.Others)-i)
-			break
-		}
-		fmt.Fprintf(&b, "%s  %s  (%s)\n", ShownName(o.Path), Count(o.Files, "file"), o.Why)
-	}
-	if len(p.Left) > 0 {
-		b.WriteString("Not copied with it:\n")
-	}
-	for i, r := range p.Left {
-		if i == MaxLinks {
-			fmt.Fprintf(&b, "  and %d more\n", len(p.Left)-i)
-			break
-		}
-		fmt.Fprintf(&b, "  %s (%s)\n", VisibleName(r.Path), VisibleName(r.Reason))
-	}
+	lines := p.OtherLines(MaxLinks)
 	things := "these " + fmt.Sprint(len(p.Others)) + " parts"
 	if len(p.Others) == 1 {
 		things = "this part"
 	}
-	return "keep " + things + " of the installed packages? No single plain install that you approved left them like this. No diff shows what is in them, and they can run when you use the project",
-		strings.TrimSuffix(b.String(), "\n")
+	things += " of the installed packages"
+	for _, l := range p.OtherLocks {
+		things += " and " + ShownName(l.Path)
+		lines = append(lines, ShownName(l.Path)+"  "+l.Text)
+	}
+	if len(p.Left) > 0 {
+		lines = append(lines, "Not copied with it:")
+	}
+	for i, r := range p.Left {
+		if i == MaxLinks {
+			lines = append(lines, fmt.Sprintf("  and %d more", len(p.Left)-i))
+			break
+		}
+		lines = append(lines, "  "+VisibleName(r.Path)+" ("+VisibleName(r.Reason)+")")
+	}
+	return "keep " + things + "? No single plain install that you approved left them like this. No diff shows what is in them, and they can run when you use the project",
+		strings.Join(lines, "\n")
+}
+
+// OtherLines describes Others: each reason once, with the totals and then at most
+// so many names in all. Programs are only counted.
+func (p Packages) OtherLines(most int) (out []string) {
+	var whys []string
+	parts := map[string][]Package{}
+	for _, o := range p.Others {
+		if parts[o.Why] == nil {
+			whys = append(whys, o.Why)
+		}
+		parts[o.Why] = append(parts[o.Why], o)
+	}
+	for i, why := range whys {
+		if i == most {
+			return append(out, fmt.Sprintf("and %d more reasons", len(whys)-i))
+		}
+		list := parts[why]
+		what, names := otherTotals(list)
+		switch {
+		case len(list) > 1:
+			out = append(out, what+". Each of them: "+why)
+		case len(names) == 1:
+			out = append(out, fmt.Sprintf("%s  %s  (%s)", ShownName(list[0].Path), Count(list[0].Files, "file"), why))
+			continue
+		default:
+			out = append(out, what+"  ("+why+")")
+		}
+		if n := len(names); n > most {
+			names = append(names[:most:most], fmt.Sprintf("and %d more", n-most))
+		}
+		out = append(out, wrapNames(names)...)
+	}
+	return out
+}
+
+// otherTotals counts the parts of a list, and names those that are no programs.
+func otherTotals(list []Package) (what string, names []string) {
+	top := topPackages(list[0].Path)
+	for _, o := range list {
+		if topPackages(o.Path) != top {
+			top = ""
+		}
+	}
+	packages, files, programs := 0, 0, 0
+	for _, o := range list {
+		if safety.InstalledProgram(o.Path) {
+			programs++
+			continue
+		}
+		if _, real := safety.PackageAt(o.Path + "/x"); real {
+			packages++
+		}
+		files += o.Files
+		name := o.Path
+		if top != "" {
+			name = strings.TrimPrefix(name, top+"/")
+		}
+		names = append(names, ShownName(name))
+	}
+	var parts []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{{packages, "package"}, {files, "file"}, {programs, "program"}} {
+		if c.n > 0 {
+			parts = append(parts, Count(c.n, c.what))
+		}
+	}
+	what = strings.Join(parts, ", ")
+	if top != "" {
+		what += " in " + ShownName(top)
+	}
+	return what, names
+}
+
+// wrapNames writes a list of names in lines of a readable length.
+func wrapNames(names []string) (out []string) {
+	const width = 96
+	line := ""
+	for i, name := range names {
+		if i < len(names)-1 {
+			name += ","
+		}
+		if line != "" && len(line)+1+len(name) > width {
+			out = append(out, "  "+line)
+			line = ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += name
+	}
+	if line != "" {
+		out = append(out, "  "+line)
+	}
+	return out
 }
 
 // Count is "1 file" or "3 files".
