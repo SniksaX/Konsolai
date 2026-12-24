@@ -43,7 +43,7 @@ func (l *layer) readStaged(rel string) (File, error) {
 		return File{}, errNotRegular
 	}
 	data, mode, err := l.readUp(rel)
-	return File{Staged: true, Exists: true, Data: data, Mode: mode}, err
+	return File{Staged: true, Exists: true, Data: data, Mode: mode, Path: filepath.Join(l.dir, "up", rel)}, err
 }
 
 // Stage implements Layer.
