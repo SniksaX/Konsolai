@@ -45,7 +45,7 @@ In a larger task, say in one or two sentences what you will do, in the same mess
 MCP servers and background agents see the project without your changes.
 Do not change a test only to make it pass. If a test is wrong, say so in the summary.
 Do not commit: the user can ask for that after keeping the changes.
-In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
+In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a pipe, a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
 
 // TryFirstPrompt turns the prompt of a plan-first turn into the one of a
 // try-first turn: every line about plans and export goes.
@@ -180,6 +180,7 @@ func (s *runState) nextRound() {
 	s.stall, s.explore, s.consecFail, s.prepRejects, s.userRejects = 0, 0, 0, 0, 0
 	s.prepRejectKey, s.userRejectKey, s.check = "", "", ""
 	s.noteSent, s.toolsGone, s.goneNoteAdded, s.refused, s.shellFail, s.markupNudged = false, false, false, false, false, false
+	s.checkNoted = false
 	s.readonlyAfterNote, s.work = 0, 0
 	s.fails = nil
 	clear(s.seenFail)
