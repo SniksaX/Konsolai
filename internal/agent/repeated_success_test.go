@@ -39,6 +39,21 @@ func TestRepeatedSuccessfulCommandIsAnswered(t *testing.T) {
 	}
 }
 
+// Space in quotes is part of an argument, so that is another command.
+func TestRepeatedCommandWithOtherQuotedSpaceRuns(t *testing.T) {
+	_, rep, err := setupCfg(t, []llm.Message{
+		assistant(call("1", "run_shell", `{"cmd":"bash -c 'echo ok' 'a b'"}`)),
+		assistant(call("2", "run_shell", `{"cmd":"bash -c 'echo ok' 'a  b'"}`)),
+		assistant(call("3", "finish", `{"summary":"done"}`)),
+	}, nil, Config{MaxSteps: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.toolContent("2"); strings.Contains(got, "already succeeded") {
+		t.Errorf("another argument was refused: %q", got)
+	}
+}
+
 // TestRepeatedCommandRunsAfterAFileChange: a write in between makes the same
 // command a new check (tests after an edit, by a tool or a shell command),
 // and a failed command may be retried as before.
