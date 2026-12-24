@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -18,6 +19,8 @@ type PlainInstall struct {
 	// Folders are the names of the folders that it fills, and Locks those of its
 	// lock files. Only those above or below the command's folder are its own.
 	Folders, Locks []string
+	// Again is safety.Install.Again.
+	Again string
 }
 
 // Packages sorts what waits in folders of installed packages by where it came
@@ -34,6 +37,74 @@ type Packages struct {
 	Caches []string
 	// Left is what cannot be copied from new folders there.
 	Left []Refusal
+	// Stays are the folders that a plain install changed too much to be copied.
+	// Nothing of them is in here or in the list of entries.
+	Stays []Stay
+}
+
+// Stay is a folder of packages that stays as it is in the project, because a copy
+// of only a part of it would mix two installs.
+type Stay struct {
+	Path string
+	// Files is how many files changed, without new folders. Why says what is too
+	// much.
+	Files int
+	Why   string
+	// More says that other commands of the turn changed the folder too.
+	More bool
+	// exact are the approved commands. again installs what one of the locks lists,
+	// and there says which of these the project has.
+	exact []string
+	again string
+	locks []string
+	there map[string]bool
+}
+
+// Run is the command that brings the packages to the project after the rest is
+// kept. locks says of a lock file of the turn whether it will be there.
+func (s Stay) Run(locks map[string]bool) string {
+	for _, l := range s.locks {
+		there, changed := locks[l]
+		if s.again != "" && (there || !changed && s.there[l]) {
+			return s.again
+		}
+	}
+	return strings.Join(s.exact, " && ")
+}
+
+// Lines say what stays and why.
+func (s Stay) Lines() []string {
+	out := []string{"Not copied: " + ShownName(s.Path) + ", " + s.Why + ".",
+		"  A part of it would mix two installs, so the whole folder stays as it is, also without the new packages and programs."}
+	if s.More {
+		out = append(out, "  Other commands of this turn changed it too. An install does not bring that back.")
+	}
+	return out
+}
+
+// ToRun are the commands for all these folders, for one line.
+func ToRun(list []Stay, locks map[string]bool) string {
+	var out []string
+	for _, s := range list {
+		if cmd := s.Run(locks); !slices.Contains(out, cmd) {
+			out = append(out, cmd)
+		}
+	}
+	return VisibleName(strings.Join(out, " && "))
+}
+
+// StayNote tells the model what these folders hold from now on.
+func StayNote(list []Stay, locks map[string]bool) string {
+	return "The new packages of this turn were not copied: " + StayPaths(list) + " in the project still has the packages from before this turn, until the user runs: " + ToRun(list, locks)
+}
+
+// StayPaths names the folders.
+func StayPaths(list []Stay) string {
+	var out []string
+	for _, s := range list {
+		out = append(out, ShownName(s.Path))
+	}
+	return strings.Join(out, ", ")
 }
 
 // Installed is what one plain install brought.
