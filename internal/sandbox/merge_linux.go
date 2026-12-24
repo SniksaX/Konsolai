@@ -143,6 +143,8 @@ type origin struct {
 	// work says that it can hold the turn's own work, because the command got
 	// some.
 	work bool
+	// install is the number of the plain install that left it, or 0.
+	install int
 }
 
 // isOnline reports a staged path that is as a command with network left it, and
@@ -153,8 +155,8 @@ func (l *layer) isOnline(rel string, stamp fingerprint) bool {
 }
 
 // noteBrought records what sub's command left in this layer. before is what
-// waited until then.
-func (l *layer) noteBrought(sub *layer, before Changes) error {
+// waited until then, and in the plain install that ended well, or nil.
+func (l *layer) noteBrought(sub *layer, before Changes, in *PlainInstall, dir string) error {
 	c, err := l.changed(context.Background(), true)
 	if err != nil {
 		return err
@@ -172,6 +174,17 @@ func (l *layer) noteBrought(sub *layer, before Changes) error {
 	for rel := range sub.work {
 		moved = moved || !now[rel] && was[rel].Kind != Deleted
 	}
+	for rel, o := range l.brought {
+		_, before := was[rel]
+		if _, there := now[rel]; before && !there && o.stamp.exists {
+			delete(l.brought, rel) // this command took it away
+		}
+	}
+	id := 0
+	if in != nil {
+		l.installs = append(l.installs, in.Text)
+		id = len(l.installs)
+	}
 	for i, w := range c.all() {
 		old, ok := was[w.Path]
 		switch {
@@ -185,7 +198,11 @@ func (l *layer) noteBrought(sub *layer, before Changes) error {
 			continue
 		}
 		if i < len(c.List) {
-			l.brought[w.Path] = origin{w.stamp, sub.work[w.Path] || w.stamp.exists && sub.workNodes[w.stamp.ino] || moved && safety.DependencyFolder(w.Path) == ""}
+			o := origin{stamp: w.stamp, work: sub.work[w.Path] || w.stamp.exists && sub.workNodes[w.stamp.ino] || moved && safety.DependencyFolder(w.Path) == ""}
+			if id > 0 && in.owns(dir, w.Path) {
+				o.install = id
+			}
+			l.brought[w.Path] = o
 		}
 		if sub.wasLent(w.Path) {
 			// It was made from the version that the turn's layer started with.
