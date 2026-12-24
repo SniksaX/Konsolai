@@ -63,6 +63,32 @@ test("the keep question has a checkbox per group and nothing chosen", () => {
   assert.match(html, /Show more/);
 });
 
+test("the question of a turn that worked first shows the check, every diff and its answers", () => {
+  const question = {
+    question_id: "q", kind: "keep_files", title: "Stopped: the time limit was reached. Keep the changes so far?",
+    detail: "Check, run again on exactly these files:\n  go test ./...\n  exit 1: FAILED in the sandbox",
+    diff: "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+<b>new</b>\ndiff --git a/b.go b/b.go\nnew file mode 100755\n",
+    choices: [{ label: "Yes", decision: "approve" }, { label: "Change something", decision: "change" }, { label: "Continue", decision: "continue" }, { label: "No", decision: "reject" }],
+  };
+  const html = chat({ approvalMode: "all_safe", question });
+  for (const want of [/Stopped: the time limit/, /FAILED in the sandbox/, /<summary>a\.go</, /<summary>b\.go</, /diff-line--add/, /&lt;b&gt;new/, />Keep all</, />Change something</, />Continue</, />Keep nothing</, /Nothing is in your project yet/]) {
+    assert.match(html, want);
+  }
+  assert.equal(html.includes('type="checkbox"'), false);
+  const conflict = chat({ question: { ...question, choices: question.choices.filter((choice) => choice.decision !== "approve" && choice.decision !== "continue") } });
+  assert.equal(conflict.includes(">Keep all<") || conflict.includes(">Continue<"), false);
+});
+
+test("the last check shows its command and can be skipped", () => {
+  const html = chat({
+    approvalMode: "all_safe",
+    question: { question_id: "q", kind: "check_running", title: "Checking the result again", detail: "go test ./...", choices: [{ label: "Skip", decision: "skip" }] },
+  });
+  assert.match(html, /go test/);
+  assert.match(html, />Skip the check</);
+  assert.equal(html.includes("Waiting for your answer"), false);
+});
+
 test("a held file shows its diff", () => {
   const html = chat({
     question: {
