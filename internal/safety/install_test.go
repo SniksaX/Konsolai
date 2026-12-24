@@ -127,12 +127,12 @@ func TestReadPackageLock(t *testing.T) {
 		}
 		return got
 	}
-	if got := read(nil, lockOf(goodEntry, script)).String(); got != "2 packages listed, all from registry.npmjs.org, 1 with an install script" {
+	if got := read(nil, lockOf(goodEntry, script)).String(); got != "2 packages listed, all at registry.npmjs.org, 1 with an install script" {
 		t.Error(got)
 	}
 	// What was there before is not new, whatever it is.
 	got := read(lockOf(goodEntry, odd), lockOf(goodEntry, odd, script))
-	if s := got.String(); len(got.Odd) != 0 || s != "1 package added or changed of 3 listed, all from registry.npmjs.org, 1 with an install script" {
+	if s := got.String(); len(got.Odd) != 0 || s != "1 package added or changed of 3 listed, all at registry.npmjs.org, 1 with an install script" {
 		t.Errorf("%s, %+v", s, got.Odd)
 	}
 	// The same package from another place is a change.
@@ -160,5 +160,22 @@ func TestRegistries(t *testing.T) {
 	got := Registries([]byte("; note\nregistry = https://NPM.example.test/a/\n@s:registry=\"https://s.example.test\"\n//npm.example.test/:_authToken=no\nregistry=https://${HOST}/\nproxy=https://proxy.test\n"))
 	if !slices.Equal(got, []string{"npm.example.test", "s.example.test"}) {
 		t.Error(got)
+	}
+}
+
+func TestInstallAgain(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"npm install next@16": "npm install", "npm ci": "npm install", "npm uninstall x": "npm install", "npm i -D x --ignore-scripts --legacy-peer-deps": "npm install --ignore-scripts --legacy-peer-deps",
+		"npm install x --force=false": "npm install", "npm install x --omit=dev --registry https://npm.example.test": "npm install", "pnpm add x": "pnpm install", "yarn": "yarn install", "bun add x": "bun install",
+		"uv add x": "uv sync", "poetry add x": "poetry install", "composer require a/b --no-scripts": "composer install --no-scripts", "pip install -r requirements.txt": "", "python3 -m pip install x": "",
+	} {
+		if in, ok := PlainInstall(cmd); !ok || in.Again != want {
+			t.Errorf("%q again is %q, want %q", cmd, in.Again, want)
+		}
+		if want != "" {
+			if again, ok := PlainInstall(want); !ok || again.Again != want {
+				t.Errorf("%q is no plain install", want)
+			}
+		}
 	}
 }
