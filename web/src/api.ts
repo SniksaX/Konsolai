@@ -277,6 +277,7 @@ export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "reasoning_delta",
   "plan_progress",
   "question",
+  "question_ended",
   "context_reset",
   "stream_closed",
 ];
