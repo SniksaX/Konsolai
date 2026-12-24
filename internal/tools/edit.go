@@ -19,7 +19,10 @@ type editFileTool struct {
 	docsTask bool
 	extra    []string
 	config   configPort
+	view     fileView
 }
+
+func (t *editFileTool) setView(v fileView) { t.view = v }
 
 func (t *editFileTool) setConfig(p configPort) {
 	t.config = p
@@ -63,6 +66,7 @@ type editFileAction struct {
 	oldText   string
 	newText   string
 	sensitive string
+	view      fileView
 }
 
 func (t *editFileTool) Prepare(rawArgs string) (Action, error) {
@@ -94,7 +98,11 @@ func (t *editFileTool) Prepare(rawArgs string) (Action, error) {
 	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: edit_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
-	b, err := os.ReadFile(resolved)
+	at, err := t.view.at(resolved)
+	var b []byte
+	if err == nil {
+		b, err = os.ReadFile(at)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("tools: edit_file: %s does not exist", args.Path)
@@ -119,7 +127,7 @@ func (t *editFileTool) Prepare(rawArgs string) (Action, error) {
 	}
 	return &editFileAction{
 		path: resolved, display: args.Path, oldStr: args.OldStr, newStr: args.NewStr,
-		all: args.ReplaceAll, oldText: oldText, newText: newText, sensitive: reason,
+		all: args.ReplaceAll, oldText: oldText, newText: newText, sensitive: reason, view: t.view,
 	}, nil
 }
 
@@ -128,26 +136,34 @@ func (a *editFileAction) Summary() string  { return "edit " + a.display }
 func (a *editFileAction) Preview() string  { return diff.Unified(a.display, a.oldText, a.newText, 3) }
 func (a *editFileAction) Kind() ActionKind { return Mutating }
 
-// SensitiveReason is non-empty when this edit can run code later.
-func (a *editFileAction) SensitiveReason() string { return a.sensitive }
+// SensitiveReason is non-empty when this edit can run code later. A draft is
+// asked about before it is copied.
+func (a *editFileAction) SensitiveReason() string {
+	if a.Waits() {
+		return ""
+	}
+	return a.sensitive
+}
+
+// Waits reports an edit that stays in the sandbox until the user agrees.
+func (a *editFileAction) Waits() bool { _, ok := a.view.draft(a.path); return ok }
 
 func (a *editFileAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if err := atomicWrite(a.path, a.newText); err != nil {
+	if err := a.view.write(ctx, a.path, a.newText, a.oldText, true); err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
 	add, rem := diff.Stat(a.oldText, a.newText)
-	return Result{
+	return a.view.change(Result{
 		Output: fmt.Sprintf("edited %s (+%d -%d)", a.display, add, rem),
 		Meta:   fmt.Sprintf("+%d -%d", add, rem),
-		Change: &FileChange{
-			Path:          a.display,
-			ExistedBefore: true,
-			Before:        []byte(a.oldText),
-			AfterHash:     fileSHA256([]byte(a.newText)),
-			Diff:          diff.Unified(a.display, a.oldText, a.newText, 3),
-		},
-	}, nil
+	}, a.path, &FileChange{
+		Path:          a.display,
+		ExistedBefore: true,
+		Before:        []byte(a.oldText),
+		AfterHash:     fileSHA256([]byte(a.newText)),
+		Diff:          diff.Unified(a.display, a.oldText, a.newText, 3),
+	}), nil
 }
