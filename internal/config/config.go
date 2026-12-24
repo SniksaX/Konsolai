@@ -160,8 +160,15 @@ type Agent struct {
 	ThinkLookup      string        `yaml:"think_lookup"`
 	ThinkAct         string        `yaml:"think_act"`
 	Approve          string        `yaml:"approve"`
+	Flow             string        `yaml:"flow"`
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
+}
+
+// TryFirst reports whether an act or build turn may work in the sandbox before
+// the user agrees. Anything but try_first asks for a plan first.
+func (c Config) TryFirst() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
 }
 
 // PlanGate says when a turn must propose a plan before it writes.
