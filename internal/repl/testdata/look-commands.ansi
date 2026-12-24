@@ -1,0 +1,13 @@
+[38;2;92;74;51m─ [0m[38;2;184;150;106mtry first[0m [38;2;92;74;51m────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;255;160;51m› [0m/
+
+ [38;2;255;160;51m›[0m [1;38;2;255;224;163m/undo           [0mRestore files changed in recent sessions
+   /diff [n]       [38;2;184;150;106mShow file diffs from a session[0m
+   /doctor         [38;2;184;150;106mCheck config, endpoints, database, and local tools[0m
+   /set flow       [38;2;184;150;106mtry_first or plan_first[0m
+   /history [n]    [38;2;184;150;106mList recent sessions[0m
+   /theme [name]   [38;2;184;150;106mList palettes or apply one[0m
+   [38;2;184;150;106m33 more, keep typing[0m
+
+[38;2;92;74;51m────────────────────────────────────────────────────────────────────────────────────────────────[0m
+[38;2;184;150;106menter runs it · tab fills it in · esc closes[0m                               deepseek-flash [38;2;255;209;102mremote[0m
