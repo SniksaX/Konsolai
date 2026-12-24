@@ -90,6 +90,31 @@ func TestRedactEveryArea(t *testing.T) {
 	}
 }
 
+// The log masks what the history masks. A count is no secret.
+func TestLogMasksLikeTheHistory(t *testing.T) {
+	var out bytes.Buffer
+	logger, err := Open(t.TempDir(), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logger.Close()
+	Install(logger)
+	t.Cleanup(func() { Install(nil) })
+	hub, npm, own := "ghp_"+strings.Repeat("z9Q8", 9), "npm_"+strings.Repeat("z9Q8", 9), "my ghp_"+strings.Repeat("w7K3", 9)+" own"
+	AddSecret(own)
+	Error("tool", "finished "+hub, "error", "//registry.npmjs.org/:_authToken="+npm, "reason", "last check passed: MYVAR="+hub+" sh t.sh", "note", own, "prompt_tokens", 1234567)
+	for _, no := range []string{hub, npm, "my ", " own"} {
+		if strings.Contains(out.String(), no) {
+			t.Errorf("the log holds %q: %s", no, out.String())
+		}
+	}
+	for _, want := range []string{"last check passed: MYVAR=", "sh t.sh", "prompt_tokens=1234567"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the log lost %q: %s", want, out.String())
+		}
+	}
+}
+
 func TestEnabledFromEnv(t *testing.T) {
 	for value, want := range map[string]bool{"1": true, "true": true, "ON": true, "": false, "0": false, "no": false} {
 		t.Setenv("KONSOLAI_TRACE", value)
