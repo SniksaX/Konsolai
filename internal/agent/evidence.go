@@ -22,8 +22,41 @@ type commandRun struct {
 	output string
 	// mark is the state of the waiting files after the command.
 	mark string
-	// check says that the exit code can say something about the code.
-	check bool
+	// check says that the exit code shows whether something passed, and unclear
+	// that something ran that the exit code says nothing about.
+	check, unclear bool
+	// noTests says that it executed no test, toFile that its output went to a
+	// file.
+	noTests, toFile bool
+}
+
+// unclearExit is what is said about a check whose failure can stay hidden.
+const unclearExit = "the exit code does not show whether it passed"
+
+// remark is what a list adds to a run whose exit code says less than it seems.
+func (r commandRun) remark() string {
+	switch {
+	case r.unclear:
+		return "  (" + unclearExit + ")"
+	case r.noTests:
+		return "  (no tests ran)"
+	}
+	return ""
+}
+
+// checked says in words how a check ended.
+func checked(exit int, noTests, toFile bool) string {
+	switch {
+	case exit != 0 && noTests:
+		return "FAILED, no tests ran"
+	case exit != 0:
+		return "FAILED"
+	case noTests:
+		return "no tests ran"
+	case toFile:
+		return "no error, but its output went to a file, so nobody saw whether tests ran;"
+	}
+	return "passed"
 }
 
 // maxRuns bounds the list. The first ones say the least about the result.
@@ -38,7 +71,10 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 	cmd, _ := commandOf(action)
 	// The tool adds the exit code for the model; the program did not print it.
 	printed := strings.TrimPrefix(r.Output, fmt.Sprintf("exit_code: %d\n", *r.ExitCode))
-	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: *r.ExitCode, output: lastLines(printed), check: safety.IsCheck(cmd)}
+	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: *r.ExitCode, output: lastLines(printed)}
+	c := safety.ReadCheck(cmd)
+	run.check, run.unclear = c.Runs && c.Shown, c.Runs && !c.Shown
+	run.noTests, run.toFile = r.NoTests || c.Lists, c.ToFile
 	if action.Kind() != tools.ReadOnly {
 		state.acted = true
 	}
@@ -125,13 +161,36 @@ func sameCommand(a, b string) bool {
 // turnCheck picks the command that is run again: the one the model named, when
 // it did run and checks something, or else the last check of the turn. The model
 // names no folder, so of the same command in several the one that failed counts.
+// Without any such run it is one whose exit code is unclear.
 func turnCheck(runs []commandRun, named string) (commandRun, bool) {
+	if r, ok := pickRun(runs, named, func(r commandRun) bool { return r.check }); ok {
+		return r, true
+	}
+	return pickRun(runs, named, func(r commandRun) bool { return r.unclear })
+}
+
+// plainCheckNote answers a finish call whose check proves nothing, or returns
+// "" when it does. named is the command that the model gives.
+func plainCheckNote(runs []commandRun, named string) string {
+	if c := safety.ReadCheck(named); !c.Runs || c.Shown {
+		run, ok := turnCheck(runs, named)
+		if !ok || !run.unclear {
+			return ""
+		}
+		named = run.cmd
+	}
+	return "not finished: the check does not count, because " + unclearExit + ": " + oneLine(named) + "\n" +
+		"Run the plain command with run_shell: only the test, build or script itself, or a chain with && only. No pipe, no ; or ||, no & at the end, no if, no $(...). " +
+		"Then call finish again and give exactly that command as check. If it cannot run like that, call finish again and say so in the summary."
+}
+
+func pickRun(runs []commandRun, named string, counts func(commandRun) bool) (commandRun, bool) {
 	var last, match commandRun
 	found, matched := false, false
 	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if !r.check || seen[r.checkKey()] {
+		if !counts(r) || seen[r.checkKey()] {
 			continue
 		}
 		seen[r.checkKey()] = true
