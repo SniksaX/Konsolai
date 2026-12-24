@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,8 @@ type fakeLayer struct {
 	closed int
 	synced []string
 	git    *fakeGit
+	// packages is what Leftovers says of the installed packages.
+	packages sandbox.Packages
 }
 
 func (f *fakeLayer) SetPlan(p []string) { f.plan = p }
@@ -79,9 +82,9 @@ func (f *fakeLayer) Changed(context.Context) (c sandbox.Changes, err error) {
 	return c, nil
 }
 
-func (f *fakeLayer) Leftovers(context.Context) (out []sandbox.Entry, err error) {
+func (f *fakeLayer) Leftovers(context.Context) (out []sandbox.Entry, _ sandbox.Packages, err error) {
 	if f.gone {
-		return nil, sandbox.ErrLayerGone
+		return nil, sandbox.Packages{}, sandbox.ErrLayerGone
 	}
 	for p, e := range f.staged {
 		if !f.planned(p) {
@@ -89,7 +92,7 @@ func (f *fakeLayer) Leftovers(context.Context) (out []sandbox.Entry, err error) 
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out, f.packages, nil
 }
 
 func (f *fakeLayer) KeepLeftovers(_ context.Context, names []string, r sandbox.KeepRequest) (sandbox.Report, error) {
@@ -314,9 +317,9 @@ func TestSettleKeepsWaitingPlannedFiles(t *testing.T) {
 // ordered lists the leftovers as the real engine does, sorted by path.
 type ordered struct{ *fakeLayer }
 
-func (o ordered) Leftovers(ctx context.Context) ([]sandbox.Entry, error) {
+func (o ordered) Leftovers(ctx context.Context) ([]sandbox.Entry, sandbox.Packages, error) {
 	var out []sandbox.Entry
-	left, err := o.fakeLayer.Leftovers(ctx)
+	left, p, err := o.fakeLayer.Leftovers(ctx)
 	for _, want := range []string{"dist/a", "dist/b", "hook/run.sh", "node_modules", "root.txt"} {
 		for _, e := range left {
 			if e.Path == want {
@@ -329,7 +332,7 @@ func (o ordered) Leftovers(ctx context.Context) ([]sandbox.Entry, error) {
 			out = append(out, e)
 		}
 	}
-	return out, err
+	return out, p, err
 }
 
 // TestADroppedLayerIsReplaced: the next command works, with the plan, and both
@@ -459,10 +462,79 @@ func TestLinksWaitForTheLastAnswer(t *testing.T) {
 			if s := b.Summary(); !strings.Contains(s, "links to other packages that were left out:\n  node_modules/.bin/a (its target is not kept: node_modules/a/run.sh)") {
 				t.Error(s)
 			}
-			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
+			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, ""); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
 				!strings.Contains(q.Detail, "Among them: 2 links to other packages in node_modules.") {
 				t.Errorf("%+v", q)
 			}
 		})
 	}
+}
+
+// TestSettlePackages: what an install brought is one group, and all the rest of
+// the folder a second one. A yes to one of them leaves the other out.
+func TestSettlePackages(t *testing.T) {
+	packages := sandbox.Packages{
+		Installs: []sandbox.Installed{{Command: "npm install a", Folders: []sandbox.InstalledFolder{{Path: "node_modules", Packages: 2, Files: 9, Programs: 1}},
+			Locks: []sandbox.LockFile{{Path: "package-lock.json", Text: "2 packages listed"}}, Paths: []string{"node_modules/a/i.js"}}},
+		Others: []sandbox.Package{{Path: "node_modules/b", Files: 3, Why: "it changed after its download", Paths: []string{"node_modules/b"}}},
+		Caches: []string{"node_modules/.vite", "node_modules/.vitest-cache"},
+	}
+	for name, tc := range map[string]struct {
+		answer  interaction.Answer
+		without string
+		kept    string
+	}{
+		"both":             {interaction.Answer{Choice: interaction.ChoiceApprove}, "", "node_modules package-lock.json src.js"},
+		"only the install": {interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "1"}, "node_modules/b", "node_modules package-lock.json"},
+		"only the rest":    {interaction.Answer{Choice: interaction.ChoiceKeepSome, Text: "2"}, "node_modules/a/i.js", "node_modules"},
+		"none":             {interaction.Answer{Choice: interaction.ChoiceReject}, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			staged := map[string]sandbox.Entry{
+				"node_modules":      {Kind: sandbox.Folder, Files: 13, Packages: true, Installed: 10, Others: 3},
+				"package-lock.json": {Kind: sandbox.Added, Install: true}, "src.js": {Kind: sandbox.Added},
+			}
+			layer := &requests{fakeLayer: &fakeLayer{staged: staged, packages: packages}}
+			b := box(layer.fakeLayer)
+			b.layer = layer
+			b.SetPlan([]string{"planned.go"})
+			a := asker(true, tc.answer)
+			kept, err := b.Settle(context.Background(), a.Asker, Normal)
+			if err != nil || len(a.question) != 1 || len(a.asked) != 0 {
+				t.Fatalf("%v, %d questions at the end, %q", err, len(a.question), a.asked)
+			}
+			q := a.question[0]
+			if len(q.Options) != 3 || !strings.HasPrefix(q.Options[0], `Installed by "npm install a", which you approved: 2 packages, 9 files, 1 program in node_modules, package-lock.json`) ||
+				!strings.HasPrefix(q.Options[1], "Other parts of the installed packages: node_modules/b, 3 files") {
+				t.Errorf("options %q", q.Options)
+			}
+			for _, want := range []string{"2 packages listed", "node_modules/b  3 files  (it changed after its download)", "Left out: 2 tool caches in node_modules (.vite, .vitest-cache)"} {
+				if !strings.Contains(q.Detail, want) {
+					t.Errorf("no %q in\n%s", want, q.Detail)
+				}
+			}
+			var names []string
+			for _, c := range kept {
+				names = append(names, c.Path)
+			}
+			slices.Sort(names)
+			if got := strings.Join(names, " "); got != tc.kept {
+				t.Errorf("kept %q, want %q", got, tc.kept)
+			}
+			if tc.kept != "" && strings.Join(layer.last.Without, " ") != tc.without {
+				t.Errorf("without %q, want %q", layer.last.Without, tc.without)
+			}
+		})
+	}
+}
+
+// requests remembers the last KeepLeftovers.
+type requests struct {
+	*fakeLayer
+	last sandbox.KeepRequest
+}
+
+func (r *requests) KeepLeftovers(ctx context.Context, names []string, k sandbox.KeepRequest) (sandbox.Report, error) {
+	r.last = k
+	return r.fakeLayer.KeepLeftovers(ctx, names, k)
 }
