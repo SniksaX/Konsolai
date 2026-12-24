@@ -436,16 +436,16 @@ func (s *EventSink) statsReady(ev event.StatsReady) {
 
 func (s *EventSink) notice(ev event.Notice) {
 	pal := Current()
+	w, text := s.out, ev.Text
 	switch ev.Level {
 	case event.LevelWarn:
-		fmt.Fprintln(s.out, pal.Warn(ev.Text))
+		text = pal.Warn(ev.Text)
 	case event.LevelMuted:
-		fmt.Fprintln(s.out, pal.Muted(ev.Text))
+		text = pal.Muted(ev.Text)
 	case event.LevelError:
-		fmt.Fprintln(s.errw, pal.Error(ev.Text))
-	default:
-		fmt.Fprintln(s.out, ev.Text)
+		w, text = s.errw, pal.Error(ev.Text)
 	}
+	aboveSpinner(func() { fmt.Fprintln(w, text) })
 }
 
 func formatEventDuration(d time.Duration) string {
