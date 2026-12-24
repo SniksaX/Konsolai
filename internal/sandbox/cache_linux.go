@@ -249,7 +249,8 @@ func freshWork(dir string) error {
 
 // runNetwork runs a command with network in a layer of its own over the real
 // project: it sees nothing that waits in this layer, because an offline
-// command may have prepared it. What it wrote is then merged into this layer.
+// command may have prepared it. The exception are the files in c.Lend, which the
+// user saw. What it wrote is then merged into this layer.
 func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	sub, err := l.e.open(ctx, l.turn, l.method, filepath.Dir(l.dir), true)
 	if err != nil {
@@ -257,6 +258,16 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	}
 	defer sub.Close()
 	sub.extraRO, sub.above = l.extraRO, l
+	if l.index == nil && !c.ReadOnly {
+		// Without it nobody knows what the command deleted in a folder that it
+		// replaced.
+		if l.index, err = l.startIndex(); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if err := l.give(sub, c.Lend); err != nil {
+		return Outcome{}, err
+	}
 	l.usedNetwork = true
 	if err := errors.Join(makeOverlay(l.netCache.dir), makeOverlay(l.netGomod.dir)); err != nil {
 		return Outcome{}, err
@@ -280,7 +291,13 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	}
 	out.Replaced = replaced
 	if mergeErr == nil {
-		mergeErr = l.absorb(sub)
+		var before Changes
+		if before, mergeErr = l.changed(context.Background(), true); mergeErr == nil {
+			mergeErr = errors.Join(l.dropRemoved(sub), l.absorb(sub))
+		}
+		if mergeErr == nil {
+			mergeErr = l.noteBrought(sub, before)
+		}
 	}
 	if mergeErr != nil {
 		l.gone = true
