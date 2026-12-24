@@ -36,7 +36,9 @@ func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.
 	if !ok || cfg.Yes {
 		return interaction.Answer{Choice: interaction.ChoiceReject}, nil
 	}
+	from := time.Now()
 	a, err := asker.AskQuestion(ctx, q)
+	cfg.asked.since(from)
 	if ctx.Err() != nil {
 		return a, ctx.Err()
 	}
@@ -49,6 +51,18 @@ func (cfg Config) ask(ctx context.Context, q interaction.Question) (interaction.
 func (cfg Config) canAsk() bool {
 	_, ok := cfg.Confirmer.(QuestionAsker)
 	return ok && !cfg.Yes
+}
+
+// CanAsk reports whether somebody can answer a question of the sandbox. A
+// frontend that can be without a user has a CanAnswer method.
+func CanAsk(c Confirmer) bool {
+	if _, ok := c.(QuestionAsker); !ok {
+		return false
+	}
+	if a, ok := c.(interface{ CanAnswer() bool }); ok {
+		return a.CanAnswer()
+	}
+	return true
 }
 
 // accessQuestion is what the user must agree to before the command runs.
@@ -240,6 +254,13 @@ func projectPath(guard *safety.Guard, path string) string {
 // the files outside the plan, then one short list of what was not kept. A
 // stopped turn asks nothing and keeps nothing more.
 func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
+	if cfg.TryFirst {
+		// Run asked already. What is left are git settings of a git command.
+		if list := cfg.Box.Summary(); list != "" {
+			sinkWarnLine(cfg, list)
+		}
+		return nil
+	}
 	if cfg.Box.Off() {
 		return nil
 	}
