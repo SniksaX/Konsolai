@@ -376,6 +376,9 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 		in := bufio.NewReader(tty)
 		read = func(prompt string) (string, error) { return readPromptLine(ctx, prompt, in, out) }
 	}
+	if len(q.Options) == 0 {
+		return i.askReview(q, out, read)
+	}
 	short, cut := keepFilesBlock(q, keepGroupLines)
 	prompt := keepFilesPrompt
 	if cut {
