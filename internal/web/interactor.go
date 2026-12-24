@@ -131,7 +131,7 @@ func (lt *liveTurn) dropQuestion(id string) {
 	for i := range lt.frames {
 		if lt.frames[i].id == p.frame {
 			gone := *p
-			gone.q.Title, gone.q.Detail, gone.q.Options = redact.String(p.q.Title), "", nil
+			gone.q.Title, gone.q.Detail, gone.q.Diff, gone.q.Options = redact.String(p.q.Title), "", "", nil
 			payload, _ := json.Marshal(questionFields(&gone))
 			lt.frames[i].data = questionFrame(payload)
 		}
