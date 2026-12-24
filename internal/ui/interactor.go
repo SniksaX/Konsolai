@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
@@ -362,9 +363,13 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 		out = os.Stderr
 	}
 	read := func(prompt string) (string, error) { return i.promptLine(ctx, prompt) }
+	// from is the terminal, when lines are read from it without an editor.
+	var from *os.File
 	if i.lineReader() != nil {
 		PauseLive()
 		defer ResumeLive()
+	} else if i.opts.In == nil && CanReadPromptAnswer() {
+		from = os.Stdin
 	} else if i.opts.In == nil && !CanReadPromptAnswer() {
 		// Piped stdin is context for the model; the user can still answer on the
 		// terminal, as for the other questions.
@@ -373,11 +378,20 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 			return interaction.Answer{}, io.EOF
 		}
 		defer tty.Close()
+		from = tty
 		in := bufio.NewReader(tty)
 		read = func(prompt string) (string, error) { return readPromptLine(ctx, prompt, in, out) }
 	}
 	if len(q.Options) == 0 {
-		return i.askReview(q, out, read)
+		if from == nil {
+			return i.askReview(ctx, q, out, read, nil)
+		}
+		// Only what is typed after the question counts.
+		drain(from, 0)
+		if from == os.Stdin && i.in != nil {
+			_, _ = i.in.Discard(i.in.Buffered())
+		}
+		return i.askReview(ctx, q, out, read, func() string { return drain(from, 50*time.Millisecond) })
 	}
 	short, cut := keepFilesBlock(q, keepGroupLines)
 	prompt := keepFilesPrompt
@@ -414,6 +428,12 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 // for the next question, so no "all" is offered here.
 func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	if q.Kind == interaction.SensitiveWrite {
+		if i.opts.In == nil && currentKeyReader() == nil {
+			if f, done := terminalInput(); f != nil {
+				drain(f, 0) // a line pasted earlier is no answer
+				done()
+			}
+		}
 		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err
