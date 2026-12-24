@@ -1,0 +1,11 @@
+
+  › KONSOLAI
+
+  slug-demo         main, clean
+  deepseek-flash    remote, online
+  Sandbox on        tries first in a sealed copy, asks you
+                    at the end
+  Memory offline    the database does not answer
+
+  / commands     @ files     ! shell     ? help
+
