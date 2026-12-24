@@ -3,6 +3,7 @@ package turn
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
@@ -49,6 +50,45 @@ func MCPRootsOutsideWorkspace(profile config.Config, workspace string) []string 
 	return out
 }
 
+// rootsShown remembers the servers whose root the user already knows. It is nil
+// until a start screen has told so: then every turn gives its notices.
+var rootsShown struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+// MarkMCPRootsShown says that the user has seen on the start screen that these
+// servers are rooted outside workspace. From then on this process gives the
+// notice only for a server, a root or a workspace that is new, once each.
+func MarkMCPRootsShown(profile config.Config, workspace string, names []string) {
+	rootsShown.mu.Lock()
+	defer rootsShown.mu.Unlock()
+	if rootsShown.seen == nil {
+		rootsShown.seen = map[string]bool{}
+	}
+	for _, name := range names {
+		rootsShown.seen[mcpRootKey(profile, workspace, name)] = true
+	}
+}
+
+func mcpRootKey(profile config.Config, workspace, name string) string {
+	server, _ := profile.MCPServer(name)
+	return strings.Join(append([]string{canonicalWorkspace(workspace), name}, tools.MCPServerRoots(server)...), "\x00")
+}
+
+// mcpRootNoticeDue reports whether a turn still has to say it.
+func mcpRootNoticeDue(profile config.Config, workspace, name string) bool {
+	rootsShown.mu.Lock()
+	defer rootsShown.mu.Unlock()
+	if rootsShown.seen == nil {
+		return true
+	}
+	key := mcpRootKey(profile, workspace, name)
+	due := !rootsShown.seen[key]
+	rootsShown.seen[key] = true
+	return due
+}
+
 // warnMCPRootsOutside emits the one trace line and one muted Work notice per
 // outside-rooted server, once at turn start.
 func (r *Runner) warnMCPRootsOutside(workspace string) {
@@ -57,7 +97,7 @@ func (r *Runner) warnMCPRootsOutside(workspace string) {
 	}
 	for _, name := range MCPRootsOutsideWorkspace(r.Profile, workspace) {
 		text := strings.Replace(mcpRootOutsideText, "%s", name, 1)
-		if r.Sink != nil {
+		if r.Sink != nil && mcpRootNoticeDue(r.Profile, workspace, name) {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: text})
 		}
 		trace.Info("mcp", "root outside project", "server", name, "workspace", workspace)
