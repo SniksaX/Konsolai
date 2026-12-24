@@ -246,19 +246,16 @@ func (l *layer) resetWork() error {
 	return nil
 }
 
-// fingerprint identifies one version of a project file.
-type fingerprint struct {
-	exists           bool
-	dev, ino         uint64
-	size, mtim, ctim int64
-}
-
 func fingerprintFrom(fi os.FileInfo) fingerprint {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fingerprint{}
 	}
 	return fingerprint{true, uint64(st.Dev), st.Ino, st.Size, syscall.TimespecToNsec(st.Mtim), syscall.TimespecToNsec(st.Ctim)}
+}
+
+func fingerprintAt(st *unix.Stat_t) fingerprint {
+	return fingerprint{true, uint64(st.Dev), st.Ino, st.Size, unix.TimespecToNsec(st.Mtim), unix.TimespecToNsec(st.Ctim)}
 }
 
 func (l *layer) fingerprintOf(rel string) fingerprint {
