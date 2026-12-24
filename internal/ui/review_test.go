@@ -55,14 +55,36 @@ func TestReviewPrompt(t *testing.T) {
 				t.Errorf("the question misses %q:\n%s", want, out.String())
 			}
 		}
-		if strings.Contains((*prompts)[0], "[g]") != tc.goOn {
-			t.Errorf("prompt %q", (*prompts)[0])
+		choices, prompt := "[y] keep all, [c] change something, [n] keep nothing\n", "choice [y/c/n]: "
+		if tc.goOn {
+			choices, prompt = "[y] keep all, [c] change something, [g] go on, [n] keep nothing\n", "choice [y/c/g/n]: "
+		}
+		if (*prompts)[0] != prompt {
+			t.Errorf("prompt %q, want %q", (*prompts)[0], prompt)
+		}
+		// Once for each time it asks, first right under the question.
+		if asked := strings.Count(strings.Join(*prompts, ""), prompt); strings.Count(out.String(), choices) != asked || !strings.Contains(out.String(), "+1 -0\n"+choices) {
+			t.Errorf("%q: the choices are not there %d times:\n%s", tc.lines, asked, out.String())
 		}
 	}
 	read, _ := scriptedLines()
 	i := NewInteractor(InteractorOptions{LineReader: read, Err: &bytes.Buffer{}})
 	if got, err := i.AskQuestion(context.Background(), reviewQuestion(false)); err == nil && got.Choice == interaction.ChoiceApprove {
 		t.Errorf("Ctrl+C kept files: %+v", got)
+	}
+}
+
+// Without an editor the prompt goes to the same stream as the choices.
+func TestReviewChoicesWithoutEditor(t *testing.T) {
+	var out bytes.Buffer
+	i := NewInteractor(InteractorOptions{In: strings.NewReader("what\nc\n\nn\n"), Err: &out})
+	got, err := i.AskQuestion(context.Background(), reviewQuestion(false))
+	if err != nil || got.Choice != interaction.ChoiceReject {
+		t.Errorf("%+v %v", got, err)
+	}
+	const ask = "[y] keep all, [c] change something, [n] keep nothing\nchoice [y/c/n]: "
+	if _, asked, _ := strings.Cut(out.String(), "? Keep these changes? 1 file, +1 -0\n"); asked != ask+ask+reviewTextPrompt+ask {
+		t.Errorf("after the question:\n%s", asked)
 	}
 }
 
@@ -232,7 +254,7 @@ func atTerminal(t *testing.T, steps ...[2]string) (*Interactor, *typist) {
 // Every line of a paste belongs to the text, and none answers a question that
 // the user has not seen.
 func TestPasteAtTheReview(t *testing.T) {
-	const menu = "keep nothing: "
+	const menu = "choice [y/c/n]: "
 	i, u := atTerminal(t, [2]string{menu, "c\n"}, [2]string{"goes back): ", "please also\ny\nhandle\x07 this"}, [2]string{menu, "n\n"})
 	got, err := i.AskQuestion(context.Background(), reviewQuestion(false))
 	if err != nil || got.Choice != interaction.ChoiceChange || got.Text != "please also\ny\nhandle this" {
