@@ -419,3 +419,50 @@ func TestWithoutALayer(t *testing.T) {
 		}
 	}
 }
+
+// linked has a new .bin whose links wait until the held file has its answer.
+type linked struct {
+	*fakeLayer
+	calls []map[string]string
+}
+
+func (l *linked) KeepLeftovers(ctx context.Context, names []string, r sandbox.KeepRequest) (sandbox.Report, error) {
+	l.calls = append(l.calls, r.Approved)
+	if r.Approved == nil {
+		return sandbox.Report{Held: []sandbox.Held{{Change: sandbox.Change{Path: "node_modules/a/run.sh", Approval: "v1"}, Reason: "it runs code"}}, Waiting: []string{"node_modules/.bin"}}, nil
+	}
+	return sandbox.Report{Links: []sandbox.Refusal{{Path: "node_modules/.bin/a", Reason: "its target is not kept: node_modules/a/run.sh"}}}, nil
+}
+
+// Links to other packages are kept after the last answer, also after a no. The
+// question counts them, and the list at the end names those that were left out.
+func TestLinksWaitForTheLastAnswer(t *testing.T) {
+	for name, stop := range map[string]bool{"no": false, "the turn stops": true} {
+		t.Run(name, func(t *testing.T) {
+			l := &linked{fakeLayer: &fakeLayer{staged: map[string]sandbox.Entry{"node_modules/.bin": {Path: "node_modules/.bin", Kind: sandbox.Folder, Files: 3, Links: 2}}}}
+			b := New(Options{Open: func() (sandbox.Layer, error) { return l, nil }})
+			a := asker(false, interaction.Answer{Choice: interaction.ChoiceApprove})
+			ask := a.Asker
+			if stop {
+				ask.Approve = func(string, string) (bool, error) { return false, context.Canceled }
+			}
+			_, err := b.Settle(context.Background(), ask, Normal)
+			if stop {
+				if !errors.Is(err, context.Canceled) || !strings.Contains(b.Summary(), "node_modules/.bin (the turn was stopped)") {
+					t.Errorf("%v\n%s", err, b.Summary())
+				}
+				return
+			}
+			if err != nil || len(l.calls) != 2 || l.calls[1] == nil {
+				t.Errorf("%v %v", err, l.calls)
+			}
+			if s := b.Summary(); !strings.Contains(s, "links to other packages that were left out:\n  node_modules/.bin/a (its target is not kept: node_modules/a/run.sh)") {
+				t.Error(s)
+			}
+			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
+				!strings.Contains(q.Detail, "Among them: 2 links to other packages in node_modules.") {
+				t.Errorf("%+v", q)
+			}
+		})
+	}
+}
