@@ -43,6 +43,7 @@ const tryFirstRules = `You work in a sandbox copy of the project. Nothing you ch
 So do not ask for permission and do not wait: start at once, run the project's own tests, build or linter, read what fails, fix it, and run them again.
 In a larger task, say in one or two sentences what you will do, in the same message as your first tool call.
 MCP servers and background agents see the project without your changes.
+A command with network sees them only when you name them. To add a dependency, call run_shell with needs "network" and list in files the changed files that the command reads or writes, such as package.json and package-lock.json. The user is asked every time. A check with network counts only when it got all your changes.
 Do not change a test only to make it pass. If a test is wrong, say so in the summary.
 Do not commit: the user can ask for that after keeping the changes.
 In finish, set check to the one command that shows best that the result works, exactly as you ran it with run_shell and without network. Run it as one plain command or a chain with && only: after a pipe, a semicolon or ||, or inside if, the exit code does not show whether it passed, and it does not count. It runs again before the user decides. Say in the summary only what you saw; the user sees the result of that run.`
@@ -119,7 +120,7 @@ func (s *runState) sameFailure(folder, cmd, output string) int {
 	if s.fails == nil {
 		s.fails = map[string]int{}
 	}
-	key := folder + "\x00" + strings.Join(strings.Fields(cmd), " ") + "\x00" + sameResult(output)
+	key := folder + "\x00" + foldSpace(cmd) + "\x00" + sameResult(output)
 	s.fails[key]++
 	return s.fails[key]
 }
