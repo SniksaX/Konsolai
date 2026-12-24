@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
 type Decision int
@@ -23,6 +25,9 @@ type Prompter struct {
 	out         io.Writer
 	autoApprove bool
 	approveAll  bool
+	// about is the question that the next prompt draws, when there is more of it
+	// than a summary and a preview.
+	about *interaction.Question
 }
 
 func OpenPrompter(autoApprove bool) (*Prompter, error) {
@@ -47,7 +52,7 @@ func (p *Prompter) Confirm(summary, preview string) (Decision, string, error) {
 // turn" question. Like ConfirmSensitive it NEVER auto-answers: approve-all and
 // autoApprove (--yes) are both ignored.
 func (p *Prompter) ConfirmRunWritten(summary, preview string) (Decision, string, error) {
-	return p.prompt(summary, preview)
+	return p.promptWith(interaction.RunWrittenFile, summary, preview, true)
 }
 
 // ConfirmSensitive asks the separate "this file runs code later" question. It
@@ -55,7 +60,7 @@ func (p *Prompter) ConfirmRunWritten(summary, preview string) (Decision, string,
 // are both ignored, so a frontend cannot skip the explicit prompt. The core
 // treats this as the never-auto-approvable code-running question.
 func (p *Prompter) ConfirmSensitive(summary, preview string) (Decision, string, error) {
-	return p.prompt(summary, preview)
+	return p.promptWith(interaction.SensitiveWrite, summary, preview, true)
 }
 
 func (p *Prompter) writer() io.Writer {
@@ -95,12 +100,17 @@ func (p *Prompter) confirm(summary, preview string, force bool) (Decision, strin
 	if p.autoApprove || (!force && p.approveAll) {
 		return Approve, "", nil
 	}
-	return p.prompt(summary, preview)
+	kind := interaction.ConfirmAction
+	if force {
+		kind = interaction.OutsidePlan
+	}
+	return p.promptWith(kind, summary, preview, true)
 }
 
-// ShowDiff prints the diffs that belong to the next question.
+// ShowDiff prints the diffs that belong to the next question. In the look they
+// are part of it.
 func (p *Prompter) ShowDiff(text string) {
-	if text == "" {
+	if text == "" || Look() {
 		return
 	}
 	BeforeOutput()
@@ -111,16 +121,19 @@ func (p *Prompter) ShowDiff(text string) {
 // counts for this command only. The preview is a diff or Konsolai's own text,
 // which gets no line numbers.
 func (p *Prompter) ConfirmHostCommand(summary, preview string) (Decision, string, error) {
-	return p.promptWith(summary, preview, false)
+	return p.promptWith(interaction.HostCommand, summary, preview, false)
 }
 
-// prompt renders the historical question and reads one decision. It has no
-// auto-answer path; Confirm/ConfirmForced/ConfirmSensitive decide that first.
-func (p *Prompter) prompt(summary, preview string) (Decision, string, error) {
-	return p.promptWith(summary, preview, true)
-}
-
-func (p *Prompter) promptWith(summary, preview string, all bool) (Decision, string, error) {
+// promptWith renders the question and reads one decision. It has no auto-answer
+// path; Confirm/ConfirmForced/ConfirmSensitive decide that first.
+func (p *Prompter) promptWith(kind interaction.Kind, summary, preview string, all bool) (Decision, string, error) {
+	if Look() {
+		q := interaction.Question{Kind: kind, Title: summary, Detail: preview}
+		if p.about != nil {
+			q = *p.about
+		}
+		return p.promptFrame(q, all)
+	}
 	options, hint := PromptOptions(), "answer y, n, a or q"
 	if !all {
 		options, hint = promptOptionsWithoutAll(), "answer y, n or q"
