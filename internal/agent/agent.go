@@ -301,6 +301,17 @@ type Config struct {
 	// Box is the turn's sandbox, the one run_shell uses. nil means commands run
 	// on the host.
 	Box *staging.Box
+	// TryFirst lets the model work in the sandbox without a plan. The user
+	// decides at the end, see review.
+	TryFirst bool
+	// WorkLimit ends a round of a try-first turn after this much time of the
+	// model and the tools.
+	WorkLimit time.Duration
+	// CheckLimit is how long the last check of a try-first turn may run.
+	CheckLimit time.Duration
+	// Git says that the project is a git repository.
+	Git   bool
+	asked *asked
 	// Yes is the --yes flag alone: AutoApprove is also set by the all_safe
 	// approval mode, where a user is there to answer.
 	Yes               bool
@@ -366,6 +377,15 @@ type Stats struct {
 	MaxStep          time.Duration
 	Pricing          Pricing
 	Serving          Model
+	// Questions counts what the user was asked, and AnswerTime is how long the
+	// answers took.
+	Questions  int
+	AnswerTime time.Duration
+	// Outcome says what became of the changes of a try-first turn, Kept how many
+	// files reached the project, and Check how the last check ended.
+	Outcome string
+	Kept    int
+	Check   string
 	// LastCheck is the turn's last command that checked something (see
 	// safety.IsCheck), or nil when nothing did since the last change.
 	LastCheck *CheckRun
@@ -474,6 +494,15 @@ type runState struct {
 	shellOK map[string]int
 	// kept maps files that commands changed in the project to their names.
 	kept map[string]string
+	// The rest is for a try-first turn. runs are its commands, and check is the
+	// one that finish named. acted is set once something may have changed.
+	runs  []commandRun
+	check string
+	acted bool
+	// fails counts equal failures of the same command.
+	fails map[string]int
+	// work is the time of the model and the tools in this round.
+	work time.Duration
 }
 
 // toolChoiceFor is the tool_choice value for a forced tool call. Auto mode
@@ -503,7 +532,42 @@ func (cfg Config) planNudgeNeeded() bool {
 	return cfg.Client != nil && cfg.Client.ForcedToolChoiceDisabled()
 }
 
-func Run(ctx context.Context, cfg Config, systemContext, task string) error {
+func newRunState(cfg Config) *runState {
+	return &runState{
+		written:      make(map[string]string),
+		kept:         make(map[string]string),
+		seenFail:     make(map[string]struct{}),
+		shellOK:      make(map[string]int),
+		seenRead:     make(map[string]struct{}),
+		planApproved: cfg.ResumePlan,
+		planFiles:    cfg.PlanFiles,
+		planCmds:     cfg.PlanCmds,
+		planText:     cfg.PlanText,
+	}
+}
+
+// endStats reports the stats of the whole turn once.
+func (cfg Config) endStats(c *carry) {
+	if c.state == nil {
+		return
+	}
+	c.st.Questions, c.st.AnswerTime = cfg.asked.n, cfg.asked.took
+	if cfg.Stats != nil {
+		*cfg.Stats = c.st
+	}
+	intent := cfg.Intent
+	if intent == "" {
+		intent = "act"
+	}
+	showSummary := !c.state.skipSummary && !cfg.HideStats && (cfg.Intent != "" || cfg.Err != nil)
+	if cfg.Sink != nil && (cfg.Trace || showSummary) {
+		cfg.Sink.Emit(event.StatsReady{Stats: EventStats(c.st, intent)})
+	}
+}
+
+// steps runs one round of a turn: until the model finishes or a limit ends it.
+func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) error {
+	task := c.task
 	prompt := cfg.Prompt
 	if prompt == "" {
 		prompt = ActPrompt
@@ -519,34 +583,40 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	if _, err := cfg.Client.ResolveModel(ctx); err != nil {
 		return err
 	}
-	msgs := []llm.Message{
-		{Role: llm.RoleSystem, Content: prompt + "\n\n" + systemContext},
+	msgs, userIdx := c.msgs, c.userIdx
+	if c.state == nil {
+		msgs = []llm.Message{
+			{Role: llm.RoleSystem, Content: prompt + "\n\n" + systemContext},
+		}
+		msgs = append(msgs, cfg.History...)
+		userMsg := llm.Message{Role: llm.RoleUser, Content: task}
+		msgs = append(msgs, userMsg)
+		userIdx = len(msgs) - 1
+		storedUser := userMsg
+		if strings.TrimSpace(cfg.StoredTask) != "" {
+			storedUser.Content = cfg.StoredTask
+		}
+		_ = rec.Message(ctx, storedUser)
 	}
-	msgs = append(msgs, cfg.History...)
-	userMsg := llm.Message{Role: llm.RoleUser, Content: task}
-	msgs = append(msgs, userMsg)
-	userIdx := len(msgs) - 1
-	storedUser := userMsg
-	if strings.TrimSpace(cfg.StoredTask) != "" {
-		storedUser.Content = cfg.StoredTask
-	}
-	_ = rec.Message(ctx, storedUser)
 	// If the step ends early (interrupt, abort, rejected, final call), the last
 	// assistant tool_calls message may not have all its replies. Record them so
 	// the stored history stays valid for a resume. The closure reads the final
 	// msgs value, which grows as the loop appends.
-	defer func() { RecordMissingToolReplies(ctx, rec, msgs) }()
+	defer func() {
+		RecordMissingToolReplies(ctx, rec, msgs)
+		c.msgs, c.userIdx, c.tools = append(msgs, llm.MissingToolReplies(msgs)...), userIdx, cfg.Tools
+	}()
+	if c.tools != nil {
+		cfg.Tools = c.tools // with what this turn discovered
+	}
 	specs := cfg.Tools.Specs()
-	state := &runState{
-		written:      make(map[string]string),
-		kept:         make(map[string]string),
-		seenFail:     make(map[string]struct{}),
-		shellOK:      make(map[string]int),
-		seenRead:     make(map[string]struct{}),
-		planApproved: cfg.ResumePlan,
-		planFiles:    cfg.PlanFiles,
-		planCmds:     cfg.PlanCmds,
-		planText:     cfg.PlanText,
+	state := c.state
+	if state == nil {
+		state = newRunState(cfg)
+		c.state = state
+		c.st = Stats{Pricing: cfg.Pricing, Serving: cfg.Serving, RouterTime: cfg.RouterTime}
+	} else {
+		state.nextRound()
 	}
 	if state.planApproved && cfg.Guard != nil {
 		cfg.Guard.AllowPlanFiles(state.planFiles)
@@ -554,23 +624,12 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	if state.planApproved {
 		cfg.Box.SetPlan(state.planFiles)
 	}
-	st := Stats{Pricing: cfg.Pricing, Serving: cfg.Serving}
-	st.RouterTime = cfg.RouterTime
-	defer func() {
-		if cfg.Stats != nil {
-			*cfg.Stats = st
-		}
-		intent := cfg.Intent
-		if intent == "" {
-			intent = "act"
-		}
-		showSummary := !state.skipSummary && !cfg.HideStats && (cfg.Intent != "" || cfg.Err != nil)
-		if cfg.Sink != nil && (cfg.Trace || showSummary) {
-			cfg.Sink.Emit(event.StatsReady{Stats: EventStats(st, intent)})
-		}
-	}()
+	st := &c.st
 
 	for step := 0; step < analysisLimit(cfg, state.sourceReads); step++ {
+		if cfg.TryFirst && cfg.WorkLimit > 0 && state.work >= cfg.WorkLimit {
+			return ErrWorkTime
+		}
 		if cfg.PendingMessages != nil {
 			for _, text := range cfg.PendingMessages() {
 				if strings.TrimSpace(text) == "" {
@@ -589,6 +648,10 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			}
 		}
 		think := cfg.ThinkingPolicy.enabled(state.planApproved, state.shellFail, state.consecFail)
+		if cfg.TryFirst && cfg.ThinkingPolicy != ThinkOff {
+			// There is no plan step to think in: the first step takes its place.
+			think = think || step == 0 || state.shellFail || state.consecFail >= 2
+		}
 		if cfg.ThinkingPolicy == ThinkPlanStep && state.planRejected && !state.planApproved {
 			think = true
 		}
@@ -818,6 +881,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		}
 		st.Steps++
 		st.noteModel(modelElapsed)
+		state.work += modelElapsed
 		st.PromptTokens += usage.PromptTokens
 		st.CompletionTokens += usage.CompletionTokens
 		st.ReasoningTokens += usage.ReasoningTokens
@@ -845,6 +909,14 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				// locked behind the plan, so nudge once to call propose_plan.
 				state.changeNudged = true
 				nudge := llm.Message{Role: llm.RoleSystem, Content: PlanUnlockNote}
+				msgs = append(msgs, nudge)
+				_ = rec.Message(ctx, nudge)
+				continue
+			}
+			if cfg.TryFirst && !state.acted && !state.changeNudged {
+				// The model described the work instead of doing it.
+				state.changeNudged = true
+				nudge := llm.Message{Role: llm.RoleSystem, Content: startNote}
 				msgs = append(msgs, nudge)
 				_ = rec.Message(ctx, nudge)
 				continue
@@ -895,12 +967,18 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		lastReadOnly := -1
 		hadLiveOut := false
 		stepProgress := false
+		sameFails := 0
 		for _, call := range msg.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if why := cfg.Box.Lost(); cfg.TryFirst && why != "" {
+				return fmt.Errorf("%w: %s", ErrSandboxLost, why)
+			}
 			if call.Function.Name == ClarifyToolName {
+				from := time.Now()
 				tm, cerr := runClarify(ctx, cfg, state, rec, call)
+				cfg.asked.since(from)
 				if cerr != nil {
 					return cerr
 				}
@@ -1030,6 +1108,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if kind == tools.Mutating {
 				if scope, ok := action.(tools.WriteScope); ok {
 					targets, filesystemLike := scope.WriteTargets()
+					if cfg.TryFirst && filesystemLike && insideProject(targets, cfg.Guard) {
+						emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: mcpWaitsReason})
+						st.Rejects++
+						tm := llm.Message{Role: llm.RoleTool, Content: "error: " + mcpWaitsReason, ToolCallID: call.ID}
+						msgs = append(msgs, tm)
+						_ = rec.Message(ctx, tm)
+						_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: "invalid", IsError: true, Output: tm.Content, ToolCallID: call.ID})
+						continue
+					}
 					if _, display := outsideProjectTarget(targets, cfg.Guard); display != "" {
 						if filesystemLike {
 							reason := writeOutsideReason(display)
@@ -1135,7 +1222,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					access = "" // answered below without running
 				}
 			}
-			if access != "" || !inPlanHit && kind != tools.ReadOnly && kind != tools.Final {
+			if access != "" || !inPlanHit && kind != tools.ReadOnly && kind != tools.Final && !cfg.waits(action) {
 				_, isCmd := commandOf(action)
 				if access == "" && outside && state.approvedAll && isCmd && !cfg.AutoApprove && writeOutsideDisplay == "" {
 					approvedAll = true
@@ -1174,6 +1261,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							Choices: []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceReject, interaction.ChoiceApproveAll, interaction.ChoiceQuit},
 						}})
 					}
+					from := time.Now()
 					if access != "" {
 						// The question about what leaves the sandbox stands for the
 						// ordinary one, and no earlier "yes for all" answers it.
@@ -1208,6 +1296,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 							sinkWarnCall(cfg, summary)
 						}
 						d, reason, err = cfg.Confirmer.Confirm(summary, preview)
+					}
+					if access == "" && (!cfg.AutoApprove || writeOutsideDisplay != "") {
+						cfg.asked.since(from) // cfg.ask counts the others
 					}
 					if err != nil {
 						return err
@@ -1345,7 +1436,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				// no longer offered this turn.
 				state.clarifyClosed = true
 			}
-			start := time.Now()
+			start, waited := time.Now(), cfg.asked.time()
 			if _, ok := action.(interface{ MCPServer() string }); ok {
 				st.MCPCalls++
 			}
@@ -1376,7 +1467,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					if strings.TrimSpace(preview) == "" {
 						preview = ""
 					}
+					from := time.Now()
 					d, rejectReason, derr := confirmSensitive(cfg.Confirmer, summary, preview)
+					cfg.asked.since(from)
 					if derr != nil {
 						return derr
 					}
@@ -1401,7 +1494,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
 					cwd := actionCwd(action, cfg.Guard)
 					if target, written := writtenRunTarget(cfg.Guard, state.written, cmdAction.PlanCommand(), cwd); written {
+						from := time.Now()
 						d, derr := confirmWrittenRun(cfg, target, cmdAction.PlanCommand())
+						cfg.asked.since(from)
 						if derr != nil {
 							return derr
 						}
@@ -1477,6 +1572,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				cfg, specs = retireExhausted(cfg, specs, call.Function.Name, tool)
 			}
 			st.ToolTime += elapsed
+			state.work += elapsed - (cfg.asked.time() - waited)
 			if err != nil {
 				if ctx.Err() != nil {
 					return err
@@ -1495,6 +1591,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				ExitCode: result.ExitCode, Output: result.Output,
 			})
 			if call.Function.Name == "run_shell" && result.ExitCode != nil {
+				cfg.noteRun(ctx, state, action, result)
 				if cmd, ok := commandOf(action); ok {
 					if safety.IsCheck(cmd) {
 						st.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *result.ExitCode, Step: st.Steps}
@@ -1524,6 +1621,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				clear(state.shellOK)
 				clear(state.seenRead)
 				st.LastCheck = nil
+				state.acted = true
 			}
 			if result.Change != nil {
 				change := *result.Change
@@ -1535,7 +1633,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					recordWrittenFile(cfg.Guard, state, result.Change.Path)
 				}
 			}
-			if call.Function.Name == "run_shell" && !result.IsError {
+			if call.Function.Name == "run_shell" && !result.IsError && !cfg.waits(action) {
 				if cmdAction, ok := action.(interface{ PlanCommand() string }); ok {
 					recordShellWrites(cfg.Guard, state, cmdAction.PlanCommand(), actionCwd(action, cfg.Guard))
 				}
@@ -1577,6 +1675,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				}
 			}
 			if result.Final {
+				state.check = result.Check
 				text := trimLeadingBlanks(result.Output)
 				if strings.TrimSpace(text) == "" {
 					return ErrNoAnswer
@@ -1631,7 +1730,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 					state.serviceHintAsked = true
 					if asker, ok := cfg.Confirmer.(ServiceHintConfirmer); ok {
 						cmd, _ := commandOf(action)
+						from := time.Now()
 						hint, herr := asker.ConfirmServiceHint(cmd, hostPort)
+						cfg.asked.since(from)
 						if herr != nil {
 							return herr
 						}
@@ -1676,7 +1777,17 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				sum := sha256.Sum256([]byte(result.Output))
 				key := call.Function.Name + call.Function.Arguments + string(sum[:])
 				_, mcpCall := tool.(tools.MCPBacked)
-				if _, dup := state.seenFail[key]; dup {
+				if cfg.TryFirst && call.Function.Name == "run_shell" && result.ExitCode != nil {
+					// After an edit the same failure is news, so it is counted, up
+					// to a limit. A missing network is no failure of the work.
+					cmd, _ := commandOf(action)
+					if !strings.Contains(result.Output, tools.OfflineNote) {
+						sameFails = max(sameFails, state.sameFailure(cmd, result.Output))
+					}
+					if sameFails >= sameFailNote {
+						content += fmt.Sprintf("\n\nnote: this command failed %d times with the same result. Change the approach. After %d times the turn stops.", sameFails, sameFailStop)
+					}
+				} else if _, dup := state.seenFail[key]; dup {
 					content += "\n\nnote: this exact call already failed with identical output. Do not retry it; inspect files or change approach."
 				} else {
 					state.seenFail[key] = struct{}{}
@@ -1704,6 +1815,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 			if call.Function.Name == "run_shell" && result.IsError {
 				state.shellFail = true
 			}
+		}
+		if sameFails >= sameFailStop {
+			return fmt.Errorf("%w %d times", ErrSameFailure, sameFails)
 		}
 		if stepProgress {
 			state.stall = 0
@@ -1746,6 +1860,15 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 		} else if state.exportedDoc {
 			state.docsExportWait = 0
 			state.forceExport = false
+		}
+		if cfg.TryFirst {
+			// Reading is counted until the first change, and never ends the turn.
+			if stepReadOnly > 0 && stepOther == 0 && !state.acted {
+				if state.explore++; state.explore == cfg.ExploreBudget && lastReadOnly >= 0 {
+					msgs[lastReadOnly].Content += "\n\n" + cfg.ExploreNote
+				}
+			}
+			continue
 		}
 		prePlanEvery := !state.planApproved && (cfg.RequirePlan || cfg.Intent == "act" || cfg.Intent == "build")
 		if prePlanEvery && (stepReadOnly > 0 || stepOther > 0) {
@@ -1815,6 +1938,9 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 				fmt.Fprintln(cfg.Out)
 			}
 			emit(cfg, event.AnswerEnded{Text: text, Kind: event.AnswerFinal})
+			final := llm.Message{Role: llm.RoleAssistant, Content: text}
+			msgs = append(msgs, final)
+			_ = rec.Message(ctx, final)
 		}
 	}
 	return ErrMaxSteps
