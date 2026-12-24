@@ -404,8 +404,8 @@ type CheckRun struct {
 func (c *CheckRun) Passed() bool { return c != nil && c.ExitCode == 0 && !c.NoTests }
 
 // noteCheck keeps the last check of the work in LastCheck.
-func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result) {
-	if c := safety.ReadCheck(cmd); c.Runs && c.Shown {
+func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result, oldCode bool) {
+	if c := safety.ReadCheck(cmd); c.Runs && c.Shown && !oldCode {
 		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
 	} else if kind != tools.ReadOnly {
 		s.LastCheck = nil // it may have changed what was checked
@@ -514,6 +514,9 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// before is the state of the waiting files before the last command with
+	// network.
+	before string
 	// fails counts equal failures of the same command.
 	fails map[string]int
 	// work is the time of the model and the tools in this round.
@@ -1405,7 +1408,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			}
 			finish := action.Kind() == tools.Final
 			if f, ok := action.(interface{ CheckCommand() string }); ok && cfg.TryFirst && !state.checkNoted && !state.toolsGone && step < cfg.MaxSteps-2 && cfg.Box.Waiting(ctx) > 0 {
-				if note := plainCheckNote(state.runs, f.CheckCommand()); note != "" {
+				if note := plainCheckNote(state.runs, cfg.namedCheck(f.CheckCommand()), cfg.waitingMark(ctx)); note != "" {
 					// Once: after that the user sees that the check says nothing.
 					state.checkNoted = true
 					tm := llm.Message{Role: llm.RoleTool, Content: note, ToolCallID: call.ID}
@@ -1546,6 +1549,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				}
 			}
 			if !codeRunning {
+				cfg.markBefore(ctx, state, action)
 				liveCtx, flushLive := cfg.toolLiveOutput(tools.WithCallID(ctx, call.ID), call)
 				result, err = action.Run(liveCtx)
 				if errors.Is(err, tools.ErrNeedsAccess) {
@@ -1620,10 +1624,16 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID,
 				ExitCode: result.ExitCode, Output: result.Output,
 			})
-			if call.Function.Name == "run_shell" && result.ExitCode != nil {
+			if call.Function.Name == "run_shell" {
+				if kind != tools.ReadOnly {
+					// It may have changed what a look showed.
+					clear(state.seenRead)
+				}
 				cfg.noteRun(ctx, state, action, result)
+			}
+			if call.Function.Name == "run_shell" && result.ExitCode != nil {
 				if cmd, ok := commandOf(action); ok {
-					st.noteCheck(cmd, kind, result)
+					st.noteCheck(cmd, kind, result, cfg.missedChanges(action))
 					if kind != tools.ReadOnly {
 						// Any other command that is not only a look makes earlier checks
 						// new again: it may have changed files, caches or installed tools.
@@ -1768,7 +1778,16 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						case ServiceHintStop:
 							return ErrAborted
 						case ServiceHintRetry:
+							again, changed := prepareAgain(tool, action, call.Function.Arguments)
+							if changed {
+								const why = "it was not started again, because the files it uses changed since the question"
+								sinkWarnLine(cfg, "· "+oneLine(cmd)+": "+why)
+								result.Output = strings.TrimRight(result.Output, "\n") + "\nnote: the command ran once. The user started the service and wanted it to run again, but " + why + ". Call run_shell again; the user is asked about the new versions"
+								break
+							}
+							action = again
 							liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
+							cfg.markBefore(ctx, state, action)
 							retried, retryErr := action.Run(liveCtx)
 							if flushLive != nil {
 								flushLive()
@@ -1780,19 +1799,19 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if retryErr != nil {
 								result = tools.Result{Output: retryErr.Error(), IsError: true, Meta: retryErr.Error()}
 							}
+							cfg.noteRun(ctx, state, action, result)
 							if result.ExitCode != nil {
-								cfg.noteRun(ctx, state, action, result)
-								st.noteCheck(cmd, kind, result)
+								st.noteCheck(cmd, kind, result, cfg.missedChanges(action))
 							}
-							again, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
+							kept, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
-								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, again)
+								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
 								return kerr
 							}
 							if note != "" {
 								result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
 							}
-							for _, c := range again {
+							for _, c := range kept {
 								cfg.emitFileChanged(changeOf(c))
 							}
 						}
@@ -2071,10 +2090,10 @@ func approvalRefusedReason(typed string) string {
 }
 
 // shellOKKey identifies a run_shell call for the repeated-success rule: the
-// command with its whitespace normalized, and the directory it runs in.
+// command with its whitespace normalized outside quotes, and the directory it runs in.
 func shellOKKey(action tools.Action, g *safety.Guard) string {
 	cmd, _ := commandOf(action)
-	key := strings.Join(strings.Fields(cmd), " ") + "\x00" + actionCwd(action, g)
+	key := foldSpace(cmd) + "\x00" + actionCwd(action, g)
 	if a, ok := action.(interface{ AccessKey() string }); ok {
 		key += "\x00" + a.AccessKey()
 	}
