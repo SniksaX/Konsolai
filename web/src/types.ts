@@ -664,7 +664,7 @@ export type WireEventType =
   | "reasoning_delta"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "question" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
@@ -691,6 +691,7 @@ export interface StreamEventMap {
   readonly reasoning_delta: ReasoningDeltaData;
   readonly plan_progress: PlanProgressData;
   readonly question: QuestionData;
+  readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
 }
