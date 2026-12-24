@@ -33,7 +33,8 @@ const (
 //	dir/view              mount point of the unshare method
 //	dir/low1              its bound project folder
 //	dir/tmp, dir/home     /tmp and the home folder of the box
-//	dir/cache, dir/gomod  caches that end with the layer
+//	dir/cache, dir/gomod        what offline commands add to the caches
+//	dir/netcache, dir/netgomod  what network commands add to them
 //	dir/etc    generated passwd and group files, and one empty file
 type layer struct {
 	e      *engine
@@ -51,11 +52,12 @@ type layer struct {
 	// the turn's layer.
 	network bool
 	above   *layer
-	// The caches, see openCaches. sharedLock is held while a network command
-	// writes to the shared ones.
-	cache, gomod                   overlay
-	shared, gomodShared, gomodReal string
-	sharedLock                     *os.File
+	// recheck is set in a layer that runs a check of that layer again.
+	recheck *layer
+	// The caches, see openCaches. own is "" when another layer has it.
+	cache, gomod, netCache, netGomod    overlay
+	own, shared, gomodShared, gomodReal string
+	usedNetwork                         bool
 	// wipe lists caches that grew too large. cachesDue is when to measure them
 	// again.
 	wipe      []string
@@ -79,6 +81,10 @@ type layer struct {
 	// fetched are the files and folders a network command brought, with the
 	// time of the file system then.
 	fetched map[string]int64
+	// named are files that a file tool wrote, see Stage.
+	named map[string]bool
+	// folders are new folders of recheck's project, each an overlay of its own.
+	folders []overlay
 	// staleWork says the upper folder was edited since the last command.
 	staleWork bool
 }
@@ -99,7 +105,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, fetched: map[string]int64{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, fetched: map[string]int64{}, named: map[string]bool{}}
 	fail := func(err error) (*layer, error) {
 		_ = l.Close()
 		return nil, err
@@ -211,9 +217,10 @@ func (l *layer) Close() error {
 	defer l.mu.Unlock()
 	l.gone = true
 	l.index.stop()
-	err := removeTree(l.dir)
+	err := l.keepCaches()
+	err = errors.Join(err, removeTree(l.dir))
 	for _, dir := range l.wipe {
-		if dir == l.shared && l.sharedLock == nil {
+		if dir == l.shared {
 			lock, lockErr := tryLock(l.shared + ".lock")
 			if lockErr != nil {
 				continue // another Konsolai uses it
@@ -221,13 +228,6 @@ func (l *layer) Close() error {
 			defer lock.Close()
 		}
 		err = errors.Join(err, removeTree(dir))
-	}
-	if l.sharedLock != nil {
-		if l.wipe == nil {
-			err = errors.Join(err, prune(filepath.Join(l.shared, "cache")))
-		}
-		l.sharedLock.Close()
-		l.sharedLock = nil
 	}
 	for _, f := range l.locks {
 		f.Close()
@@ -275,6 +275,10 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 		}
 		l.index = index
 	}
+	started, err := l.clock()
+	if err != nil {
+		return Outcome{}, err
+	}
 	type result struct {
 		out Outcome
 		err error
@@ -289,12 +293,15 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 		done <- result{out, err}
 	}()
 	r := <-done
+	if !l.gone && !c.ReadOnly && !l.network && l.git == nil && l.recheck == nil {
+		l.settleNew(context.WithoutCancel(ctx), started)
+	}
 	return r.out, r.err
 }
 
 // args builds the bubblewrap command line. The descriptors are the ones start
 // passes: 3 status, 4 block, 5 seccomp.
-func (l *layer) args(c Command, overlays []overlay, cacheDir string) []string {
+func (l *layer) args(c Command, overlays []overlay) []string {
 	a := []string{
 		"--unshare-user", "--uid", strconv.Itoa(l.e.uid), "--gid", strconv.Itoa(l.e.gid),
 		"--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
@@ -311,9 +318,6 @@ func (l *layer) args(c Command, overlays []overlay, cacheDir string) []string {
 	a = append(a, "--ro-bind", in("etc/passwd"), "/etc/passwd", "--ro-bind", in("etc/group"), "/etc/group",
 		"--bind", in("tmp"), "/tmp", "--bind", in("tmp"), "/var/tmp", "--dir", "/run",
 		"--bind", in("home"), boxHome)
-	if cacheDir != "" {
-		a = append(a, "--bind", cacheDir, boxCache)
-	}
 	mountAt := func(o overlay) {
 		if l.method != methodOverlay {
 			a = append(a, "--bind", filepath.Join(o.dir, "view"), o.at)
@@ -342,6 +346,9 @@ func (l *layer) args(c Command, overlays []overlay, cacheDir string) []string {
 		a = append(a, "--ro-bind", m.src, m.dst)
 	}
 	mountAt(l.projectOverlay())
+	for _, o := range l.folders {
+		mountAt(o)
+	}
 	for _, h := range l.hidden() {
 		if h.dir {
 			a = append(a, "--tmpfs", h.path)
@@ -421,19 +428,17 @@ shift; cd /
 exec "$@"`
 
 func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
-	overlays, cacheDir, sharedLock, err := l.mounts()
+	overlays, sharedLock, err := l.mounts()
 	if err != nil {
 		return Outcome{}, err
 	}
-	if l.network {
-		l.sharedLock = sharedLock // until Close has removed what must not stay
-	} else if sharedLock != nil {
+	if sharedLock != nil {
 		defer sharedLock.Close()
 	}
-	bin, args := l.e.tools.bwrap, l.args(c, overlays, cacheDir)
+	bin, args := l.e.tools.bwrap, l.args(c, overlays)
 	if l.method == methodUnshare {
 		outer := []string{"--user", "--map-root-user", "--mount", "--", l.e.tools.sh, "-c", unshareScript, "sh", l.e.tools.mount}
-		for _, o := range append(overlays, l.projectOverlay()) {
+		for _, o := range append(append(overlays, l.projectOverlay()), l.folders...) {
 			if len(o.lower) > 0 {
 				outer = append(append(outer, o.dir, strconv.Itoa(len(o.lower))), o.lower...)
 			}
