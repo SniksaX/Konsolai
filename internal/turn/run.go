@@ -892,7 +892,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			return 4, "", tok, true
 		}
 		if errors.Is(err, agent.ErrRejected) || errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrMarkupLeak) {
-			checks := checkRows(lastCheck, lastCheckActions(ctx, mem, sessionID))
+			var stored []store.ActionRow
+			if cfg.Stats == nil {
+				stored = lastCheckActions(ctx, mem, sessionID)
+			}
+			checks := checkRows(lastCheck, stored)
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
 			return 5, "", tok, true
