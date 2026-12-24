@@ -111,6 +111,9 @@ type Result struct {
 	// tools with no process and for old/unknown results). A killed process is a
 	// negative code; a timeout carries the last known code.
 	ExitCode *int
+	// Dropped says that a command with network ran, but that nothing it wrote was
+	// taken. ExitCode is its exit code when that is known.
+	Dropped bool
 	// NoTests says that the output of a shell call shows a test run that
 	// executed no test.
 	NoTests bool
