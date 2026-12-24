@@ -150,16 +150,21 @@ func inEmoji(r []rune, i int) bool {
 // is not this change's.
 func markDiff(text string) (marked, hidden string) {
 	lines := strings.SplitAfter(text, "\n")
+	// The header is told by its place: an added line can start with "++ b/".
+	header := 0
+	if strings.HasPrefix(text, "--- ") {
+		header = 2
+	}
 	var b strings.Builder
 	empty := 0
-	for _, l := range lines {
+	for i, l := range lines {
 		body, end := strings.CutSuffix(l, "\n")
 		sign, rest := "", body
 		if body != "" {
 			sign, rest = body[:1], body[1:]
 		}
 		m, why := markLine(rest)
-		if sign == "+" && !strings.HasPrefix(body, "+++ b/") {
+		if sign == "+" && i >= header {
 			if strings.TrimSpace(rest) == "" {
 				empty++
 			} else {
