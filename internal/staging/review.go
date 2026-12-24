@@ -26,6 +26,16 @@ func (b *Box) Preview(ctx context.Context) (sandbox.Preview, error) {
 	return p, err
 }
 
+// PackageLinks says which links to other packages can be kept with this choice.
+func (b *Box) PackageLinks(ctx context.Context, files, folders []string) (kept []string, left []sandbox.Refusal, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return nil, nil, sandbox.ErrLayerGone
+	}
+	return b.layer.PackageLinks(ctx, files, folders)
+}
+
 // Recheck runs a command again on the chosen files only.
 func (b *Box) Recheck(ctx context.Context, c sandbox.Check) (sandbox.Outcome, []string, error) {
 	b.mu.Lock()
