@@ -45,6 +45,21 @@ func outsideProjectTarget(targets []string, guard *safety.Guard) (target, displa
 	return "", ""
 }
 
+// insideProject reports a target in the project, which is more than the
+// workspace when the user started in a subfolder.
+func insideProject(targets []string, guard *safety.Guard) bool {
+	if guard == nil {
+		return false
+	}
+	root := canonicalPath(guard.Root())
+	for _, target := range targets {
+		if target != "" && pathWithin(root, canonicalPath(target)) {
+			return true
+		}
+	}
+	return false
+}
+
 // displayProjectPath shortens a path under the home directory to ~/..., the
 // form the blocked reason and approval warning use.
 func displayProjectPath(p string) string {
