@@ -389,6 +389,9 @@ func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
 	if list := cfg.Box.Summary(); list != "" {
 		sinkWarnLine(cfg, list)
 	}
+	if note := cfg.Box.StayNote(); note != "" {
+		_ = rec.Message(context.WithoutCancel(ctx), llm.Outcome(note))
+	}
 	if err == nil && end != staging.Stopped && cfg.Box.HeldBack() {
 		err = ErrRefused
 	}
