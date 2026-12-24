@@ -1,0 +1,357 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+
+	"golang.org/x/sys/unix"
+)
+
+// Preview implements Layer.
+func (l *layer) Preview(ctx context.Context) (Preview, error) {
+	var p Preview
+	if err := l.mu.lock(ctx); err != nil {
+		return p, err
+	}
+	defer l.mu.Unlock()
+	if l.gone {
+		return p, ErrLayerGone
+	}
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return p, err
+	}
+	p.Mark = now.Mark
+	all, err := l.scan(ctx, "")
+	if err != nil {
+		return p, err
+	}
+	if all, err = l.wholeFolders(ctx, all); err != nil {
+		return p, err
+	}
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return p, err
+	}
+	defer root.Close()
+	refuse := func(rel, why string) { p.Refused = append(p.Refused, Refusal{rel, why}) }
+	// A command can leave very many files. Those the file tools wrote were
+	// each named by the model.
+	count := map[string]int{}
+	for _, e := range all {
+		if !e.Never && e.Kind != Folder && !l.named[e.Path] {
+			count[topFolder(e.Path)]++
+		}
+	}
+	for top, n := range count {
+		if n > MaxFolderFiles {
+			refuse(top, tooManyFiles(n))
+		}
+	}
+	git := map[string]bool{}
+	used := 0
+	for _, e := range all {
+		if err := ctx.Err(); err != nil {
+			return p, err
+		}
+		switch {
+		case hasGitPart(e.Path):
+			repo := e.Path[:gitPartEnd(e.Path)]
+			if e.Path != repo+"/index" && !git[repo] {
+				git[repo] = true
+				refuse(repo, reasonGit)
+			}
+			continue
+		case e.Kind == Folder:
+			p.Folders = append(p.Folders, e)
+			continue
+		case e.Never:
+			refuse(e.Path, e.Reason)
+			continue
+		case !l.named[e.Path] && count[topFolder(e.Path)] > MaxFolderFiles:
+			continue
+		}
+		var v verdict
+		if e.Kind == Linked {
+			v = l.prepareLink(root, e)
+		} else {
+			v = l.prepare(root, e.Path, KeepRequest{})
+		}
+		if v.write != nil {
+			if used += len(v.write.Before) + len(v.write.After); used > maxKeepBytes {
+				v = verdict{refuse: reasonBudget}
+			}
+		}
+		switch {
+		case v.refuse == reasonConflict:
+			p.Conflicts = append(p.Conflicts, e.Path)
+		case v.refuse != "":
+			refuse(e.Path, v.refuse)
+		case v.write != nil:
+			p.Offers = append(p.Offers, Held{v.write.Change, v.held})
+		}
+	}
+	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
+	sort.Slice(p.Refused, func(i, j int) bool { return p.Refused[i].Path < p.Refused[j].Path })
+	sort.Strings(p.Conflicts)
+	return p, nil
+}
+
+func tooManyFiles(n int) string {
+	return fmt.Sprintf("it has %d changed files; at most %d are kept from a folder that git does not ignore", n, MaxFolderFiles)
+}
+
+// KeepAll implements Layer.
+func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error) {
+	if err := l.mu.lock(ctx); err != nil {
+		return rep, err
+	}
+	defer l.mu.Unlock()
+	if l.gone {
+		return rep, ErrLayerGone
+	}
+	if s.Record == nil {
+		return rep, errNoRecord
+	}
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return rep, err
+	}
+	if now.Mark != s.Mark {
+		return rep, ErrMoved
+	}
+	root, err := os.OpenRoot(l.turn.Project)
+	if err != nil {
+		return rep, err
+	}
+	defer root.Close()
+
+	// Every check, and the slow copies, come before the first write.
+	r := KeepRequest{Record: s.Record, Approved: s.Approved}
+	var files, links []*pending
+	paths := make([]string, 0, len(s.Approved))
+	for rel := range s.Approved {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		kind, _, err := l.look(rel)
+		if err != nil {
+			return rep, err
+		}
+		var v verdict
+		if kind == upLink {
+			v = l.prepareLink(root, Entry{Path: rel, Kind: Linked})
+		} else {
+			v = l.prepare(root, rel, r)
+		}
+		switch {
+		case v.refuse != "":
+			rep.Refused = append(rep.Refused, Refusal{rel, v.refuse})
+		case v.write == nil || v.write.Approval != s.Approved[rel]:
+			rep.Refused = append(rep.Refused, Refusal{rel, "it is not the version you saw"})
+		case kind == upLink:
+			links = append(links, v.write)
+		default:
+			files = append(files, v.write)
+		}
+	}
+	if len(rep.Refused) > 0 {
+		return rep, nil
+	}
+	var folders []*folderCopy
+	defer func() {
+		for _, c := range folders {
+			_ = root.RemoveAll(c.tmp)
+		}
+	}()
+	for _, dir := range s.Folders {
+		c, err := l.copyFolder(ctx, root, dir)
+		if c != nil {
+			folders = append(folders, c)
+		}
+		if ctx.Err() != nil {
+			return rep, ctx.Err()
+		}
+		if err != nil {
+			rep.Refused = append(rep.Refused, Refusal{dir, err.Error()})
+			return rep, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return rep, err
+	}
+
+	// From here on it runs to the end or takes everything back.
+	var done []*pending
+	fail := func(rel string, cause error) (Report, error) {
+		back := takeBack(root, done, s.Record)
+		rep.Kept = nil
+		rep.Refused = append(rep.Refused, Refusal{rel, cause.Error()})
+		return rep, back
+	}
+	for _, p := range append(files, links...) {
+		if p.Link != "" {
+			// Its target may have come with the files before it.
+			if why := l.badLink(p.Path, p.Link); why != "" {
+				return fail(p.Path, errors.New(why))
+			}
+		}
+		if err := s.Record(p.Change); err != nil {
+			return fail(p.Path, fmt.Errorf("its change could not be recorded: %w", err))
+		}
+		err := write(root, p)
+		if err != nil {
+			_ = s.Record(p.reverse())
+			return fail(p.Path, err)
+		}
+		done = append(done, p)
+		rep.Kept = append(rep.Kept, p.Change)
+	}
+	for _, c := range folders {
+		change := c.change()
+		err := s.Record(change)
+		if err == nil {
+			err = root.Rename(c.tmp, c.dir)
+		}
+		if err != nil {
+			for _, d := range folders {
+				if hasString(keptPaths(rep.Kept), d.dir) {
+					err = errors.Join(err, root.Rename(d.dir, d.tmp))
+				}
+			}
+			return fail(c.dir, err)
+		}
+		rep.Kept = append(rep.Kept, change)
+		rep.Refused = append(rep.Refused, c.left...)
+	}
+	folders = nil
+	for _, c := range rep.Kept {
+		if _, refreshErr := l.refresh(c.Path); refreshErr != nil {
+			err = errors.Join(err, refreshErr)
+		}
+	}
+	return rep, err
+}
+
+func keptPaths(list []Change) []string {
+	var out []string
+	for _, c := range list {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+// reverse is the change that undoes p, for the record.
+func (p *pending) reverse() Change {
+	c := Change{Path: p.Path, Existed: !p.Deleted, Before: p.After, After: p.Before, Deleted: !p.Existed, Diff: "taken back: not everything could be copied\n"}
+	if p.Existed {
+		c.AfterHash = hashOf(p.Before)
+	}
+	return c
+}
+
+// takeBack undoes finished writes, the last one first. A file that someone
+// changed in that moment stays, and the error names it.
+func takeBack(root *os.Root, done []*pending, record func(Change) error) (err error) {
+	for i := len(done) - 1; i >= 0; i-- {
+		p := done[i]
+		back := &pending{Change: p.reverse(), mode: p.oldMode}
+		if fi, statErr := root.Lstat(p.Path); statErr == nil {
+			back.fp = fingerprintFrom(fi)
+			if back.fp != p.wrote {
+				err = errors.Join(err, fmt.Errorf("sandbox: %s was changed while it was copied and stays as it is", VisibleName(p.Path)))
+				continue
+			}
+		}
+		if writeErr := write(root, back); writeErr != nil {
+			err = errors.Join(err, fmt.Errorf("sandbox: %s could not be taken back: %w", VisibleName(p.Path), writeErr))
+			continue
+		}
+		_ = record(back.Change)
+		for dir := path.Dir(p.Path); p.newDir != "" && contains(p.newDir, dir); dir = path.Dir(dir) {
+			if root.Remove(dir) != nil {
+				break
+			}
+		}
+	}
+	return err
+}
+
+// Recheck implements Layer.
+func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []string, err error) {
+	if err := l.mu.lock(ctx); err != nil {
+		return out, nil, err
+	}
+	defer l.mu.Unlock()
+	if l.gone {
+		return out, nil, ErrLayerGone
+	}
+	turn := l.turn
+	turn.Throwaway = true
+	sub, err := l.e.open(ctx, turn, l.method, filepath.Dir(l.dir), false)
+	if err != nil {
+		return out, nil, err
+	}
+	defer sub.Close()
+	sub.recheck, sub.extraRO = l, l.extraRO
+	for _, rel := range c.Files {
+		if err := sub.take(l, rel); err != nil {
+			return out, nil, fmt.Errorf("sandbox: %s: %w", VisibleName(rel), err)
+		}
+	}
+	for i, dir := range c.Folders {
+		o := overlay{lower: []string{filepath.Join(l.dir, "up", dir)}, dir: filepath.Join(sub.dir, fmt.Sprintf("folder%d", i)), at: filepath.Join(l.turn.Project, dir)}
+		if err := makeOverlay(o.dir); err != nil {
+			return out, nil, err
+		}
+		sub.folders = append(sub.folders, o)
+	}
+	out, err = sub.Run(ctx, Command{Line: c.Line, Dir: c.Dir, Out: c.Out})
+	if err == nil {
+		moved = sub.index.moved(ctx, l.turn.Project)
+	}
+	return out, moved, err
+}
+
+// take copies one staged path of from into this fresh layer.
+func (l *layer) take(from *layer, rel string) error {
+	kind, _, err := from.look(rel)
+	if err != nil {
+		return err
+	}
+	src, dst := filepath.Join(from.dir, "up", rel), filepath.Join(l.dir, "up", rel)
+	switch kind {
+	case upFile:
+		data, mode, err := from.readUp(rel)
+		if err != nil {
+			return err
+		}
+		return l.put(rel, data, mode)
+	case upLink:
+		target, err := os.Readlink(src)
+		if err == nil {
+			err = l.makeParents(rel)
+		}
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	case upGone:
+		if !l.fingerprintOf(rel).exists {
+			return nil
+		}
+		if err := l.makeParents(rel); err != nil {
+			return err
+		}
+		return unix.Mknod(dst, unix.S_IFCHR, 0) // overlayfs' mark for a deleted file
+	case upNone:
+		return nil
+	}
+	return errNotRegular
+}
