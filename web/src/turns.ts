@@ -177,6 +177,11 @@ function finite(value: unknown): number | null {
  * live tool_output frames: the snapshot names the tool, the frames own the
  * output stream (which is fresher than the snapshot's capped copy).
  */
+/** needsAnswer: the card of the running check waits for nobody. */
+export function needsAnswer(question: Question | null | undefined): boolean {
+  return question !== null && question !== undefined && question.kind !== "check_running";
+}
+
 export function runningToolViews(turn: ActiveTurn, live: LiveState | undefined, now: number): readonly RunningToolView[] {
   const tools: RunningToolView[] = [];
   const seen = new Set<string>();
@@ -192,7 +197,7 @@ export function runningToolViews(turn: ActiveTurn, live: LiveState | undefined, 
       tool: tool.tool,
       summary: tool.summary,
       elapsedMs: liveOutput === undefined ? (finite(tool.elapsed_ms) ?? Math.max(0, now - start)) : Math.max(0, now - start),
-      waitingForAnswer: tool.waiting_for_answer === true || (live?.question?.question_id ?? null) !== null,
+      waitingForAnswer: tool.waiting_for_answer === true || needsAnswer(live?.question),
       output: liveOutput !== undefined ? liveOutput.text : tool.output,
       truncated: liveOutput !== undefined ? liveOutput.truncated : tool.truncated,
     });
@@ -213,7 +218,7 @@ export function runningToolViews(turn: ActiveTurn, live: LiveState | undefined, 
       tool: item.tool,
       summary: item.summary,
       elapsedMs: Math.max(0, now - itemStart),
-      waitingForAnswer: live?.question != null,
+      waitingForAnswer: needsAnswer(live?.question),
       output: liveOutput?.text ?? "",
       truncated: liveOutput?.truncated ?? false,
     });
@@ -251,7 +256,7 @@ export function runningTurnViews(
         0,
         modelState?.elapsedMs ?? serverModel.elapsedMs ?? (start === null ? 0 : now - start),
       ),
-      waitingForAnswer: pendingQuestion !== null || tools.some((tool) => tool.waitingForAnswer),
+      waitingForAnswer: needsAnswer(pendingQuestion) || tools.some((tool) => tool.waitingForAnswer),
       pendingQuestion,
       stopping: stopping.has(turn.turn_id),
       tools,
@@ -278,7 +283,7 @@ export function sessionActivityLabel(
   turn: ActiveTurn | null,
 ): "running" | "waiting for you" | null {
   const question = live?.question ?? turn?.pending_question ?? null;
-  if (question !== null) {
+  if (needsAnswer(question)) {
     return "waiting for you";
   }
   if ((live?.turn ?? null) !== null || turn !== null) {
