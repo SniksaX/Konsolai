@@ -53,10 +53,10 @@ func (t *proposePlanTool) Spec() llm.ToolSpec {
 			Name: "propose_plan",
 			Description: "Propose a plan before mutating edits or before running commands that need approval. " +
 				"Pass a JSON object with summary (string), steps (array of strings), and commands (array of exact shell command lines, one entry per command; put a multi-line script in one entry). " +
-				"Include files (repo-relative paths) when the plan creates or edits files. " +
-				"Omit files when the plan only runs commands and changes no files, for example go build ./..., go vet ./..., and go test ./.... " +
+				"Include files (repo-relative paths) for the files you will write or edit. " +
+				"Omit files when the plan only runs commands, for example go build ./..., go vet ./..., and go test ./.... Never list a file the plan does not change. " +
 				"./... is a real Go package pattern, not a placeholder.",
-			Parameters: WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Required when the plan writes or edits files. Omit when the plan only runs commands and changes no files."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan. A plan that only calls MCP tools lists them here and omits commands and files."}},"required":["summary","steps"]}`),
+			Parameters: WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"What this plan will do."},"steps":{"type":"array","items":{"type":"string"},"description":"Concrete steps. Use the exact command lines when the plan only runs commands."},"files":{"type":"array","items":{"type":"string"},"description":"Repo-relative paths this plan will create or modify. Omit when the plan only runs commands. Never list a file the plan does not change."},"commands":{"type":"array","items":{"type":"string"},"description":"Exact shell command lines this plan will run, one entry per command. Example: go build ./..., go vet ./..., go test ./.... A multi-line script is one entry. Do not use placeholders."},"tools":{"type":"array","items":{"type":"string"},"description":"MCP tools this plan will call, as exposed names (server__tool) or server:tool. A call outside this list is outside the plan. A plan that only calls MCP tools lists them here and omits commands and files."}},"required":["summary","steps"]}`),
 		},
 	}
 }
@@ -101,13 +101,15 @@ func (t *proposePlanTool) Prepare(rawArgs string) (Action, error) {
 	if mcpOnly {
 		cmds = nil
 	}
-	writes := !mcpOnly && planWritesFiles(args.Summary, args.Steps, append(append([]string{}, args.Commands...), cmds...))
-	if writes && len(nonempty(args.Files)) < 1 {
-		return nil, planShapeError("files is required when the plan writes or edits files", rawArgs, args)
-	}
-	if !mcpOnly && !writes && len(cmds) == 0 && len(nonempty(args.Files)) < 1 {
+	// A plan with commands needs no files: what a command changes outside the
+	// plan is asked at the end of the turn. Only a plan without commands is
+	// judged by its words, because its steps can be prose.
+	writes := len(declaredCommands(args)) == 0 && planWritesFiles(args.Summary, args.Steps, cmds)
+	if !mcpOnly && (writes || len(cmds) == 0) && len(nonempty(args.Files)) < 1 {
 		why := "list the exact command lines in commands, or include files when the plan writes or edits files"
-		if healthCommands(planTextBlob(rawArgs, args)) != nil {
+		if writes {
+			why = "files is required when the plan writes or edits files without commands"
+		} else if healthCommands(planTextBlob(rawArgs, args)) != nil {
 			why = "list the exact command lines you will run"
 		}
 		return nil, planShapeError(why, rawArgs, args)
@@ -171,8 +173,20 @@ func planToolDisplay(name string) string {
 	return strings.Replace(name, ":", ": ", 1)
 }
 
+// declaredCommands is the commands field. What stands there is a command,
+// however long it is.
+func declaredCommands(args proposePlanArgs) []string {
+	var declared []string
+	for _, c := range nonempty(args.Commands) {
+		if !placeholderCmd(c) {
+			declared = append(declared, c)
+		}
+	}
+	return declared
+}
+
 func planCommands(args proposePlanArgs) []string {
-	if c := exactCommands(args.Commands); len(c) > 0 {
+	if c := declaredCommands(args); len(c) > 0 {
 		return c
 	}
 	if c := exactCommands(args.Steps); len(c) > 0 && len(c) == len(nonempty(args.Steps)) {
@@ -323,12 +337,12 @@ func planExampleFor(raw string, args proposePlanArgs) (string, bool) {
 	}
 	cmds := healthCommands(text)
 	if len(cmds) == 0 {
-		cmds = exactCommands(args.Commands)
+		cmds = planCommands(args)
 	}
 	if len(cmds) == 0 {
 		cmds = exactCommands(args.Steps)
 	}
-	omit := !writes
+	omit := !writes || len(declaredCommands(args)) > 0
 	if healthCommands(text) != nil && !fileEditRE.MatchString(text) {
 		omit = true
 	}
