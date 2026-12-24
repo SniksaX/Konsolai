@@ -179,6 +179,16 @@ func (b *Box) Read(ctx context.Context, rel string) (sandbox.File, error) {
 	return f, err
 }
 
+// Lend reads waiting files for the question about a command with network.
+func (b *Box) Lend(ctx context.Context, paths []string) ([]sandbox.Loan, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return nil, sandbox.ErrLayerGone
+	}
+	return b.layer.Lend(ctx, paths)
+}
+
 // Stage puts a file into the layer for a file tool. seen is the version the
 // tool edited.
 func (b *Box) Stage(ctx context.Context, rel string, seen sandbox.File, data []byte) error {
