@@ -119,6 +119,8 @@ func TestPlainInstallIsMarked(t *testing.T) {
 	}{
 		"plain":                     {cmd: "npm install x", want: true},
 		"with a program":            {cmd: "npm install x && node y.js"},
+		"with tail":                 {cmd: "npm install x 2>&1 | tail -20", want: true},
+		"with tail and a program":   {cmd: "npm install x 2>&1 | tail -20; true"},
 		"with scripts for later":    {before: `echo '{"scripts":{"test":"x"}}' > package.json`, cmd: "npm install x", lent: []string{"package.json"}, want: true},
 		"with a hook of this turn":  {before: `echo '` + hook + `' > package.json`, cmd: "npm install x", lent: []string{"package.json"}},
 		"with settings of the turn": {before: "echo script-shell=./x.sh > .npmrc", cmd: "npm install x", lent: []string{".npmrc"}},
@@ -196,6 +198,33 @@ func TestNoBoxIsTheOldShell(t *testing.T) {
 	}
 	if !strings.Contains(spec(testBox(staging.Options{})), `needs`) {
 		t.Error("the shell in the box does not offer needs")
+	}
+}
+
+// A command outside the sandbox runs with pipefail too, see
+// sandbox.TestPipefail.
+func TestPipefailOutsideTheBox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		box   *staging.Box
+		cmd   string
+		place shellPlace
+	}{
+		"no sandbox":   {nil, "(echo x; exit 3) 2>&1 | tail -20", onHost},
+		"a host check": {testBox(staging.Options{}), "ps -p 999999999 | tail -n 5", asCheck},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, err := prepareIn(t, tc.box, false, map[string]string{"cmd": tc.cmd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.place != tc.place {
+				t.Skipf("it runs at %v here", a.place)
+			}
+			res, err := a.Run(context.Background())
+			if err != nil || res.ExitCode == nil || *res.ExitCode == 0 {
+				t.Errorf("%+v %v", res, err)
+			}
+		})
 	}
 }
 
