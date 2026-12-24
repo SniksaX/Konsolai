@@ -111,3 +111,66 @@ func TestWarnMCPRootsAtTurnStart(t *testing.T) {
 		t.Fatalf("%d turn-start root warnings, want exactly one; events %v", notices, sink.Events())
 	}
 }
+
+func resetRootsShown(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		rootsShown.mu.Lock()
+		rootsShown.seen = nil
+		rootsShown.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// TestMCPRootNoticeAfterTheStartScreen: what the start screen has shown is not
+// said again in a turn. What is new since then is said once. The trace always
+// has it.
+func TestMCPRootNoticeAfterTheStartScreen(t *testing.T) {
+	resetRootsShown(t)
+	var buf bytes.Buffer
+	logger, err := trace.Open(t.TempDir(), &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Install(logger)
+	t.Cleanup(func() {
+		logger.Close()
+		trace.Install(nil)
+	})
+	workspace, other, root := t.TempDir(), t.TempDir(), t.TempDir()
+	sink := &event.Recorder{}
+	r := &Runner{Profile: mcpScopeProfile(root), Sink: sink}
+	turnSays := func(workspace string) int {
+		before := len(sink.Events())
+		r.warnMCPRootsOutside(workspace)
+		return len(sink.Events()) - before
+	}
+
+	// No start screen, as in a one-shot run: every turn says it.
+	if a, b := turnSays(workspace), turnSays(workspace); a != 1 || b != 1 {
+		t.Fatalf("without a start screen: %d and %d notices", a, b)
+	}
+
+	MarkMCPRootsShown(r.Profile, workspace, []string{"fs"})
+	traced := strings.Count(buf.String(), "root outside project")
+	if n := turnSays(workspace); n != 0 {
+		t.Errorf("%d notices for a server that the start screen showed", n)
+	}
+	if got := strings.Count(buf.String(), "root outside project"); got != traced+1 {
+		t.Errorf("%d trace lines, want %d", got, traced+1)
+	}
+	if a, b := turnSays(other), turnSays(other); a != 1 || b != 0 {
+		t.Errorf("another folder: %d, then %d notices, want 1, then 0", a, b)
+	}
+	servers := mcpScopeProfile(root)
+	servers.MCP.Servers["late"] = servers.MCP.Servers["fs"]
+	r.Profile = servers
+	if a, b := turnSays(workspace), turnSays(workspace); a != 1 || b != 0 {
+		t.Errorf("a new server: %d, then %d notices, want 1, then 0", a, b)
+	}
+	r.Profile = mcpScopeProfile(t.TempDir())
+	if n := turnSays(workspace); n != 1 {
+		t.Errorf("a new root: %d notices, want 1", n)
+	}
+}
