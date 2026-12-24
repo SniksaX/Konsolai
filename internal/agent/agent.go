@@ -309,8 +309,10 @@ type Config struct {
 	WorkLimit time.Duration
 	// CheckLimit is how long the last check of a try-first turn may run.
 	CheckLimit time.Duration
-	// Git says that the project is a git repository.
-	Git   bool
+	// Git says that the project is a git repository, and CanUndo that /undo can take
+	// the kept changes back.
+	Git, CanUndo bool
+
 	asked *asked
 	// Yes is the --yes flag alone: AutoApprove is also set by the all_safe
 	// approval mode, where a user is there to answer.
