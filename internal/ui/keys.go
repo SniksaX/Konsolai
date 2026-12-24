@@ -16,17 +16,46 @@ import (
 type KeyReader func() (byte, error)
 
 var (
-	keysMu sync.Mutex
-	keysFn KeyReader
+	keysMu   sync.Mutex
+	keysFn   KeyReader
+	keysDrop func()
 )
 
 // SetKeyReader installs the reader confirm uses instead of opening /dev/tty.
 // Pass nil to restore the default stdin reader. The REPL sets this to
 // readline's key reader so typed-ahead bytes are not lost.
 func SetKeyReader(fn KeyReader) {
+	setKeys(fn, nil)
+}
+
+// SetTerminalKeys is SetKeyReader for an editor that reads the terminal. drop
+// forgets the keys that the editor read and did not use yet.
+func SetTerminalKeys(fn KeyReader, drop func()) {
+	setKeys(fn, drop)
+}
+
+func setKeys(fn KeyReader, drop func()) {
 	keysMu.Lock()
-	keysFn = fn
+	keysFn, keysDrop = fn, drop
 	keysMu.Unlock()
+}
+
+// forgetTyped drops what was typed before a question: it is no answer to it.
+// Keys that do not come from the terminal stay.
+func (i *Interactor) forgetTyped() {
+	keysMu.Lock()
+	fn, drop := keysFn, keysDrop
+	keysMu.Unlock()
+	if i.opts.In != nil || drop == nil && (fn != nil || i.lineReader() != nil) {
+		return
+	}
+	if drop != nil {
+		drop()
+	}
+	if f, done := terminalInput(); f != nil {
+		drain(f, 0)
+		done()
+	}
 }
 
 // ReadKey returns the next user key from the shared reader (REPL leftovers
@@ -94,26 +123,56 @@ func drain(f *os.File, d time.Duration) string {
 	return out.String()
 }
 
+// keyPause is the longest wait for the second byte of a key, and keyEnd that
+// for its other bytes. Tests replace them.
+var keyPause, keyEnd = 40 * time.Millisecond, 500 * time.Millisecond
+
 // skipSequence reads the rest of an arrow or another key that sends several
-// bytes after Esc. It reports false for the Esc key itself.
+// bytes after Esc. It reports false for the Esc key itself, and for a sequence
+// without an end, whose rest must not become an answer.
 func skipSequence(read KeyReader) bool {
-	const pause = 40 * time.Millisecond
 	f, done := terminalInput()
 	defer done()
-	if f == nil || !waiting(f, pause) {
+	if f == nil {
 		return false
 	}
-	b, err := read()
-	if err != nil || b != '[' && b != 'O' {
-		return err == nil
+	// Without raw mode a terminal shows its input only after Enter, and the
+	// rest of a slow key would look like no rest at all.
+	if st, err := term.MakeRaw(int(f.Fd())); err == nil {
+		defer func() { _ = term.Restore(int(f.Fd()), st) }()
 	}
-	for waiting(f, pause) {
-		c, err := read()
-		if err != nil || b == 'O' || c >= 0x40 && c <= 0x7e {
-			break
+	pause := keyPause
+	return endOfKey(func() (byte, bool) {
+		if !waiting(f, pause) {
+			return 0, false
 		}
+		pause = keyEnd // the key has begun, so its end comes
+		b, err := read()
+		return b, err == nil
+	})
+}
+
+// endOfKey reads up to the last byte of a key and reports whether it came.
+func endOfKey(next func() (byte, bool)) bool {
+	b, ok := next()
+	for ok && b == 0x1b { // Alt and an arrow, in some terminals
+		b, ok = next()
 	}
-	return true
+	if !ok || b != '[' && b != 'O' {
+		return ok // Alt and a letter
+	}
+	c, ok := next()
+	if ok && b == '[' && c == '[' { // F1 to F5 of the Linux console
+		_, ok = next()
+		return ok
+	}
+	for ok && c >= 0x20 && c <= 0x3f { // such as 1;2 for Shift
+		c, ok = next()
+	}
+	if ok && c == 0x1b {
+		return endOfKey(next)
+	}
+	return ok
 }
 
 func readStdinKey() (byte, error) {
