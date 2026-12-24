@@ -102,6 +102,11 @@ type Group struct {
 	Links int
 	// TooMany says the folder has more than MaxFolderFiles and is refused.
 	TooMany bool
+	// Label and Lines describe a group that PackageGroups made. Without is what
+	// is left out of its folders when only the other one is kept.
+	Label   string
+	Lines   []string
+	Without []string
 	// Entries are the files, without those that can never be kept.
 	Entries []Entry
 }
@@ -116,6 +121,71 @@ func LinksTo(n int) string {
 		return "1 link to another package in node_modules"
 	}
 	return fmt.Sprintf("%d links to other packages in node_modules", n)
+}
+
+// PackageGroups makes at most two groups from what is in folders of installed
+// packages: what plain installs brought, and everything else there. rest are the
+// other entries.
+func PackageGroups(list []Entry, p Packages) (groups []Group, rest []Entry) {
+	in, other := Group{Name: "installed"}, Group{Name: "others"}
+	for _, e := range list {
+		if e.Install || e.Installed > 0 {
+			in.Entries = append(in.Entries, e)
+			in.Files += max(1, e.Installed)
+			in.Links += e.Links
+		}
+		if e.Other || e.Others > 0 {
+			other.Entries = append(other.Entries, e)
+			other.Files += max(1, e.Others)
+			if e.Installed == 0 {
+				other.Links += e.Links
+			}
+		}
+		if !e.Install && !e.Other && e.Installed+e.Others == 0 {
+			rest = append(rest, e)
+		}
+	}
+	if len(in.Entries) > 0 {
+		var labels []string
+		for _, i := range p.Installs {
+			var counts []string
+			in.Lines = append(in.Lines, i.Title()+":")
+			for _, l := range i.Lines() {
+				in.Lines = append(in.Lines, "  "+l)
+			}
+			for _, f := range i.Folders {
+				counts = append(counts, f.Lines()...)
+			}
+			for _, l := range i.Locks {
+				counts = append(counts, ShownName(l.Path))
+			}
+			labels = append(labels, i.Title()+": "+strings.Join(counts, ", "))
+			other.Without = append(other.Without, i.Paths...)
+		}
+		in.Label = strings.Join(labels, "; ")
+		groups = append(groups, in)
+	}
+	if len(other.Entries) > 0 {
+		var names []string
+		for i, o := range p.Others {
+			if i == 3 {
+				names = append(names, fmt.Sprintf("and %d more", len(p.Others)-i))
+				break
+			}
+			names = append(names, ShownName(o.Path))
+		}
+		other.Label = "Other parts of the installed packages: " + strings.Join(names, ", ") + ", " + Count(other.Files, "file")
+		_, detail := p.Question()
+		other.Lines = append([]string{"Other parts of the installed packages, which no single plain install left like this:"}, strings.Split(detail, "\n")...)
+		for _, o := range p.Others {
+			in.Without = append(in.Without, o.Paths...)
+		}
+		if len(groups) > 0 {
+			groups[0].Without = in.Without
+		}
+		groups = append(groups, other)
+	}
+	return groups, rest
 }
 
 // Groups sorts leftovers for the question. never holds what cannot be kept.
