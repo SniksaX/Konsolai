@@ -33,16 +33,41 @@ type diskWatch struct {
 // watchDisk is called before the command starts.
 func (l *layer) watchDisk() *diskWatch {
 	d := &diskWatch{l: l, turn: l.turnFolders()}
-	d.lasting = []string{filepath.Join(l.shared, "cache"), filepath.Join(l.gomodShared, "up")}
-	if filepath.Dir(l.cache.dir) != l.dir {
-		d.lasting = append(d.lasting, filepath.Join(l.cache.dir, "up"))
-	}
+	d.lasting = l.lastingFolders()
 	d.start, _ = freeSpace(l.dir)
 	if d.start < 2*l.e.minFree {
 		// Another program can be the one that fills the disk.
 		d.before = d.all(0)
 	}
 	return d
+}
+
+// lastingFolders are the caches a command can fill that outlive the turn, with
+// what the turn adds to them.
+func (l *layer) lastingFolders() []string {
+	shared := []string{filepath.Join(l.shared, "cache"), filepath.Join(l.gomodShared, "up")}
+	up := func(o overlay) string { return filepath.Join(o.dir, "up") }
+	switch {
+	case l.above != nil:
+		return append(shared, up(l.above.netCache), up(l.above.netGomod))
+	case !l.lastingTurn():
+		return shared
+	}
+	list := append(shared, up(l.cache), up(l.netCache), up(l.netGomod))
+	if l.own != "" {
+		list = append(list, filepath.Join(l.own, "up"))
+	}
+	return list
+}
+
+// wipeCaches lets Close empty the caches that outlive the turn.
+func (l *layer) wipeCaches() {
+	l.wipe = []string{l.shared}
+	if l.above != nil {
+		l.wipe = append(l.wipe, l.above.netCache.dir, l.above.netGomod.dir)
+	} else if l.own != "" {
+		l.wipe = append(l.wipe, l.own)
+	}
 }
 
 func (d *diskWatch) all(blind int64) int64 {
@@ -116,7 +141,7 @@ func (d *diskWatch) lowDisk(free int64) string {
 	}
 	if folderSize(d.lasting, 0) > smallWrite {
 		// They outlive the turn and would keep the disk full.
-		d.l.wipe = []string{d.l.shared, d.l.cache.dir}
+		d.l.wipeCaches()
 	}
 	return fmt.Sprintf("less than %s is free on the disk", size(minFree))
 }
@@ -126,7 +151,7 @@ func (d *diskWatch) cachesTooBig() string {
 	if folderSize(d.lasting, 0) <= limit {
 		return ""
 	}
-	d.l.wipe = []string{d.l.shared, d.l.cache.dir}
+	d.l.wipeCaches()
 	return fmt.Sprintf("the build and download caches passed %s and were emptied", size(limit))
 }
 
@@ -160,8 +185,11 @@ func (l *layer) turnFolders() []string {
 // overlayfs' own scratch folder is left out: nobody can read it.
 func (l *layer) written() []string {
 	var out []string
-	for _, d := range []string{"up", "tmp", "home", "cache/up", "gomod/up"} {
+	for _, d := range []string{"up", "tmp", "home", "gomod/up"} {
 		out = append(out, filepath.Join(l.dir, d))
+	}
+	if !l.lastingTurn() {
+		out = append(out, filepath.Join(l.dir, "cache/up"))
 	}
 	return out
 }
