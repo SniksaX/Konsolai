@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/creack/pty"
 )
@@ -347,5 +348,62 @@ func TestLongTextSaysThatItIsCut(t *testing.T) {
 	got, err := NewInteractor(InteractorOptions{LineReader: read, Err: &out}).AskQuestion(context.Background(), reviewQuestion(false))
 	if err != nil || len(got.Text) != interaction.ChangeTextMax || !strings.Contains(out.String(), "only the first 4000 characters are used") {
 		t.Errorf("%d characters, %v:\n%s", len(got.Text), err, out.String())
+	}
+}
+
+// checkOutput runs the last check as a turn does: the hint and the spinner come
+// from two goroutines, in either order.
+func checkOutput(t *testing.T, tty, spinnerFirst bool) string {
+	t.Helper()
+	defer ForceTheme(Palette{})()
+	defer forgetCheck()
+	var buf safeBuffer
+	defer TestHook(&buf, tty, 2*time.Millisecond, nil)()
+	sink := NewEventSink(EventSinkOptions{Out: &buf, Err: &buf})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watched := make(chan struct{})
+	watch := func() {
+		go func() {
+			defer close(watched)
+			NewInteractor(InteractorOptions{Err: &buf}).WatchCheck(ctx, "npm  test")
+		}()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !spinnerFirst {
+		watch()
+	}
+	sink.Emit(event.Busy{ID: "last-check", Label: "running the check", On: true})
+	time.Sleep(20 * time.Millisecond)
+	if spinnerFirst {
+		watch()
+	}
+	sink.Emit(event.Busy{ID: "last-check"})
+	cancel()
+	<-watched
+	return buf.String()
+}
+
+// The hint of the last check has a line of its own, and the spinner runs below.
+func TestCheckHintHasItsOwnLine(t *testing.T) {
+	const hint = "checking the result again (Ctrl+C skips only this check): npm test\n"
+	for _, first := range []bool{true, false} {
+		out := checkOutput(t, true, first)
+		before, after, ok := strings.Cut(out, hint)
+		if !ok || strings.Contains(after, "checking the result again") || !strings.HasSuffix(before, clearLine) {
+			t.Errorf("spinner first %v: %q", first, out)
+		}
+		if strings.Contains(before, "running the check") != first || !strings.Contains(after, "running the check") ||
+			!strings.HasSuffix(after, clearLine+showCursor) {
+			t.Errorf("spinner first %v, the spinner is not below the hint or stays: %q", first, out)
+		}
+		if out := checkOutput(t, false, first); out != hint {
+			t.Errorf("without a terminal: %q", out)
+		}
+		restore := SetSpinnerOff(true)
+		if out := checkOutput(t, true, first); out != hint {
+			t.Errorf("--plain: %q", out)
+		}
+		restore()
 	}
 }
