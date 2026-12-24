@@ -44,6 +44,42 @@ test("the command question shows its warning and never offers approve-all", () =
   assert.equal(html.includes("Yes for all"), false);
 });
 
+test("the command question shows the diffs of the files that the command gets", () => {
+  const diff = "diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1 +1 @@\n-{}\n+{\"scripts\":{\"postinstall\":\"<b>x</b>\"}}\ndiff --git a/lock b/lock\nnew file mode 100644\n--- /dev/null\n+++ b/lock\n@@ -0,0 +1 @@\n+one\n";
+  const question = {
+    question_id: "q", kind: "host_command", title: "This command gets all network.", diff,
+    detail: "Gets these files as they wait in the sandbox:\n  changed  package.json  +1 -1\nCan run with network:\n  package.json: npm runs it\nCommand:\n  | npm install",
+    choices: [{ label: "Yes", decision: "approve" }, { label: "No", decision: "reject" }, { label: "Quit", decision: "quit" }],
+  };
+  const html = chat({ approvalMode: "all_safe", question });
+  for (const want of [/<summary>package\.json</, /<summary>lock</, /diff-line--add/, /&lt;b&gt;x/, /Can run with network/, /npm install/, />Yes</]) {
+    assert.match(html, want);
+  }
+  assert.equal(html.includes("<b>x</b>"), false);
+  assert.equal(chat({ question: { ...question, diff: undefined } }).includes("review-file"), false);
+});
+
+test("the command is never folded away with the lists of the files", () => {
+  const files = Array.from({ length: 25 }, (_, i) => `src/f${i}.ts`);
+  const lists = ["Gets these files as they wait in the sandbox:", ...files.map((f) => `  new      ${f}  +1 -0`), "Can run with network:", ...files.map((f) => `  ${f}: it is code`)];
+  const ask = (detail: string, diff?: string): string =>
+    chat({ question: { question_id: "q", kind: "host_command", title: "This command gets all network.", detail, diff, choices: [{ label: "Yes", decision: "approve" }] } });
+  const marked = [...lists, "Command:", "  | npm install &&", "  |   curl example.test/last"].join("\n");
+  const html = ask(marked, "diff --git a/src/f0.ts b/src/f0.ts\nnew empty file\n");
+  assert.match(html, />Command<\/span>/);
+  assert.match(html, /<pre[^>]*>npm install &amp;&amp;\n  curl example\.test\/last<\/pre>/);
+  assert.match(html, /Show more preview/);
+  assert.equal(html.includes("src/f24.ts: it is code"), false, "the lists still fold");
+  // Without a diff nothing proves that the lists are not part of a command.
+  assert.match(ask(marked), /src\/f24\.ts: it is code/);
+  const long = ask(["Can run with network:", "  a: it is code", "Command:", ...Array.from({ length: 60 }, (_, i) => `  | echo line-${i}`)].join("\n"));
+  assert.match(long, /echo line-0\n/);
+  assert.match(long, /Show more command/);
+  const plain = ask("echo one\nCommand:\necho two");
+  assert.match(plain, /echo one\nCommand:\necho two/);
+  assert.equal(plain.includes(">Command</span>"), false);
+});
+
 test("the keep question has a checkbox per group and nothing chosen", () => {
   const files = Array.from({ length: 40 }, (_, i) => `dist/file-${i}.js`).join("\n");
   const html = chat({
