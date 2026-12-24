@@ -111,6 +111,9 @@ type Result struct {
 	// tools with no process and for old/unknown results). A killed process is a
 	// negative code; a timeout carries the last known code.
 	ExitCode *int
+	// NoTests says that the output of a shell call shows a test run that
+	// executed no test.
+	NoTests bool
 	// ErrorLine is the first meaningful stderr/output line of a failed shell
 	// call (empty for success); the trace shows it truncated and redacted.
 	ErrorLine string
