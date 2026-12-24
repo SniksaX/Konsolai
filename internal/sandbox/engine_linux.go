@@ -223,7 +223,7 @@ type probeFolder struct {
 
 func (p probeFolder) close() {
 	_ = removeTree(p.dir)
-	p.lock.Close()
+	release(p.lock)
 }
 
 // probeFolder creates the folder for the self tests and removes the ones a
