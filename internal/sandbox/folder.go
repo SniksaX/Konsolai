@@ -97,10 +97,25 @@ type Group struct {
 	Whole bool
 	// RunsCode counts the files that ask again before they are kept.
 	RunsCode int
+	// Links counts the links to other packages in node_modules, which are among
+	// Files.
+	Links int
 	// TooMany says the folder has more than MaxFolderFiles and is refused.
 	TooMany bool
 	// Entries are the files, without those that can never be kept.
 	Entries []Entry
+}
+
+// MaxLinks is how many links to other packages that are left out a question or
+// a note names one by one.
+const MaxLinks = 200
+
+// LinksTo counts links to other packages, for the user.
+func LinksTo(n int) string {
+	if n == 1 {
+		return "1 link to another package in node_modules"
+	}
+	return fmt.Sprintf("%d links to other packages in node_modules", n)
 }
 
 // Groups sorts leftovers for the question. never holds what cannot be kept.
@@ -112,7 +127,7 @@ func Groups(list []Entry) (groups []Group, never []Entry) {
 			continue
 		}
 		if e.Kind == Folder {
-			groups = append(groups, Group{Name: e.Path, Files: e.Files, Whole: true, Entries: []Entry{e}})
+			groups = append(groups, Group{Name: e.Path, Files: e.Files, Links: e.Links, Whole: true, Entries: []Entry{e}})
 			continue
 		}
 		name := topFolder(e.Path)
@@ -124,6 +139,7 @@ func Groups(list []Entry) (groups []Group, never []Entry) {
 		}
 		g := &groups[i]
 		g.Files++
+		g.Links += e.Links
 		g.TooMany = g.Files > MaxFolderFiles
 		if e.RunsCode {
 			g.RunsCode++
