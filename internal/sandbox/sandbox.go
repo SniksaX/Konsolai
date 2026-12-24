@@ -209,6 +209,8 @@ type File struct {
 	Dir    bool
 	Data   []byte
 	Mode   os.FileMode
+	// Path is where the staged file lies until the next command runs.
+	Path string
 }
 
 // Preview is everything that waits in a layer, ready to be shown.
