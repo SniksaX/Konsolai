@@ -47,16 +47,33 @@ func TestTypedAheadAnswersNoFileQuestion(t *testing.T) {
 	r := rd.(*rlReader)
 	ui.SetTerminalKeys(r.ReadKey, r.DropKeys)
 	t.Cleanup(func() { ui.SetKeyReader(nil) })
-	q := interaction.SensitiveWriteQuestion("keep Makefile: it runs code", "+x")
 	for name, typed := range map[string]func(){
 		"in the terminal": func() { _, _ = io.WriteString(screen, "yes please\n"); time.Sleep(50 * time.Millisecond) },
 		"in readline":     func() { r.sh.Keys.Feed(false, []rune("yes please\r")...) },
 	} {
-		typed()
-		w := &typeWhen{keys: screen, text: "uit"}
-		got, err := ui.NewInteractor(ui.InteractorOptions{Out: w, Err: w}).AskQuestion(context.Background(), q)
-		if err != nil || got.Choice != interaction.ChoiceReject {
-			t.Errorf("%s: %+v %v", name, got, err)
+		for kind, ask := range map[string]func(*ui.Interactor) (interaction.Decision, error){
+			"keep": func(i *ui.Interactor) (interaction.Decision, error) {
+				a, err := i.AskQuestion(context.Background(), interaction.SensitiveWriteQuestion("keep Makefile: it runs code", "+x"))
+				return a.Decision(), err
+			},
+			"write": func(i *ui.Interactor) (interaction.Decision, error) {
+				d, _, err := i.ConfirmSensitive("write Makefile", "+x")
+				return d, err
+			},
+			"run": func(i *ui.Interactor) (interaction.Decision, error) {
+				d, _, err := i.ConfirmRunWritten("run x.sh", "+x")
+				return d, err
+			},
+			"network": func(i *ui.Interactor) (interaction.Decision, error) {
+				a, err := i.AskQuestion(context.Background(), interaction.HostCommandQuestion("run with network", "curl x"))
+				return a.Decision(), err
+			},
+		} {
+			typed()
+			w := &typeWhen{keys: screen, text: "uit"}
+			if got, err := ask(ui.NewInteractor(ui.InteractorOptions{Out: w, Err: w})); err != nil || got != interaction.Reject {
+				t.Errorf("%s, %s: %v %v", kind, name, got, err)
+			}
 		}
 	}
 }
