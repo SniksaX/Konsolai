@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 )
 
 var (
@@ -32,6 +33,10 @@ var (
 	// the layer. It could not see them, so nothing it wrote was taken; the layer
 	// is as before.
 	ErrDrafts = errors.New("sandbox: the command would overwrite files that wait in the sandbox")
+	// ErrMoved says that a file, or the layer, is not what the caller saw.
+	ErrMoved = errors.New("sandbox: it changed meanwhile")
+	// ErrLink says that a path leads through a link that a command made.
+	ErrLink = errors.New("sandbox: a command made a link here, and the file tools do not follow it")
 	// ErrLayerGone says the layer was dropped: closed, or its last command was
 	// cancelled or could not be stopped.
 	ErrLayerGone = errors.New("sandbox: the staging layer was dropped")
@@ -157,6 +162,23 @@ type Layer interface {
 	// Changed lists every path whose version waits in the layer, without .git.
 	// It is quick and says nothing about what may be kept.
 	Changed(ctx context.Context) (Changes, error)
+	// Read returns the version of a file that waits in the layer. rel is
+	// relative to the project root.
+	Read(ctx context.Context, rel string) (File, error)
+	// Stage puts a file into the layer, as if a command had written it. seen is
+	// the version the caller edited; ErrMoved says there is another one now.
+	Stage(ctx context.Context, rel string, seen File, data []byte) error
+	// Preview reads everything the layer would bring to the project, planned or
+	// not, and writes nothing.
+	Preview(ctx context.Context) (Preview, error)
+	// KeepAll copies what the user chose from a Preview: everything, or nothing
+	// with the reasons in the report.
+	KeepAll(ctx context.Context, s Selection) (Report, error)
+	// Recheck runs a command again, offline, in a new layer that holds only the
+	// chosen files, with an empty home and /tmp. The caches are those from
+	// before this layer was opened. Nothing it writes stays. moved lists the
+	// project files that changed while it ran.
+	Recheck(ctx context.Context, c Check) (out Outcome, moved []string, err error)
 	// Leftovers lists the changed files outside the plan. A new folder that
 	// git ignores is one entry.
 	Leftovers(ctx context.Context) ([]Entry, error)
@@ -175,6 +197,52 @@ type Layer interface {
 	Sync(paths ...string) error
 	// Close drops everything still staged.
 	Close() error
+}
+
+// File is one file as Read finds it.
+type File struct {
+	// Staged says that the layer has its own version. When it is false, the
+	// project's version counts and the other fields are empty.
+	Staged bool
+	// Exists is false when a command deleted the file.
+	Exists bool
+	Dir    bool
+	Data   []byte
+	Mode   os.FileMode
+}
+
+// Preview is everything that waits in a layer, ready to be shown.
+type Preview struct {
+	// Offers can be kept. One with a Reason needs a yes of its own.
+	Offers []Held
+	// Folders are new folders that git ignores.
+	Folders []Entry
+	// Refused can never be kept.
+	Refused []Refusal
+	// Conflicts are files that also changed in the project.
+	Conflicts []string
+	// Mark is Changes.Mark.
+	Mark string
+}
+
+// Selection is what the user chose from a Preview.
+type Selection struct {
+	// Approved maps the path of each chosen offer to its Approval.
+	Approved map[string]string
+	Folders  []string
+	Mark     string
+	// Record is KeepRequest.Record. A change that has to be taken back is
+	// recorded a second time, the other way round.
+	Record func(Change) error
+}
+
+// Check is a command for Recheck.
+type Check struct {
+	Line string
+	Dir  string
+	// Files and Folders are paths of a Preview.
+	Files, Folders []string
+	Out            io.Writer
 }
 
 // Changes is what waits in a layer.
