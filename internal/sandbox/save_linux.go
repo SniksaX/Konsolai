@@ -126,7 +126,7 @@ func (l *layer) Restore(ctx context.Context, from Saved) error {
 		}
 		return paths[i] < paths[j]
 	})
-	l.index = s.index
+	l.index, l.restored = s.index, true
 	for _, rel := range paths {
 		f := s.files[rel]
 		dst := filepath.Join(l.dir, "up", rel)
