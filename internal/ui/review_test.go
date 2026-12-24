@@ -193,7 +193,7 @@ type typist struct {
 	mu    sync.Mutex
 	seen  strings.Builder
 	keys  io.Writer
-	steps [][2]string // the text to wait for, and what to type then
+	steps [][2]string // the text to wait for, and what to type then; \x00 is a pause
 }
 
 func (u *typist) Write(p []byte) (int, error) {
@@ -204,7 +204,12 @@ func (u *typist) Write(p []byte) (int, error) {
 		u.seen.Reset()
 		keys := u.steps[0][1]
 		u.steps = u.steps[1:]
-		time.AfterFunc(30*time.Millisecond, func() { _, _ = io.WriteString(u.keys, keys) })
+		time.AfterFunc(30*time.Millisecond, func() {
+			for _, part := range strings.Split(keys, "\x00") {
+				_, _ = io.WriteString(u.keys, part)
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
 	}
 	return len(p), nil
 }
@@ -233,12 +238,41 @@ func TestPasteAtTheReview(t *testing.T) {
 	if err != nil || got.Choice != interaction.ChoiceChange || got.Text != "please also\ny\nhandle this" {
 		t.Errorf("%+v %v", got, err)
 	}
+	// Also when it begins with an empty line.
+	i, u = atTerminal(t, [2]string{menu, "c\n"}, [2]string{"goes back): ", "\nplease also\ny\nhandle this\n"}, [2]string{menu, "n\n"})
+	if got, err := i.AskQuestion(context.Background(), reviewQuestion(false)); err != nil || got.Text != "please also\ny\nhandle this" {
+		t.Errorf("after an empty line: %+v %v", got, err)
+	}
 	if _, err := io.WriteString(u.keys, "y\n"); err != nil { // typed too early
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if got, err = i.AskQuestion(context.Background(), reviewQuestion(false)); err != nil || got.Choice != interaction.ChoiceReject {
 		t.Errorf("the second question: %+v %v", got, err)
+	}
+}
+
+// An editor holds what was typed while the model worked. It does not answer the
+// last question.
+func TestReviewForgetsTypedKeys(t *testing.T) {
+	i, u := atTerminal(t)
+	if _, err := io.WriteString(u.keys, "y\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	dropped := false
+	SetTerminalKeys(readStdinKey, func() { dropped = true })
+	t.Cleanup(func() { SetKeyReader(nil) })
+	i.opts.LineReader = func(context.Context, string) (string, error) {
+		if f, done := terminalInput(); f == nil || drain(f, 0) != "" {
+			t.Error("the terminal still holds the old line")
+		} else {
+			done()
+		}
+		return "n", nil
+	}
+	if got, err := i.AskQuestion(context.Background(), reviewQuestion(false)); err != nil || got.Choice != interaction.ChoiceReject || !dropped {
+		t.Errorf("%+v %v, dropped %v", got, err, dropped)
 	}
 }
 
@@ -250,6 +284,33 @@ func TestArrowsAtAQuestion(t *testing.T) {
 		i, _ := atTerminal(t, [2]string{menu, keys})
 		if got, err := i.AskQuestion(context.Background(), q); err != nil || got.Choice != want {
 			t.Errorf("%q: %+v %v, want %s", keys, got, err, want)
+		}
+	}
+}
+
+// Every form of an arrow or a function key is one key, also on a slow line. Its
+// last byte, often an A, must not answer "all".
+func TestNoKeyAnswersAll(t *testing.T) {
+	pause, end := keyPause, keyEnd
+	t.Cleanup(func() { keyPause, keyEnd = pause, end })
+	for keys, want := range map[string]interaction.Decision{
+		"\x1b[A": interaction.Reject, "\x1b[[A": interaction.Reject, "\x1b[1;2A": interaction.Reject, "\x1bO1;2A": interaction.Reject,
+		"\x1b\x1b[A": interaction.Reject, "\x1b\x1bOA": interaction.Reject,
+		"\x1b\x00[A": interaction.Reject, "\x1b[\x00A": interaction.Reject, "\x1b[1;\x002A": interaction.Reject,
+		"\x1b": interaction.Quit, "\x1b\x1b": interaction.Quit, "\x1b[1;": interaction.Quit,
+	} {
+		if want == interaction.Reject {
+			keys += "n"
+			keyPause, keyEnd = 10*time.Second, 10*time.Second
+		} else {
+			keyPause, keyEnd = 40*time.Millisecond, 40*time.Millisecond
+		}
+		i, _ := atTerminal(t, [2]string{"uit", keys})
+		if got, _, err := i.Confirm("write a.txt", "+x"); err != nil || got != want {
+			t.Errorf("%q: %v %v, want %v", keys, got, err, want)
+		}
+		if i.prompter().approveAll {
+			t.Errorf("%q approves every later question", keys)
 		}
 	}
 }
