@@ -119,6 +119,7 @@ import {
   approvalForTurn,
   DRAFT_SESSION_KEY,
   moveState,
+  needsAnswer,
   runningCount,
   runningSessionIds,
   runningTurnViews,
@@ -638,7 +639,7 @@ export function App(): React.ReactElement {
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
   turnActiveRef.current = turnActive;
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
-  const waitingForAnswer = pendingQuestion !== null && pendingQuestion.kind !== "check_running";
+  const waitingForAnswer = needsAnswer(pendingQuestion);
   const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
   const runningSessions = runningSessionIds(activeTurns);
   const selectedServerTurn = turnForSession(activeTurns, selectedId);
@@ -697,7 +698,7 @@ export function App(): React.ReactElement {
   }, attentionPalette);
   // The card of the last check needs no answer, so it calls nobody.
   const asking = live.question ?? selectedServerTurn?.pending_question ?? null;
-  const questionId = asking === null || asking.kind === "check_running" ? null : asking.question_id;
+  const questionId = asking === null || !needsAnswer(asking) ? null : asking.question_id;
 
   // ---- R5/R9/R11: workspaces, settings and themes -------------------------
   // R11: the palette comes from the server (bootstrap.themes); the client only
