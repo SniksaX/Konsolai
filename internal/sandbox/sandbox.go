@@ -178,6 +178,10 @@ type Layer interface {
 	// Preview reads everything the layer would bring to the project, planned or
 	// not, and writes nothing.
 	Preview(ctx context.Context) (Preview, error)
+	// PackageLinks finds the links to another package in node_modules among the
+	// chosen files and folders of a Preview. kept are those whose target will be
+	// in the project with this choice; left are the others, with the reason.
+	PackageLinks(ctx context.Context, files, folders []string) (kept []string, left []Refusal, err error)
 	// KeepAll copies what the user chose from a Preview: everything, or nothing
 	// with the reasons in the report.
 	KeepAll(ctx context.Context, s Selection) (Report, error)
@@ -270,7 +274,9 @@ type Selection struct {
 	// Approved maps the path of each chosen offer to its Approval.
 	Approved map[string]string
 	Folders  []string
-	Mark     string
+	// Links are those PackageLinks keeps with them.
+	Links []string
+	Mark  string
 	// Record is KeepRequest.Record. A change that has to be taken back is
 	// recorded a second time, the other way round.
 	Record func(Change) error
@@ -282,7 +288,9 @@ type Check struct {
 	Dir  string
 	// Files and Folders are paths of a Preview.
 	Files, Folders []string
-	Out            io.Writer
+	// Links are those PackageLinks keeps with them. The others are not there.
+	Links []string
+	Out   io.Writer
 }
 
 // Changes is what waits in a layer.
@@ -389,6 +397,12 @@ type Report struct {
 	Kept    []Change
 	Held    []Held
 	Refused []Refusal
+	// Links are links to another package in node_modules that were left out.
+	Links []Refusal
+	// Waiting are chosen folders and links that KeepLeftovers did not look at,
+	// because they can point to a file in Held. Call it again with Approved,
+	// also when nothing was approved.
+	Waiting []string
 }
 
 // Kind says what happened to a leftover file.
@@ -420,4 +434,8 @@ type Entry struct {
 	// every write to it, and Left is what a copy leaves out.
 	Version string
 	Left    []Refusal
+	// Links counts the links to another package of the same node_modules, which
+	// are among Files. PackageLinks says which of them can be kept.
+	Links int
+	links []folderItem
 }
