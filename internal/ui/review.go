@@ -30,6 +30,16 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 			late++ // this Ctrl+C was meant for the check
 		}
 	}
+	if Look() && q.Review != nil {
+		retry := func(err error) bool { // the same rule as in read
+			if ctx.Err() != nil || !lineCancelled(err) || !checkJustEnded() || late == maxLate {
+				return false
+			}
+			late++
+			return true
+		}
+		return i.lookReview(ctx, q, out, readLine, retry, rest)
+	}
 	if q.Diff != "" {
 		fmt.Fprint(out, ColorDiff(strings.TrimSuffix(q.Diff, "\n"))+"\n\n")
 	}
@@ -112,10 +122,17 @@ func (i *Interactor) WatchCheck(ctx context.Context, command string) bool {
 	if out == nil {
 		out = os.Stderr
 	}
-	aboveSpinner(func() {
-		stickyErase()
-		fmt.Fprintln(out, Current().Muted(skipHint+strings.Join(strings.Fields(command), " ")))
-	})
+	if Look() && liveOwned.Load() {
+		// The live line says it, as long as the check runs.
+		command = strings.Join(strings.Fields(command), " ")
+		checking.Store(&command)
+		defer checking.CompareAndSwap(&command, nil)
+	} else {
+		aboveSpinner(func() {
+			stickyErase()
+			fmt.Fprintln(out, Current().Muted(skipHint+strings.Join(strings.Fields(command), " ")))
+		})
+	}
 	skipped := make(chan struct{})
 	defer SkipOnInterrupt(func() { close(skipped) })()
 	select {
