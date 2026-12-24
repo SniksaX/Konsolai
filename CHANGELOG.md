@@ -14,6 +14,11 @@
 - `/doctor` says "update konsolai" when the database is newer than the program.
 - The sandbox's disk limit also stops a command that writes everything in an instant: it is checked again when a command ends and before the next one.
 - The question about a file that runs code shows the whole text as it is. It masked everything that looks like a secret and cut new files after 20 lines, and code can hide in both. The text is only shown, never stored, logged or sent to a model.
+- A command with network can no longer replace files that wait in the sandbox, which it cannot see. It is refused when it names one, and nothing it wrote is taken when it changes one anyway.
+- "Last check" and exit code 7 count only commands that can check something, such as tests, a build or a script, and not after a later change. `ls` or `echo` counted before.
+- The same check may run again in a turn after any other command that can change something. It was refused when that command's text did not show a write.
+- Listing changed files after a command is about eight times faster in projects with many ignored files.
+- An added line that starts with `++ b/` no longer passes as a diff header: it is counted, coloured and checked for hidden characters like any other line.
 - `konsolai web` waits for its sandbox check when it ends, so no check folder stays behind.
 - `/set <key> off` for keys that take a word (`think`, `sticky_slots`) wrote a wrongly quoted value.
 - `/undo` works for files changed in a session that was started in a subfolder of the project, and restores deleted files.
