@@ -25,12 +25,29 @@ func (l *layer) Changed(ctx context.Context) (Changes, error) {
 	if l.gone {
 		return Changes{}, ErrLayerGone
 	}
-	return l.changed(ctx)
+	return l.changed(ctx, false)
+}
+
+// settleNew notes the version of the project that each newly staged file was
+// made from: the one the command found, when nobody changed it since started.
+// The index is older, so without this an edit of the user between two commands
+// would look like a conflict. What cannot be read keeps the index.
+func (l *layer) settleNew(ctx context.Context, started int64) {
+	c, _ := l.changed(ctx, true)
+	for _, w := range c.List {
+		if _, ok := l.base[w.Path]; ok || w.Kind == Special {
+			continue
+		}
+		if now := l.fingerprintOf(w.Path); now.exists && now.ctim <= started {
+			l.base[w.Path] = now
+		}
+	}
 }
 
 // changed walks the upper folder once. A file is compared with the project's
-// only when both exist and have the same size.
-func (l *layer) changed(ctx context.Context) (Changes, error) {
+// only when both exist and have the same size. A folder that is closed to its
+// owner is opened, or left out with asIs, because later commands see its mode.
+func (l *layer) changed(ctx context.Context, asIs bool) (Changes, error) {
 	var c Changes
 	mark := sha256.New()
 	var line []byte
@@ -41,7 +58,13 @@ func (l *layer) changed(ctx context.Context) (Changes, error) {
 			return err
 		}
 		up, real := filepath.Join(l.dir, "up", dir), filepath.Join(l.turn.Project, dir)
-		if err := accessible(up); err != nil {
+		if fi, err := os.Lstat(up); asIs && err == nil && fi.Mode().Perm()&0o700 != 0o700 {
+			return nil
+		}
+		if err := accessible(up); errors.Is(err, unix.ENAMETOOLONG) {
+			add(path.Dir(dir), Special)
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if hiding = hiding || dir != "" && !fresh && opaque(up); hiding {
