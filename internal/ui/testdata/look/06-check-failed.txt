@@ -1,0 +1,28 @@
+ ✗ Run the tests         npm run test                                              exit 1   0.7s
+   │ slug.test.mjs:5   expected "hello-big-world", got "hello-big world"
+   │ slug.test.mjs:13  expected "hello-big-world", got "hello-  big  world"
+   │ Tests  2 failed | 1 passed (3)
+
+ The tests still fail after 5 tries.
+ vitest and the tests are in place. The fix for repeated spaces is not.
+
+ slug.js  changed                                                                         +1  -1
+     1  - module.exports = s => s.toLowerCase().replace(' ', '-')
+     1  + module.exports = s => s.toLowerCase().replaceAll(' ', '-')
+
+╭─ Stopped: the same test kept failing. Keep the changes so far? ──────────────────────────────╮
+│                                                                                              │
+│  ✗ npm run test failed on exactly these files                                 exit 1   0.7s  │
+│    slug.test.mjs:13  expected "hello-big-world", got "hello---big--world"                    │
+│                                                                                              │
+│  slug.js             changed                                                        +1   -1  │
+│  slug.test.mjs       new, test file                                                +14       │
+│  package.json        changed, you approved it                                       +4   -1  │
+│  node_modules        35 packages, 5 programs                                      601 files  │
+│                                                                                              │
+╰─ g go on · c change something · n keep nothing · y keep anyway ──────────────────────────────╯
+
+─ your answer ──────────────────────────────────────────────────────────────────────────────────
+›
+────────────────────────────────────────────────────────────────────────────────────────────────
+~/slug-demo · main*                                      deepseek-flash remote · ctx ▰▱▱▱▱▱▱▱ 6%
