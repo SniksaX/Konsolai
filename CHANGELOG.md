@@ -24,6 +24,8 @@
 - `konsolai web` waits for its sandbox check when it ends, so no check folder stays behind.
 - Ctrl+C at a line prompt of a one-shot run ends it at once. It was noticed only after Enter.
 - An arrow or another key that sends an escape sequence no longer counts as Esc at an approval prompt, where it ended the turn.
+- What was typed while the model worked no longer answers the question about a file that runs code.
+- `GET /api/turns/active` names the stored user message of the running turn (`user_seq`), and a page that is reloaded during a turn shows that turn once.
 - A long paste at a question in the REPL reaches the model as its text. It got only the `[pasted #1 ...]` marker.
 - The reason shown for a changed `package.json` can no longer hold control characters of that file.
 - After a retry of a check whose local service was down, "Last check" shows the result of the retry.
