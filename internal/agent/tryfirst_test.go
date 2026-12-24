@@ -58,7 +58,16 @@ func TestTryFirstRefusesMCPWritesInTheProject(t *testing.T) {
 // Without a declared folder of the server nobody knows where a relative path
 // leads.
 func TestTryFirstRefusesMCPWritesToAnUnknownFolder(t *testing.T) {
-	for args, refused := range map[string]bool{`{"path":"package.json"}`: true, `{"path":"/elsewhere/x.txt"}`: false, `{"repo":"owner/name","title":"x"}`: false} {
+	const relative = `{"path":"package.json"}`
+	for _, tc := range []struct {
+		args, url string
+		refused   bool
+	}{
+		{relative, "", true}, {`{"path":"/elsewhere/x.txt"}`, "", false}, {`{"repo":"owner/name","title":"x"}`, "", false},
+		// Another machine has no file of the project.
+		{relative, "https://192.0.2.7/mcp", false}, {relative, "http://localhost:3000/mcp", true}, {relative, "http://127.0.0.1:3000/mcp", true}, {relative, "http://[::1]:3000/mcp", true},
+	} {
+		args, refused := tc.args, tc.refused
 		workspace := t.TempDir()
 		caller := &scopeCaller{server: "fs", tools: []mcp.Tool{{Name: "write_file"}}}
 		guard, err := safety.New(workspace)
@@ -68,6 +77,9 @@ func TestTryFirstRefusesMCPWritesToAnUnknownFolder(t *testing.T) {
 		profile := scopeProfile(workspace)
 		server := profile.MCP.Servers["fs"]
 		server.Command, server.Args = "server", nil
+		if tc.url != "" {
+			server.Transport, server.URL, server.Command = "http", tc.url, ""
+		}
 		profile.MCP.Servers["fs"] = server
 		reg, exposed := scopeTools(t, caller, profile, guard)
 		box := staging.New(staging.Options{TryFirst: true, Open: func() (sandbox.Layer, error) { return emptyLayer{}, nil }})
@@ -80,8 +92,8 @@ func TestTryFirstRefusesMCPWritesToAnUnknownFolder(t *testing.T) {
 		for _, a := range rec.acts {
 			said = said || strings.Contains(a.Output, "the folder of this MCP server is not known")
 		}
-		if said != refused || refused && caller.calls != 0 {
-			t.Errorf("%s: refused %v, %d calls: %+v", args, said, caller.calls, rec.acts)
+		if said != refused || (refused || tc.url != "") && refused == (caller.calls != 0) {
+			t.Errorf("%s %s: refused %v, %d calls: %+v", args, tc.url, said, caller.calls, rec.acts)
 		}
 	}
 }
@@ -159,6 +171,12 @@ func TestTurnCheck(t *testing.T) {
 			t.Errorf("%s: listed %+v", name, got)
 		}
 	}
+	// The run with network came later, so the failure without it is history.
+	online := run("sh t.sh", 0, true)
+	online.run.Place = tools.WithNetwork
+	if got, ok := turnCheck([]commandRun{run("sh t.sh", 1, true), online}, "sh t.sh"); !ok || got.exit != 0 || got.run.Place != tools.WithNetwork {
+		t.Errorf("after a run with network: %+v", got)
+	}
 	last := lastRuns(append(runs, run("make", 2, true)), true)
 	if len(last) != 4 || last[0].cmd != "make" || last[1].cmd != "go test ./a" || last[1].exit != 0 {
 		t.Errorf("last runs: %+v", last)
@@ -185,16 +203,21 @@ func TestSameFailure(t *testing.T) {
 
 func TestSameResult(t *testing.T) {
 	for in, want := range map[string]string{
-		"Found 7 errors in 3 files (12ms)": "Found 7 errors in # files (#ms)",
-		"3 failed, 5 passed in 0.12s":      "3 failed, 5 passed in #s",
-		"# fail 3\n# pass 12":              "# fail 3\n# pass 12",
-		"Failures: 2, Errors: 1":           "Failures: 2, Errors: 1",
-		"FAIL\tpkg/a\t0.003s":              "FAIL\tpkg/a\t#s",
-		"failed 3s ago, failed 0.5":        "failed #s ago, failed #",
-		"a.go:12:3 at 0xc000 pid 77":       "a.go:#:# at # pid #",
-		"\x1b[31m4 failing\x1b[0m":         "\x1b[#m4 failing\x1b[#m",
-		"9":                                "#",
-		"":                                 "",
+		"Found 7 errors in 3 files (12ms)":        "Found 7 errors in # files (#ms)",
+		"3 failed, 5 passed in 0.12s":             "3 failed, 5 passed in #s",
+		"# fail 3\n# pass 12":                     "# fail 3\n# pass 12",
+		"Failures: 2, Errors: 1":                  "Failures: 2, Errors: 1",
+		"FAIL\tpkg/a\t0.003s":                     "FAIL\tpkg/a\t#s",
+		"failed 3s ago, failed 0.5":               "failed #s ago, failed #",
+		"a.go:12:3 at 0xc000 pid 77":              "a.go:# at # pid #",
+		"2026-12-24 10:15:32,123 ERROR app: boom": "# # ERROR app: boom",
+		"2026/12/24 10:15:32 error: boom":         "# # error: boom",
+		"2026-12-24T10:15:32.123+01:00 error: x":  "#T# error: x",
+		"10:15:32.123 ERROR 4711 --- [main] boom": "# ERROR # --- [main] boom",
+		"1,234 errors":                            "#,234 errors",
+		"\x1b[31m4 failing\x1b[0m":                "\x1b[#m4 failing\x1b[#m",
+		"9":                                       "#",
+		"":                                        "",
 	} {
 		if got := sameResult(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
