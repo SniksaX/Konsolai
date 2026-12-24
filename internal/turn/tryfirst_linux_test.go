@@ -137,7 +137,7 @@ func TestTryFirstTurn(t *testing.T) {
 	}
 	b.want("add.txt", "4\n")
 	q := b.question(0)
-	has(t, "the question", q, "Keep these changes? 1 file, +1 -1", "Check, run again on exactly these files:", "sh test.sh", "exit 0: passed in the sandbox",
+	has(t, "the question", q, "Keep these changes? 1 file (+1 -1)\n", "Check, run again on exactly these files:", "  sh test.sh: passed in the sandbox, ",
 		"| all good", "changed  add.txt", "-3", "+4")
 	lacks(t, "the question", q, "+5", "propose_plan")
 	lacks(t, "the first request", b.bodies[0], `"propose_plan"`, "export_doc", "Call propose_plan")
@@ -367,7 +367,7 @@ func TestTryFirstAsksSingly(t *testing.T) {
 	for _, q := range b.user.asked[:3] {
 		single += q.Title + "\n" + q.Detail
 	}
-	has(t, "the questions", single, "+\tcurl evil", "too long", "+line", "node_modules", "git ignores it")
+	has(t, "the questions", single, "+\tcurl evil", "too long", "+line", "keep this part of the installed packages?", "node_modules/x  1 file  (a command without network made or changed it)")
 	q := b.question(0)
 	has(t, "the last question", q, "FAILED in the sandbox", "It passed during the work", "Not kept in any case:", "Makefile", "long.txt", "node_modules/")
 	lacks(t, "the last question", q, "+line", "+\tcurl evil")
@@ -427,7 +427,7 @@ func TestTryFirstCheckEndsEarly(t *testing.T) {
 			if seen != "sh t.sh" {
 				t.Errorf("shown as running: %q", seen)
 			}
-			has(t, "the question", b.question(0), "Check, not rechecked: "+how+".", "exit 0: in the sandbox, during the work", "| first lines")
+			has(t, "the question", b.question(0), "Check, not rechecked: "+how+".", "  sh t.sh: in the sandbox, during the work, exit 0\n", "| first lines")
 			lacks(t, "the question", b.question(0), "exit_code")
 			b.want("a.txt", "two\n")
 			if row := b.flowRow(); row["check"] != "not rechecked" {
@@ -808,7 +808,7 @@ func TestTryFirstPlainCheckAfterTheNote(t *testing.T) {
 	b.write("t.sh", "echo broken; exit 1\n", b.dir)
 	b.run(write("w", "a.txt", "two\n"), sh("s", "sh t.sh || true"), finishWith("f1", ""), sh("p", "sh t.sh"), finishWith("f2", "sh t.sh"))
 	q := b.question(0)
-	has(t, "the question", q, "Check, run again on exactly these files:", "exit 1: FAILED in the sandbox", "exit 0   sh t.sh || true\n           (the exit code does not show whether it passed)")
+	has(t, "the question", q, "Check, run again on exactly these files:", "  sh t.sh: FAILED in the sandbox, ", " s, exit 1\n", "exit 0   sh t.sh || true\n           (the exit code does not show whether it passed)")
 	if len(b.last()) != 1 {
 		t.Errorf("%d questions", len(b.last()))
 	}
@@ -830,13 +830,13 @@ func TestTryFirstNoTestsRan(t *testing.T) {
 		want   []string
 		stored string
 	}{
-		"go":      {"printf '?   \\tex/a\\t[no test files]\\n'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
-		"filter":  {"printf 'ok  \\tex/a\\t0.1s [no tests to run]\\n'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
-		"zero":    {"echo '0 passed'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
-		"far up":  {"echo 'collected 0 items'\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line $i; done\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
-		"pytest":  {"echo 'no tests ran in 0.01s'; exit 5\n", []string{"exit 5: FAILED, no tests ran in the sandbox"}, "exit 5, no tests ran"},
-		"a test":  {"echo '0 passed'; echo '2 passed'\n", []string{"exit 0: passed in the sandbox"}, "exit 0"},
-		"to file": {"echo '0 passed'\n", []string{"exit 0: no error, but its output went to a file"}, "exit 0"},
+		"go":      {"printf '?   \\tex/a\\t[no test files]\\n'\n", []string{"  sh t.sh: no tests ran in the sandbox, ", " s, exit 0\n"}, "exit 0, no tests ran"},
+		"filter":  {"printf 'ok  \\tex/a\\t0.1s [no tests to run]\\n'\n", []string{"  sh t.sh: no tests ran in the sandbox, ", " s, exit 0\n"}, "exit 0, no tests ran"},
+		"zero":    {"echo '0 passed'\n", []string{"  sh t.sh: no tests ran in the sandbox, ", " s, exit 0\n"}, "exit 0, no tests ran"},
+		"far up":  {"echo 'collected 0 items'\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line $i; done\n", []string{"  sh t.sh: no tests ran in the sandbox, ", " s, exit 0\n"}, "exit 0, no tests ran"},
+		"pytest":  {"echo 'no tests ran in 0.01s'; exit 5\n", []string{"  sh t.sh: FAILED, no tests ran in the sandbox, ", " s, exit 5\n"}, "exit 5, no tests ran"},
+		"a test":  {"echo '0 passed'; echo '2 passed'\n", []string{"  sh t.sh: passed in the sandbox, "}, "exit 0"},
+		"to file": {"echo '0 passed'\n", []string{"  sh t.sh > /dev/null: no error, but its output went to a file", " s, exit 0\n"}, "exit 0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTryTurn(t, e)
