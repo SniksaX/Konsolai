@@ -383,11 +383,10 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 		read = func(prompt string) (string, error) { return readPromptLine(ctx, prompt, in, out) }
 	}
 	if len(q.Options) == 0 {
+		i.forgetTyped()
 		if from == nil {
 			return i.askReview(ctx, q, out, read, nil)
 		}
-		// Only what is typed after the question counts.
-		drain(from, 0)
 		if from == os.Stdin && i.in != nil {
 			_, _ = i.in.Discard(i.in.Buffered())
 		}
@@ -428,12 +427,7 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 // for the next question, so no "all" is offered here.
 func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	if q.Kind == interaction.SensitiveWrite {
-		if i.opts.In == nil && currentKeyReader() == nil {
-			if f, done := terminalInput(); f != nil {
-				drain(f, 0) // a line pasted earlier is no answer
-				done()
-			}
-		}
+		i.forgetTyped()
 		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err
