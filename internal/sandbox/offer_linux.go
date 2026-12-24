@@ -31,11 +31,14 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		return p, err
 	}
 	p.Mark = now.Mark
-	all, err := l.scan(ctx, "")
+	sorted := l.sortPackages(now)
+	files, err := l.scan(ctx, "")
 	if err != nil {
 		return p, err
 	}
-	if all, err = l.wholeFolders(ctx, all); err != nil {
+	files = sorted.keep(files)
+	all, err := l.wholeFolders(ctx, files)
+	if err != nil {
 		return p, err
 	}
 	root, err := os.OpenRoot(l.turn.Project)
@@ -57,6 +60,10 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 			refuse(top, tooManyFiles(n))
 		}
 	}
+	if err := sorted.place(ctx, files, all, count); err != nil {
+		return p, err
+	}
+	p.Packages = sorted.Packages
 	git := map[string]bool{}
 	used := 0
 	for _, e := range all {
@@ -72,9 +79,6 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 			}
 			continue
 		case e.Kind == Folder:
-			if err := l.lookIn(ctx, &e); err != nil {
-				return p, err
-			}
 			p.Folders = append(p.Folders, e)
 			p.Refused = append(p.Refused, e.Left...)
 			continue
@@ -101,7 +105,11 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		case v.refuse != "":
 			refuse(e.Path, v.refuse)
 		case v.write != nil:
-			p.Offers = append(p.Offers, Held{v.write.Change, v.held})
+			h := Held{Change: v.write.Change, Reason: v.held, Show: v.show, Install: e.Install, Other: e.Other}
+			if safety.DependencyFolder(e.Path) != "" && (e.Install || e.Other) {
+				h.Reason = "" // Packages says it all
+			}
+			p.Offers = append(p.Offers, h)
 		}
 	}
 	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
@@ -182,12 +190,13 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 			_ = root.RemoveAll(c.tmp)
 		}
 	}()
+	leave := l.sortPackages(now).without(s.Without)
 	chosen := map[string]bool{}
 	for _, rel := range s.Links {
 		chosen[rel] = true
 	}
 	for _, dir := range s.Folders {
-		c, err := l.copyFolder(ctx, root, dir)
+		c, err := l.copyFolder(ctx, root, dir, leave)
 		if c != nil {
 			folders = append(folders, c)
 		}
@@ -260,7 +269,7 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 		if why := l.badLink(p.Path, p.Link); why != "" {
 			return why
 		}
-		return l.future(nil, nil).dangles(p.Path, p.Link)
+		return l.future(nil, nil, nil).dangles(p.Path, p.Link)
 	}); err != nil {
 		return fail(rel, err)
 	}
@@ -331,12 +340,17 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 			return out, nil, fmt.Errorf("sandbox: %s: %w", VisibleName(rel), err)
 		}
 	}
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return out, nil, err
+	}
+	leave := l.sortPackages(now).without(c.Without)
 	for i, dir := range c.Folders {
 		o := overlay{lower: []string{filepath.Join(l.dir, "up", dir)}, dir: filepath.Join(sub.dir, fmt.Sprintf("folder%d", i)), at: filepath.Join(l.turn.Project, dir)}
 		if err := makeOverlay(o.dir); err != nil {
 			return out, nil, err
 		}
-		if err := l.hideLeft(ctx, dir, c.Links, o); err != nil {
+		if err := l.hideLeft(ctx, dir, c.Links, leave, o); err != nil {
 			return out, nil, err
 		}
 		sub.folders = append(sub.folders, o)
@@ -350,12 +364,12 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 
 // hideLeft takes what a copy of the folder leaves out from the view of a check.
 // links are the links to other packages that stay.
-func (l *layer) hideLeft(ctx context.Context, dir string, links []string, o overlay) error {
+func (l *layer) hideLeft(ctx context.Context, dir string, links []string, leave *leaving, o overlay) error {
 	e := Entry{Path: dir}
-	if err := l.lookIn(ctx, &e); err != nil {
+	if err := l.lookIn(ctx, &e, leave); err != nil {
 		return err
 	}
-	var hide []string
+	hide := e.hide
 	for _, r := range e.Left {
 		hide = append(hide, r.Path[len(dir)+1:])
 	}
