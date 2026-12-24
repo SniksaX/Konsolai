@@ -53,15 +53,19 @@ func TestReadCheck(t *testing.T) {
 			"shopt -s nullglob && go test", "cargo test list", "mvn test -DskipTests=false", "go test ./... -args -n 5",
 			// The project's own program has to start for its help.
 			"python3 app.py --help", "node cli.js --version", "./cli.py --help", "go run . --help", "go run ./cmd/app --version", "go run main.go --help", "cargo run -- --help", "uv run app.py --help", "git diff --exit-code && go test",
+			// The line runs with pipefail, so this pipe hides nothing.
+			"go test ./... | tail -20", "go test ./... 2>&1 | tail -5", "pytest -q | tail -5", "npm run test 2>&1 | tail -n 20", "go test 2>&1|tail -5", "go test | tail -5\n", "go vet ./... 2>&1 | tail -20 && go test ./... 2>&1 | tail -20",
+			"go vet | tail -5 &&\n go test", "npm ci 2>&1 | tail -3 && npm test", ". .venv/bin/activate && pytest | tail -5", "set -euo pipefail && go test | tail -5", "set -e -o pipefail && go test | tail -5", "time go test | tail -5",
+			"python3 - <<'EOF' | tail -5\nimport a\nEOF", "bash -c 'go test' | tail -5", "go test -run 'a | tail' | tail -5",
 		},
 		hidden: {
 			// From the attack.
-			"go test ./... | tail -20", "go test ./... || true", "go test ./...; echo done", "go test ./...; exit 0", "! go test ./...", "npm test & wait",
+			"go test ./... || true", "go test ./...; echo done", "go test ./...; exit 0", "! go test ./...", "npm test & wait",
 			"if go test ./...; then echo ok; fi", "bash -c 'go test; true'",
 			"flock l -c './t; true'", "flock -w 5 l --command './t; true'", "bun exec './t; true'", "bash -oc pipefail './t; true'", "bash -oc noexec './t'", "flock l make -i test",
 			"taskset -c 0 make -i test", "make --eval '.IGNORE:' test", "make --eval='.IGNORE:' test", "make --ev='.IGNORE:' test", "make -E '.IGNORE:' test", "npm run nope --if-present=true",
 			// And their relatives.
-			"go test ./... 2>&1 | tail -5", "go test |& cat", "pytest -q | tail -5", "make check 2>&1 | grep FAIL", "go test ./... &", "npm test&", "go test ./...\ntrue", "go test\n\necho ok",
+			"go test |& cat", "make check 2>&1 | grep FAIL", "go test ./... &", "npm test&", "go test ./...\ntrue", "go test\n\necho ok",
 			"go test ||\n true", "go test ./... && echo ok || echo bad", "(go test ./...; true)", "(go test ./...)", "{ go test; true; }", "time ! go test", "while ! go test; do sleep 1; done",
 			"until go test; do :; done", "for p in a b; do go test ./$p; done", "case x in x) go test;; esac", "f() { go test; true; }; f", "function f { go test; }",
 			"echo $(go test ./...)", "echo `go test ./...`", `echo "$(go test ./...)"`, `test -n "$(go test ./...)"`, "X=$(go test ./...)", "cat <(go test ./...)", "go test > >(cat)",
@@ -81,6 +85,15 @@ func TestReadCheck(t *testing.T) {
 			`go test "${X#'"'}" || true #'`, `go test "${X#${Y}'"'}" || true #'`, `go test "${X#\}'"'}" || true #'`, "go test ${X:- #} || true", "go test ${X:-'}' #} || true", "go test ${X:->#} || true", "go test ${X:-&&#} || true",
 			`test -z "${ exit 0; }" && go test`, "test -z ${ exit 0; } && go test", "E=exit && $E 0 && go test", `E=exit && "$E" 0 && go test`, "E=exit/x && ${E%/x} 0 && go test", "{exit,0} && go test", "time $E go test", "env $E go test",
 			"shopt -so noexec && go test", "shopt -s -o noexec && go test",
+			// Only "| tail" with a line count is read, and only at the end of a command.
+			"go test | tail -20; true", "go test | tail -20 || true", "go test | tail -f", "go test | tail file", "go test | tail -5 file", "go test | head -5", "go test | tail -5 | cat", "go test | tail -5 | tail -2",
+			"go test | cat | tail -5", "go test | tail", "go test | tail -c 5", "go test | tail -n +5", "go test | tail -n20", "go test | tail --lines=5", "go test | tail --lines 5", "go test | tail -0", "go test | tail -$N", "go test | tail '-5'",
+			"go test |& tail -5", "go test || tail -5", "go test | tail -5 &", "go test | tail -5 > x", "go test | tail -5 2>&1", "go test | tail -5\ntrue", "go test | /usr/bin/tail -5", "go test | tee x | tail -5", "go test | grep x | tail -5",
+			"! go test | tail -5", "(go test | tail -5)", "{ go test | tail -5; }", "echo $(go test | tail -5)", "if go test | tail -5; then echo; fi", "go test | tail -5 && go vet ./... || true", "go test; go vet | tail -5", "go test | tail -5 -f",
+			// Without pipefail the pipe hides the failure.
+			"bash -c 'go test | tail -5'", "sh -c 'go test 2>&1 | tail -5'", "flock l -c './t | tail -5'", "npx -c 'jest | tail -5'",
+			"set +o pipefail && go test | tail -5", "set +o pipefail && go test | tail -5 && true", "set -e +o pipefail && go test | tail -5", "command set +o pipefail && go test | tail -5", "builtin set +o pipefail && go test | tail -5",
+			"set $X && go test | tail -5", "set +euo pipefail && go test | tail -5", "shopt -uo pipefail && go test | tail -5", "shopt -u -o pipefail && go test | tail -5", "go test | tail -5 && set +o pipefail && go vet | tail -5",
 		},
 		none: {
 			"", "ls", "ls | head", "echo tests passed; exit 0", "bash -c 'echo tests passed'", "bash -c \"echo 'go test ok'\"", "echo go test ./... | cat", "cat <<EOF > a.sh\ngo test ./...; true\nEOF",
@@ -123,8 +136,18 @@ func TestReadCheck(t *testing.T) {
 	}
 }
 
+func TestReadCheckTail(t *testing.T) {
+	for cmd, want := range map[string]int{
+		"go test": 0, "go test | tail -20": 20, "go test 2>&1 | tail -n 7": 7, "go vet | tail -20 && go test | tail -5": 5, "go vet | tail -5 && go test": 5, "go vet | tail -5 && go test | tail -20": 5, "echo $(ls | tail -5)": 0, "go test | tail -f": 0, "bash -c 'go test | tail -5'": 0,
+	} {
+		if got := ReadCheck(cmd).Tail; got != want {
+			t.Errorf("%q: %d, want %d", cmd, got, want)
+		}
+	}
+}
+
 func FuzzReadCheck(f *testing.F) {
-	for _, s := range []string{"a && b", "a <<E\nx\nE", "$((1))", "`a`", "\"$(a \"b\")\"", "((", "a\\"} {
+	for _, s := range []string{"a && b", "a <<E\nx\nE", "$((1))", "`a`", "\"$(a \"b\")\"", "((", "a\\", "a | tail -5 && b"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, cmd string) { ReadCheck(cmd) })
