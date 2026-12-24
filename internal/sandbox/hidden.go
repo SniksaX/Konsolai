@@ -67,6 +67,19 @@ func VisibleName(s string) string {
 	return Visible(strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(s))
 }
 
+// ShownName is VisibleName for a name inside a sentence or a list. A name with
+// spaces, commas or other marks is put in quotes, so that it cannot read as two
+// names or as words of Konsolai.
+func ShownName(s string) string {
+	plain := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-/@+~", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plain(r) }) < 0 && !strings.HasSuffix(s, ".") {
+		return VisibleName(s)
+	}
+	return `"` + strings.ReplaceAll(VisibleName(s), `"`, `\"`) + `"`
+}
+
 const (
 	hiddenChars = "it has invisible characters"
 	hiddenGap   = "it has code behind a long run of spaces"
