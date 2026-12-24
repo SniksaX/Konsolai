@@ -37,16 +37,20 @@ AGENTS_LINES = [
 STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off"
 # The shell sandbox adds one safety key, safety.sandbox, pinned the same way.
 SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
+# The try-first flow adds one agent key, agent.flow, pinned the same way.
+FLOW_LINE = "  flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first | try_first"
 ADDED_ONLY = {
     "config.example.yaml": [
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
         "  " + SANDBOX_LINE,
+        "  " + FLOW_LINE,
     ] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
         STICKY_LINE,
         SANDBOX_LINE,
+        FLOW_LINE,
     ] + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
@@ -59,6 +63,7 @@ ADDED_ONLY = {
         "  agents.max_parallel          0",
         "  llm.sticky_slots             auto",
         "  safety.sandbox               auto",
+        "  agent.flow                   plan_first",
     ],
 }
 PAIR_ONLY = {
@@ -81,6 +86,9 @@ AGENTS_INSERT = re.compile(
     r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
 )
 SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
+FLOW_INSERT = re.compile(
+    r" *flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first \| try_first\\n"
+)
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
@@ -206,6 +214,7 @@ def main() -> int:
             stripped = CONST_INSERT.sub("", new, count=1)
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
+            stripped = FLOW_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
