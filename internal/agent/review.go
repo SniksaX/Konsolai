@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,15 @@ type proposal struct {
 	out []sandbox.Refusal
 }
 
+// leftOut reports that something of the sandbox does not reach the project.
+func (pr proposal) leftOut() bool { return len(pr.out)+len(pr.p.Refused) > 0 }
+
+// sawMore reports a run with network that saw all that waits, and with it what
+// is not kept. It does not run again, so it says nothing about what is left.
+func (pr proposal) sawMore(r commandRun) bool {
+	return pr.leftOut() && r.run.Place != tools.InSandbox && !r.onOldCode(pr.p.Mark)
+}
+
 // review ends a round of a try-first turn: it asks about files that need a yes
 // of their own, runs the check again on exactly what is left, and asks once
 // about the whole. again says that the model goes on in the same sandbox.
@@ -64,6 +74,9 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
 			cfg.sayNever(p)
 			c.st.Outcome = "no changes"
+			if cfg.Box.Lost() != "" || len(p.Refused) > 0 {
+				c.st.LastCheck = nil
+			}
 			if cfg.Box.Lost() != "" {
 				c.st.Outcome = "stopped"
 				_ = rec.Message(ctx, llm.Outcome("dropped. The sandbox was lost, and the changes of this turn with it. None of them is in the project."))
@@ -153,6 +166,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
 	if len(conflicts) > 0 {
+		c.st.LastCheck = nil // it saw the other version
 		// The project's version counts. The model still has its own edit in
 		// the conversation.
 		if err := cfg.Box.Sync(conflicts...); err != nil {
@@ -162,7 +176,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 		for _, f := range conflicts {
 			delete(c.yes, f)
 			delete(c.no, f)
-			list = append(list, sandbox.VisibleName(f))
+			list = append(list, sandbox.ShownName(f))
 		}
 		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
 	}
@@ -218,7 +232,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	}
 	var short []sandbox.Held
 	single := func(h sandbox.Held, why string) error {
-		ok, err := ask(h.Path, seenAs(h), "keep "+sandbox.VisibleName(h.Path)+": "+why, h.Diff)
+		ok, err := ask(h.Path, seenAs(h), "keep "+sandbox.ShownName(h.Path)+": "+why, h.Diff)
 		if ok {
 			pr.offers = append(pr.offers, h)
 		}
@@ -246,7 +260,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 		pr.offers, pr.shown = append(pr.offers, h), append(pr.shown, h)
 	}
 	for _, f := range p.Folders {
-		title := fmt.Sprintf("keep the new folder %s/ with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.VisibleName(f.Path), files(f.Files))
+		title := fmt.Sprintf("keep the new folder %s with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.ShownName(f.Path+"/"), files(f.Files))
 		detail := ""
 		if len(f.Left) > 0 {
 			detail = "Not copied with it:\n" + strings.Join(refusals(f.Left), "\n")
@@ -280,7 +294,7 @@ func refusals(list []sandbox.Refusal) []string {
 		if i == most {
 			return append(out, fmt.Sprintf("and %d more", len(list)-i))
 		}
-		out = append(out, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+		out = append(out, sandbox.ShownName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
 	}
 	return out
 }
@@ -298,10 +312,10 @@ func files(n int) string {
 func names(pr proposal) string {
 	var list []string
 	for _, h := range pr.offers {
-		list = append(list, sandbox.VisibleName(h.Path))
+		list = append(list, sandbox.ShownName(h.Path))
 	}
 	for _, f := range pr.folders {
-		list = append(list, sandbox.VisibleName(f.Path)+"/")
+		list = append(list, sandbox.ShownName(f.Path+"/"))
 	}
 	const most = 30
 	if len(list) > most {
@@ -320,17 +334,45 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		return "", nil
 	}
 	if why := cfg.Box.Lost(); why != "" {
-		c.st.Check = "sandbox lost"
+		c.st.Check, c.st.LastCheck = "sandbox lost", nil
 		return "Not tested: these are the files from before the command that lost the sandbox.", nil
 	}
-	run, ok := turnCheck(c.state.runs, c.state.check)
+	var b strings.Builder
+	named := cfg.namedCheck(c.state.check)
+	if named.missing(c.state.runs) {
+		b.WriteString("The model named a check that did not run in this turn, or not to its end: " + oneLine(named.text) + "\n")
+	}
+	ran := func(which func(commandRun) bool) bool {
+		return slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return (r.check || r.unclear) && which(r) })
+	}
+	more := ran(pr.sawMore)
+	run, ok := turnCheck(slices.DeleteFunc(slices.Clone(c.state.runs), pr.sawMore), named, pr.p.Mark)
+	if more || !ok || run.unclear {
+		c.st.LastCheck = nil // the question does not call it a check either
+	}
 	if !ok {
 		c.st.Check = "none"
-		return "Not tested since the last edit: no test, build or script ran in this turn.", nil
+		switch {
+		case more:
+			b.WriteString("Not tested: what ran with network also saw files that are not kept, so it is no check of these changes.")
+		case ran(func(r commandRun) bool { return r.overtaken && r.run.Unseen == 0 && r.mark == pr.p.Mark }):
+			b.WriteString("Not tested since the last edit: a command outside the sandbox ran after the check with network and can have changed the project.")
+		case ran(func(commandRun) bool { return true }):
+			b.WriteString("Not tested since the last edit: what ran with network or outside the sandbox did not see these changes, so it is no check of them.")
+		default:
+			b.WriteString("Not tested since the last edit: no test, build or script ran in this turn.")
+		}
+		return b.String(), nil
 	}
-	var b strings.Builder
+	if more {
+		b.WriteString("What ran with network is no check: it also saw files that are not kept.\n")
+	}
 	show := func(exit int, output, what string) {
-		fmt.Fprintf(&b, "  %s%s\n  exit %d: %s\n", wholeLine(run.cmd), run.where(), exit, what)
+		b.WriteString("  " + wholeLine(run.cmd) + "\n")
+		if in := run.where(); in != "" {
+			b.WriteString(in + "\n")
+		}
+		fmt.Fprintf(&b, "  exit %d: %s\n", exit, what)
 		if output != "" {
 			b.WriteString(quoted(output))
 		}
@@ -341,14 +383,21 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		what := "in the sandbox, during the work"
 		switch run.run.Place {
 		case tools.WithNetwork:
-			what = "ran once with network, without the changes that wait"
+			what = "ran once with network, on these changes"
+			if run.changed {
+				what = "ran once with network, and changed files itself, so a part may have run on an earlier version"
+			}
 		case tools.OnHost:
-			what = "ran once outside the sandbox, without the changes that wait"
+			what = "ran once outside the sandbox"
 		}
 		if run.noTests && !run.unclear {
 			what += "; no tests ran"
 		}
 		show(run.exit, run.output, what)
+		if pr.leftOut() {
+			c.st.LastCheck = nil // nobody knows how it ends without them
+			b.WriteString("  It also saw files that are not kept.\n")
+		}
 		if run.mark != pr.p.Mark {
 			b.WriteString("  Not tested since the last edit: files changed after it.\n")
 		}
@@ -450,7 +499,7 @@ func shortList(paths []string) string {
 		if i == most {
 			return fmt.Sprintf("%s and %d more", strings.Join(list, ", "), len(paths)-most)
 		}
-		list = append(list, sandbox.VisibleName(p))
+		list = append(list, sandbox.ShownName(p))
 	}
 	return strings.Join(list, ", ")
 }
@@ -516,7 +565,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	for _, h := range pr.offers {
 		plus, minus := diffCount(h.Diff)
 		added, removed = added+plus, removed+minus
-		text := fmt.Sprintf("%-8s %s  +%d -%d", changeKind(h.Change), sandbox.VisibleName(h.Path), plus, minus)
+		text := fmt.Sprintf("%-8s %s  +%d -%d", changeKind(h.Change), sandbox.ShownName(h.Path), plus, minus)
 		switch {
 		case h.Reason != "" && c.yes[h.Path] == seenAs(h):
 			text += "  (" + h.Reason + "; you approved it)"
@@ -535,7 +584,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 		}
 	}
 	for _, f := range pr.folders {
-		steers = append(steers, fmt.Sprintf("%-8s %s/  %s, not shown (you approved it)", "new", sandbox.VisibleName(f.Path), files(f.Files)))
+		steers = append(steers, fmt.Sprintf("%-8s %s  %s, not shown (you approved it)", "new", sandbox.ShownName(f.Path+"/"), files(f.Files)))
 	}
 	if len(tests) > 0 {
 		line("Test files changed in this turn: " + shortList(tests))
@@ -543,18 +592,32 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	part("Runs or steers something later:", steers)
 	part("Files:", plain)
 	part("Not kept in any case:", refusals(append(slices.Clone(pr.out), pr.p.Refused...)))
-	cmds := func(sandboxed bool) (out []string) {
-		runs := lastRuns(c.state.runs, sandboxed)
+	cmds := func(wanted func(commandRun) bool) (out []string) {
+		runs := lastRuns(c.state.runs, wanted)
 		for i, r := range runs {
 			if i == 12 {
 				return append(out, fmt.Sprintf("and %d more", len(runs)-i))
 			}
-			out = append(out, fmt.Sprintf("exit %-3d %s%s", r.exit, oneLine(r.cmd), r.where()+r.remark()))
+			exit := strconv.Itoa(r.exit)
+			if r.noExit {
+				exit = "?"
+			}
+			more := ""
+			if pr.sawMore(r) {
+				more = "  (also files that are not kept)"
+			}
+			text := fmt.Sprintf("exit %-3s %s", exit, oneLine(r.cmd))
+			// On a line of its own, because a comment in the command can look the same.
+			if notes := r.where() + r.remark() + more; notes != "" {
+				text += "\n         " + notes
+			}
+			out = append(out, text)
 		}
 		return out
 	}
-	part("Commands of this turn, the last result of each:", cmds(true))
-	part("With network or outside the sandbox, so without these changes:", cmds(false))
+	old := func(r commandRun) bool { return r.onOldCode(pr.p.Mark) }
+	part("Commands of this turn, the last result of each:", cmds(func(r commandRun) bool { return !old(r) }))
+	part("With network or outside the sandbox, so without these changes or some of them. None of them is a check:", cmds(old))
 
 	n := len(pr.offers) + len(pr.folders)
 	title := fmt.Sprintf("Keep these changes? %s, +%d -%d", files(n), added, removed)
@@ -632,7 +695,7 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 	if len(rep.Kept) == 0 {
 		var why []string
 		for _, r := range rep.Refused {
-			why = append(why, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+			why = append(why, sandbox.ShownName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
 		}
 		if err != nil {
 			why = append(why, strings.TrimPrefix(err.Error(), "sandbox: "))
@@ -670,7 +733,7 @@ func (cfg Config) sayNever(p sandbox.Preview) {
 	}
 	var out []string
 	for _, r := range p.Refused {
-		out = append(out, "  "+sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+		out = append(out, "  "+sandbox.ShownName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
 	}
 	const most = 12
 	if len(out) > most {
