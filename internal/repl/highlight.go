@@ -13,6 +13,9 @@ import (
 // Submitted lines stay on echoBody.
 func highlightInput(line string, reg *commands.Registry) string {
 	if !strings.HasPrefix(line, "/") {
+		if ui.Look() {
+			return line
+		}
 		return echoBody(line)
 	}
 	if !theme.Enabled() {
