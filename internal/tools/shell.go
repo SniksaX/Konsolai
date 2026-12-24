@@ -556,13 +556,15 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	if len(a.replaced) > 0 {
 		note += "\nnote: this command replaced files in the sandbox that it did not see: " + draftNames(a.replaced)
 	}
+	cut := tests.Cut(safety.ReadCheck(a.cmd).Tail)
 	return Result{
 		Output:      fmt.Sprintf("exit_code: %d\n%s%s", code, redact.String(cap.String()), note),
 		IsError:     code != 0,
 		Meta:        fmt.Sprintf("exit %d", code),
 		HiddenLines: hidden,
 		ExitCode:    &code,
-		NoTests:     tests.None(),
+		NoTests:     tests.None() && !cut,
+		Cut:         cut,
 		ErrorLine:   errorLine,
 	}, nil
 }
