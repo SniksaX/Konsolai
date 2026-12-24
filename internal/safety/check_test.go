@@ -1,0 +1,17 @@
+package safety
+
+import "testing"
+
+func TestIsCheck(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"go test ./...": true, "go vet ./... && go build ./...": true, "npm test": true, "pytest -q | tail -5": true, "make check 2>&1 | grep FAIL": true,
+		"python3 app.py": true, "./run.sh": true, "exit 3": true, "touch x && go test ./...": true, "FOO=1 cargo test": true,
+		"ls": false, "cat a.txt": false, "echo tests passed": false, "git status": false, "git commit -m x": false, "sed -i s/a/b/ a.txt": false,
+		"echo ok > result.txt": false, "mkdir -p out && touch out/x": false, "npm install": false, "curl -o x https://example.test": false,
+		"docker ps": false, "true": false, "": false,
+	} {
+		if got := IsCheck(cmd); got != want {
+			t.Errorf("%q: %v, want %v", cmd, got, want)
+		}
+	}
+}
