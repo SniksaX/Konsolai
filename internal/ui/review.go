@@ -37,7 +37,7 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		fmt.Fprint(out, q.Detail+"\n\n")
 	}
 	fmt.Fprint(out, "? "+q.Title+"\n")
-	var options []string
+	var options, keys []string
 	for _, o := range []struct {
 		choice interaction.Choice
 		text   string
@@ -48,11 +48,13 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		{interaction.ChoiceReject, "[n] keep nothing"},
 	} {
 		if q.ChoiceAllowed(o.choice) {
-			options = append(options, o.text)
+			options, keys = append(options, o.text), append(keys, o.text[1:2])
 		}
 	}
-	prompt := strings.Join(options, ", ") + ": "
+	prompt := "choice [" + strings.Join(keys, "/") + "]: "
 	for {
+		// As text, so that they stay on the screen whatever the editor draws.
+		fmt.Fprintln(out, strings.Join(options, ", "))
 		line, err := read(prompt)
 		if err != nil {
 			return interaction.Answer{}, err
