@@ -141,7 +141,7 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 
 	// Every check, and the slow copies, come before the first write.
 	r := KeepRequest{Record: s.Record, Approved: s.Approved}
-	var files, links []*pending
+	var files, links, last []*pending
 	paths := make([]string, 0, len(s.Approved))
 	for rel := range s.Approved {
 		paths = append(paths, rel)
@@ -164,7 +164,11 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 		case v.write == nil || v.write.Approval != s.Approved[rel]:
 			rep.Refused = append(rep.Refused, Refusal{rel, "it is not the version you saw"})
 		case kind == upLink:
-			links = append(links, v.write)
+			if _, ok := otherPackage(rel, v.write.Link); ok {
+				last = append(last, v.write)
+			} else {
+				links = append(links, v.write)
+			}
 		default:
 			files = append(files, v.write)
 		}
@@ -178,6 +182,10 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 			_ = root.RemoveAll(c.tmp)
 		}
 	}()
+	chosen := map[string]bool{}
+	for _, rel := range s.Links {
+		chosen[rel] = true
+	}
 	for _, dir := range s.Folders {
 		c, err := l.copyFolder(ctx, root, dir)
 		if c != nil {
@@ -190,6 +198,7 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 			rep.Refused = append(rep.Refused, Refusal{dir, err.Error()})
 			return rep, nil
 		}
+		c.choose(chosen)
 	}
 	if err := ctx.Err(); err != nil {
 		return rep, err
@@ -197,46 +206,63 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 
 	// From here on it runs to the end or takes everything back.
 	var done []*pending
+	var placed []*folderCopy
 	fail := func(rel string, cause error) (Report, error) {
+		for _, c := range placed {
+			cause = errors.Join(cause, root.Rename(c.dir, c.tmp))
+		}
 		back := takeBack(root, done, s.Record)
 		rep.Kept = nil
 		rep.Refused = append(rep.Refused, Refusal{rel, cause.Error()})
 		return rep, back
 	}
-	for _, p := range append(files, links...) {
-		if p.Link != "" {
-			// Its target may have come with the files before it.
-			if why := l.badLink(p.Path, p.Link); why != "" {
-				return fail(p.Path, errors.New(why))
+	writeAll := func(list []*pending, check func(*pending) string) (string, error) {
+		for _, p := range list {
+			if why := check(p); why != "" {
+				return p.Path, errors.New(why)
 			}
+			if err := s.Record(p.Change); err != nil {
+				return p.Path, fmt.Errorf("its change could not be recorded: %w", err)
+			}
+			if err := write(root, p); err != nil {
+				_ = s.Record(p.reverse())
+				return p.Path, err
+			}
+			done = append(done, p)
+			rep.Kept = append(rep.Kept, p.Change)
 		}
-		if err := s.Record(p.Change); err != nil {
-			return fail(p.Path, fmt.Errorf("its change could not be recorded: %w", err))
+		return "", nil
+	}
+	// The target of a link may have come with the files before it.
+	if rel, err := writeAll(append(files, links...), func(p *pending) string {
+		if p.Link == "" {
+			return ""
 		}
-		err := write(root, p)
-		if err != nil {
-			_ = s.Record(p.reverse())
-			return fail(p.Path, err)
-		}
-		done = append(done, p)
-		rep.Kept = append(rep.Kept, p.Change)
+		return l.badLink(p.Path, p.Link)
+	}); err != nil {
+		return fail(rel, err)
 	}
 	for _, c := range folders {
-		change := c.change()
-		err := s.Record(change)
-		if err == nil {
-			err = root.Rename(c.tmp, c.dir)
-		}
-		if err != nil {
-			for _, d := range folders {
-				if hasString(keptPaths(rep.Kept), d.dir) {
-					err = errors.Join(err, root.Rename(d.dir, d.tmp))
-				}
-			}
+		if err := c.place(s.Record); err != nil {
 			return fail(c.dir, err)
 		}
-		rep.Kept = append(rep.Kept, change)
+		placed = append(placed, c)
+		rep.Kept = append(rep.Kept, c.change())
 		rep.Refused = append(rep.Refused, c.left...)
+	}
+	// Links to other packages come last, and look at what is there now.
+	for _, c := range placed {
+		if failed := l.writeLinks(root, c); len(failed) > 0 {
+			return fail(failed[0].Path, errors.New(failed[0].Reason))
+		}
+	}
+	if rel, err := writeAll(last, func(p *pending) string {
+		if why := l.badLink(p.Path, p.Link); why != "" {
+			return why
+		}
+		return l.future(nil, nil).dangles(p.Path, p.Link)
+	}); err != nil {
+		return fail(rel, err)
 	}
 	folders = nil
 	for _, c := range rep.Kept {
@@ -245,14 +271,6 @@ func (l *layer) KeepAll(ctx context.Context, s Selection) (rep Report, err error
 		}
 	}
 	return rep, err
-}
-
-func keptPaths(list []Change) []string {
-	var out []string
-	for _, c := range list {
-		out = append(out, c.Path)
-	}
-	return out
 }
 
 // reverse is the change that undoes p, for the record.
@@ -318,7 +336,7 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 		if err := makeOverlay(o.dir); err != nil {
 			return out, nil, err
 		}
-		if err := l.hideLeft(ctx, dir, o); err != nil {
+		if err := l.hideLeft(ctx, dir, c.Links, o); err != nil {
 			return out, nil, err
 		}
 		sub.folders = append(sub.folders, o)
@@ -331,13 +349,22 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 }
 
 // hideLeft takes what a copy of the folder leaves out from the view of a check.
-func (l *layer) hideLeft(ctx context.Context, dir string, o overlay) error {
+// links are the links to other packages that stay.
+func (l *layer) hideLeft(ctx context.Context, dir string, links []string, o overlay) error {
 	e := Entry{Path: dir}
 	if err := l.lookIn(ctx, &e); err != nil {
 		return err
 	}
+	var hide []string
 	for _, r := range e.Left {
-		rel := r.Path[len(dir)+1:]
+		hide = append(hide, r.Path[len(dir)+1:])
+	}
+	for _, it := range e.links {
+		if !hasString(links, path.Join(dir, it.path)) {
+			hide = append(hide, it.path)
+		}
+	}
+	for _, rel := range hide {
 		for i, c := range rel {
 			if c != '/' {
 				continue
