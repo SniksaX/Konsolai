@@ -16,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 	"github.com/SniksaX/Konsolai/internal/welcome"
@@ -53,6 +54,20 @@ type welcomeState struct {
 	rows          int
 	w             io.Writer
 	frozen        bool
+
+	// The fields below are for the look only.
+
+	// painted is the text of the last paint, to leave the screen alone when an
+	// answer changes nothing on it.
+	painted []byte
+	// redrawBox runs a func that draws the text above the input box, between
+	// two redraws of the reader, and draws the box again below it. nil when the
+	// reader cannot do that: then onRepaint has to do.
+	redrawBox func(func())
+	// onRows gets the new number of rows when a repaint changed it.
+	onRows func(int)
+	// onShown is told after each paint what the user has seen.
+	onShown func(welcome.Input, welcome.Data)
 }
 
 // freeze stops live probe updates from repainting over the session.
@@ -83,11 +98,19 @@ func (s *welcomeState) update(d welcome.Data) {
 		s.mu.Unlock()
 		return
 	}
+	if d.Seq != 0 && d.Seq < s.snap.data.Seq {
+		s.mu.Unlock()
+		return // an older snapshot that arrived late
+	}
 	rows := s.rows
 	s.snap.data = d
 	s.snap.at = time.Now()
 	w := s.w
 	s.mu.Unlock()
+	if ui.Look() {
+		s.paintHome(w)
+		return
+	}
 	if rows > 0 {
 		fmt.Fprint(w, theme.CursorUp(rows))
 	}
@@ -104,12 +127,132 @@ func (s *welcomeState) update(d welcome.Data) {
 	}
 }
 
+// paintHome brings the welcome of the look up to date. The reader draws from
+// its own goroutine, so while it has a box the paint is left to it. The caller
+// holds paintMu.
+func (s *welcomeState) paintHome(w io.Writer) {
+	text, _ := s.lookText(w)
+	s.mu.Lock()
+	same := bytes.Equal(text, s.painted)
+	redraw, repaint := s.redrawBox, s.onRepaint
+	s.mu.Unlock()
+	if same {
+		return
+	}
+	if redraw == nil {
+		s.drawHome(w)
+		if repaint != nil && ui.PromptOwned() {
+			repaint()
+		}
+		return
+	}
+	redraw(func() { s.drawHome(w) })
+	// The reader drops the paint when a line ends at the same moment. Without
+	// this an answer could be missing on the next, empty prompt.
+	time.AfterFunc(time.Second, func() { s.catchUp(w) })
+}
+
+func (s *welcomeState) catchUp(w io.Writer) {
+	s.paintMu.Lock()
+	defer s.paintMu.Unlock()
+	s.mu.Lock()
+	frozen := s.frozen
+	s.mu.Unlock()
+	if !frozen {
+		s.paintHome(w)
+	}
+}
+
+// drawHome draws from the top-left corner, where the welcome always stands. So
+// it does not matter how many rows it had, where the cursor is, or whether the
+// screen has scrolled. It clears everything below and leaves the cursor in the
+// row where the input box begins.
+func (s *welcomeState) drawHome(w io.Writer) {
+	text, n := s.lookText(w)
+	s.mu.Lock()
+	if s.frozen {
+		s.mu.Unlock()
+		return
+	}
+	old, onRows := s.rows, s.onRows
+	s.painted, s.rows = text, n
+	s.mu.Unlock()
+	// One write, and each row is cleared before it is drawn: no flicker, and no
+	// other output in the middle of it.
+	var b bytes.Buffer
+	b.WriteString("\x1b[H")
+	for _, line := range bytes.SplitAfter(text, []byte("\n")) {
+		if len(line) > 0 {
+			b.WriteString("\x1b[K")
+			b.Write(line)
+		}
+	}
+	b.WriteString(theme.ClearBelow)
+	_, _ = w.Write(b.Bytes())
+	s.shown()
+	if onRows != nil && n != old {
+		onRows(n)
+	}
+}
+
+func (s *welcomeState) lookText(w io.Writer) ([]byte, int) {
+	width, height := termBox(w)
+	var b bytes.Buffer
+	paintWelcomeAt(&b, s.snapshot(), width, height)
+	return b.Bytes(), paintedRows(b.Bytes())
+}
+
+// setOnRows installs fn, which gets the rows of the welcome when they change.
+func (s *welcomeState) setOnRows(fn func(int)) {
+	s.mu.Lock()
+	s.onRows = fn
+	s.mu.Unlock()
+}
+
+func (s *welcomeState) shown() {
+	s.mu.Lock()
+	fn, in, d := s.onShown, s.snap.in, s.snap.data
+	s.mu.Unlock()
+	if fn != nil {
+		fn(in, d)
+	}
+}
+
+// markShown tells the turns which MCP servers the split welcome has listed as
+// rooted outside the project. The other layouts do not list them.
+func markShown(env *commands.Env, layout string) func(welcome.Input, welcome.Data) {
+	if env == nil || !lookSplit(layout) {
+		return nil
+	}
+	return func(in welcome.Input, d welcome.Data) {
+		var names []string
+		for _, m := range d.MCPTrouble {
+			if m.Outside {
+				names = append(names, m.Name)
+			}
+		}
+		turn.MarkMCPRootsShown(env.Profile, in.CWD, names)
+	}
+}
+
+// lookSplit reports whether the welcome is the start screen of the look.
+func lookSplit(layout string) bool {
+	switch strings.TrimSpace(layout) {
+	case "frame", "minimal":
+		return false
+	}
+	return ui.Look()
+}
+
 func (s *welcomeState) retarget(cwd, dir, branch string, projectID *int64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.snap.in.CWD != cwd {
+		s.snap.data.Session.GitKnown = false
+	}
 	s.snap.in.CWD = cwd
 	s.snap.in.ProjectID = projectID
 	s.snap.info.Dir = dir
@@ -288,8 +431,37 @@ func welcomeInput(env *commands.Env, info banner.Info) welcome.Input {
 	in.MCP = mcpWelcomeCount(env)
 	if env.Sandbox != nil {
 		in.Sandbox = env.Sandbox.Wait
+		in.SandboxWhy = env.Sandbox.Why
+	}
+	in.TryFirst = func() bool {
+		return env.Profile.TryFirst() && env.Profile.Agent.Approve != "in_plan"
+	}
+	in.MCPTrouble = func() []welcome.MCPTrouble { return mcpTrouble(env) }
+	in.SearchOff = !env.Profile.RAGEnabled()
+	switch {
+	case env.Profile.Database.URL == "":
+		in.MemoryOff = "no database is configured"
+	case !env.Profile.MemoryOn():
+		in.MemoryOff = "it is turned off"
 	}
 	return in
+}
+
+// mcpTrouble lists the servers that are down or rooted outside the project. It
+// connects nothing: a server that was never used is not down.
+func mcpTrouble(env *commands.Env) []welcome.MCPTrouble {
+	outside := map[string]bool{}
+	for _, name := range turn.MCPRootsOutsideWorkspace(env.Profile, env.Cwd) {
+		outside[name] = true
+	}
+	var out []welcome.MCPTrouble
+	for _, name := range env.Profile.MCPServerNames() {
+		down := env.MCP != nil && strings.EqualFold(strings.TrimSpace(env.MCP.Known(name)), "down")
+		if down || outside[name] {
+			out = append(out, welcome.MCPTrouble{Name: name, Down: down, Outside: outside[name]})
+		}
+	}
+	return out
 }
 
 // mcpWelcomeCount reports the welcome MCP line without connecting anything:
@@ -442,7 +614,19 @@ func openWelcome(ctx context.Context, w io.Writer, env *commands.Env, info banne
 
 	st.mu.Lock()
 	st.w = w
+	st.onShown = markShown(env, layout)
 	st.mu.Unlock()
+	split := lookSplit(layout)
+	if split {
+		// The screen stands at once and fills while the probes answer.
+		st.mu.Lock()
+		st.snap.data = checkingWelcome(st.snap.data, in)
+		st.mu.Unlock()
+		fmt.Fprint(w, theme.ClearHome)
+		st.paintMu.Lock()
+		st.paintHome(w)
+		st.paintMu.Unlock()
+	}
 	// Probes may outlive the first paint; they report through OnUpdate so the
 	// rows repaint when they finish.
 	liveLimit := st.gatherFor()
@@ -466,6 +650,9 @@ func openWelcome(ctx context.Context, w io.Writer, env *commands.Env, info banne
 	var berr error
 	go func() {
 		defer close(bannerDone)
+		if split {
+			return
+		}
 		berr = banner.Startup(w, info, wordmark, true, ui.Current(), theme.TermWidth())
 	}()
 	view, ok := awaitStartupLimits(dataCh, bannerDone, st.gatherFor(), readyFor)
@@ -481,9 +668,17 @@ func openWelcome(ctx context.Context, w io.Writer, env *commands.Env, info banne
 	}
 	view = mergeWelcome(view, info)
 	st.mu.Lock()
-	st.snap.data = view
+	if !split || view.Seq > st.snap.data.Seq {
+		st.snap.data = view
+	}
 	st.snap.at = time.Now()
 	st.mu.Unlock()
+	if split {
+		st.paintMu.Lock()
+		st.paintHome(w)
+		st.paintMu.Unlock()
+		return st, nil
+	}
 	st.paintFirst(w)
 	return st, nil
 }
@@ -503,8 +698,23 @@ func (s *welcomeState) paintFirst(w io.Writer) {
 	s.mu.Unlock()
 }
 
+// checkingWelcome is the first paint of the look: nothing has answered yet.
+func checkingWelcome(d welcome.Data, in welcome.Input) welcome.Data {
+	for i := range d.Models {
+		d.Models[i].Status, d.Models[i].Stat = welcome.StatusChecking, "checking"
+	}
+	if in.Sandbox != nil {
+		d.SandboxState = welcome.SandboxChecking
+	}
+	return d
+}
+
 func paintWelcome(w io.Writer, snap welcomeSnap) {
 	width, height := termBox(w)
+	paintWelcomeAt(w, snap, width, height)
+}
+
+func paintWelcomeAt(w io.Writer, snap welcomeSnap, width, height int) {
 	d := snap.data
 	d.Limits = snap.limits
 	welcome.Render(w, d, snap.layout, width, height)
@@ -538,6 +748,9 @@ func (s *welcomeState) redraw(w io.Writer) int {
 	if w == nil {
 		w = os.Stdout
 	}
+	if ui.Look() {
+		return s.redrawLook(w)
+	}
 	snap := s.snapshot()
 	if !snap.at.IsZero() && time.Since(snap.at) > s.cacheFor() {
 		go s.refresh()
@@ -546,6 +759,29 @@ func (s *welcomeState) redraw(w io.Writer) int {
 	s.mu.Lock()
 	s.rows = n
 	s.mu.Unlock()
+	return n
+}
+
+// redrawLook is redraw in the look. The screen was just cleared. git, the
+// sandbox and the MCP servers are read again first: work since the start has
+// changed them, and the screen says "clean".
+func (s *welcomeState) redrawLook(w io.Writer) int {
+	s.paintMu.Lock()
+	defer s.paintMu.Unlock()
+	snap := s.snapshot()
+	d := welcome.Recheck(context.Background(), snap.in, snap.data)
+	s.mu.Lock()
+	s.snap.data = d
+	s.mu.Unlock()
+	text, n := s.lookText(w)
+	_, _ = w.Write(text)
+	s.mu.Lock()
+	s.painted, s.rows = text, n
+	s.mu.Unlock()
+	s.shown()
+	if !snap.at.IsZero() && time.Since(snap.at) > s.cacheFor() {
+		go s.refresh()
+	}
 	return n
 }
 
@@ -588,6 +824,11 @@ func bindWelcome(st *welcomeState, rd LineReader) {
 	if rp, ok := rd.(interface{ Repaint() }); ok {
 		st.mu.Lock()
 		st.onRepaint = rp.Repaint
+		st.mu.Unlock()
+	}
+	if rd, ok := rd.(interface{ Redraw(func()) }); ok {
+		st.mu.Lock()
+		st.redrawBox = rd.Redraw
 		st.mu.Unlock()
 	}
 }
