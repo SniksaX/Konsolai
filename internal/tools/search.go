@@ -29,7 +29,10 @@ type searchTool struct {
 	guard  *safety.Guard
 	files  FileLister
 	config configPort
+	view   fileView
 }
+
+func (t *searchTool) setView(v fileView) { t.view = v }
 
 func (t *searchTool) setConfig(p configPort) { t.config = p }
 
@@ -66,6 +69,7 @@ type searchAction struct {
 	pattern  string
 	walkRoot string
 	config   configPort
+	view     fileView
 }
 
 func (t *searchTool) Prepare(rawArgs string) (Action, error) {
@@ -110,7 +114,7 @@ func (t *searchTool) Prepare(rawArgs string) (Action, error) {
 			return nil, fmt.Errorf("tools: search glob: %w", err)
 		}
 	}
-	return &searchAction{guard: t.guard, files: t.files, re: re, prefix: prefix, glob: args.Glob, globRe: globRe, pattern: args.Pattern, walkRoot: walk, config: t.config}, nil
+	return &searchAction{guard: t.guard, files: t.files, re: re, prefix: prefix, glob: args.Glob, globRe: globRe, pattern: args.Pattern, walkRoot: walk, config: t.config, view: t.view}, nil
 }
 
 func (a *searchAction) Summary() string  { return "search " + a.pattern }
@@ -140,7 +144,11 @@ func (a *searchAction) Run(ctx context.Context) (Result, error) {
 		if safety.SensitiveRead(resolved) {
 			return
 		}
-		n, skip, err := searchFile(resolved, display, rel, a.re, searchCap-len(hits), mask)
+		at, err := a.view.at(resolved)
+		if err != nil {
+			return
+		}
+		n, skip, err := searchFile(at, display, rel, a.re, searchCap-len(hits), mask)
 		if err != nil || skip {
 			return
 		}
