@@ -115,6 +115,9 @@ type shellArgs struct {
 	TimeoutSec int    `json:"timeout_sec"`
 	// Needs is "network" or "host": what the command cannot work without.
 	Needs string `json:"needs"`
+	// Files are the waiting files that a command with network gets. nil says
+	// that the model did not name any, an empty list that none is needed.
+	Files []string `json:"files"`
 }
 
 type shellAction struct {
@@ -135,7 +138,14 @@ type shellAction struct {
 	// ask is what the user must agree to first, or "".
 	ask string
 	git [][]string
-	// replaced are earlier downloads that this command wrote again.
+	// lending is what the question says about the waiting files, and lent maps
+	// those the command gets to the version in the question.
+	lending Lending
+	lent    map[string]string
+	// unseen counts the waiting files that the command does not see.
+	unseen int
+	// replaced are files in the sandbox that this command did not see and
+	// wrote again.
 	replaced []string
 }
 
@@ -388,7 +398,7 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	}
 	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}
 	if t.box != nil && t.guard != nil {
-		if err := t.place(a, args.Needs); err != nil {
+		if err := t.place(a, args.Needs, args.Files); err != nil {
 			return nil, err
 		}
 	}
@@ -509,6 +519,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 				Meta:        fmt.Sprintf("timed out %ds", sec),
 				HiddenLines: hidden,
 				ExitCode:    &code,
+				Dropped:     lost != "",
 				ErrorLine:   shellErrorLine(cap.String(), fmt.Sprintf("timed out after %ds", sec)),
 			}, nil
 		}
@@ -516,7 +527,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	}
 	if runErr != nil {
 		if a.Boxed() {
-			return a.boxError(runErr, redact.String(cap.String()))
+			return a.boxError(runErr, code, redact.String(cap.String()))
 		}
 		return Result{}, fmt.Errorf("tools: run_shell: %w", runErr)
 	}
@@ -541,7 +552,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		note = a.offlineNote(cap.String())
 	}
 	if len(a.replaced) > 0 {
-		note += "\nnote: this command replaced files that an earlier download left in the sandbox: " + sandbox.VisibleName(strings.Join(a.replaced, ", "))
+		note += "\nnote: this command replaced files in the sandbox that it did not see: " + draftNames(a.replaced)
 	}
 	return Result{
 		Output:      fmt.Sprintf("exit_code: %d\n%s%s", code, redact.String(cap.String()), note),
@@ -555,9 +566,10 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 }
 
 // shellErrorLine is the first non-empty output line of a failed call (or the
-// fallback summary), capped for display; trace redaction happens later.
+// fallback summary), capped for display. Secrets are masked first: a cut one no
+// longer looks like one.
 func shellErrorLine(output, fallback string) string {
-	for _, line := range strings.Split(output, "\n") {
+	for _, line := range strings.Split(redact.String(output), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "exit_code:") {
 			continue
