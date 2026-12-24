@@ -462,7 +462,7 @@ func TestLinksWaitForTheLastAnswer(t *testing.T) {
 			if s := b.Summary(); !strings.Contains(s, "links to other packages that were left out:\n  node_modules/.bin/a (its target is not kept: node_modules/a/run.sh)") {
 				t.Error(s)
 			}
-			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, ""); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
+			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, "", nil); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
 				!strings.Contains(q.Detail, "Among them: 2 links to other packages in node_modules.") {
 				t.Errorf("%+v", q)
 			}
