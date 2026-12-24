@@ -362,6 +362,27 @@ func TestRecheck(t *testing.T) {
 
 // A yes to a new folder counts for the files it had, and what a copy leaves out
 // is named before the question and not there for the check.
+// A path that is too long is left out of its folder. It takes no other change
+// with it.
+func TestTooLongPathInAFolder(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{".gitignore": "deps/\n", "a.txt": "one\n"})
+		git(t, b.project, "init", "-q")
+		b.run(`echo two > a.txt; mkdir deps; cd deps; echo k > k; n=$(printf %0200d 7); for i in $(seq 25); do mkdir $n; cd $n; done; echo deep > f`)
+		p, err := b.l.Preview(context.Background())
+		if err != nil || len(p.Folders) != 1 || len(p.Offers) != 1 || len(p.Folders[0].Left) != 1 || p.Folders[0].Left[0].Reason != reasonTooLong {
+			t.Fatalf("%+v %v", p, err)
+		}
+		out, _, err := b.l.Recheck(context.Background(), Check{Line: "cat a.txt deps/k", Files: []string{"a.txt"}, Folders: []string{"deps"}})
+		if err != nil || out.ExitCode != 0 {
+			t.Fatalf("%+v %v", out, err)
+		}
+		if rep := b.keepAll(b.all(p)); len(rep.Kept) != 2 || len(rep.Refused) != 1 {
+			t.Errorf("%+v", rep)
+		}
+	})
+}
+
 func TestPreviewLooksIntoAFolder(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, map[string]string{".gitignore": "deps/\n"})
