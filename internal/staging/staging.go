@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -49,6 +50,8 @@ type Box struct {
 	plan    []string
 	// refused maps a path to why it did not reach the project.
 	refused map[string]string
+	// links is refused for links to other packages in node_modules.
+	links map[string]string
 	// no maps a held file to the Approval the user said no to.
 	no map[string]string
 	// unasked marks those of no that nobody was asked about.
@@ -67,7 +70,7 @@ type Box struct {
 // New opens the first layer at once, so a project that cannot be sandboxed is
 // known before the model runs anything.
 func New(o Options) *Box {
-	b := &Box{Options: o, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
+	b := &Box{Options: o, refused: map[string]string{}, links: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 	if _, err := b.open(); err != nil {
 		return None(strings.TrimPrefix(err.Error(), "sandbox: "))
 	}
@@ -76,7 +79,7 @@ func New(o Options) *Box {
 
 // None is the box of a machine without a sandbox.
 func None(reason string) *Box {
-	return &Box{Reason: reason, refused: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
+	return &Box{Reason: reason, refused: map[string]string{}, links: map[string]string{}, no: map[string]string{}, unasked: map[string]bool{}}
 }
 
 // Off reports that no layer exists, so commands run on the host.
@@ -364,6 +367,9 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 				ok, asked, err = false, false, nil
 			}
 			if err != nil {
+				for _, p := range rep.Waiting {
+					rep.Refused = append(rep.Refused, sandbox.Refusal{Path: p, Reason: stopped})
+				}
 				return rep, err
 			}
 		}
@@ -377,12 +383,13 @@ func (b *Box) withHeld(a Asker, keep func(map[string]string) (sandbox.Report, er
 		}
 		b.no[h.Path] = h.Approval
 	}
-	if len(yes) == 0 {
+	if len(yes) == 0 && len(rep.Waiting) == 0 {
 		return rep, nil
 	}
 	again, err := keep(yes)
 	again.Kept = append(rep.Kept, again.Kept...)
 	again.Refused = append(rep.Refused, again.Refused...)
+	again.Links = append(rep.Links, again.Links...)
 	return again, err
 }
 
@@ -400,6 +407,9 @@ func (b *Box) note(rep sandbox.Report, silent string) []string {
 	}
 	for _, r := range rep.Refused {
 		add(r.Path, r.Reason)
+	}
+	for _, l := range rep.Links {
+		b.links[sandbox.VisibleName(l.Path)] = sandbox.VisibleName(l.Reason)
 	}
 	for _, h := range rep.Held {
 		why := "the user did not approve it"
@@ -644,6 +654,7 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 	}
 	var labels []string
 	var detail strings.Builder
+	links := 0
 	for i, g := range groups {
 		label := groupPath(g) + " · " + count(g.Files)
 		switch {
@@ -653,6 +664,10 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 			label += ", 1 runs code and asks again"
 		case g.RunsCode > 1:
 			label += fmt.Sprintf(", %d run code and ask again", g.RunsCode)
+		}
+		if g.Links > 0 {
+			label += ", " + sandbox.LinksTo(g.Links)
+			links += g.Links
 		}
 		labels = append(labels, label)
 		if g.Whole {
@@ -665,6 +680,9 @@ func question(groups []sandbox.Group, planned bool) interaction.Question {
 		for _, e := range entries {
 			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, sandbox.VisibleName(e.Path))
 		}
+	}
+	if links > 0 {
+		fmt.Fprintf(&detail, "Among them: %s. A link is kept only when that package is in the project or you keep it too.\n", sandbox.LinksTo(links))
 	}
 	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
 }
@@ -698,23 +716,21 @@ func (b *Box) Summary() string {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.refused) == 0 {
-		return ""
-	}
-	paths := make([]string, 0, len(b.refused))
-	for p := range b.refused {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	const most = 12
-	var out strings.Builder
-	out.WriteString("not kept from the sandbox:")
-	for i, p := range paths {
-		if i == most {
-			fmt.Fprintf(&out, "\n  and %d more", len(paths)-most)
-			break
+	var out []string
+	list := func(title string, why map[string]string, most int) {
+		if len(why) == 0 {
+			return
 		}
-		fmt.Fprintf(&out, "\n  %s (%s)", p, b.refused[p])
+		out = append(out, title)
+		for i, p := range slices.Sorted(maps.Keys(why)) {
+			if i == most {
+				out = append(out, fmt.Sprintf("  and %d more", len(why)-most))
+				break
+			}
+			out = append(out, fmt.Sprintf("  %s (%s)", p, why[p]))
+		}
 	}
-	return out.String()
+	list("not kept from the sandbox:", b.refused, 12)
+	list("links to other packages that were left out:", b.links, sandbox.MaxLinks)
+	return strings.Join(out, "\n")
 }
