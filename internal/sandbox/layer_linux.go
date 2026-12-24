@@ -86,6 +86,10 @@ type layer struct {
 	// brought are the staged files, links and deletions that a command with
 	// network left, as it left them.
 	brought map[string]origin
+	// installs are the plain installs of the turn, as the user saw them.
+	// restored says that this layer began with a saved copy.
+	installs []string
+	restored bool
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
@@ -114,6 +118,9 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 		return nil, err
 	}
 	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, named: map[string]bool{}}
+	if l.turn.Since.IsZero() {
+		l.turn.Since = time.Now()
+	}
 	fail := func(err error) (*layer, error) {
 		_ = l.Close()
 		return nil, err
