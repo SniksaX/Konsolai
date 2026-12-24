@@ -113,8 +113,10 @@ func (pr proposal) size(lines string) string {
 	}
 	if n := pr.packages(); n > 0 {
 		parts = append(parts, sandbox.Count(n, "package"))
-	} else if len(pr.installs)+len(pr.others) > 0 {
+	} else if len(pr.others) > 0 || slices.ContainsFunc(pr.installs, func(in sandbox.Installed) bool { return len(in.Folders) > 0 }) {
 		parts = append(parts, "changes to the installed packages")
+	} else if n := pr.locks(); n > 0 {
+		parts = append(parts, sandbox.Count(n, "lock file"))
 	}
 	switch n := len(parts); n {
 	case 0:
@@ -126,8 +128,32 @@ func (pr proposal) size(lines string) string {
 	}
 }
 
+// staged says of each file whether it is in the project after a yes.
+func (pr proposal) staged() map[string]bool {
+	out := map[string]bool{}
+	for _, h := range pr.offers {
+		out[h.Path] = !h.Deleted
+	}
+	return out
+}
+
+// locks counts the lock files of the installs that are kept.
+func (pr proposal) locks() (n int) {
+	staged := pr.staged()
+	for _, in := range pr.installs {
+		for _, l := range in.Locks {
+			if _, kept := staged[l.Path]; kept {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // leftOut reports that something of the sandbox does not reach the project.
-func (pr proposal) leftOut() bool { return len(pr.out)+len(pr.noLinks)+len(pr.p.Refused) > 0 }
+func (pr proposal) leftOut() bool {
+	return len(pr.out)+len(pr.noLinks)+len(pr.p.Refused)+len(pr.p.Stays) > 0
+}
 
 // sawMore reports a run with network that saw all that waits, and with it what
 // is not kept. It does not run again, so it says nothing about what is left.
@@ -156,7 +182,14 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 			if left := p.LeftOut(); left != "" {
 				cfg.say(left)
 			}
-			if cfg.Box.Lost() != "" || len(p.Refused) > 0 {
+			if len(p.Stays) > 0 {
+				for _, s := range p.Stays {
+					cfg.say(strings.Join(s.Lines(), "\n"))
+				}
+				cfg.say(toRun(p.Stays, nil))
+				_ = rec.Message(ctx, llm.Outcome("nothing was copied. "+sandbox.StayNote(p.Stays, nil)))
+			}
+			if cfg.Box.Lost() != "" || len(p.Refused)+len(p.Stays) > 0 {
 				c.st.LastCheck = nil
 			}
 			if cfg.Box.Lost() != "" {
@@ -632,6 +665,9 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	}
 
 	check := sandbox.Check{Line: run.run.Line, Dir: run.run.Dir}
+	for _, s := range pr.p.Stays {
+		check.Stays = append(check.Stays, s.Path)
+	}
 	for _, h := range pr.offers {
 		check.Files = append(check.Files, h.Path)
 	}
@@ -680,7 +716,11 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		c.st.Check += ", no tests ran"
 	}
 	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps, NoTests: noTests}
-	b.WriteString("Check, run again on exactly these files:\n")
+	if len(check.Stays) > 0 {
+		b.WriteString("Check, run again on exactly these files, and with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied:\n")
+	} else {
+		b.WriteString("Check, run again on exactly these files:\n")
+	}
 	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", checked(res.ExitCode, noTests, run.toFile), took.Seconds()))
 	if res.ExitCode != 0 && run.exit == 0 {
 		before := "passed"
@@ -823,6 +863,12 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 		others = append(others, fmt.Sprintf("%s  %s  (%s)", sandbox.ShownName(o.Path), files(o.Files), o.Why))
 	}
 	part("Other parts of the installed packages, not shown (you approved them):", others)
+	for _, s := range pr.p.Stays {
+		line(strings.Join(s.Lines(), "\n"))
+	}
+	if len(pr.p.Stays) > 0 {
+		line("  To get the new packages, run this in the project after you keep the changes:\n    " + sandbox.ToRun(pr.p.Stays, pr.staged()))
+	}
 	line(pr.p.LeftOut())
 	if n := pr.otherLinks(); n > 0 {
 		line("Among them: " + sandbox.LinksTo(n) + ".")
@@ -992,13 +1038,23 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 		}
 		note += " These links were left out, because what they point to is not in the project: " + shortList(out) + "."
 	}
+	if len(pr.p.Stays) > 0 {
+		note += " " + sandbox.StayNote(pr.p.Stays, pr.staged())
+	}
 	_ = rec.Message(context.WithoutCancel(ctx), llm.Outcome(note))
 	text := "kept " + pr.size("")
 	if cfg.Git {
 		text += `; to commit them, send "commit these changes"`
 	}
 	cfg.say(text)
+	if len(pr.p.Stays) > 0 {
+		cfg.say(toRun(pr.p.Stays, pr.staged()))
+	}
 	return "", nil
+}
+
+func toRun(list []sandbox.Stay, staged map[string]bool) string {
+	return sandbox.StayPaths(list) + " still has the old packages. To get the new ones, run this in the project:\n  " + sandbox.ToRun(list, staged)
 }
 
 // sayNever names what a command left that can never be kept.
