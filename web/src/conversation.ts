@@ -107,8 +107,12 @@ function reminderNote(message: Message): string {
 
 function notesIn(reminders: readonly Message[], from: number | null, to: number | null): readonly string[] {
   const own = reminders.filter((message) => inRange(seqOf(message), from, to));
-  // Only the last outcome counts: "proposed" is over once the user answered.
-  const outcome = own.filter(isOutcome).at(-1);
+  // Only the last outcome counts. "proposed" is over once the user answered,
+  // and the agent is told so in a later line.
+  let outcome = own.filter(isOutcome).at(-1);
+  if (outcome !== undefined && outcome !== own.at(-1) && text(outcome.content).startsWith(`${OUTCOME_PREFIX}proposed`)) {
+    outcome = undefined;
+  }
   return own.filter((message) => !isOutcome(message) || message === outcome).map(reminderNote);
 }
 
@@ -472,23 +476,18 @@ function liveTurnPending(live: LiveState | undefined, turnActive: boolean): live
   return turnActive || live.turn !== null || live.outcome !== null || live.optimisticUser !== null;
 }
 
-/** Stored times have whole seconds, and the store has its own clock. */
-const CLOCK_SLACK_MS = 2000;
-
 /**
  * runningFrom is the index of the first stored turn that belongs to the running
  * one, or -1. A turn that worked first stores its answer before the last
  * question, and a change the user typed there is one more user message.
  */
-function runningFrom(stored: readonly StoredTurn[], live: LiveState): number {
-  const start = live.turnStartedAt;
-  if (start === null) {
+function runningFrom(stored: readonly StoredTurn[], session: SessionDetail, live: LiveState): number {
+  const active = session.active_turn;
+  if (active === null || active === undefined || typeof active.user_seq !== "number" || active.turn_id !== live.turn?.id) {
     return -1;
   }
-  return stored.findIndex((turn) => {
-    const at = timeMs(turn.stats?.started_at);
-    return turn.userSeq !== null && at !== null && at >= start - CLOCK_SLACK_MS;
-  });
+  const first = active.user_seq;
+  return stored.findIndex((turn) => turn.userSeq !== null && turn.userSeq >= first);
 }
 
 /**
@@ -539,10 +538,7 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
     return views;
   }
   const isPrompt = (turn: StoredTurn): boolean => live.optimisticUser === null || live.optimisticUser.trim() === turn.userText.trim();
-  let own = running ? runningFrom(stored, live) : -1;
-  if (own >= 0 && !isPrompt(stored[own] as StoredTurn)) {
-    own = -1;
-  }
+  let own = running ? runningFrom(stored, session, live) : -1;
   if (own < 0 && lastStored !== null && lastStored.userSeq !== null && finalAnswer(lastStored.messages) === null && isPrompt(lastStored)) {
     own = stored.length - 1;
   }
