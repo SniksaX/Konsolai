@@ -102,6 +102,12 @@ func TestAnsweredQuestionLosesItsText(t *testing.T) {
 				t.Fatal(msg)
 			}
 			<-done
+			if q.Kind == interaction.KeepFiles {
+				// The turn can go on, so every open page hears that it is over.
+				if data := frameData(t, lt, "question_ended"); data["question_id"] != id {
+					t.Errorf("stop %v: the end frame says %v", stop, data)
+				}
+			}
 			lt.mu.Lock()
 			for _, f := range lt.frames {
 				if strings.Contains(string(f.data), key) {
