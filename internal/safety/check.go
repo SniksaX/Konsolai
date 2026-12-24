@@ -25,11 +25,11 @@ func WritesGit(cmd string) bool {
 // project's code: tests, a build, a linter, a script. Looks, edits, git and
 // downloads are none.
 func IsCheck(cmd string) bool {
-	if IsReadOnlyCommand(cmd) || NeedsNetwork(cmd) {
+	if IsReadOnlyCommand(cmd) {
 		return false
 	}
 	for _, seg := range SplitSegments(cmd) {
-		if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) {
+		if name := SegmentBinary(seg); name != "" && !noCheck[name] && !IsReadOnlyCommand(seg) && !NeedsNetwork(seg) {
 			return true
 		}
 	}
