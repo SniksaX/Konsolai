@@ -405,7 +405,8 @@ func (c *CheckRun) Passed() bool { return c != nil && c.ExitCode == 0 && !c.NoTe
 
 // noteCheck keeps the last check of the work in LastCheck.
 func (s *Stats) noteCheck(cmd string, kind tools.ActionKind, r tools.Result, oldCode bool) {
-	if c := safety.ReadCheck(cmd); c.Runs && c.Shown && !oldCode {
+	// One whose output was cut before any test showed can have run none.
+	if c := safety.ReadCheck(cmd); c.Runs && c.Shown && !oldCode && !(r.Cut && *r.ExitCode == 0) {
 		s.LastCheck = &CheckRun{Cmd: cmd, ExitCode: *r.ExitCode, Step: s.Steps, NoTests: r.NoTests || c.Lists}
 	} else if kind != tools.ReadOnly {
 		s.LastCheck = nil // it may have changed what was checked
