@@ -624,7 +624,13 @@ func (r *rlReader) printTopRule() {
 	if r == nil || !r.framed {
 		return
 	}
-	fmt.Fprintln(os.Stdout, frameRule(theme.TermWidth()))
+	width := theme.TermWidth()
+	// Without the cursor position readline does not know that it draws on the
+	// last row. Its "one row down, clear below" stays on that row and erases the
+	// prompt, so there must be a free row below. A prompt that wraps is printed
+	// twice, the second time from its last row.
+	rows := 2*theme.VisualLines(r.prompt+r.currentPlaceholder()+" ", width) - 1
+	fmt.Fprint(os.Stdout, frameRule(width)+strings.Repeat("\n", 1+rows)+theme.CursorUp(rows))
 }
 
 func (r *rlReader) ReadKey() (byte, error) {
