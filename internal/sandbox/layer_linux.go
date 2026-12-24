@@ -76,6 +76,9 @@ type layer struct {
 	// mirror are project files copied into the layer because a replaced folder
 	// would hide them.
 	mirror map[string]bool
+	// fetched are the files and folders a network command brought, with the
+	// time of the file system then.
+	fetched map[string]int64
 	// staleWork says the upper folder was edited since the last command.
 	staleWork bool
 }
@@ -96,7 +99,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, fetched: map[string]int64{}}
 	fail := func(err error) (*layer, error) {
 		_ = l.Close()
 		return nil, err
