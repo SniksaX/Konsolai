@@ -101,3 +101,14 @@ func (c *serviceHintConfirmer) AskQuestion(ctx context.Context, q interaction.Qu
 	}
 	return interaction.Answer{}, agent.ErrNobodyToAsk
 }
+
+func (c *serviceHintConfirmer) WatchCheck(ctx context.Context, command string) bool {
+	if w, ok := c.Confirmer.(agent.CheckWatcher); ok {
+		return w.WatchCheck(ctx, command)
+	}
+	return false
+}
+
+// CanAnswer implements agent.CanAsk: a one-shot run without a terminal has
+// nobody to answer.
+func (c *serviceHintConfirmer) CanAnswer() bool { return c.tty || hasTerminal() }
