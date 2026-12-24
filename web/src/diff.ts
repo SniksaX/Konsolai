@@ -100,6 +100,20 @@ export function parseUnifiedDiff(value: unknown): ParsedDiff {
   return { lines, added, removed, hasHunks };
 }
 
+/** splitDiffs cuts a text of several git diffs into one per file. */
+export function splitDiffs(value: string): readonly { readonly path: string; readonly diff: string }[] {
+  return value
+    .split(/^(?=diff --git )/m)
+    .filter((part) => part.trim().length > 0)
+    .map((part) => {
+      const end = part.indexOf("\n");
+      const head = end < 0 ? part : part.slice(0, end);
+      // Both names are the same, so the second one starts in the middle.
+      const names = head.slice("diff --git ".length);
+      return { path: names.slice(Math.ceil(names.length / 2) + "b/".length), diff: end < 0 ? "" : part.slice(end + 1) };
+    });
+}
+
 /** One file change as the Changes view renders it. */
 export interface FileChangeView {
   readonly path: string;
