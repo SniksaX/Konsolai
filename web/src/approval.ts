@@ -13,6 +13,7 @@ export const NEVER_AUTO_APPROVAL_KINDS: readonly QuestionKind[] = [
   "mcp_private",
   "host_command",
   "keep_files",
+  "check_running",
 ];
 
 /** Exact selector/tooltip copy required by the WEB-24 contract. */
