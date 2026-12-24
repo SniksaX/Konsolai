@@ -45,10 +45,14 @@ type proposal struct {
 	shown []sandbox.Held
 	// left out by the user, with the reason.
 	out []sandbox.Refusal
+	// links are the links to other packages in node_modules that are kept, and
+	// noLinks those that are left out because of what they point to.
+	links   []string
+	noLinks []sandbox.Refusal
 }
 
 // leftOut reports that something of the sandbox does not reach the project.
-func (pr proposal) leftOut() bool { return len(pr.out)+len(pr.p.Refused) > 0 }
+func (pr proposal) leftOut() bool { return len(pr.out)+len(pr.noLinks)+len(pr.p.Refused) > 0 }
 
 // sawMore reports a run with network that saw all that waits, and with it what
 // is not kept. It does not run again, so it says nothing about what is left.
@@ -260,12 +264,17 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 		pr.offers, pr.shown = append(pr.offers, h), append(pr.shown, h)
 	}
 	for _, f := range p.Folders {
-		title := fmt.Sprintf("keep the new folder %s with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.ShownName(f.Path+"/"), files(f.Files))
-		detail := ""
-		if len(f.Left) > 0 {
-			detail = "Not copied with it:\n" + strings.Join(refusals(f.Left), "\n")
+		with := files(f.Files)
+		var detail []string
+		if f.Links > 0 {
+			with += " (" + sandbox.LinksTo(f.Links) + ")"
+			detail = append(detail, "A link to another package is kept only when that package is in the project or you keep it too.")
 		}
-		ok, err := ask(f.Path+"/", f.Version, title, detail)
+		title := fmt.Sprintf("keep the new folder %s with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.ShownName(f.Path+"/"), with)
+		if len(f.Left) > 0 {
+			detail = append(append(detail, "Not copied with it:"), refusals(f.Left, maxListed)...)
+		}
+		ok, err := ask(f.Path+"/", f.Version, title, strings.Join(detail, "\n"))
 		if err != nil {
 			return pr, err
 		}
@@ -276,7 +285,51 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	byPath := func(a, b sandbox.Held) int { return strings.Compare(a.Path, b.Path) }
 	slices.SortFunc(pr.offers, byPath)
 	slices.SortFunc(pr.shown, byPath)
-	return pr, nil
+	err := cfg.chooseLinks(ctx, &pr)
+	return pr, err
+}
+
+// chooseLinks leaves out the links to other packages in node_modules whose
+// target will not be in the project, now that every answer is known.
+func (cfg Config) chooseLinks(ctx context.Context, pr *proposal) (err error) {
+	var paths, folders []string
+	for _, h := range pr.offers {
+		if h.Link != "" {
+			paths = append(paths, h.Path)
+		}
+	}
+	links := len(paths)
+	for _, f := range pr.folders {
+		folders = append(folders, f.Path)
+		links += f.Links
+	}
+	if links == 0 {
+		return nil
+	}
+	paths = nil
+	for _, h := range pr.offers {
+		paths = append(paths, h.Path)
+	}
+	if pr.links, pr.noLinks, err = cfg.Box.PackageLinks(ctx, paths, folders); err != nil {
+		return err
+	}
+	left := map[string]bool{}
+	for _, r := range pr.noLinks {
+		left[r.Path] = true
+	}
+	gone := func(h sandbox.Held) bool { return left[h.Path] }
+	pr.offers, pr.shown = slices.DeleteFunc(pr.offers, gone), slices.DeleteFunc(pr.shown, gone)
+	// A folder that held nothing but such links is not made either.
+	for i := range pr.folders {
+		f := &pr.folders[i]
+		for _, r := range pr.noLinks {
+			if strings.HasPrefix(r.Path, f.Path+"/") {
+				f.Files--
+			}
+		}
+	}
+	pr.folders = slices.DeleteFunc(pr.folders, func(f sandbox.Entry) bool { return f.Links > 0 && f.Files == 0 })
+	return nil
 }
 
 // seenAs stands for what the user sees of a file: the new version, and the one
@@ -286,9 +339,10 @@ func seenAs(h sandbox.Held) string {
 	return hex.EncodeToString(sum[:])
 }
 
+const maxListed = 30
+
 // refusals is a list for the user, cut after the first ones.
-func refusals(list []sandbox.Refusal) []string {
-	const most = 30
+func refusals(list []sandbox.Refusal, most int) []string {
 	var out []string
 	for i, r := range list {
 		if i == most {
@@ -423,6 +477,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	for _, f := range pr.folders {
 		check.Folders = append(check.Folders, f.Path)
 	}
+	check.Links = pr.links
 	out := &tail{}
 	var tests safety.TestScan
 	check.Out = io.MultiWriter(out, &tests)
@@ -591,7 +646,11 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	}
 	part("Runs or steers something later:", steers)
 	part("Files:", plain)
-	part("Not kept in any case:", refusals(append(slices.Clone(pr.out), pr.p.Refused...)))
+	if n := len(pr.links); n > 0 {
+		line("Among them: " + sandbox.LinksTo(n) + ".")
+	}
+	part("Not kept in any case:", refusals(append(slices.Clone(pr.out), pr.p.Refused...), maxListed))
+	part("Links to other packages in node_modules that are left out:", refusals(pr.noLinks, sandbox.MaxLinks))
 	cmds := func(wanted func(commandRun) bool) (out []string) {
 		runs := lastRuns(c.state.runs, wanted)
 		for i, r := range runs {
@@ -681,7 +740,7 @@ func changeKind(c sandbox.Change) string {
 // keepProposal copies what the user agreed to. problem says why nothing was
 // copied.
 func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr proposal) (problem string, err error) {
-	s := sandbox.Selection{Approved: map[string]string{}, Mark: pr.p.Mark, Record: func(ch sandbox.Change) error { return rec.FileChange(ctx, changeOf(ch)) }}
+	s := sandbox.Selection{Approved: map[string]string{}, Links: pr.links, Mark: pr.p.Mark, Record: func(ch sandbox.Change) error { return rec.FileChange(ctx, changeOf(ch)) }}
 	for _, h := range pr.offers {
 		s.Approved[h.Path] = h.Approval
 	}
@@ -716,6 +775,13 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 			out = append(out, r.Path)
 		}
 		note += " The user did not keep: " + shortList(out) + "."
+	}
+	if len(pr.noLinks) > 0 {
+		var out []string
+		for _, r := range pr.noLinks {
+			out = append(out, r.Path)
+		}
+		note += " These links were left out, because what they point to is not in the project: " + shortList(out) + "."
 	}
 	_ = rec.Message(context.WithoutCancel(ctx), llm.Outcome(note))
 	text := "kept " + files(len(rep.Kept))
