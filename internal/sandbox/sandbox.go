@@ -376,4 +376,8 @@ type Entry struct {
 	Reason   string
 	// Files counts the files of a Folder.
 	Files int
+	// Version and Left are set by Preview for a Folder. Version changes with
+	// every write to it, and Left is what a copy leaves out.
+	Version string
+	Left    []Refusal
 }
