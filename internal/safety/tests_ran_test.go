@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+// "| tail" can cut off that a test ran, or that none did.
+func TestCut(t *testing.T) {
+	for _, c := range []struct {
+		name, output string
+		tail         int
+		cut, none    bool
+	}{
+		{"no tail", "a\nb\n", 0, false, false},
+		{"all of it", "a\nb\n", 3, false, false},
+		{"all of it, without tests", "a\ncollected 0 items\n", 3, false, true},
+		{"a build", "a\nb\n", 2, true, false},
+		{"no line break at the end", "a\nb", 2, true, false},
+		{"none in what is left", "?   \ta\t[no test files]\n?   \tb\t[no test files]\n", 2, true, true},
+		{"a test in what is left", "x\nok  \ta\t0.1s\n", 2, false, false},
+		{"a progress bar", "1%\r2%\r3%\n", 2, false, false},
+	} {
+		var scan TestScan
+		_, _ = scan.Write([]byte(c.output))
+		for range 2 {
+			if got := scan.Cut(c.tail); got != c.cut {
+				t.Errorf("%s: cut %v", c.name, got)
+			}
+			if got := scan.None(); got != c.none {
+				t.Errorf("%s: none %v", c.name, got)
+			}
+		}
+	}
+}
+
 func TestNoTests(t *testing.T) {
 	const rule = "\n----------------------------------------------------------------------\n"
 	for _, c := range []struct {
