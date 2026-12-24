@@ -174,7 +174,7 @@ func (b *box) keep() Report {
 
 func (b *box) leftovers() map[string]Entry {
 	b.t.Helper()
-	list, err := b.l.Leftovers(context.Background())
+	list, _, err := b.l.Leftovers(context.Background())
 	if err != nil {
 		b.t.Fatal(err)
 	}
