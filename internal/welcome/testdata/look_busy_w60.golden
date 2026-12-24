@@ -1,0 +1,21 @@
+
+  › KONSOLAI
+
+  slug-demo         main, 12 files changed, 3 ahead, 1
+                    behind
+  deepseek-flash    remote, auth failed, set the key with
+                    /set key
+  Sandbox on        asks for a plan first, commands run in
+                    the sandbox
+  Fast down         the fast endpoint answered http 503
+  Rerank model      the rerank endpoint did not answer in
+                    time
+
+  Recent
+1 › Fix the welcome screen before the theme p…   build    5m
+2 › Look up the theme roles                     lookup    2h
+    /srv/work/customers/theme-roles
+3 › Why does the retry test fail once a week?   answer    1d
+
+  / commands     @ files     ! shell     ? help
+
