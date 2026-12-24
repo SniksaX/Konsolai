@@ -660,6 +660,18 @@ func (r *rlReader) ReadKey() (byte, error) {
 	return buf[0], nil
 }
 
+// DropKeys forgets the keys that were read from the terminal and not used yet.
+func (r *rlReader) DropKeys() {
+	if r == nil || r.sh == nil || r.sh.Keys == nil {
+		return
+	}
+	for {
+		if _, empty := r.sh.Keys.Pop(); empty {
+			return
+		}
+	}
+}
+
 func (r *rlReader) ReadLine(_ context.Context, prompt string) (string, error) {
 	r.innerPrompt = prompt
 	r.prompt = prompt
