@@ -645,11 +645,11 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 }
 
 // SetSessionLastReason stores the sanitized reason of the session's last failed
-// turn (migration 0017); an empty reason clears it.
+// turn (migration 0017), with secrets masked; an empty reason clears it.
 func (s *Store) SetSessionLastReason(ctx context.Context, id, reason string) error {
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
-	_, err := s.pool.Exec(ctx, `UPDATE sessions SET last_reason = $2 WHERE id = $1::uuid`, id, reason)
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET last_reason = $2 WHERE id = $1::uuid`, id, redact.String(reason))
 	if err != nil {
 		storeWriteError("sessions", "last_reason", err)
 		return fmt.Errorf("store: set session last reason: %w", err)
