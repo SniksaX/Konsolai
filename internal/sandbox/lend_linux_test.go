@@ -95,7 +95,7 @@ func TestLentFileKeepsItsBase(t *testing.T) {
 		}
 		old, now := b.l.was("p"), fingerprint{size: 2}
 		sub := &layer{base: map[string]fingerprint{"p": now, "q": now}, lent: map[string]bool{"p": true}}
-		if err := b.l.noteBrought(sub, Changes{}); err != nil {
+		if err := b.l.noteBrought(sub, Changes{}, nil, ""); err != nil {
 			t.Fatal(err)
 		}
 		if b.l.was("p") != old || b.l.was("q") != now {
