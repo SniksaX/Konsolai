@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/staging"
 )
@@ -89,6 +90,9 @@ type Result struct {
 	Final   bool
 	Meta    string
 	Change  *FileChange
+	// Draft names a project file that was written in the sandbox only. Change
+	// is then nil: the project did not change.
+	Draft string
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
@@ -171,6 +175,8 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	if facts == nil {
 		facts = NopFactStore{}
 	}
+	view := fileView{guard: g, box: o.Box}
+	files = view.files(files, repo.Ignored)
 	shell := newShellLimit(g, out, o.ReadOnlyShell, o.DocsTask, o.DisplayLines).withLimits(o.ShellDefaultTimeout, o.ShellMaxTimeout, o.ShellWaitDelay).withExtraSensitive(o.ExtraSensitive)
 	shell.quiet = o.Quiet
 	shell.scratch = o.Scratch
@@ -203,6 +209,9 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	for _, t := range list {
 		if c, ok := t.(interface{ setConfig(configPort) }); ok {
 			c.setConfig(port)
+		}
+		if c, ok := t.(interface{ setView(fileView) }); ok {
+			c.setView(view)
 		}
 	}
 	byName := make(map[string]Tool, len(list))
