@@ -17,32 +17,45 @@ const (
 	// defaultMinFree is what must stay free on the disk.
 	defaultMinFree = 1 << 30
 	// smallWrite is what a command may still write on a full disk.
-	smallWrite = 64 << 20
-	watchEvery = 100 * time.Millisecond
+	smallWrite        = 64 << 20
+	defaultWatchEvery = 100 * time.Millisecond
 )
 
-// watchDisk returns the reason to stop the command, or "" when ctx ends first.
-// The free space of the disk is cheap to ask for and says when to look at the
-// files themselves.
-func (l *layer) watchDisk(ctx context.Context) string {
-	turn := l.written()
-	if l.above != nil {
-		turn = append(turn, l.above.written()...)
-	}
-	lasting := []string{filepath.Join(l.shared, "cache"), filepath.Join(l.gomodShared, "up")}
+// diskWatch measures what a command writes.
+type diskWatch struct {
+	l             *layer
+	turn, lasting []string
+	// start is the free space before the command. before is what the folders
+	// then held; it counts only on a disk that is nearly full.
+	start, before int64
+}
+
+// watchDisk is called before the command starts.
+func (l *layer) watchDisk() *diskWatch {
+	d := &diskWatch{l: l, turn: l.turnFolders()}
+	d.lasting = []string{filepath.Join(l.shared, "cache"), filepath.Join(l.gomodShared, "up")}
 	if filepath.Dir(l.cache.dir) != l.dir {
-		lasting = append(lasting, filepath.Join(l.cache.dir, "up"))
+		d.lasting = append(d.lasting, filepath.Join(l.cache.dir, "up"))
 	}
-	limit, minFree := l.e.maxBytes, l.e.minFree
-	start, _ := freeSpace(l.dir)
-	all := append(append([]string(nil), turn...), lasting...)
-	before := int64(0)
-	if start < 2*minFree {
+	d.start, _ = freeSpace(l.dir)
+	if d.start < 2*l.e.minFree {
 		// Another program can be the one that fills the disk.
-		before = folderSize(all, 0)
+		d.before = d.all(0)
 	}
-	seen, last, pause := start, time.Now(), 2*time.Second
-	tick := time.NewTicker(watchEvery)
+	return d
+}
+
+func (d *diskWatch) all(blind int64) int64 {
+	return folderSize(append(append([]string(nil), d.turn...), d.lasting...), blind)
+}
+
+// run returns the reason to stop the command, or "" when ctx ends first. The
+// free space of the disk is cheap to ask for and says when to look at the files
+// themselves.
+func (d *diskWatch) run(ctx context.Context) string {
+	limit := d.l.e.maxBytes
+	seen, last, pause := d.start, time.Now(), 2*time.Second
+	tick := time.NewTicker(d.l.e.watchEvery)
 	defer tick.Stop()
 	for {
 		select {
@@ -50,32 +63,97 @@ func (l *layer) watchDisk(ctx context.Context) string {
 			return ""
 		case <-tick.C:
 		}
-		free, ok := freeSpace(l.dir)
-		written := start - free
+		free, ok := freeSpace(d.l.dir)
+		written := d.start - free
 		due := seen-free >= limit/8 || time.Since(last) >= pause
 		// Another program can free space while this one fills it, so the files
 		// are also measured from time to time.
-		if ok && free < minFree && (written > smallWrite || due) && folderSize(all, before+written)-before > smallWrite {
-			if folderSize(lasting, 0) > smallWrite {
-				// They outlive the turn and would keep the disk full.
-				l.wipe = []string{l.shared, l.cache.dir}
+		if ok && (written > smallWrite || due) {
+			if why := d.lowDisk(free); why != "" {
+				return why
 			}
-			return fmt.Sprintf("less than %s is free on the disk", size(minFree))
 		}
 		if !due {
 			continue
 		}
 		begin := time.Now()
-		if n := folderSize(turn, written); n > limit {
-			return fmt.Sprintf("the turn staged more than %s", size(limit))
+		if why := d.l.tooBig(folderSize(d.turn, written)); why != "" {
+			return why
 		}
-		if n := folderSize(lasting, 0); n > 2*limit {
-			l.wipe = []string{l.shared, l.cache.dir}
-			return fmt.Sprintf("the build and download caches passed %s and were emptied", size(2*limit))
+		if why := d.cachesTooBig(); why != "" {
+			return why
 		}
 		seen, last = free, time.Now()
 		pause = max(2*time.Second, 20*time.Since(begin))
 	}
+}
+
+// end looks once more when every process of the command is gone: a fast command
+// ends before the first look.
+func (d *diskWatch) end() string {
+	free, ok := freeSpace(d.l.dir)
+	if why := d.l.overLimit(d.start - free); why != "" {
+		return why
+	}
+	if !ok {
+		return ""
+	}
+	// The caches can hold very many files. Without a sign of a large write they
+	// are measured only as often as it costs little.
+	if now := time.Now(); d.start-free > smallWrite || now.After(d.l.cachesDue) {
+		if why := d.cachesTooBig(); why != "" {
+			return why
+		}
+		d.l.cachesDue = time.Now().Add(20 * time.Since(now))
+	}
+	return d.lowDisk(free)
+}
+
+func (d *diskWatch) lowDisk(free int64) string {
+	minFree := d.l.e.minFree
+	if free >= minFree || d.all(d.before+d.start-free)-d.before <= smallWrite {
+		return ""
+	}
+	if folderSize(d.lasting, 0) > smallWrite {
+		// They outlive the turn and would keep the disk full.
+		d.l.wipe = []string{d.l.shared, d.l.cache.dir}
+	}
+	return fmt.Sprintf("less than %s is free on the disk", size(minFree))
+}
+
+func (d *diskWatch) cachesTooBig() string {
+	limit := 2 * d.l.e.maxBytes
+	if folderSize(d.lasting, 0) <= limit {
+		return ""
+	}
+	d.l.wipe = []string{d.l.shared, d.l.cache.dir}
+	return fmt.Sprintf("the build and download caches passed %s and were emptied", size(limit))
+}
+
+// overLimit returns why the turn's own files are too much. No command runs
+// meanwhile: only then can a folder that its command closed be opened.
+func (l *layer) overLimit(blind int64) string {
+	m := meter{quiet: true}
+	n := m.folders(l.turnFolders(), blind)
+	if m.deep {
+		return fmt.Sprintf("folders are nested more than %d deep", maxDepth)
+	}
+	return l.tooBig(n)
+}
+
+func (l *layer) tooBig(n int64) string {
+	if n <= l.e.maxBytes {
+		return ""
+	}
+	return fmt.Sprintf("the turn staged more than %s", size(l.e.maxBytes))
+}
+
+func (l *layer) turnFolders() []string {
+	dirs := l.written()
+	if l.above != nil {
+		dirs = append(dirs, l.above.written()...)
+	}
+	return dirs
 }
 
 // written lists the folders of this layer that a command can write to.
@@ -106,52 +184,93 @@ func freeSpace(dir string) (int64, bool) {
 // folderSize adds up what the files occupy. The command is still running, so
 // no path is used twice and no link is followed. When a part cannot be read,
 // the answer is at least blind.
-func folderSize(dirs []string, blind int64) (total int64) {
-	hidden := false
+func folderSize(dirs []string, blind int64) int64 {
+	return (&meter{}).folders(dirs, blind)
+}
+
+const maxDepth = 300
+
+type meter struct {
+	// quiet says that no other process uses the folders. One that is closed to
+	// its owner is then opened for the moment.
+	quiet bool
+	// hidden says that a part could not be read, deep that it is nested too
+	// deep.
+	hidden, deep bool
+	linked       map[[2]uint64]bool
+}
+
+func (m *meter) folders(dirs []string, blind int64) (total int64) {
 	for _, d := range dirs {
-		fd, err := unix.Open(d, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
+		var st unix.Stat_t
+		if err := unix.Lstat(d, &st); err != nil {
+			m.failed(err)
 			continue
 		}
-		total += treeSize(fd, 0, &hidden)
+		total += m.folder(unix.AT_FDCWD, d, st.Mode, 0)
 	}
-	if hidden {
+	if m.hidden {
 		total = max(total, blind)
 	}
 	return total
 }
 
-// treeSize takes over fd.
-func treeSize(fd, depth int, hidden *bool) (total int64) {
+func (m *meter) failed(err error) {
+	// A running command removes files at any time.
+	m.hidden = m.hidden || err != unix.ENOENT
+}
+
+func (m *meter) folder(parent int, name string, mode uint32, depth int) (total int64) {
+	if depth > maxDepth {
+		m.hidden, m.deep = true, true
+		return 0
+	}
+	if m.quiet && mode&0o500 != 0o500 && mode&unix.S_IFMT == unix.S_IFDIR {
+		if unix.Fchmodat(parent, name, mode&0o7777|0o500, 0) == nil {
+			defer unix.Fchmodat(parent, name, mode&0o7777, 0)
+		}
+	}
+	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		m.failed(err)
+		return 0
+	}
 	dir := os.NewFile(uintptr(fd), "")
 	defer dir.Close()
 	for {
 		names, err := dir.Readdirnames(512)
 		for _, name := range names {
 			var st unix.Stat_t
-			if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				m.failed(err)
 				continue
 			}
 			// An empty file needs an entry too.
-			total += st.Blocks*512 + 512
-			if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-				continue
+			total += 512
+			if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+				total += st.Blocks*512 + m.folder(fd, name, st.Mode, depth+1)
+			} else if st.Nlink < 2 || m.first(&st) {
+				total += st.Blocks * 512
 			}
-			sub, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-			if err != nil || depth > 200 {
-				*hidden = true
-				if err == nil {
-					unix.Close(sub)
-				}
-				continue
-			}
-			total += treeSize(sub, depth+1, hidden)
 		}
 		if err != nil {
 			if err != io.EOF {
-				*hidden = true
+				m.hidden = true
 			}
 			return total
 		}
 	}
+}
+
+// first reports whether this is the first name of a file with several.
+func (m *meter) first(st *unix.Stat_t) bool {
+	id := [2]uint64{uint64(st.Dev), st.Ino}
+	if m.linked[id] {
+		return false
+	}
+	if m.linked == nil {
+		m.linked = map[[2]uint64]bool{}
+	}
+	m.linked[id] = true
+	return true
 }
