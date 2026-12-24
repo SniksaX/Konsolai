@@ -35,8 +35,8 @@ type commandRun struct {
 	// that something ran that the exit code says nothing about.
 	check, unclear bool
 	// noTests says that it executed no test, toFile that its output went to a
-	// file.
-	noTests, toFile bool
+	// file, and cut that "| tail" can have cut off whether a test ran.
+	noTests, toFile, cut bool
 }
 
 // unclearExit is what is said about a check whose failure can stay hidden.
@@ -71,12 +71,17 @@ func (r commandRun) doubt() string {
 		return "  (" + unclearExit + ")"
 	case r.noTests:
 		return "  (no tests ran)"
+	case r.cut && r.exit == 0:
+		return "  (" + cutOutput + ")"
 	}
 	return ""
 }
 
+// cutOutput is what is said about a run whose "| tail" shows no test.
+const cutOutput = "only the end of its output was seen, so nobody saw whether tests ran"
+
 // checked says in words how a check ended.
-func checked(exit int, noTests, toFile bool) string {
+func checked(exit int, noTests, toFile, cut bool) string {
 	switch {
 	case exit != 0 && noTests:
 		return "FAILED, no tests ran"
@@ -86,6 +91,8 @@ func checked(exit int, noTests, toFile bool) string {
 		return "no tests ran"
 	case toFile:
 		return "no error, but its output went to a file, so nobody saw whether tests ran;"
+	case cut:
+		return "no error, but " + cutOutput + ";"
 	}
 	return "passed"
 }
@@ -118,7 +125,7 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: exit, output: lastLines(printed), dropped: r.Dropped, noExit: r.ExitCode == nil}
 	c := safety.ReadCheck(cmd)
 	run.check, run.unclear = c.Runs && c.Shown, c.Runs && !c.Shown
-	run.noTests, run.toFile = r.NoTests || c.Lists, c.ToFile
+	run.noTests, run.toFile, run.cut = r.NoTests || c.Lists, c.ToFile, r.Cut
 	if action.Kind() != tools.ReadOnly {
 		state.acted = true
 	}
@@ -304,7 +311,7 @@ func plainCheckNote(runs []commandRun, named namedCheck, mark string) string {
 		text = run.cmd
 	}
 	return "not finished: the check does not count, because " + unclearExit + ": " + oneLine(text) + "\n" +
-		"Run the plain command with run_shell: only the test, build or script itself, or a chain with && only. No pipe, no ; or ||, no & at the end, no if, no $(...). " +
+		"Run the plain command with run_shell: only the test, build or script itself, or a chain with && only. Each command may end with \"2>&1 | tail -20\"; no other pipe, no ; or ||, no & at the end, no if, no $(...). " +
 		"Then call finish again and give exactly that command as check. If it cannot run like that, call finish again and say so in the summary."
 }
 
