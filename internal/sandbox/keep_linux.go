@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -490,15 +491,19 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if all, err = l.wholeFolders(ctx, all); err != nil {
 		return rep, err
 	}
-	var files, folders []string
-	var links, list []Entry
+	var files, folders, linked []string
+	var links, last, list []Entry
 	count := map[string]int{}
 	for _, e := range all {
 		if hasString(l.plan, e.Path) || !chosen(names, e.Path) {
 			continue
 		}
 		if e.Kind == Folder {
-			folders = append(folders, e.Path)
+			if e.Links > 0 {
+				linked = append(linked, e.Path)
+			} else {
+				folders = append(folders, e.Path)
+			}
 			continue
 		}
 		list = append(list, e)
@@ -518,6 +523,8 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 		switch {
 		case e.Never:
 			rep.Refused = append(rep.Refused, Refusal{e.Path, e.Reason})
+		case e.Links > 0:
+			last = append(last, e)
 		case e.Kind == Linked:
 			links = append(links, e)
 		default:
@@ -527,8 +534,8 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if err := l.copyOut(ctx, files, r, &rep, false); err != nil {
 		return rep, err
 	}
-	// Links come last: their targets then exist and can be checked.
-	if err := l.copyLinks(links, r, &rep); err != nil || len(folders) == 0 {
+	// Links come after the files: their targets then exist and can be checked.
+	if err := l.copyLinks(links, r, &rep); err != nil || len(folders)+len(linked)+len(last) == 0 {
 		return rep, err
 	}
 	root, err := os.OpenRoot(l.turn.Project)
@@ -541,7 +548,32 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 			return rep, err
 		}
 	}
-	return rep, nil
+	// Links to other packages come last of all, when it is known which packages
+	// are in the project.
+	if r.Approved == nil {
+		// What runs code is only held here, so that all of it is asked at once.
+		err := l.copyLinks(slices.DeleteFunc(slices.Clone(last), func(e Entry) bool { return !e.RunsCode }), r, &rep)
+		if err != nil {
+			return rep, err
+		}
+		if len(rep.Held) > 0 {
+			rep.Waiting = linked
+			for _, e := range last {
+				if !e.RunsCode {
+					rep.Waiting = append(rep.Waiting, e.Path)
+				}
+			}
+			return rep, nil
+		}
+	}
+	var later []string
+	for _, e := range last {
+		later = append(later, e.Path)
+	}
+	if err := l.keepLinked(ctx, root, linked, later, r, &rep); err != nil {
+		return rep, err
+	}
+	return rep, l.copyLinks(last, r, &rep)
 }
 
 func chosen(names []string, rel string) bool {
@@ -566,6 +598,12 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 		if refuse == "" && e.RunsCode && r.Approved[e.Path] != p.Approval {
 			rep.Held = append(rep.Held, Held{p.Change, e.Reason})
 			continue
+		}
+		if refuse == "" && e.Links > 0 {
+			if why := l.future(nil, nil).dangles(e.Path, p.Link); why != "" {
+				rep.Links = append(rep.Links, Refusal{e.Path, why})
+				continue
+			}
 		}
 		if refuse == "" {
 			if err := commit(root, p, r.Record); err != nil {
@@ -686,6 +724,8 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 				}
 				if why := l.badLink(rel, target); why != "" {
 					e.Never, e.RunsCode, e.Reason = true, false, why
+				} else if _, ok := otherPackage(rel, target); ok {
+					e.Links = 1
 				}
 			}
 		}
