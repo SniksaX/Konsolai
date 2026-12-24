@@ -473,7 +473,7 @@ func run() int {
 		return 2
 	}
 
-	turnCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	turnCtx, cancel := ui.InterruptContext(ctx)
 	defer cancel()
 	if line := sandboxInfo.Notice(turnCtx); line != "" {
 		fmt.Fprintln(os.Stderr, ui.Current().Warn(line))
@@ -495,6 +495,9 @@ func installSecondInterruptExit() {
 	go func() {
 		n := 0
 		for range ch {
+			if ui.InterruptSkips() {
+				continue
+			}
 			n++
 			if n >= 2 {
 				os.Exit(130)
