@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,10 +10,12 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 // overwrites compares what sub's command wrote in the project with what already
-// waits in this layer, which the command did not see. lost are files whose
+// waits in this layer and what the command did not see. lost are files whose
 // waiting version would be gone. replaced are new files that an earlier command
 // with network brought and nothing touched since: a second download is meant to
 // replace the first.
@@ -20,6 +23,9 @@ func (l *layer) overwrites(sub *layer) (lost, replaced []string, err error) {
 	at := func(x *layer, rel string) string { return filepath.Join(x.dir, "up", rel) }
 	real := func(rel string) string { return filepath.Join(l.turn.Project, rel) }
 	clash := func(rel string) {
+		if sub.wasLent(rel) {
+			return // the command saw this version
+		}
 		if _, err := os.Lstat(real(rel)); errors.Is(err, os.ErrNotExist) && l.isFetched(rel) {
 			replaced = append(replaced, rel)
 		} else {
@@ -58,7 +64,12 @@ func (l *layer) overwrites(sub *layer) (lost, replaced []string, err error) {
 		for _, d := range list {
 			rel := path.Join(dir, d.Name())
 			if hasGitPart(rel) {
-				continue // never kept, and every git command writes it
+				// It is never kept, and every git command writes it. In a
+				// folder below the project's the user hears about it.
+				if dir != "" {
+					replaced = append(replaced, inBoth(at(l, rel), at(sub, rel), rel)...)
+				}
+				continue
 			}
 			kind, _, err := l.look(rel)
 			if err != nil {
@@ -87,7 +98,7 @@ func (l *layer) overwrites(sub *layer) (lost, replaced []string, err error) {
 				if _, statErr := os.Lstat(real(rel)); statErr == nil && !isDeletedMark(fi) {
 					clash(rel)
 				}
-			case fi.IsDir() || waits(rel) && !sameEntry(at(l, rel), at(sub, rel)):
+			case fi.IsDir() || !sub.wasLent(rel) && waits(rel) && !sameEntry(at(l, rel), at(sub, rel)):
 				clash(rel)
 			}
 			if err != nil {
@@ -100,6 +111,21 @@ func (l *layer) overwrites(sub *layer) (lost, replaced []string, err error) {
 	return lost, replaced, err
 }
 
+// inBoth lists the files that both folders, or files, hold in another version.
+func inBoth(a, b, rel string) (out []string) {
+	_ = filepath.WalkDir(b, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := strings.TrimPrefix(p, b)
+		if _, err := os.Lstat(a + name); err == nil && !sameEntry(a+name, p) {
+			out = append(out, rel+name)
+		}
+		return nil
+	})
+	return out
+}
+
 // isFetched reports a staged path that a network command brought and that did
 // not change since.
 func (l *layer) isFetched(rel string) bool {
@@ -107,16 +133,74 @@ func (l *layer) isFetched(rel string) bool {
 	if err != nil {
 		return false
 	}
-	return l.fetchedAt(rel, fingerprintFrom(fi).ctim)
+	return l.isOnline(rel, fingerprintFrom(fi))
 }
 
-func (l *layer) fetchedAt(rel string, ctime int64) bool {
-	for p := rel; len(l.fetched) > 0 && p != "."; p = path.Dir(p) {
-		if at, ok := l.fetched[p]; ok {
-			return ctime <= at
+// origin is a staged file as a command with network left it. No other command
+// can make a file with the same number and time, wherever it moves or links it.
+type origin struct {
+	stamp fingerprint
+	// work says that it can hold the turn's own work, because the command got
+	// some.
+	work bool
+}
+
+// isOnline reports a staged path that is as a command with network left it, and
+// holds no work of the turn. The zero stamp is a deletion.
+func (l *layer) isOnline(rel string, stamp fingerprint) bool {
+	o, ok := l.brought[rel]
+	return ok && !o.work && o.stamp == stamp
+}
+
+// noteBrought records what sub's command left in this layer. before is what
+// waited until then.
+func (l *layer) noteBrought(sub *layer, before Changes) error {
+	c, err := l.changed(context.Background(), true)
+	if err != nil {
+		return err
+	}
+	seen, was, drafts, now := before.paths(), map[string]Waiting{}, map[string]bool{}, map[string]bool{}
+	for i, w := range before.all() {
+		was[w.Path] = w
+		drafts[w.Path] = i < len(before.List) && w.stamp.exists && !w.Online
+	}
+	for _, w := range c.all() {
+		now[w.Path] = w.Kind != Deleted
+	}
+	// A command that moved the turn's work can have put it anywhere.
+	moved := false
+	for rel := range sub.work {
+		moved = moved || !now[rel] && was[rel].Kind != Deleted
+	}
+	for i, w := range c.all() {
+		old, ok := was[w.Path]
+		switch {
+		case ok && (old.Kind == Deleted) == (w.Kind == Deleted) && old.stamp.ino == w.stamp.ino:
+			continue // the command did not write it: its files are other ones
+		case drafts[w.Path] && !sub.wasLent(w.Path) && w.stamp.exists:
+			continue // it wrote the same text, so it is still the turn's own work
+		case !ok && !w.stamp.exists && covers(seen, w.Path):
+			// An earlier command deleted the folder with all that is in it.
+			l.inheritDeletion(w.Path)
+			continue
+		}
+		if i < len(c.List) {
+			l.brought[w.Path] = origin{w.stamp, sub.work[w.Path] || w.stamp.exists && sub.workNodes[w.stamp.ino] || moved && safety.DependencyFolder(w.Path) == ""}
+		}
+		if sub.wasLent(w.Path) {
+			// It was made from the version that the turn's layer started with.
+			l.base[w.Path] = l.was(w.Path)
+		} else {
+			l.base[w.Path] = sub.was(w.Path)
+			l.belowDeleted(w, seen, func(rel string, _ fingerprint) {
+				if fp := sub.was(rel); fp.exists {
+					l.base[rel] = fp
+				}
+			})
 		}
 	}
-	return false
+	l.settled = c.paths()
+	return nil
 }
 
 // sameEntry compares two files or links by content and by the right to run.
@@ -157,15 +241,6 @@ func (l *layer) absorb(sub *layer) error {
 		return err
 	}
 	l.staleWork = true
-	now, err := l.clock()
-	if err != nil {
-		return err
-	}
-	for rel, at := range l.fetched {
-		if at == 0 {
-			l.fetched[rel] = now
-		}
-	}
 	plain := merger{l: l, sub: sub}
 	for _, name := range []string{"tmp", "home"} {
 		if err := plain.join(at(sub, name), at(l, name), ""); err != nil {
@@ -240,13 +315,15 @@ func (m merger) put(src, dst, rel string) error {
 	there := err == nil
 	oldDir := there && old.Mode&unix.S_IFMT == unix.S_IFDIR
 	if !fi.IsDir() {
+		if m.project && there && m.sub.lent[rel] && sameEntry(src, dst) {
+			return nil
+		}
 		if there {
 			if err := removeTree(dst); err != nil {
 				return err
 			}
 		}
 		m.settle(rel)
-		m.fetch(rel)
 		return os.Rename(src, dst)
 	}
 	if err := accessible(src); err != nil {
@@ -269,45 +346,18 @@ func (m merger) put(src, dst, rel string) error {
 		}
 	}
 	if m.project && m.l.isProjectFolder(rel) {
-		if err := m.settleAll(src, rel); err != nil {
-			return err
+		for p := range m.l.mirror {
+			if strings.HasPrefix(p, rel+"/") {
+				delete(m.l.mirror, p)
+			}
 		}
 	}
-	m.fetch(rel)
 	return os.Rename(src, dst)
 }
 
-// fetch notes that a network command brought rel. absorb sets the time.
-func (m merger) fetch(rel string) {
-	if m.project {
-		m.l.fetched[rel] = 0
-	}
-}
-
-// settle notes which version of the project's file the command saw.
+// settle ends the time of rel as a copy of the project's file.
 func (m merger) settle(rel string) {
-	if !m.project {
-		return
+	if m.project {
+		delete(m.l.mirror, rel)
 	}
-	delete(m.l.mirror, rel)
-	if saw := m.sub.was(rel); saw != m.l.was(rel) {
-		m.l.base[rel] = saw
-	}
-}
-
-func (m merger) settleAll(src, rel string) error {
-	for p := range m.l.mirror {
-		if strings.HasPrefix(p, rel+"/") {
-			delete(m.l.mirror, p)
-		}
-	}
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil // a folder without permissions holds only new files
-		}
-		if !d.IsDir() {
-			m.settle(path.Join(rel, strings.TrimPrefix(p, src)))
-		}
-		return nil
-	})
 }
