@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -43,8 +44,12 @@ type Check struct {
 	// are none, and neither is the start of an empty environment.
 	Runs bool
 	// Shown says that such a failure must reach the exit code. That holds for
-	// one plain command and for a chain with && only.
+	// one plain command and for a chain with && only. Each command may end with
+	// "| tail" and a line count, because the line runs with pipefail.
 	Shown bool
+	// Tail is the smallest such line count, or 0: only the end of the output was
+	// seen.
+	Tail int
 	// Lists says that every such command only lists or builds tests.
 	Lists bool
 	// ToFile says that output goes to a file, where nobody sees it.
@@ -58,8 +63,9 @@ func IsCheck(cmd string) bool {
 	return c.Runs && c.Shown
 }
 
-// ReadCheck reads a command the way bash does. What it cannot read does not
-// count as shown.
+// ReadCheck reads a command the way bash does with pipefail on: run_shell and
+// the last check start it like that. What it cannot read does not count as
+// shown.
 func ReadCheck(cmd string) Check {
 	if IsReadOnlyCommand(cmd) {
 		return Check{}
@@ -71,10 +77,12 @@ func readCheck(cmd string, depth int) Check {
 	if depth > 4 {
 		return Check{Runs: true}
 	}
-	p := &shellReader{s: strings.TrimSpace(cmd), plain: true}
+	// A shell that the command starts itself has no pipefail.
+	p := &shellReader{s: strings.TrimSpace(cmd), plain: true, pipefail: depth == 0}
 	p.read(0)
-	c := Check{Shown: p.plain, Lists: true}
+	c := Check{Shown: p.plain, Lists: true, Tail: p.tail}
 	for i, one := range p.cmds {
+		one.piped = p.tail > 0
 		got, hides := one.check(depth, i == len(p.cmds)-1, len(p.cmds) == 1)
 		c.Shown = c.Shown && !hides && (!got.Runs || got.Shown)
 		c.ToFile = c.ToFile || one.toFile || got.ToFile
@@ -90,8 +98,9 @@ func readCheck(cmd string, depth int) Check {
 // shellCommand is one command of a line, without its redirects.
 type shellCommand struct {
 	words []quotedWord
-	// toFile: output goes to a file. here: the input is part of the line.
-	toFile, here bool
+	// toFile: output goes to a file. here: the input is part of the line. piped:
+	// a command of the line ends with "| tail", so pipefail must stay on.
+	toFile, here, piped bool
 }
 
 // shellReader splits a line into commands. plain turns false at anything that
@@ -104,6 +113,25 @@ type shellReader struct {
 	cmds  []shellCommand
 	// docs are the ends of here-documents whose text starts on the next line.
 	docs []hereDoc
+	// pipefail says that bash runs the line with it. tail is the smallest line
+	// count of a "| tail".
+	pipefail bool
+	tail     int
+}
+
+// reTail is the one pipe that hides nothing with pipefail on: tail reads all of
+// its input and prints the end of it.
+var reTail = regexp.MustCompile(`^\|[ \t]*tail[ \t]+(?:-n[ \t]+|-)([1-9][0-9]{0,8})[ \t]*(?:$|\n|&&)`)
+
+// cutTail finds a reTail at the start of s. size is its length without what
+// follows it.
+func cutTail(s string) (lines, size int) {
+	m := reTail.FindStringSubmatchIndex(s)
+	if m == nil {
+		return 0, 0
+	}
+	lines, _ = strconv.Atoi(s[m[2]:m[3]])
+	return lines, m[3]
 }
 
 type hereDoc struct {
@@ -341,6 +369,17 @@ func (p *shellReader) read(closing byte) {
 				p.i++
 			}
 		case strings.IndexByte(";|&()\r\x00", c) >= 0:
+			if c == '|' && p.pipefail && params == 0 {
+				word()
+				if lines, size := cutTail(s[p.i:]); lines > 0 {
+					end()
+					p.i += size
+					if p.tail == 0 || lines < p.tail {
+						p.tail = lines
+					}
+					break
+				}
+			}
 			p.plain = false
 			end()
 			p.i++
@@ -422,6 +461,9 @@ var hiding = map[string]bool{
 var changing = map[string]bool{
 	"trap": true, "alias": true, "unalias": true, "enable": true, "hash": true, "return": true, "break": true, "continue": true, "kill": true, "function": true,
 }
+
+// keepsPipefail are the words of a set command that does not switch it off.
+var keepsPipefail = regexp.MustCompile(`^(?:-[eux]*o?|pipefail|errexit|nounset|xtrace)$`)
 
 // ignoring are flags that turn failures into a success, for any program.
 var ignoring = regexp.MustCompile(`^(?:--exit-zero|--issues-exit-code=0|--issues-exit-code|--fail-never|-fn|--ignore-errors|-Dmaven\.test\.(?:failure|error)\.ignore(?:=true)?|--if-present(?:=true)?)$`)
@@ -580,6 +622,9 @@ func (c shellCommand) program(words []quotedWord, depth int, only bool) (got Che
 	case name == "set" || name == "shopt":
 		for _, w := range words[1:] {
 			if w.text == "noexec" || strings.HasPrefix(w.text, "-") && strings.Contains(w.text, "n") && !strings.HasPrefix(w.text, "--") {
+				hides = true
+			}
+			if c.piped && (name == "shopt" || !keepsPipefail.MatchString(w.text)) {
 				hides = true
 			}
 		}
