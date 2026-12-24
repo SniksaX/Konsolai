@@ -18,6 +18,8 @@ type fakeLayer struct {
 	plan   []string
 	staged map[string]sandbox.Entry
 	held   map[string]string // path to reason
+	// The embedded nil layer has the methods that a test does not need.
+	sandbox.Layer
 	runErr error
 	gone   bool
 	closed int
