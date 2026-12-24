@@ -44,7 +44,7 @@ type Review struct {
 
 // The results of a ReviewCheck.
 const (
-	CheckPassed  = "passed"
+	CheckOK      = "passed"
 	CheckFailed  = "failed"
 	CheckUnclear = "unclear"
 )
@@ -172,6 +172,10 @@ type ReviewCommand struct {
 	// is no check of them.
 	Partly bool `json:"partly,omitempty"`
 }
+
+// InstallWaits is the note of an install whose result is one line of the last
+// question.
+const InstallWaits = "The last question of this turn covers what it installs, in one line."
 
 // Access holds the facts of a HostCommand question.
 type Access struct {
