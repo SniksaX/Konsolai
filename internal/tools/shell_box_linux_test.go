@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,6 +150,32 @@ func TestPlainInstallIsMarked(t *testing.T) {
 				t.Errorf("%+v", a.install)
 			}
 		})
+	}
+}
+
+// A folder that git tracks is shown file by file, so the question promises no
+// single line.
+func TestInstallIntoATrackedFolder(t *testing.T) {
+	d := newDrafts(t, false, map[string]string{"vendor/a/b/c.php": "x\n"})
+	ask := func() string {
+		t.Helper()
+		x, _ := d.reg.Get("run_shell")
+		prepared, err := x.Prepare(`{"cmd":"composer install","needs":"network","files":[]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prepared.(*shellAction).ask
+	}
+	if s := ask(); !strings.Contains(s, "in one line.") {
+		t.Error(s)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "vendor"}} {
+		if out, err := exec.Command("git", append([]string{"-C", d.dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	if s := ask(); strings.Contains(s, "in one line.") || !strings.Contains(s, "Git tracks files in vendor, so the end of this turn shows what it changes there file by file.") {
+		t.Error(s)
 	}
 }
 
