@@ -191,7 +191,7 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 	show := ""
 	if reason == "" {
 		reason = hidden
-		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftByInstall(rel) {
+		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftOnline(rel) {
 			_, reason, show = l.readLock(rel, old.data, p.After)
 		}
 	}
@@ -480,10 +480,10 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 	return sorted, all, sorted.place(ctx, files, all, count)
 }
 
-// leftByInstall reports a staged file that is as a plain install left it.
-func (l *layer) leftByInstall(rel string) bool {
+// leftOnline reports a staged file that is as a command with network left it.
+func (l *layer) leftOnline(rel string) bool {
 	_, stamp := l.origin(rel, upFile)
-	return l.installOf(rel, stamp) > 0
+	return l.isOnline(rel, stamp)
 }
 
 // gitPartEnd is where the first .git part of rel ends.
