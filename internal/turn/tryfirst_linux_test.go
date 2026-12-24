@@ -775,3 +775,88 @@ func TestTryFirstExitCodeOfTheLastCheck(t *testing.T) {
 		t.Errorf("exit %d %s, want 4: the check failed", b.res.ExitCode, b.res.Reason)
 	}
 }
+
+// Every command of this table runs a check that fails, and ends with exit 0.
+// None of them may look like a check that passed.
+func TestTryFirstUnclearExitCode(t *testing.T) {
+	e := boxEngine(t)
+	for _, cmd := range []string{
+		"sh t.sh | tail -20", "sh t.sh || true", "sh t.sh; echo done", "sh t.sh; exit 0", "! sh t.sh", "sh t.sh & wait", "if sh t.sh; then echo ok; fi", "bash -c 'sh t.sh; true'",
+	} {
+		t.Run(cmd, func(t *testing.T) {
+			b := newTryTurn(t, e)
+			b.write("t.sh", "echo broken; exit 1\n", b.dir)
+			// The model insists after the note.
+			b.run(write("w", "a.txt", "two\n"), sh("s", cmd), finishWith("f1", cmd), finishWith("f2", cmd))
+			has(t, "the model's messages", b.model(), "the check does not count, because the exit code does not show whether it passed", "Run the plain command with run_shell")
+			q := b.question(0)
+			has(t, "the question", q, "Check, not rechecked: the exit code does not show whether it passed.", "  (the exit code does not show whether it passed)")
+			lacks(t, "the question", q, "passed in the sandbox", "run again on exactly")
+			if n := strings.Count(b.bodies[len(b.bodies)-1], "not finished: the check does not count"); n != 1 {
+				t.Errorf("the note was given %d times", n)
+			}
+			if got := b.flowRow()["check"]; got != "not rechecked" {
+				t.Errorf("stored as %v", got)
+			}
+		})
+	}
+}
+
+// After the note the model runs the plain command, and that one counts.
+func TestTryFirstPlainCheckAfterTheNote(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "echo broken; exit 1\n", b.dir)
+	b.run(write("w", "a.txt", "two\n"), sh("s", "sh t.sh || true"), finishWith("f1", ""), sh("p", "sh t.sh"), finishWith("f2", "sh t.sh"))
+	q := b.question(0)
+	has(t, "the question", q, "Check, run again on exactly these files:", "exit 1: FAILED in the sandbox", "exit 0   sh t.sh || true  (the exit code does not show whether it passed)")
+	if len(b.last()) != 1 {
+		t.Errorf("%d questions", len(b.last()))
+	}
+}
+
+// Without a change there is nothing to prove, so the model may finish.
+func TestTryFirstNoNoteWithoutAChange(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "echo fine\n", b.dir)
+	b.run(sh("s", "sh t.sh | tail -5"), finishWith("f1", "sh t.sh | tail -5"))
+	lacks(t, "the model's messages", b.model(), "not finished")
+}
+
+// A check that ran no test says so, and never that it passed.
+func TestTryFirstNoTestsRan(t *testing.T) {
+	e := boxEngine(t)
+	for name, c := range map[string]struct {
+		script string
+		want   []string
+		stored string
+	}{
+		"go":      {"printf '?   \\tex/a\\t[no test files]\\n'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
+		"filter":  {"printf 'ok  \\tex/a\\t0.1s [no tests to run]\\n'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
+		"zero":    {"echo '0 passed'\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
+		"far up":  {"echo 'collected 0 items'\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line $i; done\n", []string{"exit 0: no tests ran in the sandbox"}, "exit 0, no tests ran"},
+		"pytest":  {"echo 'no tests ran in 0.01s'; exit 5\n", []string{"exit 5: FAILED, no tests ran in the sandbox"}, "exit 5, no tests ran"},
+		"a test":  {"echo '0 passed'; echo '2 passed'\n", []string{"exit 0: passed in the sandbox"}, "exit 0"},
+		"to file": {"echo '0 passed'\n", []string{"exit 0: no error, but its output went to a file"}, "exit 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newTryTurn(t, e)
+			b.write("t.sh", c.script, b.dir)
+			cmd := "sh t.sh"
+			if name == "to file" {
+				cmd += " > /dev/null"
+			}
+			b.run(write("w", "a.txt", "two\n"), sh("s", cmd), finishWith("f", cmd))
+			q := b.question(0)
+			has(t, "the question", q, c.want...)
+			if name != "a test" {
+				lacks(t, "the question", q, ": passed", "It passed")
+			}
+			if strings.Contains(c.stored, "no tests") {
+				has(t, "the list", q, cmd+"  (no tests ran)")
+			}
+			if got := b.flowRow()["check"]; got != c.stored {
+				t.Errorf("stored as %v, want %s", got, c.stored)
+			}
+		})
+	}
+}
