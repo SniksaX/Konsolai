@@ -68,7 +68,11 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 			}
 			continue
 		case e.Kind == Folder:
+			if err := l.lookIn(ctx, &e); err != nil {
+				return p, err
+			}
 			p.Folders = append(p.Folders, e)
+			p.Refused = append(p.Refused, e.Left...)
 			continue
 		case e.Never:
 			refuse(e.Path, e.Reason)
@@ -310,6 +314,9 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 		if err := makeOverlay(o.dir); err != nil {
 			return out, nil, err
 		}
+		if err := l.hideLeft(ctx, dir, o); err != nil {
+			return out, nil, err
+		}
 		sub.folders = append(sub.folders, o)
 	}
 	out, err = sub.Run(ctx, Command{Line: c.Line, Dir: c.Dir, Out: c.Out})
@@ -317,6 +324,35 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 		moved = sub.index.moved(ctx, l.turn.Project)
 	}
 	return out, moved, err
+}
+
+// hideLeft takes what a copy of the folder leaves out from the view of a check.
+func (l *layer) hideLeft(ctx context.Context, dir string, o overlay) error {
+	e := Entry{Path: dir}
+	if err := l.lookIn(ctx, &e); err != nil {
+		return err
+	}
+	for _, r := range e.Left {
+		rel := r.Path[len(dir)+1:]
+		for i, c := range rel {
+			if c != '/' {
+				continue
+			}
+			fi, err := os.Lstat(filepath.Join(o.lower[0], rel[:i]))
+			if err == nil {
+				if err = os.Mkdir(filepath.Join(o.dir, "up", rel[:i]), fi.Mode().Perm()|0o700); errors.Is(err, os.ErrExist) {
+					err = nil
+				}
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := unix.Mknod(filepath.Join(o.dir, "up", rel), unix.S_IFCHR, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // take copies one staged path of from into this fresh layer.
