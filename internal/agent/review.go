@@ -44,8 +44,10 @@ type proposal struct {
 	folders []sandbox.Entry
 	// shown are those of offers whose diff is in the question.
 	shown []sandbox.Held
-	// left out by the user, with the reason.
-	out []sandbox.Refusal
+	// left out by the user, with the reason. noOthers are those of out that are
+	// several things in folders of packages, with the reason as their Why.
+	out      []sandbox.Refusal
+	noOthers []sandbox.Package
 	// links are the links to other packages in node_modules that are kept, and
 	// noLinks those that are left out because of what they point to.
 	links   []string
@@ -137,14 +139,16 @@ func (pr proposal) staged() map[string]bool {
 	return out
 }
 
-// locks counts the lock files of the installs that are kept.
+// locks counts the lock files that are kept without a diff.
 func (pr proposal) locks() (n int) {
 	staged := pr.staged()
+	list := slices.Clone(pr.p.OtherLocks)
 	for _, in := range pr.installs {
-		for _, l := range in.Locks {
-			if _, kept := staged[l.Path]; kept {
-				n++
-			}
+		list = append(list, in.Locks...)
+	}
+	for _, l := range list {
+		if _, kept := staged[l.Path]; kept {
+			n++
 		}
 	}
 	return n
@@ -309,8 +313,9 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 // askSingly asks about each file that the last question cannot cover: one that
 // runs code later, one whose diff is too long, and a new folder that git
 // ignores. What a plain install brought needs no answer, and everything else in
-// folders of installed packages is one question. An answer counts until that
-// file changes.
+// folders of installed packages is one question. The npm lock file of another
+// command with network belongs to it, and alone it needs none. An answer counts
+// until that file changes.
 func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview) (proposal, error) {
 	pr := proposal{p: p}
 	if len(p.Conflicts) > 0 {
@@ -368,8 +373,8 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			short = append(short, h)
 		}
 	}
-	keepOthers := false
-	if len(p.Others) > 0 {
+	keepOthers := len(p.Others) == 0
+	if !keepOthers {
 		title, detail := p.Question()
 		var err error
 		if keepOthers, err = ask("the other packages", p.Version, title, detail); err != nil {
@@ -379,16 +384,24 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	if keepOthers {
 		pr.others = p.Others
 		for _, h := range p.Offers {
-			if h.Other {
+			if h.Other && h.Reason == "" { // the others have their answer
 				pr.offers = append(pr.offers, h)
 			}
 		}
-	} else if len(p.Others) > 0 {
+	} else {
 		why := pr.out[len(pr.out)-1].Reason
 		pr.out = pr.out[:len(pr.out)-1]
 		for _, o := range p.Others {
 			pr.out = append(pr.out, sandbox.Refusal{Path: o.Path, Reason: why})
 			pr.without = append(pr.without, o.Paths...)
+			if o.Why = why; len(p.Others) > 1 {
+				pr.noOthers = append(pr.noOthers, o)
+			}
+		}
+		for _, h := range p.Offers {
+			if h.Other && h.Reason == "" && safety.DependencyFolder(h.Path) == "" {
+				pr.out = append(pr.out, sandbox.Refusal{Path: h.Path, Reason: why})
+			}
 		}
 	}
 	// The short diffs go first, so that one long file does not push others out.
@@ -640,6 +653,8 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		}
 		if run.noTests && !run.unclear {
 			what += "; no tests ran"
+		} else if run.cut && run.exit == 0 {
+			what += "; " + cutOutput
 		}
 		show(run.exit, run.output, what)
 		if pr.leftOut() {
@@ -692,7 +707,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	} else {
 		skipped <- false
 	}
-	busy := startBusy(cfg, "last-check", "checking the result again")
+	busy := startBusy(cfg, "last-check", "running the check")
 	start := time.Now()
 	res, moved, err := cfg.Box.Recheck(limited, check)
 	took := time.Since(start)
@@ -710,21 +725,26 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	case err != nil:
 		return earlier(strings.TrimPrefix(err.Error(), "sandbox: ")), nil
 	}
-	noTests := tests.None() || safety.ReadCheck(run.cmd).Lists
+	read := safety.ReadCheck(run.cmd)
+	cut := tests.Cut(read.Tail)
+	noTests := tests.None() && !cut || read.Lists
 	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
 	if noTests {
 		c.st.Check += ", no tests ran"
 	}
 	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps, NoTests: noTests}
+	if cut && res.ExitCode == 0 {
+		c.st.LastCheck = nil // it can have run no test
+	}
 	if len(check.Stays) > 0 {
 		b.WriteString("Check, run again on exactly these files, and with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied:\n")
 	} else {
 		b.WriteString("Check, run again on exactly these files:\n")
 	}
-	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", checked(res.ExitCode, noTests, run.toFile), took.Seconds()))
+	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", checked(res.ExitCode, noTests, run.toFile, cut), took.Seconds()))
 	if res.ExitCode != 0 && run.exit == 0 {
 		before := "passed"
-		if run.noTests || run.toFile {
+		if run.noTests || run.toFile || run.cut {
 			before = "ended with exit 0"
 		}
 		b.WriteString("  It " + before + " during the work. It may need something that is not part of these changes, such as a file in /tmp.\n")
@@ -854,15 +874,8 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	for _, in := range pr.installs {
 		part(in.Title()+":", installLines(in, offered))
 	}
-	var others []string
-	for i, o := range pr.others {
-		if i == maxListed {
-			others = append(others, fmt.Sprintf("and %d more", len(pr.others)-i))
-			break
-		}
-		others = append(others, fmt.Sprintf("%s  %s  (%s)", sandbox.ShownName(o.Path), files(o.Files), o.Why))
-	}
-	part("Other parts of the installed packages, not shown (you approved them):", others)
+	part("Other parts of the installed packages, not shown (you approved them):", sandbox.Packages{Others: pr.others}.OtherLines(maxListed))
+	part("Left by another command with network, without the diff:", lockLines(pr.p.OtherLocks, offered))
 	for _, s := range pr.p.Stays {
 		line(strings.Join(s.Lines(), "\n"))
 	}
@@ -873,7 +886,10 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	if n := pr.otherLinks(); n > 0 {
 		line("Among them: " + sandbox.LinksTo(n) + ".")
 	}
-	part("Not kept in any case:", refusals(append(slices.Clone(pr.out), pr.p.Refused...), maxListed))
+	one := slices.DeleteFunc(slices.Clone(pr.out), func(r sandbox.Refusal) bool {
+		return slices.ContainsFunc(pr.noOthers, func(o sandbox.Package) bool { return o.Path == r.Path })
+	})
+	part("Not kept in any case:", append(sandbox.Packages{Others: pr.noOthers}.OtherLines(maxListed), refusals(append(one, pr.p.Refused...), maxListed)...))
 	part("Links to other packages in node_modules that are left out:", refusals(pr.noLinks, sandbox.MaxLinks))
 	cmds := func(wanted func(commandRun) bool) (out []string) {
 		runs := lastRuns(c.state.runs, wanted)
@@ -929,7 +945,11 @@ func installLines(in sandbox.Installed, offered map[string]sandbox.Held) (out []
 	for _, f := range in.Folders {
 		out = append(out, f.Lines()...)
 	}
-	for _, l := range in.Locks {
+	return append(out, lockLines(in.Locks, offered)...)
+}
+
+func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held) (out []string) {
+	for _, l := range locks {
 		h, ok := offered[l.Path]
 		if !ok {
 			continue
