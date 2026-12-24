@@ -1363,13 +1363,16 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 						ErrorLine: "refused: runs code later; the user must approve this write"}
 				default:
 					summary := "runs code later: " + action.Summary()
-					preview := redact.String(action.Preview())
+					preview, hidden := redact.Explain(action.Preview())
 					// The sensitive reason is the heading, not preview content:
 					// the prompter numbers preview lines, so leaving the reason
 					// in the preview shifted the file content to line 2+. The
 					// trailing newline keeps the historical blank line between
 					// the heading and the numbered file preview.
 					summary += "\n" + reason + "\n"
+					if note := hidden.String(); note != "" {
+						summary += note + "\n"
+					}
 					if strings.TrimSpace(preview) == "" {
 						preview = ""
 					}
