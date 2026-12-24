@@ -1,0 +1,639 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/tools"
+)
+
+// CheckWatcher is the optional port that lets the user skip the last check
+// while it runs. WatchCheck returns when the user skipped it or ctx ended.
+type CheckWatcher interface {
+	WatchCheck(ctx context.Context, command string) (skipped bool)
+}
+
+const (
+	// maxFileDiff and maxAllDiffs bound what one yes covers. A diff above them
+	// gets its own question.
+	maxFileDiff  = 400
+	maxAllDiffs  = 1000
+	maxDiffBytes = 256 << 10
+)
+
+// proposal is what one question offers.
+type proposal struct {
+	p       sandbox.Preview
+	offers  []sandbox.Held // chosen so far, by path
+	folders []sandbox.Entry
+	// shown are those of offers whose diff is in the question.
+	shown []sandbox.Held
+	// left out by the user, with the reason.
+	out []sandbox.Refusal
+}
+
+// review ends a round of a try-first turn: it asks about files that need a yes
+// of their own, runs the check again on exactly what is left, and asks once
+// about the whole. again says that the model goes on in the same sandbox.
+func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool, err error) {
+	rec := cfg.Recorder
+	if rec == nil {
+		rec = NopRecorder{}
+	}
+	if ctx.Err() != nil || errors.Is(stop, context.Canceled) || errors.Is(stop, ErrAborted) {
+		return false, cfg.dropAll(ctx, rec, c, stop)
+	}
+	reason, goOn := cfg.limitReason(stop)
+	problem := ""
+	for {
+		p, err := cfg.Box.Preview(ctx)
+		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
+			cfg.sayNever(p)
+			c.st.Outcome = "no changes"
+			return false, stop
+		}
+		var pr proposal
+		if err == nil {
+			pr, err = cfg.askSingly(ctx, rec, c, p)
+		}
+		var check string
+		if err == nil {
+			check, err = cfg.checkAgain(ctx, c, pr)
+		}
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, ErrAborted) {
+				sinkWarnLine(cfg, "the changes could not be shown, so nothing was kept: "+err.Error())
+				err = errors.Join(ErrRefused, err)
+			}
+			return false, cfg.dropAll(ctx, rec, c, err)
+		}
+		q := cfg.lastQuestion(c, pr, check, reason, problem, goOn)
+		_ = rec.Message(ctx, llm.Outcome(fmt.Sprintf("proposed %s. Nothing is in the project yet.", names(pr))))
+		answer, err := cfg.ask(ctx, q)
+		if err != nil && !errors.Is(err, ErrNobodyToAsk) {
+			return false, cfg.dropAll(ctx, rec, c, err)
+		}
+		switch answer.Choice {
+		case interaction.ChoiceChange:
+			cfg.goOn(ctx, rec, c, p.Conflicts, answer.Text)
+			return true, nil
+		case interaction.ChoiceContinue:
+			cfg.goOn(ctx, rec, c, nil, "")
+			return true, nil
+		case interaction.ChoiceApprove:
+			problem, err = cfg.keepProposal(ctx, rec, c, pr)
+			if err != nil {
+				return false, cfg.dropAll(ctx, rec, c, err)
+			}
+			if problem != "" {
+				continue // nothing was copied; the user sees why
+			}
+			cfg.sayNever(p)
+			if stop == nil && len(pr.out) > 0 {
+				stop = ErrRefused
+			}
+			return false, stop
+		}
+		why := "The user did not keep them."
+		if errors.Is(err, ErrNobodyToAsk) {
+			why = "Nobody could be asked."
+		}
+		c.st.Outcome = "dropped"
+		_ = rec.Message(ctx, llm.Outcome("dropped. "+why+" None of the changes of this turn is in the project."))
+		cfg.say("nothing was kept")
+		return false, ErrRefused
+	}
+}
+
+// dropAll ends a stopped turn: nothing is kept, and the history says so.
+func (cfg Config) dropAll(ctx context.Context, rec Recorder, c *carry, err error) error {
+	if err == nil {
+		err = ctx.Err()
+	}
+	keepOn := context.WithoutCancel(ctx)
+	c.st.Outcome = "stopped"
+	if n := cfg.Box.Waiting(keepOn); n > 0 {
+		cfg.say(fmt.Sprintf("the turn was stopped: %s not kept", files(n)))
+		_ = rec.Message(keepOn, llm.Outcome("dropped. The turn was stopped. None of the changes of this turn is in the project."))
+	}
+	return err
+}
+
+// goOn prepares the next round of the same turn.
+func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []string, text string) {
+	add := func(m, stored llm.Message) {
+		c.msgs = append(c.msgs, m)
+		_ = rec.Message(ctx, stored)
+	}
+	note := goOnNote
+	if text != "" {
+		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
+	}
+	if len(conflicts) > 0 {
+		// The project's version counts. The model still has its own edit in
+		// the conversation.
+		if err := cfg.Box.Sync(conflicts...); err != nil {
+			sinkWarnLine(cfg, "the sandbox could not take the project's version: "+err.Error())
+		}
+		var list []string
+		for _, f := range conflicts {
+			list = append(list, sandbox.VisibleName(f))
+		}
+		note += " These files changed in the project meanwhile, so the sandbox now has the project's version, without your changes: " + strings.Join(list, ", ") + ". Read them again and make your changes again."
+	}
+	m := llm.Message{Role: llm.RoleSystem, Content: note}
+	add(m, m)
+	if text != "" {
+		c.task += "\n\nThe user saw the result and now asks: " + text
+		add(llm.Message{Role: llm.RoleUser, Content: c.task}, llm.Message{Role: llm.RoleUser, Content: text})
+		c.userIdx = len(c.msgs) - 1
+	}
+	clear(c.state.seenRead)
+	clear(c.state.shellOK)
+}
+
+// askSingly asks about each file that the last question cannot cover: one that
+// runs code later, one whose diff is too long, and a new folder that git
+// ignores. An answer counts until that file changes.
+func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview) (proposal, error) {
+	pr := proposal{p: p}
+	if len(p.Conflicts) > 0 {
+		pr.offers, pr.shown = p.Offers, nil
+		return pr, nil // nothing can be copied, so there is nothing to ask yet
+	}
+	if c.yes == nil {
+		c.yes, c.no = map[string]string{}, map[string]string{}
+	}
+	ask := func(path, version, title, detail string) (bool, error) {
+		if c.yes[path] != version && c.no[path] != version {
+			ok, err := false, ErrNobodyToAsk
+			if a := cfg.boxAsker(ctx, rec); a.Approve != nil {
+				ok, err = a.Approve(title, detail)
+			}
+			if errors.Is(err, ErrNobodyToAsk) {
+				pr.out = append(pr.out, sandbox.Refusal{Path: path, Reason: "nobody could be asked"})
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			delete(c.yes, path)
+			delete(c.no, path)
+			if ok {
+				c.yes[path] = version
+			} else {
+				c.no[path] = version
+			}
+		}
+		if c.yes[path] == version {
+			return true, nil
+		}
+		pr.out = append(pr.out, sandbox.Refusal{Path: path, Reason: "you did not approve it"})
+		return false, nil
+	}
+	var short []sandbox.Held
+	single := func(h sandbox.Held, why string) error {
+		ok, err := ask(h.Path, h.Approval, "keep "+sandbox.VisibleName(h.Path)+": "+why, h.Diff)
+		if ok {
+			pr.offers = append(pr.offers, h)
+		}
+		return err
+	}
+	for _, h := range p.Offers {
+		if h.Reason == "" {
+			short = append(short, h)
+		} else if err := single(h, h.Reason); err != nil {
+			return pr, err
+		}
+	}
+	// The short diffs go first, so that one long file does not push others out.
+	sort.SliceStable(short, func(i, j int) bool { return lineCount(short[i].Diff) < lineCount(short[j].Diff) })
+	lines, size := 0, 0
+	for _, h := range short {
+		n := lineCount(h.Diff)
+		if n > maxFileDiff || lines+n > maxAllDiffs || size+len(h.Diff) > maxDiffBytes {
+			if err := single(h, "its diff is too long for the question about all changes"); err != nil {
+				return pr, err
+			}
+			continue
+		}
+		lines, size = lines+n, size+len(h.Diff)
+		pr.offers, pr.shown = append(pr.offers, h), append(pr.shown, h)
+	}
+	for _, f := range p.Folders {
+		title := fmt.Sprintf("keep the new folder %s/ with %s? git ignores it, so no diff shows what is in it, and it can run when you use the project", sandbox.VisibleName(f.Path), files(f.Files))
+		ok, err := ask(f.Path+"/", fmt.Sprint(f.Files), title, "")
+		if err != nil {
+			return pr, err
+		}
+		if ok {
+			pr.folders = append(pr.folders, f)
+		}
+	}
+	byPath := func(a, b sandbox.Held) int { return strings.Compare(a.Path, b.Path) }
+	slices.SortFunc(pr.offers, byPath)
+	slices.SortFunc(pr.shown, byPath)
+	return pr, nil
+}
+
+func lineCount(s string) int { return strings.Count(s, "\n") }
+
+func files(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// names is the short list of a proposal for the history.
+func names(pr proposal) string {
+	var list []string
+	for _, h := range pr.offers {
+		list = append(list, sandbox.VisibleName(h.Path))
+	}
+	for _, f := range pr.folders {
+		list = append(list, sandbox.VisibleName(f.Path)+"/")
+	}
+	const most = 30
+	if len(list) > most {
+		return fmt.Sprintf("%s and %d more", strings.Join(list[:most], ", "), len(list)-most)
+	}
+	if len(list) == 0 {
+		return "no file"
+	}
+	return strings.Join(list, ", ")
+}
+
+// checkAgain runs the turn's check on the chosen files and nothing else, and
+// returns what the question says about it.
+func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string, error) {
+	if len(pr.p.Conflicts) > 0 {
+		return "", nil
+	}
+	if why := cfg.Box.Lost(); why != "" {
+		c.st.Check = "sandbox lost"
+		return "Not tested: these are the files from before the command that lost the sandbox.", nil
+	}
+	run, ok := turnCheck(c.state.runs, c.state.check)
+	if !ok {
+		c.st.Check = "none"
+		return "Not tested since the last edit: no test, build or script ran in this turn.", nil
+	}
+	var b strings.Builder
+	show := func(exit int, output, what string) {
+		fmt.Fprintf(&b, "  %s\n  exit %d: %s\n", oneLine(run.cmd), exit, what)
+		if output != "" {
+			b.WriteString(quoted(output))
+		}
+	}
+	earlier := func(why string) string {
+		c.st.Check = "not rechecked"
+		b.WriteString("Check, not rechecked: " + why + ".\n")
+		what := "in the sandbox, during the work"
+		switch run.run.Place {
+		case tools.WithNetwork:
+			what = "ran once with network, without the changes that wait"
+		case tools.OnHost:
+			what = "ran once outside the sandbox, without the changes that wait"
+		}
+		show(run.exit, run.output, what)
+		if run.mark != pr.p.Mark {
+			b.WriteString("  Not tested since the last edit: files changed after it.\n")
+		}
+		return strings.TrimSuffix(b.String(), "\n")
+	}
+	switch {
+	case run.run.Place == tools.WithNetwork:
+		return earlier("it ran once with network"), nil
+	case run.run.Place == tools.OnHost:
+		return earlier("it ran once outside the sandbox"), nil
+	case run.run.Scratch:
+		return earlier("it ran in the scratch folder, not in the project"), nil
+	case len(pr.offers)+len(pr.folders) == 0:
+		return earlier("no file is left to check"), nil
+	}
+
+	check := sandbox.Check{Line: run.run.Line, Dir: run.run.Dir}
+	for _, h := range pr.offers {
+		check.Files = append(check.Files, h.Path)
+	}
+	for _, f := range pr.folders {
+		check.Folders = append(check.Folders, f.Path)
+	}
+	out := &tail{}
+	check.Out = out
+	limited, cancel := context.WithTimeout(ctx, cfg.CheckLimit)
+	defer cancel()
+	skipped := make(chan bool, 1)
+	if w, ok := cfg.Confirmer.(CheckWatcher); ok {
+		go func() {
+			skip := w.WatchCheck(limited, sandbox.Visible(run.cmd))
+			if skip {
+				cancel()
+			}
+			skipped <- skip
+		}()
+	} else {
+		skipped <- false
+	}
+	busy := startBusy(cfg, "last-check", "checking the result again: "+oneLine(run.cmd))
+	start := time.Now()
+	res, moved, err := cfg.Box.Recheck(limited, check)
+	took := time.Since(start)
+	busy.Stop()
+	timedOut := errors.Is(limited.Err(), context.DeadlineExceeded)
+	cancel()
+	skip := <-skipped
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil && skip:
+		return earlier("you skipped it"), nil
+	case err != nil && timedOut:
+		return earlier("it ran longer than " + minutes(cfg.CheckLimit)), nil
+	case err != nil:
+		return earlier(strings.TrimPrefix(err.Error(), "sandbox: ")), nil
+	}
+	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
+	what := "passed in the sandbox"
+	if res.ExitCode != 0 {
+		what = "FAILED in the sandbox"
+	}
+	b.WriteString("Check, run again on exactly these files:\n")
+	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s, %.1f s", what, took.Seconds()))
+	if res.ExitCode != 0 && run.exit == 0 {
+		b.WriteString("  It passed during the work. It may need something that is not part of these changes, such as a file in /tmp.\n")
+		if slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return r.run.Place == tools.WithNetwork }) {
+			b.WriteString("  What this turn downloaded is not part of this check either.\n")
+		}
+	}
+	if len(moved) > 0 {
+		b.WriteString("  Your project changed during the check: " + shortList(moved) + "\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n"), nil
+}
+
+// quoted marks every line as output, so that it cannot pass for a line of
+// Konsolai.
+func quoted(output string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(sandbox.Visible(output), "\n") {
+		b.WriteString("  | " + line + "\n")
+	}
+	return b.String()
+}
+
+func shortList(paths []string) string {
+	const most = 8
+	var list []string
+	for i, p := range paths {
+		if i == most {
+			return fmt.Sprintf("%s and %d more", strings.Join(list, ", "), len(paths)-most)
+		}
+		list = append(list, sandbox.VisibleName(p))
+	}
+	return strings.Join(list, ", ")
+}
+
+// tail keeps the end of what is written to it.
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	const most = 32 << 10
+	if t.b = append(t.b, p...); len(t.b) > 2*most {
+		t.b = append([]byte(nil), t.b[len(t.b)-most:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.ToValidUTF8(string(t.b), "?")
+}
+
+// lastQuestion builds the one question about all changes. Its text shows the
+// real content, so it goes to the user only.
+func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem string, goOn bool) interaction.Question {
+	var b, diffs strings.Builder
+	part := func(title string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(title + "\n")
+		for _, l := range lines {
+			b.WriteString("  " + l + "\n")
+		}
+	}
+	line := func(s string) {
+		if s != "" {
+			if b.Len() > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(s + "\n")
+		}
+	}
+	if problem != "" {
+		line("Nothing was copied: " + problem)
+	}
+	line(check)
+
+	shown := map[string]bool{}
+	for _, h := range pr.shown {
+		shown[h.Path] = true
+		diffs.WriteString(withHeader(h))
+	}
+	var tests, steers, plain []string
+	added, removed := 0, 0
+	for _, h := range pr.offers {
+		plus, minus := diffCount(h.Diff)
+		added, removed = added+plus, removed+minus
+		text := fmt.Sprintf("%-8s %s  +%d -%d", changeKind(h.Change), sandbox.VisibleName(h.Path), plus, minus)
+		switch {
+		case h.Reason != "":
+			text += "  (" + h.Reason + "; you approved it)"
+		case !shown[h.Path] && len(pr.p.Conflicts) == 0:
+			text += "  (you approved its diff)"
+		}
+		if safety.IsTestFile(h.Path) {
+			tests = append(tests, h.Path)
+		}
+		if h.Reason != "" || safety.SteersLater(h.Path) || strings.HasPrefix(h.Diff, "new file mode") || strings.HasPrefix(h.Diff, "old mode") {
+			steers = append(steers, text)
+		} else {
+			plain = append(plain, text)
+		}
+	}
+	for _, f := range pr.folders {
+		steers = append(steers, fmt.Sprintf("%-8s %s/  %s, not shown (you approved it)", "new", sandbox.VisibleName(f.Path), files(f.Files)))
+	}
+	if len(tests) > 0 {
+		line("Test files changed in this turn: " + shortList(tests))
+	}
+	part("Runs or steers something later:", steers)
+	part("Files:", plain)
+	var not []string
+	for _, r := range append(slices.Clone(pr.out), pr.p.Refused...) {
+		not = append(not, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+	}
+	part("Not kept in any case:", not)
+	cmds := func(sandboxed bool) (out []string) {
+		runs := lastRuns(c.state.runs, sandboxed)
+		for i, r := range runs {
+			if i == 12 {
+				return append(out, fmt.Sprintf("and %d more", len(runs)-i))
+			}
+			out = append(out, fmt.Sprintf("exit %-3d %s", r.exit, oneLine(r.cmd)))
+		}
+		return out
+	}
+	part("Commands of this turn, the last result of each:", cmds(true))
+	part("With network or outside the sandbox, so without these changes:", cmds(false))
+
+	n := len(pr.offers) + len(pr.folders)
+	title := fmt.Sprintf("Keep these changes? %s, +%d -%d", files(n), added, removed)
+	choices := []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange}
+	switch {
+	case len(pr.p.Conflicts) > 0:
+		title = shortList(pr.p.Conflicts) + " also changed in your project, so nothing can be copied. Change something, or drop the changes?"
+		choices = choices[1:]
+	case n == 0:
+		title = "No file is left to keep. Change something, or drop the changes?"
+		choices = choices[1:]
+	case reason != "":
+		title = "Stopped: " + sandbox.VisibleName(reason) + ". Keep the changes so far? " + files(n) + fmt.Sprintf(", +%d -%d", added, removed)
+	}
+	if goOn {
+		choices = append(choices, interaction.ChoiceContinue)
+	}
+	choices = append(choices, interaction.ChoiceReject)
+	return interaction.ReviewQuestion(title, strings.TrimSuffix(b.String(), "\n"), diffs.String(), choices)
+}
+
+// withHeader names the file above a diff that does not do it itself, such as
+// that of a link or an empty file.
+func withHeader(h sandbox.Held) string {
+	diff := h.Diff
+	if diff != "" && !strings.HasSuffix(diff, "\n") {
+		diff += "\n"
+	}
+	name := sandbox.VisibleName(h.Path)
+	return "diff --git a/" + name + " b/" + name + "\n" + diff
+}
+
+func diffCount(diff string) (plus, minus int) {
+	inHunk := false
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			inHunk = true
+		case !inHunk:
+		case strings.HasPrefix(l, "+"):
+			plus++
+		case strings.HasPrefix(l, "-"):
+			minus++
+		}
+	}
+	return plus, minus
+}
+
+func changeKind(c sandbox.Change) string {
+	switch {
+	case c.Deleted:
+		return "deleted"
+	case c.Link != "":
+		return "link"
+	case !c.Existed:
+		return "new"
+	}
+	return "changed"
+}
+
+// keepProposal copies what the user agreed to. problem says why nothing was
+// copied.
+func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr proposal) (problem string, err error) {
+	s := sandbox.Selection{Approved: map[string]string{}, Mark: pr.p.Mark, Record: func(ch sandbox.Change) error { return rec.FileChange(ctx, changeOf(ch)) }}
+	for _, h := range pr.offers {
+		s.Approved[h.Path] = h.Approval
+	}
+	for _, f := range pr.folders {
+		s.Folders = append(s.Folders, f.Path)
+	}
+	rep, err := cfg.Box.KeepAll(ctx, s)
+	if ctx.Err() != nil && len(rep.Kept) == 0 {
+		return "", ctx.Err()
+	}
+	if len(rep.Kept) == 0 {
+		var why []string
+		for _, r := range rep.Refused {
+			why = append(why, sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+		}
+		if err != nil {
+			why = append(why, strings.TrimPrefix(err.Error(), "sandbox: "))
+		}
+		return strings.Join(why, ", "), nil
+	}
+	if err != nil {
+		sinkWarnLine(cfg, "the changes were kept, but the sandbox could not follow: "+err.Error())
+	}
+	for _, ch := range rep.Kept {
+		cfg.emitFileChanged(changeOf(ch))
+	}
+	c.st.Outcome, c.st.Kept = "kept", len(rep.Kept)
+	note := "kept. These files are in the project now: " + names(pr) + "."
+	if len(pr.out) > 0 {
+		var out []string
+		for _, r := range pr.out {
+			out = append(out, r.Path)
+		}
+		note += " The user did not keep: " + shortList(out) + "."
+	}
+	_ = rec.Message(context.WithoutCancel(ctx), llm.Outcome(note))
+	text := "kept " + files(len(rep.Kept))
+	if cfg.Git {
+		text += `; to commit them, send "commit these changes"`
+	}
+	cfg.say(text)
+	return "", nil
+}
+
+// sayNever names what a command left that can never be kept.
+func (cfg Config) sayNever(p sandbox.Preview) {
+	if len(p.Refused) == 0 {
+		return
+	}
+	var out []string
+	for _, r := range p.Refused {
+		out = append(out, "  "+sandbox.VisibleName(r.Path)+" ("+sandbox.VisibleName(r.Reason)+")")
+	}
+	const most = 12
+	if len(out) > most {
+		out = append(out[:most], fmt.Sprintf("  and %d more", len(p.Refused)-most))
+	}
+	sinkWarnLine(cfg, "not kept from the sandbox:\n"+strings.Join(out, "\n"))
+}
+
+func (cfg Config) say(text string) {
+	if cfg.Sink != nil {
+		cfg.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: text})
+	}
+}
