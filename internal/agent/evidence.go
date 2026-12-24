@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -20,8 +21,16 @@ type commandRun struct {
 	folder string
 	// output holds the last lines.
 	output string
-	// mark is the state of the waiting files after the command.
-	mark string
+	// mark is the state of the waiting files after the command. changed says that
+	// a command with network changed them itself.
+	mark    string
+	changed bool
+	// overtaken says that a later command outside the sandbox can have changed
+	// the project. The mark does not show that.
+	overtaken bool
+	// dropped says that the result was thrown away. The exit code can then be
+	// unknown.
+	dropped, noExit bool
 	// check says that the exit code shows whether something passed, and unclear
 	// that something ran that the exit code says nothing about.
 	check, unclear bool
@@ -33,8 +42,30 @@ type commandRun struct {
 // unclearExit is what is said about a check whose failure can stay hidden.
 const unclearExit = "the exit code does not show whether it passed"
 
-// remark is what a list adds to a run whose exit code says less than it seems.
+// remark is what a list adds to a run whose exit code says less than it seems,
+// and to one with network that got some of the waiting files.
 func (r commandRun) remark() string {
+	text := r.saw()
+	if r.overtaken {
+		text += "  (a later command outside the sandbox can have changed the project)"
+	}
+	if r.dropped {
+		text += "  (its result was not taken)"
+	}
+	return text + r.doubt()
+}
+
+func (r commandRun) saw() string {
+	switch {
+	case len(r.run.Saw) == 0:
+		return ""
+	case r.run.Unseen == 0:
+		return "  (it saw all changes of that moment)"
+	}
+	return "  (of the changes it saw only " + shortList(r.run.Saw) + ")"
+}
+
+func (r commandRun) doubt() string {
 	switch {
 	case r.unclear:
 		return "  (" + unclearExit + ")"
@@ -59,19 +90,32 @@ func checked(exit int, noTests, toFile bool) string {
 	return "passed"
 }
 
+// markBefore remembers the waiting files before a command with network, which
+// never runs again. They tell whether it changed them itself.
+func (cfg Config) markBefore(ctx context.Context, state *runState, action tools.Action) {
+	where, ok := action.(interface{ Ran() tools.ShellRun })
+	if cfg.TryFirst && ok && where.Ran().Place == tools.WithNetwork {
+		state.before = cfg.waitingMark(ctx)
+	}
+}
+
 // maxRuns bounds the list. The first ones say the least about the result.
 const maxRuns = 200
 
 // noteRun remembers a command and returns the changed files it leaves.
 func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Action, r tools.Result) {
 	where, ok := action.(interface{ Ran() tools.ShellRun })
-	if !cfg.TryFirst || !ok || r.ExitCode == nil {
+	if !cfg.TryFirst || !ok || r.ExitCode == nil && !r.Dropped {
 		return
 	}
 	cmd, _ := commandOf(action)
+	exit := -1
+	if r.ExitCode != nil {
+		exit = *r.ExitCode
+	}
 	// The tool adds the exit code for the model; the program did not print it.
-	printed := strings.TrimPrefix(r.Output, fmt.Sprintf("exit_code: %d\n", *r.ExitCode))
-	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: *r.ExitCode, output: lastLines(printed)}
+	printed := strings.TrimPrefix(r.Output, fmt.Sprintf("exit_code: %d\n", exit))
+	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: exit, output: lastLines(printed), dropped: r.Dropped, noExit: r.ExitCode == nil}
 	c := safety.ReadCheck(cmd)
 	run.check, run.unclear = c.Runs && c.Shown, c.Runs && !c.Shown
 	run.noTests, run.toFile = r.NoTests || c.Lists, c.ToFile
@@ -79,10 +123,27 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 		state.acted = true
 	}
 	run.mark = cfg.waitingMark(ctx)
+	switch {
+	case run.run.Place == tools.WithNetwork:
+		run.changed = state.before != run.mark
+	case run.run.Place == tools.OnHost && action.Kind() != tools.ReadOnly:
+		for i := range state.runs {
+			if state.runs[i].run.Place != tools.InSandbox {
+				state.runs[i].overtaken = true
+			}
+		}
+	}
 	state.runs = append(state.runs, run)
 	if len(state.runs) > maxRuns {
 		state.runs = state.runs[len(state.runs)-maxRuns:]
 	}
+}
+
+// missedChanges reports a command of a try-first turn that ran without some of
+// the waiting changes.
+func (cfg Config) missedChanges(action tools.Action) bool {
+	a, ok := action.(interface{ Ran() tools.ShellRun })
+	return ok && cfg.TryFirst && a.Ran().Unseen > 0
 }
 
 func (cfg Config) waitingMark(ctx context.Context) string {
@@ -123,7 +184,43 @@ func (r commandRun) key() string {
 // checkKey says which runs are the same check. A later run with network replaces
 // one without it.
 func (r commandRun) checkKey() string {
-	return r.run.Folder + "\x00" + strings.Join(strings.Fields(r.cmd), " ")
+	return r.run.Folder + "\x00" + foldSpace(r.cmd)
+}
+
+// foldSpace makes commands equal that differ only in white space that means
+// nothing. In quotes it counts. Where quotes can stand in quotes, or a text
+// follows the command, nothing is folded.
+func foldSpace(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	for _, hard := range []string{"$(", "`", "${", "<<", "$'"} {
+		if strings.Contains(cmd, hard) {
+			return cmd
+		}
+	}
+	var b strings.Builder
+	quote, space := byte(0), false
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote == 0 && (c == ' ' || c == '\t') {
+			space = true
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteByte(c)
+		switch {
+		case c == '\\' && quote != '\'' && i+1 < len(cmd):
+			i++
+			b.WriteByte(cmd[i])
+		case c == quote:
+			quote = 0
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		}
+	}
+	return b.String()
 }
 
 // where is what a list adds to the command.
@@ -131,7 +228,7 @@ func (r commandRun) where() string {
 	if r.folder == "" {
 		return ""
 	}
-	return "  (in " + sandbox.VisibleName(r.folder) + ")"
+	return "  (in " + r.folder + ")"
 }
 
 // wholeLine shows a command on one line. Of a very long one the middle is left
@@ -154,37 +251,62 @@ func oneLine(cmd string) string {
 	return line
 }
 
-func sameCommand(a, b string) bool {
-	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
+// namedCheck is the check that finish named, as run_shell would run it. folder
+// is empty when the model named none.
+type namedCheck struct{ text, cmd, folder string }
+
+func (cfg Config) namedCheck(text string) namedCheck {
+	cmd, folder := tools.CheckPlace(cfg.Guard, text)
+	return namedCheck{text, cmd, folder}
+}
+
+func (n namedCheck) is(r commandRun) bool {
+	return n.cmd != "" && foldSpace(n.cmd) == foldSpace(r.cmd) && (n.folder == "" || n.folder == r.run.Folder)
+}
+
+// missing reports a named check that is not among the runs. A full list has
+// lost its first ones, so it cannot tell.
+func (n namedCheck) missing(runs []commandRun) bool {
+	return n.cmd != "" && len(runs) < maxRuns && !slices.ContainsFunc(runs, n.is)
+}
+
+// onOldCode reports a run with network or outside the sandbox that did not see
+// what waits now, with this mark, or the project as it is now. It says nothing
+// about these changes. Neither does one whose result was thrown away.
+func (r commandRun) onOldCode(mark string) bool {
+	return r.run.Place != tools.InSandbox && (r.run.Unseen > 0 || r.overtaken || r.dropped || mark == "" || r.mark != mark)
 }
 
 // turnCheck picks the command that is run again: the one the model named, when
-// it did run and checks something, or else the last check of the turn. The model
-// names no folder, so of the same command in several the one that failed counts.
-// Without any such run it is one whose exit code is unclear.
-func turnCheck(runs []commandRun, named string) (commandRun, bool) {
-	if r, ok := pickRun(runs, named, func(r commandRun) bool { return r.check }); ok {
+// it did run and checks something, or else the last check of the turn. Of the same
+// command in several folders the one that failed counts, unless the model named
+// the folder.
+// Without any such run it is one whose exit code is unclear. A run on the old
+// code never counts. mark is the state of the waiting files.
+func turnCheck(runs []commandRun, named namedCheck, mark string) (commandRun, bool) {
+	if r, ok := pickRun(runs, named, func(r commandRun) bool { return r.check && !r.onOldCode(mark) }); ok {
 		return r, true
 	}
-	return pickRun(runs, named, func(r commandRun) bool { return r.unclear })
+	return pickRun(runs, named, func(r commandRun) bool { return r.unclear && !r.onOldCode(mark) })
 }
 
 // plainCheckNote answers a finish call whose check proves nothing, or returns
 // "" when it does. named is the command that the model gives.
-func plainCheckNote(runs []commandRun, named string) string {
-	if c := safety.ReadCheck(named); !c.Runs || c.Shown {
-		run, ok := turnCheck(runs, named)
+func plainCheckNote(runs []commandRun, named namedCheck, mark string) string {
+	text := named.text
+	if c := safety.ReadCheck(named.cmd); !c.Runs || c.Shown {
+		run, ok := turnCheck(runs, named, mark)
 		if !ok || !run.unclear {
 			return ""
 		}
-		named = run.cmd
+		text = run.cmd
 	}
-	return "not finished: the check does not count, because " + unclearExit + ": " + oneLine(named) + "\n" +
+	return "not finished: the check does not count, because " + unclearExit + ": " + oneLine(text) + "\n" +
 		"Run the plain command with run_shell: only the test, build or script itself, or a chain with && only. No pipe, no ; or ||, no & at the end, no if, no $(...). " +
 		"Then call finish again and give exactly that command as check. If it cannot run like that, call finish again and say so in the summary."
 }
 
-func pickRun(runs []commandRun, named string, counts func(commandRun) bool) (commandRun, bool) {
+func pickRun(runs []commandRun, named namedCheck, counts func(commandRun) bool) (commandRun, bool) {
 	var last, match commandRun
 	found, matched := false, false
 	seen := map[string]bool{}
@@ -197,7 +319,7 @@ func pickRun(runs []commandRun, named string, counts func(commandRun) bool) (com
 		if !found {
 			last, found = r, true
 		}
-		if named != "" && sameCommand(r.cmd, named) && (!matched || match.exit == 0 && r.exit != 0) {
+		if named.is(r) && (!matched || match.exit == 0 && r.exit != 0) {
 			match, matched = r, true
 		}
 	}
@@ -208,12 +330,12 @@ func pickRun(runs []commandRun, named string, counts func(commandRun) bool) (com
 }
 
 // lastRuns keeps the last run of each command, failed ones first.
-func lastRuns(runs []commandRun, sandboxed bool) []commandRun {
+func lastRuns(runs []commandRun, wanted func(commandRun) bool) []commandRun {
 	var failed, passed []commandRun
 	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if seen[r.key()] || (r.run.Place == tools.InSandbox) != sandboxed {
+		if seen[r.key()] || !wanted(r) {
 			continue
 		}
 		seen[r.key()] = true
