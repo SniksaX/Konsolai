@@ -42,6 +42,35 @@ func TestClassifyWriteGitMetadata(t *testing.T) {
 	}
 }
 
+// TestWriteClassifierAgrees: the classifier for many paths remembers folders,
+// and must give the answer of ClassifyWriteAt for each path.
+func TestWriteClassifierAgrees(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{".git/config", "sub/.git/config", "sub/a.go", "wt/a.go", "scripts/x.sh", "node_modules/p/index.js", ".GIT2/x"} {
+		writeTestFile(t, filepath.Join(root, f), "x\n")
+	}
+	writeTestFile(t, filepath.Join(root, "wt/.git"), "gitdir: ../.git/worktrees/wt\n")
+	for link, to := range map[string]string{"gitlink": ".git/config", "gitdir": ".git", "hooks": "scripts", "scripts/out": "/etc/hosts"} {
+		if err := os.Symlink(to, filepath.Join(root, link)); err != nil {
+			t.Skip("symlink:", err)
+		}
+	}
+	extra := []string{"deploy/**", "*.pem"}
+	for _, base := range []string{root, filepath.Join(root, "sub"), ""} {
+		c := NewWriteClassifier(base, extra)
+		for _, rel := range []string{".git/config", ".git/hooks/new", ".GIT/config", "sub/.git/x", "sub/a.go", "sub/new.go", "wt/a.go", "wt/.git", "scripts/x.sh", "scripts/new/deep.sh",
+			"scripts/out", "node_modules/p/index.js", "node_modules/p/Makefile", "gitlink", "gitdir/config", "gitdir/hooks/x", "hooks/x.sh", "hooks", "deploy/a/b", "k.pem", ".github/workflows/w.yml", "missing/dir/setup.py", "sub"} {
+			for range 2 {
+				p := filepath.Join(root, rel)
+				class, why := c.At(p)
+				if wanted, reason := ClassifyWriteAt(base, p, extra); class != wanted || why != reason {
+					t.Errorf("%s in %q: %v %q, want %v %q", rel, base, class, why, wanted, reason)
+				}
+			}
+		}
+	}
+}
+
 func TestClassifyWriteGitCaseVariant(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, ".GIT", "config"), "[core]\n")
