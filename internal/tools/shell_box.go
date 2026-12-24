@@ -2,12 +2,16 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -47,13 +51,13 @@ const boxDescription = " Commands run in a sandbox without network, not even loc
 
 const tryFirstDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
 	"What they change, and what write_file and edit_file change, waits in the sandbox: every tool sees it, and the user decides about it when the turn ends. " +
-	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time, and that command does not see what waits. " +
+	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. A command with network does not see what waits, except the files you name in \"files\": to add a dependency, name the manifest and the lock file that wait. " +
 	"Git commands that write work only before the first change, as a command of their own."
 
-const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},`
+const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
 
 // place decides where the command runs and what the user must be asked.
-func (t *shellTool) place(a *shellAction, needs string) error {
+func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	b := t.box
 	if needs != "" && needs != "network" && needs != "host" {
 		return errors.New(`tools: run_shell: needs must be "network" or "host"`)
@@ -85,7 +89,17 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 	case why != "" && b.BoxOnly:
 		return fmt.Errorf("run_shell: scouts cannot run outside the sandbox: %s", why)
 	case why != "":
+		if err := noFiles(files); err != nil {
+			return err
+		}
 		a.askHost(why)
+		if b.TryFirst {
+			c, err := b.Changes(context.Background())
+			if err != nil {
+				return fmt.Errorf("tools: run_shell: %w", err)
+			}
+			a.unseen = len(c.List)
+		}
 		if a.cwd == boxScratch {
 			dir, err := t.scratch.Dir()
 			if err != nil {
@@ -96,11 +110,11 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 	case network && b.BoxOnly:
 		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
 	case network:
-		if err := t.checkDrafts(a); err != nil {
+		if err := t.lend(a, files); err != nil {
 			return err
 		}
-		a.place = withNetwork
-		a.ask = "This command gets the whole network, including localhost. It can send the project's files out."
+		a.place, a.unseen = withNetwork, len(a.lending.Unseen)+len(a.lending.Downloads)
+		a.ask = "This command gets the whole network, including localhost. It can send the project's files out." + a.lending.title()
 		if b.Desktop {
 			a.ask += " This kernel cannot close your desktop to it, so it could also type into your other windows."
 		}
@@ -133,28 +147,6 @@ func (t *shellTool) checkGit(a *shellAction) error {
 		return nil
 	}
 	return errors.New("run_shell: refused: changes wait in the sandbox, and git does not see them. Finish the work first; the user can ask for the commit in the next message. Read-only git commands work")
-}
-
-// checkDrafts refuses a command with network that needs or overwrites a file
-// that waits in the sandbox: it runs without those files.
-func (t *shellTool) checkDrafts(a *shellAction) error {
-	c, err := t.box.Changes(context.Background())
-	if err != nil {
-		return fmt.Errorf("tools: run_shell: %w", err)
-	}
-	if len(c.List) == 0 {
-		return nil
-	}
-	drafts := make([]safety.Draft, len(c.List))
-	for i, w := range c.List {
-		drafts[i] = safety.Draft{Path: w.Path, Fetched: w.Fetched}
-	}
-	file := safety.NeededDraft(a.cmd, t.guard.Root(), a.cwd, drafts, t.box.TryFirst)
-	if file == "" {
-		return nil
-	}
-	return fmt.Errorf("run_shell: refused: a command with network cannot see the changes that wait in the sandbox, and this one could need or overwrite %s. "+
-		"Nothing ran and nothing was lost. Run it without network, or in the next turn, when the user has kept the changes", sandbox.VisibleName(file))
 }
 
 func (a *shellAction) askHost(why string) {
@@ -222,6 +214,10 @@ type ShellRun struct {
 	Folder string
 	// Scratch says that Folder is the scratch folder, not in the project.
 	Scratch bool
+	// Unseen counts the files that waited in the sandbox and that the command
+	// could not see. Saw are those that it got with network.
+	Unseen int
+	Saw    []string
 }
 
 const (
@@ -232,7 +228,13 @@ const (
 
 // Ran is where the command runs.
 func (a *shellAction) Ran() ShellRun {
-	r := ShellRun{Place: OnHost, Folder: a.cwd, Scratch: a.cwd == boxScratch}
+	r := ShellRun{Place: OnHost, Folder: a.cwd, Scratch: a.cwd == boxScratch, Unseen: a.unseen}
+	for _, f := range a.lending.Packages {
+		r.Saw = append(r.Saw, f.Path+"/")
+	}
+	for _, f := range a.lending.Files {
+		r.Saw = append(r.Saw, f.Path)
+	}
 	switch a.place {
 	case inBox, asGit:
 		r.Place = InSandbox
@@ -257,14 +259,24 @@ func (a *shellAction) Offline() bool { return a.place == inBox || a.place == asG
 func (a *shellAction) Boxed() bool { return a.place >= inBox }
 
 // AccessKey tells the same command with other rights, or after the layer was
-// lost, apart.
-func (a *shellAction) AccessKey() string { return fmt.Sprint(int(a.place), a.box.Drops()) }
+// lost, apart. So does another choice of waiting files.
+func (a *shellAction) AccessKey() string {
+	key := fmt.Sprint(int(a.place), a.box.Drops())
+	if len(a.lent) == 0 {
+		return key
+	}
+	sum := sha256.New()
+	for _, rel := range slices.Sorted(maps.Keys(a.lent)) {
+		fmt.Fprintf(sum, "%s\x00%s\x00", rel, a.lent[rel])
+	}
+	return key + hex.EncodeToString(sum.Sum(nil))
+}
 
 // start runs the command and returns its exit code.
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, ReadOnly: a.kind == ReadOnly, Out: out})
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
@@ -327,7 +339,7 @@ func (a *shellAction) boxLine() string {
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // boxError turns an error of the sandbox into the tool result.
-func (a *shellAction) boxError(err error, output string) (Result, error) {
+func (a *shellAction) boxError(err error, code int, output string) (Result, error) {
 	if errors.Is(err, sandbox.ErrGitNeedsHost) {
 		a.askHost("git cannot do this in the sandbox (" + strings.TrimPrefix(err.Error(), sandbox.ErrGitNeedsHost.Error()+": ") + ")")
 		return Result{}, ErrNeedsAccess
@@ -336,7 +348,14 @@ func (a *shellAction) boxError(err error, output string) (Result, error) {
 	text := "the command failed in the sandbox: " + msg
 	if errors.Is(err, sandbox.ErrDrafts) {
 		text = msg + ". It ran with network and could not see them, so nothing it wrote was taken and the waiting files are as before. " +
-			"Run it without network, or in the next turn, when the user has kept the changes."
+			"If it must change them, name them in \"files\"; the user is asked again. Or run it without network."
+		if output != "" {
+			text += "\n" + output
+		}
+		return Result{Output: text, IsError: true, Meta: msg, ErrorLine: msg, ExitCode: &code, Dropped: true}, nil
+	}
+	if errors.Is(err, sandbox.ErrMoved) {
+		text = errLent(err)
 	}
 	if output != "" {
 		text += "\n" + output
