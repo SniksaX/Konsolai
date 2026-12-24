@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -344,6 +345,9 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		case tools.OnHost:
 			what = "ran once outside the sandbox, without the changes that wait"
 		}
+		if run.noTests && !run.unclear {
+			what += "; no tests ran"
+		}
 		show(run.exit, run.output, what)
 		if run.mark != pr.p.Mark {
 			b.WriteString("  Not tested since the last edit: files changed after it.\n")
@@ -351,6 +355,8 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		return strings.TrimSuffix(b.String(), "\n")
 	}
 	switch {
+	case run.unclear:
+		return earlier(unclearExit), nil
 	case run.run.Place == tools.WithNetwork:
 		return earlier("it ran once with network"), nil
 	case run.run.Place == tools.OnHost:
@@ -369,7 +375,8 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		check.Folders = append(check.Folders, f.Path)
 	}
 	out := &tail{}
-	check.Out = out
+	var tests safety.TestScan
+	check.Out = io.MultiWriter(out, &tests)
 	limited, cancel := context.WithTimeout(ctx, cfg.CheckLimit)
 	defer cancel()
 	skipped := make(chan bool, 1)
@@ -402,16 +409,20 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	case err != nil:
 		return earlier(strings.TrimPrefix(err.Error(), "sandbox: ")), nil
 	}
+	noTests := tests.None() || safety.ReadCheck(run.cmd).Lists
 	c.st.Check = fmt.Sprintf("exit %d", res.ExitCode)
-	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps}
-	what := "passed in the sandbox"
-	if res.ExitCode != 0 {
-		what = "FAILED in the sandbox"
+	if noTests {
+		c.st.Check += ", no tests ran"
 	}
+	c.st.LastCheck = &CheckRun{Cmd: run.cmd, ExitCode: res.ExitCode, Step: c.st.Steps, NoTests: noTests}
 	b.WriteString("Check, run again on exactly these files:\n")
-	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s, %.1f s", what, took.Seconds()))
+	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", checked(res.ExitCode, noTests, run.toFile), took.Seconds()))
 	if res.ExitCode != 0 && run.exit == 0 {
-		b.WriteString("  It passed during the work. It may need something that is not part of these changes, such as a file in /tmp.\n")
+		before := "passed"
+		if run.noTests || run.toFile {
+			before = "ended with exit 0"
+		}
+		b.WriteString("  It " + before + " during the work. It may need something that is not part of these changes, such as a file in /tmp.\n")
 		if slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return r.run.Place == tools.WithNetwork }) {
 			b.WriteString("  What this turn downloaded is not part of this check either.\n")
 		}
@@ -538,7 +549,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 			if i == 12 {
 				return append(out, fmt.Sprintf("and %d more", len(runs)-i))
 			}
-			out = append(out, fmt.Sprintf("exit %-3d %s%s", r.exit, oneLine(r.cmd), r.where()))
+			out = append(out, fmt.Sprintf("exit %-3d %s%s", r.exit, oneLine(r.cmd), r.where()+r.remark()))
 		}
 		return out
 	}
