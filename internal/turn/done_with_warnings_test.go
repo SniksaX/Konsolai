@@ -95,8 +95,8 @@ func turnEnded(t *testing.T, events []event.Event) event.TurnEnded {
 func TestStallAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
 	res, events := stallAfter(t,
 		shellCall("c1", "exit 127", ""),
-		shellCall("c2", "echo tests passed", ""),
-		shellCall("c3", "echo smoke ok", ""),
+		shellCall("c2", "bash -c 'echo tests passed'", ""),
+		shellCall("c3", "bash -c 'echo smoke ok'", ""),
 	)
 	if res.ExitCode != ExitDoneWithWarnings {
 		t.Fatalf("exit %d, want %d (done with warnings)", res.ExitCode, ExitDoneWithWarnings)
@@ -104,7 +104,7 @@ func TestStallAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
 	if te := turnEnded(t, events); te.Status != event.StatusDoneWithWarnings {
 		t.Fatalf("turn_ended status %q", te.Status)
 	}
-	want := "stopped after steps with no new result · last check passed: echo smoke ok (exit 0)"
+	want := "stopped after steps with no new result · last check passed: bash -c 'echo smoke ok' (exit 0)"
 	if res.Reason != want {
 		t.Fatalf("reason %q, want %q", res.Reason, want)
 	}
@@ -118,7 +118,7 @@ func TestStallAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
 func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
 	res, events := stallAfter(t,
 		shellCall("c1", "exit 127", ""),
-		shellCall("c2", "echo tests passed", ""),
+		shellCall("c2", "bash -c 'echo tests passed'", ""),
 		shellCall("c3", "exit 3", ""),
 	)
 	if res.ExitCode != 5 {
@@ -133,12 +133,29 @@ func TestStallAfterFailingCheckStaysFailed(t *testing.T) {
 	}
 }
 
+// TestStallWithoutACheckOfTheLastChangeFails: looking at a file is no check,
+// and a check does not stand for what was changed after it.
+func TestStallWithoutACheckOfTheLastChangeFails(t *testing.T) {
+	for name, calls := range map[string][]llm.Message{
+		"only looks":       {shellCall("c1", "ls", ""), shellCall("c2", "echo tests passed", "")},
+		"edit after check": {shellCall("c1", "bash -c 'echo tests passed'", ""), matrixCall("w1", "write_file", `{"path":"a.go","content":"package a\n"}`)},
+		"shell edit after": {shellCall("c1", "bash -c 'echo tests passed'", ""), shellCall("c2", "touch a.go", "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, _ := stallAfter(t, calls...)
+			if res.ExitCode != 5 || strings.Contains(res.Reason, "last check") {
+				t.Errorf("exit %d, reason %q", res.ExitCode, res.Reason)
+			}
+		})
+	}
+}
+
 // TestStepLimitAfterPassingCheckIsDoneWithWarnings: the step limit counts the
 // same way as the stall rule.
 func TestStepLimitAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
-	calls := []llm.Message{shellCall("c1", "echo tests passed", "")}
+	calls := []llm.Message{shellCall("c1", "bash -c 'echo tests passed'", "")}
 	for i := 0; i < 6; i++ {
-		calls = append(calls, shellCall("r"+string(rune('a'+i)), "echo step "+string(rune('a'+i)), ""))
+		calls = append(calls, shellCall("r"+string(rune('a'+i)), "bash -c 'echo step "+string(rune('a'+i))+"'", ""))
 	}
 	r := testRunner(t, scriptModel(t, calls), autoConfirm{})
 	prof := r.Profile
@@ -148,7 +165,7 @@ func TestStepLimitAfterPassingCheckIsDoneWithWarnings(t *testing.T) {
 	if res.ExitCode != ExitDoneWithWarnings {
 		t.Fatalf("exit %d, want %d", res.ExitCode, ExitDoneWithWarnings)
 	}
-	if !strings.HasPrefix(res.Reason, "step limit reached (3 steps) · last check passed: echo step") {
+	if !strings.HasPrefix(res.Reason, "step limit reached (3 steps) · last check passed: bash -c 'echo step") {
 		t.Fatalf("reason %q", res.Reason)
 	}
 }
