@@ -49,19 +49,19 @@ func TestTurnNetworkCheckIsNoProof(t *testing.T) {
 			[]string{"Not tested: what ran with network also saw files that are not kept", "Makefile (you did not approve it)", check + "\n           (it saw all changes of that moment)  (also files that are not kept)"},
 			[]string{"Check, ", "on these changes"}, "none"},
 		"left out, and a check in the sandbox": {"test -f Makefile && echo all good\n", notMakefile, []llm.Message{makefile, sh("s", check), shLent("c", check, ".")},
-			[]string{"What ran with network is no check: it also saw files that are not kept.", "Check, run again on exactly these files:", "exit 1: FAILED"},
+			[]string{"What ran with network is no check: it also saw files that are not kept.", "Check, run again on exactly these files:", "  sh t.sh: FAILED in the sandbox, ", " s, exit 1\n"},
 			[]string{"ran once with network"}, "exit 1"},
 		"can never be kept": {"test -p pipe && echo all good\n", nil, []llm.Message{shLent("c", "mkfifo pipe && "+check, ".")},
 			[]string{"Not tested: what ran with network also saw files that are not kept", "pipe ("}, []string{"Check, ", "on these changes"}, "none"},
 		"all kept": {"test -f Makefile && echo all good\n", nil, []llm.Message{makefile, shLent("c", check, ".")},
-			[]string{"exit 0: ran once with network, on these changes"}, []string{"Not tested", "not kept"}, "not rechecked"},
+			[]string{"  sh t.sh: ran once with network, on these changes, exit 0\n"}, []string{"Not tested", "not kept"}, "not rechecked"},
 		"host command after it": {"test -f dep.txt && echo all good\n", nil, []llm.Message{shLent("c", check, "."), shNeeds("h", "rm dep.txt", "host")},
 			[]string{"Not tested since the last edit: a command outside the sandbox ran after the check", check + "\n           (it saw all changes of that moment)  (a later command outside the sandbox can have changed the project)"},
 			[]string{"Check, "}, "none"},
 		"host look after it": {"test -f dep.txt && echo all good\n", nil, []llm.Message{shLent("c", check, "."), shNeeds("h", "cat dep.txt", "host")},
-			[]string{"exit 0: ran once with network, on these changes"}, []string{"Not tested"}, "not rechecked"},
+			[]string{"  sh t.sh: ran once with network, on these changes, exit 0\n"}, []string{"Not tested"}, "not rechecked"},
 		"changes files itself": {"grep two a.txt && echo broken > a.txt\n", nil, []llm.Message{shLent("c", check, ".")},
-			[]string{"exit 0: ran once with network, and changed files itself, so a part may have run on an earlier version"}, []string{"on these changes"}, "not rechecked"},
+			[]string{"  sh t.sh: ran once with network, and changed files itself, so a part may have run on an earlier version, exit 0\n"}, []string{"on these changes"}, "not rechecked"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTryTurn(t, e)
@@ -125,14 +125,15 @@ func TestTurnNamedCheck(t *testing.T) {
 	const none = "The model named a check that did not run in this turn"
 	for name, tc := range map[string]struct {
 		run, named string
-		has, lacks string
+		has        []string
+		lacks      string
 	}{
-		"with cd":           {"cd sub && sh t.sh", "cd sub && sh t.sh", "sh t.sh\n  (in sub/)\n  exit 4: FAILED", none},
-		"cd to the project": {"sh t.sh 'a  b'", "cd . && sh t.sh 'a  b'", "sh t.sh 'a  b'\n  exit 3: FAILED", none},
-		"spaces in quotes":  {"sh t.sh 'a  b'", "sh t.sh 'a  b'", "sh t.sh 'a  b'\n  exit 3: FAILED", none},
-		"spaces outside":    {"sh t.sh  'a  b'", "sh  t.sh 'a  b' ", "exit 3: FAILED", none},
-		"another folder":    {"cd sub && sh t.sh", "sh t.sh && true", none + ", or not to its end: sh t.sh && true\nCheck, run again", "FAILED"},
-		"never ran":         {"cat a.txt", "make test", none + ", or not to its end: make test\nCheck, run again", "FAILED"},
+		"with cd":           {"cd sub && sh t.sh", "cd sub && sh t.sh", []string{"  sh t.sh\n  (in sub/)\n  result: FAILED in the sandbox, ", " s, exit 4\n"}, none},
+		"cd to the project": {"sh t.sh 'a  b'", "cd . && sh t.sh 'a  b'", []string{"  sh t.sh 'a  b'\n  result: FAILED in the sandbox, ", " s, exit 3\n"}, none},
+		"spaces in quotes":  {"sh t.sh 'a  b'", "sh t.sh 'a  b'", []string{"  sh t.sh 'a  b'\n  result: FAILED in the sandbox, ", " s, exit 3\n"}, none},
+		"spaces outside":    {"sh t.sh  'a  b'", "sh  t.sh 'a  b' ", []string{"  result: FAILED in the sandbox, ", " s, exit 3\n"}, none},
+		"another folder":    {"cd sub && sh t.sh", "sh t.sh && true", []string{none + ", or not to its end: sh t.sh && true\nCheck, run again"}, "FAILED"},
+		"never ran":         {"cat a.txt", "make test", []string{none + ", or not to its end: make test\nCheck, run again"}, "FAILED"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTryTurn(t, e)
@@ -140,7 +141,7 @@ func TestTurnNamedCheck(t *testing.T) {
 			b.write("t.sh", "test \"$1\" = 'a b' || { echo broken; exit 3; }\n", b.dir)
 			b.run(write("w", "a.txt", "two\n"), sh("1", tc.run), sh("2", "sh t.sh 'a b'"), finishWith("f", tc.named))
 			q := b.question(0)
-			has(t, "the question", q, tc.has)
+			has(t, "the question", q, tc.has...)
 			check, _, _ := strings.Cut(q, "Files:")
 			lacks(t, "the check", check, tc.lacks)
 		})
