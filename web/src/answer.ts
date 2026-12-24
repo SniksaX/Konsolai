@@ -9,10 +9,14 @@ export function groupNumbers(checked: readonly boolean[]): string {
   return checked.flatMap((on, index) => (on ? [String(index + 1)] : [])).join(",");
 }
 
+/** The longest text the server keeps for "change" (interaction.ChangeTextMax). */
+export const CHANGE_TEXT_MAX = 4000;
+
 /** answerRequest sends a text only where the server accepts one. */
 export function answerRequest(question: Question, decision: Decision, text?: string): AnswerRequest {
   const takesText =
-    (question.kind === "clarify" && decision === "option_4") || (question.kind === "keep_files" && decision === "keep_some");
+    (question.kind === "clarify" && decision === "option_4") ||
+    (question.kind === "keep_files" && (decision === "keep_some" || decision === "change"));
   return {
     question_id: question.question_id,
     decision,
@@ -29,6 +33,12 @@ export function answerLabel(question: Question, decision: Decision, text?: strin
     if (decision === "keep_some") {
       const names = (text ?? "").split(",").map((number) => question.options?.[Number(number) - 1] ?? "");
       return `keep ${names.filter((name) => name.length > 0).join(", ")}`;
+    }
+    if (decision === "change") {
+      return `change: ${text ?? ""}`;
+    }
+    if (decision === "continue") {
+      return "go on";
     }
     return decision === "approve" ? "keep all" : "keep nothing";
   }
