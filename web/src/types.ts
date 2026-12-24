@@ -581,6 +581,8 @@ export interface ActiveTurn {
   readonly session_id: string;
   readonly status: string;
   readonly started_at: string;
+  /** The seq of the stored user message the turn answers. */
+  readonly user_seq?: number;
   readonly intent: string;
   readonly model: string;
   readonly pending_question: Question | null;
