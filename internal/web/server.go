@@ -826,6 +826,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
+	acts = store.WithoutFlow(acts)
 	changes, moreChanges, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
 	var nextCursor *string
 	if hasMore && len(msgs) > 0 {
@@ -910,6 +911,7 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	msgs, _ := s.opts.Sessions.LoadMessages(r.Context(), id)
 	acts, _ := s.opts.Sessions.ListActions(r.Context(), id)
+	acts = store.WithoutFlow(acts)
 	events := make([]trajectoryEvent, 0, len(msgs)+len(acts))
 	for _, m := range msgs {
 		kind := "CONTEXT"
