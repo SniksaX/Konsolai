@@ -53,7 +53,7 @@ test("the answered line names what was kept", () => {
 const REVIEW = readQuestion({
   question_id: "q2",
   kind: "keep_files",
-  title: "Keep these changes? 2 files, +2 -1",
+  title: "Keep these changes? 2 files (+2 -1)",
   detail: "Check, run again on exactly these files:",
   choices: [
     { label: "Yes", decision: "approve" },
@@ -74,6 +74,13 @@ test("the question of a turn that worked first keeps its diffs and answers", () 
   assert.deepEqual(answerRequest(REVIEW, "continue", "x"), { question_id: "q2", decision: "continue" });
   assert.equal(answerLabel(REVIEW, "change", "use two"), "change: use two");
   assert.equal(answerLabel(REVIEW, "continue"), "go on");
+});
+
+test("a question says when its detail is no numbered file", () => {
+  const card = { question_id: "q3", kind: "sensitive_write", title: "keep this part?", detail: "node_modules/a  1 file", choices: [{ label: "Yes", decision: "approve" }] };
+  assert.equal(readQuestion({ ...card, plain: true })?.plain, true);
+  assert.equal(readQuestion(card)?.plain, undefined);
+  assert.equal(readQuestion({ ...card, plain: "yes" })?.plain, undefined);
 });
 
 test("the card of the last check goes away with the check, and nothing else does", () => {
