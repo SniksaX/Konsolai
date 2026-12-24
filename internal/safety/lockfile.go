@@ -213,19 +213,19 @@ func (l PackageLock) String() string {
 		return strings.Compare(a, b)
 	})
 	if len(hosts) == 1 && len(l.Odd) == 0 {
-		parts = append(parts, "all from "+hosts[0])
+		parts = append(parts, "all at "+hosts[0])
 	} else {
 		const most = 5
 		for i, h := range hosts {
 			if i == most {
-				parts = append(parts, fmt.Sprintf("the rest from %d more servers", len(hosts)-most))
+				parts = append(parts, fmt.Sprintf("the rest at %d more servers", len(hosts)-most))
 				break
 			}
-			parts = append(parts, fmt.Sprintf("%d from %s", l.Hosts[h], h))
+			parts = append(parts, fmt.Sprintf("%d at %s", l.Hosts[h], h))
 		}
 	}
 	if n := len(l.Odd); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d not from a known registry", n))
+		parts = append(parts, fmt.Sprintf("%d not at a known registry", n))
 	}
 	if l.Scripts > 0 {
 		parts = append(parts, fmt.Sprintf("%d with an install script", l.Scripts))
