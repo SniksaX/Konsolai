@@ -23,6 +23,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/ui"
 )
 
 type Status string
@@ -44,6 +45,7 @@ type Model struct {
 	Status Status
 	Stat   string // already formatted for the stat column
 	Remote bool   // the endpoint host is outside loopback and the private ranges
+	Code   int    // HTTP status of an endpoint that answered with an error, else 0
 }
 
 type Session struct {
@@ -55,6 +57,8 @@ type Session struct {
 	Behind  int
 	Build   string // parsed git describe (existing helper)
 	Memory  string // "N facts · M sessions" or "memory offline"
+	// GitKnown is true once git answered: only then "clean" may be said.
+	GitKnown bool
 }
 
 type Recent struct {
@@ -63,6 +67,7 @@ type Recent struct {
 	Intent string
 	Age    string // 5m, 2h, 1d, 3w
 	Dir    string // another project's directory; painted Muted
+	Long   string // the whole title, for a screen with more room
 }
 
 type Data struct {
@@ -78,6 +83,35 @@ type Data struct {
 	Tip         string
 	Version     string // existing version string, frame title uses konsolai + version
 	Limits      Limits // paint-time layout cuts; Gather leaves this zero
+
+	// The fields below are for the start screen of the look.
+
+	// Seq orders the snapshots of one Gather, so that an old one that arrives
+	// late can be dropped. 0 has no order.
+	Seq uint64
+	// SandboxState is SandboxNone, SandboxOn, SandboxChecking, or "" to say nothing.
+	SandboxState string
+	SandboxWhy   string // why there is no sandbox, or ""
+	SandboxFix   string // what the user can do about it, or ""
+	TryFirst     bool   // work starts in the sandbox, without a plan
+	MCPTrouble   []MCPTrouble
+	MemoryOff    string // why there is no memory; "" while it works
+	SearchOff    bool   // the search in the memory is off, so embed does nothing
+	RecentKnown  bool   // the sessions were read
+}
+
+// The states of Data.SandboxState.
+const (
+	SandboxChecking = "checking"
+	SandboxOn       = "on"
+	SandboxNone     = "none"
+)
+
+// MCPTrouble is one MCP server that is down or works outside the project.
+type MCPTrouble struct {
+	Name    string
+	Down    bool
+	Outside bool
 }
 
 // MCPCount is the welcome MCP line: every configured server is in Total and
@@ -141,6 +175,17 @@ type Input struct {
 	// Sandbox returns the warning about the shell sandbox, or "". It may wait
 	// for the machine check: Gather asks it like a probe.
 	Sandbox func(context.Context) string
+	// SandboxWhy returns why there is no sandbox and what helps, or "".
+	SandboxWhy func(context.Context) (why, fix string)
+	// TryFirst reports whether work starts in the sandbox without a plan.
+	TryFirst func() bool
+	// MCPTrouble lists the servers that are down or outside the project. Like
+	// MCP it must not block.
+	MCPTrouble func() []MCPTrouble
+	// MemoryOff is why there is no memory when it is not the database's fault.
+	MemoryOff string
+	// SearchOff says that rag is off: then nothing pauses without the embed model.
+	SearchOff bool
 }
 
 // resolveInput fills zero gather budgets from the built-in profile.
@@ -203,11 +248,20 @@ func Gather(ctx context.Context, in Input) (Data, error) {
 				Build:  banner.ParseBuild(in.Version),
 				Memory: memory,
 			},
-			Models: models,
-			Total:  len(models),
+			Models:    models,
+			Total:     len(models),
+			SearchOff: in.SearchOff,
 		},
 		onUpdate: in.OnUpdate,
 		mcp:      in.MCP,
+		tryFirst: in.TryFirst,
+		trouble:  in.MCPTrouble,
+	}
+	if in.Store == nil {
+		g.d.MemoryOff = memoryOffText(in)
+	}
+	if in.Sandbox != nil {
+		g.d.SandboxState = SandboxChecking
 	}
 	// Probes keep their own budgets and keep running after Gather returns: a
 	// late row repaints through OnUpdate instead of being dropped. The caller's
@@ -233,11 +287,15 @@ func Gather(ctx context.Context, in Input) (Data, error) {
 	if in.Sandbox != nil {
 		run(func() {
 			label := in.Sandbox(probeCtx)
-			if label == "" {
+			if label == "" && !ui.Look() {
 				return
 			}
 			g.mu.Lock()
 			g.d.Sandbox = label
+			g.mu.Unlock()
+			state, why, fix := sandboxFacts(probeCtx, in, label)
+			g.mu.Lock()
+			g.d.SandboxState, g.d.SandboxWhy, g.d.SandboxFix = state, why, fix
 			g.mu.Unlock()
 			g.publish(g.take())
 		})
@@ -278,6 +336,8 @@ type gate struct {
 	d        Data
 	onUpdate func(Data)
 	mcp      func() (up, total int)
+	tryFirst func() bool
+	trouble  func() []MCPTrouble
 }
 
 // take refreshes the MCP count and returns one snapshot. It calls the hook
@@ -301,7 +361,17 @@ func (g *gate) take() Data {
 		g.d.MCP = MCPCount{Up: up, Total: total}
 		g.mu.Unlock()
 	}
+	var try bool
+	var trouble []MCPTrouble
+	if g.tryFirst != nil {
+		try = g.tryFirst()
+	}
+	if g.trouble != nil {
+		trouble = g.trouble()
+	}
 	g.mu.Lock()
+	g.d.TryFirst, g.d.MCPTrouble = try, trouble
+	g.d.Seq++
 	d := g.snapshotLocked()
 	g.mu.Unlock()
 	return d
@@ -414,6 +484,7 @@ func probeModel(ctx context.Context, in Input, role, name, endpoint, kind string
 		m.Stat = "auth failed"
 	case llm.ProbeHTTPError:
 		m.Status = StatusDown
+		m.Code = res.Status
 		m.Stat = fmt.Sprintf("http %d", res.Status)
 	default:
 		m.Status = StatusDown
@@ -439,6 +510,10 @@ func probeLocalModel(ctx context.Context, in Input, m Model, kind, endpoint stri
 			return m
 		}
 		m.Status = StatusDown
+		var answered probeStatusError
+		if errors.As(err, &answered) {
+			m.Code = int(answered)
+		}
 		if p := portOf(endpoint); p != "" {
 			m.Stat = ":" + p + " unreachable"
 		} else {
@@ -543,10 +618,15 @@ func doProbe(ctx context.Context, endpoint, kind string, timeout time.Duration) 
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return body, fmt.Errorf("welcome: probe status %d", resp.StatusCode)
+		return body, probeStatusError(resp.StatusCode)
 	}
 	return body, nil
 }
+
+// probeStatusError is an endpoint that answered with an HTTP error.
+type probeStatusError int
+
+func (e probeStatusError) Error() string { return fmt.Sprintf("welcome: probe status %d", int(e)) }
 
 func probeHTTP(timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{}
@@ -606,17 +686,65 @@ func loadGit(ctx context.Context, cwd string, g *gate, timeout time.Duration) {
 		return
 	}
 	g.mu.Lock()
-	if notRepo {
-		g.d.Session.Branch = "not a git repo"
-	} else {
-		g.d.Session.Branch = branch
-		g.d.Session.Dirty = dirty
-		g.d.Session.Changed = changed
-		g.d.Session.Ahead = ahead
-		g.d.Session.Behind = behind
-	}
+	g.d.Session.setGit(branch, dirty, changed, ahead, behind, notRepo)
 	g.mu.Unlock()
 	g.publish(g.take())
+}
+
+func (s *Session) setGit(branch string, dirty bool, changed, ahead, behind int, notRepo bool) {
+	if notRepo {
+		s.Branch = "not a git repo"
+		return
+	}
+	// A git that did not answer in time gives no branch.
+	s.GitKnown = branch != ""
+	s.Branch, s.Dirty, s.Changed, s.Ahead, s.Behind = branch, dirty, changed, ahead, behind
+}
+
+// Recheck reads again what may have changed since d was gathered and costs
+// little: git, the sandbox and the MCP servers. Models are not asked again.
+func Recheck(ctx context.Context, in Input, d Data) Data {
+	in = resolveInput(in)
+	d.Session.Dirty, d.Session.Changed, d.Session.Ahead, d.Session.Behind = false, 0, 0, 0
+	d.Session.GitKnown = false
+	old := d.Session.Branch
+	d.Session.setGit(gitStatus(ctx, in.CWD, in.GitTimeout))
+	if d.Session.Branch == "" {
+		d.Session.Branch = old
+	}
+	if in.Sandbox != nil {
+		cctx, cancel := context.WithTimeout(ctx, in.GitTimeout)
+		label := in.Sandbox(cctx)
+		if label != "" || cctx.Err() == nil {
+			d.Sandbox = label
+			d.SandboxState, d.SandboxWhy, d.SandboxFix = sandboxFacts(cctx, in, label)
+		}
+		cancel()
+	}
+	if in.TryFirst != nil {
+		d.TryFirst = in.TryFirst()
+	}
+	if in.MCPTrouble != nil {
+		d.MCPTrouble = in.MCPTrouble()
+	}
+	return d
+}
+
+func sandboxFacts(ctx context.Context, in Input, label string) (state, why, fix string) {
+	if label == "" {
+		return SandboxOn, "", ""
+	}
+	if in.SandboxWhy != nil {
+		why, fix = in.SandboxWhy(ctx)
+	}
+	return SandboxNone, why, fix
+}
+
+func memoryOffText(in Input) string {
+	if in.MemoryOff != "" {
+		return in.MemoryOff
+	}
+	return "the database does not answer"
 }
 
 func gitStatus(ctx context.Context, cwd string, timeout time.Duration) (branch string, dirty bool, changed, ahead, behind int, notRepo bool) {
@@ -679,6 +807,12 @@ func loadMemory(ctx context.Context, in Input, g *gate, now time.Time) {
 	defer cancel()
 	facts, sessions, err := in.Store.WelcomeMemory(cctx, in.Profile, in.ProjectID)
 	if err != nil {
+		if ui.Look() {
+			g.mu.Lock()
+			g.d.MemoryOff = memoryOffText(in)
+			g.mu.Unlock()
+			g.publish(g.take())
+		}
 		return
 	}
 	mem := fmt.Sprintf("%d facts · %d sessions", facts, sessions)
@@ -686,6 +820,7 @@ func loadMemory(ctx context.Context, in Input, g *gate, now time.Time) {
 	g.mu.Lock()
 	g.d.Session.Memory = mem
 	if rerr == nil {
+		g.d.RecentKnown = true
 		g.d.Recent = recentFrom(rows, now)
 		g.d.Placeholder = resumePlaceholder(latest, ok, in.CWD, now)
 	}
@@ -712,6 +847,7 @@ func recentFrom(rows []store.WelcomeRow, now time.Time) []Recent {
 			Intent: row.Intent,
 			Age:    ageLabel(now.Sub(row.LastAt)),
 			Dir:    dir,
+			Long:   wholeTitle(row.Title, row.FirstUser),
 		})
 	}
 	return out
@@ -729,12 +865,15 @@ func resumePlaceholder(row store.WelcomeRow, ok bool, cwd string, now time.Time)
 }
 
 func displayTitle(title, firstUser string) string {
+	return clipTitle(wholeTitle(title, firstUser))
+}
+
+func wholeTitle(title, firstUser string) string {
 	s := strings.TrimSpace(title)
 	if s == "" {
 		s = strings.TrimSpace(firstUser)
 	}
-	s = strings.Join(strings.Fields(s), " ")
-	return clipTitle(s)
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func clipTitle(s string) string {
