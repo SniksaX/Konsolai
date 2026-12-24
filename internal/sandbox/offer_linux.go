@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
+	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 // Preview implements Layer.
@@ -355,6 +359,35 @@ func (l *layer) hideLeft(ctx context.Context, dir string, o overlay) error {
 	return nil
 }
 
+// copyFrom is take for a file of any size.
+func (l *layer) copyFrom(from *layer, rel string) error {
+	p := filepath.Join(from.dir, "up", rel)
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o400 == 0 {
+		_ = os.Chmod(p, fi.Mode().Perm()|0o400)
+	}
+	in, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if got, err := in.Stat(); err != nil || !got.Mode().IsRegular() || !os.SameFile(fi, got) {
+		return errReplaced
+	}
+	if err := l.makeParents(rel); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(filepath.Join(l.dir, "up", rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Chmod(fi.Mode().Perm()|0o600), out.Close())
+}
+
 // take copies one staged path of from into this fresh layer.
 func (l *layer) take(from *layer, rel string) error {
 	kind, _, err := from.look(rel)
@@ -364,6 +397,9 @@ func (l *layer) take(from *layer, rel string) error {
 	src, dst := filepath.Join(from.dir, "up", rel), filepath.Join(l.dir, "up", rel)
 	switch kind {
 	case upFile:
+		if safety.DependencyFolder(rel) != "" {
+			return l.copyFrom(from, rel) // installed programs can be large
+		}
 		data, mode, err := from.readUp(rel)
 		if err != nil {
 			return err
