@@ -257,7 +257,11 @@ func Run(ctx context.Context, cfg Config) int {
 	}
 	bindWelcome(welcome, rd)
 	if kr, ok := rd.(interface{ ReadKey() (byte, error) }); ok {
-		ui.SetKeyReader(kr.ReadKey)
+		var drop func()
+		if d, ok := rd.(interface{ DropKeys() }); ok {
+			drop = d.DropKeys
+		}
+		ui.SetTerminalKeys(kr.ReadKey, drop)
 		defer ui.SetKeyReader(nil)
 	}
 	paintClear := func() { st.afterClear(out, env, info) }
