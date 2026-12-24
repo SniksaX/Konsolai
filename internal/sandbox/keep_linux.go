@@ -736,7 +736,7 @@ func (l *layer) scan(ctx context.Context, dir string) ([]Entry, error) {
 			seen[d.Name()] = true
 			rel := path.Join(dir, d.Name())
 			if len(up(rel)) >= unix.PathMax-256 || len(real(rel)) >= unix.PathMax-256 {
-				out = append(out, Entry{Path: dir, Kind: Special, Never: true, Reason: "its path is too long"})
+				out = append(out, Entry{Path: dir, Kind: Special, Never: true, Reason: reasonTooLong})
 				return nil
 			}
 			fi, err := os.Lstat(up(rel))
