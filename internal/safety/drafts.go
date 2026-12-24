@@ -3,6 +3,7 @@ package safety
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -12,6 +13,9 @@ type Draft struct {
 	// Fetched says an earlier command with network wrote this new file, and
 	// nothing else touched it. A second download may replace it.
 	Fetched bool
+	// Cache says that it is in a ToolCache and no command with network made it. A
+	// package manager works without it.
+	Cache bool
 }
 
 // manifests are the files that a package manager reads and writes.
@@ -23,6 +27,52 @@ var manifests = map[string]string{
 	"bundle": "Gemfile Gemfile.lock", "composer": "composer.json composer.lock",
 }
 
+// packageFolders are the folders that a package manager fills. One that runs
+// without what waits in there leaves a mix of two installs.
+var packageFolders = map[string]string{
+	"npm": "node_modules", "pnpm": "node_modules", "yarn": "node_modules", "bun": "node_modules",
+	"pip": "site-packages .venv venv", "pip3": "site-packages .venv venv", "uv": "site-packages .venv venv", "poetry": "site-packages .venv venv",
+	"go": "vendor", "cargo": "vendor", "bundle": "vendor", "composer": "vendor",
+}
+
+// DependencyFolder returns the topmost folder of installed packages that holds
+// rel, or "". A package.json in there is not the project's.
+func DependencyFolder(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, p := range parts[:len(parts)-1] {
+		switch p {
+		case "node_modules", "site-packages", ".venv", "venv", "vendor":
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return ""
+}
+
+// ToolCache returns the folder in a folder of installed packages that a build or
+// an interpreter fills with what it can make again, when rel is in one, or "". No
+// package manager needs it.
+func ToolCache(rel string) string {
+	dir := DependencyFolder(rel)
+	if dir == "" {
+		return ""
+	}
+	parts := strings.Split(rel, "/")
+	for i := strings.Count(dir, "/") + 1; i < len(parts)-1; i++ {
+		switch parts[i] {
+		case ".cache", ".vite", ".vite-temp", "__pycache__":
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return ""
+}
+
+// readsNoManifest are the subcommands that work without the project's files.
+var readsNoManifest = map[string]string{
+	"npm": "view info show v search ping whoami config login logout help create init", "pnpm": "view info search config help create dlx", "yarn": "info config help create dlx",
+	"bun": "x create help", "pip": "search config help cache index", "pip3": "search config help cache index", "uv": "cache help python self tool", "poetry": "config help search self cache new",
+	"go": "env version help bug doc telemetry", "cargo": "search login logout help new", "bundle": "config help", "composer": "show search config help about diagnose",
+}
+
 // namedOnly are programs that use only the files their words name.
 var namedOnly = map[string]bool{
 	"curl": true, "wget": true, "ping": true, "dig": true, "nslookup": true, "host": true, "getent": true, "nc": true,
@@ -30,6 +80,26 @@ var namedOnly = map[string]bool{
 	"sleep": true, "true": true, "false": true, "test": true, "[": true, "echo": true, "printf": true, "tee": true, "sed": true, "awk": true, "jq": true,
 	"cat": true, "head": true, "tail": true, "wc": true, "sort": true, "uniq": true, "cut": true, "tr": true, "sha256sum": true, "sha512sum": true,
 	"md5sum": true, "date": true, "openssl": true, "base64": true, "xxd": true, "file": true, "stat": true,
+}
+
+// NeededDrafts returns every draft that NeededDraft finds, one after the other,
+// but not more than most.
+func NeededDrafts(cmd, root, dir string, drafts []Draft, strict bool, most int) (out []string) {
+	left := append([]Draft(nil), drafts...)
+	for len(out) < most {
+		found := NeededDraft(cmd, root, dir, left, strict)
+		if found == "" {
+			break
+		}
+		if i := slices.IndexFunc(left, func(d Draft) bool { return d.Path == found }); !strict && left[i].Cache {
+			found = ToolCache(found) // naming the packages does not name it
+		} else if dir := DependencyFolder(found); dir != "" {
+			found = dir // thousands of files are one name
+		}
+		out = append(out, found)
+		left = slices.DeleteFunc(left, func(d Draft) bool { return d.Path == found || strings.HasPrefix(d.Path, found+"/") })
+	}
+	return out
 }
 
 // NeededDraft returns the first draft that a command with network needs or
@@ -75,19 +145,27 @@ func NeededDraft(cmd, root, dir string, drafts []Draft, strict bool) string {
 		if list := manifests[name]; list != "" {
 			verb := packageVerb(args)
 			if verb == "" && name != "yarn" {
-				if len(args) == 0 {
+				continue // it prints its help or its version
+			}
+			// After an option the word can be the option's value.
+			if len(args) > 0 && args[0].text == verb && hasName(readsNoManifest[name], verb) {
+				continue
+			}
+			source := name == "go" && verb == "mod" && !namesWord(args, "download")
+			for _, d := range drafts {
+				if d.Cache {
 					continue
 				}
-				verb = args[0].text
+				dir := DependencyFolder(d.Path)
+				if dir != "" && hasName(packageFolders[name], path.Base(dir)) || hasName(packageFolders[name], path.Base(d.Path)) {
+					return d.Path
+				}
+				if dir == "" && hasName(list, path.Base(d.Path)) || source && path.Ext(d.Path) == ".go" {
+					return d.Path
+				}
 			}
 			if hasName(networkVerbs[name]+" download", verb) || verb == "" || name == "go" && verb == "mod" {
-				source := name == "go" && verb == "mod" && !namesWord(args, "download")
-				for _, d := range drafts {
-					if hasName(list, path.Base(d.Path)) || source && path.Ext(d.Path) == ".go" {
-						return d.Path
-					}
-				}
-				continue
+				continue // it reads nothing else
 			}
 		}
 		if !namedOnly[name] {
