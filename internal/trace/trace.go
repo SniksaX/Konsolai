@@ -21,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/redact"
 )
 
 // Level is the severity of one trace line.
@@ -125,6 +127,10 @@ func (l *Logger) line(level Level, area, msg string, kv []any) {
 	if l == nil {
 		return
 	}
+	secrets := l.secretSnapshot()
+	// The rules of the stored history too. The registered secrets go first: half
+	// masked, one would no longer be found.
+	mask := func(text string) string { return redact.String(Redact(text, secrets)) }
 	var b strings.Builder
 	b.WriteString(time.Now().UTC().Format(time.RFC3339Nano))
 	b.WriteByte(' ')
@@ -132,15 +138,17 @@ func (l *Logger) line(level Level, area, msg string, kv []any) {
 	b.WriteByte(' ')
 	b.WriteString(area)
 	b.WriteByte(' ')
-	b.WriteString(msg)
+	b.WriteString(mask(msg))
 	for i := 0; i+1 < len(kv); i += 2 {
 		if emptyTraceValue(kv[i+1]) {
 			continue
 		}
 		b.WriteByte(' ')
-		fmt.Fprintf(&b, "%v=%v", kv[i], kv[i+1])
+		// Each value on its own: with its name before it, a count such as
+		// prompt_tokens=123456 would look like a secret.
+		fmt.Fprintf(&b, "%v=%s", kv[i], mask(fmt.Sprint(kv[i+1])))
 	}
-	text := Redact(b.String(), l.secretSnapshot())
+	text := Redact(b.String(), secrets)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.out != nil {
