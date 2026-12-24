@@ -321,6 +321,7 @@ func run() int {
 	// One engine per process: it checks the machine once.
 	engine := sandbox.New(sandbox.Options{})
 	sandboxInfo := commands.NewSandboxInfo(engine, repo.Root(cwd), func() bool { return configSvc.Snapshot().SandboxOff() })
+	defer sandboxInfo.Close()
 	runner := app.NewRunner(app.RunnerOptions{
 		Profile:     prof,
 		Config:      configSvc,
