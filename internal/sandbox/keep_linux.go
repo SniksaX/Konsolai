@@ -116,6 +116,8 @@ type pending struct {
 type verdict struct {
 	write        *pending
 	held, refuse string
+	// show is Held.Show.
+	show string
 }
 
 // prepare reads both versions of a path and decides. It writes nothing.
@@ -186,12 +188,16 @@ func (l *layer) prepare(root *os.Root, rel string, r KeepRequest) verdict {
 	if never {
 		return verdict{refuse: reason}
 	}
+	show := ""
 	if reason == "" {
 		reason = hidden
+		if kind == upFile && safety.DependencyFolder(rel) == "" && l.leftByInstall(rel) {
+			_, reason, show = l.readLock(rel, old.data, p.After)
+		}
 	}
-	if reason != "" {
+	if reason != "" && !r.known[rel] {
 		if r.Approved[rel] != p.Approval {
-			return verdict{write: p, held: reason}
+			return verdict{write: p, held: reason, show: show}
 		}
 	}
 	return verdict{write: p}
@@ -302,7 +308,7 @@ func (l *layer) copyOut(ctx context.Context, rels []string, r KeepRequest, rep *
 				settled = append(settled, rel)
 			}
 		case v.held != "":
-			rep.Held = append(rep.Held, Held{v.write.Change, v.held})
+			rep.Held = append(rep.Held, Held{Change: v.write.Change, Reason: v.held, Show: v.show})
 		case v.write != nil:
 			if err := commit(root, v.write, r.Record); err != nil {
 				rep.Refused = append(rep.Refused, Refusal{rel, err.Error()})
@@ -423,25 +429,19 @@ func place(root *os.Root, tmp, name string, replace bool) error {
 }
 
 // Leftovers implements Layer.
-func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
+func (l *layer) Leftovers(ctx context.Context) ([]Entry, Packages, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.gone {
-		return nil, ErrLayerGone
+		return nil, Packages{}, ErrLayerGone
 	}
-	all, err := l.scan(ctx, "")
+	sorted, all, err := l.sortedScan(ctx)
 	if err != nil {
-		return nil, err
+		return nil, Packages{}, err
 	}
 	var out []Entry
 	git := map[string]bool{}
-	if all, err = l.wholeFolders(ctx, all); err != nil {
-		return nil, err
-	}
 	for _, e := range all {
-		if hasString(l.plan, e.Path) {
-			continue
-		}
 		if !hasGitPart(e.Path) {
 			out = append(out, e)
 			continue
@@ -455,7 +455,39 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, nil
+	return out, sorted.Packages, nil
+}
+
+// sortedScan is scan with wholeFolders, without tool caches and planned files,
+// and with everything in folders of packages sorted.
+func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
+	now, err := l.changed(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	sorted := l.sortPackages(now)
+	files, err := l.scan(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	files = slices.DeleteFunc(sorted.keep(files), func(e Entry) bool { return hasString(l.plan, e.Path) })
+	all, err := l.wholeFolders(ctx, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	count := map[string]int{}
+	for _, e := range all {
+		if !e.Never && e.Kind != Folder {
+			count[topFolder(e.Path)]++
+		}
+	}
+	return sorted, all, sorted.place(ctx, files, all, count)
+}
+
+// leftByInstall reports a staged file that is as a plain install left it.
+func (l *layer) leftByInstall(rel string) bool {
+	_, stamp := l.origin(rel, upFile)
+	return l.installOf(rel, stamp) > 0
 }
 
 // gitPartEnd is where the first .git part of rel ends.
@@ -484,18 +516,22 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	if r.Record == nil {
 		return rep, errNoRecord
 	}
-	all, err := l.scan(ctx, "")
+	sorted, all, err := l.sortedScan(ctx)
 	if err != nil {
 		return rep, err
 	}
-	if all, err = l.wholeFolders(ctx, all); err != nil {
-		return rep, err
+	leave := sorted.without(r.Without)
+	if r.Packages {
+		r.known = map[string]bool{}
+		for rel := range sorted.part {
+			r.known[rel] = safety.DependencyFolder(rel) != ""
+		}
 	}
 	var files, folders, linked []string
 	var links, last, list []Entry
 	count := map[string]int{}
 	for _, e := range all {
-		if hasString(l.plan, e.Path) || !chosen(names, e.Path) {
+		if !chosen(names, e.Path) {
 			continue
 		}
 		if e.Kind == Folder {
@@ -544,7 +580,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	}
 	defer root.Close()
 	for _, dir := range folders {
-		if err := l.keepFolder(ctx, root, dir, r, &rep); err != nil {
+		if err := l.keepFolder(ctx, root, dir, leave, r, &rep); err != nil {
 			return rep, err
 		}
 	}
@@ -552,14 +588,14 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	// are in the project.
 	if r.Approved == nil {
 		// What runs code is only held here, so that all of it is asked at once.
-		err := l.copyLinks(slices.DeleteFunc(slices.Clone(last), func(e Entry) bool { return !e.RunsCode }), r, &rep)
+		err := l.copyLinks(slices.DeleteFunc(slices.Clone(last), func(e Entry) bool { return !e.RunsCode || r.known[e.Path] }), r, &rep)
 		if err != nil {
 			return rep, err
 		}
 		if len(rep.Held) > 0 {
 			rep.Waiting = linked
 			for _, e := range last {
-				if !e.RunsCode {
+				if !e.RunsCode || r.known[e.Path] {
 					rep.Waiting = append(rep.Waiting, e.Path)
 				}
 			}
@@ -570,7 +606,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 	for _, e := range last {
 		later = append(later, e.Path)
 	}
-	if err := l.keepLinked(ctx, root, linked, later, r, &rep); err != nil {
+	if err := l.keepLinked(ctx, root, linked, later, leave, r, &rep); err != nil {
 		return rep, err
 	}
 	return rep, l.copyLinks(last, r, &rep)
@@ -595,12 +631,12 @@ func (l *layer) copyLinks(links []Entry, r KeepRequest, rep *Report) error {
 	for _, e := range links {
 		v := l.prepareLink(root, e)
 		p, refuse := v.write, v.refuse
-		if refuse == "" && e.RunsCode && r.Approved[e.Path] != p.Approval {
-			rep.Held = append(rep.Held, Held{p.Change, e.Reason})
+		if refuse == "" && e.RunsCode && !r.known[e.Path] && r.Approved[e.Path] != p.Approval {
+			rep.Held = append(rep.Held, Held{Change: p.Change, Reason: e.Reason})
 			continue
 		}
 		if refuse == "" && e.Links > 0 {
-			if why := l.future(nil, nil).dangles(e.Path, p.Link); why != "" {
+			if why := l.future(nil, nil, nil).dangles(e.Path, p.Link); why != "" {
 				rep.Links = append(rep.Links, Refusal{e.Path, why})
 				continue
 			}
