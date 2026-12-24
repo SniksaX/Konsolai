@@ -1,0 +1,111 @@
+package turn
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
+)
+
+// The working time of one round of a try-first turn. The user's own time does
+// not count, and neither does the last check, which has its own limit.
+var (
+	buildWorkLimit = 20 * time.Minute
+	actWorkLimit   = 5 * time.Minute
+	checkLimit     = 10 * time.Minute
+)
+
+// tryFirst decides whether this turn works in the sandbox before the user
+// agrees. why says what forces a plan although the setting is on, or is "". The
+// sandbox itself is checked when it opens.
+func (r *Runner) tryFirst(req Request, dec *intent.Decision, conf agent.Confirmer) (on bool, why string) {
+	if !r.Profile.TryFirst() || dec.Intent != intent.Act && dec.Intent != intent.Build {
+		return false, ""
+	}
+	switch {
+	case r.Sandbox == nil || r.Profile.SandboxOff():
+		return false, "the sandbox is off"
+	case dec.Task == intent.TaskDocs:
+		return false, "documents are written with a plan"
+	case r.Profile.Agent.Approve == "in_plan":
+		return false, "approve is in_plan"
+	case req.Yes && !req.Attended:
+		return false, "--yes agrees to a plan, not to changes nobody has seen"
+	case !agent.CanAsk(conf):
+		return false, "nobody can answer at the end"
+	}
+	return true, ""
+}
+
+// tryFirstConfig turns the configuration of a plan-first turn into the one of a
+// try-first turn.
+func tryFirstConfig(cfg *agent.Config, git bool) {
+	cfg.TryFirst, cfg.Git = true, git
+	cfg.RequirePlan, cfg.ResumePlan = false, false
+	cfg.PlanFiles, cfg.PlanCmds, cfg.PlanText = nil, nil, ""
+	cfg.Tools = cfg.Tools.Without("propose_plan").Without("export_doc")
+	cfg.Prompt = agent.TryFirstPrompt(cfg.Prompt)
+	cfg.ExploreNote = agent.TryFirstExploreNote
+	cfg.WorkLimit, cfg.CheckLimit = buildWorkLimit, checkLimit
+	if cfg.Intent == string(intent.Act) {
+		// Trying, reading the error and trying again needs more steps than
+		// carrying out a plan.
+		cfg.WorkLimit = actWorkLimit
+		cfg.MaxSteps *= 2
+	}
+}
+
+func isGit(root string) bool {
+	_, err := os.Stat(filepath.Join(root, ".git"))
+	return err == nil
+}
+
+// recordFlow stores how an act or build turn went, so that the two flows can be
+// compared: the questions, the time and what became of the changes.
+func recordFlow(ctx context.Context, cfg agent.Config, runErr error) {
+	if cfg.Recorder == nil || cfg.Stats == nil || cfg.Intent != string(intent.Act) && cfg.Intent != string(intent.Build) {
+		return
+	}
+	st := cfg.Stats
+	row := map[string]any{
+		"flow": "plan_first", "steps": st.Steps, "questions": st.Questions,
+		"work_ms": (st.ModelTime + st.ToolTime).Milliseconds(), "answer_ms": st.AnswerTime.Milliseconds(),
+	}
+	outcome, decision := "finished", "auto"
+	if runErr != nil {
+		outcome = "not finished"
+	}
+	if cfg.TryFirst {
+		row["flow"], row["check"], row["kept"] = "try_first", st.Check, st.Kept
+		if outcome = st.Outcome; outcome == "kept" {
+			decision = "approved"
+		} else if outcome == "dropped" {
+			decision = "rejected"
+		}
+	}
+	row["outcome"] = outcome
+	args, _ := json.Marshal(row)
+	_ = cfg.Recorder.Action(context.WithoutCancel(ctx), agent.ActionRecord{
+		Tool: store.FlowTool, Args: args, Kind: tools.ReadOnly, Decision: decision, Meta: outcome,
+		Duration: st.ModelTime + st.ToolTime,
+	})
+}
+
+// limitCode is the exit code of a turn that a limit of the try-first flow
+// ended, or 0.
+func limitCode(err error) int {
+	switch {
+	case errors.Is(err, agent.ErrWorkTime):
+		return 4
+	case errors.Is(err, agent.ErrSameFailure), errors.Is(err, agent.ErrSandboxLost):
+		return 5
+	}
+	return 0
+}
