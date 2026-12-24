@@ -231,7 +231,9 @@ func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
 		return a
 	}
 	a.Approve = func(title, detail string) (bool, error) {
-		answer, err := cfg.ask(ctx, interaction.SensitiveWriteQuestion(title, detail))
+		q := interaction.SensitiveWriteQuestion(title, detail)
+		q.Plain = true
+		answer, err := cfg.ask(ctx, q)
 		if err != nil {
 			return false, err
 		}
