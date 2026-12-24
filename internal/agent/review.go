@@ -767,7 +767,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 	}
 	how := howEnded(res.ExitCode, noTests, run.toFile, cut)
 	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", how, took.Seconds()))
-	if how == interaction.CheckPassed {
+	if how == interaction.CheckOK {
 		facts.Result = how
 	}
 	if res.ExitCode != 0 && run.exit == 0 {
@@ -1168,7 +1168,7 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 		text += `; to commit them, send "commit these changes"`
 	}
 	if cfg.Sink != nil {
-		cfg.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: text, Kept: &event.Kept{Size: pr.sizes(""), Commit: cfg.Git}})
+		cfg.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: text, Kept: &event.Kept{Size: pr.sizes(""), Commit: cfg.Git, Undo: cfg.CanUndo}})
 	}
 	if len(pr.p.Stays) > 0 {
 		cfg.say(toRun(pr.p.Stays, pr.staged()))
