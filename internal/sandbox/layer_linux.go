@@ -52,6 +52,11 @@ type layer struct {
 	// the turn's layer.
 	network bool
 	above   *layer
+	// lent are the files that this one command got from the turn's layer. work
+	// are those of them that hold the turn's own work, and workNodes the files
+	// that were made for them here.
+	lent, work map[string]bool
+	workNodes  map[uint64]bool
 	// recheck is set in a layer that runs a check of that layer again.
 	recheck *layer
 	// The caches, see openCaches. own is "" when another layer has it.
@@ -78,9 +83,12 @@ type layer struct {
 	// mirror are project files copied into the layer because a replaced folder
 	// would hide them.
 	mirror map[string]bool
-	// fetched are the files and folders a network command brought, with the
-	// time of the file system then.
-	fetched map[string]int64
+	// brought are the staged files, links and deletions that a command with
+	// network left, as it left them.
+	brought map[string]origin
+	// settled are the staged paths and folders after the last command, see
+	// settleNew.
+	settled map[string]bool
 	// named are files that a file tool wrote, see Stage.
 	named map[string]bool
 	// folders are new folders of recheck's project, each an overlay of its own.
@@ -105,7 +113,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, fetched: map[string]int64{}, named: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, named: map[string]bool{}}
 	fail := func(err error) (*layer, error) {
 		_ = l.Close()
 		return nil, err
