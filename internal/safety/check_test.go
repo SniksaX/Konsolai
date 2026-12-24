@@ -9,6 +9,8 @@ func TestIsCheck(t *testing.T) {
 		"ls": false, "cat a.txt": false, "echo tests passed": false, "git status": false, "git commit -m x": false, "sed -i s/a/b/ a.txt": false,
 		"echo ok > result.txt": false, "mkdir -p out && touch out/x": false, "npm install": false, "curl -o x https://example.test": false,
 		"npm ci && npm test": true, "go mod download; go test ./...": true, "npm ci && echo done": false,
+		"python3 -m venv .venv && .venv/bin/pip install -r requirements.txt": false, "npm init -y && npm install x": false,
+		"python3 -m venv .venv && .venv/bin/pip install pytest && .venv/bin/pytest": true,
 		"docker ps": false, "true": false, "": false,
 	} {
 		if got := IsCheck(cmd); got != want {
