@@ -149,6 +149,8 @@ export interface LiveState {
   readonly liveActions: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** The id of the question that ended last. */
+  readonly endedQuestion: string | null;
   /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
   readonly modelState: LiveModelState | null;
   /**
@@ -215,6 +217,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "reasoning_delta",
   "plan_progress",
   "question",
+  "question_ended",
   "context_reset",
   "stream_closed",
 ];
@@ -281,6 +284,7 @@ export function createLiveState(now = Date.now()): LiveState {
     liveMessages: 0,
     liveActions: 0,
     turnStartedAt: null,
+    endedQuestion: null,
     modelState: null,
     liveStep: 0,
     toolOutputs: {},
@@ -1167,6 +1171,7 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
     liveMessages: 1,
     question: active.pending_question,
+    turnStartedAt: Number.isFinite(Date.parse(active.started_at)) ? Date.parse(active.started_at) : null,
     ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
       ? {
           plan: { summary: active.plan.summary, ...(active.plan.steps.length > 0 ? { steps: active.plan.steps } : {}) },
@@ -1257,7 +1262,7 @@ export function healPendingQuestion(state: LiveState, active: unknown): LiveStat
     return state;
   }
   const pending = snapshot.pending_question;
-  if (state.answered.some((item) => item.question.question_id === pending.question_id)) {
+  if (state.answered.some((item) => item.question.question_id === pending.question_id) || state.endedQuestion === pending.question_id) {
     return state;
   }
   if (state.question !== null && state.question.question_id === pending.question_id) {
@@ -1841,6 +1846,12 @@ function applyFrame(
     case "question": {
       const question = readQuestion(data);
       return question === null ? state : applyQuestion(state, question, now, frameId === null ? -1 : frameId);
+    }
+    case "question_ended": {
+      // Answered in another tab, or over by itself. A snapshot taken before
+      // must not bring it back.
+      const ended = data === null ? "" : str(data["question_id"]);
+      return ended.length === 0 ? state : { ...clearQuestion(state, ended), endedQuestion: ended };
     }
     case "diff_stat": {
       if (data === null) {
