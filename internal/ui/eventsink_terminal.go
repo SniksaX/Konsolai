@@ -59,6 +59,8 @@ type EventSink struct {
 	live    bool
 	print   bool
 	tr      *transcript
+	// told are the notices that come once per start and came.
+	told map[string]bool
 }
 
 var _ event.Sink = (*EventSink)(nil)
@@ -245,7 +247,14 @@ func (s *EventSink) toolStarted(ev event.ToolStarted) {
 // Narration renders one muted narration block from a tool-calling step. It is
 // an optional capability the core asks for by type assertion.
 func (s *EventSink) Narration(text string, block bool) {
-	defer s.trAround()()
+	defer s.trAround("text")()
+	if s.tr != nil {
+		r := NewRenderer(NewIndentWriter(s.out, 1), false)
+		r.width = s.tr.cols() - 1
+		_, _ = r.Write([]byte(CollapseBlankLines(text)))
+		_ = r.Flush()
+		return
+	}
 	BeforeOutput()
 	if block {
 		fmt.Fprintln(s.out)
@@ -259,14 +268,22 @@ func (s *EventSink) Narration(text string, block bool) {
 
 // WarnLine renders one warning line on Out.
 func (s *EventSink) WarnLine(text string) {
-	defer s.trAround()()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		s.wrapped(text, asWarn)
+		return
+	}
 	BeforeOutput()
 	fmt.Fprintln(s.out, Current().Warn(text))
 }
 
 // WarnCall renders one warning line prefixed by the tool call indent.
 func (s *EventSink) WarnCall(summary string) {
-	defer s.trAround()()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		s.wrapped(summary, asWarn)
+		return
+	}
 	BeforeOutput()
 	fmt.Fprintln(s.out, Current().Warn(CallIndent+summary))
 }
@@ -275,6 +292,14 @@ func (s *EventSink) WarnCall(summary string) {
 func (s *EventSink) Badge(name string, escalated, plain bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.tr != nil {
+		if escalated { // else the lines of the turn say it
+			s.trBefore("notice")
+			s.wrapped(name+" · escalated", asMuted)
+			s.trAfter()
+		}
+		return
+	}
 	if plain {
 		suffix := ""
 		if escalated {
@@ -288,15 +313,21 @@ func (s *EventSink) Badge(name string, escalated, plain bool) {
 
 // ContinueLine renders the muted resume line.
 func (s *EventSink) ContinueLine(title string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		s.wrapped("↻ continuing session: "+title, asMuted)
+		return
+	}
 	fmt.Fprintln(s.out, Dim("↻ continuing session: "+title))
 }
 
 // Compacted renders the muted compaction line on Out (or Err when errStream).
 func (s *EventSink) Compacted(n, beforeTok, afterTok, window int, errStream bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		s.wrapped(compactedText(n, beforeTok, afterTok, window), asMuted)
+		return
+	}
 	line := CompactedLine(n, beforeTok, afterTok, window)
 	if errStream {
 		fmt.Fprintln(s.errw, line)
@@ -308,25 +339,35 @@ func (s *EventSink) Compacted(n, beforeTok, afterTok, window int, errStream bool
 // CompactedLine is the historical muted compaction line, for a frontend that
 // prints it directly (the REPL).
 func CompactedLine(n, beforeTok, afterTok, window int) string {
+	return Current().Muted(compactedText(n, beforeTok, afterTok, window))
+}
+
+func compactedText(n, beforeTok, afterTok, window int) string {
 	bp, ap := 0, 0
 	if window > 0 {
 		bp = int(float64(beforeTok) / float64(window) * 100)
 		ap = int(float64(afterTok) / float64(window) * 100)
 	}
-	return Current().Muted(fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap))
+	return fmt.Sprintf("compacted %d messages (ctx %d%% -> %d%%)", n, bp, ap)
 }
 
 // Attached renders one muted attachment line.
 func (s *EventSink) Attached(display string, size int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		s.wrapped(fmt.Sprintf("attached %s (%s)", display, formatEventAttachSize(size)), asMuted)
+		return
+	}
 	fmt.Fprintln(s.out, Current().Muted(fmt.Sprintf("attached %s (%s)", display, formatEventAttachSize(size))))
 }
 
 // PlainErr renders one plain line on Err, for trace and router data.
 func (s *EventSink) PlainErr(text string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.trAround("notice")()
+	if s.tr != nil {
+		fmt.Fprintln(s.errw, text)
+		return
+	}
 	fmt.Fprintln(s.errw, text)
 }
 
@@ -436,6 +477,11 @@ func (s *EventSink) statsReady(ev event.StatsReady) {
 
 func (s *EventSink) notice(ev event.Notice) {
 	pal := Current()
+	if s.tr != nil && ev.Level != event.LevelError {
+		style := map[string]func(string) string{event.LevelWarn: asWarn, event.LevelMuted: asMuted}[ev.Level]
+		s.wrapped(ev.Text, style)
+		return
+	}
 	w, text := s.out, ev.Text
 	switch ev.Level {
 	case event.LevelWarn:
