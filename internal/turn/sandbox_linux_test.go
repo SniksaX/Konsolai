@@ -268,6 +268,30 @@ func TestTurnKeepsThePlanAndAsksOnce(t *testing.T) {
 	}
 }
 
+// A plan with commands only is valid, whatever its words say. What the commands
+// change waits for the question at the end.
+func TestTurnPlanWithCommandsOnly(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.user.answer = func(q interaction.Question) interaction.Answer {
+		if q.Kind == interaction.KeepFiles {
+			has(t, "the question", q.Detail, "a.txt", "new.txt")
+			return interaction.Answer{Choice: interaction.ChoiceReject}
+		}
+		return interaction.Answer{Choice: interaction.ChoiceApprove}
+	}
+	cmd := "echo two > a.txt; echo n > new.txt"
+	args, _ := json.Marshal(map[string]any{"summary": "update a.txt", "steps": []string{"add new.txt"}, "commands": []string{cmd}})
+	b.run(matrixCall("plan", "propose_plan", string(args)), sh("s1", cmd))
+	if b.user.kinds() != "keep_files" {
+		t.Errorf("asked: %s", b.user.kinds())
+	}
+	if strings.Contains(b.model(), "files is required") {
+		t.Error("the plan was rejected")
+	}
+	b.want("a.txt", "one\n")
+	b.want("new.txt", "(none)")
+}
+
 // Every kept file goes through the same record as edit_file, so undo works.
 func TestTurnUndoesWhatCommandsChanged(t *testing.T) {
 	b := newBoxTurn(t, boxEngine(t))
