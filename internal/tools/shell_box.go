@@ -218,7 +218,9 @@ type ShellRun struct {
 	// Place is InSandbox, WithNetwork or OnHost.
 	Place     string
 	Line, Dir string
-	// Scratch says that it ran in the scratch folder, not in the project.
+	// Folder is where the command started; Line goes there from Dir.
+	Folder string
+	// Scratch says that Folder is the scratch folder, not in the project.
 	Scratch bool
 }
 
@@ -230,7 +232,7 @@ const (
 
 // Ran is where the command runs.
 func (a *shellAction) Ran() ShellRun {
-	r := ShellRun{Place: OnHost, Scratch: a.cwd == boxScratch}
+	r := ShellRun{Place: OnHost, Folder: a.cwd, Scratch: a.cwd == boxScratch}
 	switch a.place {
 	case inBox, asGit:
 		r.Place = InSandbox
