@@ -203,7 +203,7 @@ type Layer interface {
 	// project since is a conflict, as before.
 	Restore(ctx context.Context, s Saved) error
 	// Leftovers lists the changed files outside the plan. A new folder that
-	// git ignores is one entry. Tool caches are left out. The Packages sort what
+	// git ignores, or one of installed packages, is one entry. Tool caches are left out. The Packages sort what
 	// is in folders of installed packages.
 	Leftovers(ctx context.Context) ([]Entry, Packages, error)
 	// KeepLeftovers copies the leftovers the user chose. Each name is a file,
@@ -266,7 +266,7 @@ type Saved interface {
 type Preview struct {
 	// Offers can be kept. One with a Reason needs a yes of its own.
 	Offers []Held
-	// Folders are new folders that git ignores.
+	// Folders are the entries of Kind Folder.
 	Folders []Entry
 	// Refused can never be kept.
 	Refused []Refusal
@@ -302,6 +302,9 @@ type Check struct {
 	Files, Folders []string
 	// Without is Selection.Without.
 	Without []string
+	// Stays are paths of Packages.Stays. The command sees them as the turn left
+	// them, though they are not copied.
+	Stays []string
 	// Links are those PackageLinks keeps with them. The others are not there.
 	Links []string
 	Out   io.Writer
@@ -440,7 +443,8 @@ const (
 	Deleted Kind = "deleted"
 	Linked  Kind = "link"
 	Special Kind = "special"
-	// Folder is a new folder that git ignores. It is kept as a whole.
+	// Folder is a new folder that git ignores, or a new one in a folder of
+	// installed packages that git does not track. It is kept as a whole.
 	Folder Kind = "folder"
 )
 
@@ -473,4 +477,7 @@ type Entry struct {
 	Installed, Others int
 	// Install and Other are those of Held, for a single file.
 	Install, Other bool
+	// Group names the folder whose files are counted together with this one, when
+	// it is not the top folder.
+	Group string
 }
