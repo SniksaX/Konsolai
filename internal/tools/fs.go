@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -33,7 +32,10 @@ type writeFileTool struct {
 	docsTask bool
 	extra    []string
 	config   configPort
+	view     fileView
 }
+
+func (t *writeFileTool) setView(v fileView) { t.view = v }
 
 func (t *writeFileTool) setConfig(p configPort) {
 	t.config = p
@@ -73,6 +75,7 @@ type writeFileAction struct {
 	oldText   string
 	overwrite bool
 	sensitive string
+	view      fileView
 }
 
 func (t *writeFileTool) Prepare(rawArgs string) (Action, error) {
@@ -98,14 +101,17 @@ func (t *writeFileTool) Prepare(rawArgs string) (Action, error) {
 	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: write_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
-	_, statErr := os.Lstat(resolved)
+	at, statErr := t.view.at(resolved)
+	if statErr == nil {
+		_, statErr = os.Lstat(at)
+	}
 	overwrite := statErr == nil
 	if statErr != nil && !os.IsNotExist(statErr) {
 		return nil, fmt.Errorf("tools: write_file: stat: %w", statErr)
 	}
 	old := ""
 	if overwrite {
-		b, err := os.ReadFile(resolved)
+		b, err := os.ReadFile(at)
 		if err != nil {
 			return nil, fmt.Errorf("tools: write_file: read: %w", err)
 		}
@@ -115,7 +121,7 @@ func (t *writeFileTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tools: write_file: %s: %w", args.Path, err)
 	}
-	return &writeFileAction{path: resolved, display: args.Path, content: args.Content, oldText: old, overwrite: overwrite, sensitive: reason}, nil
+	return &writeFileAction{path: resolved, display: args.Path, content: args.Content, oldText: old, overwrite: overwrite, sensitive: reason, view: t.view}, nil
 }
 
 func (a *writeFileAction) FilePath() string { return a.display }
@@ -140,17 +146,23 @@ func (a *writeFileAction) Preview() string {
 
 func (a *writeFileAction) Kind() ActionKind { return Mutating }
 
-// SensitiveReason is non-empty when this write can run code later.
-func (a *writeFileAction) SensitiveReason() string { return a.sensitive }
+// SensitiveReason is non-empty when this write can run code later. A draft is
+// asked about before it is copied.
+func (a *writeFileAction) SensitiveReason() string {
+	if a.Waits() {
+		return ""
+	}
+	return a.sensitive
+}
+
+// Waits reports a write that stays in the sandbox until the user agrees.
+func (a *writeFileAction) Waits() bool { _, ok := a.view.draft(a.path); return ok }
 
 func (a *writeFileAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(a.path), 0755); err != nil {
-		return Result{Output: err.Error(), IsError: true}, nil
-	}
-	if err := atomicWrite(a.path, a.content); err != nil {
+	if err := a.view.write(ctx, a.path, a.content, a.oldText, a.overwrite); err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
 	meta := fmt.Sprintf("%d B", len(a.content))
@@ -167,13 +179,12 @@ func (a *writeFileAction) Run(ctx context.Context) (Result, error) {
 	if a.overwrite {
 		ch.Before = []byte(a.oldText)
 	}
-	return Result{
+	return a.view.change(Result{
 		Output: fmt.Sprintf("wrote %s (%d bytes)", a.display, len(a.content)),
 		Meta:   meta,
-		Change: ch,
 		Bytes:  len(a.content),
 		Lines:  strings.Count(a.content, "\n"),
-	}, nil
+	}, a.path, ch), nil
 }
 
 func fileSHA256(b []byte) string {
@@ -217,7 +228,10 @@ func atomicWrite(path, content string) error {
 type readFileTool struct {
 	guard  *safety.Guard
 	config configPort
+	view   fileView
 }
+
+func (t *readFileTool) setView(v fileView) { t.view = v }
 
 func (t *readFileTool) setConfig(p configPort) { t.config = p }
 
@@ -247,6 +261,7 @@ type readFileAction struct {
 	startLine int
 	endLine   int
 	config    configPort
+	view      fileView
 }
 
 func (t *readFileTool) Prepare(rawArgs string) (Action, error) {
@@ -263,7 +278,7 @@ func (t *readFileTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &readFileAction{path: resolved, display: args.Path, startLine: args.StartLine, endLine: args.EndLine, config: t.config}, nil
+	return &readFileAction{path: resolved, display: args.Path, startLine: args.StartLine, endLine: args.EndLine, config: t.config, view: t.view}, nil
 }
 
 func (a *readFileAction) Summary() string      { return "read " + a.display }
@@ -276,14 +291,14 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	fi, err := os.Stat(a.path)
+	fi, at, err := a.view.stat(a.path)
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
 	if fi.IsDir() {
 		return Result{Output: "error: is a directory", IsError: true, Meta: "is a directory"}, nil
 	}
-	allBytes, err := os.ReadFile(a.path)
+	allBytes, err := os.ReadFile(at)
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
@@ -316,7 +331,12 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	return Result{Output: out, Meta: meta, ReadStart: shownStart, ReadEnd: shownEnd, Bytes: len(allBytes), Lines: len(lines)}, nil
 }
 
-type listDirTool struct{ guard *safety.Guard }
+type listDirTool struct {
+	guard *safety.Guard
+	view  fileView
+}
+
+func (t *listDirTool) setView(v fileView) { t.view = v }
 
 func newListDir(g *safety.Guard) *listDirTool { return &listDirTool{guard: g} }
 
@@ -339,6 +359,7 @@ type listDirArgs struct {
 type listDirAction struct {
 	path    string
 	display string
+	view    fileView
 }
 
 func (t *listDirTool) Prepare(rawArgs string) (Action, error) {
@@ -360,7 +381,7 @@ func (t *listDirTool) Prepare(rawArgs string) (Action, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &listDirAction{path: resolved, display: display}, nil
+	return &listDirAction{path: resolved, display: display, view: t.view}, nil
 }
 
 func (a *listDirAction) Summary() string  { return "list " + a.display }
@@ -371,19 +392,11 @@ func (a *listDirAction) Run(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	entries, err := os.ReadDir(a.path)
+	names, err := a.view.readDir(a.path)
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() {
-			name += "/"
-		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	entries := len(names)
 	truncated := false
 	if len(names) > listDirCap {
 		names = names[:listDirCap]
@@ -391,12 +404,12 @@ func (a *listDirAction) Run(ctx context.Context) (Result, error) {
 	}
 	out := strings.Join(names, "\n")
 	if truncated {
-		out += fmt.Sprintf("\n... [%d more entries]", len(entries)-listDirCap)
+		out += fmt.Sprintf("\n... [%d more entries]", entries-listDirCap)
 	}
 	if out == "" {
 		out = "(empty)"
 	}
-	return Result{Output: out, Meta: fmt.Sprintf("%d entries", len(entries))}, nil
+	return Result{Output: out, Meta: fmt.Sprintf("%d entries", entries)}, nil
 }
 
 func formatRead(display string, lines []string, start, end int) (string, bool, int, int) {
