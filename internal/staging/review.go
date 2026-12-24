@@ -1,0 +1,107 @@
+package staging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// This file holds what only a try-first turn uses: everything waits until the
+// user has seen it.
+
+// Preview lists everything that waits. Nothing waits when there is no layer.
+func (b *Box) Preview(ctx context.Context) (sandbox.Preview, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.Preview{}, nil
+	}
+	p, err := b.layer.Preview(ctx)
+	if errors.Is(err, sandbox.ErrLayerGone) {
+		return sandbox.Preview{}, nil
+	}
+	return p, err
+}
+
+// Recheck runs a command again on the chosen files only.
+func (b *Box) Recheck(ctx context.Context, c sandbox.Check) (sandbox.Outcome, []string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.Outcome{}, nil, sandbox.ErrLayerGone
+	}
+	return b.layer.Recheck(ctx, c)
+}
+
+// KeepAll copies the chosen files, or none of them.
+func (b *Box) KeepAll(ctx context.Context, s sandbox.Selection) (sandbox.Report, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer == nil {
+		return sandbox.Report{}, sandbox.ErrLayerGone
+	}
+	return b.layer.KeepAll(ctx, s)
+}
+
+// Lost says why the sandbox was lost in this turn, or is "". The box then
+// holds the files as they were before the command that lost it.
+func (b *Box) Lost() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lost
+}
+
+// Waiting counts the files that wait. It also answers when a cancel took the
+// layer with it.
+func (b *Box) Waiting(ctx context.Context) int {
+	c, err := b.Changes(ctx)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err == nil && b.layer != nil {
+		return len(c.List)
+	}
+	if b.saved != nil {
+		return b.saved.Len()
+	}
+	return 0
+}
+
+// save copies what waits before a command that can lose it.
+func (b *Box) save(ctx context.Context, c sandbox.Command) {
+	if !b.TryFirst || c.ReadOnly {
+		return
+	}
+	if s, err := b.layer.Save(ctx, b.saved); err == nil {
+		b.saved = s
+	}
+}
+
+// restore opens a new layer with the files from before the lost command.
+func (b *Box) restore(why string) error {
+	if b.saved == nil || b.saved.Len() == 0 {
+		return errors.New(why) // nothing waited
+	}
+	b.lost = why
+	gone := func(err error) error {
+		return fmt.Errorf("%s; the changes of this turn are gone too, and could not be saved: %w", why, err)
+	}
+	l, err := b.open()
+	if err != nil {
+		return gone(err)
+	}
+	if err := l.Restore(context.Background(), b.saved); err != nil {
+		b.drop("")
+		return gone(err)
+	}
+	text := why + ". The turn ends here. The changes from before this command are saved and wait for the user"
+	if left := b.saved.Left(); len(left) > 0 {
+		text += fmt.Sprintf(", except %d that were too large, such as %s", len(left), sandbox.VisibleName(left[0]))
+	}
+	return errors.New(strings.TrimPrefix(text, "sandbox: "))
+}
