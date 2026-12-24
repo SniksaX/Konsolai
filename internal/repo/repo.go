@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -52,6 +53,39 @@ func gitFiles(ctx context.Context, root string) ([]string, error) {
 		return nil, fmt.Errorf("repo: too many files (%d); cap is %d", len(files), maxFiles)
 	}
 	return files, nil
+}
+
+// Ignored returns which of the new paths Files would leave out: what git
+// ignores, or in a folder without git the usual folders of tools.
+func Ignored(ctx context.Context, root string, paths []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(paths) == 0 {
+		return out, nil
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		for _, p := range paths {
+			for _, part := range strings.Split(filepath.Dir(p), "/") {
+				if _, skip := skipDirs[part]; skip {
+					out[p] = true
+				}
+			}
+		}
+		return out, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "check-ignore", "-z", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	list, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return out, nil // none
+	}
+	if err != nil {
+		return nil, fmt.Errorf("repo: git check-ignore: %w", err)
+	}
+	for _, p := range strings.Split(string(list), "\x00") {
+		out[p] = true
+	}
+	return out, nil
 }
 
 var skipDirs = map[string]struct{}{
