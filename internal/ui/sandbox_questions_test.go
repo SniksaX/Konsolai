@@ -14,9 +14,33 @@ import (
 
 const hostCommandRecording = "\n" +
 	"This command gets the whole network\n" +
-	"    1 npm ci\n" +
+	"    npm ci\n" +
 	"[y]es [n]o [q]uit  answer y, n or q\n" +
 	"[y]es [n]o [q]uit  ✓ approved\n\n"
+
+// TestSensitiveQuestionHasNoLineNumbers: Konsolai's own text in a question of
+// the sandbox is no file. The content of a file keeps its numbers.
+func TestSensitiveQuestionHasNoLineNumbers(t *testing.T) {
+	defer ForceTheme(Palette{})()
+	SetKeyReader(func() (byte, error) { return 'y', nil })
+	defer SetKeyReader(nil)
+	const detail = "node_modules/a  1 file\nnode_modules/b  2 files"
+	var out bytes.Buffer
+	i := NewInteractor(InteractorOptions{Out: &out, Err: &out})
+	if _, err := i.AskQuestion(context.Background(), interaction.SensitiveWriteQuestion("keep these 2 parts?", detail)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "\n    node_modules/a  1 file\n    node_modules/b  2 files\n") {
+		t.Errorf("%q", out.String())
+	}
+	out.Reset()
+	if _, _, err := i.ConfirmSensitive("write run.sh", detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "    1 node_modules/a") {
+		t.Errorf("%q", out.String())
+	}
+}
 
 // TestHostCommandPrompt: no "all" is offered or accepted, and /yes does not
 // answer.
