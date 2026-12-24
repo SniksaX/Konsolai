@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 // MaxFolderFiles is the most files KeepLeftovers copies one by one from a top
@@ -169,12 +171,22 @@ func PackageGroups(list []Entry, p Packages) (groups []Group, rest []Entry) {
 	}
 	if len(other.Entries) > 0 {
 		var names []string
-		for i, o := range p.Others {
-			if i == 3 {
-				names = append(names, fmt.Sprintf("and %d more", len(p.Others)-i))
-				break
+		programs := 0
+		for _, o := range p.Others {
+			if safety.InstalledProgram(o.Path) {
+				programs++
+			} else {
+				names = append(names, ShownName(o.Path))
 			}
-			names = append(names, ShownName(o.Path))
+		}
+		if n := len(names); n > 3 {
+			names = append(names[:3], fmt.Sprintf("and %d more", n-3))
+		}
+		if programs > 0 {
+			names = append(names, Count(programs, "program"))
+		}
+		for _, l := range p.OtherLocks {
+			names = append(names, ShownName(l.Path))
 		}
 		other.Label = "Other parts of the installed packages: " + strings.Join(names, ", ") + ", " + Count(other.Files, "file")
 		_, detail := p.Question()
