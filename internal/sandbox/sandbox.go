@@ -179,6 +179,12 @@ type Layer interface {
 	// before this layer was opened. Nothing it writes stays. moved lists the
 	// project files that changed while it ran.
 	Recheck(ctx context.Context, c Check) (out Outcome, moved []string, err error)
+	// Save copies what waits into memory, for a layer that gets lost. last is
+	// the copy before, or nil; it saves reading files again.
+	Save(ctx context.Context, last Saved) (Saved, error)
+	// Restore puts a copy into this fresh layer. A file that changed in the
+	// project since is a conflict, as before.
+	Restore(ctx context.Context, s Saved) error
 	// Leftovers lists the changed files outside the plan. A new folder that
 	// git ignores is one entry.
 	Leftovers(ctx context.Context) ([]Entry, error)
@@ -211,6 +217,13 @@ type File struct {
 	Mode   os.FileMode
 	// Path is where the staged file lies until the next command runs.
 	Path string
+}
+
+// Saved is a copy of what waited in a layer.
+type Saved interface {
+	Len() int
+	// Left are files that did not fit.
+	Left() []string
 }
 
 // Preview is everything that waits in a layer, ready to be shown.
