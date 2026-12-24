@@ -344,6 +344,20 @@ function numberedPreview(detail: string): string {
     .join("\n");
 }
 
+/**
+ * splitCommand takes the marked command out of the detail of a host_command
+ * question. command is null when the detail is the command alone.
+ */
+function splitCommand(detail: string): { readonly lists: string; readonly command: string | null } {
+  const lines = detail.split("\n");
+  const at = lines.indexOf("Command:");
+  const marked = lines.slice(at + 1);
+  if (at < 0 || marked.length === 0 || !marked.every((line) => line.startsWith("  | "))) {
+    return { lists: detail, command: null };
+  }
+  return { lists: lines.slice(0, at).join("\n"), command: marked.map((line) => line.slice(4)).join("\n") };
+}
+
 function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
   if (kind === "remote_confirm") {
     return [
@@ -657,6 +671,20 @@ function KeepFilesCard({
 /** More files than this start folded, so that the buttons stay near. */
 const OPEN_DIFFS = 5;
 
+/** DiffFiles shows the diffs of a question, one per file. */
+function DiffFiles({ files }: { readonly files: ReturnType<typeof splitDiffs> }): React.ReactElement {
+  return (
+    <>
+      {files.map((file, index) => (
+        <details key={`${index}-${file.path}`} className="review-file" open={files.length <= OPEN_DIFFS}>
+          <summary>{file.path}</summary>
+          <DiffBlock diff={file.diff} path={file.path} />
+        </details>
+      ))}
+    </>
+  );
+}
+
 /**
  * ReviewCard is the one question at the end of a turn that worked first: what
  * changed, what the last check said, and what happens now.
@@ -700,12 +728,7 @@ function ReviewCard({
           <CollapsibleText text={safe.detail} label="check and files" bodyClassName="card__detail card__detail--scroll" maxLines={60} maxChars={16000} />
         </div>
       ) : null}
-      {files.map((file, index) => (
-        <details key={`${index}-${file.path}`} className="review-file" open={files.length <= OPEN_DIFFS}>
-          <summary>{file.path}</summary>
-          <DiffBlock diff={file.diff} path={file.path} />
-        </details>
-      ))}
+      <DiffFiles files={files} />
       <p className="card__note">
         <IconWarning /> Nothing is in your project yet. This question is never answered automatically, even with approve-all.
       </p>
@@ -847,6 +870,8 @@ function QuestionCard({
     kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write";
+  const { lists, command } = kind === "host_command" ? splitCommand(detail) : { lists: detail, command: null };
+  const diff = kind === "host_command" ? safeText(safe.diff) : "";
   return (
     <section className="card card--question card--pending" role="group" aria-label={tag} aria-busy={answering}>
       <p className="card__waiting" role="status">
@@ -920,14 +945,22 @@ function QuestionCard({
           </ul>
         </div>
       ) : null}
-      {isDiff ? (
-        <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
-      ) : detail.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
+      {command !== null ? (
         <div className="question-preview">
-          <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
-          <CollapsibleText text={numbered ? numberedPreview(detail) : detail} label="preview" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} />
+          <span className="question-preview__label muted">Command</span>
+          <CollapsibleText text={command} label="command" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} />
         </div>
       ) : null}
+      {isDiff ? (
+        <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
+      ) : lists.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
+        <div className="question-preview">
+          <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
+          {/* Without a diff the lists could be lines of a command that imitates the mark, so they start open. */}
+          <CollapsibleText text={numbered ? numberedPreview(lists) : lists} label="preview" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} defaultOpen={command !== null && diff.length === 0} />
+        </div>
+      ) : null}
+      {kind === "host_command" ? <DiffFiles files={splitDiffs(diff)} /> : null}
       {localService ? (
         <p className="card__note">
           <IconInfo /> This is a service running on this machine; no project data leaves it.
