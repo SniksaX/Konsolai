@@ -492,7 +492,9 @@ func InstallNote(cmd string) string {
 				continue
 			}
 			switch verb {
-			case "install", "add", "i":
+			case "install", "add", "i", "ci", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "ic", "clean-install", "install-clean", "isntall-clean",
+				"install-test", "it", "install-ci-test", "cit", "clean-install-test", "sit", "update", "up", "upgrade", "udpate", "rebuild", "rb", "link", "ln", "dedupe", "ddp",
+				"pack", "publish":
 				return "this can run package lifecycle scripts"
 			}
 		case "pip", "pip3":
