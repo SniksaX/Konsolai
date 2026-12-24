@@ -23,7 +23,7 @@ import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsS
 import { createLiveState, planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, turnOutcomeLabel } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
-import { CHANGE_TEXT_MAX, groupNumbers } from "../answer";
+import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
 import { parseUnifiedDiff, splitDiffs } from "../diff";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { shouldStickToBottom } from "../layout";
@@ -657,9 +657,6 @@ function KeepFilesCard({
 /** More files than this start folded, so that the buttons stay near. */
 const OPEN_DIFFS = 5;
 
-/** What was typed at one review question, while another view hides the card. */
-let reviewDraft = { id: "", typing: false, text: "" };
-
 /**
  * ReviewCard is the one question at the end of a turn that worked first: what
  * changed, what the last check said, and what happens now.
@@ -675,10 +672,10 @@ function ReviewCard({
 }): React.ReactElement {
   const safe = readQuestionLoose(question);
   const id = question.question_id;
-  const [typing, setTyping] = React.useState(reviewDraft.id === id && reviewDraft.typing);
-  const [draft, setDraft] = React.useState(reviewDraft.id === id ? reviewDraft.text : "");
+  const [typing, setTyping] = React.useState(() => reviewDraft(id).typing);
+  const [draft, setDraft] = React.useState(() => reviewDraft(id).text);
   React.useEffect(() => {
-    reviewDraft = { id, typing, text: draft };
+    keepReviewDraft(id, { typing, text: draft });
   }, [id, typing, draft]);
   const field = React.useRef<HTMLTextAreaElement>(null);
   React.useEffect(() => {
