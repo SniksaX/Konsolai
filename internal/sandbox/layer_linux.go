@@ -88,8 +88,11 @@ type layer struct {
 	brought map[string]origin
 	// installs are the plain installs of the turn, as the user saw them.
 	// restored says that this layer began with a saved copy.
-	installs []string
+	installs []installRun
 	restored bool
+	// tracked are the folders of packages that git was asked about, and whether
+	// it tracks a file in them.
+	tracked map[string]bool
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
