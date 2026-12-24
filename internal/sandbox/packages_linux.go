@@ -21,8 +21,8 @@ import (
 // It is made from one state of the layer: the same Mark gives the same one.
 type sorting struct {
 	l *layer
-	// waits has every staged path in such a folder, and the lock files that an
-	// install left.
+	// waits has every staged path in such a folder, and the lock files that a
+	// command with network left.
 	waits map[string]Waiting
 	units map[string]*unit
 	// online are the files of tool caches that a command with network left, and
@@ -135,7 +135,7 @@ func (l *layer) sortPackages(ctx context.Context, c Changes) *sorting {
 			s.online[cache] = true
 		}
 		if l.top(w.Path) == "" {
-			if safety.DependencyFolder(w.Path) == "" && w.Kind != Deleted && l.installOf(w.Path, w.stamp) > 0 {
+			if safety.DependencyFolder(w.Path) == "" && w.Kind != Deleted && (l.installOf(w.Path, w.stamp) > 0 || safety.IsPackageLock(path.Base(w.Path)) && l.isOnline(w.Path, w.stamp)) {
 				s.waits[w.Path] = w
 			}
 			continue
@@ -396,9 +396,18 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 		top := s.l.top(e.Path)
 		id := s.l.installOf(w.Path, w.stamp)
 		if top == "" {
-			if _, hidden := in(e.Path); !hidden {
+			if _, hidden := in(e.Path); hidden {
+				continue
+			}
+			lock := s.lock(e.Path)
+			switch {
+			case id > 0:
 				s.part[e.Path] = id
-				install(id).Locks = append(install(id).Locks, s.lock(e.Path))
+				install(id).Locks = append(install(id).Locks, lock)
+			case !lock.Asks:
+				s.part[e.Path] = others
+				s.OtherLocks = append(s.OtherLocks, lock)
+				fmt.Fprintf(sum, "%q %v\n", e.Path, w.stamp)
 			}
 			continue
 		}
@@ -508,7 +517,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 	return nil
 }
 
-// lock describes the lock file that an install left.
+// lock describes the lock file that a command with network left.
 func (s *sorting) lock(rel string) LockFile {
 	before, _ := readSmall(filepath.Join(s.l.turn.Project, rel))
 	after, _ := readSmall(filepath.Join(s.l.dir, "up", rel))
@@ -516,7 +525,7 @@ func (s *sorting) lock(rel string) LockFile {
 	return LockFile{Path: rel, Text: text, Asks: why != ""}
 }
 
-// readLock says what a lock file of an install holds, and why it needs a yes of
+// readLock says what a lock file of a command with network holds, and why it needs a yes of
 // its own. show is then what the user must see.
 func (l *layer) readLock(rel string, before, after []byte) (text, why, show string) {
 	if !safety.IsPackageLock(path.Base(rel)) {
