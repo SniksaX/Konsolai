@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,17 +90,17 @@ func TestNetworkResultsReachTheTurn(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		files := map[string]string{"go.sum": "old\n", "both/real": "r\n", "gone/a": "a\n", "gone/b": "b\n", "swap/a": "a\n", "swap/b": "b\n", "f": "f\n", "dead": "d\n", "back": "b\n"}
 		b := newBox(t, e, files, "go.sum")
-		b.run(`mkdir out dep; echo 1 > out/bin; echo 1 > dep/old; echo 1 > both/staged; echo 1 > f; rm -r gone; rm back; echo t > /tmp/mine; mkdir /tmp/d ~/.c; echo t > /tmp/d/mine; echo h > ~/.c/mine`)
-		b.runCmd(Command{Network: true, Line: `echo new > go.sum; mkdir -p dep/sub out; echo 2 > dep/sub/x; echo 2 > out/net; echo 2 > both/net; echo 2 > gone/a; rm -r swap; mkdir swap; echo 2 > swap/a; echo 2 > f; rm dead; echo 2 >> back
+		b.run(`mkdir out dep; echo 1 > out/bin; echo 1 > dep/old; echo 1 > both/staged; rm -r gone; echo t > /tmp/mine; mkdir /tmp/d ~/.c; echo t > /tmp/d/mine; echo h > ~/.c/mine`)
+		b.runCmd(Command{Network: true, Line: `echo new > go.sum; mkdir -p dep/sub out; echo 2 > dep/sub/x; echo 2 > out/net; echo 2 > both/net; echo 2 > gone/c; rm -r swap; mkdir swap; echo 2 > swap/a; echo 2 > f; rm dead; echo 2 >> back
 ln -s sub dep/link; echo t > /tmp/net; mkdir /tmp/d ~/.c; echo t > /tmp/d/net; echo h > ~/.c/net`})
 		want(t, "kept", kept(b.keep()), "go.sum")
 		want(t, "go.sum", b.read("go.sum"), "new\n")
-		out, _ := b.run(`export LC_ALL=C; find . -type f | sort | tr '\n' ' '; echo; cat f dep/link/x gone/a swap/a back; ls dead; ls /tmp /tmp/d ~/.c | grep -v sandbox-test | tr '\n' ' '`)
-		want(t, "view", out, "./back ./both/net ./both/real ./both/staged ./dep/old ./dep/sub/x ./f ./go.sum ./gone/a ./out/bin ./out/net ./swap/a \n"+
+		out, _ := b.run(`export LC_ALL=C; find . -type f | sort | tr '\n' ' '; echo; cat f dep/link/x gone/c swap/a back; ls dead; ls /tmp /tmp/d ~/.c | grep -v sandbox-test | tr '\n' ' '`)
+		want(t, "view", out, "./back ./both/net ./both/real ./both/staged ./dep/old ./dep/sub/x ./f ./go.sum ./gone/c ./out/bin ./out/net ./swap/a \n"+
 			"2\n2\n2\n2\nb\n2\nls: cannot access 'dead': No such file or directory\n"+
 			boxHome+"/.c: mine net  /tmp: d mine net  /tmp/d: mine net ")
 		left := b.leftovers()
-		for p, k := range map[string]Kind{"dead": Deleted, "gone/b": Deleted, "gone/a": Changed, "swap/b": Deleted, "swap/a": Changed, "out/net": Added, "dep/link": Linked, "back": Changed} {
+		for p, k := range map[string]Kind{"dead": Deleted, "gone/b": Deleted, "gone/a": Deleted, "gone/c": Added, "swap/b": Deleted, "swap/a": Changed, "out/net": Added, "dep/link": Linked, "back": Changed} {
 			if left[p].Kind != k {
 				t.Errorf("%s: %+v", p, left[p])
 			}
@@ -107,6 +108,80 @@ ln -s sub dep/link; echo t > /tmp/net; mkdir /tmp/d ~/.c; echo t > /tmp/d/net; e
 		rep := b.keepLeft(nil, "dead", "gone", "swap", "out", "dep", "back", "f", "both")
 		want(t, "refused", refused(rep), "")
 		want(t, "real", b.read("out/bin")+b.read("out/net")+b.read("dep/link/x")+b.read("back"), "1\n2\n2\nb\n2\n")
+	})
+}
+
+// TestNetworkCommandKeepsDrafts: a command with network sees only the project.
+// What it writes there must not replace a file that waits in the layer.
+func TestNetworkCommandKeepsDrafts(t *testing.T) {
+	files := map[string]string{"package.json": "base\n", "d/a": "a\n", "d/b": "b\n", "gone": "g\n", "l": "l\n"}
+	for name, c := range map[string]struct{ first, net, lost, check, view string }{
+		"install":         {"echo draft >> package.json", "echo dep >> package.json", "package.json", "cat package.json", "base\ndraft\n"},
+		"new file":        {"echo draft > new", "echo net > new", "new", "cat new", "draft\n"},
+		"delete":          {"echo draft > d/a", "rm -r d", "d/a", "cat d/a", "draft\n"},
+		"folder again":    {"echo draft > d/c", "rm -r d; mkdir d; echo n > d/n", "d/c", "cat d/c; ls d", "draft\na\nb\nc\n"},
+		"deleted before":  {"rm gone", "echo net > gone", "gone", "ls gone 2>&1 | wc -l; ls", "1\nd\nl\npackage.json\n"},
+		"mode":            {"chmod +x l", "echo x >> l", "l", "test -x l; echo $?; cat l", "0\nl\n"},
+		"link":            {"ln -s d s", "ln -s l s", "s", "readlink s", "d\n"},
+		"folder and file": {"mkdir n; echo draft > n/x", "echo net > n", "n/x", "cat n/x", "draft\n"},
+		"file and folder": {"echo draft > n", "mkdir n; echo net > n/x", "n", "cat n", "draft\n"},
+		// None of these loses anything.
+		"same text":    {"echo same > new", "echo same > new", "", "cat new", "same\n"},
+		"both deleted": {"rm gone", "rm gone", "", "ls", "d\nl\npackage.json\n"},
+		"untouched":    {"cat l > l2; mv l2 l", "echo net > l", "", "cat l", "net\n"},
+		"git":          {"git init -q; git status -s >/dev/null", "git init -q", "", "echo ok", "ok\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onEachParallel(t, func(t *testing.T, e *engine) {
+				b := newBox(t, e, files)
+				b.run(c.first)
+				_, err := b.l.Run(context.Background(), Command{Line: c.net + "; echo x > also", Network: true})
+				if wanted := c.lost != ""; errors.Is(err, ErrDrafts) != wanted || !wanted && err != nil {
+					t.Fatalf("lost %q: %v", c.lost, err)
+				}
+				if c.lost != "" {
+					want(t, "message", err.Error(), ErrDrafts.Error()+": "+c.lost)
+					// All or nothing: half of an install helps nobody.
+					if _, code := b.run("ls also"); code == 0 {
+						t.Error("another file of the command was taken")
+					}
+				} else {
+					b.run("rm also")
+				}
+				out, _ := b.run(c.check)
+				want(t, "view", out, c.view)
+			})
+		})
+	}
+}
+
+// TestSecondDownloadReplacesTheFirst: only new files that nothing else touched.
+func TestSecondDownloadReplacesTheFirst(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newBox(t, e, map[string]string{"real": "r\n"})
+		get := func(text string) ([]string, error) {
+			o, err := b.l.Run(context.Background(), Command{Line: "mkdir -p out; echo " + text + " > out/data; echo " + text + " > one", Network: true})
+			return o.Replaced, err
+		}
+		for i, text := range []string{"1", "2"} {
+			replaced, err := get(text)
+			if err != nil || len(replaced) != 2*i {
+				t.Fatalf("%q %v", replaced, err)
+			}
+		}
+		out, _ := b.run("cat out/data one; echo mine >> out/data")
+		want(t, "view", out, "2\n2\n")
+		if _, err := get("3"); err == nil || !strings.HasSuffix(err.Error(), ": out/data") {
+			t.Errorf("an offline command's work was replaced: %v", err)
+		}
+		// A file of the project is work, whoever changed it: this is how a second
+		// install would lose the first.
+		b.runCmd(Command{Line: "echo a >> real", Network: true})
+		if _, err := b.l.Run(context.Background(), Command{Line: "echo b >> real", Network: true}); !errors.Is(err, ErrDrafts) {
+			t.Errorf("%v", err)
+		}
+		out, _ = b.run("cat real")
+		want(t, "real", out, "r\na\n")
 	})
 }
 
