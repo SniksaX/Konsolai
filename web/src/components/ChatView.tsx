@@ -869,7 +869,7 @@ function QuestionCard({
   const matchedPlan =
     kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
-  const numbered = kind === "sensitive_write";
+  const numbered = kind === "sensitive_write" && safe.plain !== true;
   const { lists, command } = kind === "host_command" ? splitCommand(detail) : { lists: detail, command: null };
   const diff = kind === "host_command" ? safeText(safe.diff) : "";
   return (
