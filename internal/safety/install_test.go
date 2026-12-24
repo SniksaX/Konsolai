@@ -8,7 +8,8 @@ import (
 
 func TestPlainInstall(t *testing.T) {
 	for _, cmd := range []string{
-		"npm install --save-dev vitest", " npm i -D 'vitest@^1' @types/node 2>&1 ", "npm ci", "npm uninstall x", "npm install --omit=dev", "npm install --registry https://npm.example.test x",
+		"npm install --save-dev vitest", " npm i -D 'vitest@^1' @types/node 2>&1 ", "npm ci", "npm uninstall x", "npm install --omit=dev",
+		"npm install --save-dev vitest 2>&1 | tail -20", "npm install x | tail -n 5", "npm install x 2>&1|tail -5 ", "npm install --registry https://npm.example.test x",
 		"npm install git+https://git.example.test/a/b.git", "npm install owner/repository", "npm install https://example.test/a.tgz", // the lock file shows these
 		"pnpm add x", "yarn", "yarn --frozen-lockfile", "yarn add -D x", "bun add x", "pip install -r requirements.txt", "python3 -m pip install requests==2.0", "uv sync", "uv add x", "poetry add x", "composer require a/b",
 	} {
@@ -17,7 +18,10 @@ func TestPlainInstall(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{
-		"", "npm", "npm run build", "npm exec x", "npx x", "npm install x && node y.js", "npm install x; true", "npm install x | tee log", "npm install x > log", "npm install x &", "(npm install x)",
+		"", "npm", "npm run build", "npm exec x", "npx x", "npm install x && node y.js", "npm install x; true", "npm install x | tee log",
+		"npm install x | tail -5; true", "npm install x | tail -5 || true", "npm install x | tail -f", "npm install x | tail file", "npm install x | tail -5 file", "npm install x | head -5", "npm install x | tail -5 | cat", "npm install x | cat | tail -5",
+		"npm install x |& tail -5", "npm install x || tail -5", "npm install x | tail", "npm install x | tail -5 && node y.js", "npm install x | tail -5 &&", "npm install 'x | tail -5", "npm install x # | tail -5", "npm install x \\| tail -5", "npm install x >| tail -5",
+		"node y.js | tail -5", "| tail -5", "npm install x > log", "npm install x &", "(npm install x)",
 		"npm install $X", "npm install \"$(cat x)\"", "npm install `cat x`", "npm install x\nnode y.js", "X=1 npm install x", "cd web && npm install", "env npm install x", "sudo npm install x", "./npm install x",
 		"npm --prefix web install x", "npm install --prefix ../x y", "npm install -g x", "npm install --script-shell ./x.sh y", "npm install --userconfig x y", "npm install --node-options=--require=./x.js y", "npm install --registry",
 		"npm install ./local", "npm install ../x", "npm install /tmp/x", "npm install ~/x", "npm install x.tgz", "npm install x@file:../x", "npm install file:x", "npm link x", "npm install x*", "npm install {a,b}", "npm install # x",
