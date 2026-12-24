@@ -43,7 +43,7 @@ Inside the sandbox a command has no network, not even localhost, a private home 
 | Uses a path outside the project, or a tool that works with your services or keys (`docker`, `ssh`, `gh`) | Outside the sandbox, with your full access |
 | Any command, when no sandbox can start | Outside the sandbox, with your full access |
 
-A yes counts for one command. "All", the plan, `--yes` and "Don't ask" never give it. A command with network sees the real project, not the unplanned files that earlier commands left in the layer, and offline commands cannot write to the caches it uses. Before Linux 6.12 the kernel cannot close the desktop's sockets to such a command; the question then says that it could type into your other windows.
+A yes counts for one command. "All", the plan, `--yes` and "Don't ask" never give it. A command with network sees the real project, not the files that wait in the layer. It is refused before it starts when it names such a file or its package manager would read one, and when it writes one anyway, nothing it wrote is taken. Offline commands cannot write to the caches it uses. Before Linux 6.12 the kernel cannot close the desktop's sockets to such a command; the question then says that it could type into your other windows.
 
 Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a question when every part of the line is on the read-only list. They use system programs that only root can change, and a clean environment.
 
