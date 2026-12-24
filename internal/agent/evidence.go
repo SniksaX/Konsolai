@@ -81,7 +81,13 @@ func lastLines(output string) string {
 
 // key says which runs are the same command. In another folder it is another one.
 func (r commandRun) key() string {
-	return r.run.Place + "\x00" + r.run.Folder + "\x00" + strings.Join(strings.Fields(r.cmd), " ")
+	return r.run.Place + "\x00" + r.checkKey()
+}
+
+// checkKey says which runs are the same check. A later run with network replaces
+// one without it.
+func (r commandRun) checkKey() string {
+	return r.run.Folder + "\x00" + strings.Join(strings.Fields(r.cmd), " ")
 }
 
 // where is what a list adds to the command.
@@ -125,10 +131,10 @@ func turnCheck(runs []commandRun, named string) (commandRun, bool) {
 	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		if !r.check || seen[r.key()] {
+		if !r.check || seen[r.checkKey()] {
 			continue
 		}
-		seen[r.key()] = true
+		seen[r.checkKey()] = true
 		if !found {
 			last, found = r, true
 		}
