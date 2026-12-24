@@ -97,10 +97,9 @@ func (pr proposal) otherLinks() (n int) {
 	return n
 }
 
-// size counts what is kept, for the title and the note. A folder is never one
+// sizes count what is kept, for the title and the note. A folder is never one
 // file. lines are those of the diffs, or "".
-func (pr proposal) size(lines string) string {
-	var parts []string
+func (pr proposal) sizes(lines string) (parts []string) {
 	if n := len(pr.files()); n > 0 {
 		parts = append(parts, files(n)+lines)
 	}
@@ -120,13 +119,18 @@ func (pr proposal) size(lines string) string {
 	} else if n := pr.locks(); n > 0 {
 		parts = append(parts, sandbox.Count(n, "lock file"))
 	}
-	switch n := len(parts); n {
+	return parts
+}
+
+// size is sizes as words.
+func (pr proposal) size(lines string) string {
+	switch parts := pr.sizes(lines); len(parts) {
 	case 0:
 		return "no file"
 	case 1:
 		return parts[0]
 	default:
-		return strings.Join(parts[:n-1], ", ") + " and " + parts[n-1]
+		return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 	}
 }
 
@@ -207,7 +211,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 		if err == nil {
 			pr, err = cfg.askSingly(ctx, rec, c, p)
 		}
-		var check string
+		var check checked
 		if err == nil {
 			check, err = cfg.checkAgain(ctx, c, pr)
 		}
@@ -579,20 +583,32 @@ func names(pr proposal) string {
 	return strings.Join(list, ", ")
 }
 
+// checked is what the question says about the check: the text and its facts.
+// facts is nil when nothing was tested, and the text then says why.
+type checked struct {
+	text  string
+	facts *interaction.ReviewCheck
+}
+
 // checkAgain runs the turn's check on the chosen files and nothing else, and
 // returns what the question says about it.
-func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string, error) {
+func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checked, error) {
 	if len(pr.p.Conflicts) > 0 {
-		return "", nil
+		return checked{}, nil
 	}
 	if why := cfg.Box.Lost(); why != "" {
 		c.st.Check, c.st.LastCheck = "sandbox lost", nil
-		return "Not tested: these are the files from before the command that lost the sandbox.", nil
+		return checked{text: "Not tested: these are the files from before the command that lost the sandbox."}, nil
 	}
 	var b strings.Builder
+	facts := &interaction.ReviewCheck{}
+	note := func(indent, sentence string) {
+		b.WriteString(indent + sentence + "\n")
+		facts.Notes = append(facts.Notes, sentence)
+	}
 	named := cfg.namedCheck(c.state.check)
 	if named.missing(c.state.runs) {
-		b.WriteString("The model named a check that did not run in this turn, or not to its end: " + oneLine(named.text) + "\n")
+		note("", "The model named a check that did not run in this turn, or not to its end: "+oneLine(named.text))
 	}
 	ran := func(which func(commandRun) bool) bool {
 		return slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return (r.check || r.unclear) && which(r) })
@@ -614,16 +630,21 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		default:
 			b.WriteString("Not tested since the last edit: no test, build or script ran in this turn.")
 		}
-		return b.String(), nil
+		return checked{text: b.String()}, nil
 	}
 	if more {
-		b.WriteString("What ran with network is no check: it also saw files that are not kept.\n")
+		note("", "What ran with network is no check: it also saw files that are not kept.")
 	}
+	facts.Command, facts.Folder, facts.Result = wholeLine(run.cmd), run.folder, interaction.CheckUnclear
 	show := func(exit int, output, what string) {
 		if exit != 0 || !strings.HasPrefix(what, "passed") {
 			what += fmt.Sprintf(", exit %d", exit)
 		}
-		cmd, in := wholeLine(run.cmd), run.where()
+		facts.Exit, facts.Text, facts.Output = exit, what, sandbox.Visible(sandbox.NoColors(output))
+		if exit != 0 && !run.unclear {
+			facts.Result = interaction.CheckFailed
+		}
+		cmd, in := facts.Command, run.where()
 		if in == "" && !strings.ContainsAny(cmd, "#\"'") && !strings.Contains(cmd, ": ") && len(cmd) <= 120 {
 			b.WriteString("  " + cmd + ": " + what + "\n")
 		} else {
@@ -638,8 +659,8 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 			b.WriteString(quoted(output))
 		}
 	}
-	earlier := func(why string) string {
-		c.st.Check = "not rechecked"
+	earlier := func(why string) checked {
+		c.st.Check, facts.Why = "not rechecked", why
 		b.WriteString("Check, not rechecked: " + why + ".\n")
 		what := "in the sandbox, during the work"
 		switch run.run.Place {
@@ -659,12 +680,12 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 		show(run.exit, run.output, what)
 		if pr.leftOut() {
 			c.st.LastCheck = nil // nobody knows how it ends without them
-			b.WriteString("  It also saw files that are not kept.\n")
+			note("  ", "It also saw files that are not kept.")
 		}
 		if run.mark != pr.p.Mark {
-			b.WriteString("  Not tested since the last edit: files changed after it.\n")
+			note("  ", "Not tested since the last edit: files changed after it.")
 		}
-		return strings.TrimSuffix(b.String(), "\n")
+		return checked{strings.TrimSuffix(b.String(), "\n"), facts}
 	}
 	switch {
 	case run.unclear:
@@ -717,7 +738,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	skip := <-skipped
 	switch {
 	case ctx.Err() != nil:
-		return "", ctx.Err()
+		return checked{}, ctx.Err()
 	case err != nil && skip:
 		return earlier("you skipped it"), nil
 	case err != nil && timedOut:
@@ -736,26 +757,33 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (string
 	if cut && res.ExitCode == 0 {
 		c.st.LastCheck = nil // it can have run no test
 	}
+	facts.Again, facts.Millis = true, took.Milliseconds()
 	if len(check.Stays) > 0 {
-		b.WriteString("Check, run again on exactly these files, and with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied:\n")
+		with := "with the new packages in " + sandbox.StayPaths(pr.p.Stays) + ", which are not copied"
+		b.WriteString("Check, run again on exactly these files, and " + with + ":\n")
+		facts.Notes = append(facts.Notes, "It ran "+with+".")
 	} else {
 		b.WriteString("Check, run again on exactly these files:\n")
 	}
-	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", checked(res.ExitCode, noTests, run.toFile, cut), took.Seconds()))
+	how := howEnded(res.ExitCode, noTests, run.toFile, cut)
+	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", how, took.Seconds()))
+	if how == interaction.CheckPassed {
+		facts.Result = how
+	}
 	if res.ExitCode != 0 && run.exit == 0 {
 		before := "passed"
 		if run.noTests || run.toFile || run.cut {
 			before = "ended with exit 0"
 		}
-		b.WriteString("  It " + before + " during the work. It may need something that is not part of these changes, such as a file in /tmp.\n")
+		note("  ", "It "+before+" during the work. It may need something that is not part of these changes, such as a file in /tmp.")
 		if slices.ContainsFunc(c.state.runs, func(r commandRun) bool { return r.run.Place == tools.WithNetwork }) {
-			b.WriteString("  What this turn downloaded is not part of this check either.\n")
+			note("  ", "What this turn downloaded is not part of this check either.")
 		}
 	}
 	if len(moved) > 0 {
-		b.WriteString("  Your project changed during the check: " + shortList(moved) + "\n")
+		note("  ", "Your project changed during the check: "+shortList(moved))
 	}
-	return strings.TrimSuffix(b.String(), "\n"), nil
+	return checked{strings.TrimSuffix(b.String(), "\n"), facts}, nil
 }
 
 // quoted marks every line as output, so that it cannot pass for a line of
@@ -802,9 +830,14 @@ func (t *tail) String() string {
 	return strings.ToValidUTF8(string(t.b), "?")
 }
 
-// lastQuestion builds the one question about all changes. Its text shows the
-// real content, so it goes to the user only.
-func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem string, goOn bool) interaction.Question {
+// lastQuestion builds the one question about all changes, as text and as facts
+// for a frontend that draws them. Whatever the text says is a fact too. Both
+// show the real content, so they go to the user only.
+func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, problem string, goOn bool) interaction.Question {
+	facts := &interaction.Review{Stopped: sandbox.VisibleName(reason), Problem: problem, Check: check.facts, Packages: pr.packages(), Size: pr.sizes("")}
+	if check.facts == nil {
+		facts.NotTested = check.text
+	}
 	var b, diffs strings.Builder
 	part := func(title string, lines []string) {
 		if len(lines) == 0 {
@@ -823,103 +856,136 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 	if problem != "" {
 		line("Nothing was copied: " + problem)
 	}
-	line(check)
+	line(check.text)
 
 	shown := map[string]bool{}
 	for _, h := range pr.shown {
 		shown[h.Path] = true
 		diffs.WriteString(withHeader(h))
 	}
-	var tests, steers, plain []string
-	added, removed := 0, 0
+	type shownFile struct {
+		text string
+		fact interaction.ReviewFile
+	}
+	var tests, steers, plain []shownFile
 	for _, h := range pr.files() {
-		plus, minus := diffCount(h.Diff)
-		added, removed = added+plus, removed+minus
-		text := fmt.Sprintf("%-8s %s  +%d -%d", changeKind(h.Change), sandbox.ShownName(h.Path), plus, minus)
+		f := interaction.ReviewFile{Path: sandbox.ShownName(h.Path), Kind: changeKind(h.Change), Test: safety.IsTestFile(h.Path), Why: sandbox.VisibleName(h.Reason)}
+		f.Added, f.Removed = diffCount(h.Diff)
+		facts.Added, facts.Removed = facts.Added+f.Added, facts.Removed+f.Removed
+		text := fmt.Sprintf("%-8s %s  +%d -%d", f.Kind, f.Path, f.Added, f.Removed)
 		switch {
 		case h.Reason != "" && c.yes[h.Path] == seenAs(h):
+			f.Approved = true
 			text += "  (you approved it)"
 		case h.Reason != "":
 			text += "  (" + h.Reason + "; it needs a yes of its own)"
 		case !shown[h.Path] && len(pr.p.Conflicts) == 0:
+			f.Approved, f.Hidden = true, "you approved its diff"
 			text += "  (you approved its diff)"
 		}
-		test := safety.IsTestFile(h.Path)
-		if test {
+		if f.Test {
 			text += "  (test file)"
 		}
 		steer := safety.SteersLater(h.Path) || strings.HasPrefix(h.Diff, "new file mode") || strings.HasPrefix(h.Diff, "old mode")
-		if steer && h.Reason == "" {
+		if f.RunsLater = steer || h.Reason != ""; steer && h.Reason == "" {
 			text += "  (runs or steers something later)"
 		}
 		switch {
-		case h.Reason != "" || steer:
-			steers = append(steers, text)
-		case test:
-			tests = append(tests, text)
+		case f.RunsLater:
+			steers = append(steers, shownFile{text, f})
+		case f.Test:
+			tests = append(tests, shownFile{text, f})
 		default:
-			plain = append(plain, text)
+			plain = append(plain, shownFile{text, f})
 		}
 	}
 	for _, f := range pr.folders {
 		if !f.Packages {
-			steers = append(steers, fmt.Sprintf("%-8s %s  %s, not shown (you approved it)", "new", sandbox.ShownName(f.Path+"/"), files(f.Files)))
+			fact := interaction.ReviewFile{Path: sandbox.ShownName(f.Path + "/"), Kind: "new", Files: f.Files, Approved: true, RunsLater: true}
+			steers = append(steers, shownFile{fmt.Sprintf("%-8s %s  %s, not shown (you approved it)", "new", fact.Path, files(f.Files)), fact})
 		}
 	}
-	part("Files:", slices.Concat(plain, tests, steers))
+	var fileLines []string
+	for _, f := range slices.Concat(plain, tests, steers) {
+		fileLines, facts.Files = append(fileLines, f.text), append(facts.Files, f.fact)
+	}
+	part("Files:", fileLines)
 	offered := map[string]sandbox.Held{}
 	for _, h := range pr.offers {
 		offered[h.Path] = h
 	}
 	for _, in := range pr.installs {
-		part(in.Title()+":", installLines(in, offered))
+		lines, fact := installLines(in, offered)
+		part(in.Title()+":", lines)
+		facts.Installs = append(facts.Installs, fact)
 	}
-	part("Other parts of the installed packages, not shown (you approved them):", sandbox.Packages{Others: pr.others}.OtherLines(maxListed))
-	part("Left by another command with network, without the diff:", lockLines(pr.p.OtherLocks, offered))
+	others := sandbox.Packages{Others: pr.others}
+	part("Other parts of the installed packages, not shown (you approved them):", others.OtherLines(maxListed))
+	facts.Parts = partFacts(others)
+	locks, lockFacts := lockLines(pr.p.OtherLocks, offered)
+	part("Left by another command with network, without the diff:", locks)
+	facts.Locks = lockFacts
 	for _, s := range pr.p.Stays {
 		line(strings.Join(s.Lines(), "\n"))
+		facts.Stays = append(facts.Stays, interaction.ReviewStay{Path: sandbox.ShownName(s.Path), Why: sandbox.VisibleName(s.Why),
+			Text: strings.Join(strings.Fields(strings.Join(s.Lines(), " ")), " "), Command: sandbox.VisibleName(s.Run(pr.staged()))})
 	}
 	if len(pr.p.Stays) > 0 {
 		line("  To get the new packages, run this in the project after you keep the changes:\n    " + sandbox.ToRun(pr.p.Stays, pr.staged()))
 	}
 	line(pr.p.LeftOut())
+	for _, cache := range pr.p.Caches {
+		facts.LeftOut = append(facts.LeftOut, interaction.ReviewItem{Path: sandbox.ShownName(cache), Text: "tool cache"})
+	}
 	if n := pr.otherLinks(); n > 0 {
-		line("Among them: " + sandbox.LinksTo(n) + ".")
+		facts.Links = sandbox.LinksTo(n)
+		line("Among them: " + facts.Links + ".")
 	}
 	one := slices.DeleteFunc(slices.Clone(pr.out), func(r sandbox.Refusal) bool {
 		return slices.ContainsFunc(pr.noOthers, func(o sandbox.Package) bool { return o.Path == r.Path })
 	})
-	part("Not kept in any case:", append(sandbox.Packages{Others: pr.noOthers}.OtherLines(maxListed), refusals(append(one, pr.p.Refused...), maxListed)...))
+	noOthers, refused := sandbox.Packages{Others: pr.noOthers}, append(one, pr.p.Refused...)
+	part("Not kept in any case:", append(noOthers.OtherLines(maxListed), refusals(refused, maxListed)...))
+	facts.RefusedParts, facts.Refused = partFacts(noOthers), refusalFacts(refused)
 	part("Links to other packages in node_modules that are left out:", refusals(pr.noLinks, sandbox.MaxLinks))
-	cmds := func(wanted func(commandRun) bool) (out []string) {
-		runs := lastRuns(c.state.runs, wanted)
+	facts.LeftOut = append(facts.LeftOut, refusalFacts(pr.noLinks)...)
+	for _, rel := range pr.p.Conflicts {
+		facts.Conflicts = append(facts.Conflicts, sandbox.ShownName(rel))
+	}
+	cmds := func(partly bool) (out []string) {
+		runs := lastRuns(c.state.runs, func(r commandRun) bool { return r.onOldCode(pr.p.Mark) == partly })
 		for i, r := range runs {
+			more := ""
+			if pr.sawMore(r) {
+				more = "  (also files that are not kept)"
+			}
+			notes := r.where() + r.remark() + more
+			facts.Commands = append(facts.Commands, interaction.ReviewCommand{Command: oneLine(r.cmd), Place: placeWord(r.run.Place),
+				Exit: r.exit, NoExit: r.noExit, Note: strings.TrimSpace(notes), Partly: partly})
 			if i == 12 {
-				return append(out, fmt.Sprintf("and %d more", len(runs)-i))
+				out = append(out, fmt.Sprintf("and %d more", len(runs)-i))
+			}
+			if i >= 12 {
+				continue
 			}
 			exit := strconv.Itoa(r.exit)
 			if r.noExit {
 				exit = "?"
 			}
-			more := ""
-			if pr.sawMore(r) {
-				more = "  (also files that are not kept)"
-			}
 			text := fmt.Sprintf("exit %-3s %s", exit, oneLine(r.cmd))
 			// On a line of its own, because a comment in the command can look the same.
-			if notes := r.where() + r.remark() + more; notes != "" {
+			if notes != "" {
 				text += "\n         " + notes
 			}
 			out = append(out, text)
 		}
 		return out
 	}
-	old := func(r commandRun) bool { return r.onOldCode(pr.p.Mark) }
-	part("Commands of this turn, the last result of each:", cmds(func(r commandRun) bool { return !old(r) }))
-	part("With network or outside the sandbox, so without these changes or some of them. None of them is a check:", cmds(old))
+	part("Commands of this turn, the last result of each:", cmds(false))
+	part("With network or outside the sandbox, so without these changes or some of them. None of them is a check:", cmds(true))
 
 	n := len(pr.offers) + len(pr.folders)
-	size := pr.size(fmt.Sprintf(" (+%d -%d)", added, removed))
+	size := pr.size(fmt.Sprintf(" (+%d -%d)", facts.Added, facts.Removed))
 	title := "Keep these changes? " + size
 	choices := []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange}
 	switch {
@@ -936,28 +1002,63 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check, reason, problem str
 		choices = append(choices, interaction.ChoiceContinue)
 	}
 	choices = append(choices, interaction.ChoiceReject)
-	return interaction.ReviewQuestion(title, strings.TrimSuffix(b.String(), "\n"), diffs.String(), choices)
+	q := interaction.ReviewQuestion(title, strings.TrimSuffix(b.String(), "\n"), diffs.String(), choices)
+	q.Review = facts
+	return q
 }
 
-// installLines are the lines of one install. A lock file that is not kept is not
-// among them.
-func installLines(in sandbox.Installed, offered map[string]sandbox.Held) (out []string) {
+// placeWord is where a command ran, in the word that a frontend gets.
+func placeWord(place string) string {
+	switch place {
+	case tools.InSandbox:
+		return interaction.PlaceSealed
+	case tools.WithNetwork:
+		return interaction.PlaceNetwork
+	}
+	return interaction.PlaceHost
+}
+
+func partFacts(p sandbox.Packages) (out []interaction.ReviewParts) {
+	for _, o := range p.OtherParts() {
+		out = append(out, interaction.ReviewParts{Why: sandbox.VisibleName(o.Why), What: o.What, Names: o.Names})
+	}
+	return out
+}
+
+func refusalFacts(list []sandbox.Refusal) (out []interaction.ReviewItem) {
+	for _, r := range list {
+		out = append(out, interaction.ReviewItem{Path: sandbox.ShownName(r.Path), Text: sandbox.VisibleName(r.Reason)})
+	}
+	return out
+}
+
+// installLines are the lines of one install and its facts. A lock file that is
+// not kept is not among them.
+func installLines(in sandbox.Installed, offered map[string]sandbox.Held) (out []string, facts interaction.ReviewInstall) {
+	facts.Command = sandbox.VisibleName(in.Command)
 	for _, f := range in.Folders {
 		out = append(out, f.Lines()...)
+		facts.Packages, facts.Files, facts.Programs = facts.Packages+f.Packages, facts.Files+f.Files, facts.Programs+f.Programs
+		facts.Replaced, facts.Deleted = facts.Replaced+f.Replaced, facts.Deleted+f.Deleted
+		facts.Folders = append(facts.Folders, interaction.ReviewFolder{Path: sandbox.ShownName(f.Path), Packages: f.Packages,
+			Files: f.Files, Programs: f.Programs, Old: f.Old, Replaced: f.Replaced, Deleted: f.Deleted})
 	}
-	return append(out, lockLines(in.Locks, offered)...)
+	lines, locks := lockLines(in.Locks, offered)
+	facts.Lock = locks
+	return append(out, lines...), facts
 }
 
-func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held) (out []string) {
+func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held) (out []string, facts []interaction.ReviewItem) {
 	for _, l := range locks {
 		h, ok := offered[l.Path]
 		if !ok {
 			continue
 		}
-		text := sandbox.ShownName(l.Path)
+		fact := interaction.ReviewItem{Path: sandbox.ShownName(l.Path), Text: l.Text, Approved: l.Asks}
+		text := fact.Path
 		if strings.Contains(h.Diff, "@@") {
-			plus, minus := diffCount(h.Diff)
-			text += fmt.Sprintf("  +%d -%d", plus, minus)
+			fact.Added, fact.Removed = diffCount(h.Diff)
+			text += fmt.Sprintf("  +%d -%d", fact.Added, fact.Removed)
 		}
 		if l.Text != "" {
 			text += ", " + l.Text
@@ -965,9 +1066,9 @@ func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held) (out [
 		if l.Asks {
 			text += "  (you approved it)"
 		}
-		out = append(out, text)
+		out, facts = append(out, text), append(facts, fact)
 	}
-	return out
+	return out, facts
 }
 
 // withHeader names the file above a diff that does not do it itself, such as
@@ -1066,7 +1167,9 @@ func (cfg Config) keepProposal(ctx context.Context, rec Recorder, c *carry, pr p
 	if cfg.Git {
 		text += `; to commit them, send "commit these changes"`
 	}
-	cfg.say(text)
+	if cfg.Sink != nil {
+		cfg.Sink.Emit(event.Notice{Level: event.LevelInfo, Text: text, Kept: &event.Kept{Size: pr.sizes(""), Commit: cfg.Git}})
+	}
 	if len(pr.p.Stays) > 0 {
 		cfg.say(toRun(pr.p.Stays, pr.staged()))
 	}
