@@ -1,0 +1,2 @@
+[38;2;255;160;51m› [0mAdd vitest and write tests for slug.js. slug("Hello Big World") must give
+  "hello-big-world". If the tests fail, fix slug.js.
