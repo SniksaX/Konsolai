@@ -243,7 +243,7 @@ type sessionTap struct {
 }
 
 func (t *sessionTap) Message(ctx context.Context, m llm.Message) error {
-	if m.Role != llm.RoleSystem {
+	if m.Role != llm.RoleSystem || llm.IsOutcome(m) {
 		t.msgs = append(t.msgs, m)
 		if len(t.msgs) > 20 {
 			t.msgs = t.msgs[len(t.msgs)-20:]
