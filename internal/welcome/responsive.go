@@ -36,6 +36,10 @@ func Render(w io.Writer, d Data, layout string, width, height int) {
 		}
 		renderFrame(w, d, width, height)
 	default:
+		if ui.Look() {
+			writeLines(w, lookLines(ui.Current(), d, width, height), width)
+			return
+		}
 		renderSplit(w, d, width, height)
 	}
 }
