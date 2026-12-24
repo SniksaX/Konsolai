@@ -92,6 +92,7 @@ func TestToolCache(t *testing.T) {
 	for rel, want := range map[string]string{
 		"node_modules/.cache/pack/0.pack": "node_modules/.cache", "web/node_modules/.vite/deps/a.js": "web/node_modules/.vite",
 		".venv/lib/site-packages/a/__pycache__/b.pyc": ".venv/lib/site-packages/a/__pycache__",
+		"node_modules/.vitest-cache/x":                "node_modules/.vitest-cache",
 		"node_modules/.cache":                         "", "node_modules/a/i.js": "", ".cache/x": "", "src/__pycache__/a.pyc": "", "node_modules/.bin/tsc": "",
 	} {
 		if got := ToolCache(rel); got != want {
