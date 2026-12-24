@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
@@ -30,6 +32,50 @@ type sorting struct {
 	// part is the install of a path, or others.
 	part map[string]int
 	Packages
+}
+
+// installRun is a plain install of the turn. dir is its folder in the project, and
+// tops are the folders of packages that it changed.
+type installRun struct {
+	PlainInstall
+	dir  string
+	tops map[string]bool
+}
+
+// top is the folder of installed packages that holds rel, or "". One in which git
+// tracks a file is like any other folder of the project.
+func (l *layer) top(rel string) string {
+	if top := safety.DependencyFolder(rel); !l.tracked[top] {
+		return top
+	}
+	return ""
+}
+
+// toolCache is safety.ToolCache for the folders of top.
+func (l *layer) toolCache(rel string) string {
+	if l.top(rel) == "" {
+		return ""
+	}
+	return safety.ToolCache(rel)
+}
+
+// askTracked asks git about the folders of packages in c that are not known yet.
+func (l *layer) askTracked(ctx context.Context, c Changes) {
+	var ask []string
+	seen := map[string]bool{}
+	for _, w := range c.List {
+		top := safety.DependencyFolder(w.Path + "/x") // the folder itself can be gone
+		if _, known := l.tracked[top]; top != "" && !known && !seen[top] {
+			seen[top] = true
+			ask = append(ask, top)
+		}
+	}
+	if l.tracked == nil {
+		l.tracked = map[string]bool{}
+	}
+	for top, yes := range repo.Tracked(ctx, l.turn.Project, ask) {
+		l.tracked[top] = yes
+	}
 }
 
 // others stands in sorting.part for what needs the one question.
@@ -70,14 +116,15 @@ func (in *PlainInstall) owns(dir, rel string) bool {
 }
 
 // sortPackages looks at every staged path once.
-func (l *layer) sortPackages(c Changes) *sorting {
+func (l *layer) sortPackages(ctx context.Context, c Changes) *sorting {
+	l.askTracked(ctx, c)
 	s := &sorting{l: l, waits: map[string]Waiting{}, units: map[string]*unit{}, online: map[string]bool{}, caches: map[string]bool{}, part: map[string]int{}}
 	for _, w := range c.List {
 		inside := w.Path + "/x" // a cache or a package that is gone is one path
 		if w.Kind != Deleted {
 			inside = w.Path
 		}
-		if cache := safety.ToolCache(inside); cache != "" {
+		if cache := l.toolCache(inside); cache != "" {
 			if !w.Online {
 				s.caches[cache] = true
 				continue
@@ -87,8 +134,8 @@ func (l *layer) sortPackages(c Changes) *sorting {
 			}
 			s.online[cache] = true
 		}
-		if safety.DependencyFolder(w.Path) == "" {
-			if w.Kind != Deleted && l.installOf(w.Path, w.stamp) > 0 {
+		if l.top(w.Path) == "" {
+			if safety.DependencyFolder(w.Path) == "" && w.Kind != Deleted && l.installOf(w.Path, w.stamp) > 0 {
 				s.waits[w.Path] = w
 			}
 			continue
@@ -110,7 +157,7 @@ func (l *layer) sortPackages(c Changes) *sorting {
 	// What an install brought and a later command took away.
 	there := c.paths()
 	for rel, o := range l.brought {
-		if o.install > 0 && o.stamp.exists && !there[rel] && safety.DependencyFolder(rel) != "" && safety.ToolCache(rel) == "" {
+		if o.install > 0 && o.stamp.exists && !there[rel] && l.top(rel) != "" && l.toolCache(rel) == "" {
 			if name, _ := safety.PackageAt(rel); s.units[name] != nil {
 				s.units[name].mix("a part of it was deleted after its download")
 				s.units[name].cut = true
@@ -153,7 +200,7 @@ func (s *sorting) keep(all []Entry) []Entry {
 		if e.Kind == Deleted {
 			inside += "/x"
 		}
-		return safety.ToolCache(inside) != "" && !s.online[e.Path]
+		return s.l.toolCache(inside) != "" && !s.online[e.Path]
 	})
 }
 
@@ -168,9 +215,141 @@ func (s *sorting) waiting(e Entry) (Waiting, bool) {
 	return Waiting{}, false
 }
 
+// group names the folder whose files count together with rel.
+func (s *sorting) group(rel string) string { return cmp.Or(s.l.top(rel), topFolder(rel)) }
+
+// stay finds the folders of packages in which too much changed: more files than
+// are kept from one folder, or more bytes than are kept at once. Only a part of
+// such a folder could be copied, and that would be a mix of two installs. So all
+// of it is taken out of both lists. files is a scan, whole the same after
+// wholeFolders, and named are files that do not count. count is what place needs.
+func (s *sorting) stay(files, whole []Entry, named map[string]bool) (_, _ []Entry, count map[string]int) {
+	count = map[string]int{}
+	type total struct{ size, largest int64 }
+	bytes := map[string]*total{}
+	for i := range whole {
+		e := &whole[i]
+		if e.Kind == Folder {
+			continue
+		}
+		e.Group = s.group(e.Path)
+		if e.Never || named[e.Path] {
+			continue
+		}
+		count[e.Group]++
+		if s.l.top(e.Path) == "" {
+			continue
+		}
+		w, _ := s.waiting(*e)
+		installed := s.l.installOf(w.Path, w.stamp) > 0
+		t := bytes[e.Group]
+		if t == nil {
+			t = &total{}
+			bytes[e.Group] = t
+		}
+		for _, root := range []string{filepath.Join(s.l.dir, "up"), s.l.turn.Project} {
+			fi, err := os.Lstat(filepath.Join(root, e.Path))
+			if err != nil || !fi.Mode().IsRegular() || !installed {
+				continue
+			}
+			t.size += fi.Size()
+			t.largest = max(t.largest, fi.Size())
+		}
+	}
+	gone := map[string]bool{}
+	for top, t := range bytes {
+		n := count[top]
+		st := Stay{Path: top, Files: n, there: map[string]bool{}}
+		s.commands(&st)
+		what := Count(n, "changed file") + " without those of new packages"
+		switch {
+		case n > MaxFolderFiles:
+			st.Why = what + fmt.Sprintf(", more than the %d that are kept from one folder", MaxFolderFiles)
+		case len(st.exact) == 0:
+			continue // each file has its own reason
+		case t.largest > maxFileBytes:
+			st.Why = what + ", one of them larger than " + size(maxFileBytes)
+		case t.size > maxKeepBytes:
+			st.Why = what + ", together larger than " + size(maxKeepBytes)
+		default:
+			continue
+		}
+		gone[top] = true
+		if len(st.exact) > 0 {
+			s.Stays = append(s.Stays, st)
+		} else {
+			// No approved command brings it back, so there is none to name.
+			whole = append(whole, Entry{Path: top, Kind: Changed, Never: true, Files: n, Reason: tooManyFiles(n)})
+		}
+	}
+	slices.SortFunc(s.Stays, func(a, b Stay) int { return strings.Compare(a.Path, b.Path) })
+	for c := range s.caches {
+		if gone[s.l.top(c+"/x")] {
+			delete(s.caches, c)
+		}
+	}
+	out := func(e Entry) bool { return gone[s.l.top(e.Path+"/x")] && !gone[e.Path] || gone[e.Path] && !e.Never }
+	return slices.DeleteFunc(files, out), slices.DeleteFunc(whole, out), count
+}
+
+// commands finds the plain installs that changed the folder, in their order, and
+// how to repeat them.
+func (s *sorting) commands(st *Stay) {
+	home := path.Dir(st.Path)
+	in := func(dir, cmd string) string {
+		if dir == "." {
+			return cmd
+		}
+		return "(cd " + shellWord(dir) + " && " + cmd + ")"
+	}
+	var again []string
+	for _, r := range s.l.installs {
+		if !r.tops[st.Path] {
+			continue
+		}
+		st.exact = append(st.exact, in(r.dir, r.Text))
+		words := strings.Fields(r.Again)
+		if len(words) == 0 || len(again) == 0 || again[0] != words[0] {
+			again = words
+		}
+		for _, w := range words {
+			if !slices.Contains(again, w) {
+				again = append(again, w)
+			}
+		}
+		st.locks = st.locks[:0]
+		for _, name := range r.Locks {
+			st.locks = append(st.locks, path.Join(home, name))
+		}
+	}
+	if len(again) > 0 {
+		st.again = in(home, strings.Join(again, " "))
+	}
+	for _, l := range st.locks {
+		_, err := os.Lstat(filepath.Join(s.l.turn.Project, l))
+		st.there[l] = err == nil
+	}
+	for rel, w := range s.waits {
+		if s.l.top(rel) == st.Path && s.l.installOf(rel, w.stamp) == 0 {
+			st.More = true
+		}
+	}
+	for name, u := range s.units {
+		st.More = st.More || u.cut && s.l.top(name+"/x") == st.Path
+	}
+}
+
+// shellWord quotes a word that the shell would not take as it is.
+func shellWord(s string) string {
+	if strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/@+") == "" && !strings.HasPrefix(s, "-") {
+		return s
+	}
+	return quote(s)
+}
+
 // place decides for every file of a scan. whole is the scan after wholeFolders,
 // where this is noted in the entries. count says how many single files wait in a
-// top folder: one with too many is refused, so they are nobody's part. Neither
+// group: one with too many is refused, so they are nobody's part. Neither
 // is what cannot be copied, such as a link that leaves its folder.
 func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[string]int) error {
 	folders := map[string]int{}
@@ -183,7 +362,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 		if err := s.l.lookIn(ctx, &whole[i], s.without(nil)); err != nil {
 			return err
 		}
-		if whole[i].Packages = safety.DependencyFolder(e.Path+"/x") != ""; whole[i].Packages {
+		if whole[i].Packages = s.l.top(e.Path+"/x") != ""; whole[i].Packages {
 			for _, r := range whole[i].Left {
 				refused[r.Path] = true
 			}
@@ -203,7 +382,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 	seen := map[string]bool{} // units that are counted
 	install := func(id int) *Installed {
 		if installs[id] == nil {
-			installs[id], counts[id] = &Installed{Command: s.l.installs[id-1]}, map[string]*InstalledFolder{}
+			installs[id], counts[id] = &Installed{Command: s.l.installs[id-1].Text}, map[string]*InstalledFolder{}
 		}
 		return installs[id]
 	}
@@ -214,7 +393,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 		if !ok || e.Never {
 			continue
 		}
-		top := safety.DependencyFolder(e.Path)
+		top := s.l.top(e.Path)
 		id := s.l.installOf(w.Path, w.stamp)
 		if top == "" {
 			if _, hidden := in(e.Path); !hidden {
@@ -224,7 +403,7 @@ func (s *sorting) place(ctx context.Context, all, whole []Entry, count map[strin
 			continue
 		}
 		at, inFolder := in(e.Path)
-		if inFolder && !whole[at].Packages || !inFolder && count[topFolder(e.Path)] > MaxFolderFiles {
+		if inFolder && !whole[at].Packages || !inFolder && count[s.group(e.Path)] > MaxFolderFiles {
 			continue
 		}
 		if inFolder && covers(refused, e.Path) {
@@ -345,7 +524,7 @@ func (l *layer) readLock(rel string, before, after []byte) (text, why, show stri
 	}
 	got, err := safety.ReadPackageLock(before, after, l.registries(path.Dir(rel)))
 	if err != nil {
-		return "it cannot be read", "it cannot be read as a lock file, so nobody knows where its packages come from", ""
+		return "it cannot be read", "it cannot be read as a lock file, so nobody knows what it lists", ""
 	}
 	if text = VisibleName(got.String()); len(got.Odd) == 0 {
 		return text, "", ""
@@ -361,7 +540,7 @@ func (l *layer) readLock(rel string, before, after []byte) (text, why, show stri
 			b.WriteString(" " + cutLine(ShownName(p.Version), 80))
 		}
 		if p.From != "" {
-			b.WriteString("\n  from " + cutLine(ShownName(p.From), 300))
+			b.WriteString("\n  address " + cutLine(ShownName(p.From), 300))
 		}
 		b.WriteString("\n  " + p.Why)
 		if p.Script {
@@ -370,7 +549,7 @@ func (l *layer) readLock(rel string, before, after []byte) (text, why, show stri
 		b.WriteString("\n")
 	}
 	n := Count(len(got.Odd), "package")
-	return text, n + " in it not from registry.npmjs.org or a registry that the project had set before this turn", strings.TrimSuffix(b.String(), "\n")
+	return text, n + " in it with an address that is not at registry.npmjs.org or at a registry that the project had set before this turn", strings.TrimSuffix(b.String(), "\n")
 }
 
 // registries are the servers that the .npmrc in dir named before the turn. One
@@ -418,5 +597,5 @@ func (x *leaving) out(rel string, dir bool) bool {
 	if dir {
 		inside += "/x"
 	}
-	return safety.ToolCache(inside) != "" && !x.s.online[rel]
+	return x.s.l.toolCache(inside) != "" && !x.s.online[rel]
 }
