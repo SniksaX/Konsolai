@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -15,6 +16,8 @@ type commandRun struct {
 	cmd  string
 	run  tools.ShellRun
 	exit int
+	// folder is shown when it is not the one the user started in.
+	folder string
 	// output holds the last lines.
 	output string
 	// mark is the state of the waiting files after the command.
@@ -33,7 +36,9 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 		return
 	}
 	cmd, _ := commandOf(action)
-	run := commandRun{cmd: cmd, run: where.Ran(), exit: *r.ExitCode, output: lastLines(r.Output), check: safety.IsCheck(cmd)}
+	// The tool adds the exit code for the model; the program did not print it.
+	printed := strings.TrimPrefix(r.Output, fmt.Sprintf("exit_code: %d\n", *r.ExitCode))
+	run := commandRun{cmd: cmd, run: where.Ran(), folder: cfg.shownDir(action), exit: *r.ExitCode, output: lastLines(printed), check: safety.IsCheck(cmd)}
 	if action.Kind() != tools.ReadOnly {
 		state.acted = true
 	}
@@ -74,7 +79,31 @@ func lastLines(output string) string {
 	return strings.Join(out, "\n")
 }
 
-// oneLine shows a command so that it cannot look like a line of Konsolai.
+// key says which runs are the same command. In another folder it is another one.
+func (r commandRun) key() string {
+	return r.run.Place + "\x00" + r.run.Folder + "\x00" + strings.Join(strings.Fields(r.cmd), " ")
+}
+
+// where is what a list adds to the command.
+func (r commandRun) where() string {
+	if r.folder == "" {
+		return ""
+	}
+	return "  (in " + sandbox.VisibleName(r.folder) + ")"
+}
+
+// wholeLine shows a command on one line. Of a very long one the middle is left
+// out, and the text says so.
+func wholeLine(cmd string) string {
+	const half = 1000
+	r := []rune(sandbox.VisibleName(strings.TrimSpace(cmd)))
+	if len(r) <= 2*half {
+		return string(r)
+	}
+	return fmt.Sprintf("%s <%d characters not shown> %s", string(r[:half]), len(r)-2*half, string(r[len(r)-half:]))
+}
+
+// oneLine is a command in a list. It cannot look like a line of Konsolai.
 func oneLine(cmd string) string {
 	line := sandbox.VisibleName(strings.TrimSpace(cmd))
 	if r := []rune(line); len(r) > evidenceWidth {
@@ -88,20 +117,27 @@ func sameCommand(a, b string) bool {
 }
 
 // turnCheck picks the command that is run again: the one the model named, when
-// it did run and checks something, or else the last check of the turn.
+// it did run and checks something, or else the last check of the turn. The model
+// names no folder, so of the same command in several the one that failed counts.
 func turnCheck(runs []commandRun, named string) (commandRun, bool) {
-	var last commandRun
-	found := false
+	var last, match commandRun
+	found, matched := false, false
+	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
-		if !runs[i].check {
+		r := runs[i]
+		if !r.check || seen[r.key()] {
 			continue
 		}
-		if named != "" && sameCommand(runs[i].cmd, named) {
-			return runs[i], true
-		}
+		seen[r.key()] = true
 		if !found {
-			last, found = runs[i], true
+			last, found = r, true
 		}
+		if named != "" && sameCommand(r.cmd, named) && (!matched || match.exit == 0 && r.exit != 0) {
+			match, matched = r, true
+		}
+	}
+	if matched {
+		return match, true
 	}
 	return last, found
 }
@@ -112,11 +148,10 @@ func lastRuns(runs []commandRun, sandboxed bool) []commandRun {
 	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
-		key := r.run.Place + "\x00" + strings.Join(strings.Fields(r.cmd), " ")
-		if seen[key] || (r.run.Place == tools.InSandbox) != sandboxed {
+		if seen[r.key()] || (r.run.Place == tools.InSandbox) != sandboxed {
 			continue
 		}
-		seen[key] = true
+		seen[r.key()] = true
 		if r.exit != 0 {
 			failed = append([]commandRun{r}, failed...)
 		} else {
