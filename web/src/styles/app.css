@@ -1485,6 +1485,35 @@ kbd.kbd {
   outline: none;
 }
 
+/* The question at the end of a turn that worked first. */
+.review-file {
+  margin: 8px 0 0;
+}
+
+.review-file > summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.review-change {
+  display: grid;
+  gap: 8px;
+}
+
+.review-change__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
 /* answer ----------------------------------------------------------------- */
 
 .answer {
