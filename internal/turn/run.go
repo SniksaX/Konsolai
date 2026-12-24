@@ -639,6 +639,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if tryFirst && box.Off() {
 			tryFirst, planWhy = false, "there is no sandbox"
 		}
+		if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
+			s.TryFirst(tryFirst)
+		}
 		if planWhy != "" && r.Sink != nil {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
 		}
