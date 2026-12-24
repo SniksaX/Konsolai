@@ -891,7 +891,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if errors.Is(err, agent.ErrMaxSteps) || errors.Is(err, agent.ErrStalled) {
 			// A stop right after a passing check is not a failure: the most
 			// recent verification succeeded, the model only never called finish.
-			if lastCheck != nil && lastCheck.ExitCode == 0 {
+			if lastCheck.Passed() {
 				r.lastReason = failureReasonFor(err, cfg.MaxSteps, checkRows(lastCheck, nil), cwd, false)
 				fmt.Fprintf(r.errw(), "konsolai: done with warnings: %s\n", r.lastReason)
 				return ExitDoneWithWarnings, "", tok, true
@@ -1581,7 +1581,9 @@ func failureReasonFor(err error, maxSteps int, checks []store.ActionRow, cwd str
 		return ""
 	}
 	if cmd, code, ok := lastCheck(checks, cwd); ok {
-		if code == 0 {
+		if len(checks) == 1 && checks[0].Meta == noTestsRan {
+			reason += fmt.Sprintf(" · no tests ran in the last check: %s (exit %d)", cmd, code)
+		} else if code == 0 {
 			reason += fmt.Sprintf(" · last check passed: %s (exit 0)", cmd)
 		} else {
 			reason += fmt.Sprintf(" · last check failed: %s (exit %d)", cmd, code)
@@ -1598,8 +1600,14 @@ func checkRows(last *agent.CheckRun, stored []store.ActionRow) []store.ActionRow
 	}
 	args, _ := json.Marshal(map[string]string{"cmd": last.Cmd})
 	code := last.ExitCode
-	return []store.ActionRow{{Tool: "run_shell", Args: args, ExitCode: &code}}
+	row := store.ActionRow{Tool: "run_shell", Args: args, ExitCode: &code}
+	if last.NoTests {
+		row.Meta = noTestsRan
+	}
+	return []store.ActionRow{row}
 }
+
+const noTestsRan = "no tests ran"
 
 // lastCheckActions reads the last stored actions of the turn so its reason can
 // name a failing check; a missing/unavailable store simply yields none.
