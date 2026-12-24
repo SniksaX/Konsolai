@@ -15,6 +15,8 @@ import (
 type TestScan struct {
 	mu   sync.Mutex
 	line []byte
+	// lines counts the lines that ended.
+	lines int
 	// none counts lines that say that nothing ran, ran those that show a test.
 	none, ran int
 	// skips and tests are the go verdicts since the last package.
@@ -96,6 +98,9 @@ func (t *TestScan) Write(p []byte) (int, error) {
 			break
 		}
 		t.end()
+		if p[at] == '\n' {
+			t.lines++
+		}
 		p = p[at+1:]
 	}
 	return n, nil
@@ -105,8 +110,26 @@ func (t *TestScan) Write(p []byte) (int, error) {
 func (t *TestScan) None() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.end()
-	return t.none > 0 && t.ran == 0
+	return t.unseen() && t.none > 0
+}
+
+// Cut reports a run whose output can have lost lines to a "| tail" with this
+// line count, and that shows no test. Nobody knows then whether one ran. Ask it
+// before None.
+func (t *TestScan) Cut(tail int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	unseen := t.unseen()
+	return unseen && tail > 0 && t.lines >= tail
+}
+
+// unseen reads what is left and reports that no line showed a test.
+func (t *TestScan) unseen() bool {
+	if len(t.line) > 0 {
+		t.end()
+		t.lines++
+	}
+	return t.ran == 0
 }
 
 func (t *TestScan) end() {
