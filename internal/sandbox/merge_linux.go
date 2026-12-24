@@ -172,27 +172,7 @@ func (l *layer) absorb(sub *layer) error {
 			return err
 		}
 	}
-	// Set only when the shared folders were in use elsewhere.
-	if err := plain.join(filepath.Join(sub.gomod.dir, "up"), filepath.Join(l.gomod.dir, "up"), ""); err != nil {
-		return err
-	}
-	if err := plain.join(filepath.Join(sub.cache.dir, "up"), filepath.Join(l.cache.dir, "up"), ""); err != nil {
-		return err
-	}
-	// The rest of this turn may still need what does not last.
-	if sub.sharedLock != nil {
-		from, to := filepath.Join(l.shared, "cache"), filepath.Join(l.cache.dir, "up")
-		if err := eachPassing(from, "", func(rel string) error {
-			dst, err := plain.parent(to, path.Dir(rel))
-			if err != nil {
-				return err
-			}
-			return plain.put(filepath.Join(from, rel), filepath.Join(dst, path.Base(rel)), rel)
-		}); err != nil {
-			return err
-		}
-	}
-	return errors.Join(freshWork(l.gomod.dir), freshWork(l.cache.dir))
+	return nil
 }
 
 type merger struct {
