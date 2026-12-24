@@ -57,38 +57,41 @@ func (c Command) TakesArgs() bool {
 }
 
 type Env struct {
-	Runner       *turn.Runner
-	Mem          *memory.Guard
-	Profile      config.Profile
-	Copy         func(ctx context.Context, text string) (string, error)
-	Out          io.Writer
-	Err          io.Writer
-	Cwd          string
-	Yes          bool
-	Version      string
-	Plain        bool
-	Undo         func(ctx context.Context, ia interaction.Interactor) int
-	Remember     func(ctx context.Context, args []string) int
-	Facts        func(ctx context.Context) int
-	Forget       func(ctx context.Context, args []string) int
-	Prune        func(ctx context.Context) int
-	LoadHistory  func(ctx context.Context, limit int) []histItem
-	RunTurn      func(ctx context.Context, req turn.Request) turn.Result
-	CloseAll     func(ctx context.Context) error
-	InRepl       bool
-	OnCwd        func(dir string) error
-	OnYes        func(on bool)
-	OnTrace      func(on bool)
-	OnNewSession func()
-	OnCompact    func(ctx context.Context) int
-	OnExit       func() int
-	OnCmd        func() int
-	OnCmdClear   func()
-	OnClear      func()
-	FailedShell  func() (cmd string, exit int, output string, ok bool)
-	Embed        *embed.Client
-	ProjectID    *int64
-	ConfigPath   string
+	Runner  *turn.Runner
+	Mem     *memory.Guard
+	Profile config.Profile
+	Copy    func(ctx context.Context, text string) (string, error)
+	Out     io.Writer
+	Err     io.Writer
+	Cwd     string
+	Yes     bool
+	Version string
+	Plain   bool
+	Undo    func(ctx context.Context, ia interaction.Interactor) int
+	// CurrentSession is the id of the session that is open, or "". It is nil outside
+	// the REPL.
+	CurrentSession func() string
+	Remember       func(ctx context.Context, args []string) int
+	Facts          func(ctx context.Context) int
+	Forget         func(ctx context.Context, args []string) int
+	Prune          func(ctx context.Context) int
+	LoadHistory    func(ctx context.Context, limit int) []histItem
+	RunTurn        func(ctx context.Context, req turn.Request) turn.Result
+	CloseAll       func(ctx context.Context) error
+	InRepl         bool
+	OnCwd          func(dir string) error
+	OnYes          func(on bool)
+	OnTrace        func(on bool)
+	OnNewSession   func()
+	OnCompact      func(ctx context.Context) int
+	OnExit         func() int
+	OnCmd          func() int
+	OnCmdClear     func()
+	OnClear        func()
+	FailedShell    func() (cmd string, exit int, output string, ok bool)
+	Embed          *embed.Client
+	ProjectID      *int64
+	ConfigPath     string
 	// ConfigSvc is the process config service. When set, the read-only /config
 	// forms use it; ConfigPath stays for frontends and tests without a service.
 	ConfigSvc *configsvc.Service
