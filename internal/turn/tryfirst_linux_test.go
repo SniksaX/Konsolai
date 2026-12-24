@@ -711,6 +711,14 @@ func TestTryFirstLostSandboxAtALook(t *testing.T) {
 		b.want("a.txt", "two\n")
 		b.want("c.txt", "c\n")
 	})
+	t.Run("too large to save", func(t *testing.T) {
+		b := newTryTurn(t, e)
+		b.run(sh("s1", "head -c 20000000 /dev/zero > big.bin"), sh("s2", "cat fill-disk"))
+		has(t, "the messages", b.stored(), "No change of this turn could be saved, and they are gone: 1 that were too large, such as big.bin")
+		if b.res.ExitCode != 5 || len(b.user.asked) != 0 {
+			t.Errorf("exit %d %s, asked %s", b.res.ExitCode, b.res.Reason, b.user.kinds())
+		}
+	})
 	t.Run("nothing saved", func(t *testing.T) {
 		b := newTryTurn(t, lostEngine{Engine: e.Engine, noCopy: true})
 		b.run(write("w", "a.txt", "two\n"), sh("s", "cat fill-disk"))
@@ -720,6 +728,20 @@ func TestTryFirstLostSandboxAtALook(t *testing.T) {
 		}
 		b.want("a.txt", "one\n")
 	})
+}
+
+// A time in front of a log level makes no new failure.
+func TestTryFirstSameFailureInALog(t *testing.T) {
+	b := newTryTurn(t, boxEngine(t))
+	b.write("t.sh", "date '+%F %T,%3N ERROR app: boom'; date '+%F %T,%3N error: boom'; echo \"$(date +%N) ERROR x\"; exit 1\n", b.dir)
+	var calls []llm.Message
+	for i := range 8 {
+		calls = append(calls, write(fmt.Sprint("w", i), "a.txt", fmt.Sprint(i)), sh(fmt.Sprint("s", i), "sh t.sh"))
+	}
+	b.run(calls...)
+	if b.res.ExitCode != 5 || !strings.Contains(b.res.Reason, "same command failed the same way") {
+		t.Errorf("exit %d %s", b.res.ExitCode, b.res.Reason)
+	}
 }
 
 // A look that finds nothing is no failure of the work, and a falling number of
