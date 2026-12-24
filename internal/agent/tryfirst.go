@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -35,6 +36,7 @@ const (
 	startNote           = "Nothing has changed yet, and nobody has to approve a plan. Do the work now with the tools. If nothing has to change, call finish and say why."
 	goOnNote            = "The user lets you go on with the same task: the limits start again. Your changes still wait in the sandbox. Do not repeat what failed; try another way, or call finish and say what is missing."
 	mcpWaitsReason      = "in this turn the project's files wait in the sandbox, and an MCP server cannot see them; use write_file or edit_file"
+	mcpWhereReason      = "the folder of this MCP server is not known, so the file could be in the project, whose files wait in the sandbox in this turn; use write_file or edit_file, or give a full path outside the project"
 )
 
 const tryFirstRules = `You work in a sandbox copy of the project. Nothing you change reaches the project until the user has seen all of it, with the diffs, at the end of the turn.
@@ -65,12 +67,54 @@ func TryFirstPrompt(base string) string {
 // same reason: times, addresses, counters.
 var numbers = regexp.MustCompile(`0x[0-9a-fA-F]+|[0-9]+(\.[0-9]+)*`)
 
+// counted are words whose number says how far the work is: "7 errors" and then
+// "3 errors" is progress.
+var counted = map[string]bool{
+	"error": true, "errors": true, "fail": true, "failed": true, "failure": true, "failures": true, "failing": true,
+	"problem": true, "problems": true, "issue": true, "issues": true, "warning": true, "warnings": true,
+	"pass": true, "passed": true, "passing": true,
+}
+
+// sameResult is an output without the numbers that say nothing.
+func sameResult(output string) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range numbers.FindAllStringIndex(output, -1) {
+		from, to := at[0], at[1]
+		b.WriteString(output[last:from])
+		if n := output[from:to]; !strings.ContainsAny(n, ".x") && counts(output, from, to) {
+			b.WriteString(n)
+		} else {
+			b.WriteString("#")
+		}
+		last = to
+	}
+	b.WriteString(output[last:])
+	return b.String()
+}
+
+// counts reports a number with one of the counted words next to it, as in
+// "3 failed", "errors: 3" or "fail 3".
+func counts(s string, from, to int) bool {
+	after := strings.TrimLeft(s[to:min(len(s), to+20)], " \t")
+	word := after[:len(after)-len(strings.TrimLeftFunc(after, unicode.IsLetter))]
+	if after != s[to:min(len(s), to+20)] && counted[strings.ToLower(word)] {
+		return true
+	}
+	if to < len(s) && unicode.IsLetter(rune(s[to])) {
+		return false // a time, such as 3s
+	}
+	before := strings.TrimRight(s[max(0, from-20):from], " \t:=")
+	word = before[len(strings.TrimRightFunc(before, unicode.IsLetter)):]
+	return counted[strings.ToLower(word)]
+}
+
 // sameFailure counts how often a command failed with the same result.
-func (s *runState) sameFailure(cmd, output string) int {
+func (s *runState) sameFailure(folder, cmd, output string) int {
 	if s.fails == nil {
 		s.fails = map[string]int{}
 	}
-	key := strings.Join(strings.Fields(cmd), " ") + "\x00" + numbers.ReplaceAllString(output, "#")
+	key := folder + "\x00" + strings.Join(strings.Fields(cmd), " ") + "\x00" + sameResult(output)
 	s.fails[key]++
 	return s.fails[key]
 }
@@ -80,6 +124,17 @@ func (s *runState) sameFailure(cmd, output string) int {
 func (cfg Config) waits(action tools.Action) bool {
 	w, ok := action.(interface{ Waits() bool })
 	return cfg.TryFirst && ok && w.Waits()
+}
+
+// lost ends a try-first turn whose sandbox is gone.
+func (cfg Config) lost() error {
+	if !cfg.TryFirst {
+		return nil
+	}
+	if why := cfg.Box.Lost(); why != "" {
+		return fmt.Errorf("%w: %s", ErrSandboxLost, why)
+	}
+	return nil
 }
 
 // asked counts the questions of a turn and the time the user took.
