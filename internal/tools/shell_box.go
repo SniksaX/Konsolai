@@ -45,6 +45,11 @@ const boxDescription = " Commands run in a sandbox without network, not even loc
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. " +
 	"To commit, run git as a command of its own."
 
+const tryFirstDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+	"What they change, and what write_file and edit_file change, waits in the sandbox: every tool sees it, and the user decides about it when the turn ends. " +
+	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time, and that command does not see what waits. " +
+	"Git commands that write work only before the first change, as a command of their own."
+
 const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},`
 
 // place decides where the command runs and what the user must be asked.
@@ -57,6 +62,9 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 	if b.Off() {
 		a.ask = "No sandbox on this machine: " + b.Reason + ". This command runs with your full access to files and network."
 		return nil
+	}
+	if err := t.checkGit(a); err != nil {
+		return err
 	}
 	why := ""
 	if programs, ok := safety.HostCheck(a.cmd); ok && needs == "" {
@@ -107,12 +115,35 @@ func (t *shellTool) place(a *shellAction, needs string) error {
 	return nil
 }
 
+// checkGit refuses git commands that write while changes wait in a try-first
+// turn: git sees the project without them, so a commit would miss them and a
+// checkout could turn them into conflicts.
+func (t *shellTool) checkGit(a *shellAction) error {
+	if !t.box.TryFirst || a.cwd == boxScratch || !safety.WritesGit(a.cmd) {
+		return nil
+	}
+	if _, plain := safety.PlainGit(a.cmd); !plain {
+		return errors.New("run_shell: refused: run a git command that writes as a command of its own, with plain words and no pipe, variable or $(...)")
+	}
+	c, err := t.box.Changes(context.Background())
+	if err != nil {
+		return fmt.Errorf("tools: run_shell: %w", err)
+	}
+	if len(c.List) == 0 {
+		return nil
+	}
+	return errors.New("run_shell: refused: changes wait in the sandbox, and git does not see them. Finish the work first; the user can ask for the commit in the next message. Read-only git commands work")
+}
+
 // checkDrafts refuses a command with network that needs or overwrites a file
 // that waits in the sandbox: it runs without those files.
 func (t *shellTool) checkDrafts(a *shellAction) error {
 	c, err := t.box.Changes(context.Background())
 	if err != nil {
 		return fmt.Errorf("tools: run_shell: %w", err)
+	}
+	if len(c.List) == 0 {
+		return nil
 	}
 	drafts := make([]safety.Draft, len(c.List))
 	for i, w := range c.List {
