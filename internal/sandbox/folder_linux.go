@@ -130,8 +130,8 @@ func (l *layer) ignoredFolders(ctx context.Context, dirs []string) (map[string]b
 
 // keepFolder copies a new folder to the project as one change: a copy next to
 // its place, then one rename. What may not be kept is left out and reported.
-func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, r KeepRequest, rep *Report) error {
-	c, err := l.copyFolder(ctx, root, dir)
+func (l *layer) keepFolder(ctx context.Context, root *os.Root, dir string, leave *leaving, r KeepRequest, rep *Report) error {
+	c, err := l.copyFolder(ctx, root, dir, leave)
 	if err == nil {
 		if err = c.place(r.Record); err == nil {
 			rep.Kept = append(rep.Kept, c.change())
@@ -161,7 +161,7 @@ func (c *folderCopy) place(record func(Change) error) error {
 // keepLinked is keepFolder for folders with links to other packages. All of
 // them are in their place before the first of these links is written. later are
 // the links that come after them.
-func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []string, r KeepRequest, rep *Report) (err error) {
+func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []string, leave *leaving, r KeepRequest, rep *Report) (err error) {
 	var copies []*folderCopy
 	var there []string
 	defer func() {
@@ -170,7 +170,7 @@ func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []str
 		}
 	}()
 	for _, dir := range dirs {
-		c, err := l.copyFolder(ctx, root, dir)
+		c, err := l.copyFolder(ctx, root, dir, leave)
 		if c != nil {
 			copies = append(copies, c)
 		}
@@ -183,7 +183,7 @@ func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []str
 		}
 		there = append(there, dir)
 	}
-	f := l.future(later, there)
+	f := l.future(later, there, leave)
 	var placed []*folderCopy
 	for _, c := range copies {
 		if !hasString(there, c.dir) {
@@ -227,7 +227,7 @@ func (l *layer) keepLinked(ctx context.Context, root *os.Root, dirs, later []str
 
 // copyFolder makes the copy next to its place. The caller renames or removes
 // it, also after an error.
-func (l *layer) copyFolder(ctx context.Context, root *os.Root, dir string) (*folderCopy, error) {
+func (l *layer) copyFolder(ctx context.Context, root *os.Root, dir string, leave *leaving) (*folderCopy, error) {
 	if err := checkParents(root, dir); err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (l *layer) copyFolder(ctx context.Context, root *os.Root, dir string) (*fol
 	var id [8]byte
 	_, _ = rand.Read(id[:])
 	tmp := path.Join(parent, ".konsolai-keep-"+hex.EncodeToString(id[:]))
-	c := &folderCopy{ctx: ctx, l: l, root: root, dir: dir, tmp: tmp, umask: umask(), minFree: l.e.minFree}
+	c := &folderCopy{ctx: ctx, l: l, root: root, dir: dir, tmp: tmp, leave: leave, umask: umask(), minFree: l.e.minFree}
 	return c, c.folder("")
 }
 
@@ -255,6 +255,7 @@ type folderCopy struct {
 	l        *layer
 	root     *os.Root
 	dir, tmp string
+	leave    *leaving
 	umask    os.FileMode
 	minFree  int64
 	written  int64
@@ -302,6 +303,9 @@ func (c *folderCopy) folder(rel string) error {
 		fi, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if c.leave.out(path.Join(c.dir, name), fi.IsDir()) {
+			continue
 		}
 		target, why, other, err := folderPart(c.dir, src, name, fi)
 		switch {
@@ -351,8 +355,9 @@ func folderPart(dir, src, name string, fi os.FileInfo) (target, why string, othe
 }
 
 // lookIn sets Version, Left and the links to other packages of a new folder.
-func (l *layer) lookIn(ctx context.Context, e *Entry) error {
+func (l *layer) lookIn(ctx context.Context, e *Entry, leave *leaving) error {
 	top := filepath.Join(l.dir, "up", e.Path)
+	e.Left, e.links, e.hide = nil, nil, nil
 	sum := sha256.New()
 	err := filepath.WalkDir(top, func(p string, d os.DirEntry, err error) error {
 		if err == nil {
@@ -370,6 +375,13 @@ func (l *layer) lookIn(ctx context.Context, e *Entry) error {
 			return nil
 		}
 		name := p[len(top)+1:]
+		if leave.out(path.Join(e.Path, name), fi.IsDir()) {
+			e.hide = append(e.hide, name)
+			if fi.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		target, why, other, err := folderPart(e.Path, p, name, fi)
 		if other {
 			e.links = append(e.links, folderItem{path: name, link: target})
