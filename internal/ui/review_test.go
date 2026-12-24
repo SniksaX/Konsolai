@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"syscall"
@@ -58,6 +60,31 @@ func TestReviewPrompt(t *testing.T) {
 	i := NewInteractor(InteractorOptions{LineReader: read, Err: &bytes.Buffer{}})
 	if got, err := i.AskQuestion(context.Background(), reviewQuestion(false)); err == nil && got.Choice == interaction.ChoiceApprove {
 		t.Errorf("Ctrl+C kept files: %+v", got)
+	}
+}
+
+// A stopped turn does not wait for Enter.
+func TestStoppedPromptReturns(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	done := make(chan error, 1)
+	go func() {
+		_, err := readPromptLine(ctx, "? ", bufio.NewReader(r), &bytes.Buffer{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the prompt still waits")
 	}
 }
 
