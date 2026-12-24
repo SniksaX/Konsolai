@@ -55,6 +55,10 @@ type Box struct {
 	links map[string]string
 	// caches says which tool caches were left out, when no question said it.
 	caches string
+	// stays are folders of packages that are not copied in any case. locks says
+	// of the files that the last question kept whether they are in the project.
+	stays []sandbox.Stay
+	locks map[string]bool
 	// no maps a held file to the Approval the user said no to.
 	no map[string]string
 	// unasked marks those of no that nobody was asked about.
@@ -357,11 +361,11 @@ func (b *Box) Keep(ctx context.Context, a Asker) (kept []sandbox.Change, note st
 	if err != nil {
 		return kept, strings.Join(lines, "\n"), err
 	}
-	left, _, err := b.layer.Leftovers(ctx)
+	left, packages, err := b.layer.Leftovers(ctx)
 	if err != nil {
 		return kept, strings.Join(lines, "\n"), err
 	}
-	if s := b.describe(left); s != b.staged {
+	if s := b.describe(left, packages.Stays); s != b.staged {
 		b.staged = s
 		if s != "" {
 			lines = append(lines, s)
@@ -448,16 +452,19 @@ func (b *Box) note(rep sandbox.Report, silent string) []string {
 
 // describe tells the model which files wait in the box. The other tools read
 // the project and do not see them.
-func (b *Box) describe(left []sandbox.Entry) string {
+func (b *Box) describe(left []sandbox.Entry, stays []sandbox.Stay) string {
 	var names []string
 	git := false
 	for _, e := range left {
 		switch {
-		case !e.Never:
+		case !e.Never, e.Files > 0:
 			names = append(names, entryName(e))
 		case strings.EqualFold(e.Path, ".git") || strings.HasSuffix(strings.ToLower(e.Path), "/.git"):
 			git = true
 		}
+	}
+	for _, s := range stays {
+		names = append(names, fmt.Sprintf("%s/ (%d files; the user installs them in the project after this turn)", sandbox.VisibleName(s.Path), s.Files))
 	}
 	var lines []string
 	if len(names) > 0 {
@@ -603,6 +610,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	if end != Stopped {
 		b.caches = packages.LeftOut()
 	}
+	b.stays = packages.Stays
 	offered, left := sandbox.PackageGroups(left, packages)
 	groups, never := sandbox.Groups(left)
 	for _, e := range never {
@@ -633,7 +641,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	case a.Ask == nil:
 		why += ", and " + a.silent(nil)
 	default:
-		q := question(offered, b.planned, b.caches)
+		q := question(offered, b.planned, b.caches, b.stays)
 		b.caches = ""
 		var answer interaction.Answer
 		answer, asked = a.Ask(q)
@@ -678,11 +686,15 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Without: without, Packages: answered})
 	})
 	b.note(rep, a.silent(err))
+	b.locks = map[string]bool{}
+	for _, c := range rep.Kept {
+		b.locks[c.Path] = !c.Deleted
+	}
 	return append(kept, rep.Kept...), err
 }
 
 // question builds the one question of the turn.
-func question(groups []sandbox.Group, planned bool, caches string) interaction.Question {
+func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay) interaction.Question {
 	title := "Commands changed files outside the plan. Keep them?"
 	if !planned {
 		title = "Commands changed these files. Keep them?"
@@ -724,6 +736,18 @@ func question(groups []sandbox.Group, planned bool, caches string) interaction.Q
 	}
 	if links > 0 {
 		fmt.Fprintf(&detail, "Among them: %s. A link is kept only when that package is in the project or you keep it too.\n", sandbox.LinksTo(links))
+	}
+	staged := map[string]bool{}
+	for _, g := range groups {
+		for _, e := range g.Entries {
+			staged[e.Path] = e.Kind != sandbox.Deleted
+		}
+	}
+	for _, s := range stays {
+		detail.WriteString(strings.Join(s.Lines(), "\n") + "\n")
+	}
+	if len(stays) > 0 {
+		detail.WriteString("  To get the new packages, run this in the project after you keep the changes:\n    " + sandbox.ToRun(stays, staged) + "\n")
 	}
 	if caches != "" {
 		detail.WriteString(caches + "\n")
@@ -782,5 +806,25 @@ func (b *Box) Summary() string {
 	if b.caches != "" {
 		out = append(out, b.caches)
 	}
+	for _, s := range b.stays {
+		out = append(out, s.Lines()...)
+	}
+	if len(b.stays) > 0 && len(b.wrote) > 0 {
+		out = append(out, "  To get the new packages, run this in the project:", "    "+sandbox.ToRun(b.stays, b.locks))
+	}
 	return strings.Join(out, "\n")
+}
+
+// StayNote tells the model about folders of packages that were not copied, or is
+// "".
+func (b *Box) StayNote() string {
+	if b.Off() {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.stays) == 0 {
+		return ""
+	}
+	return sandbox.StayNote(b.stays, b.locks)
 }
