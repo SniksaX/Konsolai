@@ -167,6 +167,9 @@ type Question struct {
 	// Diff holds the diffs of a ReviewQuestion, or of the files that a
 	// HostCommand gets, one file after the other.
 	Diff string `json:",omitempty"`
+	// Plain says that Detail is a diff or Konsolai's own text and not the content
+	// of a file, so that it gets no line numbers.
+	Plain bool `json:",omitempty"`
 }
 
 // Answer is one typed answer. Cancelled is true when the user dismissed the
