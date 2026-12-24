@@ -136,7 +136,7 @@ func CompactMessages(ctx context.Context, client *llm.Client, msgs []llm.Message
 	head := msgs[:len(msgs)-compactKeep]
 	var b strings.Builder
 	for _, m := range head {
-		if m.Role == llm.RoleSystem {
+		if m.Role == llm.RoleSystem && !llm.IsOutcome(m) {
 			continue
 		}
 		fmt.Fprintf(&b, "%s: %s\n", m.Role, m.Content)
