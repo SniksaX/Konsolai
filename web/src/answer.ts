@@ -12,6 +12,27 @@ export function groupNumbers(checked: readonly boolean[]): string {
 /** The longest text the server keeps for "change" (interaction.ChangeTextMax). */
 export const CHANGE_TEXT_MAX = 4000;
 
+interface ReviewDraft {
+  readonly typing: boolean;
+  readonly text: string;
+}
+
+/** What was typed at each review question, while another view hides its card. */
+const reviewDrafts = new Map<string, ReviewDraft>();
+
+export function reviewDraft(id: string): ReviewDraft {
+  return reviewDrafts.get(id) ?? { typing: false, text: "" };
+}
+
+/** keepReviewDraft stores what was typed; an untouched card stores nothing. */
+export function keepReviewDraft(id: string, draft: ReviewDraft): void {
+  if (draft.typing || draft.text.length > 0) {
+    reviewDrafts.set(id, draft);
+  } else {
+    reviewDrafts.delete(id);
+  }
+}
+
 /** answerRequest sends a text only where the server accepts one. */
 export function answerRequest(question: Question, decision: Decision, text?: string): AnswerRequest {
   const takesText =
