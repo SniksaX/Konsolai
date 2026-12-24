@@ -243,14 +243,18 @@ type Notice struct {
 	// Kept is set when Text says what a try-first turn kept. It is for the
 	// terminal, which draws it.
 	Kept *Kept `json:"-"`
+	// Once names a notice that a color terminal shows once per start, muted.
+	Once string `json:"-"`
 }
 
 // Kept is what the user said yes to at the end of a turn.
 type Kept struct {
 	// Size names it, such as "3 files" and "35 packages".
 	Size []string
-	// Commit says that the project is a git repository.
+	// Commit says that the project is a git repository. Undo says that /undo can
+	// take it back.
 	Commit bool
+	Undo   bool
 }
 
 // TurnEnded closes one turn.
