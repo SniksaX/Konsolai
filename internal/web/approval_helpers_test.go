@@ -672,6 +672,7 @@ type activeTurnResponse struct {
 	Workspace       string          `json:"workspace"`
 	Status          string          `json:"status"`
 	StartedAt       string          `json:"started_at"`
+	UserSeq         int             `json:"user_seq"`
 	Intent          string          `json:"intent"`
 	Model           string          `json:"model"`
 	PendingQuestion json.RawMessage `json:"pending_question"`
