@@ -59,7 +59,7 @@ func ToolCache(rel string) string {
 	parts := strings.Split(rel, "/")
 	for i := strings.Count(dir, "/") + 1; i < len(parts)-1; i++ {
 		switch parts[i] {
-		case ".cache", ".vite", ".vite-temp", "__pycache__":
+		case ".cache", ".vite", ".vite-temp", ".vitest-cache", "__pycache__":
 			return strings.Join(parts[:i+1], "/")
 		}
 	}
