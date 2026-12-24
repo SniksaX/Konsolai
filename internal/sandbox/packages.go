@@ -1,0 +1,207 @@
+package sandbox
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
+)
+
+// This file holds what the questions say about folders of installed packages.
+// packages_linux.go sorts what waits there.
+
+// PlainInstall marks a Command that is one plain install, with nothing of the
+// turn's own work that could run in it.
+type PlainInstall struct {
+	// Text is the command as the user saw it, and Dir its folder.
+	Text, Dir string
+	// Folders are the names of the folders that it fills, and Locks those of its
+	// lock files. Only those above or below the command's folder are its own.
+	Folders, Locks []string
+}
+
+// Packages sorts what waits in folders of installed packages by where it came
+// from. Changes to a package that was there before the turn and that no plain
+// install made are not in here.
+type Packages struct {
+	// Installs are the plain installs whose files are still as they left them.
+	Installs []Installed
+	// Others is everything else that is new there.
+	Others []Package
+	// Version changes with every write to Others.
+	Version string
+	// Caches are the folders of tools that are left out, see safety.ToolCache.
+	Caches []string
+	// Left is what cannot be copied from new folders there.
+	Left []Refusal
+}
+
+// Installed is what one plain install brought.
+type Installed struct {
+	Command string
+	Folders []InstalledFolder
+	Locks   []LockFile
+	// Paths are its parts of new folders. Others can be in the same folder.
+	Paths []string
+}
+
+// InstalledFolder counts for one folder of packages.
+type InstalledFolder struct {
+	Path string
+	// Packages are new or changed. Files are new or changed, without Programs.
+	Packages, Files, Programs int
+	// Replaced and Deleted are files of Old packages, which were there before.
+	Old, Replaced, Deleted int
+}
+
+// LockFile is a lock file as the install left it. Text says what is in it.
+type LockFile struct {
+	Path, Text string
+	// Asks says that it names packages from other places, so that it needs a yes
+	// of its own.
+	Asks bool
+}
+
+// Package is something in a folder of packages that no plain install left like
+// this.
+type Package struct {
+	Path  string
+	Files int
+	Why   string
+	// Paths are what a no leaves out.
+	Paths []string
+}
+
+// Lines describes the folders for the user, one or two lines for each.
+func (f InstalledFolder) Lines() (out []string) {
+	var parts []string
+	if f.Packages > 0 {
+		parts = append(parts, Count(f.Packages, "package"))
+	}
+	if f.Files > 0 {
+		parts = append(parts, Count(f.Files, "file"))
+	}
+	if f.Programs > 0 {
+		parts = append(parts, Count(f.Programs, "program"))
+	}
+	if len(parts) > 0 {
+		out = append(out, strings.Join(parts, ", ")+" in "+ShownName(f.Path))
+	}
+	if f.Old > 0 {
+		out = append(out, fmt.Sprintf("%s there before: %s replaced, %d deleted", oldPackages(f.Old), Count(f.Replaced, "file"), f.Deleted))
+	}
+	return out
+}
+
+func topPackages(rel string) string { return safety.DependencyFolder(rel + "/x") }
+
+func oldPackages(n int) string {
+	if n == 1 {
+		return "1 package was"
+	}
+	return fmt.Sprintf("%d packages were", n)
+}
+
+// CountPackages is how many packages the installs brought.
+func (p Packages) CountPackages() (n int) {
+	for _, in := range p.Installs {
+		for _, f := range in.Folders {
+			n += f.Packages
+		}
+	}
+	return n
+}
+
+// Title names the command, for a heading.
+func (in Installed) Title() string {
+	return `Installed by "` + cutLine(VisibleName(in.Command), 200) + `", which you approved`
+}
+
+// Lines are the folders and lock files of the install.
+func (in Installed) Lines() (out []string) {
+	for _, f := range in.Folders {
+		out = append(out, f.Lines()...)
+	}
+	for _, l := range in.Locks {
+		text := ShownName(l.Path)
+		if l.Text != "" {
+			text += "  " + l.Text
+		}
+		if l.Asks {
+			text += "  (asks again)"
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
+// LeftOut is the one line about tool caches, or "".
+func (p Packages) LeftOut() string {
+	if len(p.Caches) == 0 {
+		return ""
+	}
+	const most = 6
+	top, one := topPackages(p.Caches[0]), true
+	for _, c := range p.Caches {
+		one = one && topPackages(c) == top
+	}
+	var names []string
+	for i, c := range p.Caches {
+		if i == most {
+			names = append(names, fmt.Sprintf("and %d more", len(p.Caches)-most))
+			break
+		}
+		if one {
+			c = strings.TrimPrefix(c, top+"/")
+		}
+		names = append(names, ShownName(c))
+	}
+	in := ""
+	if one {
+		in = " in " + ShownName(top)
+	}
+	return "Left out: " + Count(len(p.Caches), "tool cache") + in + " (" + strings.Join(names, ", ") + ")"
+}
+
+// Question is the one question about Others.
+func (p Packages) Question() (title, detail string) {
+	var b strings.Builder
+	for i, o := range p.Others {
+		if i == MaxLinks {
+			fmt.Fprintf(&b, "and %d more\n", len(p.Others)-i)
+			break
+		}
+		fmt.Fprintf(&b, "%s  %s  (%s)\n", ShownName(o.Path), Count(o.Files, "file"), o.Why)
+	}
+	if len(p.Left) > 0 {
+		b.WriteString("Not copied with it:\n")
+	}
+	for i, r := range p.Left {
+		if i == MaxLinks {
+			fmt.Fprintf(&b, "  and %d more\n", len(p.Left)-i)
+			break
+		}
+		fmt.Fprintf(&b, "  %s (%s)\n", VisibleName(r.Path), VisibleName(r.Reason))
+	}
+	things := "these " + fmt.Sprint(len(p.Others)) + " parts"
+	if len(p.Others) == 1 {
+		things = "this part"
+	}
+	return "keep " + things + " of the installed packages? No single plain install that you approved left them like this. No diff shows what is in them, and they can run when you use the project",
+		strings.TrimSuffix(b.String(), "\n")
+}
+
+// Count is "1 file" or "3 files".
+func Count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+func cutLine(s string, most int) string {
+	if r := []rune(s); len(r) > most {
+		return string(r[:most]) + " ..."
+	}
+	return s
+}
