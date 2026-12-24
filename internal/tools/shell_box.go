@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
@@ -117,7 +118,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		a.place, a.unseen = withNetwork, len(a.lending.Unseen)+len(a.lending.Downloads)
 		a.ask = "This command gets the whole network, including localhost. It can send the project's files out." + a.lending.title()
 		if a.install = t.plainInstall(a); a.install != nil {
-			a.ask += " The last question of this turn covers what it installs, in one line."
+			a.ask += t.coversInstall(a)
 		}
 		if b.Desktop {
 			a.ask += " This kernel cannot close your desktop to it, so it could also type into your other windows."
@@ -166,7 +167,27 @@ func (t *shellTool) plainInstall(a *shellAction) *sandbox.PlainInstall {
 			break
 		}
 	}
-	return &sandbox.PlainInstall{Text: strings.TrimSpace(a.cmd), Dir: a.cwd, Folders: in.Folders, Locks: in.Locks}
+	return &sandbox.PlainInstall{Text: strings.TrimSpace(a.cmd), Dir: a.cwd, Folders: in.Folders, Locks: in.Locks, Again: in.Again}
+}
+
+// coversInstall says how the last question will show what the command installs.
+func (t *shellTool) coversInstall(a *shellAction) string {
+	var dirs []string
+	for at := t.projectDir(a); ; at = path.Dir(at) {
+		for _, name := range a.install.Folders {
+			dirs = append(dirs, path.Join(at, name))
+		}
+		if at == "." {
+			break
+		}
+	}
+	tracked := repo.Tracked(context.Background(), t.guard.Root(), dirs)
+	for _, d := range dirs {
+		if tracked[d] {
+			return " Git tracks files in " + sandbox.ShownName(d) + ", so the end of this turn shows what it changes there file by file."
+		}
+	}
+	return " The last question of this turn covers what it installs, in one line."
 }
 
 // checkGit refuses git commands that write while changes wait in a try-first
