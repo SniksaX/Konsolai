@@ -58,7 +58,14 @@ type proposal struct {
 	installs []sandbox.Installed
 	others   []sandbox.Package
 	without  []string
+	// later are the paths of offers that still need a yes of their own. After a
+	// stop they are only asked about when the user wants to keep the changes.
+	later map[string]bool
 }
+
+// otherPackages stands for all of Preview.Others where a question is about one
+// path.
+const otherPackages = "the other packages"
 
 // packages counts the installed packages that are kept.
 func (pr proposal) packages() int {
@@ -171,18 +178,41 @@ func (pr proposal) sawMore(r commandRun) bool {
 
 // review ends a round of a try-first turn: it asks about files that need a yes
 // of their own, runs the check again on exactly what is left, and asks once
-// about the whole. again says that the model goes on in the same sandbox.
-func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool, err error) {
+// about the whole. again says that the model goes on in the same sandbox. live is
+// ctx, or the one that took its place after a stop by the user.
+func (cfg Config) review(ctx context.Context, c *carry, stop error) (live context.Context, again bool, err error) {
 	rec := cfg.Recorder
 	if rec == nil {
 		rec = NopRecorder{}
 	}
-	if ctx.Err() != nil || errors.Is(stop, context.Canceled) || errors.Is(stop, ErrAborted) {
-		return false, cfg.dropAll(ctx, rec, c, stop)
+	// stopped reports that the user stopped the turn and can still be asked.
+	stopped := func(err error, atQuestion bool) bool {
+		next, ok := cfg.afterStop(ctx, err, atQuestion)
+		if ok {
+			ctx, c.byUser = next, true
+			cfg.Box.Recover()
+			if !errors.Is(stop, ErrAborted) {
+				stop = context.Canceled
+			}
+		}
+		return ok
+	}
+	if (ctx.Err() != nil || errors.Is(stop, context.Canceled) || errors.Is(stop, ErrAborted)) && !stopped(stop, false) {
+		return ctx, false, cfg.dropAll(ctx, rec, c, stop)
+	}
+	failed := func(err error) error {
+		if ctx.Err() == nil && !errors.Is(err, ErrAborted) {
+			sinkWarnLine(cfg, "the changes could not be shown, so nothing was kept: "+err.Error())
+			err = errors.Join(ErrRefused, err)
+		}
+		return cfg.dropAll(ctx, rec, c, err)
 	}
 	reason, goOn := cfg.limitReason(stop)
 	problem := ""
 	for {
+		if c.byUser {
+			reason, goOn = "", true
+		}
 		p, err := cfg.Box.Preview(ctx)
 		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
 			cfg.sayNever(p)
@@ -205,22 +235,21 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 				_ = rec.Message(ctx, llm.Outcome("dropped. The sandbox was lost, and the changes of this turn with it. None of them is in the project."))
 				cfg.say("the changes of this turn were lost with the sandbox; your project is as it was")
 			}
-			return false, stop
+			return ctx, false, stop
 		}
 		var pr proposal
 		if err == nil {
-			pr, err = cfg.askSingly(ctx, rec, c, p)
+			pr, err = cfg.askSingly(ctx, rec, c, p, c.byUser)
 		}
 		var check checked
 		if err == nil {
 			check, err = cfg.checkAgain(ctx, c, pr)
 		}
 		if err != nil {
-			if ctx.Err() == nil && !errors.Is(err, ErrAborted) {
-				sinkWarnLine(cfg, "the changes could not be shown, so nothing was kept: "+err.Error())
-				err = errors.Join(ErrRefused, err)
+			if stopped(err, false) {
+				continue
 			}
-			return false, cfg.dropAll(ctx, rec, c, err)
+			return ctx, false, failed(err)
 		}
 		q := cfg.lastQuestion(c, pr, check, reason, problem, goOn)
 		_ = rec.Message(ctx, llm.Outcome(fmt.Sprintf("proposed %s. Nothing is in the project yet.", names(pr))))
@@ -229,38 +258,86 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (again bool,
 			err = context.Canceled // Ctrl+C in an editor, which sends no signal
 		}
 		if err != nil && !errors.Is(err, ErrNobodyToAsk) {
-			return false, cfg.dropAll(ctx, rec, c, err)
+			if stopped(err, true) {
+				continue
+			}
+			if ctx.Err() == nil {
+				cfg.hold(c, stop) // Ctrl+C at the question itself
+			}
+			return ctx, false, cfg.dropAll(ctx, rec, c, err)
 		}
 		switch answer.Choice {
 		case interaction.ChoiceChange:
 			cfg.goOn(ctx, rec, c, p.Conflicts, answer.Text)
-			return true, nil
+			return ctx, true, nil
 		case interaction.ChoiceContinue:
 			cfg.goOn(ctx, rec, c, nil, "")
-			return true, nil
+			return ctx, true, nil
 		case interaction.ChoiceApprove:
+			if len(pr.later) > 0 {
+				pr, err = cfg.askSingly(ctx, rec, c, p, false)
+				if err != nil && !stopped(err, false) {
+					return ctx, false, failed(err)
+				}
+				if err != nil || len(pr.offers)+len(pr.folders) == 0 {
+					continue
+				}
+			}
 			problem, err = cfg.keepProposal(ctx, rec, c, pr)
 			if err != nil {
-				return false, cfg.dropAll(ctx, rec, c, err)
+				if stopped(err, false) {
+					continue
+				}
+				return ctx, false, cfg.dropAll(ctx, rec, c, err)
 			}
 			if problem != "" {
 				continue // nothing was copied; the user sees why
 			}
 			cfg.sayNever(p)
-			if stop == nil && len(pr.out) > 0 {
+			switch {
+			case c.byUser:
+				stop = context.Canceled
+			case stop == nil && len(pr.out) > 0:
 				stop = ErrRefused
 			}
-			return false, stop
+			return ctx, false, stop
 		}
-		why := "The user did not keep them."
+		why, said := "The user did not keep them.", "nothing was kept"
 		if errors.Is(err, ErrNobodyToAsk) {
 			why = "Nobody could be asked."
+		} else if cfg.hold(c, stop) {
+			said += "; " + bringBackHint
 		}
 		c.st.Outcome = "dropped"
 		_ = rec.Message(ctx, llm.Outcome("dropped. "+why+" None of the changes of this turn is in the project."))
-		cfg.say("nothing was kept")
-		return false, ErrRefused
+		cfg.say(said)
+		return ctx, false, ErrRefused
 	}
+}
+
+// afterStop returns the context in which the user is asked about the work that
+// waits after a stop. A question that he dismissed or answered with quit is a
+// stop too, but not the one about all changes: there it is a no.
+func (cfg Config) afterStop(ctx context.Context, err error, atQuestion bool) (context.Context, bool) {
+	ended := ctx.Err() != nil
+	if cfg.AfterStop == nil || !ended && (atQuestion || !errors.Is(err, context.Canceled) && !errors.Is(err, ErrAborted)) ||
+		cfg.Box.Waiting(context.WithoutCancel(ctx)) == 0 {
+		return nil, false
+	}
+	if !ended {
+		return ctx, true
+	}
+	return cfg.AfterStop(atQuestion)
+}
+
+const bringBackHint = `send "continue" within an hour to bring it back, any other message ends it`
+
+// hold hands over the work that the user did not keep, where it can come back.
+func (cfg Config) hold(c *carry, stop error) bool {
+	if c.held = cfg.Hold != nil; c.held {
+		cfg.Hold(&Held{c: c, stop: stop})
+	}
+	return c.held
 }
 
 // dropAll ends a stopped turn: nothing is kept, and the history says so.
@@ -271,7 +348,11 @@ func (cfg Config) dropAll(ctx context.Context, rec Recorder, c *carry, err error
 	keepOn := context.WithoutCancel(ctx)
 	c.st.Outcome = "stopped"
 	if n := cfg.Box.Waiting(keepOn); n > 0 {
-		cfg.say(fmt.Sprintf("the turn was stopped: %s not kept", files(n)))
+		said := fmt.Sprintf("the turn was stopped: %s not kept", files(n))
+		if c.held {
+			said += "; " + bringBackHint
+		}
+		cfg.say(said)
 		_ = rec.Message(keepOn, llm.Outcome("dropped. The turn was stopped. None of the changes of this turn is in the project."))
 	}
 	return err
@@ -279,7 +360,15 @@ func (cfg Config) dropAll(ctx context.Context, rec Recorder, c *carry, err error
 
 // goOn prepares the next round of the same turn.
 func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []string, text string) {
+	stopped := ""
+	if c.byUser {
+		stopped = "The user stopped you and saw the work so far. "
+		if cfg.Box.Lost() != "" {
+			stopped += "What the command that ran then had changed is gone. "
+		}
+	}
 	cfg.Box.GoOn()
+	c.byUser = false
 	add := func(m, stored llm.Message) {
 		c.msgs = append(c.msgs, m)
 		_ = rec.Message(ctx, stored)
@@ -288,6 +377,7 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 	if text != "" {
 		note = "The user saw the changes and wants something changed. All changes still wait in the sandbox, and nothing is in the project yet."
 	}
+	note = stopped + note
 	if len(conflicts) > 0 {
 		c.st.LastCheck = nil // it saw the other version
 		// The project's version counts. The model still has its own edit in
@@ -314,14 +404,30 @@ func (cfg Config) goOn(ctx context.Context, rec Recorder, c *carry, conflicts []
 	clear(c.state.shellOK)
 }
 
+// resume goes on with held work after a new message of the user, which leads the
+// new turn.
+func (cfg Config) resume(ctx context.Context, c *carry, task string) {
+	rec := cfg.Recorder
+	if rec == nil {
+		rec = NopRecorder{}
+	}
+	c.task += "\n\nThe user did not keep the result at first, and now says: " + task
+	c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Content: c.task})
+	c.userIdx = len(c.msgs) - 1
+	_ = rec.Message(ctx, llm.Message{Role: llm.RoleUser, Content: cmp.Or(strings.TrimSpace(cfg.StoredTask), task)})
+	_ = rec.Message(ctx, llm.Outcome("brought back. The changes that the user did not keep wait in the sandbox again."))
+	cfg.goOn(ctx, rec, c, nil, "")
+}
+
 // askSingly asks about each file that the last question cannot cover: one that
 // runs code later, one whose diff is too long, and a new folder that git
 // ignores. What a plain install brought needs no answer, and everything else in
 // folders of installed packages is one question. The npm lock file of another
 // command with network belongs to it, and alone it needs none. An answer counts
-// until that file changes.
-func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview) (proposal, error) {
-	pr := proposal{p: p}
+// until that file changes. With later it asks nothing, and marks what still needs
+// an answer.
+func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview, later bool) (proposal, error) {
+	pr := proposal{p: p, later: map[string]bool{}}
 	if len(p.Conflicts) > 0 {
 		pr.offers, pr.installs, pr.others = p.Offers, p.Installs, p.Others
 		return pr, nil // nothing can be copied, so there is nothing to ask yet
@@ -331,6 +437,10 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	}
 	ask := func(path, version, title, detail string) (bool, error) {
 		if c.yes[path] != version && c.no[path] != version {
+			if later {
+				pr.later[path] = true
+				return true, nil
+			}
 			ok, err := false, ErrNobodyToAsk
 			if a := cfg.boxAsker(ctx, rec); a.Approve != nil {
 				ok, err = a.Approve(title, detail)
@@ -381,7 +491,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	if !keepOthers {
 		title, detail := p.Question()
 		var err error
-		if keepOthers, err = ask("the other packages", p.Version, title, detail); err != nil {
+		if keepOthers, err = ask(otherPackages, p.Version, title, detail); err != nil {
 			return pr, err
 		}
 	}
@@ -598,6 +708,9 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 	}
 	if why := cfg.Box.Lost(); why != "" {
 		c.st.Check, c.st.LastCheck = "sandbox lost", nil
+		if c.byUser {
+			return checked{text: "Not tested: these are the files from before the command that you stopped."}, nil
+		}
 		return checked{text: "Not tested: these are the files from before the command that lost the sandbox."}, nil
 	}
 	var b strings.Builder
@@ -688,6 +801,9 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 		return checked{strings.TrimSuffix(b.String(), "\n"), facts}
 	}
 	switch {
+	case c.byUser:
+		// It can take long, and the user wants an end now.
+		return earlier("you stopped the turn"), nil
 	case run.unclear:
 		return earlier(unclearExit), nil
 	case run.run.Place == tools.WithNetwork:
@@ -841,7 +957,7 @@ func (t *tail) String() string {
 // for a frontend that draws them. Whatever the text says is a fact too. Both
 // show the real content, so they go to the user only.
 func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, problem string, goOn bool) interaction.Question {
-	facts := &interaction.Review{Stopped: sandbox.VisibleName(reason), Problem: problem, Check: check.facts, Packages: pr.packages(), Size: pr.sizes("")}
+	facts := &interaction.Review{Stopped: sandbox.VisibleName(reason), ByUser: c.byUser, Problem: problem, Check: check.facts, Packages: pr.packages(), Size: pr.sizes("")}
 	if check.facts == nil {
 		facts.NotTested = check.text
 	}
@@ -886,6 +1002,9 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 			text += "  (you approved it)"
 		case h.Reason != "":
 			text += "  (" + h.Reason + "; it needs a yes of its own)"
+		case pr.later[h.Path]:
+			f.Why = "its diff is long and not shown here"
+			text += "  (" + f.Why + "; it needs a yes of its own)"
 		case !shown[h.Path] && len(pr.p.Conflicts) == 0:
 			f.Approved, f.Hidden = true, "you approved its diff"
 			text += "  (you approved its diff)"
@@ -909,8 +1028,21 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	for _, f := range pr.folders {
 		if !f.Packages {
 			fact := interaction.ReviewFile{Path: sandbox.ShownName(f.Path + "/"), Kind: "new", Files: f.Files, Approved: true, RunsLater: true}
-			steers = append(steers, shownFile{fmt.Sprintf("%-8s %s  %s, not shown (you approved it)", "new", fact.Path, files(f.Files)), fact})
+			said := "you approved it"
+			if pr.later[f.Path+"/"] {
+				fact.Approved, fact.Why, said = false, "git ignores it", "git ignores it; it needs a yes of its own"
+			}
+			steers = append(steers, shownFile{fmt.Sprintf("%-8s %s  %s, not shown (%s)", "new", fact.Path, files(f.Files), said), fact})
 		}
+	}
+	others := sandbox.Packages{Others: pr.others}
+	if pr.later[otherPackages] {
+		fact := interaction.ReviewFile{Path: "other parts of the installed packages", Kind: "changed", Why: "no plain install brought them", RunsLater: true}
+		for _, o := range pr.others {
+			fact.Files += o.Files
+		}
+		steers = append(steers, shownFile{fmt.Sprintf("%-8s %s  %s, not shown (%s; they need a yes of their own)", fact.Kind, fact.Path, files(fact.Files), fact.Why), fact})
+		others.Others = nil
 	}
 	var fileLines []string
 	for _, f := range slices.Concat(plain, tests, steers) {
@@ -922,14 +1054,13 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		offered[h.Path] = h
 	}
 	for _, in := range pr.installs {
-		lines, fact := installLines(in, offered)
+		lines, fact := installLines(in, offered, pr.later)
 		part(in.Title()+":", lines)
 		facts.Installs = append(facts.Installs, fact)
 	}
-	others := sandbox.Packages{Others: pr.others}
 	part("Other parts of the installed packages, not shown (you approved them):", others.OtherLines(maxListed))
 	facts.Parts = partFacts(others)
-	locks, lockFacts := lockLines(pr.p.OtherLocks, offered)
+	locks, lockFacts := lockLines(pr.p.OtherLocks, offered, pr.later)
 	part("Left by another command with network, without the diff:", locks)
 	facts.Locks = lockFacts
 	for _, s := range pr.p.Stays {
@@ -1002,6 +1133,8 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	case n == 0:
 		title = "No file is left to keep. Change something, or drop the changes?"
 		choices = choices[1:]
+	case c.byUser:
+		title = "You stopped it. What about the work so far?"
 	case reason != "":
 		title = "Stopped: " + sandbox.VisibleName(reason) + ". Keep the changes so far? " + size
 	}
@@ -1041,7 +1174,7 @@ func refusalFacts(list []sandbox.Refusal) (out []interaction.ReviewItem) {
 
 // installLines are the lines of one install and its facts. A lock file that is
 // not kept is not among them.
-func installLines(in sandbox.Installed, offered map[string]sandbox.Held) (out []string, facts interaction.ReviewInstall) {
+func installLines(in sandbox.Installed, offered map[string]sandbox.Held, later map[string]bool) (out []string, facts interaction.ReviewInstall) {
 	facts.Command = sandbox.VisibleName(in.Command)
 	for _, f := range in.Folders {
 		out = append(out, f.Lines()...)
@@ -1050,27 +1183,30 @@ func installLines(in sandbox.Installed, offered map[string]sandbox.Held) (out []
 		facts.Folders = append(facts.Folders, interaction.ReviewFolder{Path: sandbox.ShownName(f.Path), Packages: f.Packages,
 			Files: f.Files, Programs: f.Programs, Old: f.Old, Replaced: f.Replaced, Deleted: f.Deleted})
 	}
-	lines, locks := lockLines(in.Locks, offered)
+	lines, locks := lockLines(in.Locks, offered, later)
 	facts.Lock = locks
 	return append(out, lines...), facts
 }
 
-func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held) (out []string, facts []interaction.ReviewItem) {
+func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held, later map[string]bool) (out []string, facts []interaction.ReviewItem) {
 	for _, l := range locks {
 		h, ok := offered[l.Path]
 		if !ok {
 			continue
 		}
-		fact := interaction.ReviewItem{Path: sandbox.ShownName(l.Path), Text: l.Text, Approved: l.Asks}
+		fact := interaction.ReviewItem{Path: sandbox.ShownName(l.Path), Text: l.Text, Approved: l.Asks && !later[l.Path]}
+		if l.Asks && !fact.Approved {
+			fact.Text = strings.TrimPrefix(fact.Text+", it needs a yes of its own", ", ")
+		}
 		text := fact.Path
 		if strings.Contains(h.Diff, "@@") {
 			fact.Added, fact.Removed = diffCount(h.Diff)
 			text += fmt.Sprintf("  +%d -%d", fact.Added, fact.Removed)
 		}
-		if l.Text != "" {
-			text += ", " + l.Text
+		if fact.Text != "" {
+			text += ", " + fact.Text
 		}
-		if l.Asks {
+		if fact.Approved {
 			text += "  (you approved it)"
 		}
 		out, facts = append(out, text), append(facts, fact)
