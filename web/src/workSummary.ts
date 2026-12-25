@@ -25,8 +25,12 @@ function stepWord(count: number): string {
   return `${count} ${count === 1 ? "step" : "steps"}`;
 }
 
-/** stepsLine is the folded line of a turn that ended: "7 steps in a sealed copy". */
+/** stepsLine is the folded line of a turn that ended: "7 steps in a sealed copy", or "2 searches" when it only searched the web. */
 export function stepsLine({ steps, rows, tryFirst, noSandbox = false }: StepsFacts): StepsLine {
+  const searches = rows.filter((row) => row.kind === "web" && row.status === "ok").length;
+  if (searches > 0 && rows.every((row) => row.kind === "web" || row.narration === true)) {
+    return { text: `${searches} ${searches === 1 ? "search" : "searches"}`, warn: false };
+  }
   const commands = rows.filter((row) => row.kind === "run" && row.narration !== true && !NOT_RUN.has(row.status));
   const onMachine = commands.filter((row) => row.place === "host").length;
   if (onMachine > 0) {
