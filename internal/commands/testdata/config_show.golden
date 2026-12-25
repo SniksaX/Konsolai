@@ -87,7 +87,7 @@ agent:
   think_lookup: auto   # auto | on | off | plan_step | until_plan
   think_act: plan_step   # on | off | plan_step | until_plan
   approve: ask   # ask | in_plan | all_safe
-  flow: plan_first   # ask for a plan first, or work in the sandbox and ask at the end: plan_first | try_first
+  flow: try_first   # work in the sandbox and ask at the end, or ask for a plan first: try_first | plan_first
   plan:
     act_low: false   # require a plan for a low-effort act turn
     act_high: true   # require a plan for a high-effort act turn
