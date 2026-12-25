@@ -187,6 +187,8 @@ A model entry can name the environment variable that holds its bearer key: `api_
 
 A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`), `send_temperature` (default true; some providers reject the field), `context` (the window; `0` means the server reports it), and optional `price_in` / `price_out` in USD per million tokens.
 
+`price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
+
 An empty model id resolves only when the endpoint advertises exactly one model. A configured id must appear in the served list. Otherwise Konsolai stops before the chat call with an error that lists the served ids, and `/status` shows `(server serves: ...)` or `(not served; server serves: ...)` instead of making up an id.
 
 The `deepseek` preset sends no temperature (`send_temperature` false) because the reasoner may reject it, and prints that note. DeepSeek's `reasoning_content` (or `reasoning`) is trace-only: it never enters the answer, and its length counts in the `think` tokens of the trace and stats lines when the server does not report `reasoning_tokens`.
@@ -197,7 +199,9 @@ konsolai /set key gpt
 konsolai /set model main gpt
 ```
 
-With `price_in` or `price_out` set on a remote model, the end-of-turn stats line (`ui.stats`, on by default) ends with the turn cost, such as `$0.015`, and the `--trace` stats line adds the model tag and `cost=$0.015 in=2.0k out=1.0k`. A local model, or a remote model with both prices at `0`, shows no cost.
+With `price_in` or `price_out` set on a remote model, the end-of-turn stats line (`ui.stats`, on by default) ends with the turn cost, such as `$0.015`, and the `--trace` stats line adds the model tag and `cost=$0.015 in=2.0k out=1.0k`. A local model, or a remote model without a price above `0`, shows no cost.
+
+One formula gives the cost everywhere, in the terminal, in `/stats` and on the Consumption page: (input - cached) × `price_in` + cached × `price_cached` + output × `price_out`. A call whose provider does not report its cached tokens counts as not cached.
 
 ### Facts, identity and attribution
 
