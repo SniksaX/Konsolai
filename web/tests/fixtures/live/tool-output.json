@@ -108,7 +108,7 @@
           "started_at": "started-at",
           "tool_calls": [
             {
-              "arguments": "{\"commands\":[\"printf hello-live\"],\"files\":[\"live.txt\"],\"steps\":[\"step one\"],\"summary\":\"show live output\"}",
+              "arguments": "{\"commands\":[\"printf hello-live\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"show live output\"}",
               "id": "plan-1",
               "name": "propose_plan"
             }
@@ -139,10 +139,7 @@
             "commands": [
               "printf hello-live"
             ],
-            "files": [
-              "live.txt"
-            ],
-            "preview": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+            "preview": "1. step one\ncommands: printf hello-live",
             "steps": [
               "step one"
             ],
@@ -167,7 +164,7 @@
               "quit"
             ],
             "Default": "",
-            "Detail": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+            "Detail": "1. step one\ncommands: printf hello-live",
             "Kind": 0,
             "Title": "plan: show live output"
           }
@@ -200,7 +197,7 @@
             }
           ],
           "default": "reject",
-          "detail": "1. step one\nfiles: live.txt\ncommands: printf hello-live",
+          "detail": "1. step one\ncommands: printf hello-live",
           "kind": "plan_approval",
           "question_id": "q1",
           "started_at": "started-at",
@@ -228,7 +225,7 @@
       "event": "tool_started",
       "data": {
         "data": {
-          "arguments": "{\"commands\":[\"printf hello-live\"],\"files\":[\"live.txt\"],\"steps\":[\"step one\"],\"summary\":\"show live output\"}",
+          "arguments": "{\"commands\":[\"printf hello-live\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"show live output\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
