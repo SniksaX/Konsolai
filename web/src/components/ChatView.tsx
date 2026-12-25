@@ -9,7 +9,6 @@ import type {
   PlanData,
   Question,
   SessionDetail,
-  SessionKind,
   TurnOutcome,
   TurnStats,
 } from "../types";
@@ -45,13 +44,15 @@ import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
+import { placeholderFor } from "../composer";
+import type { SubAgentsMode } from "../subAgents";
 import { todoView } from "../todo";
 import type { LiveAgent } from "../agents";
 import { IconChevron, IconInfo, IconWarning } from "../icons";
 
 // WEB-33 group 3d step 1: the turn renderer and the components it moved live in
 // TurnView.tsx; re-export the public ones so existing imports keep working.
-export { AnswerFooter, WorkCard, answerHtmlFromMarkdown } from "./TurnView";
+export { MessageActions, WorkCard, answerHtmlFromMarkdown } from "./TurnView";
 export { ClarifyCard } from "./QuestionCards";
 export type { AnsweredQuestionView } from "./QuestionCards";
 
@@ -174,8 +175,9 @@ export interface ChatViewProps {
   readonly bringError?: string;
   /** A chat without a folder. */
   readonly chat?: boolean;
-  /** Only on Home: the switch between a code session and a chat. */
-  readonly onKind?: ((kind: SessionKind) => void) | undefined;
+  /** When the turns of this session may use sub-agents. */
+  readonly subAgents?: SubAgentsMode | null;
+  readonly onSubAgentsChange?: (mode: SubAgentsMode) => void;
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -312,7 +314,8 @@ export function ChatView({
   onBringBack,
   bringError = "",
   chat = false,
-  onKind,
+  subAgents = null,
+  onSubAgentsChange,
 }: ChatViewProps): React.ReactElement {
   const [starter, setStarter] = React.useState<ComposerDraft>({ text: "", nonce: 0 });
   const clock = typeof now === "number" && Number.isFinite(now) ? now : live?.nowMs ?? Date.now();
@@ -482,8 +485,8 @@ export function ChatView({
       takesPictures={turnViews === undefined}
       onStop={onStop}
       chat={chat}
-      {...(isHome ? { placeholder: chat ? "Ask anything. No folder needed." : "Describe it", autoFocus: true, ...(folder !== undefined && !chat ? { folder } : {}) } : {})}
-      {...(several ? { placeholder: "Open one scout to write to it" } : {})}
+      {...(isHome ? { placeholder: placeholderFor({ home: true, chat, active: false, disabled: false }), autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
+      {...(several ? { placeholder: "Open one sub-agent to write to it" } : {})}
       noSandbox={noSandbox}
       context={contextOf(liveState)}
       chosen={chosenModel}
@@ -493,6 +496,7 @@ export function ChatView({
       }}
       starter={starter}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
+      {...(onSubAgentsChange !== undefined && turnViews === undefined ? { subAgents, onSubAgentsChange } : {})}
       {...(draft !== undefined ? { draft } : {})}
       {...(mentionWorkspace !== undefined && !chat ? { mentionWorkspace } : {})}
       {...(listMentions !== undefined ? { listMentions } : {})}
@@ -516,9 +520,8 @@ export function ChatView({
               {composer}
             </>
           }
-          kind={chat ? "chat" : "code"}
-          onKind={onKind}
-          starters={starters && !chat}
+          starters={starters}
+          startersHidden={chat}
           onStarter={(text: string) => {
             setStarter((previous) => ({ text, nonce: previous.nonce + 1 }));
           }}
