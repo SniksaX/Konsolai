@@ -370,7 +370,7 @@ func Default() *Registry {
 		Command{Name: "facts", Usage: "facts", Summary: "List remembered facts", Example: "/facts", RunResult: factsData},
 		Command{Name: "effort", Usage: "effort [low|medium|max]", Summary: "Set the effort of the next turn",
 			Args: []Arg{{Name: "preset", Help: "low, medium or max"}}, Tree: effortTree, Example: "/effort max", ReplOnly: true, Run: runEffort},
-		Command{Name: "agents", Usage: "agents", Summary: "List the read-only scouts of the last turn", Example: "/agents", RunResult: agentsData},
+		Command{Name: "agents", Usage: "agents", Summary: "List the sub-agents of the last turn", Example: "/agents", RunResult: agentsData},
 		Command{Name: "apps", Usage: "apps [stop [id]]", Summary: "List the apps that Konsolai started, or stop one",
 			Args: []Arg{{Name: "action", Help: "stop"}, {Name: "id", Help: "the app, when it is not of this project"}}, Tree: appsTree, Example: "/apps stop", RunResult: appsData},
 		Command{Name: "forget", Usage: "forget user|project <id>", Summary: "Delete a fact",
