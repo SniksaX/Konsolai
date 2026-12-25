@@ -4,6 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   abandonTurn,
@@ -47,6 +48,7 @@ import {
   planPreviewAddsDetail,
 } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
+import { AGENT_FRAME_TYPES } from "../src/agents.ts";
 
 const NOW = 1_700_000_000_000;
 
@@ -78,6 +80,7 @@ const QUESTION = {
 test("reduceLive: every known frame type is accepted", () => {
   const dataFor: Record<string, unknown> = {
     turn_started: { session: "s1", intent: "act", model: "main" },
+    turn_flow: { try_first: true },
     busy: { id: "t1", label: "working", on: true },
     text_delta: { text: "hello" },
     answer_ended: { text: "hello there", kind: "final" },
@@ -113,6 +116,30 @@ test("reduceLive: every known frame type is accepted", () => {
     assert.equal(state.reconnecting, false, type);
   }
   assert.equal(state.turn, null);
+  assert.equal(state.tryFirst, true, "turn_flow reaches the state");
+});
+
+test("STREAM_EVENT_TYPES lets every frame type through that the reducer uses", () => {
+  // The stream reader drops a type that is not in its list, and nothing on the
+  // page shows it: turn_flow was lost like this.
+  const source = readFileSync(new URL("../src/live.ts", import.meta.url), "utf8");
+  const start = source.indexOf("function applyFrame(");
+  const body = source.slice(start, source.indexOf("\n}\n", start));
+  const handled = [...body.matchAll(/^    case "([a-z_]+)"/gm)].map((match) => match[1] as string);
+  assert.ok(start > 0 && handled.includes("turn_flow") && handled.includes("stream_closed"), "the cases of applyFrame were not found");
+  // api.ts has imports that only the bundler resolves, so the list is read.
+  const api = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
+  const list = /export const STREAM_EVENT_TYPES[^=]*= \[([^\]]*)\];/.exec(api)?.[1] ?? "";
+  const passed = [...list.replace(/\/\/.*$/gm, "").matchAll(/"([a-z_]+)"/g)].map((match) => match[1] as string);
+  assert.match(api, /return \(STREAM_EVENT_TYPES as readonly string\[\]\)\.includes\(value\);/, "the reader filters with the list");
+  const needed = new Set([...handled, ...AGENT_FRAME_TYPES]);
+  assert.deepEqual([...needed].filter((type) => !passed.includes(type)), [], "the reader drops these frames");
+  assert.equal(new Set(passed).size, passed.length, "a type is listed twice");
+  // Both lists agree, but for two types that no server sends and no case reads.
+  assert.deepEqual(passed.filter((type) => !(KNOWN_FRAME_TYPES as readonly string[]).includes(type)), []);
+  const onlyKnown = KNOWN_FRAME_TYPES.filter((type) => !passed.includes(type));
+  assert.deepEqual([...onlyKnown].sort(), ["agent_spawn", "agent_wait"]);
+  assert.deepEqual(onlyKnown.filter((type) => needed.has(type)), []);
 });
 
 test("reduceLive: unknown frame types are ignored and logged once", () => {
@@ -632,6 +659,9 @@ test("planPreviewAddsDetail hides a preview fully covered by the plan grid", () 
   assert.equal(planPreviewAddsDetail(covered, plan), false);
   assert.equal(planPreviewAddsDetail("create the shop module", plan), false);
   assert.equal(planPreviewAddsDetail("", plan), false);
+  const comma = readPlan({ summary: "s", files: ["Makefile"], commands: ["sort -t, -k2 a.csv", "make"] });
+  assert.equal(planPreviewAddsDetail("files: Makefile (runs code later: asks separately)\ncommands: sort -t, -k2 a.csv, make", comma), false);
+  assert.equal(planPreviewAddsDetail("commands: sort -t, -k2 b.csv, make", comma), true);
 });
 
 test("planPreviewAddsDetail keeps free text the grid does not show", () => {
