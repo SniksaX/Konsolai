@@ -103,3 +103,8 @@ test("F4 drag order helpers reorder top-level rows without duplicating", () => {
   assert.equal(prefPatchForRename(A, "x".repeat(120)).label.length, 80);
   assert.deepEqual(prefPatchForHidden(A, true), { path: A, hidden: true });
 });
+
+test("the chats are no project that can be ordered", () => {
+  const chats = { id: "chats", name: "Chats", chats: true, sessions: [] };
+  assert.deepEqual(topLevelOrder([chats, project(A, "alpha"), project(B, "beta")], null), [A, B]);
+});
