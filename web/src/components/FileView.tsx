@@ -17,7 +17,7 @@
 
 import * as React from "react";
 import { cx } from "../format";
-import { IconClose, IconCopy, IconDiff, IconFile, IconRefresh } from "../icons";
+import { IconClose, IconCopy, IconFile, IconRefresh } from "../icons";
 import { workspaceFileURL } from "../mention";
 
 
@@ -48,8 +48,6 @@ export interface FileViewProps {
   /** Bootstrap capabilities.files; false keeps the panel closed/shut. */
   readonly filesCapability?: boolean;
   readonly onClose: () => void;
-  /** Present only when this session changed the file (opens the diff view). */
-  readonly onOpenChanges?: (path: string) => void;
   /** Injected fetch (Lead wires the api client); the default is same-origin fetch. */
   readonly fetchFile?: FetchFile;
 }
@@ -670,11 +668,10 @@ function isOverlayBreakpoint(): boolean {
 /**
  * FileView is the wired view: it owns the fetch, the refresh, the markdown mode,
  * Esc-to-close, the linked-range scroll and the mobile-overlay focus trap. The
- * Lead passes filesCapability from the bootstrap and onOpenChanges only for a
- * path this session changed.
+ * Lead passes filesCapability from the bootstrap.
  */
 export function FileView(props: FileViewProps): React.ReactElement {
-  const { sessionId, path, lineStart, lineEnd, onClose, onOpenChanges, fetchFile } = props;
+  const { sessionId, path, lineStart, lineEnd, onClose, fetchFile } = props;
   const filesCapability = props.filesCapability ?? true;
   const [state, setState] = React.useState<FileViewState>(
     filesCapability ? { status: "loading" } : { status: "error", message: "File view is not available on this server" },
@@ -803,16 +800,6 @@ export function FileView(props: FileViewProps): React.ReactElement {
           <span className="file-view__path">{path}</span>
         </span>
         <span className="file-view__actions">
-          {onOpenChanges !== undefined ? (
-            <button
-              type="button"
-              className="button button--ghost button--small file-view__changes"
-              aria-label="Open changes"
-              onClick={() => onOpenChanges(path)}
-            >
-              <IconDiff /> Changes
-            </button>
-          ) : null}
           <button
             type="button"
             className="icon-button"
