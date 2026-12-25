@@ -28,9 +28,11 @@ import {
   isReadOnly,
   matchCount,
   modelFieldDraft,
+  modelFromDraft,
   modelRolesSummary,
   numberDraftProblem,
   parseListInput,
+  priceProblem,
   probeChip,
   readErrorMessage,
   readModelProbe,
@@ -347,10 +349,33 @@ test("settings probe chips and model drafts are tolerant", () => {
   assert.deepEqual(probeChip("weird"), { status: "weird", latency: null, tone: "muted" });
   assert.equal(probeChip(""), null);
   assert.equal(probeChip(undefined), null);
-  assert.deepEqual(modelFieldDraft({ model: " qwen ", endpoint: " http://x " }), { model: "qwen", endpoint: "http://x" });
-  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "" });
+  assert.deepEqual(modelFieldDraft({ model: " qwen ", endpoint: " http://x ", price_in: 0.15, price_out: 0 }), {
+    model: "qwen",
+    endpoint: "http://x",
+    price_in: "0.15",
+    price_cached: "",
+    price_out: "0",
+  });
+  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "" });
   assert.equal(readModelProbe(null)["x"], undefined);
   assert.deepEqual(readModelProbe({ a: "online", b: "" }), { a: "online" });
+});
+
+test("settings model prices: an empty cached price is not set, and 0 is a price", () => {
+  const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
+  const draft = modelFieldDraft(model);
+  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined });
+  assert.equal(modelFromDraft(model, { ...draft, price_cached: "0" }).price_cached, 0);
+  assert.equal(modelFromDraft(model, { ...draft, price_cached: " 0.003 " }).price_cached, 0.003);
+  assert.equal(modelFromDraft({ ...model, price_cached: 0 }, { ...draft, price_cached: "" }).price_cached, undefined);
+  assert.equal(modelFieldDraft({ ...model, price_cached: 0 }).price_cached, "0");
+  assert.equal(modelFromDraft(model, { ...draft, price_in: "" }).price_in, 0);
+  // Text that is no price never replaces the saved one.
+  assert.equal(modelFromDraft(model, { ...draft, price_in: "0,2" }).price_in, 0.15);
+  assert.deepEqual(["", " ", "0", "0.2"].map(priceProblem), [null, null, null, null]);
+  for (const text of ["0,2", "-1", "abc", "Infinity"]) {
+    assert.match(priceProblem(text) ?? "", /0 or more/, text);
+  }
 });
 
 test("settings model add validation and provider names", () => {
@@ -532,7 +557,7 @@ test("Z the settings z-index ladder sits above the right panel and below menus/d
   // One guard reads every stylesheet: B owns the app.css values for the sidebar,
   // right panel and menus/dialogs; C owns .sx-settings in settings.css.
   const rules: { selector: string; value: number }[] = [];
-  for (const name of ["app.css", "sidebar.css", "side.css", "picker.css", "settings.css"]) {
+  for (const name of ["app.css", "sidebar.css", "side.css", "picker.css", "menu.css", "settings.css"]) {
     try {
       rules.push(...zIndexRules(readStyle(name)));
     } catch {
@@ -543,12 +568,12 @@ test("Z the settings z-index ladder sits above the right panel and below menus/d
   const rightPanel = zIndexOf(rules, ".right-panel--file");
   const settings = zIndexOf(rules, ".sx-settings");
   const dialogOverlay = zIndexOf(rules, ".overlay");
-  const menuPanel = zIndexOf(rules, ".topbar__menu-panel");
+  const menuPanel = zIndexOf(rules, ".menu");
   assert.equal(sidebar, 30, "sidebar overlay must sit at 30");
   assert.equal(rightPanel, 50, "an open file must sit at 50");
   assert.equal(settings, 55, "settings must sit at 55");
   assert.equal(dialogOverlay, 60, "dialogs must sit at 60");
-  assert.equal(menuPanel, 60, "menus must sit at 60");
+  assert.equal(menuPanel, 61, "menus must sit at 61");
   // The whole ladder must be ordered, not just the individual values.
   assert.ok((sidebar ?? 0) < (rightPanel ?? 0));
   assert.ok((rightPanel ?? 0) < (settings ?? 0));
