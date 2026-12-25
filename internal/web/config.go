@@ -582,6 +582,7 @@ type modelRow struct {
 	Roles          []string `json:"roles"`
 	PriceIn        float64  `json:"price_in"`
 	PriceOut       float64  `json:"price_out"`
+	PriceCached    *float64 `json:"price_cached"` // null: not set
 	ThinkingKwargs bool     `json:"thinking_kwargs"`
 	Context        int      `json:"context"`
 }
@@ -605,6 +606,7 @@ func modelRowFor(cfg config.Config, name string) modelRow {
 		Roles:          roles,
 		PriceIn:        m.PriceIn,
 		PriceOut:       m.PriceOut,
+		PriceCached:    m.PriceCached,
 		ThinkingKwargs: m.ThinkingKwargs,
 		Context:        m.Context,
 	}
@@ -666,6 +668,7 @@ type modelWriteBody struct {
 	SendTemperature *bool     `json:"send_temperature"`
 	PriceIn         *float64  `json:"price_in"`
 	PriceOut        *float64  `json:"price_out"`
+	PriceCached     optPrice  `json:"price_cached"`
 	ThinkingKwargs  *bool     `json:"thinking_kwargs"`
 	Context         *int      `json:"context"`
 	ToolChoiceMode  string    `json:"tool_choice_mode"`
@@ -676,6 +679,18 @@ type modelWriteBody struct {
 	// Setup marks the first-run setup screen's save (add only): it creates the
 	// config file with this model as the main one and makes it live at once.
 	Setup bool `json:"setup"`
+}
+
+// optPrice tells a price that the body leaves out from an explicit null, which
+// unsets it.
+type optPrice struct {
+	sent  bool
+	value *float64
+}
+
+func (p *optPrice) UnmarshalJSON(raw []byte) error {
+	p.sent = true
+	return json.Unmarshal(raw, &p.value)
 }
 
 // applyModelBody folds a present field set onto a model. Fields are pointers so
@@ -701,6 +716,9 @@ func applyModelBody(m *config.Model, b modelWriteBody) {
 	}
 	if b.PriceOut != nil {
 		m.PriceOut = *b.PriceOut
+	}
+	if b.PriceCached.sent {
+		m.PriceCached = b.PriceCached.value
 	}
 	if b.ThinkingKwargs != nil {
 		m.ThinkingKwargs = *b.ThinkingKwargs
