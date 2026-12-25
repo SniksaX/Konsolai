@@ -7,7 +7,7 @@ import (
 )
 
 // TestRefusedRowsCarryTheirReason: every blocked or rejected stored row
-// (guard rule, repeated command, approval refused, cwd rule) has a reason on
+// (guard rule, approval refused, cwd rule) has a reason on
 // the chat row and a decision line in the Trajectory.
 func TestRefusedRowsCarryTheirReason(t *testing.T) {
 	cases := []struct {
@@ -22,8 +22,7 @@ func TestRefusedRowsCarryTheirReason(t *testing.T) {
 			true, false, "cwd outside the project: ../x", "denied: cwd outside the project: ../x"},
 		{"repeated command", store.ActionRow{Tool: "run_shell", Decision: "invalid",
 			Output: "error: this command already succeeded at step 4 with exit 0; if the task is done, call finish"},
-			true, false, "this command already succeeded at step 4 with exit 0; if the task is done, call finish",
-			"denied: this command already succeeded at step 4 with exit 0; if the task is done, call finish"},
+			false, false, "this command already succeeded at step 4 with exit 0; if the task is done, call finish", ""},
 		{"approval refused, no reason typed", store.ActionRow{Tool: "write_file", Decision: "rejected", Output: "user rejected: "},
 			false, true, "approval refused", "denied: approval refused"},
 		{"approval refused with a reason", store.ActionRow{Tool: "write_file", Decision: "rejected", RejectReason: "not that file", Output: "user rejected: not that file"},
