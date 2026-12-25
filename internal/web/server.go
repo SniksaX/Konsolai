@@ -60,6 +60,9 @@ type TurnRequest struct {
 	// a session id the stored session cwd wins and a different workspace is a
 	// 400; the server resolves the authoritative directory into CWD.
 	Workspace string `json:"workspace"`
+	// Kind is "code" (also when empty) or "chat" for a NEW session. A stored one
+	// keeps its own, which the server puts here.
+	Kind string `json:"kind"`
 	// UpdateRouting marks a turn whose session row the server pre-created with
 	// a placeholder; the core writes the routed intent and serving model back.
 	UpdateRouting bool `json:"-"`
@@ -641,6 +644,7 @@ func (s *Server) setModels(models []Model) {
 
 type sessionRow struct {
 	ID           string `json:"id"`
+	Kind         string `json:"kind"`
 	Title        string `json:"title"`
 	Status       string `json:"status"`
 	AgeMS        int64  `json:"age_ms"`
@@ -704,7 +708,10 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		key := "other"
-		if row.ProjectID != nil {
+		if row.Kind == store.KindChat {
+			key = "chats"
+			basenames[key] = chatsProject
+		} else if row.ProjectID != nil {
 			key = strconv.FormatInt(*row.ProjectID, 10)
 			base, _ := projectDisplayName(row.CWD)
 			basenames[key] = base
@@ -716,9 +723,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 			groups[key] = group
 			order = append(order, key)
 		}
-		group.sessions = append(group.sessions, sessionRow{ID: row.ID, Title: row.Title, Status: row.Status,
-			AgeMS: time.Since(row.LastActivity).Milliseconds(), UpdatedAt: row.LastActivity.UTC().Format(time.RFC3339),
-			ApprovalMode: row.ApprovalMode, LastReason: row.LastReason})
+		group.sessions = append(group.sessions, newSessionRow(row.Session))
 	}
 	out := make([]projectRow, 0, len(order))
 	for _, key := range order {
@@ -726,7 +731,7 @@ func (s *Server) sessions(w http.ResponseWriter, r *http.Request) {
 		name := "Other"
 		if key != "other" {
 			name = basenames[key]
-			if basenameCount[name] > 1 {
+			if key != "chats" && basenameCount[name] > 1 {
 				_, parent := projectDisplayName(group.cwd)
 				name = name + " · " + parent
 			}
@@ -878,7 +883,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		cursor := encodeMessageCursor(msgs[0].Seq)
 		nextCursor = &cursor
 	}
-	detail := map[string]any{"id": sess.ID, "title": sess.Title, "status": sess.Status,
+	detail := map[string]any{"id": sess.ID, "kind": sess.Kind, "title": sess.Title, "status": sess.Status,
 		"approval_mode": sess.ApprovalMode,
 		"created_at":    sess.StartedAt.UTC().Format(time.RFC3339), "updated_at": sess.LastActivity.UTC().Format(time.RFC3339),
 		"messages": pageMessageRows(msgs), "has_more": hasMore, "next_cursor": nextCursor,
