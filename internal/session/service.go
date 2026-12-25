@@ -115,6 +115,9 @@ type Service interface {
 	// user message, newest first: the rows the /undo machinery reverts when the
 	// page asked to undo them before the regenerate.
 	RegenerateFileChanges(ctx context.Context, profile, id string) ([]store.FileChangeRow, error)
+	// MarkReverted hides one file change from every list once it is undone. id
+	// is the ID of a listed row.
+	MarkReverted(ctx context.Context, id int64) error
 	// DeleteRegenerateTail removes every stored message, action, file change and
 	// turn_stats row after the last user message, keeping that user row and
 	// everything before it. It is one transaction; the compact summary rules are
