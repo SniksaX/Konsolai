@@ -154,6 +154,7 @@ export function Composer({
   flowSaving = false,
   onFlowChange,
   folder,
+  chat = false,
   context = null,
   noSandbox = "",
   autoFocus = false,
@@ -198,6 +199,8 @@ export function Composer({
   readonly onFlowChange?: (flow: AgentFlow) => void;
   /** Only on Home. Without a current folder Send asks for one and keeps the text. */
   readonly folder?: ComposerFolder;
+  /** A chat without a folder: no flow, no ordinary questions, no files. */
+  readonly chat?: boolean;
   /** What the last call used of the model's context; null when it is not known. */
   readonly context?: { readonly used: number; readonly window: number } | null;
   /** The badge text of the server for a machine without the sandbox, else "". */
@@ -608,7 +611,7 @@ export function Composer({
           rows={1}
           value={text}
           placeholder={placeholder ?? placeholderFor({ home: folder !== undefined, active, disabled })}
-          title="/ for commands, @ for files, Enter sends, Shift+Enter makes a new line"
+          title={`/ for commands, ${chat ? "" : "@ for files, "}Enter sends, Shift+Enter makes a new line`}
           onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
             setText(event.target.value);
             setPaletteHidden(false);
@@ -744,7 +747,7 @@ export function Composer({
               }}
             />
           ) : null}
-          {shownFlow !== null ? (
+          {chat ? null : shownFlow !== null ? (
             <MenuButton
               label="How it works"
               text={FLOW_NAMES[shownFlow]}
