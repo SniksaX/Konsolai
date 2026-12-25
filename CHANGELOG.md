@@ -32,8 +32,11 @@
 - `tools.web.search: exa|searxng|off` and `tools.web.searxng_url`, also in `/set web` and the settings page. `/set web key` stores an optional Exa key.
 - Chats without a folder: choose Chat at the top of the sidebar and ask. A chat belongs to no project. It can search the web, open pages and recall your own facts and other chats, and it has no files, commands or MCP servers. When a job needs files, the model says that it needs a Code session. Chats have their own side of the sidebar and their own row in Consumption. The terminal lists chats as `chat` and can resume them. Database migration 0024 adds `sessions.kind`.
 - The output of a build is one line in the last question, such as "client/dist, 3 files, made by npm run build", and is not counted on the Changes tab. The same yes keeps it. Files in it that can run code later, links and hidden characters are still named one by one. A folder that git ignores is in this line too when commands without network made all of it in this turn. A coverage report is left out.
+- A session that ran on a model on this machine asks before something of it goes to a remote model, also to the fast model or to sub-agents. It asks once for a session and host.
+- The model is saved with the session: `PATCH /api/sessions/{id}` takes `model` and `sub_agents`, and the session detail has both.
 
 ### Changed
+- Web page: the message box says "remote" or "this machine" next to the model, its menu has every model of the settings, and every answer comes from the model in the box. When that model fails or was removed from the settings, the turn stops and says so; no other model takes over. A new main model in Settings counts for new sessions; a session keeps its own.
 - Web page: each fact and each button has one place. The side column "Details" is gone, with its stages, plan list and places; so are the "More actions" menu, the running list, Stop and the agents in the header, the lists of files and commands under a turn, and the footer with tokens and speed. New session, Consumption and Settings are in the sidebar; Stop is in the message box, or in the row of another session. A file opened from a link still stands at the right side.
 - Web page: while a turn runs its steps are listed, and after it they fold into one line, such as "7 steps in a sealed copy". It says in the warn color when a step ran on your machine although there is a sandbox. "Keep these changes?" shows one row for each file and package folder and what matters for a yes; the diffs and the rest are one click away in Changes.
 - Web page: Home is a title and the message box. The folder, "Try first" or "Plan first", "Skip the ordinary questions", the effort and the model are menus in the box, no native dropdowns. The recent sessions on Home and the page with the folder question are gone.
@@ -63,6 +66,9 @@
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
+- The model in the message box is the model that gets the request. After a change of the main model in Settings, a running `konsolai web` showed the new model and still sent every request to the old one, until it was restarted. The page also went back to the main model after a reload.
+- A turn without sub-agents no longer switches off the limit on parallel model requests of another session.
+- Web page: the choice for sub-agents is saved with the session. It was lost on a reload.
 - A command that ran a file written in the same turn is stored in the history. The database refused its row, so the step was missing after the turn. An answer "no" to that question was lost the same way.
 - A command that was running when you stopped the turn stays in the history.
 - Web page: a step shows the lines of that edit, not the total of the file. There is one number of changed files, on the Changes tab, and packages and their lock files do not count. A finished session leaves "Now". No "0ms" when no time was measured, and no "Jump to error".
