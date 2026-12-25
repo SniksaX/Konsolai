@@ -119,6 +119,8 @@ type Turn struct {
 // Command is one bash command line.
 type Command struct {
 	Line string
+	// Shown is Line as the user knows it, or "" when it is the same.
+	Shown string
 	// Dir is an absolute folder in the project, or below /tmp in the box. ""
 	// is the project root.
 	Dir string
