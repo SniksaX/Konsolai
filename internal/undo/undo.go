@@ -1,6 +1,6 @@
 // Package undo applies the recorded file changes the /undo command and the
-// page's regenerate-with-undo share: it compares each file with the record,
-// and either removes what the answer created or atomically writes the recorded
+// page's undo and regenerate-with-undo share: it compares each file with the
+// record, and either removes what the answer created or atomically writes the recorded
 // before content back. The command keeps its prompts, printing and exit codes;
 // the page keeps its JSON errors.
 package undo
@@ -34,8 +34,8 @@ const (
 
 // ChangedError says that a file or a folder was changed after the record.
 type ChangedError struct {
-	Path   string
-	Folder bool
+	Path   string `json:"path"`
+	Folder bool   `json:"folder"`
 }
 
 func (e *ChangedError) Error() string { return e.Path + ": changed since" }
@@ -223,6 +223,14 @@ func (v version) compare(r store.FileChangeRow) State {
 	return Changed
 }
 
+// before is the version that is there once the change is undone.
+func (v version) before(r store.FileChangeRow) version {
+	if mode, ok := oldMode(r); ok {
+		v.mode = mode
+	}
+	return version{exists: r.ExistedBefore, hash: r.BeforeHash, mode: v.mode}
+}
+
 // Plan checks every change of a list, newest first, without writing anything.
 // It returns those still to undo. An error is about the first one that
 // cannot be undone; a *ChangedError says the user changed it.
@@ -248,10 +256,7 @@ func Plan(base string, rows []store.FileChangeRow) ([]store.FileChangeRow, error
 			_, folder := Folder(r)
 			return nil, &ChangedError{Path: r.Path, Folder: folder}
 		}
-		if mode, ok := oldMode(r); ok {
-			v.mode = mode
-		}
-		then[path] = version{exists: r.ExistedBefore, hash: r.BeforeHash, mode: v.mode}
+		then[path] = v.before(r)
 		todo = append(todo, r)
 	}
 	return todo, nil
@@ -305,14 +310,14 @@ func removeFolder(base string, r store.FileChangeRow) error {
 
 // restore atomically writes the recorded before content back, keeping the mode
 // of an existing file except for an execute bit the change set or removed. A
-// deleted file comes back with its folder.
+// file that is gone comes back with its folder.
 func restore(base string, r store.FileChangeRow) error {
 	path := place(base, r)
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	if deleted(r) {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
 		if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
 			if err := removeFolders(path); err != nil {
 				return err
