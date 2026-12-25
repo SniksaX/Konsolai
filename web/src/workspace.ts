@@ -542,11 +542,10 @@ export function pickerKeyReducer(focus: PickerFocus, key: string, rightEntries: 
 
 // ---- New session: the user chooses where it works --------------------------
 
-/** One project the new-session chooser offers. */
+/** One project in the folder menu of a new session. */
 export interface ProjectChoice {
   readonly path: string;
   readonly name: string;
-  readonly sessions: number;
   /** Age of the project's most recent session; null when it has none. */
   readonly lastAgeMs: number | null;
 }
@@ -570,7 +569,6 @@ export function projectChoices(projects: readonly ProjectGroup[]): readonly Proj
     choices.push({
       path,
       name: label.length > 0 ? label : project.name.length > 0 ? project.name : basename(path),
-      sessions: project.sessions.length,
       lastAgeMs: ages.length > 0 ? Math.min(...ages) : null,
     });
   }
