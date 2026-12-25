@@ -356,7 +356,7 @@ func (r *Recorder) Action(ctx context.Context, a agent.ActionRecord) error {
 			SessionID: r.sessionID, Seq: seq, Tool: a.Tool, Args: a.Args,
 			Kind: a.Kind.String(), Decision: a.Decision, RejectReason: a.RejectReason,
 			IsError: a.IsError, Meta: a.Meta, Duration: a.Duration,
-			StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, ExitCode: a.ExitCode, Output: a.Output,
+			StartedAt: a.StartedAt, ToolCallID: a.ToolCallID, ExitCode: a.ExitCode, Output: a.Output, Place: a.Place,
 		}); err != nil {
 			return err
 		}
