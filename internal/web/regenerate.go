@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
@@ -159,6 +160,7 @@ func (s *Server) regenerate(w http.ResponseWriter, r *http.Request) {
 	// is registered.
 	s.startTurn(w, r, TurnRequest{
 		Text: point.LastUserText, SessionID: id, Model: body.Model, ReuseUserMessage: true, BeforeStart: before,
+		Pictures: llm.PicturesOf(point.LastUserAttachments),
 	})
 }
 
