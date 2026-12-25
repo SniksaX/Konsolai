@@ -127,7 +127,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 ## Features
 
 - A welcome screen with the current model, memory state, and recent sessions for the project.
-- A plan before every build turn, one approval, then visible steps and a recovery path when a step fails.
+- On Linux, work in a sandbox first: the model edits and tests in a sealed copy, and you decide once at the end with the diffs. With `/set flow plan_first`, or without a sandbox, a plan before every build turn, one approval, then visible steps.
 - Local models by default; cloud models with API keys behind one confirmation per host and process.
 - An MCP client for stdio and HTTP servers, with trust levels and plans that name the tools they call.
 - Separate confirmations for files that run code later and for running a file written earlier in the turn.
@@ -216,7 +216,7 @@ The CI eval job runs a reproducible mode with `-check`: it fails when the overal
 
 ## Safety
 
-By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question. After plan approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. Scouts, when enabled, only read inside the project and never ask a question; each has a name you can rename, an effort preset and a token budget, and the page shows them in a Lead / N agents switcher with the same chat page for the lead and each agent. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
+By default, nothing changes your files until you answer y. With a sandbox, the model works in a sealed copy and you are asked once at the end. Without one, or with `agent.flow: plan_first`, build and high-effort turns need plan approval. --yes, approve: all_safe and answering all remove the question. After plan approval, writes and shell commands are checked against the plan; anything outside it is confirmed again. A write that can run code later, and a command that runs a file written earlier in the same turn, always asks separately (approve-all does not cover them; `--yes` refuses them), and a refused turn exits 6. The agent never writes inside `.git`, to the active config file or its backups, or to the secrets file; the configuration changes only through `/set`. Sensitive paths, dangerous commands, and stored secrets are filtered. Scouts, when enabled, only read inside the project and never ask a question; each has a name you can rename, an effort preset and a token budget, and the page shows them in a Lead / N agents switcher with the same chat page for the lead and each agent. The full model, with the denylists and the redaction rules, is in [docs/safety.md](docs/safety.md).
 
 ## Troubleshooting
 
