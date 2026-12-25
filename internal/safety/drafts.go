@@ -48,22 +48,46 @@ func DependencyFolder(rel string) string {
 	return ""
 }
 
-// ToolCache returns the folder in a folder of installed packages that a build or
-// an interpreter fills with what it can make again, when rel is in one, or "". No
-// package manager needs it.
+// ToolCache returns the folder that a build or an interpreter fills with what it
+// can make again, when rel is in one, or "". No package manager needs it. The
+// caches of Python count everywhere, the others only in a folder of installed
+// packages.
 func ToolCache(rel string) string {
 	dir := DependencyFolder(rel)
 	if dir == "" {
-		return ""
+		return PythonCache(rel)
 	}
 	parts := strings.Split(rel, "/")
 	for i := strings.Count(dir, "/") + 1; i < len(parts)-1; i++ {
 		switch parts[i] {
-		case ".cache", ".vite", ".vite-temp", ".vitest-cache", "__pycache__":
+		case ".cache", ".vite", ".vite-temp", ".vitest-cache":
+			return strings.Join(parts[:i+1], "/")
+		}
+		if pythonCache(parts[i]) {
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	return PythonCache(rel)
+}
+
+// PythonCache returns the topmost folder in which Python or one of its tools
+// keeps what it can make again, when rel is in one, or "".
+func PythonCache(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, p := range parts[:len(parts)-1] {
+		if pythonCache(p) {
 			return strings.Join(parts[:i+1], "/")
 		}
 	}
 	return ""
+}
+
+func pythonCache(name string) bool {
+	switch name {
+	case "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache":
+		return true
+	}
+	return false
 }
 
 // readsNoManifest are the subcommands that work without the project's files.
