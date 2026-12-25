@@ -10,21 +10,19 @@
 
 import {
   CLARIFY_TOOL,
-  answerFooterFacts,
   buildAnswerView,
   narrationEntriesFromMessages,
 } from "./answerView.ts";
 import { clarifyAnswerFromOutput } from "./clarify.ts";
 import { storedFlow } from "./turnEnd.ts";
-import type { AnswerFooterFacts, FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
+import type { FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
 import { TOOL_OUTPUT_LIMIT } from "./live.ts";
 import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnFlow, TurnOutcome, TurnStatsDetail } from "./types.ts";
 import { previewText } from "./markdown.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
-import { mergeSummaryFiles, summaryCommands } from "./workSummary.ts";
-import type { SummaryCommand, SummaryFile } from "./workSummary.ts";
+import { changedPaths } from "./workSummary.ts";
 
 export interface ConversationInput {
   readonly session: SessionDetail | null;
@@ -55,6 +53,8 @@ export interface TurnView {
   /** Built from the live state (running, or finished and not yet stored). */
   readonly live: boolean;
   readonly running: boolean;
+  /** It runs, but its work is done: the question at the end waits. */
+  readonly reviewing?: boolean;
   readonly work: TurnAnswerView;
   /** Server-rendered answer HTML (stored turns), else null. */
   readonly answerHtml: string | null;
@@ -65,10 +65,8 @@ export interface TurnView {
   readonly failureReason: string | null;
   /** The turn stopped after its last check passed ("done with warnings"). */
   readonly warningReason?: string | null;
-  readonly files: readonly SummaryFile[];
-  readonly commands: readonly SummaryCommand[];
-  /** The footer under the answer; null while running and without an answer. */
-  readonly footer: AnswerFooterFacts | null;
+  /** The paths it changed. */
+  readonly files: readonly string[];
   readonly plan: StoredPlan | null;
   /** v0.8.3: the answered clarifying question, for its line after a reload. */
   readonly clarify: StoredClarify | null;
@@ -80,6 +78,8 @@ export interface TurnView {
   readonly tryFirst?: boolean | null;
   /** The stored end of the turn. */
   readonly flow?: TurnFlow;
+  /** A command of the turn ran on the user's machine. */
+  readonly onMachine?: boolean;
 }
 
 interface StoredTurn {
@@ -109,6 +109,9 @@ function reminderNote(message: Message): string {
     ? "the agent was reminded to propose a plan"
     : "an internal reminder was sent to the agent";
 }
+
+/** The ends that the line under the answer says. */
+const SAID_ENDS: ReadonlySet<string> = new Set(["kept", "dropped", "stopped"]);
 
 function notesIn(reminders: readonly Message[], from: number | null, to: number | null): readonly string[] {
   const own = reminders.filter((message) => inRange(seqOf(message), from, to));
@@ -247,17 +250,16 @@ function storedPlan(actions: readonly SessionAction[]): StoredPlan | null {
   return { summary: text(plan.target).trim(), decision };
 }
 
-function timeMs(value: unknown): number | null {
-  const ms = typeof value === "string" && value.length > 0 ? Date.parse(value) : Number.NaN;
-  return Number.isFinite(ms) ? ms : null;
-}
-
 function sanitize(reason: unknown): string {
   return text(reason).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 400);
 }
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function ranOnMachine(work: TurnAnswerView): boolean {
+  return work.rows.some((row) => row.place === "host");
 }
 
 function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number, last: boolean): TurnView {
@@ -272,7 +274,9 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
       answerGenerated = true;
     }
   }
-  const flow = storedFlow(turn.stats);
+  // A turn from before the stored end still has the line that nothing was kept.
+  const dropped = turn.notes.some((note) => note.startsWith(`${OUTCOME_PREFIX}dropped`));
+  const flow = storedFlow(turn.stats) ?? (dropped ? { flow: "try_first" as const, outcome: "dropped" } : undefined);
   // The answer of a failed turn can sound done. Its own record must say so: the
   // session can have failed in a later turn that is not on the page.
   const unfinished = answer === null || flow?.outcome === "not finished";
@@ -281,14 +285,9 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   // warnings (stopped after its last check passed).
   const warningReason = last && session.status === "finished" ? sanitize(session.last_reason) || null : null;
   const durationMs = numberOrNull(turn.stats?.duration_ms);
-  const outcome: Pick<TurnOutcome, "status" | "exitCode" | "reason"> =
-    failureReason !== null
-      ? { status: "failed", exitCode: 1, reason: failureReason }
-      : warningReason !== null
-        ? { status: "done_with_warnings", exitCode: 7, reason: warningReason }
-        : { status: "finished", exitCode: 0 };
-  // The answer of the model can sound done although nothing was kept.
-  const dropped = turn.notes.some((note) => note.startsWith(`${OUTCOME_PREFIX}dropped`));
+  const outcome: Pick<TurnOutcome, "status"> = {
+    status: failureReason !== null ? "failed" : warningReason !== null ? "done_with_warnings" : "finished",
+  };
   const messagesForNarration = turn.messages.map((message) => ({
     seq: message.seq,
     role: message.role,
@@ -297,23 +296,15 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     toolCalls: message.tool_calls,
   }));
   const fileChanges = turn.changes.map(storedChangeLike);
-  const built = buildAnswerView({
-    sessionId: text(session.id),
+  const work = buildAnswerView({
     actions: turn.actions,
     turnActive: false,
     outcome,
-    turnSummary: null,
-    model: "",
-    finishedAt: null,
     narration: narrationEntriesFromMessages(messagesForNarration, turn.actions),
     fileChanges,
     durationMs,
     rateLimits: Array.isArray(turn.stats?.rate_limits) ? turn.stats.rate_limits : [],
   });
-  const work = dropped && built.header.chip === "ok" ? { ...built, header: { ...built.header, chip: "cancelled" as const } } : built;
-  const started = timeMs(turn.stats?.started_at);
-  const finishedAt = started !== null && durationMs !== null ? started + durationMs : last ? timeMs(session.updated_at) : null;
-  const hasAnswer = answerText.trim().length > 0 || answerHtml !== null;
   return {
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
@@ -327,45 +318,39 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     streaming: false,
     failureReason,
     warningReason,
-    files: mergeSummaryFiles(fileChanges.map((change) => ({ ...change }))),
-    commands: summaryCommands(work.rows),
-    footer: hasAnswer
-      ? answerFooterFacts({
-          model: text(turn.stats?.model),
-          stats: {
-            ...(numberOrNull(turn.stats?.prompt_tokens) !== null ? { prompt_tokens: turn.stats?.prompt_tokens as number } : {}),
-            ...(numberOrNull(turn.stats?.completion_tokens) !== null ? { completion_tokens: turn.stats?.completion_tokens as number } : {}),
-          },
-          durationMs,
-          finishedAt,
-          answerMarkdown: answerText,
-        })
-      : null,
+    files: changedPaths(fileChanges),
     plan: storedPlan(turn.actions),
     clarify: storedClarify(turn.actions),
-    notes: turn.notes,
+    notes: flow !== undefined && SAID_ENDS.has(flow.outcome) ? turn.notes.filter((note) => !note.startsWith(OUTCOME_PREFIX)) : turn.notes,
     last,
+    onMachine: ranOnMachine(work),
     ...(flow !== undefined ? { tryFirst: flow.flow === "try_first", flow } : {}),
   };
 }
 
 /** liveWorkView is the Work card view of one live state (the lead's turn, or an agent's own run). */
+/** failureText is why a turn failed. A refused one can come without a reason. */
+function failureText(outcome: LiveState["outcome"]): string {
+  const said = sanitize(outcome?.reason);
+  if (said.length > 0) {
+    return said;
+  }
+  return outcome?.exitCode === 6 ? "The action was refused and nothing was written." : `the turn ended with exit ${outcome?.exitCode ?? 1}`;
+}
+
 function liveWorkView(
   live: LiveState,
   running: boolean,
   outcome: LiveState["outcome"],
   fileChanges: FileChangeLike[],
   durationMs: number | null,
-  sessionId: string,
 ): TurnAnswerView {
   return buildAnswerView({
-    sessionId,
     liveActivity: live.activity.map((item) => ({
       id: item.id,
       tool: item.tool,
       summary: item.summary,
       status: item.status,
-      durationNs: item.durationNs,
       reason: item.reason,
       ...(item.target !== undefined ? { target: item.target } : {}),
       ...(item.path !== undefined ? { path: item.path } : {}),
@@ -374,18 +359,15 @@ function liveWorkView(
       ...(item.description !== undefined ? { description: item.description } : {}),
       ...(item.cwd !== undefined ? { cwd: item.cwd } : {}),
       ...(item.place !== undefined ? { place: item.place } : {}),
-      ...(typeof item.startedAtMs === "number" ? { startedAtMs: item.startedAtMs } : {}),
+      ...(item.added !== undefined ? { added: item.added } : {}),
+      ...(item.removed !== undefined ? { removed: item.removed } : {}),
     })),
     turnActive: running,
-    outcome: outcome !== null ? { status: outcome.status, exitCode: outcome.exitCode, ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}) } : null,
-    turnSummary: null,
-    model: "",
-    finishedAt: null,
+    outcome,
     fileChanges,
     durationMs,
     narration: live.narration ?? [],
     currentAction: text(live.busyLabel),
-    busyLabel: live.busyLabel,
     rateLimits: live.trajectory.flatMap((event) => event.rate_limits ?? []),
     reasoning: live.reasoning,
   });
@@ -408,16 +390,18 @@ export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
       : started !== null
         ? Math.max(0, live.nowMs - started)
         : null;
-  return liveWorkView(live, running, outcome, [], durationMs, "");
+  return liveWorkView(live, running, outcome, [], durationMs);
 }
 
-function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean, sessionId: string): TurnView {
+function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean): TurnView {
   const running = turnActive || live.turn !== null;
+  const reviewing = running && live.question !== null && live.review?.question.question_id === live.question.question_id;
   const outcome = running ? null : live.outcome;
   const started = live.turnStartedAt;
   const durationMs = running
     ? started !== null
-      ? Math.max(0, Math.max(now, live.nowMs) - started)
+      ? // The time stands still while the question at the end waits.
+        Math.max(0, (reviewing ? live.nowMs : Math.max(now, live.nowMs)) - started)
       : null
     : typeof outcome?.durationMs === "number"
       ? outcome.durationMs
@@ -434,48 +418,33 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     ...(change.diff.length > 0 ? { diff: change.diff } : {}),
     ...(change.truncated ? { diffTruncated: true } : {}),
   }));
-  const work = liveWorkView(live, running, outcome, fileChanges, durationMs, sessionId);
+  const work = liveWorkView(live, running, outcome, fileChanges, durationMs);
   const streamText = text(live.streamText);
   const fallback = text(live.fallbackSummary).trim();
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const failed = outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
-  const failureReason = failed ? sanitize(outcome?.reason) || `the turn ended with exit ${outcome?.exitCode ?? 1}` : null;
+  const failureReason = failed ? failureText(outcome) : null;
   const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
-  const servedModel = text(live.servedModel).trim() || text(live.stats?.serving?.id).trim() || text(live.stats?.serving?.name).trim();
-  const promptTokens = typeof outcome?.promptTokens === "number" ? outcome.promptTokens : numberOrNull(live.stats?.prompt_tokens);
-  const completionTokens = typeof outcome?.completionTokens === "number" ? outcome.completionTokens : numberOrNull(live.stats?.completion_tokens);
   return {
     key: base?.userSeq !== null && base?.userSeq !== undefined ? `turn-${base.userSeq}` : "turn-live",
     userSeq: base?.userSeq ?? null,
     userText: live.optimisticUser ?? base?.userText ?? "",
     live: true,
     running,
+    reviewing,
     work,
     answerHtml: null,
     answerText,
     answerGenerated: streamText.length === 0 && answerText.length > 0,
-    streaming: running && streamText.length > 0,
+    streaming: running && !reviewing && streamText.length > 0,
     failureReason,
     warningReason,
-    files: mergeSummaryFiles(fileChanges.map((change) => ({ ...change }))),
-    commands: summaryCommands(work.rows),
-    footer:
-      !running && answerText.trim().length > 0
-        ? answerFooterFacts({
-            model: servedModel,
-            stats: {
-              ...(promptTokens !== null ? { prompt_tokens: promptTokens } : {}),
-              ...(completionTokens !== null ? { completion_tokens: completionTokens } : {}),
-            },
-            durationMs,
-            finishedAt: live.nowMs,
-            answerMarkdown: answerText,
-          })
-        : null,
+    files: changedPaths(fileChanges),
     plan: null,
     clarify: null,
     notes: [],
     last,
+    onMachine: ranOnMachine(work),
     tryFirst: live.tryFirst,
   };
 }
@@ -541,7 +510,7 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
     if (failed && lastView.failureReason === null) {
       views[views.length - 1] = {
         ...lastView,
-        failureReason: sanitize(outcome?.reason) || `the turn ended with exit ${outcome?.exitCode ?? 1}`,
+        failureReason: failureText(outcome),
         work: { ...lastView.work, header: { ...lastView.work.header, chip: "failed" } },
       };
     }
@@ -562,7 +531,7 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
   }
   const before = own >= 0 ? stored.slice(0, own) : stored;
   const views = before.map((turn, index) => storedTurnView(session, turn, index, false));
-  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true, text(session.id)));
+  views.push(liveTurnView(live, own >= 0 ? (stored[own] as StoredTurn) : null, input.turnActive, input.now, true));
   return views;
 }
 
@@ -767,7 +736,6 @@ function storedActivityFromStep(step: AgentStep, workspace: string, agentRunning
     tool,
     summary: target.length > 0 ? target : tool,
     status,
-    durationNs: step.durationMs !== null ? Math.max(0, step.durationMs) * 1_000_000 : null,
     reason: shell.status === "ok" ? null : shell.reason,
     target,
     ...(path.length > 0 ? { path } : {}),
@@ -775,7 +743,6 @@ function storedActivityFromStep(step: AgentStep, workspace: string, agentRunning
     ...(result.length > 0 ? { output: result } : {}),
     ...(storedCleanDescription(args["description"]).length > 0 ? { description: storedCleanDescription(args["description"]) } : {}),
     ...(tool === "run_shell" && cwd !== "" && cwd !== "." && cwd !== "./" ? { cwd } : {}),
-    ...(step.startedAtMs !== null ? { startedAtMs: step.startedAtMs } : {}),
   };
 }
 
@@ -838,7 +805,6 @@ function storedAgentActivityFromTranscript(messages: readonly AgentTranscriptMes
           tool,
           summary: view.target.length > 0 ? view.target : tool,
           status: "running",
-          durationNs: null,
           reason: null,
           ...(view.target.length > 0 ? { target: view.target } : {}),
           ...(view.path.length > 0 ? { path: view.path } : {}),
@@ -885,16 +851,16 @@ export function storedAgentActivity(agent: LiveAgent, workspace = ""): StoredAge
 }
 
 /** storedAgentOutcome is the Work header outcome of a stored scout run. */
-function storedAgentOutcome(agent: LiveAgent): Pick<TurnOutcome, "status" | "exitCode"> | null {
+function storedAgentOutcome(agent: LiveAgent): Pick<TurnOutcome, "status"> | null {
   switch (agent.status) {
     case "done":
-      return { status: "finished", exitCode: 0 };
+      return { status: "finished" };
     case "partial":
-      return { status: "done_with_warnings", exitCode: 7 };
+      return { status: "done_with_warnings" };
     case "stopped":
-      return { status: "aborted", exitCode: 3 };
+      return { status: "aborted" };
     case "failed":
-      return { status: "failed", exitCode: 1 };
+      return { status: "failed" };
     default:
       return null;
   }
@@ -918,19 +884,11 @@ export function storedAgentAnswerView(agent: LiveAgent, now: number, workspace =
         ? Math.max(0, now - agent.startedAtMs)
         : null;
   return buildAnswerView({
-    sessionId: "",
     liveActivity: source.activity,
     turnActive: running,
     outcome,
-    turnSummary: null,
-    model: "",
-    finishedAt: null,
-    fileChanges: [],
     durationMs,
     narration: source.narration,
-    currentAction: "",
-    busyLabel: null,
-    rateLimits: [],
     reasoning: source.reasoning,
   });
 }
