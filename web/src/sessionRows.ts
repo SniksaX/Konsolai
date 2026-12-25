@@ -5,7 +5,7 @@ import type { GlyphName } from "./glyphs.tsx";
 import { waitingText } from "./review.ts";
 import { needsAnswer } from "./turns.ts";
 import type { RunningTurnView } from "./turns.ts";
-import type { ProjectGroup, SessionSummary } from "./types.ts";
+import type { ProjectGroup, SessionKind, SessionSummary } from "./types.ts";
 
 export type NowKind = "waiting" | "running";
 
@@ -19,6 +19,7 @@ export interface NowRow {
   readonly title: string;
   /** The name of its project, because the row does not stand under it. */
   readonly folder: string;
+  readonly side: SessionKind;
   /** Null when the list does not have the session: it can be opened and stopped, not renamed. */
   readonly session: SessionSummary | null;
   /** The turn that Stop ends; null when no turn is known. */
@@ -70,11 +71,11 @@ function lastPart(path: string): string {
 
 /** nowRows lists the sessions that wait for the user, then those that run. */
 export function nowRows({ projects, views, runningIds, titles = {}, search = "" }: NowSources): readonly NowRow[] {
-  const known = new Map<string, { readonly session: SessionSummary; readonly folder: string }>();
+  const known = new Map<string, { readonly session: SessionSummary; readonly folder: string; readonly side: SessionKind }>();
   for (const project of projects) {
     for (const session of sessionsOf(project)) {
       if (!known.has(session.id)) {
-        known.set(session.id, { session, folder: projectName(project) });
+        known.set(session.id, { session, folder: projectName(project), side: project.chats === true ? "chat" : "code" });
       }
     }
   }
@@ -92,6 +93,8 @@ export function nowRows({ projects, views, runningIds, titles = {}, search = "" 
       text,
       title: entry !== undefined ? sessionTitle(entry.session) : (titles[sessionId] ?? "").length > 0 ? titles[sessionId]! : folder.length > 0 ? `Session in ${folder}` : "Untitled session",
       folder,
+      // A turn of a chat has no folder.
+      side: entry?.side ?? ((view?.workspace ?? "").length > 0 ? "code" : "chat"),
       session: entry?.session ?? null,
       turnId: view?.turnId ?? null,
       stopping: view?.stopping === true,
