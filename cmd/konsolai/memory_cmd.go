@@ -38,7 +38,11 @@ func runHistory(ctx context.Context, mem *memory.Guard, profile string) int {
 	}
 	for _, sess := range sessions {
 		t := sess.LastActivity.Local().Format("2006-01-02 15:04")
-		fmt.Printf("%s  %s  %s  %s  %s\n", t, sess.Mode, sess.Status, sess.Title, sess.CWD)
+		folder := sess.CWD
+		if sess.Kind == store.KindChat {
+			folder = store.KindChat
+		}
+		fmt.Printf("%s  %s  %s  %s  %s\n", t, sess.Mode, sess.Status, sess.Title, folder)
 	}
 	return 0
 }
