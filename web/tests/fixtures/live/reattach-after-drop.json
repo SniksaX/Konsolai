@@ -109,7 +109,7 @@
           "started_at": "started-at",
           "tool_calls": [
             {
-              "arguments": "{\"commands\":[\"go build ./...\"],\"files\":[\"docs/guide.md\"],\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
+              "arguments": "{\"commands\":[\"go build ./...\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
               "id": "plan-1",
               "name": "propose_plan"
             }
@@ -140,10 +140,7 @@
             "commands": [
               "go build ./..."
             ],
-            "files": [
-              "docs/guide.md"
-            ],
-            "preview": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "preview": "1. step one\ncommands: go build ./...",
             "steps": [
               "step one"
             ],
@@ -168,7 +165,7 @@
               "quit"
             ],
             "Default": "",
-            "Detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+            "Detail": "1. step one\ncommands: go build ./...",
             "Kind": 0,
             "Title": "plan: write the guide"
           }
@@ -201,7 +198,7 @@
             }
           ],
           "default": "reject",
-          "detail": "1. step one\nfiles: docs/guide.md\ncommands: go build ./...",
+          "detail": "1. step one\ncommands: go build ./...",
           "kind": "plan_approval",
           "question_id": "q1",
           "started_at": "started-at",
@@ -229,7 +226,7 @@
       "event": "tool_started",
       "data": {
         "data": {
-          "arguments": "{\"commands\":[\"go build ./...\"],\"files\":[\"docs/guide.md\"],\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
+          "arguments": "{\"commands\":[\"go build ./...\"],\"files\":null,\"steps\":[\"step one\"],\"summary\":\"write the guide\"}",
           "id": "plan-1",
           "mode": "plan",
           "notes": true,
