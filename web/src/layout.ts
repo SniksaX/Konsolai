@@ -5,9 +5,10 @@
  * shellClass is the one shell state both close paths set. Q3 adds the
  * panel-open class Track B's app.css grid areas use to place the right panel.
  */
-export function shellClass(sidebarOpen: boolean, panelOpen = false): string {
+export function shellClass(sidebarOpen: boolean, panelOpen = false, moves = false): string {
   const base = sidebarOpen ? "shell shell--sidebar-open" : "shell shell--sidebar-collapsed";
-  return panelOpen ? `${base} shell--panel-open` : base;
+  // moves: the change between Chat and Code runs its motion.
+  return `${base}${panelOpen ? " shell--panel-open" : ""}${moves ? " shell--moves" : ""}`;
 }
 
 // ---- WEB-27 P1: sidebar starts collapsed bug -----------------------------
