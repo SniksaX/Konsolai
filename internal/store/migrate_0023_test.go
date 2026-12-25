@@ -14,10 +14,7 @@ func TestMigration0023MessageAttachments(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 22)
 	ctx := context.Background()
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Title: "old"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := oldSession(t, s, NewSession{Profile: "p", CWD: "/work/app", Mode: "act", Title: "old"})
 	if _, err := s.pool.Exec(ctx, `INSERT INTO messages (session_id, seq, role, content, token_estimate) VALUES ($1::uuid, 1, 'user', 'hello', 1)`, id); err != nil {
 		t.Fatal(err)
 	}
