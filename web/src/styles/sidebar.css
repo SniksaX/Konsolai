@@ -7,7 +7,7 @@
   gap: 20px;
   min-width: 0;
   min-height: 0;
-  padding: 16px 12px 12px;
+  padding: 12px;
   color: var(--text);
   background: var(--bg);
   border-right: 0;
@@ -21,26 +21,36 @@
   display: flex;
   flex: none;
   align-items: center;
+  justify-content: space-between;
+}
+
+/* The logo and the name are one link to Home. */
+.sb-brand__home {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  min-height: 26px;
-  padding: 0 0 0 8px;
+  height: 40px;
+  padding: 0 10px 0 8px;
+  color: var(--text);
+  border-radius: 9px;
+  text-decoration: none;
+}
+
+.sb-brand__home:hover {
+  background: var(--panel-2);
 }
 
 .sb-brand__name {
-  flex: 1;
-  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .sb-brand__close {
-  margin: -5px 0;
   color: var(--muted);
 }
 
-/* The SVG draws the plate and the letter; the state of the page only recolors
-   the plate through a property that it inherits. */
+/* The SVG draws the plate and the letter. */
 .brand-mark {
   display: grid;
   place-items: center;
@@ -57,19 +67,7 @@
   display: block;
 }
 
-.brand-mark--question {
-  --brand-plate: var(--warn);
-}
-
-.brand-mark--error {
-  --brand-plate: var(--bad);
-}
-
-.brand-mark--working {
-  --brand-plate: var(--ok);
-}
-
-/* ---- New session, Search, Open folder ------------------------------------ */
+/* ---- New session, Search, Consumption, Settings -------------------------- */
 
 .sb-menu {
   display: flex;
@@ -94,9 +92,12 @@
   cursor: pointer;
 }
 
-.sb-item:hover,
-.sb-item--on {
-  background: var(--panel);
+.sb-item:hover {
+  background: var(--panel-2);
+}
+
+.sb-item[aria-current="page"] {
+  background: var(--panel-3);
 }
 
 .sb-item__name {
@@ -126,7 +127,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-height: 0;
   margin: -8px -12px 0;
   padding: 4px 12px;
@@ -143,45 +144,20 @@
   min-width: 0;
 }
 
-.sb-now__head,
+.sb-now__title,
 .project__title {
   display: flex;
   align-items: center;
   gap: 2px;
   min-height: 28px;
-  margin: 0;
+  margin: 0 0 2px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
 }
 
 .sb-now__title {
-  flex: 1;
-  margin: 0;
   padding: 0 8px;
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.sb-now__details {
-  flex: none;
-  height: 28px;
-  padding: 0 8px;
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  cursor: pointer;
-}
-
-.sb-now__details:hover {
-  color: var(--text);
-  background: var(--panel);
-}
-
-.sb-now__count {
-  margin-right: 6px;
 }
 
 .sb-rows {
@@ -208,41 +184,30 @@
 /* ---- a session ----------------------------------------------------------- */
 
 .sb-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
+  position: relative;
   border-radius: 8px;
-  color: var(--text-soft);
-}
-
-.sb-row:hover {
-  background: var(--panel);
-}
-
-.sb-row--now {
   color: var(--text);
 }
 
-.sb-row--active,
-.sb-row--active:hover {
-  color: var(--text);
+.sb-row:hover,
+.sb-row:focus-within {
   background: var(--panel-2);
 }
 
-/* On a light page --panel-2 is almost the color of the background. */
-[data-appearance="light"] .sb-row--active,
-[data-appearance="light"] .sb-row--active:hover {
+.sb-row--active,
+.sb-row--active:hover,
+.sb-row--active:focus-within {
   background: var(--panel-3);
 }
 
 .sb-row__open {
   display: flex;
   flex: 1;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
+  width: 100%;
   min-width: 0;
-  min-height: 34px;
-  padding: 0 8px;
+  padding: 7px 8px;
   color: inherit;
   background: transparent;
   border: 0;
@@ -252,12 +217,7 @@
   cursor: pointer;
 }
 
-.sb-row--now .sb-row__open {
-  align-items: flex-start;
-  padding: 8px;
-}
-
-.sb-row--now .sb-row__mark {
+.sb-row__mark {
   margin-top: 4px;
 }
 
@@ -272,31 +232,25 @@
   min-width: 0;
 }
 
-.sb-row__title {
+/* Two lines. TitleText ends them after a whole word; only a word that is
+   longer than a line breaks. */
+.sb-row__title .title-text {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .sb-row--now .sb-row__title {
   font-weight: 500;
 }
 
-/* One line: a project name without room wraps to a second line, which is cut off. */
-.sb-row__line {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 8px;
-  height: 18px;
+.sb-row__text {
   overflow: hidden;
+  color: var(--accent);
   font-size: 12px;
   line-height: 18px;
-  color: var(--muted);
-}
-
-.sb-row__text {
-  max-width: 100%;
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -305,45 +259,23 @@
   color: var(--warn);
 }
 
-.sb-row__text--kept {
-  color: var(--ok);
-}
-
-.sb-row__folder {
-  max-width: 100%;
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-item__age {
-  flex: none;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-/* The actions have no width until they show, so a title gets the whole row.
-   They stay in the Tab order, and the focus opens them. */
+/* The actions lie over the end of the row, so the title does not move when they
+   show. They stay in the Tab order, and the focus shows them. */
 .sb-row__actions {
+  position: absolute;
+  top: 3px;
+  right: 4px;
   display: flex;
-  flex: none;
-  width: 0;
-  overflow: hidden;
+  background: inherit;
+  border-radius: 8px;
   opacity: 0;
+  pointer-events: none;
 }
 
 .sb-row:hover .sb-row__actions,
 .sb-row:focus-within .sb-row__actions {
-  width: auto;
-  padding: 0 4px 0 0;
-  overflow: visible;
   opacity: 1;
-}
-
-.sb-row:hover .sb-row__open:not(:last-child) .session-item__age,
-.sb-row:focus-within .sb-row__open:not(:last-child) .session-item__age {
-  display: none;
+  pointer-events: auto;
 }
 
 .sb-action {
@@ -353,7 +285,11 @@
   color: var(--muted);
 }
 
-.sb-action--danger:hover {
+.sb-action:disabled {
+  opacity: 0.45;
+}
+
+.sb-action--danger:hover:not(:disabled) {
   color: var(--bad);
 }
 
@@ -452,109 +388,20 @@
   gap: 2px;
 }
 
-.sb-foot__clear {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  align-self: flex-start;
-  height: 28px;
-  margin-bottom: 4px;
-  padding: 0 8px 0 7px;
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.sb-foot__clear:hover {
-  color: var(--text);
-  background: var(--panel);
-}
-
-.sb-foot__line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 5px 0 5px 8px;
-}
-
-.sb-foot__body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.sb-foot .icon-button {
-  flex: none;
-  color: var(--muted);
-}
-
-.sb-foot .icon-button:hover {
-  color: var(--text);
-}
-
-.sb-foot__name {
-  font-weight: 500;
-}
-
-.sb-foot__name--model {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sb-foot__text {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.sb-foot__text--mono {
-  font-family: var(--mono);
-  font-size: 11.5px;
-}
-
-.sb-foot__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin: 0 2px;
-  border-radius: 2px;
-  background: var(--muted);
-}
-
-.sb-foot__dot--online {
-  background: var(--ok);
-}
-
-.sb-foot__dot--checking,
-.sb-foot__dot--degraded {
-  background: var(--warn);
-}
-
-.sb-foot__dot--offline {
-  background: var(--bad);
-}
-
 /* ---- touch --------------------------------------------------------------- */
 
 @media (hover: none) {
-  .sb-row__actions,
-  .sb-row:hover .sb-row__actions {
-    width: auto;
-    padding: 0 4px 0 0;
-    overflow: visible;
-    opacity: 1;
+  .sb-row {
+    display: flex;
+    align-items: flex-start;
   }
 
-  .sb-row:hover .sb-row__open:not(:last-child) .session-item__age,
-  .sb-row:focus-within .sb-row__open:not(:last-child) .session-item__age {
-    display: inline;
+  .sb-row__actions {
+    position: static;
+    flex: none;
+    padding: 3px 4px 0 0;
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .project__icon--open,
