@@ -27,6 +27,27 @@ var manifests = map[string]string{
 	"bundle": "Gemfile Gemfile.lock", "composer": "composer.json composer.lock",
 }
 
+// lockFiles are those of manifests that a package manager writes when they do
+// not exist yet.
+var lockFiles = map[string]string{
+	"npm": "package-lock.json", "pnpm": "pnpm-lock.yaml", "yarn": "yarn.lock", "bun": "bun.lock bun.lockb", "uv": "uv.lock", "poetry": "poetry.lock",
+	"go": "go.sum", "cargo": "Cargo.lock", "bundle": "Gemfile.lock", "composer": "composer.lock",
+}
+
+// WritesLock reports whether name, without a folder, is the lock file of a
+// package manager that cmd runs to change what is installed.
+func WritesLock(cmd, name string) bool {
+	return slices.ContainsFunc(SplitSegments(cmd), func(seg string) bool {
+		words := strings.Fields(seg)
+		for len(words) > 0 && reAssign.MatchString(words[0]) {
+			words = words[1:]
+		}
+		return len(words) > 0 && hasName(lockFiles[filepath.Base(words[0])], name) && downloads(words) && !slices.ContainsFunc(words, func(w string) bool {
+			return hasName("ci view outdated audit create dlx", w) // these write none
+		})
+	})
+}
+
 // packageFolders are the folders that a package manager fills. One that runs
 // without what waits in there leaves a mix of two installs.
 var packageFolders = map[string]string{
