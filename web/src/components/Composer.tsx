@@ -10,7 +10,11 @@ import {
   contextPercent,
   flowChoices,
   folderChoices,
+  boxModel,
+  goneBlock,
   modelChoices,
+  modelKey,
+  modelPlace,
   modelState,
   noSandboxLine,
   pictureBlock,
@@ -225,7 +229,6 @@ export function Composer({
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
   );
-  const firstModel: ModelInfo | null = displayModels.length > 0 ? (displayModels[0] ?? null) : null;
   const [text, setText] = React.useState(initialText ?? "");
   const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
   /** So many files are being read. */
@@ -274,15 +277,15 @@ export function Composer({
     setText(next);
     textareaRef.current?.focus();
   }, [starter?.nonce]);
-  const [ownModel, setOwnModel] = React.useState<string>(firstModel?.name ?? "main");
-  const model = chosen ?? ownModel;
+  const [ownModel, setOwnModel] = React.useState<string | null>(null);
+  const { model: selectedModel, gone } = boxModel(displayModels, chosen ?? ownModel);
+  const model = selectedModel !== null ? modelKey(selectedModel) : (chosen ?? ownModel ?? "");
   const setModel = (name: string): void => {
     setOwnModel(name);
     onChoose?.(name);
   };
-  const selectedModel: ModelInfo | null = displayModels.find((option) => option.name === model) ?? firstModel;
   const shownPictures = takesPictures ? pictures : [];
-  const blocked = shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null;
+  const blocked = goneBlock(displayModels, gone) ?? (shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null);
   const addFiles = (files: readonly File[]): void => {
     const taken = files.slice(0, Math.max(0, MAX_PICTURES - pictures.length - reading));
     setPictureNote(files.length > taken.length ? TOO_MANY : "");
@@ -812,10 +815,12 @@ export function Composer({
             {usedContext !== null ? <ContextRing percent={usedContext} /> : null}
             <MenuButton
               label="Model"
-              text={selectedModel === null ? "No model" : modelDisplayName(selectedModel)}
+              text={selectedModel !== null ? modelDisplayName(selectedModel) : gone.length > 0 ? gone : "No model"}
+              tail={selectedModel !== null ? modelPlace(selectedModel) : gone.length > 0 ? "not in the settings" : ""}
+              warn={gone.length > 0}
               detail={notUp}
               icon={notUp.length > 0 && selectedModel !== null ? <span className={`status-dot status-dot--${selectedModel.status}`} /> : null}
-              value={selectedModel?.name ?? null}
+              value={selectedModel === null ? null : modelKey(selectedModel)}
               choices={modelChoices(displayModels)}
               onPick={setModel}
               disabled={disabled || displayModels.length === 0}
