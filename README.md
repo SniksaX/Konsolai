@@ -162,7 +162,7 @@ this sends your prompts and file contents to api.openai.com [y/N]:
 
 In the REPL the question uses the normal editor, so Ctrl+C or Ctrl+D means no; a one-shot run reads the answer from stdin. Only y/yes agrees, and the answer covers that host for the rest of the process: a no refuses every model on it, and another host asks its own question. `--yes` never answers it; a non-interactive run refuses the remote model before sending anything unless it was started with `--allow-remote`. What leaves the machine is the prompts and attached file contents, not your config or the key; a key over plain HTTP to a non-local host is refused.
 
-Set `price_in` or `price_out` (USD per million tokens) on a remote model to add the turn cost (for example `$0.015`) to the end-of-turn stats line and the `--trace` stats line; a local or unpriced model shows none. The `anthropic` preset is experimental: its OpenAI-compatible auth header has not been verified.
+Set `price_in` or `price_out` (USD per million tokens) on a remote model to add the turn cost (for example `$0.015`) to the end-of-turn stats line and the `--trace` stats line; a local or unpriced model shows none. `price_cached` is the optional price of cached input tokens; while it is not set, they cost `price_in`. The `anthropic` preset is experimental: its OpenAI-compatible auth header has not been verified.
 
 Full details: [docs/configuration.md](docs/configuration.md#cloud-models).
 
