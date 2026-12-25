@@ -39,8 +39,12 @@ STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: aut
 SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
 FLOW_LINE = "  flow: try_first   # work in the sandbox and ask at the end, or ask for a plan first: try_first | plan_first"
+# The price of cached tokens adds one optional model key. Only a written config
+# lists it while it is not set, so /config show stays the same.
+PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
 ADDED_ONLY = {
     "config.example.yaml": [
+        PRICE_CACHED_LINE,
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
         "  " + SANDBOX_LINE,
@@ -92,6 +96,7 @@ FLOW_INSERT = re.compile(
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
+PRICE_CACHED_INSERT = re.compile(re.escape(PRICE_CACHED_LINE + "\\n"))
 CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
     "internal/config/recordings_batch3_data_test.go": 4,
@@ -215,6 +220,7 @@ def main() -> int:
             stripped = AGENTS_INSERT.sub("", stripped, count=1)
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
+            stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
