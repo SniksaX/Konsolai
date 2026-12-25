@@ -481,6 +481,9 @@ func compactJSON(raw json.RawMessage) string {
 	return b.String()
 }
 
+// LifecycleNote is the InstallNote of a package manager for JavaScript.
+const LifecycleNote = "this can run package lifecycle scripts"
+
 // InstallNote returns one terse line when cmd installs upstream code, else "".
 func InstallNote(cmd string) string {
 	fields := strings.Fields(cmd)
@@ -495,7 +498,7 @@ func InstallNote(cmd string) string {
 			case "install", "add", "i", "ci", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "ic", "clean-install", "install-clean", "isntall-clean",
 				"install-test", "it", "install-ci-test", "cit", "clean-install-test", "sit", "update", "up", "upgrade", "udpate", "rebuild", "rb", "link", "ln", "dedupe", "ddp",
 				"pack", "publish":
-				return "this can run package lifecycle scripts"
+				return LifecycleNote
 			}
 		case "pip", "pip3":
 			if verb, ok := nextVerb(fields, i+1); ok && verb == "install" {

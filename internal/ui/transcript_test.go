@@ -120,6 +120,9 @@ func trSink(t *testing.T, width int) (*EventSink, *screen, *bytes.Buffer) {
 	t.Cleanup(restore)
 	resetSticky()
 	t.Cleanup(resetSticky)
+	t.Setenv("COLUMNS", strconv.Itoa(width))
+	watchWidth()
+	liveCols.Store(int64(width))
 	scr := &screen{}
 	var errw bytes.Buffer
 	clock := time.Unix(1_700_000_000, 0)
@@ -133,8 +136,24 @@ func trSink(t *testing.T, width int) (*EventSink, *screen, *bytes.Buffer) {
 
 func resetSticky() {
 	sticky.mu.Lock()
-	sticky.rows, sticky.w = 0, nil
+	sticky.widths, sticky.w, sticky.partial, sticky.hidden = nil, nil, false, false
 	sticky.mu.Unlock()
+	liveOwned.Store(false)
+	turnSink.Store(nil)
+	setShownPlan(nil)
+	HoldPrompt(false)
+}
+
+// row is a line of the transcript: left at the left edge, right at the right one.
+func trRow(width int, left, right string) string {
+	return left + strings.Repeat(" ", width-theme.DisplayWidth(left)-theme.DisplayWidth(right)) + right
+}
+
+func trWant(t *testing.T, scr *screen, want ...string) {
+	t.Helper()
+	if got := strings.Join(scr.lines(), "\n"); got != strings.Join(want, "\n") {
+		t.Fatalf("screen\n%s\nwant\n%s", got, strings.Join(want, "\n"))
+	}
 }
 
 var trWidths = []int{60, 80, 120}
@@ -151,48 +170,55 @@ func noWrap(t *testing.T, width int, lines []string) {
 
 func intp(n int) *int { return &n }
 
-// TestTranscriptStepLeadsWithDescription: "▸ Shell · <description>", then
-// "✓ 0.4s"; a failed call "✗ exit 1 · 0.4s".
+// A step is one line: the description, the command from 80 columns on, how it
+// ended and how long it took.
 func TestTranscriptStepLeadsWithDescription(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
-			sink.Emit(event.ToolStarted{ID: "c1", Tool: "run_shell", Summary: "run_shell ls -la", Description: "Inspect repo layout"})
-			sink.Emit(event.ToolFinished{ID: "c1", Name: "run_shell", OK: true, Meta: "exit 0", Duration: 400 * time.Millisecond})
-			sink.Emit(event.ToolStarted{ID: "c2", Tool: "run_shell", Summary: "run_shell false", Description: "Run the tests"})
-			sink.Emit(event.ToolFinished{ID: "c2", Name: "run_shell", OK: false, Meta: "exit 1", Duration: 400 * time.Millisecond})
-			want := []string{
-				"  ▸ Shell · Inspect repo layout",
-				"    ✓ 0.4s",
-				"  ▸ Shell · Run the tests",
-				"    ✗ exit 1 · 0.4s",
+			w := min(width, 100)
+			for _, c := range []call{
+				{desc: "Inspect repo layout", tool: "run_shell", summary: "run: ls -la", meta: "exit 0", took: 400 * time.Millisecond},
+				{desc: "Run the tests", tool: "run_shell", summary: "run: false", meta: "exit 1", exit: 1, took: 14 * time.Second},
+				{desc: "Say hello", tool: "run_shell", summary: "run: true", meta: "exit 0"},
+			} {
+				start(sink, "c", c)
+				finish(sink, "c", c)
 			}
-			if got := scr.lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("screen\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			sink.Emit(event.TurnEnded{})
+			mid := func(left, middle string) string {
+				if width < 80 {
+					return left
+				}
+				return left + strings.Repeat(" ", 25-len([]rune(left))) + middle
 			}
-			noWrap(t, width, scr.lines())
+			trWant(t, scr,
+				trRow(w, mid(" ✓ Inspect repo layout", "ls -la"), "exit 0   0.4s"),
+				trRow(w, mid(" ✗ Run the tests", "false"), "exit 1    14s"),
+				trRow(w-7, mid(" ✓ Say hello", "true"), "exit 0"))
 		})
 	}
 }
 
-// TestTranscriptStepFallsBackToSummary: a call with no description keeps the
-// historical summary and finish line.
+// A call without a description is named by what it does. Without the middle
+// column the path goes into the title.
 func TestTranscriptStepFallsBackToSummary(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
-			sink.Emit(event.ToolStarted{ID: "c1", Tool: "edit_file", Summary: "edit_file main.go"})
+			sink.Emit(event.ToolStarted{ID: "c1", Tool: "edit_file", Summary: "edit main.go"})
 			sink.Emit(event.ToolFinished{ID: "c1", Name: "edit_file", OK: true, Meta: "+2 -1", Duration: 100 * time.Millisecond})
-			want := []string{"  ▸ edit_file main.go", "    ✓ +2 -1 · 0.1s"}
-			if got := scr.lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("screen %q, want %q", got, want)
+			sink.Emit(event.TurnEnded{})
+			left := " ✓ Edit                  main.go"
+			if width < 80 {
+				left = " ✓ Edit main.go"
 			}
+			trWant(t, scr, trRow(min(width, 100), left, "+2   -1   0.1s"))
 		})
 	}
 }
 
-// TestTranscriptLinesNeverWrap: long step, finish and output lines are cut to
-// the width with "…".
+// Long steps and output are cut to the width with "…", also in the live block.
 func TestTranscriptLinesNeverWrap(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
@@ -200,25 +226,20 @@ func TestTranscriptLinesNeverWrap(t *testing.T) {
 			long := strings.Repeat("describe the step ", 12)
 			sink.Emit(event.ToolStarted{ID: "c1", Tool: "run_shell", Description: long})
 			sink.Emit(event.ToolOutput{ID: "c1", Delta: strings.Repeat("output ", 40) + "\n"})
-			sink.Emit(event.ToolFinished{ID: "c1", Name: "run_shell", OK: false, Meta: "exit 2 " + strings.Repeat("x", 200), Duration: time.Second})
-			sink.Emit(event.ToolStarted{ID: "c2", Tool: "read_file", Summary: "read_file " + strings.Repeat("dir/", 60) + "a.go"})
+			sink.Emit(event.ToolFinished{ID: "c1", Name: "run_shell", OK: false, Meta: "exit 2", Duration: time.Second})
+			sink.Emit(event.ToolStarted{ID: "c2", Tool: "read_file", Summary: "read " + strings.Repeat("dir/", 60) + "a.go"})
 			lines := scr.lines()
-			noWrap(t, width-1, lines)
-			cut := 0
-			for _, line := range lines {
-				if strings.HasSuffix(line, "…") {
-					cut++
-				}
-			}
-			if cut != 4 {
-				t.Fatalf("%d cut lines, want 4:\n%s", cut, strings.Join(lines, "\n"))
+			noWrap(t, width, lines)
+			cut := strings.Count(strings.Join(lines, "\n"), "…")
+			if cut != 3 || !strings.Contains(lines[0], "exit 2") {
+				t.Fatalf("%d cut lines, want 3:\n%s", cut, strings.Join(lines, "\n"))
 			}
 		})
 	}
 }
 
-// TestTranscriptCommandOutputTail: the last 5 lines, then "+N lines"; a failed
-// command shows the last 15.
+// The output of a command shows only when it failed: the last 15 lines, then how
+// many more there are.
 func TestTranscriptCommandOutputTail(t *testing.T) {
 	var out strings.Builder
 	for i := 1; i <= 30; i++ {
@@ -228,134 +249,103 @@ func TestTranscriptCommandOutputTail(t *testing.T) {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
 			sink.Emit(event.ToolStarted{ID: "ok", Tool: "run_shell", Description: "List things"})
-			sink.Emit(event.ToolOutput{ID: "ok", Delta: out.String()[:40]})
-			sink.Emit(event.ToolOutput{ID: "ok", Delta: out.String()[40:]})
+			sink.Emit(event.ToolOutput{ID: "ok", Delta: out.String()})
 			sink.Emit(event.ToolFinished{ID: "ok", Name: "run_shell", OK: true, Meta: "exit 0", Duration: time.Second})
-			lines := scr.lines()
-			want := []string{"  ▸ Shell · List things",
-				"    │ line 26", "    │ line 27", "    │ line 28", "    │ line 29", "    │ line 30",
-				"    +25 lines", "    ✓ 1.0s"}
-			if strings.Join(lines, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("ok screen\n%s", strings.Join(lines, "\n"))
+			sink.Emit(event.ToolStarted{ID: "bad", Tool: "run_shell", Description: "Run tests"})
+			sink.Emit(event.ToolOutput{ID: "bad", Delta: out.String()[:40]})
+			sink.Emit(event.ToolOutput{ID: "bad", Delta: out.String()[40:]})
+			sink.Emit(event.ToolFinished{ID: "bad", Name: "run_shell", OK: false, Meta: "exit 1", Duration: time.Second})
+			sink.Emit(event.TurnEnded{})
+			w := min(width, 100)
+			want := []string{trRow(w, " ✓ List things", "exit 0   1.0s"), trRow(w, " ✗ Run tests", "exit 1   1.0s")}
+			for i := 16; i <= 30; i++ {
+				want = append(want, fmt.Sprintf("   │ line %d", i))
 			}
-
-			sink2, scr2, _ := trSink(t, width)
-			sink2.Emit(event.ToolStarted{ID: "bad", Tool: "run_shell", Description: "Run tests"})
-			sink2.Emit(event.ToolOutput{ID: "bad", Delta: out.String()})
-			sink2.Emit(event.ToolFinished{ID: "bad", Name: "run_shell", OK: false, Meta: "exit 1", Duration: time.Second})
-			lines = scr2.lines()
-			if len(lines) != 1+15+1+1 || lines[1] != "    │ line 16" || lines[16] != "    +15 lines" || lines[17] != "    ✗ exit 1 · 1.0s" {
-				t.Fatalf("failed screen\n%s", strings.Join(lines, "\n"))
-			}
-
-			sink3, scr3, _ := trSink(t, width)
-			sink3.Emit(event.ToolStarted{ID: "short", Tool: "run_shell", Description: "Echo"})
-			sink3.Emit(event.ToolOutput{ID: "short", Delta: "a\nb\n"})
-			sink3.Emit(event.ToolFinished{ID: "short", Name: "run_shell", OK: true, Duration: time.Second})
-			if got := strings.Join(scr3.lines(), "\n"); got != "  ▸ Shell · Echo\n    │ a\n    │ b\n    ✓ 1.0s" {
-				t.Fatalf("short screen\n%s", got)
-			}
+			trWant(t, scr, append(want, "   +15 lines")...)
 		})
 	}
 }
 
-// TestTranscriptFoldsReads: consecutive clean reads, listings and searches
-// fold into one line, like the web; a failed read stays on its own.
+// Clean reads and searches in a row are one line, a failed read is one of its
+// own.
 func TestTranscriptFoldsReads(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
 			for i := 1; i <= 4; i++ {
 				id := fmt.Sprintf("r%d", i)
-				sink.Emit(event.ToolStarted{ID: id, Tool: "read_file", Summary: fmt.Sprintf("read_file f%d.go", i)})
+				sink.Emit(event.ToolStarted{ID: id, Tool: "read_file", Summary: fmt.Sprintf("read f%d.go", i)})
 				sink.Emit(event.ToolFinished{ID: id, Name: "read_file", OK: true, Meta: "10 lines", Duration: 100 * time.Millisecond})
 			}
-			sink.Emit(event.ToolStarted{ID: "s1", Tool: "search", Summary: "search foo"})
-			sink.Emit(event.ToolFinished{ID: "s1", Name: "search", OK: true, Meta: "3 hits", Duration: 100 * time.Millisecond})
-			sink.Emit(event.ToolStarted{ID: "s2", Tool: "search", Summary: "search bar"})
-			sink.Emit(event.ToolFinished{ID: "s2", Name: "search", OK: true, Meta: "1 hit", Duration: 100 * time.Millisecond})
-			sink.Emit(event.ToolStarted{ID: "r5", Tool: "read_file", Summary: "read_file gone.go"})
+			for _, id := range []string{"s1", "s2"} {
+				sink.Emit(event.ToolStarted{ID: id, Tool: "search", Summary: "search foo"})
+				sink.Emit(event.ToolFinished{ID: id, Name: "search", OK: true, Meta: "3 hits", Duration: 100 * time.Millisecond})
+			}
+			sink.Emit(event.ToolStarted{ID: "r5", Tool: "read_file", Summary: "read gone.go"})
 			sink.Emit(event.ToolFinished{ID: "r5", Name: "read_file", OK: false, Meta: "not found", Duration: 100 * time.Millisecond})
-			want := []string{
-				"  ▸ Read 4 files", "    ✓ 0.4s",
-				"  ▸ Ran 2 searches", "    ✓ 0.2s",
-				"  ▸ read_file gone.go", "    ✗ not found · 0.1s",
+			sink.Emit(event.TurnEnded{})
+			w, left := min(width, 100), " ✗ Read                  gone.go"
+			if width < 80 {
+				left = " ✗ Read gone.go"
 			}
-			if got := scr.lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("screen\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-			}
+			trWant(t, scr, trRow(w, " ✓ Read 4 files", "0.4s"), trRow(w, " ✓ Ran 2 searches", "0.2s"), trRow(w, left, "not found   0.1s"))
 		})
 	}
 }
 
-// TestTranscriptThinkingLine: one dim "thinking · 3.2s" line when the model
-// reasoned, never the reasoning text; none when it did not.
+// The live line says that the model thinks. Its reasoning is never on the screen,
+// and no line stays.
 func TestTranscriptThinkingLine(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
+			sink.Emit(event.Busy{ID: "m", Label: "thinking", On: true})
 			sink.Emit(event.ReasoningDelta{Delta: "secret plan text"})
+			trWant(t, scr, trRow(min(width, 100), " Thinking   0s", "ctrl+c stops"))
 			sink.Emit(event.ModelCall{DurationMS: 3200, ReasoningTokens: intp(40), Reasoning: "secret plan text"})
-			sink.Emit(event.ModelCall{DurationMS: 900})
-			sink.Emit(event.ModelCall{DurationMS: 3200, ReasoningTokens: intp(40)})
-			got := strings.Join(scr.lines(), "\n")
-			if strings.Contains(got, "secret") {
-				t.Fatalf("reasoning text reached the screen: %q", got)
-			}
-			// The first call's reasoning started and ended at the same fixed
-			// clock instant; the third has only the model_call data.
-			if got != "  thinking · 0.0s\n  thinking · 3.2s" {
-				t.Fatalf("screen %q", got)
-			}
+			sink.Emit(event.TurnEnded{})
+			trWant(t, scr)
 		})
 	}
 }
 
-// TestTranscriptTodoBlock: the plan's steps are redrawn in place during the
-// turn and printed once in their final state at turn end, with no stray
-// lines; done items fold into "K done" past 5 items.
+// The steps of an approved plan stand above the live line and are redrawn in
+// place. They are printed once, in their last state. Done ones fold when there
+// are more than 5.
 func TestTranscriptTodoBlock(t *testing.T) {
 	steps := []string{"Scaffold", "Parser", "Tests", "Docs", "Lint", "Release", "Announce"}
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			sink, scr, _ := trSink(t, width)
+			w := min(width, 100)
+			sink.Emit(event.TurnStarted{})
 			sink.Emit(event.PlanShown{Plan: event.Plan{Summary: "Ship", Steps: steps}})
-			if len(scr.lines()) != 0 {
-				t.Fatalf("PlanShown printed: %q", scr.lines())
-			}
+			trWant(t, scr, trRow(w, " Working   0s", "ctrl+c stops"))
 			sink.Emit(event.PlanProgress{Step: 1, Status: event.StepInProgress})
-			if got := scr.lines(); len(got) != 7 || !strings.HasPrefix(got[0], "  ⠋ Scaffold") && !strings.Contains(got[0], "Scaffold") {
-				t.Fatalf("block %q", got)
+			waiting := []string{"   3  Tests", "   4  Docs", "   5  Lint", "   6  Release", "   7  Announce"}
+			live := func(n int) string {
+				return trRow(w, fmt.Sprintf(" Running the plan   %d of 7 · 0s", n), "ctrl+c stops")
 			}
-			sink.Emit(event.ToolStarted{ID: "c1", Tool: "run_shell", Description: "Make dirs"})
-			sink.Emit(event.ToolFinished{ID: "c1", Name: "run_shell", OK: true, Duration: time.Second})
+			spin := " " + spinFrame(sink.tr.now())
+			trWant(t, scr, append(append([]string{spin + " 1  Scaffold", "   2  Parser"}, waiting...), "", live(0))...)
+			start(sink, "c1", call{desc: "Make dirs", tool: "run_shell", summary: "run: mkdir a"})
+			finish(sink, "c1", call{desc: "Make dirs", tool: "run_shell", meta: "exit 0", took: time.Second})
 			sink.Emit(event.PlanProgress{Step: 1, Status: event.StepDone})
 			sink.Emit(event.PlanProgress{Step: 2, Status: event.StepInProgress})
-			got := scr.lines()
-			if got[0] != "  ▸ Shell · Make dirs" || got[1] != "    ✓ 1.0s" || got[2] != "  ✓ 1 done" || !strings.Contains(got[3], "Parser") || len(got) != 2+1+6 {
-				t.Fatalf("redrawn block\n%s", strings.Join(got, "\n"))
-			}
+			step := trRow(w, map[bool]string{true: " ✓ Make dirs", false: " ✓ Make dirs             mkdir a"}[width < 80], "exit 0   1.0s")
+			trWant(t, scr, append(append([]string{step, "", " ✓ 1 done", spin + " 2  Parser"}, waiting...), "", live(1))...)
 			sink.Emit(event.PlanProgress{Step: 2, Status: event.StepFailed})
 			sink.Emit(event.TurnEnded{Status: event.StatusFinished})
-			final := scr.lines()
-			want := []string{
-				"  ▸ Shell · Make dirs", "    ✓ 1.0s",
-				"  ✓ 1 done", "  ✗ Parser", "  · Tests", "  · Docs", "  · Lint", "  · Release", "  · Announce",
-			}
-			if strings.Join(final, "\n") != strings.Join(want, "\n") {
-				t.Fatalf("final\n%s\nwant\n%s", strings.Join(final, "\n"), strings.Join(want, "\n"))
-			}
+			want := append([]string{step, "", " ✓ 1 done", " ✗ 2  Parser"}, waiting...)
+			trWant(t, scr, want...)
 			// Nothing redraws after the turn: a later line lands under it.
 			sink.Emit(event.Notice{Text: "next"})
-			if got := scr.lines(); len(got) != len(want)+1 || got[len(got)-1] != "next" {
-				t.Fatalf("after the turn\n%s", strings.Join(got, "\n"))
-			}
-			noWrap(t, width, scr.lines())
+			trWant(t, scr, append(want, " next")...)
 		})
 	}
 }
 
-// TestTranscriptTodoBlockSmallPlanNoFold: up to 5 items keep every done item.
+// A plan of up to 5 steps keeps every done one.
 func TestTranscriptTodoBlockSmallPlanNoFold(t *testing.T) {
 	for _, width := range trWidths {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
@@ -364,11 +354,12 @@ func TestTranscriptTodoBlockSmallPlanNoFold(t *testing.T) {
 			sink.Emit(event.PlanProgress{Step: 1, Status: event.StepDone})
 			sink.Emit(event.PlanProgress{Step: 2, Status: event.StepInProgress})
 			sink.Emit(event.AnswerEnded{Text: "", Kind: event.AnswerStream})
+			sink.Emit(event.TurnEnded{})
 			got := scr.lines()
-			if len(got) != 2 || got[0] != "  ✓ One" || !strings.HasPrefix(got[1], "  · Two") || !strings.HasSuffix(got[1], "…") {
+			if len(got) != 2 || got[0] != " ✓ 1  One" || !strings.HasPrefix(got[1], " · 2  Two") || !strings.HasSuffix(got[1], "…") {
 				t.Fatalf("final block %q", got)
 			}
-			noWrap(t, width-1, got)
+			noWrap(t, width, got)
 		})
 	}
 }
@@ -377,47 +368,31 @@ func TestTranscriptTodoBlockSmallPlanNoFold(t *testing.T) {
 // guarded writer) erases the block first, so it never leaves stray lines.
 func TestTranscriptTodoBlockAroundTurnWriter(t *testing.T) {
 	sink, scr, _ := trSink(t, 80)
+	sink.Emit(event.TurnStarted{})
 	sink.Emit(event.PlanShown{Plan: event.Plan{Steps: []string{"A", "B"}}})
 	sink.Emit(event.PlanProgress{Step: 1, Status: event.StepInProgress})
 	w := sink.GuardWriter(scr)
 	fmt.Fprintln(w, "turn line")
 	sink.Emit(event.PlanProgress{Step: 1, Status: event.StepDone})
 	sink.Emit(event.TurnEnded{Status: event.StatusFinished})
-	if got := strings.Join(scr.lines(), "\n"); got != "turn line\n  ✓ A\n  · B" {
-		t.Fatalf("screen\n%s", got)
-	}
+	trWant(t, scr, "turn line", "", " ✓ 1  A", "   2  B")
 }
 
-// TestTranscriptFooter: the summary line adds the plan count, tokens per second
-// and the cache share when the provider sent cached tokens.
+// The last line of a turn has the model, the steps, the time, the tokens and the
+// cost of a model with a price. It wraps and is never cut.
 func TestTranscriptFooter(t *testing.T) {
-	for _, width := range trWidths {
+	for _, width := range append([]int{30}, trWidths...) {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
-			sink, _, errw := trSink(t, width)
-			sink.Emit(event.PlanShown{Plan: event.Plan{Steps: []string{"a", "b", "c", "d", "e", "f", "g", "h"}}})
-			sink.Emit(event.PlanProgress{Step: 1, Status: event.StepDone})
-			sink.Emit(event.PlanProgress{Step: 2, Status: event.StepDone})
-			sink.Emit(event.ModelCall{PromptTokens: intp(1000), CachedTokens: intp(250)})
-			sink.Emit(event.StatsReady{Stats: event.Stats{Intent: "act", Steps: 3, PromptTokens: 1000, CompletionTokens: 200, ModelTime: 4 * time.Second}})
-			got := strings.TrimSpace(errw.String())
-			for _, part := range []string{"plan 2/8", "50 tok/s", "cache 25%"} {
-				if !strings.Contains(got, part) && width >= 100 {
-					t.Fatalf("footer %q lacks %q", got, part)
-				}
+			sink, scr, errw := trSink(t, width)
+			st := event.Stats{Intent: "act", Steps: 7, PromptTokens: 60_000, CompletionTokens: 5_000, ModelTime: 15 * time.Second, ToolTime: time.Second,
+				Serving: event.Model{Name: "deepseek-flash", Role: "main"}, Pricing: event.Pricing{Remote: true, PriceIn: 3, PriceOut: 3}}
+			sink.Emit(event.StatsReady{Stats: st})
+			sink.Emit(event.TurnEnded{})
+			got := strings.Join(strings.Fields(strings.Join(scr.lines(), " ")), " ")
+			if got != "deepseek-flash · 7 steps · 16s · 65k tokens · $0.195" || errw.Len() > 0 {
+				t.Fatalf("footer %q %q", got, errw)
 			}
-			if !strings.HasPrefix(got, "3 steps") {
-				t.Fatalf("footer %q", got)
-			}
-			if theme.DisplayWidth(got)+4 > width {
-				t.Fatalf("footer wraps at %d: %q", width, got)
-			}
-
-			sink2, _, errw2 := trSink(t, width)
-			sink2.Emit(event.ModelCall{PromptTokens: intp(1000)})
-			sink2.Emit(event.StatsReady{Stats: event.Stats{Intent: "act", Steps: 1, CompletionTokens: 10, ModelTime: time.Second}})
-			if got := errw2.String(); strings.Contains(got, "plan ") || strings.Contains(got, "cache") {
-				t.Fatalf("footer without a plan or cache: %q", got)
-			}
+			noWrap(t, width, scr.lines())
 		})
 	}
 }
@@ -480,7 +455,13 @@ func TestTranscriptSIGWINCHMidTurn(t *testing.T) {
 	scr := &screen{}
 	sink := NewEventSink(EventSinkOptions{Out: scr, Err: &bytes.Buffer{}, Transcript: true})
 	desc := strings.Repeat("word ", 40)
-	sink.Emit(event.ToolStarted{ID: "a", Tool: "run_shell", Description: desc})
+	c := call{desc: desc, tool: "run_shell", meta: "exit 0"}
+	start(sink, "0", c)
+	finish(sink, "0", c)
+	if w := theme.DisplayWidth(scr.lines()[0]); w < 90 || w > 100 {
+		t.Fatalf("a line before the resize is %d wide: %q", w, scr.lines()[0])
+	}
+	start(sink, "a", c)
 	t.Setenv("COLUMNS", "60")
 	if err := syscall.Kill(os.Getpid(), syscall.SIGWINCH); err != nil {
 		t.Fatal(err)
@@ -492,15 +473,9 @@ func TestTranscriptSIGWINCHMidTurn(t *testing.T) {
 	if liveCols.Load() != 60 {
 		t.Fatalf("SIGWINCH did not update the width: %d", liveCols.Load())
 	}
-	sink.Emit(event.ToolFinished{ID: "a", Name: "run_shell", OK: true, Duration: time.Second})
-	sink.Emit(event.ToolStarted{ID: "b", Tool: "run_shell", Description: desc})
-	lines := scr.lines()
-	if w := theme.DisplayWidth(lines[0]); w != 119 {
-		t.Fatalf("line before the resize is %d wide: %q", w, lines[0])
-	}
-	if w := theme.DisplayWidth(lines[2]); w != 59 {
-		t.Fatalf("line after the resize is %d wide: %q", w, lines[2])
-	}
+	finish(sink, "a", c)
+	sink.Emit(event.TurnEnded{})
+	noWrap(t, 60, scr.lines()[len(scr.lines())-1:])
 }
 
 // TestTranscriptConcurrentWriters: the guarded writer and the sink can be used

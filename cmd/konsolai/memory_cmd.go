@@ -12,16 +12,17 @@ import (
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
 var askRestore = confirmRestoreAnyway
 
-func shouldForceRestore(yes bool, ia interaction.Interactor, title string) (bool, error) {
+func shouldForceRestore(yes bool, ia interaction.Interactor, title, detail string) (bool, error) {
 	if yes {
 		return false, nil
 	}
-	return askRestore(ia, title)
+	return askRestore(ia, title, detail)
 }
 
 func runHistory(ctx context.Context, mem *memory.Guard, profile string) int {
@@ -124,7 +125,9 @@ func runPrune(ctx context.Context, mem *memory.Guard, retentionDays int) int {
 	return 0
 }
 
-func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd string, yes bool, ia interaction.Interactor) int {
+// runUndo gives back the files of the last session with changes. session is the one
+// that is open, or nil when nobody knows.
+func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd string, yes bool, ia interaction.Interactor, session func() string) int {
 	s := mem.Store()
 	if s == nil {
 		fmt.Fprintln(os.Stderr, noMemory)
@@ -139,14 +142,24 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 		fmt.Println("nothing to undo")
 		return 0
 	}
-	for _, r := range rows {
-		fmt.Println(r.Path)
-		if r.Diff != "" {
-			fmt.Println(r.Diff)
+	base := cwd
+	if projectID != nil {
+		base = repo.Root(cwd)
+	}
+	out := undoLines{look: ui.Look() && (yes || ia != nil), whose: whoseChanges(rows[0].SessionID, session)}
+	question := interaction.UndoConfirmQuestion("undo these files?")
+	if out.look {
+		question = undoQuestion(base, rows, out.whose)
+	} else {
+		for _, r := range rows {
+			fmt.Println(r.Path)
+			if r.Diff != "" {
+				fmt.Println(r.Diff)
+			}
 		}
 	}
 	if !yes {
-		ok, err := confirmUndo(ia)
+		ok, err := confirmUndo(ia, question)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "konsolai:", err)
 			return 1
@@ -155,76 +168,75 @@ func runUndo(ctx context.Context, mem *memory.Guard, projectID *int64, cwd strin
 			return 3
 		}
 	}
-	base := cwd
-	if projectID != nil {
-		base = repo.Root(cwd)
-	}
 	for _, r := range rows {
 		state, err := undo.Check(base, r)
 		switch {
 		case err == nil && state == undo.Done:
-			fmt.Printf("%s: already as it was before\n", r.Path)
+			out.file(r.Path, "already as it was before", true)
 		case r.UndoBlocked != "":
-			fmt.Printf("%s: skipped (%s)\n", r.Path, r.UndoBlocked)
+			out.file(r.Path, "skipped ("+r.UndoBlocked+")", false)
 			continue
 		case err != nil:
-			fmt.Printf("%s: %v\n", r.Path, err)
+			out.file(r.Path, err.Error(), false)
 			continue
 		default:
 			if state == undo.Changed {
-				title, err := describeChanged(base, r)
+				title, detail, err := describeChanged(base, r)
 				if err != nil {
-					fmt.Printf("%s: %v\n", r.Path, err)
+					out.file(r.Path, err.Error(), false)
 					continue
 				}
-				ok, err := shouldForceRestore(yes, ia, title)
+				if !out.look {
+					fmt.Println(detail)
+				}
+				ok, err := shouldForceRestore(yes, ia, title, detail)
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "konsolai:", err)
 					return 1
 				}
 				if !ok {
-					fmt.Printf("%s: modified since, skipped\n", r.Path)
+					out.file(r.Path, "modified since, skipped", false)
 					continue
 				}
 			}
 			if err := undo.Undo(base, r); err != nil {
-				fmt.Printf("%s: %v\n", r.Path, err)
+				out.file(r.Path, err.Error(), false)
 				continue
 			}
+			out.done++
 		}
 		if err := s.MarkReverted(ctx, r.ID); err != nil {
 			fmt.Fprintln(os.Stderr, "konsolai:", err)
 			return 1
 		}
 	}
-	fmt.Println("undo covers files changed by tools and files kept from sandboxed commands; not .git, commits or commands run outside the sandbox")
+	out.end()
 	return 0
 }
 
-// describeChanged prints what is on disk instead of the recorded change and
+// describeChanged says what is on disk instead of the recorded change, and
 // returns the question for it.
-func describeChanged(base string, r store.FileChangeRow) (title string, err error) {
+func describeChanged(base string, r store.FileChangeRow) (title, detail string, err error) {
 	if recorded, ok := undo.Folder(r); ok {
 		now, err := undo.FolderNow(base, r)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		fmt.Printf("%s: changed since: %d files now, %d recorded\n", r.Path, now, recorded)
-		return "delete the folder and everything in it anyway?", nil
+		return "delete the folder and everything in it anyway?", fmt.Sprintf("%s: changed since: %d files now, %d recorded", r.Path, now, recorded), nil
 	}
 	cur, err := undo.Current(base, r)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	fmt.Println(diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3))
-	return "restore the file anyway?", nil
+	return "restore the file anyway?", diff.Unified(r.Path, string(cur), string(r.BeforeContent), 3), nil
 }
 
-func confirmRestoreAnyway(ia interaction.Interactor, title string) (bool, error) {
+func confirmRestoreAnyway(ia interaction.Interactor, title, detail string) (bool, error) {
 	if ia != nil {
 		ans, err := ia.Ask(context.Background(), interaction.Question{
 			Kind:    interaction.UndoConfirm,
 			Title:   title,
+			Detail:  lookOnly(detail),
 			Choices: []interaction.Choice{interaction.ChoiceYes, interaction.ChoiceNo},
 			Default: interaction.ChoiceNo,
 		})
@@ -247,9 +259,9 @@ func confirmRestoreAnyway(ia interaction.Interactor, title string) (bool, error)
 	return line == "r" || line == "restore", nil
 }
 
-func confirmUndo(ia interaction.Interactor) (bool, error) {
+func confirmUndo(ia interaction.Interactor, q interaction.Question) (bool, error) {
 	if ia != nil {
-		ans, err := ia.Ask(context.Background(), interaction.UndoConfirmQuestion("undo these files?"))
+		ans, err := ia.Ask(context.Background(), q)
 		if err != nil {
 			return false, err
 		}

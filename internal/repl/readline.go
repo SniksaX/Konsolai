@@ -38,6 +38,9 @@ type rlReader struct {
 	// rows and row are the last row of the input and the row of the cursor at
 	// the last redraw, counted from the row of the prompt.
 	rows, row int
+	// look says that the line being read has the box of the look.
+	look bool
+	box  lookBox
 }
 
 type gatedHistory struct {
@@ -213,7 +216,11 @@ func NewReadline(completer func(line []rune, cursor int) readline.Completions, f
 	}
 	sh.Hint.SetProvider(func(line []rune, cursor int) []rune {
 		r.syncPlaceholder(line)
-		r.makeRoom(line, cursor)
+		if r.look && !r.box.busy {
+			r.paintTop(line, cursor, false)
+		} else {
+			r.makeRoom(line, cursor)
+		}
 		s := string(line)
 		if r.menu != nil {
 			r.menu.Sync(s)
@@ -223,6 +230,9 @@ func NewReadline(completer func(line []rune, cursor int) readline.Completions, f
 		}
 		r.gateAutocomplete(s)
 		r.ensureEscLocal()
+		if r.look {
+			return []rune(r.below())
+		}
 		width := theme.TermWidth()
 		menu := ""
 		if r.at != nil && r.at.Open() {
@@ -256,6 +266,7 @@ func NewReadline(completer func(line []rune, cursor int) readline.Completions, f
 		}
 		return []rune(b.String())
 	})
+	r.guardCommands()
 	return r, nil
 }
 
@@ -263,6 +274,10 @@ func NewReadline(completer func(line []rune, cursor int) readline.Completions, f
 // a live probe repaint, so a late update cannot leave the prompt erased.
 func (r *rlReader) Repaint() {
 	if r == nil || r.sh == nil {
+		return
+	}
+	if r.framed && ui.Look() {
+		r.redrawLost()
 		return
 	}
 	r.sh.Display.Refresh()
@@ -308,6 +323,10 @@ func (r *rlReader) syncPlaceholder(line []rune) {
 			r.sh.ClearInlineSuggestion()
 		}
 		return
+	}
+	if r.look {
+		// One row, in the muted color instead of the one of readline.
+		ph = "\x1b[0m" + theme.Style(theme.Muted, cut(clean(ph), max(theme.TermWidth()-theme.VisibleWidth(r.prompt)-1, 1)))
 	}
 	if r.sh.GetInlineSuggestion() != ph {
 		r.sh.SetInlineSuggestion(ph)
@@ -622,10 +641,17 @@ func (r *rlReader) clearScreen() {
 	if r.onClear != nil {
 		r.onClear()
 	}
+	if r.look {
+		r.redrawLost()
+	}
 }
 
 func (r *rlReader) EraseFrame(w io.Writer, line string) {
 	if r == nil || !r.framed {
+		return
+	}
+	if r.look {
+		r.eraseBox(w, line)
 		return
 	}
 	// Hints, menu and footer are already cleared by readline at accept.
@@ -725,11 +751,27 @@ func (r *rlReader) DropKeys() {
 }
 
 func (r *rlReader) ReadLine(_ context.Context, prompt string) (string, error) {
+	return r.readLine(prompt, false)
+}
+
+func (r *rlReader) readLine(prompt string, answer bool) (string, error) {
+	if r.look = r.framed && ui.Look(); r.look && answer {
+		prompt = questionAbove(prompt)
+	}
 	r.innerPrompt = prompt
 	r.prompt = prompt
 	r.rows, r.row = 0, 0
-	r.printTopRule()
+	if r.look {
+		r.openBox(answer)
+	} else {
+		r.printTopRule()
+	}
 	line, err := r.sh.Readline()
+	if r.look {
+		// Every key that ends the line leaves the cursor below it. A closed
+		// terminal does not.
+		r.closeBox(err == nil || errors.Is(err, readline.ErrInterrupt) || errors.Is(err, io.EOF) && !r.sh.Keys.IsEOF())
+	}
 	if err != nil {
 		if errors.Is(err, readline.ErrInterrupt) {
 			return line, ErrInterrupt
@@ -743,10 +785,10 @@ func (r *rlReader) ReadLine(_ context.Context, prompt string) (string, error) {
 }
 
 // ReadAnswer is ReadLine for a question: no hint of the main prompt in the box.
-func (r *rlReader) ReadAnswer(ctx context.Context, prompt string) (string, error) {
+func (r *rlReader) ReadAnswer(_ context.Context, prompt string) (string, error) {
 	r.setAnswering(true)
 	defer r.setAnswering(false)
-	return r.ReadLine(ctx, prompt)
+	return r.readLine(prompt, true)
 }
 
 func (r *rlReader) Close() error { return nil }

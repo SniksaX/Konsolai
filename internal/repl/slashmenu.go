@@ -2,6 +2,7 @@ package repl
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/commands"
@@ -10,6 +11,16 @@ import (
 )
 
 const slashMenuRows = 8
+
+// menuHeight is how many rows of a menu are shown. The look has fewer in a low
+// terminal: a box that is higher than the screen cannot be drawn again.
+func menuHeight() int {
+	if !ui.Look() {
+		return slashMenuRows
+	}
+	_, h := termBox(os.Stdout)
+	return min(slashMenuRows, max(h-10, 1))
+}
 
 type menuAction int
 
@@ -787,13 +798,13 @@ func (m *slashMenu) Esc() menuResult {
 
 func (m *slashMenu) clampOffset() {
 	n := m.count()
-	if n <= slashMenuRows {
+	if n <= menuHeight() {
 		m.offset = 0
 		return
 	}
 	if m.sel < 0 {
-		if m.offset > n-slashMenuRows {
-			m.offset = n - slashMenuRows
+		if m.offset > n-menuHeight() {
+			m.offset = n - menuHeight()
 		}
 		if m.offset < 0 {
 			m.offset = 0
@@ -803,15 +814,15 @@ func (m *slashMenu) clampOffset() {
 	if m.sel < m.offset {
 		m.offset = m.sel
 	}
-	if m.sel >= m.offset+slashMenuRows {
-		m.offset = m.sel - slashMenuRows + 1
+	if m.sel >= m.offset+menuHeight() {
+		m.offset = m.sel - menuHeight() + 1
 	}
 }
 
 func (m *slashMenu) window() (from, to int) {
 	m.clampOffset()
 	n := m.count()
-	to = m.offset + slashMenuRows
+	to = m.offset + menuHeight()
 	if to > n {
 		to = n
 	}

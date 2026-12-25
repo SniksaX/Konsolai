@@ -1,0 +1,202 @@
+package interaction
+
+// Review holds the facts of the question at the end of a try-first turn, for a
+// frontend that draws them. The text in Detail says the same. Names, commands
+// and output are already safe to show: hidden characters in them are marked.
+type Review struct {
+	// Stopped says why the turn stopped early, or is "".
+	Stopped string `json:"stopped,omitempty"`
+	// Problem says why the last yes copied nothing, or is "".
+	Problem string `json:"problem,omitempty"`
+	// Check is nil when nothing was tested. NotTested then says why.
+	Check     *ReviewCheck `json:"check,omitempty"`
+	NotTested string       `json:"not_tested,omitempty"`
+	// Files are in the order of the text, without those of installed packages.
+	Files    []ReviewFile    `json:"files,omitempty"`
+	Installs []ReviewInstall `json:"installs,omitempty"`
+	// Parts are other new things in folders of packages, by reason. The user
+	// approved them.
+	Parts []ReviewParts `json:"parts,omitempty"`
+	// Locks are lock files that another command with network left.
+	Locks []ReviewItem `json:"locks,omitempty"`
+	// Stays are folders of packages that are not copied.
+	Stays []ReviewStay `json:"stays,omitempty"`
+	// LeftOut are tool caches, and links whose target is not in the project.
+	LeftOut []ReviewItem `json:"left_out,omitempty"`
+	// Links says how many of the kept things are links to other packages, or is
+	// "".
+	Links string `json:"links,omitempty"`
+	// Refused are never kept, with the reason. RefusedParts are those in folders
+	// of packages.
+	Refused      []ReviewItem  `json:"refused,omitempty"`
+	RefusedParts []ReviewParts `json:"refused_parts,omitempty"`
+	// Conflicts also changed in the project, so nothing can be copied.
+	Conflicts []string `json:"conflicts,omitempty"`
+	// Commands are the last result of each command of the turn.
+	Commands []ReviewCommand `json:"commands,omitempty"`
+	// Size names what a yes keeps, such as "3 files" and "35 packages".
+	Size []string `json:"size,omitempty"`
+	// Added and Removed are lines of Files. Packages counts the installed ones.
+	Added    int `json:"added"`
+	Removed  int `json:"removed"`
+	Packages int `json:"packages"`
+}
+
+// The results of a ReviewCheck.
+const (
+	CheckOK      = "passed"
+	CheckFailed  = "failed"
+	CheckUnclear = "unclear"
+)
+
+// ReviewCheck is the check of the turn.
+type ReviewCheck struct {
+	Command string `json:"command"`
+	// Folder is where it ran when that is not the folder the user started in.
+	Folder string `json:"folder,omitempty"`
+	// Again says that it ran again on exactly the files of the question.
+	// Otherwise Why says why it did not.
+	Again bool   `json:"again"`
+	Why   string `json:"why,omitempty"`
+	// Result is passed, failed or unclear. Only a check that ran again and shows
+	// that something passed is passed.
+	Result string `json:"result"`
+	// Text says in words how it ended.
+	Text   string `json:"text"`
+	Exit   int    `json:"exit"`
+	Millis int64  `json:"millis,omitempty"`
+	// Output holds the last lines, without colors.
+	Output string `json:"output,omitempty"`
+	// Notes are sentences that weaken the result.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// ReviewFile is one file of a question.
+type ReviewFile struct {
+	Path string `json:"path"`
+	// Kind is changed, new, deleted or link, and packages for a folder of
+	// installed packages that a command gets.
+	Kind    string `json:"kind"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	// Files is above zero for a folder, which has no diff. Deleted are those
+	// that are gone from it.
+	Files   int  `json:"files,omitempty"`
+	Deleted int  `json:"deleted,omitempty"`
+	Test    bool `json:"test,omitempty"`
+	// Approved says that the user already said yes to this file alone.
+	Approved bool `json:"approved,omitempty"`
+	// RunsLater says that it runs or steers something later.
+	RunsLater bool `json:"runs_later,omitempty"`
+	// Why is the reason that it needs a yes of its own, or "". Without Approved
+	// that yes is still missing.
+	Why string `json:"why,omitempty"`
+	// Scripts says what of it can run with network, or is "".
+	Scripts string `json:"scripts,omitempty"`
+	// Hidden says why its diff is not in the question, or is "".
+	Hidden string `json:"hidden,omitempty"`
+}
+
+// ReviewInstall is what one approved install brought. The numbers are those of
+// all its Folders.
+type ReviewInstall struct {
+	Command  string `json:"command"`
+	Packages int    `json:"packages"`
+	Files    int    `json:"files"`
+	Programs int    `json:"programs"`
+	Replaced int    `json:"replaced,omitempty"`
+	Deleted  int    `json:"deleted,omitempty"`
+	// Folders has the numbers of each folder.
+	Folders []ReviewFolder `json:"folders,omitempty"`
+	Lock    []ReviewItem   `json:"lock,omitempty"`
+}
+
+// ReviewFolder counts for one folder of installed packages. Old packages were
+// there before: Replaced and Deleted are files of them.
+type ReviewFolder struct {
+	Path     string `json:"path"`
+	Packages int    `json:"packages"`
+	Files    int    `json:"files"`
+	Programs int    `json:"programs"`
+	Old      int    `json:"old,omitempty"`
+	Replaced int    `json:"replaced,omitempty"`
+	Deleted  int    `json:"deleted,omitempty"`
+}
+
+// ReviewParts are things in folders of packages with the same reason.
+type ReviewParts struct {
+	Why string `json:"why"`
+	// What counts them. With one name it counts the files of that one.
+	What  string   `json:"what"`
+	Names []string `json:"names,omitempty"`
+}
+
+// ReviewItem is a name with a sentence about it.
+type ReviewItem struct {
+	Path string `json:"path"`
+	Text string `json:"text,omitempty"`
+	// Added and Removed are lines, for a lock file with a diff.
+	Added    int  `json:"added,omitempty"`
+	Removed  int  `json:"removed,omitempty"`
+	Approved bool `json:"approved,omitempty"`
+}
+
+// ReviewStay is a folder of packages that stays as it is.
+type ReviewStay struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+	// Text says the same in whole sentences, with what it means.
+	Text string `json:"text"`
+	// Command brings the new packages after a yes.
+	Command string `json:"command"`
+}
+
+// Where a command ran.
+const (
+	PlaceSealed  = "sealed"
+	PlaceNetwork = "network"
+	PlaceHost    = "host"
+)
+
+// ReviewCommand is the last result of one command of the turn.
+type ReviewCommand struct {
+	Command string `json:"command"`
+	// Place is sealed, network or host.
+	Place string `json:"place"`
+	Exit  int    `json:"exit"`
+	// NoExit says that the exit code is unknown.
+	NoExit bool `json:"no_exit,omitempty"`
+	// Note says what the exit code does not.
+	Note string `json:"note,omitempty"`
+	// Partly says that it ran without these changes or some of them, so that it
+	// is no check of them.
+	Partly bool `json:"partly,omitempty"`
+}
+
+// InstallWaits is the note of an install whose result is one line of the last
+// question.
+const InstallWaits = "The last question of this turn covers what it installs, in one line."
+
+// Access holds the facts of a HostCommand question.
+type Access struct {
+	Command string `json:"command"`
+	// Folder is where it runs when that is not the folder the user started in.
+	Folder string `json:"folder,omitempty"`
+	// Network says that it gets the network, and Host that it runs outside the
+	// sandbox. NoSandbox says that this machine or this project has none.
+	Network   bool `json:"network,omitempty"`
+	Host      bool `json:"host,omitempty"`
+	NoSandbox bool `json:"no_sandbox,omitempty"`
+	// InstallScripts says that it can run scripts of the packages it installs.
+	InstallScripts bool `json:"install_scripts,omitempty"`
+	// Why is the reason for Host.
+	Why string `json:"why,omitempty"`
+	// Notes are more sentences the user must know.
+	Notes []string `json:"notes,omitempty"`
+	// Lent are the waiting files that it gets.
+	Lent []ReviewFile `json:"lent,omitempty"`
+	// Unseen are waiting changes that it does not see. Downloads are files of
+	// earlier downloads that it does not see and can replace.
+	Unseen    []string `json:"unseen,omitempty"`
+	Downloads []string `json:"downloads,omitempty"`
+}

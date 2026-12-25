@@ -309,8 +309,10 @@ type Config struct {
 	WorkLimit time.Duration
 	// CheckLimit is how long the last check of a try-first turn may run.
 	CheckLimit time.Duration
-	// Git says that the project is a git repository.
-	Git   bool
+	// Git says that the project is a git repository, and CanUndo that /undo can take
+	// the kept changes back.
+	Git, CanUndo bool
+
 	asked *asked
 	// Yes is the --yes flag alone: AutoApprove is also set by the all_safe
 	// approval mode, where a user is there to answer.
@@ -1277,6 +1279,10 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							Steps: planStepsOf(action), Files: planFilesOf(action),
 							Commands: planCmdsOf(action), MCPTools: planToolsOf(action),
 							AbsolutePaths: append([]string(nil), cfg.NamedRoots...),
+							Sealed:        cfg.Box != nil && !cfg.Box.Off(),
+						}
+						if a, ok := action.(interface{ PlanLaterFiles() []string }); ok {
+							plan.Later = a.PlanLaterFiles()
 						}
 						cfg.Sink.Emit(event.PlanShown{Plan: plan})
 						cfg.Sink.Emit(event.ConfirmRequired{Question: interaction.Question{
@@ -1288,18 +1294,22 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					if access != "" {
 						// The question about what leaves the sandbox stands for the
 						// ordinary one, and no earlier "yes for all" answers it.
+						var notes []string
 						if outside {
 							access = "⚠ outside plan. " + access
+							notes = append(notes, "This command is outside the plan.")
 						}
 						command, _ := commandOf(action)
 						for _, files := range []map[string]string{state.written, state.kept} {
 							if target, ok := writtenRunTarget(cfg.Guard, files, command, actionCwd(action, cfg.Guard)); ok {
-								access += " It runs " + target + ", which was changed in this turn."
+								note := "It runs " + target + ", which was changed in this turn."
+								access += " " + note
+								notes = append(notes, note)
 								accessRunsWritten = true
 								break
 							}
 						}
-						d, reason, err = cfg.askAccess(ctx, state, action, access)
+						d, reason, err = cfg.askAccess(ctx, state, action, access, notes...)
 					} else if writeOutsideDisplay != "" || previewWarnsOutsideProject(preview) {
 						// WEB-33b: an approval whose card warns "outside the project"
 						// must ALWAYS ask: it takes the same never-auto question as a
@@ -1751,8 +1761,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if cfg.Guard != nil {
 				guardRoot = cfg.Guard.Root()
 			}
+			place := ""
+			if ran, ok := action.(interface{ Ran() tools.ShellRun }); ok && (result.ExitCode != nil || strings.HasPrefix(result.Meta, "timed out")) {
+				place = placeWord(ran.Ran().Place)
+			}
 			emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
-				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed})
+				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed, Place: place})
 			if liveChange != nil {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.

@@ -20,6 +20,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/testsupport/facts"
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
@@ -60,6 +61,7 @@ func (noEngine) Status(context.Context) sandbox.Status {
 
 // boxUser answers the questions of a turn and remembers them.
 type boxUser struct {
+	t      *testing.T
 	asked  []interaction.Question
 	answer func(q interaction.Question) interaction.Answer
 	// watch answers the card of the last check, or is nil.
@@ -76,6 +78,11 @@ func (u *boxUser) WatchCheck(ctx context.Context, command string) bool {
 
 func (u *boxUser) ask(q interaction.Question) (interaction.Answer, error) {
 	u.asked = append(u.asked, q)
+	if q.Kind == interaction.HostCommand || q.Kind == interaction.KeepFiles && len(q.Options) == 0 {
+		if missing := facts.Question(q); len(missing) > 0 {
+			u.t.Errorf("the facts of the question do not say %q\n%s\n%s", missing, q.Title, q.Detail)
+		}
+	}
 	if u.answer == nil {
 		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
 	}
@@ -141,7 +148,7 @@ func newBoxTurn(t *testing.T, e sandbox.Engine) *boxTurn {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("KONSOLAI_CONFIG", "")
-	b := &boxTurn{t: t, dir: t.TempDir(), engine: e, user: &boxUser{}, intent: "act", text: "do the work", sink: &traceSink{}, ctx: context.Background()}
+	b := &boxTurn{t: t, dir: t.TempDir(), engine: e, user: &boxUser{t: t}, intent: "act", text: "do the work", sink: &traceSink{}, ctx: context.Background()}
 	b.write(".gitconfig", "", home)
 	b.write("a.txt", "one\n", b.dir)
 	return b

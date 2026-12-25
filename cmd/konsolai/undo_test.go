@@ -20,18 +20,18 @@ import (
 )
 
 func TestShouldForceRestore(t *testing.T) {
-	askRestore = func(interaction.Interactor, string) (bool, error) { return true, nil }
+	askRestore = func(interaction.Interactor, string, string) (bool, error) { return true, nil }
 	t.Cleanup(func() { askRestore = confirmRestoreAnyway })
-	ok, err := shouldForceRestore(false, nil, "")
+	ok, err := shouldForceRestore(false, nil, "", "")
 	if err != nil || !ok {
 		t.Fatalf("restore %v %v", ok, err)
 	}
-	ok, err = shouldForceRestore(true, nil, "")
+	ok, err = shouldForceRestore(true, nil, "", "")
 	if err != nil || ok {
 		t.Fatalf("--yes skips %v %v", ok, err)
 	}
-	askRestore = func(interaction.Interactor, string) (bool, error) { return false, nil }
-	ok, err = shouldForceRestore(false, nil, "")
+	askRestore = func(interaction.Interactor, string, string) (bool, error) { return false, nil }
+	ok, err = shouldForceRestore(false, nil, "", "")
 	if err != nil || ok {
 		t.Fatalf("skip %v %v", ok, err)
 	}
@@ -117,13 +117,13 @@ func TestUndoCommand(t *testing.T) {
 				}
 			}
 			var titles []string
-			askRestore = func(_ interaction.Interactor, title string) (bool, error) {
+			askRestore = func(_ interaction.Interactor, title, _ string) (bool, error) {
 				titles = append(titles, title)
 				return c.restore, nil
 			}
 			t.Cleanup(func() { askRestore = confirmRestoreAnyway })
 			out := undoOutput(t, func() {
-				if code := runUndo(ctx, memory.NewGuard(st, nil), nil, dir, c.yes, interaction.NewNonInteractive(true)); code != 0 {
+				if code := runUndo(ctx, memory.NewGuard(st, nil), nil, dir, c.yes, interaction.NewNonInteractive(true), nil); code != 0 {
 					t.Errorf("exit code %d", code)
 				}
 			})

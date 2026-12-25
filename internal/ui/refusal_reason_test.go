@@ -25,7 +25,7 @@ func TestRefusedRowsShowTheirReasonInTheREPL(t *testing.T) {
 			sink.Emit(event.ToolStarted{ID: "e", Tool: "run_shell", Summary: "run_shell bash run.sh", Description: "Run the script"})
 			sink.Emit(event.ToolFinished{ID: "e", Name: "run_shell", OK: false, Meta: "run.sh", Error: "approval refused: running run.sh", Duration: time.Millisecond})
 			screen := strings.Join(scr.lines(), "\n")
-			for _, want := range []string{"✗ rejected: denied by rule", "✗ rejected: this command already", "✗ rejected: approval refused", "✗ rejected: cwd outside the", "✗ approval refused: running"} {
+			for _, want := range []string{"rejected\n   │ denied by rule", "rejected\n   │ this command already", "rejected\n   │ approval refused", "rejected\n   │ cwd outside the", "│ approval refused: running", "pytest"} {
 				if !strings.Contains(screen, want) {
 					t.Fatalf("missing %q in\n%s", want, screen)
 				}

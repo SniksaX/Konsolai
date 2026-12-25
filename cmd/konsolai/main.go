@@ -364,6 +364,7 @@ func run() int {
 		Transcript: ui.TranscriptEnabled(inv.Plain),
 	})
 	runner.Sink = terminalSink
+	runner.Err = terminalSink.GuardWriter(os.Stderr)
 	if !isRepl {
 		// The turn's own lines erase the transcript's to-do block first.
 		runner.Out = terminalSink.GuardWriter(os.Stdout)
@@ -417,7 +418,7 @@ func run() int {
 			ing := rag.New(st, emb, prof.Name)
 			ing.SetNoticeFormat(ui.RAGNotice)
 			ing.SetTune(rag.TuneFrom(prof))
-			ing.SetNotice(os.Stderr)
+			ing.SetNotice(ui.BackgroundWriter(os.Stderr))
 			runner.Ingest = ing
 			runner.Embed = emb
 			if isRepl {
@@ -507,7 +508,7 @@ func installSecondInterruptExit() {
 }
 
 func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd string, projectID *int64, inv invocation, emb *embed.Client, configSvc *configsvc.Service) *commands.Env {
-	return &commands.Env{
+	env := &commands.Env{
 		Runner:     runner,
 		Mem:        mem,
 		Profile:    prof,
@@ -521,9 +522,6 @@ func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd
 		ProjectID:  projectID,
 		ConfigPath: configSvc.Path(),
 		ConfigSvc:  configSvc,
-		Undo: func(ctx context.Context, ia interaction.Interactor) int {
-			return runUndo(ctx, mem, projectID, cwd, inv.Yes, ia)
-		},
 		Remember: func(ctx context.Context, args []string) int {
 			scope := "user"
 			if len(args) > 0 && args[0] == "--project" {
@@ -555,6 +553,10 @@ func commandEnv(runner *turn.Runner, mem *memory.Guard, prof config.Profile, cwd
 			return runPrune(ctx, mem, prof.Memory.RetentionDays)
 		},
 	}
+	env.Undo = func(ctx context.Context, ia interaction.Interactor) int {
+		return runUndo(ctx, mem, projectID, cwd, inv.Yes, ia, env.CurrentSession)
+	}
+	return env
 }
 
 func bareCommand(inv invocation) (string, []string) {

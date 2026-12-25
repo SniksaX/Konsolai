@@ -118,6 +118,10 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 	case interaction.SensitiveWrite, interaction.RunWrittenFile, interaction.HostCommand:
 		i.forgetTyped() // no setting answers these, and no old key either
 	}
+	if p := i.prompter(); Look() {
+		p.about = &q
+		defer func() { p.about = nil }()
+	}
 	switch q.Kind {
 	case interaction.SensitiveWrite:
 		p := i.prompter()
@@ -171,6 +175,10 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 // promptLine runs one line prompt through the installed editor reader, or the
 // historical stdin fallback, and writes the prompt text first.
 func (i *Interactor) promptLine(ctx context.Context, prompt string) (string, error) {
+	return i.promptLineTo(ctx, prompt, i.opts.Err)
+}
+
+func (i *Interactor) promptLineTo(ctx context.Context, prompt string, out io.Writer) (string, error) {
 	if fn := i.lineReader(); fn != nil {
 		return fn(ctx, prompt)
 	}
@@ -191,7 +199,6 @@ func (i *Interactor) promptLine(ctx context.Context, prompt string) (string, err
 	}
 	in := i.in
 	i.mu.Unlock()
-	out := i.opts.Err
 	if out == nil {
 		out = os.Stderr
 	}
@@ -217,6 +224,13 @@ func remoteLinePrompt(title string) string {
 // askRemote asks the remote-model question twice at most, then fails exactly
 // like the historical prompt when no y/n answer arrives.
 func (i *Interactor) askRemote(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if Look() {
+		yes, err := i.askYesNo(ctx, q, 2)
+		if err == errNoAnswer {
+			err = fmt.Errorf("config: remote confirmation needs y or n")
+		}
+		return yes, err
+	}
 	editor := i.lineReader() != nil
 	if editor {
 		PauseLive()
@@ -240,6 +254,13 @@ func (i *Interactor) askRemote(ctx context.Context, q interaction.Question) (int
 // askMCPPrivate asks once; anything but an explicit yes is no, matching the
 // one-shot private-server prompt.
 func (i *Interactor) askMCPPrivate(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if Look() {
+		yes, err := i.askYesNo(ctx, q, 1)
+		if err == errNoAnswer {
+			return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+		}
+		return yes, err
+	}
 	editor := i.lineReader() != nil
 	if editor {
 		PauseLive()
@@ -279,6 +300,9 @@ const (
 // one line of free text; an empty text asks again. Three unreadable answers
 // skip the question; c cancels the turn like Stop.
 func (i *Interactor) askClarify(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	if Look() {
+		return i.lookClarify(ctx, q)
+	}
 	editor := i.lineReader() != nil
 	if editor {
 		PauseLive()
@@ -365,10 +389,12 @@ const (
 // nothing.
 func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	out := i.opts.Err
-	if out == nil {
+	if Look() {
+		out = lookOut(i.opts.Out)
+	} else if out == nil {
 		out = os.Stderr
 	}
-	read := func(prompt string) (string, error) { return i.promptLine(ctx, prompt) }
+	read := func(prompt string) (string, error) { return i.promptLineTo(ctx, prompt, out) }
 	// from is the terminal, when lines are read from it without an editor.
 	var from *os.File
 	if i.lineReader() != nil {
@@ -397,6 +423,9 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 			_, _ = i.in.Discard(i.in.Buffered())
 		}
 		return i.askReview(ctx, q, out, read, func() string { return drain(from, 50*time.Millisecond) })
+	}
+	if Look() {
+		return i.lookGroups(ctx, q, out, read)
 	}
 	short, cut := keepFilesBlock(q, keepGroupLines)
 	prompt := keepFilesPrompt
@@ -434,7 +463,12 @@ func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (
 func (i *Interactor) AskQuestion(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	if q.Kind == interaction.SensitiveWrite {
 		i.forgetTyped()
-		d, _, err := i.prompter().ConfirmHostCommand(q.Title, q.Detail)
+		p := i.prompter()
+		if Look() {
+			p.about = &q
+			defer func() { p.about = nil }()
+		}
+		d, _, err := p.ConfirmHostCommand(q.Title, q.Detail)
 		if err != nil {
 			return interaction.Answer{}, err
 		}

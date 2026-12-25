@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -135,9 +136,10 @@ type shellAction struct {
 	scratchHint  string
 	box          *staging.Box
 	place        shellPlace
-	// ask is what the user must agree to first, or "".
-	ask string
-	git [][]string
+	// ask is what the user must agree to first, or "", and access its facts.
+	ask    string
+	access interaction.Access
+	git    [][]string
 	// lending is what the question says about the waiting files, and lent maps
 	// those the command gets to the version in the question.
 	lending Lending

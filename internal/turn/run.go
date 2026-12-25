@@ -270,7 +270,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			return Result{ExitCode: 1}
 		}
 		if dec.Reason == "fallback" && !config.IsRemoteRefusal(routeErr) && ctx.Err() == nil && r.Sink != nil {
-			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "the router model could not classify this message; continuing as " + string(dec.Intent)})
+			r.Sink.Emit(event.Notice{Level: event.LevelWarn, Text: "the router model could not classify this message; continuing as " + string(dec.Intent), Once: "router"})
 		}
 		// A data question about an MCP server must run where the MCP tools are.
 		if req.Intent == "" {
@@ -639,6 +639,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if tryFirst && box.Off() {
 			tryFirst, planWhy = false, "there is no sandbox"
 		}
+		if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
+			s.TryFirst(tryFirst)
+		}
 		if planWhy != "" && r.Sink != nil {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
 		}
@@ -829,6 +832,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
+			cfg.CanUndo = mem.Store() != nil
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)

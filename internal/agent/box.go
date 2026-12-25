@@ -81,10 +81,10 @@ func accessQuestion(action tools.Action) string {
 	return ""
 }
 
-// askAccess asks whether one command may have more than the sandbox gives.
-// Without anyone to answer, the turn counts as refused and the reason names what
-// the command needed.
-func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.Action, title string) (interaction.Decision, string, error) {
+// askAccess asks whether one command may have more than the sandbox gives. title
+// is accessQuestion with notes in it. Without anyone to answer, the turn counts
+// as refused and the reason names what the command needed.
+func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.Action, title string, notes ...string) (interaction.Decision, string, error) {
 	refuse := func() (interaction.Decision, string, error) {
 		state.refused = true
 		return interaction.Reject, title + " " + nobodyToAsk, nil
@@ -93,17 +93,31 @@ func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.A
 		return refuse()
 	}
 	command, _ := commandOf(action)
+	var facts interaction.Access
+	if a, ok := action.(interface{ Access() interaction.Access }); ok {
+		facts = a.Access()
+	}
+	facts.Command = sandbox.Visible(strings.TrimSpace(command))
 	question := title
-	if dir := cfg.shownDir(action); dir != "" {
-		question += " It runs in " + dir + "."
+	if facts.Folder = cfg.shownDir(action); facts.Folder != "" {
+		question += " It runs in " + facts.Folder + "."
 	}
 	if note := safety.InstallNote(command); note != "" {
 		question += " Also, " + note + "."
+		if facts.InstallScripts = note == safety.LifecycleNote; !facts.InstallScripts {
+			notes = append(notes, strings.ToUpper(note[:1])+note[1:]+".")
+		}
 	}
+	facts.Notes = append(notes, facts.Notes...)
+	for i := range facts.Notes {
+		facts.Notes[i] = sandbox.VisibleName(facts.Notes[i])
+	}
+	facts.Why = sandbox.VisibleName(facts.Why)
 	q := interaction.HostCommandQuestion(sandbox.VisibleName(question), sandbox.Visible(command))
 	if l, ok := action.(interface{ Lending() tools.Lending }); ok {
-		q.Detail, q.Diff = lendingText(command, l.Lending())
+		q.Detail, q.Diff = lendingText(command, l.Lending(), &facts)
 	}
+	q.Access = &facts
 	answer, err := cfg.ask(ctx, q)
 	if errors.Is(err, ErrNobodyToAsk) {
 		return refuse()
@@ -121,8 +135,9 @@ func (cfg Config) askAccess(ctx context.Context, state *runState, action tools.A
 // lendingText is the detail and the diff of the question about a command with
 // network while files wait in the sandbox. It shows the real text, so it goes to
 // the user only. Without waiting files it is the command alone. One with several
-// lines is still marked, so that it cannot imitate such a question.
-func lendingText(command string, l tools.Lending) (detail, diff string) {
+// lines is still marked, so that it cannot imitate such a question. facts gets
+// what the text says about the files.
+func lendingText(command string, l tools.Lending, facts *interaction.Access) (detail, diff string) {
 	if len(l.Files)+len(l.Packages)+len(l.Unseen)+len(l.Downloads) == 0 && !strings.Contains(strings.TrimSpace(command), "\n") {
 		return sandbox.Visible(command), ""
 	}
@@ -131,31 +146,40 @@ func lendingText(command string, l tools.Lending) (detail, diff string) {
 		b.WriteString("Gets these files as they wait in the sandbox:\n")
 	}
 	for _, f := range l.Packages {
-		b.WriteString("  packages " + sandbox.ShownName(f.Path+"/") + "  " + files(f.Files))
+		lent := interaction.ReviewFile{Path: sandbox.ShownName(f.Path + "/"), Kind: "packages", Files: f.Files, Deleted: f.Deleted,
+			Hidden: "commands with network that you allowed left them like this; the command can run them"}
+		facts.Lent = append(facts.Lent, lent)
+		b.WriteString("  packages " + lent.Path + "  " + files(f.Files))
 		if f.Deleted > 0 {
 			fmt.Fprintf(&b, ", %d deleted", f.Deleted)
 		}
-		b.WriteString("  (not shown: commands with network that you allowed left them like this; the command can run them)\n")
+		b.WriteString("  (not shown: " + lent.Hidden + ")\n")
 	}
 	for _, f := range l.Files {
-		plus, minus := diffCount(f.Diff)
-		fmt.Fprintf(&b, "  %-8s %s  +%d -%d", changeKind(f.Change), sandbox.ShownName(f.Path), plus, minus)
+		lent := interaction.ReviewFile{Path: sandbox.ShownName(f.Path), Kind: changeKind(f.Change)}
+		lent.Added, lent.Removed = diffCount(f.Diff)
+		fmt.Fprintf(&b, "  %-8s %s  +%d -%d", lent.Kind, lent.Path, lent.Added, lent.Removed)
 		switch {
 		case f.Hidden:
-			b.WriteString("  (not shown: it is long, and a command with network that you allowed wrote it)")
+			lent.Hidden = "it is long, and a command with network that you allowed wrote it"
+			b.WriteString("  (not shown: " + lent.Hidden + ")")
 		default:
 			diffs.WriteString(withHeader(sandbox.Held{Change: f.Change}))
 		}
 		b.WriteString("\n")
 		if f.Scripts != "" {
-			fmt.Fprintf(&scripts, "  %s: %s\n", sandbox.ShownName(f.Path), sandbox.VisibleName(f.Scripts))
+			lent.Scripts = sandbox.VisibleName(f.Scripts)
+			fmt.Fprintf(&scripts, "  %s: %s\n", lent.Path, lent.Scripts)
 		}
+		facts.Lent = append(facts.Lent, lent)
 	}
 	if len(l.Unseen) > 0 {
-		b.WriteString("Does not see these waiting changes, and cannot overwrite them:\n  " + unseenList(l.Unseen) + "\n")
+		facts.Unseen = unseenList(l.Unseen)
+		b.WriteString("Does not see these waiting changes, and cannot overwrite them:\n  " + strings.Join(facts.Unseen, ", ") + "\n")
 	}
 	if len(l.Downloads) > 0 {
-		b.WriteString("Does not see these files of earlier downloads, and can replace them:\n  " + unseenList(l.Downloads) + "\n")
+		facts.Downloads = unseenList(l.Downloads)
+		b.WriteString("Does not see these files of earlier downloads, and can replace them:\n  " + strings.Join(facts.Downloads, ", ") + "\n")
 	}
 	if scripts.Len() > 0 {
 		b.WriteString("Can run with network:\n" + scripts.String())
@@ -169,7 +193,7 @@ func lendingText(command string, l tools.Lending) (detail, diff string) {
 // unseenList names the waiting files that a command does not see. Installed
 // packages, and folders when the list is long, are one entry with a count, so
 // that thousands of files cannot hide the one that matters.
-func unseenList(paths []string) string {
+func unseenList(paths []string) []string {
 	const most = 30
 	count := map[string]int{}
 	var names []string
@@ -192,7 +216,8 @@ func unseenList(paths []string) string {
 	var list []string
 	for i, n := range names {
 		if i == most {
-			return fmt.Sprintf("%s and %d more", strings.Join(list, ", "), len(names)-most)
+			list[i-1] += fmt.Sprintf(" and %d more", len(names)-most)
+			return list
 		}
 		text := sandbox.ShownName(n)
 		if count[n] == 1 && strings.HasSuffix(n, "/") {
@@ -202,7 +227,7 @@ func unseenList(paths []string) string {
 		}
 		list = append(list, text)
 	}
-	return strings.Join(list, ", ")
+	return list
 }
 
 // shownDir is the folder of a command when it is not the one the user started

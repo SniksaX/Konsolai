@@ -275,21 +275,21 @@ func (m *atMenu) Render(width int) string {
 
 func (m *atMenu) clamp() {
 	n := len(m.rows)
-	if n <= slashMenuRows {
+	if n <= menuHeight() {
 		m.offset = 0
 		return
 	}
 	if m.sel < m.offset {
 		m.offset = m.sel
 	}
-	if m.sel >= m.offset+slashMenuRows {
-		m.offset = m.sel - slashMenuRows + 1
+	if m.sel >= m.offset+menuHeight() {
+		m.offset = m.sel - menuHeight() + 1
 	}
 	if m.offset < 0 {
 		m.offset = 0
 	}
-	if m.offset > n-slashMenuRows {
-		m.offset = n - slashMenuRows
+	if m.offset > n-menuHeight() {
+		m.offset = n - menuHeight()
 	}
 }
 
@@ -299,7 +299,7 @@ func (m *atMenu) window() (int, int) {
 		return 0, 0
 	}
 	m.clamp()
-	to := m.offset + slashMenuRows
+	to := m.offset + menuHeight()
 	if to > n {
 		to = n
 	}

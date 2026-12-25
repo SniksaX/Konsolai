@@ -170,7 +170,16 @@ type Question struct {
 	// Plain says that Detail is a diff or Konsolai's own text and not the content
 	// of a file, so that it gets no line numbers.
 	Plain bool `json:",omitempty"`
+	// Review holds the facts of the question at the end of a try-first turn, and
+	// Access those of a HostCommand question. nil for every other question.
+	Review *Review `json:",omitempty"`
+	Access *Access `json:",omitempty"`
+	// Undo says what an UndoConfirm question does to each file, for the terminal.
+	Undo []UndoItem `json:"-"`
 }
+
+// UndoItem is one file of an UndoConfirm question.
+type UndoItem struct{ Path, Text string }
 
 // Answer is one typed answer. Cancelled is true when the user dismissed the
 // prompt (Ctrl+C, EOF, closed dialog); an adapter never reports cancelled as a

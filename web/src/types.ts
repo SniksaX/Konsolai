@@ -386,6 +386,127 @@ export interface QuestionChoice {
   readonly decision: Decision;
 }
 
+/** Where a shell command ran. "host" is outside the sandbox. */
+export type CommandPlace = "sealed" | "network" | "host";
+
+/** One file of a question. `files` is above zero for a folder, which has no diff. */
+export interface ReviewFile {
+  readonly path: string;
+  readonly kind: "changed" | "new" | "deleted" | "link" | "packages";
+  readonly added: number;
+  readonly removed: number;
+  readonly files?: number;
+  readonly deleted?: number;
+  readonly test?: boolean;
+  readonly approved?: boolean;
+  readonly runs_later?: boolean;
+  readonly why?: string;
+  readonly scripts?: string;
+  readonly hidden?: string;
+}
+
+export interface ReviewItem {
+  readonly path: string;
+  readonly text?: string;
+  readonly added?: number;
+  readonly removed?: number;
+  readonly approved?: boolean;
+}
+
+export interface ReviewCheck {
+  readonly command: string;
+  readonly folder?: string;
+  readonly again: boolean;
+  readonly why?: string;
+  readonly result: "passed" | "failed" | "unclear";
+  readonly text: string;
+  readonly exit: number;
+  readonly millis?: number;
+  readonly output?: string;
+  readonly notes?: readonly string[];
+}
+
+export interface ReviewFolder {
+  readonly path: string;
+  readonly packages: number;
+  readonly files: number;
+  readonly programs: number;
+  readonly old?: number;
+  readonly replaced?: number;
+  readonly deleted?: number;
+}
+
+export interface ReviewInstall {
+  readonly command: string;
+  readonly packages: number;
+  readonly files: number;
+  readonly programs: number;
+  readonly replaced?: number;
+  readonly deleted?: number;
+  readonly folders?: readonly ReviewFolder[];
+  readonly lock?: readonly ReviewItem[];
+}
+
+export interface ReviewParts {
+  readonly why: string;
+  readonly what: string;
+  readonly names?: readonly string[];
+}
+
+export interface ReviewStay {
+  readonly path: string;
+  readonly why: string;
+  readonly text: string;
+  readonly command: string;
+}
+
+export interface ReviewCommand {
+  readonly command: string;
+  readonly place: CommandPlace;
+  readonly exit: number;
+  readonly no_exit?: boolean;
+  readonly note?: string;
+  readonly partly?: boolean;
+}
+
+/** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
+export interface Review {
+  readonly stopped?: string;
+  readonly problem?: string;
+  readonly check?: ReviewCheck;
+  readonly not_tested?: string;
+  readonly files?: readonly ReviewFile[];
+  readonly installs?: readonly ReviewInstall[];
+  readonly parts?: readonly ReviewParts[];
+  readonly locks?: readonly ReviewItem[];
+  readonly stays?: readonly ReviewStay[];
+  readonly left_out?: readonly ReviewItem[];
+  readonly links?: string;
+  readonly refused?: readonly ReviewItem[];
+  readonly refused_parts?: readonly ReviewParts[];
+  readonly conflicts?: readonly string[];
+  readonly commands?: readonly ReviewCommand[];
+  readonly size?: readonly string[];
+  readonly added: number;
+  readonly removed: number;
+  readonly packages: number;
+}
+
+/** The facts of a host_command question. */
+export interface Access {
+  readonly command: string;
+  readonly folder?: string;
+  readonly network?: boolean;
+  readonly host?: boolean;
+  readonly no_sandbox?: boolean;
+  readonly install_scripts?: boolean;
+  readonly why?: string;
+  readonly notes?: readonly string[];
+  readonly lent?: readonly ReviewFile[];
+  readonly unseen?: readonly string[];
+  readonly downloads?: readonly string[];
+}
+
 export interface Question {
   readonly question_id: string;
   readonly kind: QuestionKind;
@@ -399,6 +520,9 @@ export interface Question {
   readonly diff?: string;
   /** The detail is a diff or Konsolai's own text, so it gets no line numbers. */
   readonly plain?: boolean;
+  /** A keep_files question of a try-first turn has review, a host_command question access. */
+  readonly review?: Review;
+  readonly access?: Access;
 }
 
 export interface AnswerRequest {
@@ -454,6 +578,8 @@ export interface ToolFinishedData {
   readonly summary?: string;
   readonly meta?: string;
   readonly duration_ns: number;
+  /** Where a shell command ran. */
+  readonly place?: CommandPlace;
 }
 
 export interface ToolRejectedData {
@@ -633,6 +759,8 @@ export interface QuestionData {
   readonly choices: readonly QuestionChoice[];
   readonly default?: string;
   readonly options?: readonly string[];
+  readonly review?: Review;
+  readonly access?: Access;
 }
 
 export interface ContextResetData {

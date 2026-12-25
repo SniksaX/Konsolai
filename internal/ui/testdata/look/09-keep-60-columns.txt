@@ -1,0 +1,23 @@
+ ✗ Run the tests                               exit 1   0.7s
+ ✓ Fix slug.js                                +1   -1
+ ✓ Run the tests                               exit 0   0.6s
+
+ Added vitest, wrote 3 tests and fixed the bug.
+
+╭─ Keep these changes? ────────────────────────────────────╮
+│                                                          │
+│  ✓ npm run test passed on these files                    │
+│                                                          │
+│  slug.js                                        +1   -1  │
+│  slug.test.mjs                                 +14       │
+│  package.json                                   +4   -1  │
+│  node_modules                               35 packages  │
+│                                                          │
+│  Left out: 2 tool caches                                 │
+│                                                          │
+╰─ y keep all · c change · n nothing ──────────────────────╯
+
+─ your answer ──────────────────────────────────────────────
+›
+────────────────────────────────────────────────────────────
+~/slug-demo · main*                           deepseek-flash

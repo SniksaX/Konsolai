@@ -14,6 +14,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/ui"
+	"github.com/SniksaX/Konsolai/internal/ui/theme"
 	"github.com/creack/pty"
 )
 
@@ -126,10 +127,13 @@ func startQuestionPTY(t *testing.T, kind, color string, rows, cols int) *ptyView
 func noSpaces(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // inputBox is what stands between the last two rules, when the cursor is there.
+// In the look the rules are at most 100 columns wide and the upper one has a
+// word.
 func inputBox(sc *screen) string {
 	var rules []int
 	for i, line := range sc.lines() {
-		if strings.Count(line, "─") == sc.w {
+		if strings.Count(line, "─") == sc.w || strings.HasPrefix(line, "─") && strings.HasSuffix(line, "─") &&
+			theme.DisplayWidth(line) == min(sc.w, 100) {
 			rules = append(rules, i)
 		}
 	}
@@ -156,6 +160,13 @@ func TestReviewChoicesOnPTY(t *testing.T) {
 		for _, color := range []string{"NO_COLOR=1", "COLORTERM=truecolor"} {
 			t.Run(fmt.Sprintf("%dx%d %s", size[0], size[1], color), func(t *testing.T) {
 				v := startQuestionPTY(t, "review", color, size[0], size[1])
+				rule, change := strings.Repeat("─", size[1]), strings.TrimSpace(changePrompt)
+				if color != "NO_COLOR=1" {
+					rule = theme.StripANSI(wordRule("your answer", min(size[1], 100)))
+					if size[1] < len(changePrompt)+8 {
+						change = "›" // the question stands above the box
+					}
+				}
 				asked := func(times int) func(*screen) bool {
 					return func(sc *screen) bool {
 						return strings.Count(noSpaces(sc.dump()), noSpaces(reviewChoices)) == times &&
@@ -163,13 +174,13 @@ func TestReviewChoicesOnPTY(t *testing.T) {
 					}
 				}
 				sc := v.expect("choices and prompt", asked(1))
-				if rule := strings.Repeat("─", size[1]); !strings.Contains(noSpaces(sc.dump()), noSpaces("? Keep these changes? 1 file"+reviewChoices+rule+"choice")) {
+				if !strings.Contains(noSpaces(sc.dump()), noSpaces("? Keep these changes? 1 file"+reviewChoices+rule+"choice")) {
 					failScreen(t, "the choices are not between the question and the box", sc, v.raw())
 				}
 				v.write("what\r")
 				v.expect("choices after an unreadable line", asked(2))
 				v.write("c\r")
-				v.expect("text prompt", func(sc *screen) bool { return inputBox(sc) == strings.TrimSpace(changePrompt) })
+				v.expect("text prompt", func(sc *screen) bool { return inputBox(sc) == change })
 				v.write("\r")
 				v.expect("choices after going back", asked(3))
 				v.write("y\r")

@@ -264,31 +264,56 @@ func (p Packages) Question() (title, detail string) {
 		strings.Join(lines, "\n")
 }
 
+// OtherParts are things in folders of packages with the same reason.
+type OtherParts struct {
+	Why string
+	// What counts them. One alone that is no program is its only name, and What
+	// then counts its files.
+	What  string
+	Names []string
+	// Several says that Why holds for each of several things.
+	Several bool
+}
+
+// OtherParts sorts Others by reason.
+func (p Packages) OtherParts() (out []OtherParts) {
+	at := map[string]int{}
+	var parts [][]Package
+	for _, o := range p.Others {
+		i, ok := at[o.Why]
+		if !ok {
+			i = len(parts)
+			at[o.Why], parts = i, append(parts, nil)
+		}
+		parts[i] = append(parts[i], o)
+	}
+	for _, list := range parts {
+		o := OtherParts{Why: list[0].Why, Several: len(list) > 1}
+		if o.What, o.Names = otherTotals(list); !o.Several && len(o.Names) == 1 {
+			o.What, o.Names = Count(list[0].Files, "file"), []string{ShownName(list[0].Path)}
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 // OtherLines describes Others: each reason once, with the totals and then at most
 // so many names in all. Programs are only counted.
 func (p Packages) OtherLines(most int) (out []string) {
-	var whys []string
-	parts := map[string][]Package{}
-	for _, o := range p.Others {
-		if parts[o.Why] == nil {
-			whys = append(whys, o.Why)
-		}
-		parts[o.Why] = append(parts[o.Why], o)
-	}
-	for i, why := range whys {
+	parts := p.OtherParts()
+	for i, o := range parts {
 		if i == most {
-			return append(out, fmt.Sprintf("and %d more reasons", len(whys)-i))
+			return append(out, fmt.Sprintf("and %d more reasons", len(parts)-i))
 		}
-		list := parts[why]
-		what, names := otherTotals(list)
+		names := o.Names
 		switch {
-		case len(list) > 1:
-			out = append(out, what+". Each of them: "+why)
+		case o.Several:
+			out = append(out, o.What+". Each of them: "+o.Why)
 		case len(names) == 1:
-			out = append(out, fmt.Sprintf("%s  %s  (%s)", ShownName(list[0].Path), Count(list[0].Files, "file"), why))
+			out = append(out, fmt.Sprintf("%s  %s  (%s)", names[0], o.What, o.Why))
 			continue
 		default:
-			out = append(out, what+"  ("+why+")")
+			out = append(out, o.What+"  ("+o.Why+")")
 		}
 		if n := len(names); n > most {
 			names = append(names[:most:most], fmt.Sprintf("and %d more", n-most))

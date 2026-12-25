@@ -1,0 +1,17 @@
+› Add vitest and write tests for slug.js. slug("Hello Big World") must give
+  "hello-big-world". If the tests fail, fix slug.js.
+
+ Trying it in a sealed copy. Your project stays as it is until you say yes.
+
+ ✓ Read 3 files
+
+╭─ Allow the network for one command? ─────────────────────────────────────────────────────────╮
+│                                                                                              │
+│  npm install --save-dev vitest                                                               │
+│                                                                                              │
+│  It gets the whole network, including this machine, and can send project files out.          │
+│  It can run install scripts of the packages.                                                 │
+│                                                                                              │
+│  What it installs waits in the sealed copy. It is part of the question at the end.           │
+│                                                                                              │
+╰─ y allow once · n refuse · q stop the turn ──────────────────────────────────────────────────╯

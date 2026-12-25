@@ -23,6 +23,33 @@ These commands exist only in the REPL: `exit`, `clear`, `cd`, `cmd`, `remote`, `
 
 `/clear` redraws the welcome. `ui.clear_header` is `full` (the welcome), `compact` (one line), or `none`. `/cmd clear`, Ctrl-L, and `clear` or `reset` in shell mode do the same. `/cmd forget` drops the shell-mode context. `ui.pinned_header` keeps the header fixed in a scroll region. Lines scrolled inside that region may not enter the terminal's scrollback.
 
+## The terminal
+
+On a terminal with colors, Konsolai draws a session and a one-shot run in the same way. `--plain`, `NO_COLOR`, `TERM=dumb` and a pipe get plain lines without frames; their output did not change. The look uses at most 100 columns. Below 80 columns the lines leave out the middle column, and what does not fit in a frame goes on in the next line.
+
+**The start screen** shows the project with its branch and changes, the main model, the sandbox, what is not working (a helper model, the memory, an MCP server) and the recent sessions. Their numbers are those of `/resume`. The version and the counts are in `/status`. `ui.welcome: frame` and `minimal` still draw their own screens.
+
+**The input box** has a rule with one word above the text: what the next request does (`try first`, `plan first`), or the mode you are in (`shell`, `your answer`). Below it stands where you work and which model answers. It adds the effort when that is not medium, `no sandbox`, `main down`, the role when another model than the main one answers, and how full the context is. A notice that comes while you type goes above the box, and your text stays.
+
+**During a turn** each action is one line: what it does, the command or file, the result and the time. Reads in a row are one line. A command says where it ran when that was not the sandbox: `network` or `outside the sandbox`. A failed command shows the end of its output. The last line says what happens now and that Ctrl+C stops it.
+
+**A question** is a frame with its keys in the lower edge. After the answer one line takes its place. The frame stays, with the answer below it, when a part of it has scrolled away or the terminal got another size.
+
+| Question | Keys |
+| --- | --- |
+| Run this plan? | `y` run it, `a` run it and ask less, `n` reject, `q` stop |
+| An edit or a command in `plan_first` | `y` yes, `a` yes and ask less, `n` no, `q` stop |
+| Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
+| A file that runs code later | `y` yes, `n` no, `q` stop |
+| Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter |
+| Undo | `y` undo, `n` leave it |
+
+`a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results and what to keep at the end.
+
+A command that ended with 0 in the sandbox and has nothing to remark is only counted in "Keep these changes?": its own line stands above. Commands that failed, have a remark or ran elsewhere are listed, at most 12 of each kind.
+
+The answer has no panel any more. The keys `ui.answer_panel` and `ui.json_max_lines` are still read, so that an old config file stays valid, but they change nothing.
+
 ## One-shot
 
 No request, and stdin is a pipe: stdin is the request, capped at 64 KiB. Past that, the tail is dropped and the text ends with `[stdin truncated]`.
@@ -81,7 +108,7 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
 - `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
-- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote and what was kept from sandboxed commands, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or what commands outside the sandbox did.
+- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote and what was kept from sandboxed commands, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or what commands outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
 
@@ -107,7 +134,7 @@ v0.9.0 effort presets: how hard a turn works.
 - `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
 - A turn's own preset (`effort` on `POST /api/turns`, the web composer's Effort select) wins over `/effort`, which wins over `/set effort`; without any, a turn runs at `medium`.
 - A `think` prefix on the request still turns thinking on.
-- The REPL footer shows `effort low` or `effort max` when the next turn will not run at medium; the web status line always shows the preset.
+- The status line of the REPL shows `effort low` or `effort max` when the next turn will not run at medium; the web status line always shows the preset.
 - On the web page, selecting an agent keeps the lead session preset; a follow-up sent to a finished or reloaded agent runs at that agent's stored effort with the same read-only tools and remaining budget.
 
 ## Export
@@ -123,6 +150,8 @@ v0.9.0 effort presets: how hard a turn works.
 `/set mcp` edits the servers: `add stdio <name> <command> [args...]`, `add http <name> <url>`, `remove`, `enable`, `disable`, `trust <name> ask|read_only|auto`, `allow`/`deny <name> <glob>`, and `header`/`env <name> <KEY> <value>`. Adding a stdio server prints the exact command line and asks once. A literal secret is refused; use a `${ENV_VAR}` reference. Every rule (trust, allow, deny, enabled, private, inline cap) is re-read for each request, so a change applies to the next turn; the manager's per-server spec (whether the server was enabled at start, the command, URL and timeout) is fixed at process start, so enabling a previously disabled server or changing its command, URL or timeout needs a restart. See [mcp.md](mcp.md) for setup, trust levels, examples and the threat model, and [configuration.md](configuration.md#mcp-servers) for the field reference.
 
 The agent's file tools refuse to write the active config, its backups and the secrets file: `write_file`, `edit_file` and `export_doc` refuse them with the `/set` pointer, `run_shell` refuses a command that mentions them (redirection, `tee`, `sed -i`, `mv`, `cp`, `truncate` and interpreter writes included), and `read_file` returns a masked view while a secrets read is refused. Only the user's `/set` changes the configuration; `/config show` is the inspection path.
+
+In the REPL on a terminal with colors `/status` also shows the counts that the start screen leaves out: `memory` (facts and sessions) and `models` (how many answer).
 
 `/status` adds a count line and per-server `mcp` rows after `rerank`: the count reads `N configured` until the first server connects and `U/T up` afterwards (or `mcp not configured` with no server), and the rows carry state, transport, trust, tool count, private marker, unresolved env names and one short error, plus `server: tool` lines. `/doctor` adds one `mcp <name>` line per server after the remote-model lines: `✓` connected, disabled or not yet connected, `!` down or an unresolved env variable, with the fix. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, and a `--trace` stats line adds `mcp=N` when the turn called an MCP tool.
 

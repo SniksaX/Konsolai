@@ -520,7 +520,8 @@
           "id": "s1",
           "meta": "exit 0",
           "name": "run_shell",
-          "ok": true
+          "ok": true,
+          "place": "host"
         },
         "type": "tool_finished",
         "version": 1

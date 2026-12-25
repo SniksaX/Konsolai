@@ -1,0 +1,45 @@
+ ✓ Run the tests         npm run test                                              exit 0   0.6s
+
+ Added vitest, wrote 3 tests and fixed the bug they found.
+ slug.js now turns every run of spaces into one hyphen, not only the first space. The tests
+ are .mjs because vitest cannot be loaded with require().
+
+ slug.js  changed                                                                         +1  -1
+     1  - module.exports = s => s.toLowerCase().replace(' ', '-')
+     1  + module.exports = s => s.toLowerCase().trim().replace(/\s+/g, '-')
+
+ slug.test.mjs  new, test file                                                               +14
+     1  + import { test, expect } from 'vitest'
+     2  + import slug from './slug.js'
+     3  +
+     4  + test('converts a sentence to a slug', () => {
+     5  +   expect(slug('Hello Big World')).toBe('hello-big-world')
+     6  + })
+     7  +
+     8  + test('converts a single word to lowercase', () => {
+     9  +   expect(slug('Hello')).toBe('hello')
+    10  + })
+    11  +
+    12  + test('collapses repeated spaces', () => {
+    13  +   expect(slug('Hello   Big  World')).toBe('hello-big-world')
+    14  + })
+
+╭─ Keep these changes? ───────────────────────────────────────── 3 files +19 -2 · 35 packages ─╮
+│                                                                                              │
+│  ✓ npm run test passed on exactly these files                                          0.7s  │
+│                                                                                              │
+│  slug.js             changed                                                        +1   -1  │
+│  slug.test.mjs       new, test file                                                +14       │
+│  package.json        changed, you approved it                                       +4   -1  │
+│  node_modules        35 packages, 5 programs                                      601 files  │
+│  package-lock.json   lists 62 packages, all at registry.npmjs.org, 1 with an install script  │
+│                                                                                              │
+│  Commands    2 in the sealed copy, 1 with network that you allowed                           │
+│  Left out    2 tool caches in node_modules (.vite, .vitest-cache)                            │
+│                                                                                              │
+╰─ y keep all · c change something · n keep nothing ───────────────────────────────────────────╯
+
+─ your answer ──────────────────────────────────────────────────────────────────────────────────
+›
+────────────────────────────────────────────────────────────────────────────────────────────────
+~/slug-demo · main*                                      deepseek-flash remote · ctx ▰▱▱▱▱▱▱▱ 6%

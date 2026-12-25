@@ -119,7 +119,7 @@ func inputPrompt(shell bool, mode string) string {
 	if shell {
 		return p.Warn("$ ")
 	}
-	if mode != "" {
+	if mode != "" && !ui.Look() { // the look has it in the rule
 		return p.Accent(mode + " › ")
 	}
 	return p.Accent("› ")
@@ -143,6 +143,8 @@ type footerInfo struct {
 	// Effort is the next turn's effort preset (v0.9.0); medium, the default,
 	// is not shown.
 	Effort string
+	// Role is that of the model that gave the last answer, "" before the first.
+	Role string
 	// Sandbox warns that commands run without a sandbox; "" shows nothing.
 	Sandbox string
 }
@@ -184,6 +186,9 @@ func gitDirtyFor(cwd string, timeout time.Duration) bool {
 }
 
 func formatFooter(f footerInfo) string {
+	if ui.Look() {
+		return lookStatus(f, boxWidth())
+	}
 	width := theme.TermWidth()
 	if width < 20 {
 		width = 20
@@ -325,6 +330,9 @@ func paintMeter(pct, width int, m meterStyle) string {
 		}
 	}
 	filled := filledCells(shown, m.Cells)
+	if ui.Look() && shown > 0 {
+		filled = max(filled, 1)
+	}
 	role := theme.Accent
 	switch {
 	case pct >= m.Hot:

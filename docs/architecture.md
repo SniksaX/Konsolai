@@ -34,9 +34,9 @@ Frontends and terminal layers import the core, never the other way round:
 | package | role |
 | --- | --- |
 | `commands` | slash-command registry and the command layer shared by the REPL and one-shot runs |
-| `ui`, `ui/theme` | prompt, markdown renderer, panels, ANSI palette |
+| `ui`, `ui/theme` | prompt, markdown renderer, panels, ANSI palette. The look of a color terminal is `look.go` (when it is on, notices), `transcript.go` and `live.go` (a turn), `questions.go`, `frame.go`, `diffview.go` and `ask.go` (questions); everything else keeps the plain bytes |
 | `banner`, `welcome` | splash and the startup screen |
-| `repl` | TTY loop, readline, slash menu, welcome paint |
+| `repl` | TTY loop, readline, slash menu, input box (`box.go`, `looklines.go`), welcome paint |
 | `shellmode` | in-REPL shell |
 | `web` | local web server and page: routes, live streams, masking, the built page in `dist` |
 | `clip` | clipboard backends |

@@ -1,0 +1,131 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/testsupport/facts"
+	"github.com/SniksaX/Konsolai/internal/tools"
+)
+
+// fullProposal has every part that the last question can show.
+func fullProposal() (*carry, proposal) {
+	held := func(path, diff string) sandbox.Held {
+		return sandbox.Held{Change: sandbox.Change{Path: path, Existed: true, Diff: diff}}
+	}
+	const diff = "@@ -1,2 +1,3 @@\n-old\n+new\n+more\n"
+	seen, open := held("package.json", diff), held(".envrc", diff)
+	seen.Reason, open.Reason = "npm runs scripts from it", "direnv runs it"
+	made := held("run.sh", "new file mode 100755\n"+diff)
+	made.Existed = false
+	link := held("latest", "")
+	link.Link = "release"
+	gone := held("old.txt", "@@ -1 +0,0 @@\n-x\n")
+	gone.Deleted = true
+	lock, other := held("package-lock.json", "@@ -1 +1,4 @@\n-a\n+b\n+c\n+d\n+e\n"), held("web/package-lock.json", "@@ -1 +1 @@\n-a\n+b\n")
+	lock.Install, other.Other = true, true
+	pr := proposal{
+		p: sandbox.Preview{
+			Refused: []sandbox.Refusal{{Path: "sock", Reason: "it is a socket"}},
+			Packages: sandbox.Packages{
+				Caches:     []string{"node_modules/.vite", "node_modules/.vitest-cache"},
+				OtherLocks: []sandbox.LockFile{{Path: "web/package-lock.json", Text: "lists 12 packages, all at registry.npmjs.org"}},
+				Stays:      []sandbox.Stay{{Path: "api/node_modules", Files: 9, Why: "9 files of packages that were there before changed", More: true}},
+			},
+			Mark: "now",
+		},
+		offers:  []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other},
+		folders: []sandbox.Entry{{Path: "build", Files: 77}},
+		out:     []sandbox.Refusal{{Path: ".npmrc", Reason: "you did not approve it"}},
+		noOthers: []sandbox.Package{
+			{Path: "node_modules/leftpad", Files: 4, Why: "you did not approve it too"}, {Path: "node_modules/rightpad", Files: 5, Why: "you did not approve it too"},
+		},
+		links:   []string{"tool"},
+		noLinks: []sandbox.Refusal{{Path: "node_modules/.bin/x", Reason: "its target is not kept"}},
+		installs: []sandbox.Installed{{Command: "npm install --save-dev vitest",
+			Folders: []sandbox.InstalledFolder{{Path: "node_modules", Packages: 35, Files: 601, Programs: 5, Old: 2, Replaced: 8, Deleted: 3}},
+			Locks:   []sandbox.LockFile{{Path: "package-lock.json", Text: "lists 62 packages, all at registry.npmjs.org, 1 with an install script", Asks: true}}}},
+		others: []sandbox.Package{{Path: "node_modules/a", Files: 11, Why: "another command wrote it"}, {Path: "node_modules/b", Files: 13, Why: "another command wrote it"},
+			{Path: "node_modules/c", Files: 17, Why: "a script changed it"}},
+	}
+	for _, h := range pr.offers {
+		if h.Path == "slug.js" || h.Path == "slug.test.mjs" {
+			pr.shown = append(pr.shown, h)
+		}
+	}
+	runs := []commandRun{
+		{cmd: "npm run test", run: tools.ShellRun{Place: tools.InSandbox}, check: true, mark: "now"},
+		{cmd: "npm run lint", run: tools.ShellRun{Place: tools.InSandbox}, exit: 2, folder: "web/", mark: "now"},
+		{cmd: "npm install --save-dev vitest", run: tools.ShellRun{Place: tools.WithNetwork, Unseen: 2, Saw: []string{"package.json"}}, mark: "old"},
+		{cmd: "git fetch", run: tools.ShellRun{Place: tools.OnHost}, noExit: true, dropped: true, overtaken: true, mark: "old"},
+		{cmd: "npm test || true", run: tools.ShellRun{Place: tools.InSandbox}, unclear: true, mark: "now"},
+		{cmd: "node none.js", run: tools.ShellRun{Place: tools.InSandbox}, noTests: true, mark: "now"},
+	}
+	for i := range 14 {
+		runs = append(runs, commandRun{cmd: fmt.Sprintf("echo %d", 100+i), run: tools.ShellRun{Place: tools.InSandbox}, mark: "now"})
+	}
+	return &carry{state: &runState{runs: runs}, yes: map[string]string{"package.json": seenAs(seen)}}, pr
+}
+
+var fullCheck = checked{
+	text: "Check, not rechecked: you skipped it.\n  npm run test\n  (in web/)\n  result: in the sandbox, during the work, exit 1\n  | one line\n  It also saw files that are not kept.",
+	facts: &interaction.ReviewCheck{Command: "npm run test", Folder: "web/", Why: "you skipped it", Result: interaction.CheckFailed,
+		Text: "in the sandbox, during the work, exit 1", Exit: 1, Output: "one line", Notes: []string{"It also saw files that are not kept."}},
+}
+
+// Each fact of the text is in Review too, so that a card hides nothing.
+func TestReviewHasEveryFact(t *testing.T) {
+	c, pr := fullProposal()
+	full := Config{}.lastQuestion(c, pr, fullCheck, "the step limit was reached (40 steps)", "slug.js (it changed meanwhile)", true)
+	untested := Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false)
+	pr.p.Conflicts = []string{"slug.js", "a b.txt"}
+	conflict := Config{}.lastQuestion(c, pr, checked{}, "", "", false)
+	for name, q := range map[string]interaction.Question{"full": full, "untested": untested, "conflict": conflict, "empty": Config{}.lastQuestion(c, proposal{}, checked{}, "", "", false)} {
+		if missing := facts.Question(q); len(missing) > 0 {
+			t.Errorf("%s: the facts do not say %q\n%s\n%s", name, missing, q.Title, q.Detail)
+		}
+	}
+	// The other way round, the parts of the text did not get lost.
+	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
+		"Among them: ", "Not kept in any case:", "Links to other packages", "Commands of this turn", "With network or outside", "and 6 more"} {
+		if !strings.Contains(full.Detail, want) {
+			t.Errorf("no %q in\n%s", want, full.Detail)
+		}
+	}
+	r := full.Review
+	if n := len(r.Commands); n != 20 {
+		t.Errorf("%d commands", n)
+	}
+	for _, f := range r.Files {
+		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "build/"
+		if wantYes != (f.Approved || f.Hidden != "") && f.Path != ".envrc" {
+			t.Errorf("%+v", f)
+		}
+	}
+	if r.Installs[0].Packages != 35 || r.Installs[0].Lock[0].Added != 4 || !r.Installs[0].Lock[0].Approved || r.Links == "" {
+		t.Errorf("%+v", r.Installs)
+	}
+	if places := r.Commands[len(r.Commands)-2].Place + r.Commands[len(r.Commands)-1].Place; places != "networkhost" {
+		t.Errorf("places %q", places)
+	}
+}
+
+func TestAccessHasEveryFact(t *testing.T) {
+	var a interaction.Access
+	loan := func(path string) sandbox.Loan {
+		return sandbox.Loan{Change: sandbox.Change{Path: path, Existed: true, Diff: "@@ -1 +1 @@\n-a\n+b\n"}}
+	}
+	detail, _ := lendingText("npm install x\nsecond line", tools.Lending{
+		Files:     []tools.LentFile{{Loan: loan("package.json"), Scripts: "postinstall: x"}, {Loan: loan("lock"), Hidden: true}},
+		Packages:  []tools.LentFolder{{Path: "node_modules", Files: 312, Deleted: 2}},
+		Unseen:    []string{"b.txt", "c d"},
+		Downloads: []string{"web/node_modules/b"},
+	}, &a)
+	a.Command = "npm install x\nsecond line"
+	if missing := facts.Question(interaction.Question{Detail: detail, Access: &a}); len(missing) > 0 {
+		t.Errorf("the facts do not say %q\n%s", missing, detail)
+	}
+}

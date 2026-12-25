@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -67,6 +68,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	a.box = b
 	if b.Off() {
 		a.ask = "No sandbox on this machine: " + b.Reason + ". This command runs with your full access to files and network."
+		a.access = interaction.Access{Host: true, NoSandbox: true, Why: b.Reason}
 		return nil
 	}
 	if err := t.checkGit(a); err != nil {
@@ -117,11 +119,16 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		}
 		a.place, a.unseen = withNetwork, len(a.lending.Unseen)+len(a.lending.Downloads)
 		a.ask = "This command gets the whole network, including localhost. It can send the project's files out." + a.lending.title()
+		a.access = interaction.Access{Network: true}
+		more := func(sentence string) {
+			a.ask += " " + sentence
+			a.access.Notes = append(a.access.Notes, sentence)
+		}
 		if a.install = t.plainInstall(a); a.install != nil {
-			a.ask += t.coversInstall(a)
+			more(t.coversInstall(a))
 		}
 		if b.Desktop {
-			a.ask += " This kernel cannot close your desktop to it, so it could also type into your other windows."
+			more("This kernel cannot close your desktop to it, so it could also type into your other windows.")
 		}
 	default:
 		a.place = inBox
@@ -184,10 +191,10 @@ func (t *shellTool) coversInstall(a *shellAction) string {
 	tracked := repo.Tracked(context.Background(), t.guard.Root(), dirs)
 	for _, d := range dirs {
 		if tracked[d] {
-			return " Git tracks files in " + sandbox.ShownName(d) + ", so the end of this turn shows what it changes there file by file."
+			return "Git tracks files in " + sandbox.ShownName(d) + ", so the end of this turn shows what it changes there file by file."
 		}
 	}
-	return " The last question of this turn covers what it installs, in one line."
+	return interaction.InstallWaits
 }
 
 // checkGit refuses git commands that write while changes wait in a try-first
@@ -213,6 +220,7 @@ func (t *shellTool) checkGit(a *shellAction) error {
 func (a *shellAction) askHost(why string) {
 	a.place = onHost
 	a.ask = "This command runs outside the sandbox: " + why + ". It has your full access to files and network."
+	a.access = interaction.Access{Host: true, Why: why}
 }
 
 // hostReason says why the sandbox cannot run the command, or "".
@@ -264,6 +272,9 @@ func notSystem(programs []string) string {
 
 // AccessQuestion is what the user must agree to before Run, or "".
 func (a *shellAction) AccessQuestion() string { return a.ask }
+
+// Access are the facts of AccessQuestion.
+func (a *shellAction) Access() interaction.Access { return a.access }
 
 // ShellRun says where a command ran, so that the last check of a turn can run
 // again.

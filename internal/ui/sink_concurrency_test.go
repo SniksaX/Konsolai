@@ -25,6 +25,7 @@ func TestEventSinkManyEmitters(t *testing.T) {
 				opts.Transcript, opts.Width = true, func() int { return 80 }
 			}
 			sink := NewEventSink(opts)
+			t.Cleanup(func() { sink.Emit(event.TurnEnded{}) }) // stops its ticker
 			var wg sync.WaitGroup
 			for a := 0; a < 5; a++ {
 				wg.Add(1)

@@ -1,56 +1,50 @@
 package ui
 
-// The REPL transcript (v0.8.3 group 5) is a TTY-only way of drawing a turn's
-// steps. It is on only when EventSinkOptions.Transcript is set, which the
-// frontends do only for a color terminal on stdout: a piped one-shot, --plain
-// or NO_COLOR keep the historical bytes of eventsink_terminal.go.
+// The transcript is how a color terminal shows a turn. It is on only when
+// EventSinkOptions.Transcript is set, which the frontends do only when the
+// terminal gets the look (look.go). A pipe, --plain and NO_COLOR keep the bytes
+// of eventsink_terminal.go.
 //
-// Rules, the same as the web Work card where both show the same thing:
-//   - a step line leads with the call's description: "▸ Shell · Inspect repo
-//     layout", then "✓ 0.4s" or "✗ exit 1 · 0.4s" when it ends. A call with no
-//     description keeps the historical summary and finish line;
-//   - a line never wraps: it is cut to the terminal width with "…", and the
-//     width is read again on SIGWINCH;
-//   - a command shows the last 5 lines of its output (15 when it failed), then
-//     "+N lines" when it printed more;
-//   - consecutive reads, listings and searches that finished cleanly fold into
-//     one line ("▸ Read 4 files");
-//   - a model call that reasoned prints one dim "thinking · 3.2s" line, never
-//     the reasoning text;
-//   - after a plan is approved the plan steps are a compact to-do block kept
-//     under the transcript and redrawn in place; it is printed once in its
-//     final state when the answer starts or the turn ends;
-//   - the turn's agents (v0.9.0) are a compact block the same way: one line
-//     per agent with its name, status, current step, tokens and time. An
-//     agent's own steps and output never reach the lead's transcript.
+//   - one line per action: mark, title, command or path, result, time. What went
+//     well is short; a failed command also shows the end of its output;
+//   - reads, listings and searches in a row fold into one line;
+//   - the last line says what happens now, how long it takes and how to stop it.
+//     Running steps, the checklist of an approved plan and the agents stand above
+//     it. They are printed once, when they are over;
+//   - blocks of different kinds have one blank line between them.
 
 import (
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/rivo/uniseg"
-
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
 )
 
 const (
-	// tailLines is how many output lines a finished command shows.
-	tailLines = 5
 	// tailLinesFailed is how many output lines a failed command shows.
 	tailLinesFailed = 15
 	// todoFoldAbove is the item count above which done items fold.
 	todoFoldAbove = 5
 	// maxStepOutput caps the output one step keeps for its tail.
 	maxStepOutput = 256 * 1024
+	// maxRunning is how many running steps the block shows.
+	maxRunning = 6
+	// middleAt is the column of the command or path of a step.
+	middleAt = 25
+	// timeWidth is that of the time at the right edge.
+	timeWidth = 7
 )
 
 // TranscriptEnabled reports whether a terminal frontend should draw the REPL
@@ -67,6 +61,7 @@ func TranscriptEnabled(plain bool) bool {
 // SIGWINCH.
 var (
 	liveCols  atomic.Int64
+	resizes   atomic.Int64
 	widthOnce sync.Once
 )
 
@@ -79,6 +74,7 @@ func watchWidth() {
 		go func() {
 			for range ch {
 				liveCols.Store(int64(theme.TermWidth()))
+				resizes.Add(1)
 			}
 		}()
 	})
@@ -93,57 +89,59 @@ func transcriptWidth() int {
 	return 80
 }
 
-// trStep is one running call.
+// trStep is one call.
 type trStep struct {
-	tool  string
+	id    string
 	kind  string
-	desc  string
-	start string
+	title string
+	where string // the command, path or pattern
+	bare  bool   // nobody described the call, so the title says little
+	note  string // what the approval said about it
 	out   strings.Builder
 	full  bool
 }
 
-// trFold is the unit printed last when it is a clean read, listing or search
-// (or a fold of them): its two lines can be rewritten in place.
+// trFold is a clean read, listing or search, or several of one kind in a row. It
+// is printed when something else comes.
 type trFold struct {
 	kind  string
 	count int
 	dur   time.Duration
+	line  string
 }
 
 // transcript is the per-sink state of the REPL transcript.
 type transcript struct {
 	width func() int
 	now   func() time.Time
+	// ticks is false in tests, which draw when an event comes.
+	ticks bool
 
-	steps map[string]*trStep
-	// fold is the foldable unit directly above the cursor, nil when anything
-	// else was printed after it.
-	fold *trFold
-	// startedRows is the start line of a running foldable call printed after
-	// fold (1) or 0.
-	startedRows int
+	// on is set while the turn runs, and stop ends its ticker.
+	on      bool
+	stop    chan struct{}
+	started time.Time
+	// last is the kind of the block that was printed last, or "".
+	last string
 
-	// thinkFrom is when the current model call started reasoning; zero when
-	// no reasoning is pending.
-	thinkFrom time.Time
-	thinkSeen bool
-	// answered is set once the answer text started: a late model_call must
-	// not print a thinking line under the answer.
-	answered bool
+	steps []*trStep
+	fold  *trFold
+
+	// busy are the labels of what runs now, by id.
+	busy     map[string]string
+	calls    int
+	tryFirst bool
 
 	planSteps  []string
 	planStatus map[int]string
 	planOn     bool
 	planDone   bool
 
-	// Footer data of the turn (main agent only).
-	promptTok int
-	cachedTok int
-
 	// agents is the turn's agents block (v0.9.0), in start order.
 	agents     []*trAgent
 	agentsDone bool
+
+	text *Renderer
 }
 
 // trAgent is one line of the agents block.
@@ -156,93 +154,18 @@ type trAgent struct {
 }
 
 func newTranscript(width func() int, now func() time.Time) *transcript {
+	t := &transcript{width: width, now: now, ticks: now == nil, busy: map[string]string{}}
 	if width == nil {
-		width = transcriptWidth
+		t.width = transcriptWidth
 	}
 	if now == nil {
-		now = time.Now
+		t.now = time.Now
 	}
-	return &transcript{width: width, now: now, steps: map[string]*trStep{}}
+	return t
 }
 
-// cols is the width lines are cut to: one column is kept free so a line that
-// fills the terminal never makes the cursor wrap.
-func (t *transcript) cols() int {
-	w := t.width()
-	if w < 20 {
-		w = 20
-	}
-	return w - 1
-}
-
-// seg is one styled part of a line; the plain text is cut before styling, so
-// a cut line keeps its colors.
-type seg struct {
-	text  string
-	style func(string) string
-}
-
-// cutSegs joins the segments, cut to width with "…" when they do not fit.
-func cutSegs(width int, segs ...seg) string {
-	total := 0
-	for _, sg := range segs {
-		total += theme.DisplayWidth(sg.text)
-	}
-	var b strings.Builder
-	if total <= width {
-		for _, sg := range segs {
-			b.WriteString(styled(sg))
-		}
-		return b.String()
-	}
-	used := 0
-	for _, sg := range segs {
-		w := theme.DisplayWidth(sg.text)
-		if used+w <= width-1 {
-			b.WriteString(styled(sg))
-			used += w
-			continue
-		}
-		b.WriteString(styled(seg{text: cutText(sg.text, width-1-used) + "…", style: sg.style}))
-		break
-	}
-	return b.String()
-}
-
-func styled(s seg) string {
-	if s.style == nil || s.text == "" {
-		return s.text
-	}
-	return s.style(s.text)
-}
-
-// cutText keeps the leading graphemes of s that fit in width columns.
-func cutText(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	var b strings.Builder
-	n := 0
-	gr := uniseg.NewGraphemes(s)
-	for gr.Next() {
-		w := theme.DisplayWidth(gr.Str())
-		if n+w > width {
-			break
-		}
-		b.WriteString(gr.Str())
-		n += w
-	}
-	return b.String()
-}
-
-// cutLine cuts one already-styled line to width, dropping its styles only
-// when it must be cut.
-func cutLine(line string, width int) string {
-	if theme.VisibleWidth(line) <= width {
-		return line
-	}
-	return cutText(theme.StripANSI(line), width-1) + "…"
-}
+// cols is the width of the lines.
+func (t *transcript) cols() int { return min(max(t.width(), 20), lookMax) }
 
 // toolKind classifies a tool name like the web Work card (answerView.ts).
 func toolKind(tool string) string {
@@ -264,11 +187,11 @@ func toolKind(tool string) string {
 	return "other"
 }
 
-// toolTitle is the short name a step line leads with.
+// toolTitle is the title of a call without a description.
 func toolTitle(tool, kind string) string {
 	switch kind {
 	case "run":
-		return "Shell"
+		return "Run"
 	case "read":
 		return "Read"
 	case "list":
@@ -283,88 +206,297 @@ func toolTitle(tool, kind string) string {
 	return tool
 }
 
+// toolVerbs begin the summaries of the tools. The title says the same.
+var toolVerbs = regexp.MustCompile(`^(?:⚠ outside plan: )?(?:run:|read|list|search|find|edit|write|create|overwrite) `)
+
+// planTool proposes a plan. Its summary begins with planMark.
+const (
+	planTool = "propose_plan"
+	planMark = "plan: "
+)
+
+// newStep is the line of a call, before it has a result.
+func newStep(id, tool, description, summary string) *trStep {
+	st := &trStep{id: id, kind: toolKind(tool), title: cleanLine(description)}
+	summary = cleanLine(summary)
+	switch verb := toolVerbs.FindString(summary); {
+	case tool == planTool:
+		st.title, st.where = "Plan", strings.TrimPrefix(summary, planMark)
+	case st.kind == "other" && st.title == "":
+		st.title, st.where, _ = strings.Cut(summary, " ")
+	case st.kind == "other":
+		st.where = summary
+	default:
+		st.where = strings.TrimPrefix(summary, verb)
+	}
+	if st.title == "" {
+		st.title, st.bare = toolTitle(cleanLine(tool), st.kind), true
+	}
+	return st
+}
+
+// cells are the title and the middle column for a width. Without a middle column
+// a call that nobody described takes the command or path into its title.
+func (st *trStep) cells(width int) (title, where string) {
+	where = st.whereNote()
+	if st.bare && width < lookMiddle && where != "" {
+		return st.title + " " + where, ""
+	}
+	return st.title, where
+}
+
 // foldLabel names a fold like the web groupLabel: "Read 4 files".
 func foldLabel(kind string, n int) string {
-	verb, one, many := "Read", "file", "files"
 	switch kind {
 	case "list":
-		verb, one, many = "Listed", "folder", "folders"
+		return "Listed " + count(n, "folder", "folders")
 	case "search":
-		verb, one, many = "Ran", "search", "searches"
+		return "Ran " + count(n, "search", "searches")
 	}
-	noun := many
-	if n == 1 {
-		noun = one
-	}
-	return fmt.Sprintf("%s %d %s", verb, n, noun)
+	return "Read " + count(n, "file", "files")
 }
 
 func foldable(kind string) bool {
 	return kind == "read" || kind == "list" || kind == "search"
 }
 
-// --- sticky block ---------------------------------------------------------
-
-// sticky is the to-do block kept under the transcript. Every terminal writer
-// erases it first (BeforeOutput, PauseLive, the sink and the guarded turn
-// writer), so the block never leaves stray lines.
-var sticky struct {
-	mu   sync.Mutex
-	w    io.Writer
-	rows int
+// stepLine draws one step. The middle column goes first when the terminal is
+// narrow, then the time.
+func stepLine(width int, mark seg, title, where string, result []seg, took time.Duration) string {
+	left := []seg{plain(" "), mark, plain(" "), plain(title)}
+	if where != "" && width >= lookMiddle {
+		gap := max(middleAt-segsWidth(left), 2)
+		left = append(left, plain(strings.Repeat(" ", gap)), muted(where))
+	}
+	end := ""
+	if took >= 100*time.Millisecond {
+		end = shortTime(took)
+	}
+	if len(result) == 0 && end == "" {
+		return cutSegs(width, left...)
+	}
+	if width < lookMiddle && segsWidth(left)+segsWidth(result)+timeWidth+2 > width {
+		return apart(width, left, result)
+	}
+	right := append(slices.Clone(result), plain(strings.Repeat(" ", max(timeWidth-len(end), 0))))
+	if end != "" {
+		right = append(right, muted(end))
+	}
+	return strings.TrimRight(apart(width, left, right), " ")
 }
 
-// stickyErase removes the drawn block, if any.
-func stickyErase() {
-	sticky.mu.Lock()
-	defer sticky.mu.Unlock()
-	if sticky.rows > 0 && sticky.w != nil {
-		fmt.Fprint(sticky.w, "\r"+theme.CursorUp(sticky.rows)+theme.ClearBelow)
+var linesMeta = regexp.MustCompile(`^\+(\d+)(?: -(\d+))?$`)
+
+// resultCells is the result column: what an edit changed, where a command ran,
+// how it ended.
+func resultCells(st *trStep, ev event.ToolFinished) []seg {
+	meta := cleanLine(ev.Meta)
+	if m := linesMeta.FindStringSubmatch(meta); m != nil && ev.OK {
+		return linesCells(m[1], m[2], "%5s")
 	}
-	sticky.rows = 0
+	var out []seg
+	add := func(s seg) {
+		if len(out) > 0 {
+			out = append(out, plain("  "))
+		}
+		out = append(out, s)
+	}
+	switch ev.Place {
+	case interaction.PlaceNetwork:
+		add(seg{"network", asWarn})
+	case interaction.PlaceHost:
+		add(seg{"outside the sandbox", asWarn})
+	}
+	switch {
+	case !ev.OK && theme.DisplayWidth(meta) <= 40 && (st.kind == "run" || meta != ""):
+		add(seg{meta, asError})
+	case !ev.OK:
+	case st.kind == "run" && ev.Place != "" && ev.Place != interaction.PlaceSealed && meta == "exit 0":
+	case st.kind == "run":
+		add(seg{meta, asSuccess})
+	case meta != "":
+		add(muted(meta))
+	}
+	return out
 }
 
-// stickyDraw draws lines as the block under the cursor.
-func stickyDraw(w io.Writer, lines []string) {
-	sticky.mu.Lock()
-	defer sticky.mu.Unlock()
-	if sticky.rows > 0 && sticky.w != nil {
-		fmt.Fprint(sticky.w, "\r"+theme.CursorUp(sticky.rows)+theme.ClearBelow)
+// linesCells is "+4   -1", so that the numbers of several lines stand below each
+// other. Without removed lines the second column stays empty.
+func linesCells(added, removed, format string) []seg {
+	minus := strings.Repeat(" ", len(fmt.Sprintf(format, "")))
+	if removed != "" && removed != "0" {
+		minus = fmt.Sprintf(format, "-"+removed)
 	}
-	sticky.rows = 0
-	sticky.w = w
-	if len(lines) == 0 || promptOwned() {
-		return
+	plus := "+" + added
+	if added == "0" && removed != "" && removed != "0" {
+		plus = "  "
 	}
-	fmt.Fprint(w, "\r"+theme.ClearLine+strings.Join(lines, "\n")+"\n")
-	sticky.rows = len(lines)
+	return []seg{{plus, asSuccess}, {minus, asError}}
 }
 
 // --- sink side ------------------------------------------------------------
 
-// trBefore runs before the sink writes anything in transcript mode: the block
-// is erased and the fold above is no longer directly above.
-func (s *EventSink) trBefore(keepFold bool) {
+// trBefore runs before the sink prints a block of kind: the drawn block is
+// erased, a finished fold is printed, and another kind gets a blank line.
+func (s *EventSink) trBefore(kind string) {
 	stickyErase()
-	if !keepFold {
+	if s.tr.fold != nil {
+		f := s.tr.fold
 		s.tr.fold = nil
-		s.tr.startedRows = 0
+		s.trGap("step")
+		fmt.Fprintln(s.out, s.foldLine(f))
+	}
+	s.trGap(kind)
+}
+
+func (s *EventSink) trGap(kind string) {
+	sticky.mu.Lock()
+	partial := sticky.partial
+	sticky.partial = false
+	sticky.mu.Unlock()
+	if partial {
+		fmt.Fprintln(s.out)
+	}
+	if s.tr.last != "" && s.tr.last != kind {
+		fmt.Fprintln(s.out)
+	}
+	s.tr.last = kind
+}
+
+func (s *EventSink) foldLine(f *trFold) string {
+	if f.count == 1 {
+		return f.line
+	}
+	return stepLine(s.tr.cols(), seg{"✓", asSuccess}, foldLabel(f.kind, f.count), "", nil, f.dur)
+}
+
+// trAfter redraws the block below the printed lines.
+func (s *EventSink) trAfter() {
+	if s.tr.on {
+		stickyDraw(s.out, s.blockLines())
 	}
 }
 
-// trAfter redraws the sticky blocks: the to-do block while a plan runs, then
-// the agents block while the turn's agents are shown.
-func (s *EventSink) trAfter() {
-	var lines []string
-	if s.tr.planOn && !s.tr.planDone {
-		lines = s.todoLines(false)
+func spinFrame(now time.Time) string {
+	return braille[int(now.UnixNano()/int64(100*time.Millisecond))%len(braille)]
+}
+
+// blockLines is all that stands below the printed lines now.
+func (s *EventSink) blockLines() []string {
+	t := s.tr
+	width := t.cols()
+	spin := seg{spinFrame(t.now()), asAccent}
+	var steps []string
+	if t.fold != nil {
+		steps = append(steps, s.foldLine(t.fold))
 	}
-	if len(s.tr.agents) > 0 && !s.tr.agentsDone {
-		lines = append(lines, s.agentLines(false)...)
+	for i, st := range t.steps {
+		if i == maxRunning {
+			steps = append(steps, cutSegs(width, muted(fmt.Sprintf("   and %d more", len(t.steps)-i))))
+			break
+		}
+		title, where := st.cells(width)
+		steps = append(steps, stepLine(width, spin, title, where, nil, 0))
 	}
-	if len(lines) > 0 {
-		stickyDraw(s.out, lines)
+	command := checking.Load()
+	if command != nil {
+		steps = append(steps, stepLine(width, spin, "Check again", *command, nil, 0))
+		if width < lookMiddle {
+			steps = append(steps, cutSegs(width, plain("   "), muted(*command)))
+		}
 	}
+	var out []string
+	last := t.last
+	block := func(kind string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		if last != "" && last != kind {
+			out = append(out, "")
+		}
+		out, last = append(out, lines...), kind
+	}
+	block("step", steps)
+	if t.planOn && !t.planDone {
+		block("plan", s.todoLines(false))
+	}
+	if len(t.agents) > 0 && !t.agentsDone {
+		block("agents", s.agentLines(false))
+	}
+	block("live", []string{s.liveLine(command != nil)})
+	return out
+}
+
+// liveLine says what happens now.
+func (s *EventSink) liveLine(check bool) string {
+	t := s.tr
+	after := wholeTime(t.now().Sub(t.started))
+	if t.calls > 0 {
+		after = count(t.calls, "step", "steps") + " · " + after
+	}
+	label, hint := "Working", "ctrl+c stops"
+	if t.tryFirst {
+		label = "Working in the sealed copy"
+	}
+	tokens := ""
+	thinking := len(t.steps) == 0 && len(t.busy) > 0
+	for _, l := range t.busy {
+		if verb, n, ok := strings.Cut(l, " · "); ok && strings.HasSuffix(n, " tok") {
+			tokens = " · " + strings.TrimSuffix(n, "tok") + "tokens"
+			thinking = thinking && verb != "writing"
+		}
+	}
+	done, total := t.planCounts()
+	switch {
+	case check:
+		label, hint = "Checking the result again", "ctrl+c skips the check"
+	case t.planOn && !t.planDone && total > 0:
+		label, after = "Running the plan", fmt.Sprintf("%d of %d · %s", done, total, wholeTime(t.now().Sub(t.started)))
+	case thinking:
+		label = "Thinking"
+	}
+	return apart(t.cols(), []seg{plain(" "), {label, asAccent}, muted("   " + after + tokens)}, []seg{muted(hint)})
+}
+
+func (st *trStep) whereNote() string {
+	if st.note == "" {
+		return st.where
+	}
+	return strings.TrimSpace(st.where + " (" + st.note + ")")
+}
+
+// trBegin starts the live line of a turn.
+func (s *EventSink) trBegin() {
+	t := s.tr
+	if t.on {
+		return
+	}
+	t.on, t.started = true, t.now()
+	liveOwned.Store(true)
+	turnSink.Store(s)
+	if t.ticks {
+		t.stop = make(chan struct{})
+		go s.tick(t.stop)
+	}
+}
+
+// trEnd prints what is still open and takes the live line away.
+func (s *EventSink) trEnd() {
+	t := s.tr
+	s.endText()
+	s.trCommitPlan()
+	s.trCommitAgents()
+	stickyErase()
+	if t.fold != nil {
+		s.trBefore("step")
+	}
+	if t.stop != nil {
+		close(t.stop)
+		t.stop = nil
+	}
+	t.on = false
+	liveOwned.Store(false)
+	turnSink.CompareAndSwap(s, nil)
 }
 
 // transcriptEmit handles one event in transcript mode and reports whether it
@@ -375,353 +507,335 @@ func (s *EventSink) transcriptEmit(e event.Event) bool {
 		return true
 	}
 	switch ev := e.(type) {
-	case event.ToolStarted:
-		if ev.Agent != "" {
-			return true
+	case event.TurnStarted:
+		s.trBegin()
+	case event.Busy:
+		if ev.On {
+			s.trBegin()
+			t.busy[ev.ID] = ev.Label
+		} else {
+			delete(t.busy, ev.ID)
 		}
-		s.trFlushThinking()
+	case event.ToolStarted:
+		s.trBegin()
+		s.endText()
 		s.trToolStarted(ev)
 	case event.ToolFinished:
-		if ev.Agent != "" {
-			return true
-		}
 		s.trToolFinished(ev)
 	case event.ToolRejected:
-		if ev.Agent != "" {
-			return true
+		s.endText()
+		if ev.Refused && t.last == "answer" {
+			break // the line of the question says it
 		}
-		s.trFlushThinking()
-		s.trBefore(false)
-		BeforeOutput()
-		callLine, rejectLine := RejectCall(ev.Tool, ev.Args, ev.Reason)
-		fmt.Fprintln(s.out, cutLine(CallIndent+callLine, t.cols()))
-		fmt.Fprintln(s.out, cutLine(OutIndent+rejectLine, t.cols()))
-		s.trAfter()
+		st := newStep(ev.ID, ev.Tool, "", ev.Args)
+		if st.kind == "other" {
+			st.title, st.where = cleanLine(ev.Tool), cleanLine(ev.Args)
+		}
+		title, where := st.cells(t.cols())
+		s.trBefore("step")
+		fmt.Fprintln(s.out, stepLine(t.cols(), seg{"✗", asError}, title, where, []seg{{"rejected", asWarn}}, 0))
+		s.printTail(strings.TrimSpace(ev.Reason), tailLinesFailed)
 	case event.ToolOutput:
-		if ev.Agent != "" {
-			return true
-		}
-		if st, ok := t.steps[ev.ID]; ok && !st.full {
-			st.out.WriteString(ev.Delta)
-			if st.out.Len() > maxStepOutput {
-				st.full = true
+		for _, st := range t.steps {
+			if st.id == ev.ID && !st.full {
+				st.out.WriteString(ev.Delta)
+				st.full = st.out.Len() > maxStepOutput
 			}
 		}
-	case event.ReasoningDelta:
-		if ev.Agent == "" && t.thinkFrom.IsZero() {
-			t.thinkFrom = t.now()
-		}
-	case event.ModelStatus:
-		switch ev.Phase {
-		case event.ModelThinking:
-			if t.thinkFrom.IsZero() {
-				t.thinkFrom = t.now()
-			}
-		case event.ModelStreaming:
-			s.trFlushThinking()
-		}
+		return true
+	case event.ReasoningDelta, event.ModelStatus:
+		return true // the live line already says that the model thinks
 	case event.ModelCall:
-		if ev.Agent != "" {
-			return true
-		}
-		if ev.PromptTokens != nil {
-			t.promptTok += *ev.PromptTokens
-		}
-		if ev.CachedTokens != nil {
-			t.cachedTok += *ev.CachedTokens
-		}
-		reasoned := ev.Reasoning != "" || (ev.ReasoningTokens != nil && *ev.ReasoningTokens > 0)
-		if reasoned && t.thinkFrom.IsZero() && !t.thinkSeen && !t.answered {
-			s.trThinkingLine(time.Duration(ev.DurationMS) * time.Millisecond)
-		} else {
-			s.trFlushThinking()
-		}
-		t.thinkSeen = false
+		t.calls++
 	case event.PlanShown:
 		t.planSteps = append([]string(nil), ev.Plan.Steps...)
 		t.planStatus = map[int]string{}
 		t.planOn, t.planDone = false, false
+		setShownPlan(&ev.Plan)
 	case event.PlanProgress:
-		if len(t.planSteps) == 0 || t.planDone {
-			return true
+		if len(t.planSteps) > 0 && !t.planDone {
+			t.planStatus[ev.Step] = ev.Status
+			t.planOn = true
 		}
-		t.planStatus[ev.Step] = ev.Status
-		t.planOn = true
-		s.trAfter()
 	case event.TextDelta:
-		s.trFlushThinking()
-		t.answered = true
 		s.trCommitPlan()
 		s.trCommitAgents()
-		s.trBefore(false)
-		return false
+		_, _ = s.answerText().Write([]byte(ev.Text))
+		s.print = true
 	case event.AnswerEnded:
-		s.trFlushThinking()
-		t.answered = true
 		s.trCommitPlan()
 		s.trCommitAgents()
-		s.trBefore(false)
-		return false
+		if !s.print && ev.Text != "" {
+			_, _ = s.answerText().Write([]byte(ev.Text))
+		}
+		s.endText()
 	case event.Notice:
-		s.trBefore(false)
+		s.endText()
+		if ev.Kept != nil {
+			s.keptLines(ev.Kept)
+			break
+		}
+		if ev.Once != "" {
+			if s.told[ev.Once] {
+				break
+			}
+			if s.told == nil {
+				s.told = map[string]bool{}
+			}
+			s.told[ev.Once], ev.Level = true, event.LevelMuted
+		}
+		s.trBefore("notice")
 		s.notice(ev)
-		s.trAfter()
 	case event.DiffStat:
-		s.trBefore(false)
+		if t.tryFirst {
+			return true // the last question said it
+		}
+		s.trBefore("diffstat")
 		s.diffStat(ev)
-		s.trAfter()
 	case event.StatsReady:
 		s.trStats(ev)
+		return true
 	case event.TurnEnded:
-		s.trFlushThinking()
-		s.trCommitPlan()
-		s.trCommitAgents()
-		s.trBefore(false)
+		s.trEnd()
 		s.trReset()
+		return true
 	case event.ConfirmRequired, event.FileChanged, event.AgentStarted, event.AgentEnded:
 		// Data for other frontends.
+		return true
 	default:
 		return false
 	}
+	s.trAfter()
 	return true
 }
 
 // trReset forgets the turn.
 func (s *EventSink) trReset() {
-	t := s.tr
-	t.steps = map[string]*trStep{}
-	t.fold, t.startedRows = nil, 0
-	t.thinkFrom, t.thinkSeen, t.answered = time.Time{}, false, false
-	t.planSteps, t.planStatus, t.planOn, t.planDone = nil, nil, false, false
-	t.promptTok, t.cachedTok = 0, 0
-	t.agents, t.agentsDone = nil, false
+	s.tr = &transcript{width: s.tr.width, now: s.tr.now, ticks: s.tr.ticks, busy: map[string]string{}}
+	setShownPlan(nil)
 }
 
-// trFlushThinking prints the pending thinking line.
-func (s *EventSink) trFlushThinking() {
-	t := s.tr
-	if t.thinkFrom.IsZero() {
+// blockWriter prints whole lines as one block of a kind, above the live line.
+type blockWriter struct {
+	s    *EventSink
+	kind string
+	pad  bool
+}
+
+func (b blockWriter) Write(p []byte) (int, error) {
+	b.s.trBefore(b.kind)
+	text := string(p)
+	if b.pad {
+		text = Indent(text, 1)
+	}
+	if _, err := io.WriteString(b.s.out, text); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// answerText renders the model's answer: no box, and its first sentence stands
+// out.
+func (s *EventSink) answerText() *Renderer {
+	if s.tr.text == nil {
+		s.tr.text = NewRenderer(blockWriter{s, "text", true}, false)
+		s.tr.text.width, s.tr.text.lead = s.tr.cols()-1, true
+	}
+	return s.tr.text
+}
+
+func (s *EventSink) endText() {
+	if s.tr.text != nil {
+		_ = s.tr.text.Flush()
+		s.tr.text = nil
+	}
+	s.print = false
+}
+
+// TryFirst is called when a turn knows whether its changes wait for the user.
+func (s *EventSink) TryFirst(on bool) {
+	if s == nil {
 		return
 	}
-	d := t.now().Sub(t.thinkFrom)
-	t.thinkFrom = time.Time{}
-	t.thinkSeen = true
-	s.trThinkingLine(d)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tr == nil || s.tr.tryFirst == on {
+		return
+	}
+	s.tr.tryFirst = on
+	if on {
+		s.trBefore("notice")
+		s.wrapped("Trying it in a sealed copy. Your project stays as it is until you say yes.", asMuted)
+		s.trAfter()
+	}
 }
 
-func (s *EventSink) trThinkingLine(d time.Duration) {
-	s.trBefore(false)
-	BeforeOutput()
-	line := cutSegs(s.tr.cols(), seg{text: CallIndent + "thinking · " + formatEventDuration(d), style: Dim})
-	fmt.Fprintln(s.out, line)
-	s.trAfter()
+// wrapped prints text at the left with one space, broken at the width.
+func (s *EventSink) wrapped(text string, style func(string) string) {
+	for _, para := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		for _, l := range wrapCells(clean(para), s.tr.cols()-1) {
+			if l != "" {
+				l = " " + styled(seg{l, style})
+			}
+			fmt.Fprintln(s.out, l)
+		}
+	}
 }
 
-// trToolStarted prints a step line.
+// trToolStarted adds a running step.
 func (s *EventSink) trToolStarted(ev event.ToolStarted) {
-	t := s.tr
-	kind := toolKind(ev.Tool)
-	desc := strings.TrimSpace(ev.Description)
-	st := &trStep{tool: ev.Tool, kind: kind, desc: desc}
-	t.steps[ev.ID] = st
-	keep := foldable(kind) && t.fold != nil && t.fold.kind == kind && t.startedRows == 0
-	s.trBefore(keep)
-	BeforeOutput()
-	pal := Current()
-	width := t.cols()
-	var line string
-	if desc != "" {
-		line = cutSegs(width,
-			seg{text: CallIndent},
-			seg{text: "▸", style: func(x string) string { return theme.Style(theme.Accent, x) }},
-			seg{text: " "},
-			seg{text: toolTitle(ev.Tool, kind), style: func(x string) string { return theme.Style(theme.Primary, x) }},
-			seg{text: " · ", style: pal.Muted},
-			seg{text: desc, style: func(x string) string { return theme.Style(theme.Meta, x) }},
-		)
-	} else {
-		summary := strings.TrimSpace(ev.Summary)
-		if summary == "" {
-			summary = ev.Tool
-		}
-		if ev.Notes {
-			if ev.InPlan {
-				summary += " " + pal.Muted("(in plan)")
-			}
-			if ev.ApprovedAll {
-				summary += " " + pal.Muted("(outside plan, approved by a)")
-			}
-			if ev.Skipped != "" {
-				summary += " (" + ev.Skipped + ", skipped)"
-			}
-		}
-		line = cutLine(CallIndent+FormatToolSummary(summary), width)
+	st := newStep(ev.ID, ev.Tool, ev.Description, ev.Summary)
+	var notes []string
+	if ev.Notes && ev.InPlan {
+		notes = append(notes, "in plan")
 	}
-	st.start = line
-	fmt.Fprintln(s.out, line)
-	if keep {
-		t.startedRows = 1
-	} else if foldable(kind) {
-		t.startedRows = 1
-		t.fold = nil
+	if ev.ApprovedAll {
+		notes = append(notes, "outside plan, approved by a")
 	}
-	s.trAfter()
+	if ev.Skipped != "" {
+		notes = append(notes, cleanLine(ev.Skipped)+", skipped")
+	}
+	st.note = strings.Join(notes, "; ")
+	s.tr.steps = append(s.tr.steps, st)
 }
 
-// trToolFinished prints the finish line and the output tail, folding a clean
-// read, listing or search into the unit above.
+// trToolFinished prints the line of a step, or adds a clean read, listing or
+// search to the fold.
 func (s *EventSink) trToolFinished(ev event.ToolFinished) {
 	t := s.tr
-	st, ok := t.steps[ev.ID]
-	if !ok {
-		st = &trStep{kind: toolKind(ev.Name)}
+	i := slices.IndexFunc(t.steps, func(st *trStep) bool { return st.id == ev.ID })
+	st := newStep(ev.ID, ev.Name, "", ev.Summary)
+	if i >= 0 {
+		st = t.steps[i]
+		t.steps = slices.Delete(t.steps, i, i+1)
 	}
-	delete(t.steps, ev.ID)
-	width := t.cols()
-	if foldable(st.kind) && ev.OK && t.startedRows == 1 {
-		// The start line is the last printed line.
-		stickyErase()
-		BeforeOutput()
-		up := 1
-		count, dur := 1, ev.Duration
+	if ev.Name == planTool && ev.OK {
+		if t.last == "answer" {
+			return // the line of the question says it
+		}
+		ev.Meta = ""
+	}
+	mark := seg{"✓", asSuccess}
+	if !ev.OK {
+		mark = seg{"✗", asError}
+	}
+	title, where := st.cells(t.cols())
+	line := stepLine(t.cols(), mark, title, where, resultCells(st, ev), ev.Duration)
+	if foldable(st.kind) && ev.OK {
 		if t.fold != nil && t.fold.kind == st.kind {
-			up += 2
-			count += t.fold.count
-			dur += t.fold.dur
+			t.fold.count++
+			t.fold.dur += ev.Duration
+			return
 		}
-		fmt.Fprint(s.out, "\r"+theme.CursorUp(up)+theme.ClearBelow)
-		if count == 1 {
-			fmt.Fprintln(s.out, st.start)
-		} else {
-			fmt.Fprintln(s.out, cutSegs(width,
-				seg{text: CallIndent},
-				seg{text: "▸", style: func(x string) string { return theme.Style(theme.Accent, x) }},
-				seg{text: " "},
-				seg{text: foldLabel(st.kind, count), style: func(x string) string { return theme.Style(theme.Primary, x) }},
-			))
+		if t.fold != nil {
+			s.trBefore("step")
 		}
-		fmt.Fprintln(s.out, s.trFinishLine(ev, st, count > 1, dur))
-		t.fold = &trFold{kind: st.kind, count: count, dur: dur}
-		t.startedRows = 0
-		s.trAfter()
+		t.fold = &trFold{kind: st.kind, count: 1, dur: ev.Duration, line: line}
 		return
 	}
-	s.trBefore(false)
-	BeforeOutput()
-	if st.kind == "run" {
-		limit := tailLines
-		if !ev.OK {
-			limit = tailLinesFailed
-		}
-		for _, line := range tailOf(st.out.String(), limit, width) {
-			fmt.Fprintln(s.out, line)
-		}
+	s.trBefore("step")
+	fmt.Fprintln(s.out, line)
+	if ev.OK {
+		return
 	}
-	fmt.Fprintln(s.out, s.trFinishLine(ev, st, false, ev.Duration))
-	s.trAfter()
+	out := st.out.String()
+	switch meta := cleanLine(ev.Meta); {
+	case ev.ExitCode == nil && strings.TrimSpace(ev.Error) != "":
+		out = ev.Error // refused before it ran, or an error of the tool
+	case st.kind != "run" && theme.DisplayWidth(meta) > 40:
+		out = ev.Meta
+	}
+	s.printTail(out, tailLinesFailed)
 }
 
-// trFinishLine is "✓ 0.4s", "✗ exit 1 · 0.4s", or the historical finish line
-// for a call with no description.
-func (s *EventSink) trFinishLine(ev event.ToolFinished, st *trStep, folded bool, took time.Duration) string {
-	pal := Current()
-	dur := formatEventDuration(took)
-	mark, markStyle := "✓", pal.Success
-	if !ev.OK {
-		mark, markStyle = "✗", pal.Error
+// printTail prints the last n lines of out, and how many more there are.
+func (s *EventSink) printTail(out string, n int) {
+	for _, l := range tailOf(out, n, s.tr.cols()) {
+		fmt.Fprintln(s.out, l)
 	}
-	meta := ev.Meta
-	if meta == "" {
-		meta = ev.Summary
-	}
-	if !ev.OK && ev.ExitCode == nil && strings.TrimSpace(ev.Error) != "" {
-		// A call refused before it ran (approval refused, code-running write)
-		// shows why instead of its meta.
-		meta = ev.Error
-	}
-	width := s.tr.cols()
-	if st.desc == "" && !folded {
-		return cutSegs(width, seg{text: OutIndent}, seg{text: mark, style: markStyle}, seg{text: " "},
-			seg{text: meta, style: pal.Muted}, seg{text: " · ", style: pal.Muted}, seg{text: dur, style: pal.Muted})
-	}
-	if ev.OK || strings.TrimSpace(meta) == "" {
-		return cutSegs(width, seg{text: OutIndent}, seg{text: mark, style: markStyle}, seg{text: " "}, seg{text: dur, style: pal.Muted})
-	}
-	return cutSegs(width, seg{text: OutIndent}, seg{text: mark, style: markStyle}, seg{text: " "},
-		seg{text: meta, style: pal.Muted}, seg{text: " · ", style: pal.Muted}, seg{text: dur, style: pal.Muted})
 }
 
-// tailOf is the last n lines of out as gutter lines, then "+N lines" when out
-// has more.
 func tailOf(out string, n, width int) []string {
 	out = strings.TrimRight(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
 	if strings.TrimSpace(out) == "" {
 		return nil
 	}
 	lines := strings.Split(out, "\n")
-	hidden := 0
-	if len(lines) > n {
-		hidden = len(lines) - n
-		lines = lines[hidden:]
-	}
-	p := Current()
-	res := make([]string, 0, len(lines)+1)
-	for _, line := range lines {
-		line = theme.StripANSI(strings.ReplaceAll(line, "\t", "    "))
-		res = append(res, cutSegs(width, seg{text: OutIndent}, seg{text: "│ ", style: p.Subtle}, seg{text: line}))
+	hidden := max(len(lines)-n, 0)
+	res := make([]string, 0, n+1)
+	for _, line := range lines[hidden:] {
+		if i := strings.LastIndexByte(line, '\r'); i >= 0 {
+			line = line[i+1:] // a progress line that was written over
+		}
+		res = append(res, cutSegs(width, plain("   "), seg{"│ ", asSubtle}, muted(clean(line))))
 	}
 	if hidden > 0 {
-		res = append(res, cutSegs(width, seg{text: OutIndent}, seg{text: fmt.Sprintf("+%d lines", hidden), style: p.Muted}))
+		res = append(res, cutSegs(width, plain("   "), muted(fmt.Sprintf("+%d lines", hidden))))
 	}
 	return res
+}
+
+// keptLines says what the user kept and what can follow.
+func (s *EventSink) keptLines(k *event.Kept) {
+	width := s.tr.cols()
+	left := []seg{plain(" "), {"✓", asSuccess}, plain(" "), {"Kept " + strings.Join(k.Size, " and ") + " in your project", theme.Bold}}
+	s.trBefore("kept")
+	if right := []seg{muted("your answer: keep all")}; segsWidth(left)+segsWidth(right)+2 <= width {
+		fmt.Fprintln(s.out, apart(width, left, right))
+	} else {
+		fmt.Fprintln(s.out, cutSegs(width, left...))
+	}
+	var next []seg
+	if k.Undo {
+		next = append(next, muted("Take it all back with "), seg{"/undo", asAccent}, muted("."))
+	}
+	if k.Commit {
+		commit := []seg{muted("To commit, send "), {"commit these changes", asAccent}, muted(".")}
+		if len(next) > 0 && 3+segsWidth(next)+1+segsWidth(commit) > width {
+			fmt.Fprintln(s.out, cutSegs(width, append([]seg{plain("   ")}, next...)...))
+			next = nil
+		}
+		if len(next) > 0 {
+			next = append(next, muted(" "))
+		}
+		next = append(next, commit...)
+	}
+	if len(next) > 0 {
+		fmt.Fprintln(s.out, cutSegs(width, append([]seg{plain("   ")}, next...)...))
+	}
 }
 
 // todoLines is the to-do block: one line per plan step, or "K done" for the
 // done items when the plan has more than todoFoldAbove steps.
 func (s *EventSink) todoLines(final bool) []string {
 	t := s.tr
-	p := Current()
 	width := t.cols()
-	frame := braille[int(t.now().UnixNano()/int64(100*time.Millisecond))%len(braille)]
 	var lines []string
 	fold := len(t.planSteps) > todoFoldAbove
-	done := 0
-	for i := range t.planSteps {
-		if t.planStatus[i+1] == event.StepDone {
-			done++
-		}
-	}
+	done, _ := t.planCounts()
 	if fold && done > 0 {
-		lines = append(lines, cutSegs(width, seg{text: CallIndent}, seg{text: "✓", style: p.Success}, seg{text: " "},
-			seg{text: fmt.Sprintf("%d done", done), style: p.Muted}))
+		lines = append(lines, cutSegs(width, plain(" "), seg{"✓", asSuccess}, muted(fmt.Sprintf(" %d done", done))))
 	}
 	for i, step := range t.planSteps {
 		status := t.planStatus[i+1]
 		if fold && status == event.StepDone {
 			continue
 		}
-		var mark seg
-		text := seg{text: step}
+		mark, text := plain(" "), muted(fmt.Sprintf("%d  %s", i+1, cleanLine(step)))
 		switch status {
 		case event.StepInProgress:
-			if final {
-				mark = seg{text: "·", style: p.Muted}
-			} else {
-				mark = seg{text: frame, style: func(x string) string { return theme.Style(theme.Accent, x) }}
+			text.style = nil
+			if mark = (seg{spinFrame(t.now()), asAccent}); final {
+				mark = muted("·")
 			}
 		case event.StepDone:
-			mark = seg{text: "✓", style: p.Success}
-			text.style = p.Muted
+			mark, text.style = seg{"✓", asSuccess}, nil
 		case event.StepFailed:
-			mark = seg{text: "✗", style: p.Error}
+			mark, text.style = seg{"✗", asError}, nil
 		case event.StepSkipped:
-			mark = seg{text: "–", style: p.Muted}
-			text.style = p.Muted
-		default:
-			mark = seg{text: "·", style: p.Muted}
-			text.style = p.Muted
+			mark = muted("–")
 		}
-		lines = append(lines, cutSegs(width, seg{text: CallIndent}, mark, seg{text: " "}, text))
+		lines = append(lines, cutSegs(width, plain(" "), mark, plain(" "), text))
 	}
 	return lines
 }
@@ -733,13 +847,11 @@ func (s *EventSink) trCommitPlan() {
 	if !t.planOn || t.planDone {
 		return
 	}
-	stickyErase()
-	BeforeOutput()
+	s.trBefore("plan")
 	for _, line := range s.todoLines(true) {
 		fmt.Fprintln(s.out, line)
 	}
 	t.planDone = true
-	t.fold, t.startedRows = nil, 0
 }
 
 // planCounts is the done and total count of the turn's plan.
@@ -752,52 +864,59 @@ func (t *transcript) planCounts() (done, total int) {
 	return done, len(t.planSteps)
 }
 
-// trStats prints the historical summary line with the transcript extras: the
-// plan count, tokens per second and the cache share.
+// trStats prints the last line of a turn: model, steps, time, tokens, and the
+// cost of a model with a price. It wraps where it does not fit.
 func (s *EventSink) trStats(ev event.StatsReady) {
 	if s.opts.Trace {
+		stickyErase()
 		fmt.Fprintln(s.errw, formatEventStatsLine(ev.Stats))
 	}
+	s.trEnd()
+	st := ev.Stats
 	if !s.opts.ShowSummary || s.opts.HideSummary {
 		return
 	}
-	s.trFlushThinking()
-	s.trCommitPlan()
-	s.trCommitAgents()
-	s.trBefore(false)
-	line := formatEventSummary(ev.Stats)
-	if line == "" {
+	var parts []string
+	if eventModelValid(st.Serving) {
+		name := cleanLine(eventModelDisplay(st.Serving))
+		if r := strings.TrimSpace(st.Serving.Role); r != "" && r != "main" {
+			name += " (" + r + ")"
+		}
+		parts = append(parts, name)
+	}
+	if st.Intent != "answer" && st.Intent != "lookup" && st.Steps > 0 {
+		parts = append(parts, count(st.Steps, "step", "steps"))
+	}
+	if done, total := s.tr.planCounts(); done < total && s.tr.planDone {
+		parts = append(parts, fmt.Sprintf("plan %d of %d", done, total))
+	}
+	if took := st.ModelTime + st.ToolTime; took > 0 {
+		parts = append(parts, shortTime(took))
+	}
+	if n := st.PromptTokens + st.CompletionTokens; n > 0 {
+		parts = append(parts, shortCount(n)+" tokens")
+	}
+	if cost, ok := eventTurnCost(st); ok {
+		parts = append(parts, eventUSD(cost))
+	}
+	if len(parts) == 0 {
 		return
 	}
-	st := ev.Stats
-	var extra []string
-	t := s.tr
-	if done, total := t.planCounts(); total > 0 && (t.planOn || t.planDone) {
-		extra = append(extra, fmt.Sprintf("plan %d/%d", done, total))
-	}
-	if st.Intent != "answer" && st.CompletionTokens > 0 && st.ModelTime > 0 {
-		extra = append(extra, fmt.Sprintf("%d tok/s", int(float64(st.CompletionTokens)/st.ModelTime.Seconds()+0.5)))
-	}
-	if t.cachedTok > 0 && t.promptTok > 0 {
-		extra = append(extra, fmt.Sprintf("cache %d%%", t.cachedTok*100/t.promptTok))
-	}
-	if len(extra) > 0 {
-		line += " · " + strings.Join(extra, " · ")
-	}
-	fmt.Fprintln(s.errw)
-	fmt.Fprintln(s.errw, cutLine("    "+Current().Muted(line), t.cols()))
+	s.trBefore("stats")
+	s.wrapped(strings.Join(parts, " · "), asMuted)
 }
 
 // trAround brackets a write from a sink helper outside Emit (narration,
 // warnings) in transcript mode; the returned func ends it.
-func (s *EventSink) trAround() func() {
+func (s *EventSink) trAround(kind string) func() {
 	s.mu.Lock()
 	if s.tr == nil {
 		// The lock alone: the lead's direct calls never interleave with an
 		// agent's frame mid-line.
 		return s.mu.Unlock
 	}
-	s.trBefore(false)
+	s.endText()
+	s.trBefore(kind)
 	return func() {
 		s.trAfter()
 		s.mu.Unlock()
@@ -805,7 +924,7 @@ func (s *EventSink) trAround() func() {
 }
 
 // GuardWriter wraps w so a write from outside the sink (the turn's own exit
-// lines) first erases the to-do block. Without the transcript it returns w.
+// lines) goes above the live line. Without the transcript it returns w.
 func (s *EventSink) GuardWriter(w io.Writer) io.Writer {
 	if s == nil || s.tr == nil {
 		return w
@@ -821,12 +940,22 @@ type guardWriter struct {
 func (g guardWriter) Write(p []byte) (int, error) {
 	g.s.mu.Lock()
 	defer g.s.mu.Unlock()
-	g.s.trBefore(false)
+	if g.s.tr.on || g.s.tr.fold != nil {
+		sticky.mu.Lock()
+		partial := sticky.partial
+		sticky.mu.Unlock()
+		if !partial {
+			if g.s.tr.on && strings.Trim(string(p), "\n") == "" {
+				return len(p), nil // the transcript separates its blocks by itself
+			}
+			g.s.trBefore("other")
+		}
+	}
+	wrote(p)
 	return g.w.Write(p)
 }
 
 // --- agents block (v0.9.0) -------------------------------------------------
-
 // trAgentEvent updates the agents block from one agent frame and reports
 // whether the frame was an agent's: those never print in the transcript.
 func (s *EventSink) trAgentEvent(e event.Event) bool {
@@ -900,10 +1029,7 @@ func (s *EventSink) trAgentEvent(e event.Event) bool {
 	default:
 		return false
 	}
-	if !t.agentsDone {
-		s.trBefore(true)
-		s.trAfter()
-	}
+	s.trAfter()
 	return true
 }
 
@@ -928,27 +1054,23 @@ func agentTokens(n int) string {
 // cut so the name, status, tokens and time always fit the terminal width.
 func (s *EventSink) agentLines(final bool) []string {
 	t := s.tr
-	p := Current()
 	width := t.cols()
-	frame := braille[int(t.now().UnixNano()/int64(100*time.Millisecond))%len(braille)]
 	lines := make([]string, 0, len(t.agents))
 	for _, a := range t.agents {
 		var mark seg
 		switch a.status {
 		case "running":
-			if final {
-				mark = seg{text: "·", style: p.Muted}
-			} else {
-				mark = seg{text: frame, style: func(x string) string { return theme.Style(theme.Accent, x) }}
+			if mark = (seg{spinFrame(t.now()), asAccent}); final {
+				mark = muted("·")
 			}
 		case event.AgentDone:
-			mark = seg{text: "✓", style: p.Success}
+			mark = seg{"✓", asSuccess}
 		case event.AgentFailed:
-			mark = seg{text: "✗", style: p.Error}
+			mark = seg{"✗", asError}
 		case event.AgentStopped:
-			mark = seg{text: "–", style: p.Muted}
+			mark = muted("–")
 		default:
-			mark = seg{text: "!", style: p.Warn}
+			mark = seg{"!", asWarn}
 		}
 		name := a.name
 		if name == "" {
@@ -956,34 +1078,18 @@ func (s *EventSink) agentLines(final bool) []string {
 		}
 		took := a.took
 		if !a.ended {
-			took = t.now().Sub(a.start)
-			if took < 0 {
-				took = 0
-			}
+			took = max(t.now().Sub(a.start), 0)
 		}
-		head := []seg{{text: CallIndent}, mark, {text: " "}, {text: name, style: func(x string) string { return theme.Style(theme.Primary, x) }},
-			{text: " · ", style: p.Muted}, {text: a.status, style: p.Muted}}
-		var tail []seg
+		left := []seg{plain(" "), mark, plain(" "), plain(cleanLine(name)), muted("  " + a.status)}
+		end := shortTime(took)
+		right := muted(strings.Repeat(" ", max(timeWidth-len(end), 1)) + end)
 		if a.tokens > 0 {
-			tail = append(tail, seg{text: " · ", style: p.Muted}, seg{text: agentTokens(a.tokens), style: p.Muted})
+			right.text = agentTokens(a.tokens) + right.text
 		}
-		tail = append(tail, seg{text: " · ", style: p.Muted}, seg{text: formatEventDuration(took), style: p.Muted})
-		used := 0
-		for _, sg := range append(append([]seg(nil), head...), tail...) {
-			used += theme.DisplayWidth(sg.text)
+		if step := cleanLine(a.step); step != "" && width >= lookMiddle {
+			left = append(left, muted("  "+step))
 		}
-		segs := head
-		if step := strings.Join(strings.Fields(a.step), " "); step != "" {
-			// " · " plus at least a few columns of the step, else no step.
-			if room := width - used - 3; room >= 4 {
-				if theme.DisplayWidth(step) > room {
-					step = cutText(step, room-1) + "…"
-				}
-				segs = append(segs, seg{text: " · ", style: p.Muted}, seg{text: step, style: func(x string) string { return theme.Style(theme.Meta, x) }})
-			}
-		}
-		segs = append(segs, tail...)
-		lines = append(lines, cutSegs(width, segs...))
+		lines = append(lines, apart(width, left, []seg{right}))
 	}
 	return lines
 }
@@ -995,11 +1101,9 @@ func (s *EventSink) trCommitAgents() {
 	if len(t.agents) == 0 || t.agentsDone {
 		return
 	}
-	stickyErase()
-	BeforeOutput()
+	s.trBefore("agents")
 	for _, line := range s.agentLines(true) {
 		fmt.Fprintln(s.out, line)
 	}
 	t.agentsDone = true
-	t.fold, t.startedRows = nil, 0
 }
