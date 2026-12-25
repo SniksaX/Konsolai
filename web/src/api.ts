@@ -30,6 +30,8 @@ import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
 import { readUndoAnswer } from "./undo";
 import type { UndoAnswer, UndoRequest } from "./undo";
+import { readUsage } from "./usage";
+import type { UsageAnswer, UsageRange } from "./usage";
 import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
@@ -194,6 +196,8 @@ export interface WebClient {
   deleteModel?(name: string): Promise<void>;
   probeModel?(name: string): Promise<unknown>;
   getAbout?(): Promise<unknown>;
+  /** The Consumption page: one row for each day, session and model. */
+  getUsage?(days: UsageRange, tz: string): Promise<UsageAnswer>;
   fsList?(query?: FsListQuery): Promise<unknown>;
   fsMkdir?(request: FsMkdirRequest): Promise<unknown>;
   /** Optional WEB-18 history API. */
@@ -678,6 +682,11 @@ export class ApiClient implements WebClient {
 
   async getAbout(): Promise<unknown> {
     return this.request<unknown>("/api/about");
+  }
+
+  async getUsage(days: UsageRange, tz: string): Promise<UsageAnswer> {
+    const params = new URLSearchParams({ days: String(days), tz });
+    return readUsage(await this.request<unknown>(`/api/usage?${params.toString()}`));
   }
 
   async cancelActiveTurn(): Promise<void> {
