@@ -14,12 +14,13 @@ func TestRecentNumbersAndOtherDir(t *testing.T) {
 	rows := []store.WelcomeRow{
 		{Title: "here", Intent: "answer", CWD: "/proj", LastAt: now.Add(-time.Minute), Here: true},
 		{Title: "away", Intent: "act", CWD: "/other", LastAt: now.Add(-time.Hour), Here: false},
+		{Title: "talk", Intent: "answer", Kind: store.KindChat, LastAt: now.Add(-time.Hour)},
 	}
 	got := recentFrom(rows, now)
-	if len(got) != 2 || got[0].N != 1 || got[1].N != 2 {
+	if len(got) != 3 || got[0].N != 1 || got[1].N != 2 {
 		t.Fatalf("%+v", got)
 	}
-	if got[0].Dir != "" || got[1].Dir != "/other" {
+	if got[0].Dir != "" || got[1].Dir != "/other" || got[2].Dir != "chat" {
 		t.Fatalf("dirs %+v", got)
 	}
 	line := recentText(ui.Current(), 80, 2, got[1])
