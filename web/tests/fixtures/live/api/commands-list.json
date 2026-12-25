@@ -231,7 +231,7 @@
             "class": "data",
             "name": "agents",
             "runnable": true,
-            "summary": "List the read-only scouts of the last turn"
+            "summary": "List the sub-agents of the last turn"
           },
           {
             "args_usage": "apps [stop [id]]",
