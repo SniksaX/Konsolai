@@ -245,8 +245,10 @@ func friendlyNext(env *Env, name string, k config.Key) []Choice {
 		}
 	case "web":
 		out := boolChoices(env, "tools.web.enabled", false)
-		out = append(out, subScalar(env, "results", "tools.web.results", "<n>"))
-		return out
+		return append(out, subScalar(env, "results", "tools.web.results", "<n>"),
+			Choice{Value: "search", Description: "who searches the web", Next: enumChoices(env, "tools.web.search")},
+			Choice{Value: "searxng_url", Description: "address of a SearXNG server", Next: urlLevel(env, "tools.web.searxng_url")},
+			Choice{Value: "key", Description: "store an Exa key", Terminal: true})
 	case "elide":
 		return elideLevel(env)
 	case "embed":
