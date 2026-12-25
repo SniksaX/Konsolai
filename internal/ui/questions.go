@@ -165,6 +165,10 @@ func accessQuestion(q interaction.Question) drawn {
 			notes = append(notes, "What it installs waits in the sealed copy. It is part of the question at the end.")
 			continue
 		}
+		if strings.HasPrefix(n, interaction.NoEnvFiles) {
+			notes = append(notes, n)
+			continue
+		}
 		warns = append(warns, n)
 	}
 	out.frame.blocks = append(out.frame.blocks, say(asWarn, warns...), say(asMuted, notes...))
