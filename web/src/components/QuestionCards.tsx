@@ -5,8 +5,8 @@ import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
-import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, reviewFacts, reviewHead } from "../review";
-import type { CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
+import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, isWebSearchQuestion, reviewFacts, reviewHead } from "../review";
+import type { BuiltFacts, CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
 import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
@@ -157,6 +157,10 @@ function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactEle
       <Lines added={row.added} removed={row.removed} files={"files" in row ? row.files : 0} />
     </>
   );
+}
+
+function builtRow({ name, text }: BuiltFacts): FactRow {
+  return { name, text, added: 0, removed: 0, files: 0, kind: "new", own: true };
 }
 
 /** Files whose diffs are the question: each one opens in place. A diff without a row gets one, so nothing is lost. */
@@ -445,7 +449,7 @@ function ReviewCard({
               </div>
             </div>
           ) : null}
-          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
+          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.built.map(builtRow), ...facts.packages]} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
               {facts.stays.texts.map((text) => (
@@ -1033,19 +1037,26 @@ function splitCommand(detail: string): { readonly lists: string; readonly comman
   return { lists: lines.slice(0, at).join("\n"), command: marked.map((line) => line.slice(4)).join("\n") };
 }
 
+/** The server names the host in the title, and says in the detail that something leaves. */
+function remoteHost(title: string): string | undefined {
+  return /^Allow remote model host (.+)\?$/.exec(title)?.[1];
+}
+
+const NOT_YET = "Nothing is sent until you approve this question.";
+
 function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
   if (kind === "remote_confirm") {
     return [
       `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
-      "Nothing is sent until you approve this question.",
+      NOT_YET,
     ];
   }
   if (kind === "mcp_private") {
     return [
       `Tool results from the private MCP server ${subject} go to the remote model.`,
       "The tool arguments and the server command line are not shown to it.",
-      "Nothing is sent until you approve this question.",
+      NOT_YET,
     ];
   }
   return [];
@@ -1061,8 +1072,9 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
   const detail = safeText(safe.detail);
   const choices = safeArray(safe.choices).filter((choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0);
   const localService = isLocalServiceQuestion(safe);
-  const tag = localService ? "Local service unreachable" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
-  const leaves = localService ? [] : whatLeaves(kind, detail);
+  const search = isWebSearchQuestion(safe);
+  const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
+  const leaves = localService ? [] : search ? [detail, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1099,7 +1111,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
       {diff.length > 0 ? <DiffRows label="Files it gets" rows={fileRows({ diff })} diffs={splitDiffs(diff)} /> : null}
       {isDiff ? (
         <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
-      ) : lists.length > 0 && planPreviewAddsDetail(detail, null) ? (
+      ) : !search && lists.length > 0 && planPreviewAddsDetail(detail, null) ? (
         <CollapsibleText
           text={numbered ? numberedPreview(lists) : lists}
           label="preview"
