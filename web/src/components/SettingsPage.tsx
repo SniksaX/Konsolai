@@ -21,7 +21,7 @@ import type {
 } from "../types";
 import { themeOptionLabel } from "../theme";
 import { cx } from "../format";
-import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconRefresh, IconSearch, IconTrash } from "../icons";
+import { IconCheck, IconChevron, IconClose, IconCloud, IconCopy, IconSearch, IconTrash } from "../icons";
 import {
   ABOUT_WARNING,
   aboutDatabaseLabel,
@@ -41,10 +41,12 @@ import {
   isReadOnly,
   matchCount,
   modelFieldDraft,
+  modelFromDraft,
   modelRolesSummary,
   modelsFromResponse,
   normalizeDrafts,
   numberDraftProblem,
+  priceProblem,
   probeChip,
   readErrorMessage,
   readModelProbe,
@@ -98,6 +100,8 @@ export interface SettingsPageProps {
   readonly onDeleteModel: (name: string) => void;
   readonly onSaveModel: (model: ConfigModelsResponse["models"][number]) => void;
   readonly onAddModel: (input: { readonly name: string; readonly model: string; readonly endpoint: string }) => void;
+  /** Opens the dialog that asks before it deletes; absent when the server cannot. */
+  readonly onClearHistory?: () => void;
 
   // Optional presentation/testing seams (App.tsx does not need to pass them;
   // defaults keep the production behaviour). They let the SSR tests render
@@ -526,6 +530,12 @@ function ConfigRows({
   );
 }
 
+const PRICES = [
+  { field: "price_in", label: "Input price" },
+  { field: "price_cached", label: "Cached input price" },
+  { field: "price_out", label: "Output price" },
+] as const;
+
 function ModelCard({
   model,
   busy,
@@ -553,8 +563,11 @@ function ModelCard({
   const [draft, setDraft] = React.useState(() => modelFieldDraft(model));
   const role = roleSelection(model.roles);
   const chip = probeChip(probe);
-  const saved = modelFieldDraft(model);
-  const changed = draft.model !== saved.model || draft.endpoint !== saved.endpoint;
+  const next = modelFromDraft(model, draft);
+  const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
+  const changed =
+    problem === null &&
+    (["model", "endpoint", "price_in", "price_cached", "price_out"] as const).some((field) => next[field] !== model[field]);
   return (
     <li className="sx-model-card" data-model={name}>
       <div className="sx-model-card__head">
@@ -606,6 +619,33 @@ function ModelCard({
           />
         </label>
       </div>
+      {model.remote ? (
+        <div className="sx-model-card__prices" role="group" aria-label={`Prices of ${name}`}>
+          {PRICES.map(({ field, label }) => (
+            <label key={field} className="sx-field">
+              <span>{label}</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="sx-input"
+                value={draft[field]}
+                placeholder="not set"
+                aria-label={`${label} of ${name}`}
+                aria-invalid={priceProblem(draft[field]) !== null}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  const value = event.target.value;
+                  setDraft((previous) => ({ ...previous, [field]: value }));
+                }}
+              />
+            </label>
+          ))}
+          {problem !== null ? (
+            <p className="sx-row-error">{problem}</p>
+          ) : (
+            <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
+          )}
+        </div>
+      ) : null}
       <div className="sx-model-card__role" role="group" aria-label={`Role of ${name}`}>
         <span className="sx-note sx-note--muted">Role</span>
         {(["main", "fast"] as const).map((choice) => (
@@ -616,7 +656,7 @@ function ModelCard({
             aria-pressed={role === choice}
             disabled={busy}
             onClick={() => {
-              onSave({ ...model, roles: [choice], model: draft.model, endpoint: draft.endpoint });
+              onSave({ ...next, roles: [choice] });
             }}
           >
             {choice === "main" ? "Main" : "Fast"}
@@ -635,9 +675,9 @@ function ModelCard({
         <button
           type="button"
           className={cx("button", changed && "button--primary")}
-          disabled={busy}
+          disabled={busy || problem !== null}
           onClick={() => {
-            onSave({ ...model, model: draft.model, endpoint: draft.endpoint });
+            onSave(next);
           }}
         >
           Save
@@ -1108,9 +1148,15 @@ function AboutView({ props }: { readonly props: SettingsPageProps }): React.Reac
       <p className="sx-warning" role="note">
         {ABOUT_WARNING}
       </p>
-      <button type="button" className="button sx-view__action" onClick={props.onClose}>
-        <IconRefresh size={14} /> Back to chat
-      </button>
+      {props.onClearHistory !== undefined ? (
+        <section className="sx-block" aria-label="History">
+          <h3 className="sx-block__title">History</h3>
+          <button type="button" className="button" onClick={props.onClearHistory}>
+            <IconTrash size={14} /> Clear history
+          </button>
+          <p className="sx-note sx-note--muted">Deletes stored sessions, of this project or all of them. It asks first.</p>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -1394,9 +1440,6 @@ export function SettingsPage(props: SettingsPageProps): React.ReactElement {
           </kbd>
           <button type="button" className="button" onClick={props.onClose}>
             Back to chat
-          </button>
-          <button type="button" className="icon-button" aria-label="Close settings" onClick={props.onClose}>
-            <IconClose size={15} />
           </button>
         </div>
       </header>
