@@ -242,3 +242,12 @@ test("Send gives the text and the model, and empties the box; an empty box sends
   probe(Composer, props({ initialText: "two", onSend }), (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: true, preventDefault: nothing }));
   assert.equal(sent.length, 1);
 });
+
+test("the box of a chat: no folder, no flow, no questions, no files", () => {
+  const html = render({ chat: true, placeholder: "Ask anything. No folder needed." });
+  assert.deepEqual(row(html), ["Add a picture", "Effort: Medium effort", "Model: deepseek-flash", "Send"]);
+  assert.match(html, /placeholder="Ask anything\. No folder needed\."/);
+  assert.doesNotMatch(html, /@ for files/);
+  // Without the flow of an older server the box would ask about ordinary questions.
+  assert.doesNotMatch(render({ chat: true, flow: undefined } as never), /Ordinary questions/);
+});
