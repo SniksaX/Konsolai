@@ -42,6 +42,8 @@ type proposal struct {
 	p       sandbox.Preview
 	offers  []sandbox.Held // chosen so far, by path
 	folders []sandbox.Entry
+	// built are folders of build output. Their files are in offers.
+	built []sandbox.Built
 	// shown are those of offers whose diff is in the question.
 	shown []sandbox.Held
 	// left out by the user, with the reason. noOthers are those of out that are
@@ -78,10 +80,23 @@ func (pr proposal) packages() int {
 	return n
 }
 
-// files are the offers that are not part of an install or of a package.
+// builtFiles are the paths in built.
+func (pr proposal) builtFiles() map[string]bool {
+	out := map[string]bool{}
+	for _, b := range pr.built {
+		for _, rel := range b.Files {
+			out[rel] = true
+		}
+	}
+	return out
+}
+
+// files are the offers that are not part of an install, of a package or of build
+// output.
 func (pr proposal) files() (out []sandbox.Held) {
+	built := pr.builtFiles()
 	for _, h := range pr.offers {
-		if !h.Install && !h.Other {
+		if !h.Install && !h.Other && !built[h.Path] {
 			out = append(out, h)
 		}
 	}
@@ -118,6 +133,9 @@ func (pr proposal) sizes(lines string) (parts []string) {
 	}
 	if folders > 0 {
 		parts = append(parts, fmt.Sprintf("%s with %s", sandbox.Count(folders, "new folder"), files(inside)))
+	}
+	if n := len(pr.built); n > 0 {
+		parts = append(parts, sandbox.Count(n, "folder")+" of build output")
 	}
 	if n := pr.packages(); n > 0 {
 		parts = append(parts, sandbox.Count(n, "package"))
@@ -428,11 +446,13 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 // runs code later, one whose diff is too long, and a new folder that git
 // ignores. What a plain install brought needs no answer, and everything else in
 // folders of installed packages is one question. The npm lock file of another
-// command with network belongs to it, and alone it needs none. An answer counts
+// command with network belongs to it, and alone it needs none. Build output has
+// one line in the last question, however long its files are. An answer counts
 // until that file changes. With later it asks nothing, and marks what still needs
 // an answer.
 func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview, later bool) (proposal, error) {
-	pr := proposal{p: p, later: map[string]bool{}}
+	pr := proposal{p: p, built: p.Built, later: map[string]bool{}}
+	built := pr.builtFiles()
 	if len(p.Conflicts) > 0 {
 		pr.offers, pr.installs, pr.others = p.Offers, p.Installs, p.Others
 		return pr, nil // nothing can be copied, so there is nothing to ask yet
@@ -486,7 +506,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			if err := single(h, h.Reason); err != nil {
 				return pr, err
 			}
-		case h.Install:
+		case h.Install, built[h.Path]:
 			pr.offers = append(pr.offers, h)
 		case !h.Other:
 			short = append(short, h)
@@ -666,10 +686,14 @@ func files(n int) string {
 // names is the short list of a proposal for the history.
 func names(pr proposal) string {
 	var list []string
+	built := pr.builtFiles()
 	for _, h := range pr.offers {
-		if !h.Install && !h.Other || safety.DependencyFolder(h.Path) == "" {
+		if (!h.Install && !h.Other || safety.DependencyFolder(h.Path) == "") && !built[h.Path] {
 			list = append(list, sandbox.ShownName(h.Path))
 		}
+	}
+	for _, b := range pr.built {
+		list = append(list, fmt.Sprintf("%s (%s)", sandbox.ShownName(b.Folder+"/"), files(len(b.Files))))
 	}
 	for _, f := range pr.folders {
 		if !f.Packages {
@@ -1058,6 +1082,21 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	for _, h := range pr.offers {
 		offered[h.Path] = h
 	}
+	var built []string
+	var builtDiffs strings.Builder
+	for _, f := range pr.built {
+		built = append(built, f.Line())
+		fact := interaction.ReviewBuilt{Folder: sandbox.ShownName(f.Folder), Files: len(f.Files), Command: f.Made()}
+		for _, rel := range f.Files {
+			fact.Names = append(fact.Names, sandbox.ShownName(rel))
+			if diff := withHeader(offered[rel]); builtDiffs.Len()+len(diff) <= maxDiffBytes {
+				builtDiffs.WriteString(diff)
+			}
+		}
+		facts.Built = append(facts.Built, fact)
+	}
+	part("Build output:", built)
+	facts.BuiltDiff = builtDiffs.String()
 	for _, in := range pr.installs {
 		lines, fact := installLines(in, offered, pr.later)
 		part(in.Title()+":", lines)
