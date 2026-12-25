@@ -16,6 +16,7 @@ func TestFlowDefault(t *testing.T) {
 		"new config":      {model, "try_first", true, false},
 		"plan first":      {model + "  agent:\n    flow: plan_first\n", "plan_first", false, true},
 		"try first":       {model + "  agent:\n    flow: try_first\n", "try_first", true, true},
+		"auto":            {model + "  agent:\n    flow: auto\n", "auto", true, true},
 		"in the profile":  {model + "default_profile: work\nprofiles:\n  work:\n    agent:\n      flow: plan_first\n", "plan_first", false, true},
 		"another setting": {model + "  agent:\n    approve: ask\n", "try_first", true, false},
 	} {
@@ -27,6 +28,9 @@ func TestFlowDefault(t *testing.T) {
 			got, err := f.Resolve("")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got.Auto() != (c.flow == "auto") {
+				t.Errorf("flow %q, auto %v", got.Agent.Flow, got.Auto())
 			}
 			if got.Agent.Flow != c.flow || got.TryFirst() != c.try || got.FlowSet() != c.set {
 				t.Errorf("flow %q, try %v, set %v", got.Agent.Flow, got.TryFirst(), got.FlowSet())
