@@ -200,9 +200,9 @@ test("a diff that no fact names gets a row", () => {
 });
 
 test("build output is one line for its folder, and its files are no rows", () => {
-  const built = [{ folder: "client/dist", files: 3, command: "npm run build", names: ["client/dist/index.html", "client/dist/assets/a.js"] }, { folder: "out", files: 1, command: "", names: ["out/x"] }];
+  const built = [{ folder: "client/dist", files: 3, command: "npm run build", names: ["client/dist/index.html", "client/dist/assets/a.js"] }, { folder: "out", files: 1, command: "", names: ["out/x"], ignored: true }];
   const facts = reviewFacts({ ...EMPTY, built }, true).built;
-  assert.deepEqual(facts.map((item) => [item.name, item.text, item.paths.length, item.more]), [["client/dist", "3 files, made by npm run build", 2, 1], ["out", "1 file", 1, 0]]);
+  assert.deepEqual(facts.map((item) => [item.name, item.text, item.paths.length, item.more]), [["client/dist", "3 files, made by npm run build", 2, 1], ["out", "1 file, git ignores it", 1, 0]]);
   const diff = "diff --git a/out/x b/out/x\nnew file mode 100644\n--- /dev/null\n+++ b/out/x\n@@ -0,0 +1 @@\n+x\n";
   assert.deepEqual(fileRows({ review: { ...EMPTY, files: [file()], built }, diff }).map((row) => row.name), ["a.js"]);
 });
