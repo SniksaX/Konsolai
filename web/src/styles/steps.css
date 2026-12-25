@@ -1,0 +1,492 @@
+/* The steps of a turn, the small buttons of its answer, and its end. */
+
+/* ---- the line over the steps --------------------------------------------- */
+
+.work {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.work__header {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+button.work__header {
+  cursor: pointer;
+}
+
+button.work__header:hover {
+  color: var(--text);
+}
+
+.work__header .chevron {
+  flex: none;
+  color: inherit;
+}
+
+.work__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Never cut off: it says what ran on the user's machine. */
+.work__title--warn {
+  overflow: visible;
+  color: var(--warn);
+  white-space: normal;
+}
+
+.work__time {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.work__note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.work__note svg {
+  flex: none;
+}
+
+/* ---- a step -------------------------------------------------------------- */
+
+.work__row-list,
+.work-group__rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-group__rows {
+  padding-left: 26px;
+}
+
+.work-row {
+  display: flex;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  border-radius: 8px;
+  font-size: 14.5px;
+}
+
+.work-row--opens {
+  cursor: pointer;
+}
+
+.work-row--opens:hover {
+  background: var(--panel-2);
+  box-shadow: -8px 0 0 var(--panel-2), 8px 0 0 var(--panel-2);
+}
+
+.work-row--narration {
+  display: block;
+  padding: 6px 0 10px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.work-row__toggle {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+/* The mark is small, the place to press is not. */
+.work-row__toggle::after {
+  position: absolute;
+  inset: -9px;
+  content: "";
+}
+
+.work-row__toggle--empty {
+  cursor: default;
+}
+
+.work-row__verb {
+  flex: none;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row__verb--button,
+.work-row__link {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-row__verb--button:hover,
+.work-row__link:hover {
+  text-decoration: underline;
+}
+
+.work-row__target,
+.work-row__link {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What an agent does. */
+.work-row__does {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row__rename {
+  width: 180px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--well);
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+}
+
+.work-row__cwd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 30%;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row__space {
+  flex: 1 0 0;
+}
+
+.work-row .code-copy,
+.work-row__tool {
+  flex: none;
+  opacity: 0;
+}
+
+.work-row:hover .code-copy,
+.work-row:focus-within .code-copy,
+.work-row:hover .work-row__tool,
+.work-row:focus-within .work-row__tool {
+  opacity: 1;
+}
+
+.work-row__side {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  max-width: 55%;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.work-row__side--error,
+.work-row__side--timeout,
+.work-row__side--blocked,
+.work-row__side--denied,
+.work-row__side--rejected,
+.work-row__side--failed {
+  color: var(--bad);
+}
+
+.work-row__side--waiting,
+.work-row__side--partial,
+.work-row__place {
+  color: var(--warn);
+}
+
+.work-row__reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-row__detail,
+.thinking__body {
+  max-height: 320px;
+  margin: 4px 0 10px;
+  padding: 10px 14px;
+  overflow: auto;
+  color: var(--text-soft);
+  background: var(--well);
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-row__diff {
+  min-width: 0;
+  margin: 4px 0 10px;
+}
+
+.work-limits {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.work-limits__summary {
+  width: fit-content;
+  min-height: 30px;
+  padding-right: 8px;
+  color: var(--warn);
+  border-radius: 8px;
+  line-height: 30px;
+  cursor: pointer;
+}
+
+.work-limits__list {
+  padding-left: 26px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.thinking {
+  min-width: 0;
+}
+
+.thinking__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.thinking__head:hover {
+  color: var(--text);
+}
+
+.thinking__line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- the approved plan, over the steps ------------------------------------ */
+
+.todo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.todo__list {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style: none;
+}
+
+.todo__item {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.todo__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo__text code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.todo__item--done .todo__text,
+.todo__item--skipped .todo__text,
+.todo__item--not_reported .todo__text {
+  color: var(--muted);
+}
+
+.todo__item--failed .todo__text,
+.todo__note {
+  color: var(--bad);
+}
+
+.todo__status {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* ---- Copy and Regenerate --------------------------------------------------- */
+
+.answer-footer {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+}
+
+.answer:hover .answer-footer,
+.answer-footer:focus-within,
+.answer-footer--busy {
+  opacity: 1;
+}
+
+.answer-footer .button {
+  color: var(--muted);
+}
+
+.answer-footer .button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* ---- the end of a turn ----------------------------------------------------- */
+
+.turn-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.turn-end__text {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.turn-end--dropped .glyph,
+.turn-end--undone .glyph {
+  color: var(--muted);
+}
+
+.turn-end__note {
+  flex: 1 0 100%;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+/* ---- without a mouse, and narrow ------------------------------------------- */
+
+@media (hover: none) {
+  .work-row .code-copy,
+  .work-row__tool,
+  .answer-footer {
+    opacity: 1;
+  }
+
+  .answer-footer {
+    position: static;
+    margin: 8px 0 0 -10px;
+  }
+}
+
+@media (max-width: 600px) {
+  /* The facts of a step go under it. */
+  .work-row {
+    flex-wrap: wrap;
+  }
+
+  .work-row .code-copy,
+  .work-row__space {
+    display: none;
+  }
+
+  .work-row__verb,
+  .work-row__target,
+  .work-row__link,
+  .work-row__does {
+    flex: 0 1 auto;
+    max-width: calc(100% - 26px);
+  }
+
+  .work-row__side {
+    max-width: 100%;
+    margin-left: auto;
+  }
+}
