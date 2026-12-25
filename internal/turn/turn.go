@@ -100,6 +100,8 @@ type Runner struct {
 	// scoutBoard is the current turn's non-blocking agent task board (group
 	// 4); nil while agents are disabled.
 	scoutBoard *scout.Board
+	// agentsActive says that the running turn has scouts, or can get them.
+	agentsActive bool
 	// Tools overrides the tool registry for an embedder or a test. Nil builds
 	// the default registry from the profile, so production behavior is
 	// unchanged.
@@ -178,6 +180,9 @@ type Request struct {
 	// Effort is this turn's effort preset (v0.9.0): low, medium or max.
 	// Empty uses the session's (/set effort), else medium.
 	Effort string
+	// SubAgents is this turn's agents.mode: auto, on or off. Empty uses the
+	// config.
+	SubAgents string
 	// RouterEffort overrides the router's reasoning effort (none, low or
 	// high) for this turn; /explain asks for high.
 	RouterEffort string
@@ -300,8 +305,8 @@ func (r *Runner) client() *llm.Client {
 		r.Client = c
 	}
 	r.Client.SetRuntime(r.Runtime)
-	// The endpoint limiter and shared transport run only while agents are
-	// enabled (decision Q5); 0 keeps the v0.7.5 request path.
+	// The endpoint limiter and shared transport run only while the turn has
+	// agents (decision Q5); 0 keeps the v0.7.5 request path.
 	r.Client.SetConcurrency(r.agentsConcurrency())
 	r.Client.SetMaxParallel(r.endpointParallel())
 	r.Client.SetStickySlots(r.Profile.StickySlotsMode())
