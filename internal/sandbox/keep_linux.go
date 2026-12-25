@@ -484,7 +484,10 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 		return nil, nil, err
 	}
 	files, all, count := sorted.stay(files, all, nil)
-	return sorted, all, sorted.place(ctx, files, all, count)
+	if err := sorted.place(ctx, files, all, count); err != nil {
+		return nil, nil, err
+	}
+	return sorted, all, l.builtFolders(ctx, all, sorted.without(nil))
 }
 
 // leftOnline reports a staged file that is as a command with network left it.
@@ -538,9 +541,11 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 			continue
 		}
 		if e.Kind == Folder {
-			if e.Links > 0 {
+			switch {
+			case e.Links > 0:
 				linked = append(linked, e.Path)
-			} else {
+			case e.Built != nil && !e.Built.approve(r, leave, &rep):
+			default:
 				folders = append(folders, e.Path)
 			}
 			continue
@@ -596,7 +601,7 @@ func (l *layer) KeepLeftovers(ctx context.Context, names []string, r KeepRequest
 			return rep, err
 		}
 		if len(rep.Held) > 0 {
-			rep.Waiting = linked
+			rep.Waiting = append(rep.Waiting, linked...)
 			for _, e := range last {
 				if !e.RunsCode || r.known[e.Path] {
 					rep.Waiting = append(rep.Waiting, e.Path)
