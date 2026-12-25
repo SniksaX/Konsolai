@@ -34,7 +34,12 @@ type pendingQuestion struct {
 	frame uint64
 	q     interaction.Question
 	ch    chan interaction.Answer
+	since time.Time
 }
+
+// waits reports a question that the turn cannot go on without. The card of the
+// last check only lets the user skip it: the turn works meanwhile.
+func (p *pendingQuestion) waits() bool { return p.q.Kind != interaction.CheckRunning }
 
 // webTransport publishes a question as an SSE frame and blocks for the answer.
 type webTransport struct {
@@ -60,7 +65,7 @@ func NewInteractor[T bool | func() bool](initial T, transport interaction.Transp
 func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	id := fmt.Sprintf("q%d-%d", time.Now().UnixNano(), len(q.Choices))
 	ch := make(chan interaction.Answer, 1)
-	p := &pendingQuestion{id: id, q: q, ch: ch}
+	p := &pendingQuestion{id: id, q: q, ch: ch, since: time.Now()}
 	fields := questionFields(p)
 	fields["started_at"] = frameTime()
 	payload, _ := json.Marshal(fields)
@@ -76,6 +81,7 @@ func (t *webTransport) Ask(ctx context.Context, q interaction.Question) (interac
 
 	select {
 	case ans := <-ch:
+		t.turn.dropQuestion(id) // before the turn goes on, and can end
 		return ans, nil
 	case <-ctx.Done():
 		t.turn.dropQuestion(id)
@@ -135,6 +141,9 @@ func (lt *liveTurn) dropQuestion(id string) {
 	if p == nil {
 		lt.mu.Unlock()
 		return
+	}
+	if p.waits() {
+		lt.waited += time.Since(p.since)
 	}
 	defer func() {
 		var subs []chan struct{}
