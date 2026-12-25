@@ -1158,6 +1158,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 		MaxStep:          modelTime,
 		PromptTokens:     usage.PromptTokens,
 		LastPromptTokens: usage.PromptTokens,
+		CachedTokens:     usage.CachedTokens,
 		CompletionTokens: usage.CompletionTokens,
 		ReasoningTokens:  usage.ReasoningTokens,
 		RouterTime:       routerTime,
