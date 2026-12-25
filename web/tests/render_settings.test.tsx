@@ -401,6 +401,14 @@ test("P4 API keys: set chips, replace form and add provider key", () => {
   assert.equal(reveal.includes("sk-"), false);
 });
 
+test("web search: the setting and the key say that the key is optional", () => {
+  const keys = [{ key: "tools.web.search", value: "exa", default: "exa", type: "select", description: "who searches the web", source: "default", editable: true, restart_needed: false, options: ["exa", "searxng", "off"] }];
+  const row = render({ section: "config" as SettingsSection, config: { sections: [{ name: "tools", keys }] } as never });
+  assert.match(row, /Exa needs no key\.[^<]*exa_search/);
+  const html = render({ section: "secrets" as SettingsSection, secrets: { secrets: [{ name: "openai_api", set: true }, { name: "exa_search", set: false }] } as never });
+  assert.equal(html.split("Optional, for web searches with Exa.").length, 2);
+});
+
 test("P4 profiles: current profile and the restart note", () => {
   const html = render({ section: "profiles" as SettingsSection });
   assert.match(html, /Current profile:/);
