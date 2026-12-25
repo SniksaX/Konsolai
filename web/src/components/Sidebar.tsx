@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { ProjectGroup, SessionSummary } from "../types";
+import type { ProjectGroup, SessionKind, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
 import { cx, formatAge, statusLabel } from "../format";
 import { nowRows, projectName, sessionMark, sessionsOf, sessionTitle } from "../sessionRows";
@@ -7,6 +7,8 @@ import type { NowRow } from "../sessionRows";
 import { Glyph } from "../glyphs";
 import "../styles/sidebar.css";
 import { BrandMark } from "../brand";
+import { chatDays, onSide } from "../side";
+import { SideIcon, SideSwitch } from "./SideSwitch";
 import { TitleText } from "./TitleText";
 import {
   IconCheck,
@@ -22,7 +24,13 @@ import {
 } from "../icons";
 
 export interface SidebarProps {
+  /** Of both sides; a search shows both. */
   readonly projects: readonly ProjectGroup[];
+  /** The side that is shown: only chats, or only code sessions. */
+  readonly side: SessionKind;
+  /** How many sessions of each side wait for the user. */
+  readonly waiting?: Readonly<Record<SessionKind, number>>;
+  readonly onSide: (side: SessionKind) => void;
   readonly selectedId: string | null;
   readonly search: string;
   readonly onSearch: (value: string) => void;
@@ -60,12 +68,13 @@ export interface SidebarProps {
   readonly onSearchOpenChange?: (open: boolean) => void;
   /** The first message of a running session that is not stored, by session id. */
   readonly liveTitles?: Readonly<Record<string, string>>;
+  /** Test seam: the time that Today is taken from. */
+  readonly today?: number;
 }
 
 const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
-/** So many chats before "Show all". */
-const CHATS_SHOWN = 10;
+const NONE_WAIT: Readonly<Record<SessionKind, number>> = { chat: 0, code: 0 };
 
 /** Both keys work everywhere; the row names the one of this system. */
 function shortcut(key: string): string {
@@ -109,8 +118,10 @@ type RowProps = Pick<
   readonly title: string;
   readonly session: SessionSummary | null;
   readonly selected: boolean;
-  /** Set for a row under "Now". */
-  readonly now?: NowRow;
+  /** Set for a session that waits or runs. */
+  readonly now?: NowRow | undefined;
+  /** Its side, in the results of a search. */
+  readonly found?: SessionKind | undefined;
 };
 
 function SessionRow({
@@ -119,6 +130,7 @@ function SessionRow({
   session,
   selected,
   now,
+  found,
   onSelect,
   onRenameSession,
   onDeleteSession,
@@ -169,8 +181,8 @@ function SessionRow({
   }
   const failReason = session?.status === "failed" && typeof session.last_reason === "string" ? session.last_reason.trim() : "";
   const status = statusLabel(session?.status ?? "finished");
-  // What the row does not say: the project of a row under "Now", else how and when it ended.
-  const hint = now !== undefined ? now.folder : failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session?.age_ms)}`;
+  // What the row does not say: the project of a row under "Now", else its state and age.
+  const hint = now !== undefined && now.side === "code" ? now.folder : failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session?.age_ms)}`;
   const turnId = now?.turnId ?? null;
   // The open session has its Stop in the message box.
   const canStop = turnId !== null && onStopTurn !== undefined && !selected;
@@ -198,6 +210,11 @@ function SessionRow({
           </span>
           {now !== undefined ? <span className={cx("sb-row__text", now.kind === "waiting" && "sb-row__text--waiting")}>{now.text}</span> : null}
         </span>
+        {found !== undefined ? (
+          <span className="sb-row__side">
+            <SideIcon side={found} label={found === "chat" ? "Chat" : "Code"} />
+          </span>
+        ) : null}
       </button>
       {canStop || canRename || canDelete ? (
         <span className="sb-row__actions">
@@ -248,12 +265,16 @@ function SessionRow({
 }
 
 /**
- * Sidebar: the way to Home, New session and Search, then "Now" (the sessions
- * that wait or run), the chats, then each project with its other sessions, and
- * at the bottom Consumption and Settings.
+ * Sidebar: the way to Home, the switch between Chat and Code, New and Search.
+ * Then the sessions of that side: the chats by day, or "Now" (the sessions that
+ * wait or run) and each project with its other sessions. At the bottom
+ * Consumption and Settings.
  */
 export function Sidebar({
   projects,
+  side,
+  waiting = NONE_WAIT,
+  onSide: changeSide,
   selectedId,
   search,
   onSearch,
@@ -283,18 +304,22 @@ export function Sidebar({
   searchOpen,
   onSearchOpenChange,
   liveTitles = NO_TITLES,
+  today,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
-  const filtered = projectList.filter((project) => project.chats !== true && (sessionsOf(project).length > 0 || search.length === 0));
-  const now = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, titles: liveTitles, search });
+  const filtered = onSide(projectList, "code").filter((project) => (sessionsOf(project).length > 0 || search.length === 0));
+  const live = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, titles: liveTitles, search });
+  const now = live.filter((row) => row.side === "code");
   const nowIds = new Set(now.map((row) => row.sessionId));
-  const chats = projectList.filter((project) => project.chats === true).flatMap(sessionsOf).filter((session) => !nowIds.has(session.id));
-  const [allChats, setAllChats] = React.useState(false);
-  // A search shows every hit.
-  const shownChats = allChats || search.trim().length > 0 ? chats : chats.slice(0, CHATS_SHOWN);
+  const liveChats = new Map(live.filter((row) => row.side === "chat").map((row) => [row.sessionId, row]));
+  const chats = onSide(projectList, "chat").flatMap(sessionsOf);
+  // A chat that runs and is not in the list yet stands first.
+  const unlisted = [...liveChats.values()].filter((row) => row.session === null);
+  const looking = search.trim().length > 0;
+  const codeShown = looking || side === "code";
+  const chatsShown = looking || side === "chat";
   const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(initialProjectRenamePath ?? null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
-  const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
   const [localSearchOpen, setLocalSearchOpen] = React.useState(false);
   const searching = (searchOpen ?? localSearchOpen) || search.length > 0;
   const setSearching = (open: boolean): void => {
@@ -318,6 +343,196 @@ export function Sidebar({
   };
   // One entry is the current one: a page, or the session.
   const isOpen = (id: string): boolean => page === null && id === selectedId;
+  const found = (kind: SessionKind): SessionKind | undefined => (looking ? kind : undefined);
+  const chatList = (
+    <>
+      {unlisted.length > 0 ? (
+        <ul className="sb-rows">
+          {unlisted.map((row) => (
+            <li key={row.sessionId}>
+              <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={null} selected={isOpen(row.sessionId)} now={row} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {chatDays(chats, today ?? Date.now()).map((group) => (
+        <section key={group.name} className="sb-now" aria-label={group.name}>
+          <h2 className="sb-now__title">{group.name}</h2>
+          <ul className="sb-rows">
+            {group.sessions.map((session) => (
+              <li key={session.id}>
+                <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} now={liveChats.get(session.id)} found={found("chat")} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+  const codeList = (
+    <>
+      {now.length > 0 ? (
+        <section className="sb-now" aria-label="Now">
+          <h2 className="sb-now__title">Now</h2>
+          <ul className="sb-rows">
+            {now.map((row) => (
+              <li key={row.sessionId}>
+                <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={row.session} selected={isOpen(row.sessionId)} now={row} found={found("code")} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {filtered.map((project, index) => {
+        const projectPath = project.workspace ?? project.id;
+        const projectDisplay = projectName(project);
+        const all = sessionsOf(project);
+        const rest = all.filter((session) => !nowIds.has(session.id));
+        const isEmpty = all.length === 0 && !runningViews.some((view) => view.workspace === projectPath);
+        // All its sessions stand under "Now": its name comes back with the
+        // first one that ends. A project with others inside it stays.
+        if (rest.length === 0 && !isEmpty && filtered[index + 1]?.depth !== 1) {
+          return null;
+        }
+        return (
+        <section
+          key={projectPath}
+          className={cx("project", project.depth === 1 && "project--nested", project.hidden === true && "project--hidden")}
+          aria-level={project.depth === 1 ? 2 : 1}
+        >
+          {projectRenamePath === projectPath ? (
+            <form
+              className="project__rename-form"
+              onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                if (projectRenameValue.trim().length > 0) {
+                  onRenameProject?.(projectPath, projectRenameValue);
+                }
+                setProjectRenamePath(null);
+              }}
+            >
+              <label className="sr-only" htmlFor={`project-rename-${projectPath}`}>
+                Rename project
+              </label>
+              <input
+                id={`project-rename-${projectPath}`}
+                type="text"
+                maxLength={80}
+                value={projectRenameValue}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => setProjectRenameValue(event.target.value)}
+                onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setProjectRenamePath(null);
+                  }
+                }}
+              />
+              <button type="submit" className="icon-button sb-action" aria-label="Save project name">
+                <IconCheck />
+              </button>
+              <button type="button" className="icon-button sb-action" aria-label="Cancel project rename" onClick={() => setProjectRenamePath(null)}>
+                <IconClose />
+              </button>
+            </form>
+          ) : (
+            <h2
+              className="project__title"
+              onClick={(event: React.MouseEvent<HTMLHeadingElement>) => {
+                const target = event.target as HTMLElement;
+                if (target.closest("button") !== null || onToggleProject === undefined) {
+                  return;
+                }
+                onToggleProject(projectPath);
+              }}
+              draggable={onMoveProject !== undefined}
+              onDragStart={(event: DragEvent) => {
+                const transfer = event.dataTransfer;
+                if (transfer === null) {
+                  return;
+                }
+                transfer.setData("text/plain", projectPath);
+                transfer.effectAllowed = "move";
+              }}
+              onDragOver={(event: DragEvent) => {
+                if (onMoveProject !== undefined) {
+                  event.preventDefault();
+                }
+              }}
+              onDrop={(event: DragEvent) => {
+                event.preventDefault();
+                const transfer = event.dataTransfer;
+                const source = transfer === null ? "" : transfer.getData("text/plain");
+                if (source.length > 0 && source !== projectPath) {
+                  onMoveProject?.(source, projectPath, event.altKey);
+                }
+              }}
+              title={onMoveProject !== undefined ? "Drag to reorder; Alt+drop to nest one level" : undefined}
+            >
+              <button
+                type="button"
+                className="project__collapse"
+                aria-expanded={!collapsedProjects.has(projectPath)}
+                aria-controls={`project-sessions-${projectPath}`}
+                aria-label={`${collapsedProjects.has(projectPath) ? "Expand" : "Collapse"} project ${projectDisplay}`}
+                onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
+                  event.stopPropagation();
+                  onToggleProject?.(projectPath);
+                }}
+              >
+                <span className="project__name">{projectDisplay}</span>
+                {collapsedProjects.has(projectPath) ? (
+                  <IconFolder size={14} className="project__icon" />
+                ) : (
+                  <IconFolderOpen size={14} className="project__icon project__icon--open" />
+                )}
+              </button>
+              {collapsedProjects.has(projectPath) &&
+              rest.some((session) => isOpen(session.id)) ? (
+                <span
+                  className="project__selected-marker"
+                  role="img"
+                  title="Contains the selected session"
+                  aria-label="Contains the selected session"
+                >
+                  <Glyph name="dot" size={12} className="sb-row__mark--active" />
+                </span>
+              ) : null}
+              {onRenameProject !== undefined ? (
+                <button
+                  type="button"
+                  className="icon-button sb-action project__action project__rename-button"
+                  aria-label={`Rename project ${projectDisplay}`}
+                  onClick={() => {
+                    setProjectRenamePath(projectPath);
+                    setProjectRenameValue(projectDisplay);
+                  }}
+                >
+                  <IconEdit />
+                </button>
+              ) : null}
+            </h2>
+          )}
+          {collapsedProjects.has(projectPath) ? null : rest.length === 0 ? (
+            isEmpty ? (
+              <p className="sb-note" id={`project-sessions-${projectPath}`}>
+                No sessions in this project yet.
+              </p>
+            ) : null
+          ) : (
+            <ul className="sb-rows" id={`project-sessions-${projectPath}`}>
+              {rest.map((session) => (
+                <li key={session.id}>
+                  <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} found={found("code")} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        );
+      })}
+    </>
+  );
+  const nothing = (!codeShown || now.length + filtered.length === 0) && (!chatsShown || chats.length + unlisted.length === 0);
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sb-brand">
@@ -344,10 +559,12 @@ export function Sidebar({
         </button>
       </div>
 
+      <SideSwitch side={side} waiting={waiting} onSide={changeSide} />
+
       <div className="sb-menu">
         <button type="button" className="sb-item" aria-current={page === "home" ? "page" : undefined} onClick={onNewSession}>
           <IconPlus />
-          <span className="sb-item__name">New session</span>
+          <span className="sb-item__name">{side === "chat" ? "New chat" : "New session"}</span>
           <kbd className="sb-item__key">{shortcut("N")}</kbd>
         </button>
         <button
@@ -391,189 +608,12 @@ export function Sidebar({
         ) : null}
       </div>
 
-      <nav className="sb-list" aria-label="Projects and sessions">
-        {now.length > 0 ? (
-          <section className="sb-now" aria-label="Now">
-            <h2 className="sb-now__title">Now</h2>
-            <ul className="sb-rows">
-              {now.map((row) => (
-                <li key={row.sessionId}>
-                  <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={row.session} selected={isOpen(row.sessionId)} now={row} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-        {chats.length > 0 ? (
-          <section className="sb-now" aria-label="Chats">
-            <h2 className="sb-now__title">Chats</h2>
-            <ul className="sb-rows">
-              {shownChats.map((session) => (
-                <li key={session.id}>
-                  <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} />
-                </li>
-              ))}
-            </ul>
-            {search.trim().length === 0 && chats.length > CHATS_SHOWN ? (
-              <button type="button" className="sb-more" aria-expanded={allChats} onClick={() => setAllChats(!allChats)}>
-                {allChats ? "Show fewer" : "Show all"}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
-        {filtered.length === 0 && now.length + chats.length > 0 ? null : projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
-          <p className="sb-empty">No sessions yet</p>
-        ) : filtered.length === 0 ? (
-          <p className="sb-empty">No sessions match {search}</p>
-        ) : (
-          filtered.map((project, index) => {
-            const projectPath = project.workspace ?? project.id;
-            const projectDisplay = projectName(project);
-            const all = sessionsOf(project);
-            const rest = all.filter((session) => !nowIds.has(session.id));
-            const isEmpty = all.length === 0 && !runningViews.some((view) => view.workspace === projectPath);
-            // All its sessions stand under "Now": its name comes back with the
-            // first one that ends. A project with others inside it stays.
-            if (rest.length === 0 && !isEmpty && filtered[index + 1]?.depth !== 1) {
-              return null;
-            }
-            return (
-            <section
-              key={projectPath}
-              className={cx("project", project.depth === 1 && "project--nested", project.hidden === true && "project--hidden")}
-              aria-level={project.depth === 1 ? 2 : 1}
-            >
-              {projectRenamePath === projectPath ? (
-                <form
-                  className="project__rename-form"
-                  onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-                    event.preventDefault();
-                    if (projectRenameValue.trim().length > 0) {
-                      onRenameProject?.(projectPath, projectRenameValue);
-                    }
-                    setProjectRenamePath(null);
-                  }}
-                >
-                  <label className="sr-only" htmlFor={`project-rename-${projectPath}`}>
-                    Rename project
-                  </label>
-                  <input
-                    id={`project-rename-${projectPath}`}
-                    type="text"
-                    maxLength={80}
-                    value={projectRenameValue}
-                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setProjectRenameValue(event.target.value)}
-                    onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
-                        setProjectRenamePath(null);
-                      }
-                    }}
-                  />
-                  <button type="submit" className="icon-button sb-action" aria-label="Save project name">
-                    <IconCheck />
-                  </button>
-                  <button type="button" className="icon-button sb-action" aria-label="Cancel project rename" onClick={() => setProjectRenamePath(null)}>
-                    <IconClose />
-                  </button>
-                </form>
-              ) : (
-                <h2
-                  className="project__title"
-                  onClick={(event: React.MouseEvent<HTMLHeadingElement>) => {
-                    const target = event.target as HTMLElement;
-                    if (target.closest("button") !== null || onToggleProject === undefined) {
-                      return;
-                    }
-                    onToggleProject(projectPath);
-                  }}
-                  draggable={onMoveProject !== undefined}
-                  onDragStart={(event: DragEvent) => {
-                    const transfer = event.dataTransfer;
-                    if (transfer === null) {
-                      return;
-                    }
-                    transfer.setData("text/plain", projectPath);
-                    transfer.effectAllowed = "move";
-                  }}
-                  onDragOver={(event: DragEvent) => {
-                    if (onMoveProject !== undefined) {
-                      event.preventDefault();
-                    }
-                  }}
-                  onDrop={(event: DragEvent) => {
-                    event.preventDefault();
-                    const transfer = event.dataTransfer;
-                    const source = transfer === null ? "" : transfer.getData("text/plain");
-                    if (source.length > 0 && source !== projectPath) {
-                      onMoveProject?.(source, projectPath, event.altKey);
-                    }
-                  }}
-                  title={onMoveProject !== undefined ? "Drag to reorder; Alt+drop to nest one level" : undefined}
-                >
-                  <button
-                    type="button"
-                    className="project__collapse"
-                    aria-expanded={!collapsedProjects.has(projectPath)}
-                    aria-controls={`project-sessions-${projectPath}`}
-                    aria-label={`${collapsedProjects.has(projectPath) ? "Expand" : "Collapse"} project ${projectDisplay}`}
-                    onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-                      event.stopPropagation();
-                      onToggleProject?.(projectPath);
-                    }}
-                  >
-                    <span className="project__name">{projectDisplay}</span>
-                    {collapsedProjects.has(projectPath) ? (
-                      <IconFolder size={14} className="project__icon" />
-                    ) : (
-                      <IconFolderOpen size={14} className="project__icon project__icon--open" />
-                    )}
-                  </button>
-                  {collapsedProjects.has(projectPath) &&
-                  rest.some((session) => isOpen(session.id)) ? (
-                    <span
-                      className="project__selected-marker"
-                      role="img"
-                      title="Contains the selected session"
-                      aria-label="Contains the selected session"
-                    >
-                      <Glyph name="dot" size={12} className="sb-row__mark--active" />
-                    </span>
-                  ) : null}
-                  {onRenameProject !== undefined ? (
-                    <button
-                      type="button"
-                      className="icon-button sb-action project__action project__rename-button"
-                      aria-label={`Rename project ${projectDisplay}`}
-                      onClick={() => {
-                        setProjectRenamePath(projectPath);
-                        setProjectRenameValue(projectDisplay);
-                      }}
-                    >
-                      <IconEdit />
-                    </button>
-                  ) : null}
-                </h2>
-              )}
-              {collapsedProjects.has(projectPath) ? null : rest.length === 0 ? (
-                isEmpty ? (
-                  <p className="sb-note" id={`project-sessions-${projectPath}`}>
-                    No sessions in this project yet.
-                  </p>
-                ) : null
-              ) : (
-                <ul className="sb-rows" id={`project-sessions-${projectPath}`}>
-                  {rest.map((session) => (
-                    <li key={session.id}>
-                      <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            );
-          })
-        )}
+      {/* The key makes the list of the other side a new one, which comes in from its side. */}
+      <nav key={looking ? "found" : side} className={`sb-list sb-list--${looking ? "found" : side}`} aria-label={looking ? "Found" : side === "chat" ? "Chats" : "Projects and sessions"}>
+        {looking && side === "chat" ? chatList : null}
+        {codeShown ? codeList : null}
+        {chatsShown && !(looking && side === "chat") ? chatList : null}
+        {nothing ? <p className="sb-empty">{looking ? `No sessions match ${search.trim()}` : side === "chat" ? "No chats yet" : "No sessions yet"}</p> : null}
       </nav>
 
       <footer className="sb-foot">
