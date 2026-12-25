@@ -95,7 +95,10 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
-	r.lastReason, r.lastOutcome = "", ""
+	r.lastReason, r.lastOutcome, r.lastStart = "", "", nil
+	if req.StartApp {
+		return r.runStartApp(ctx, req, cwd)
+	}
 	// The next turn of a session decides about the work that waits to come back.
 	waits := takeHeld(heldKey(cmp.Or(req.SessionID, req.ResumeSession), cwd))
 	wanted := waits != nil && waits.cwd == cwd && (req.BringBack || req.Intent == "" && IsContinue(req.Text))
@@ -125,14 +128,14 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if r.FastClient != nil {
 		r.FastClient.SetTraceIdentity(r.Profile.Name, r.Profile.FastModelID())
 	}
-	setReasoningHeadroom(r.Client, r.Profile, r.Profile.Roles.Main)
-	setReasoningHeadroom(r.FastClient, r.Profile, r.Profile.Roles.Fast)
+	setLiveOptions(r.Client, r.Profile, r.Profile.Roles.Main)
+	setLiveOptions(r.FastClient, r.Profile, r.Profile.Roles.Fast)
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}
 	// An identity question is answered from the configured model facts: it makes
 	// no model call, so it needs no client and no remote confirmation.
-	if identityFloor(req.Text) {
+	if identityFloor(req.Text) && len(req.Pictures) == 0 {
 		mem := r.mem()
 		projectID := UpsertProject(ctx, mem, cwd)
 		return r.answerIdentityTurn(ctx, req, cwd, mem, projectID)
@@ -162,6 +165,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		return Result{ExitCode: 2}
 	}
 	if !req.BringBack {
+		var perr error
+		if text, perr = r.takePictures(cwd, &req, text); perr != nil {
+			fmt.Fprintln(r.errw(), "konsolai:", perr)
+			endPrecreatedSession(ctx, r.mem(), req.SessionID, 2)
+			return Result{SessionID: req.SessionID, ExitCode: 2}
+		}
 		expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
 		if len(atts) > 0 {
 			r.printAttachments(atts)
@@ -225,6 +234,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	defer closeConf()
 
 	cands := FindCandidates(ctx, mem, r.Profile, projectID, cwd)
+	defer r.sayPictures(ctx, mem, req, cwd, cands)()
 	routerCands := ToIntentCandidates(cands)
 	if req.New || req.ResumeSession != "" || req.SessionID != "" {
 		routerCands = nil
@@ -267,7 +277,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if !continued {
 		var routeErr error
 		routedBy := r.RouterSource
-		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+		routed := llm.Message{Content: req.Text, Pictures: req.Pictures}.Text()
+		dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 		// The fast model is optional and only serves cheap steps: when it fails
 		// for any reason (dead host, timeout, 5xx, broken tool-call JSON, empty or
 		// unparsable output) the step is retried once on main. Only the trace
@@ -277,7 +288,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 				traceFastFallback("router", routeErr)
 				routeClient = mainClient
 				r.RouterSource = "main"
-				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, req.Text, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
+				dec, routeErr = DecideIntentFloorWithError(ctx, routeClient, req.Intent, routed, req.New, routerCands, inRepo, r.Profile.Router.ActionVerbs, r.Profile.Router.Targets, prevCtx, mcpRouterLines(r.Profile))
 			}
 		}
 		if routeErr != nil && llm.IsDeadHostError(routeErr) {
@@ -357,6 +368,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage {
 		history = historyWithoutTrailingUser(history)
 	}
+	if dec.Reason == "continue" {
+		// Before the arguments of older calls are shortened.
+		req.plan.stopped, _ = agent.StoppedPlan(history)
+		req.plan.agreed = agent.AgreedPlan(history)
+	}
 	r.setStatSession(sessionID)
 	if req.UpdateRouting {
 		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
@@ -387,6 +403,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 			r.printContinue(picked.Title)
 		}
 	}
+	if dec.Reason == "continue" && len(history) == 0 && r.stoppedPlan != "" {
+		// Without a stored history only this runner knows what was asked.
+		history = agent.StoppedAtPlan(r.stoppedRequest, r.stoppedPlan)
+		req.plan.stopped = r.stoppedPlan
+	}
 	if dec.Intent != intent.Answer && dec.Intent != intent.Lookup {
 		r.emitBadge(req, string(dec.Intent), false)
 	}
@@ -405,6 +426,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
 	}
 	r.setStatSession(sessionID)
+	if !req.ReuseUserMessage {
+		r.savePictures(sessionID, req.Pictures)
+	}
 	// One shared ownership rule for the REPL, one-shot and web entries: the
 	// process that works on a session records its identity on the row, and a
 	// running turn keeps its activity fresh for the startup cleanup.
@@ -428,11 +452,18 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
+	if client.ReadsPictures() {
+		history = loadPictures(sessionID, history, client.ContextWindow())
+	}
 	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, store, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
 	if tap.answer != "" {
 		answer = tap.answer
 	}
 	r.LastWindow = client.ContextWindow()
+	r.stoppedPlan, _ = agent.StoppedPlan(tap.msgs)
+	if req.plan.stopped == "" || r.stoppedRequest == "" {
+		r.stoppedRequest = spoken // else the request is that of the turn before
+	}
 	if usedMain && ptok > 0 {
 		r.LastPromptTokens = ptok
 	}
@@ -454,7 +485,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	if code == 0 && answer != "" && r.Ingest != nil && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup || dec.Intent == intent.Act || dec.Intent == intent.Build) {
 		title := session.AutoTitle(req.Text)
-		r.Ingest.EnqueueTurn(projectID, req.Text, answer, sessionID, title, 0)
+		r.Ingest.EnqueueTurn(projectID, llm.Message{Content: req.Text, Pictures: req.Pictures}.Text(), answer, sessionID, title, 0)
 	}
 	if mem.Service() == nil && !mem.InMemory() {
 		title := session.AutoTitle(req.Text)
@@ -473,7 +504,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		})
 	}
 	return Result{
-		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Outcome: r.lastOutcome, Answer: answer,
+		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Outcome: r.lastOutcome, Start: r.lastStart, Answer: answer,
 		PromptTokens: ptok, Window: r.LastWindow,
 	}
 }
@@ -589,7 +620,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		answerClient := client
 		answerRole := "main"
 		// The low preset keeps answers on the main model.
-		if !plan.mainOnly {
+		if !plan.mainOnly && !needsMain(req, history) {
 			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
 				answerClient = fc
 				answerRole = "fast"
@@ -700,6 +731,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			r.warnLine("no sandbox here: " + box.Reason + "; every command asks")
 		}
 		reg := r.Tools
+		starts := r.startsApps(req, dec, confirmer)
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
@@ -717,10 +749,12 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Config:              r.Config,
 			Scratch:             scratch,
 			Box:                 box,
+			StartApps:           starts,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
 		}
+		opts.StartApps = false // the options go to the agents next, which start no app
 		reg = registryForRAG(reg, r.Profile.RAGEnabled())
 		var mcpOffered []string
 		var mcpTools []tools.Tool
@@ -815,8 +849,10 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Guard:             sg,
 			NamedRoots:        extras,
 			StoredTask:        storedText,
+			Pictures:          req.Pictures,
 			CallTrace:         r.callTrace(),
 			Box:               box,
+			Apps:              r.Apps,
 			Yes:               req.Yes && !req.Attended,
 			Plan:              &agent.PlanWatch{},
 		}
@@ -881,8 +917,14 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if note := tools.MCPUnloadedNote(mcpUnloaded); note != "" {
 			sys += "\n" + note
 		}
+		if starts {
+			cfg.Prompt = tools.WithStartCommand(cfg.Prompt)
+		}
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
+			if r.Profile.Auto() {
+				autoConfig(ctx, &cfg, root, req.plan)
+			}
 			cfg.CanUndo = mem.Store() != nil
 			// On a page without a history nothing says whose work it is.
 			if cfg.AfterStop = afterStop; afterStop != nil && (sessionID != "" || !req.FullHistory) {
@@ -931,6 +973,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			err = agent.ErrNothingChanged
 		}
 		recordFlow(ctx, cfg, *dec, err)
+		r.lastStart = startOf(cfg, err)
 		if tryFirst {
 			r.lastOutcome = cfg.Stats.Outcome
 		}
@@ -1104,8 +1147,8 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 	if rec == nil {
 		rec = agent.NopRecorder{}
 	}
-	system := llm.Message{Role: llm.RoleSystem, Content: answerSystem(extra, snap)}
-	user := llm.Message{Role: llm.RoleUser, Content: query}
+	system := llm.Message{Role: llm.RoleSystem, Content: agent.WithPictureRule(answerSystem(extra, snap), req.Pictures, history)}
+	user := llm.Message{Role: llm.RoleUser, Content: query, Pictures: req.Pictures}
 	storedUser := user
 	if strings.TrimSpace(storedText) != "" {
 		storedUser.Content = storedText
