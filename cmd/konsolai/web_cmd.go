@@ -270,7 +270,8 @@ func runWebCommand(args []string) int {
 					return webModelRows(cfg)
 				},
 			},
-			Sandbox: sandboxInfo.Label,
+			Sandbox:   sandboxInfo.Label,
+			SandboxOn: sandboxInfo.On,
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()
