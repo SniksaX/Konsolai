@@ -346,7 +346,7 @@ type Stats struct {
 func Builtin() Config {
 	c := Config{Name: builtinProfile}
 	ApplyKeyDefaults(&c)
-	c.Agent.flowSet = false
+	c.Agent.flowSet, c.Agents.modeSet = false, false
 	c.Models = map[string]Model{
 		"default": {
 			Endpoint: "http://localhost:8000/v1",
