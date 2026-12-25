@@ -28,6 +28,10 @@
 - Pictures in a message: up to 6 PNG, JPEG, GIF or WebP files of at most 8 MB, on the page (button, paste or drop) or as `@shot.png`. The page scales them down and removes the place and camera data of photos. Retry sends them again, and they are deleted with the session. Database migration 0023 adds `messages.attachments`.
 - `vision` for a model, in the config, `/set model vision` and the settings page. A model that cannot read pictures refuses them before anything is sent; the page offers one that can, and the terminal names one.
 - Start the app that a turn built. The model can ask for it, and the page has the button Start it. You are asked every time, with the command, the folder and the port. A line above the message box has the address, the output and Stop; `/apps` and `/apps stop` do it in the terminal. The app ends with Konsolai.
+- Web search: the model can search the web with `web_search`, with Exa (no key needed) or your own SearXNG server. Konsolai asks once before the words of a search leave the machine; a SearXNG server in your private network does not ask. The page shows each search as a step with its words, and `2 searches` for a turn that did nothing else.
+- `tools.web.search: exa|searxng|off` and `tools.web.searxng_url`, also in `/set web` and the settings page. `/set web key` stores an optional Exa key.
+- Chats without a folder: choose Chat on Home and ask. A chat belongs to no project. It can search the web, open pages and recall your own facts and other chats, and it has no files, commands or MCP servers. Chats have their own group in the sidebar and in Consumption. "Open in a folder" turns one into a session there with all its messages (`POST /api/sessions/{id}/open-folder`). The terminal lists chats as `chat` and can resume them. Database migration 0024 adds `sessions.kind`.
+- The output of a build is one line in the last question, such as "client/dist, 3 files, made by npm run build", and is not counted on the Changes tab. The same yes keeps it. Files in it that can run code later, links and hidden characters are still named one by one. A coverage report is left out.
 
 ### Changed
 - Web page: each fact and each button has one place. The side column "Details" is gone, with its stages, plan list and places; so are the "More actions" menu, the running list, Stop and the agents in the header, the lists of files and commands under a turn, and the footer with tokens and speed. New session, Consumption and Settings are in the sidebar; Stop is in the message box, or in the row of another session. A file opened from a link still stands at the right side.
@@ -47,6 +51,9 @@
 - A title made from the first message ends after a whole word.
 - Web page: Regenerate and Retry use the model that is chosen in the message box.
 - Web page: the text of a failed send no longer appears in the box of another session.
+- **Scouts are on by default** (`agents.enabled: true`): the model can send read-only helpers to search several places at once. They use tokens of their own. `/set agents off` turns them off, and a value in your config wins. Low effort and models with a context window below 16384 tokens get none.
+- A turn may start 4 scouts (`agents.max_per_turn`, it was 3), and a scout may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
+- Web page: the scouts of one call are one step, "2 scouts read the code". A click opens their own view, where you stop and rename them.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
@@ -102,6 +109,13 @@
 - Web page: a note on a line in Changes keeps its text when the question is answered or comes back.
 - Web page: a turn that failed no longer shows a generated list of its steps under the reason why it ended.
 - Stopping two turns in one terminal session no longer ends Konsolai.
+- With scouts on, a remote server was asked for its slots before you had agreed to use it.
+- Stop and Ctrl+C end running scouts and a wait for them.
+- A lookup that turned into a change lost the scout tools.
+- A scout whose token budget is used up writes its report in one last call. It was cut off without one, so the main model did the work again.
+- The main model gets the whole report of a scout that it started with `agent_spawn`, not the first 500 bytes.
+- Web page: the view of a finished scout no longer shows the open question of the chat with buttons that do nothing, and it shows the task without the notes about the machine.
+- Web page: the question about a remote model names the host under "What leaves this machine".
 
 ## v0.9.0
 
