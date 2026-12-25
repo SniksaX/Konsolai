@@ -16,6 +16,94 @@
   color: var(--warn);
 }
 
+.composer-line--action {
+  align-items: center;
+}
+
+.composer-line--action .button {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The app of the project, above the box. */
+.app-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  margin: 0 0 8px;
+  padding: 4px 6px 4px 16px;
+  background: var(--panel-2);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.app-bar__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--muted);
+  border-radius: 2px;
+}
+
+.app-bar--running .app-bar__dot {
+  background: var(--ok);
+}
+
+.app-bar--starting .app-bar__dot {
+  background: var(--accent);
+}
+
+.app-bar__text {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.app-bar__actions {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}
+
+.app-bar__link,
+.app-bar__address {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.app-bar__link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.app-output {
+  max-height: 50vh;
+  margin: 0;
+  padding: 10px 14px;
+  overflow-y: auto;
+  color: var(--heading);
+  background: var(--well);
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-output__command,
+.app-output__note {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
 .composer {
   position: relative;
   min-width: 0;
@@ -44,6 +132,68 @@
 .composer__text::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+
+/* A file is held over the box. */
+.composer--drop {
+  outline: 2px solid var(--accent);
+}
+
+.composer__pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 0;
+  padding: 12px 14px 6px;
+  list-style: none;
+}
+
+.composer__pictures li {
+  position: relative;
+}
+
+.composer__remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--bg);
+  background: var(--text);
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.composer__file {
+  display: none;
+}
+
+.composer__picture {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.composer__picture:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.composer__picture:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 .composer__mentions {
