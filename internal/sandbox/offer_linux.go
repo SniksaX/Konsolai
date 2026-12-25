@@ -37,7 +37,7 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	if err != nil {
 		return p, err
 	}
-	files = sorted.keep(files)
+	files = sorted.keep(ctx, files)
 	all, err := l.wholeFolders(ctx, files)
 	if err != nil {
 		return p, err
