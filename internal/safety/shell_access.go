@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -202,12 +203,46 @@ var folderFlags = map[string]string{
 // NeedsNetwork reports whether a program of cmd downloads. It only saves a
 // failed try: the sandbox decides nothing on it.
 func NeedsNetwork(cmd string) bool {
+	own := CallsOwnServer(cmd)
 	for _, seg := range SplitSegments(cmd) {
-		if networkPrograms[SegmentBinary(seg)] || downloads(strings.Fields(seg)) {
+		// The sandbox has a localhost of its own.
+		if networkPrograms[SegmentBinary(seg)] && !(own && callsLocalhost(seg)) || downloads(strings.Fields(seg)) {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	// reBackground finds the & that leaves a program running, not && or 2>&1.
+	reBackground = regexp.MustCompile(`[^&<>]&(?:[\s)]|$)`)
+	reLocalhost  = regexp.MustCompile(`^(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?:[:/?]|$)`)
+)
+
+// CallsOwnServer reports a command that starts a program in the background and
+// calls localhost: it checks a server that it started itself.
+func CallsOwnServer(cmd string) bool {
+	return reBackground.MatchString(cmd) && slices.ContainsFunc(SplitSegments(cmd), callsLocalhost)
+}
+
+// callsLocalhost reports curl or wget with an address on localhost and no other
+// one, also after a word such as do or !.
+func callsLocalhost(seg string) bool {
+	words := strings.Fields(seg)
+	at := slices.IndexFunc(words, func(w string) bool { return w == "curl" || w == "wget" })
+	if at < 0 {
+		return false
+	}
+	local := false
+	for _, w := range words[at:] {
+		w = strings.Trim(w, `"'`)
+		if reLocalhost.MatchString(w) {
+			local = true
+		} else if strings.Contains(w, "://") {
+			return false
+		}
+	}
+	return local
 }
 
 // downloads reports a package manager with a subcommand that downloads. words
