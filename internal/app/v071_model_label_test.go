@@ -45,9 +45,10 @@ func newV071LabelFixture(t *testing.T) *v071LabelFixture {
 	fx.o.Client = goodClient
 	fx.o.FastClient = fastClient
 	fx.o.MCPRuntime = nil
+	fx.o.Config = nil // the settings of this test are the profile above
 	// The entry's ModelClient builds a client from a CONFIG MODEL NAME, exactly
 	// like cmd/konsolai/web_cmd.go.
-	fx.o.ModelClient = func(name string) (*llm.Client, error) {
+	fx.o.ModelClient = func(_ config.Profile, name string, _ bool) (*llm.Client, error) {
 		fx.built = append(fx.built, name)
 		m, ok := prof.Models[name]
 		if !ok {
