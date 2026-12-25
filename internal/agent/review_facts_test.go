@@ -40,9 +40,11 @@ func fullProposal() (*carry, proposal) {
 			},
 			Mark: "now",
 		},
-		offers:  []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script},
-		built:   []sandbox.Built{{Folder: "client/dist", Files: []string{page.Path, script.Path}, Command: "npm run build"}},
-		folders: []sandbox.Entry{{Path: "build", Files: 77}},
+		offers: []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script},
+		built: []sandbox.Built{{Folder: "client/dist", Files: []string{page.Path, script.Path}, Command: "npm run build"},
+			{Folder: "web/out", Files: []string{"web/out/b.js"}, Command: "make web", Ignored: true, Diff: "diff --git a/web/out/b.js b/web/out/b.js\n+ignored\n"}},
+		folders: []sandbox.Entry{{Path: "build", Files: 77}, {Path: "web/out", Files: 2, Built: &sandbox.Built{}}},
+		odd:     []sandbox.Held{held("web/out/tool", "new file mode 100755\n"+diff)},
 		out:     []sandbox.Refusal{{Path: ".npmrc", Reason: "you did not approve it"}},
 		noOthers: []sandbox.Package{
 			{Path: "node_modules/leftpad", Files: 4, Why: "you did not approve it too"}, {Path: "node_modules/rightpad", Files: 5, Why: "you did not approve it too"},
@@ -100,7 +102,7 @@ func TestReviewHasEveryFact(t *testing.T) {
 		}
 	}
 	// The other way round, the parts of the text did not get lost.
-	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output:\n  client/dist, 2 files, made by npm run build", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
+	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output:\n  client/dist, 2 files, made by npm run build\n  web/out, 1 file, made by make web, git ignores it\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
 		"Among them: ", "Not kept in any case:", "Links to other packages", "Commands of this turn", "With network or outside", "and 6 more"} {
 		if !strings.Contains(full.Detail, want) {
 			t.Errorf("no %q in\n%s", want, full.Detail)
@@ -111,13 +113,13 @@ func TestReviewHasEveryFact(t *testing.T) {
 		t.Errorf("%d commands", n)
 	}
 	for _, f := range r.Files {
-		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "build/"
+		wantYes := f.Path == "package.json" || f.Path == "long.txt" || f.Path == "run.sh" || f.Path == "latest" || f.Path == "old.txt" || f.Path == "build/" || f.Path == "web/out/tool"
 		if wantYes != (f.Approved || f.Hidden != "") && f.Path != ".envrc" {
 			t.Errorf("%+v", f)
 		}
 	}
 	// The files of build output are no changed files, and each one can be opened.
-	if len(r.Built) != 1 || r.Built[0].Files != 2 || !slices.Contains(r.Built[0].Names, "client/dist/app.js") || !strings.Contains(r.BuiltDiff, "+script") ||
+	if len(r.Built) != 2 || r.Built[0].Files != 2 || r.Built[0].Ignored || !r.Built[1].Ignored || !strings.Contains(r.BuiltDiff, "+ignored") || !slices.Contains(r.Built[0].Names, "client/dist/app.js") || !strings.Contains(r.BuiltDiff, "+script") ||
 		strings.Contains(full.Diff+full.Title, "client/dist") || slices.ContainsFunc(r.Files, func(f interaction.ReviewFile) bool { return strings.HasPrefix(f.Path, "client/") }) {
 		t.Errorf("built %+v, files %+v\n%s", r.Built, r.Files, full.Diff)
 	}
