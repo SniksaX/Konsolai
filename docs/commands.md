@@ -13,7 +13,7 @@ The request is one argument. `new` closes resumable sessions so the next request
 
 `!ls` runs that line in `bash` in the working directory. `/cmd` toggles shell mode (`exit` or `/cmd` leaves it). Commands from that mode are attached as context on the next model request.
 
-`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. The terminal sends a picture as it is, with the place and camera data of a photo.
+`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. Its place, camera and text data are removed before it is stored or sent.
 
 A paste of at least `ui.paste_chip_lines` lines (default 11) or `ui.paste_chip_chars` characters (default 1000) is shown as `[pasted #N · L lines]` and expanded before the turn.
 
@@ -121,21 +121,21 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 
 From the shell the same commands are `konsolai /history` and so on. The bare words `history`, `undo`, `facts`, `prune`, `remember`, and `forget` dispatch the same code and print `note: use /<name>`.
 
-## Scouts
+## Sub-agents
 
-- `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout has a name, also for stored runs, and a running scout's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's scout row.
-- `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. A finished scout's name is stored with its run; the id stays the key in frames, storage and the stop route.
-- Stop one running scout from the view of the scouts on the web page; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
+- `/agents` lists the sub-agents (`agents.mode`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the sub-agents of the latest turn of the most recent session. Under the table it says why the turn had them. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a sub-agent has a name, also for stored runs, and a running sub-agent's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's sub-agent row.
+- `/agents rename <id> <name>` (v0.9.0) renames one sub-agent of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another sub-agent's id. A finished sub-agent's name is stored with its run; the id stays the key in frames, storage and the stop route.
+- Stop one running sub-agent from the view of the sub-agents on the web page; the main agent and the other sub-agents go on. In the terminal, Ctrl+C stops the whole turn, sub-agents included.
 
 ## Effort
 
 v0.9.0 effort presets: how hard a turn works.
 
-| preset | model | thinking | step limit | scout token budget | scouts |
+| preset | model | thinking | step limit | sub-agent token budget | sub-agents |
 | --- | --- | --- | --- | --- | --- |
 | `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (50000) | not offered |
-| `medium` | as before presets | as configured | as configured | `agents.token_budget` (100000) | with `agents.enabled` |
-| `max` | as configured | on | doubled | double `agents.token_budget` (200000) | with `agents.enabled` |
+| `medium` | as before presets | as configured | as configured | `agents.token_budget` (100000) | as `agents.mode` says |
+| `max` | as configured | on | doubled | double `agents.token_budget` (200000) | as `agents.mode` says |
 
 - `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
 - `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
@@ -201,7 +201,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /remember | fact | Store a fact |
 | /facts | | List remembered facts |
 | /effort | [preset] | Set the effort of the next turn |
-| /agents | | List the read-only scouts of the last turn |
+| /agents | | List the sub-agents of the last turn |
 | /apps | [action] [id] | List the apps that Konsolai started, or stop one |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
@@ -211,4 +211,4 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /pdf | [file] | Render the last answer to a PDF |
 | /explain | | Explain the last failed shell command (set PROMPT_COMMAND="history -a") |
 
-`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns and of their scouts, in every profile. A scout counts in the tokens, not as a turn. Consumption on the web page covers one profile only, so the two can differ. Cached tokens are known only for calls that Konsolai stored with an answer.
+`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns and of their sub-agents, in every profile. A sub-agent counts in the tokens, not as a turn. Consumption on the web page covers one profile only, so the two can differ. Cached tokens are known only for calls that Konsolai stored with an answer.
