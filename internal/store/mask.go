@@ -28,8 +28,21 @@ func MaskMessage(m Message) Message {
 	return m
 }
 
+// storedDecision is the word that the decision column accepts. It has none of
+// its own for the question about a file written in the same turn.
+func storedDecision(decision string) string {
+	switch decision {
+	case "run_written_approved":
+		return "approved"
+	case "run_written_rejected":
+		return "rejected"
+	}
+	return decision
+}
+
 // MaskAction returns the action row to keep and its longer full output.
 func MaskAction(a ActionIn) (row ActionRow, fullOutput string, err error) {
+	a.Decision = storedDecision(a.Decision)
 	args := a.Args
 	if len(args) == 0 {
 		args = []byte("{}")
@@ -51,6 +64,7 @@ func MaskAction(a ActionIn) (row ActionRow, fullOutput string, err error) {
 		RejectReason: redact.String(a.RejectReason), IsError: a.IsError,
 		Output: clipString(redact.String(a.Output), maxOutput), Meta: redact.String(a.Meta),
 		DurationMS: int64(a.Duration / time.Millisecond), ToolCallID: a.ToolCallID, ExitCode: a.ExitCode,
+		Place: a.Place,
 	}
 	if !a.StartedAt.IsZero() {
 		started := a.StartedAt.UTC()
@@ -64,7 +78,7 @@ func MaskAction(a ActionIn) (row ActionRow, fullOutput string, err error) {
 		case strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") && (a.ExitCode == nil || *a.ExitCode < 0):
 			code := 124
 			row.ExitCode = &code
-		case a.ExitCode == nil && (a.Decision == "auto" || a.Decision == "approved" || a.Decision == "approved_all"):
+		case a.ExitCode == nil && a.Meta != StoppedMeta && (a.Decision == "auto" || a.Decision == "approved" || a.Decision == "approved_all"):
 			code := 127
 			row.ExitCode = &code
 		}
