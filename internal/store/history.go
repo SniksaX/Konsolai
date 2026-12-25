@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 // ErrSessionNotFound is the history not-found sentinel: the id is unknown, is
@@ -84,6 +86,7 @@ func (s *Store) DeleteSessionHistory(ctx context.Context, profile, id string) (H
 	if err := tx.Commit(ctx); err != nil {
 		return HistoryCounts{}, fmt.Errorf("store: delete session: commit: %w", err)
 	}
+	deletePictures(sessionID)
 	return counts, nil
 }
 
@@ -200,7 +203,18 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	if err := tx.Commit(ctx); err != nil {
 		return HistoryCounts{}, fmt.Errorf("store: clear sessions: commit: %w", err)
 	}
+	deletePictures(ids...)
 	return counts, nil
+}
+
+// deletePictures removes the picture files of deleted sessions. The rows are
+// gone already, so a failure is only logged.
+func deletePictures(ids ...string) {
+	for _, id := range ids {
+		if err := pictures.Delete(id); err != nil {
+			trace.Error("store", "delete pictures", "session", id, "error", err)
+		}
+	}
 }
 
 // RenameSessionTitle updates only the title of one session of the profile and
