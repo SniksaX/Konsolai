@@ -196,6 +196,17 @@ test("saving a model sends its prices, and null for a cached price that is not s
   ]);
 });
 
+test("vision of a model: yes, no, or not set", async () => {
+  const read = (part: Record<string, unknown>): unknown => readConfigModels({ models: [{ name: "a", ...part }] })?.models[0]?.vision;
+  assert.deepEqual([read({ vision: true }), read({ vision: false }), read({ vision: null }), read({})], [true, false, undefined, undefined]);
+  const client = fakeModelClient();
+  const model = { name: "B", model: "b-model", endpoint: "", remote: true, key_set: true, roles: [] };
+  for (const vision of [true, false, undefined]) {
+    await saveModelAndReload(client, { ...model, vision });
+  }
+  assert.deepEqual(client.state.updates.map(({ patch }) => patch["vision"]), [true, false, null]);
+});
+
 test("Q18 deleting a model reloads instead of patching the stale local row", async () => {
   const client = fakeModelClient();
   const fresh = await reloadModels(client);
