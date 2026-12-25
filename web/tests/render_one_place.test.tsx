@@ -127,6 +127,8 @@ function parts({ session = ENDED, live, views = [], question = null, tab = "chat
   const active = live !== undefined && live.turn !== null;
   const plain = (element: React.ReactElement): string => renderToString(element).replaceAll("<!-- -->", "");
   const side = plain(React.createElement(Sidebar, {
+    side: "code",
+    onSide: () => undefined,
     projects: [{ id: "/w/shop", name: "shop", path: "/w/shop", sessions: [row("s1", "Add tests for slug"), row("s2", "Explain the retry")] }],
     selectedId: session === DRAFT ? null : "s1", search: "", page: session === DRAFT ? "home" : null, runningViews: views,
     onSearch: nothing, onSelect: nothing, onNewSession: nothing, onClose: nothing, onOpenHome: nothing, onOpenUsage: nothing, onOpenSettings: nothing,
