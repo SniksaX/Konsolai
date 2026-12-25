@@ -107,6 +107,16 @@ export function IconFile({ size = 15, className }: IconProps): React.ReactElemen
   );
 }
 
+export function IconPicture({ size = 17, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...svgProps(size, className)}>
+      <rect x="3" y="3.75" width="18" height="16.5" rx="2.4" />
+      <circle cx="8.4" cy="9" r="1.65" />
+      <path d="m3.9 18 5.4-5.1 3.3 3 3-2.85 4.5 4.35" />
+    </svg>
+  );
+}
+
 export function IconFolder({ size = 15, className }: IconProps): React.ReactElement {
   return (
     <svg {...svgProps(size, className)}>
