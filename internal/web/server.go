@@ -20,8 +20,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/trace"
@@ -85,6 +88,12 @@ type TurnRequest struct {
 	// BringBack opens the question about the changes that were not kept again.
 	// Only its route sets it.
 	BringBack bool `json:"-"`
+	// StartApp asks about the start command of the last turn. Only its route sets
+	// it.
+	StartApp bool `json:"-"`
+	// Pictures belong to the message. The regenerate route names them without
+	// their bytes.
+	Pictures []llm.Picture `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
@@ -97,6 +106,8 @@ type Model struct {
 	Model  string `json:"model"`
 	Remote bool   `json:"remote"`
 	Status string `json:"status"`
+	// Vision says that the model can read pictures.
+	Vision bool `json:"vision"`
 }
 
 // Options configures the local server. Sessions is the session service; a nil
@@ -173,6 +184,10 @@ type Options struct {
 	// SandboxOn says that they run in the sandbox. While both have nothing to
 	// say, the check is not done yet. It must not block either.
 	SandboxOn func() bool
+
+	// Apps are the apps of this process. Serve ends them with the server. nil
+	// starts none.
+	Apps *apps.Manager
 
 	// Setup is the first-run setup screen. Nil never offers it.
 	Setup *SetupOptions
@@ -291,7 +306,7 @@ func quietPoll(method, path string, status int) bool {
 	if method != http.MethodGet || status >= 400 {
 		return false
 	}
-	return path == "/api/turns/active" || path == "/api/status"
+	return path == "/api/turns/active" || path == "/api/status" || path == "/api/apps"
 }
 
 // traceStatusWriter records the response status for the HTTP trace line.
@@ -394,7 +409,11 @@ func (s *Server) security(next http.Handler) http.Handler {
 			return
 		}
 		if !isSafeMethod(r.Method) {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			limit := int64(maxBodyBytes)
+			if isTurnForm(r) {
+				limit = pictureBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -571,7 +590,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 		return
 	}
-	models := append([]Model{}, s.modelRows()...)
+	models := s.modelRows()
 	payload := map[string]any{
 		"version": Version, "app": s.opts.Version, "cwd": s.opts.CWD, "history": s.opts.History,
 		"models": models, "approval": s.opts.Approval,
@@ -599,16 +618,17 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 // model keeps its last known row and is re-probed in the background.
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	src, models := s.statusSrc, s.models
+	src := s.statusSrc
 	s.mu.Unlock()
-	src.serveHTTP(w, r, models, s.addSandbox)
+	src.serveHTTP(w, r, s.modelRows(), s.addSandbox)
 }
 
 // modelRows is the current model list. The slice is replaced, never edited.
 func (s *Server) modelRows() []Model {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.models
+	models := s.models
+	s.mu.Unlock()
+	return s.liveVision(models)
 }
 
 // setModels replaces the model list and forgets the old probe results.
@@ -730,6 +750,8 @@ type messageJSON struct {
 	ToolCalls  json.RawMessage `json:"tool_calls"`
 	ToolCallID string          `json:"tool_call_id"`
 	CWD        string          `json:"cwd"`
+	// Attachments describes the pictures of a user message.
+	Attachments []pictures.Info `json:"attachments,omitempty"`
 	// A tool result is capped in the API view only; the stored row is untouched.
 	ContentTruncated bool `json:"content_truncated"`
 	ContentBytes     int  `json:"content_bytes"`
@@ -957,7 +979,7 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 			kind, lane = "TOOL", "tools"
 		}
 		events = append(events, trajectoryEvent{ID: "m" + strconv.Itoa(m.Seq), Kind: kind, Lane: lane,
-			Summary: m.Content, Detail: m.Content})
+			Summary: m.Content, Detail: withPictures(m)})
 	}
 	for _, a := range acts {
 		out := a.Output
