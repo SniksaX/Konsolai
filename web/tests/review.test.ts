@@ -48,6 +48,7 @@ test("readReview: every fact of the server gets through", () => {
     stopped: "time", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
     check: { command: "npm test", folder: "web/", again: false, why: "network", result: "failed", text: "FAILED", exit: 2, millis: 5, output: "no", notes: ["n"] },
     files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, why: "w", scripts: "s", hidden: "h" }],
+    built: [{ folder: "dist", files: 1, command: "npm run build", names: ["dist/a.js"] }],
     installs: [{ command: "npm i", packages: 2, files: 3, programs: 1, replaced: 4, deleted: 5, folders: [{ path: "node_modules/", packages: 2, files: 3, programs: 1, old: 1, replaced: 4, deleted: 5 }], lock: [{ path: "lock", text: "t", added: 1, removed: 2, approved: true }] }],
     parts: [{ why: "w", what: "1 file", names: ["x"] }], locks: [{ path: "yarn.lock" }], stays: [{ path: "v", why: "w", text: "t", command: "c" }],
     left_out: [{ path: ".cache", text: "tool cache" }], refused: [{ path: ".env", text: "secret" }], refused_parts: [{ why: "w", what: "2 things" }],
@@ -198,6 +199,14 @@ test("a diff that no fact names gets a row", () => {
   assert.deepEqual(rows.map((row) => [row.name, row.text, row.added]), [["a.js", "changed", 0], ["odd", "new", 1]]);
 });
 
+test("build output is one line for its folder, and its files are no rows", () => {
+  const built = [{ folder: "client/dist", files: 3, command: "npm run build", names: ["client/dist/index.html", "client/dist/assets/a.js"] }, { folder: "out", files: 1, command: "", names: ["out/x"] }];
+  const facts = reviewFacts({ ...EMPTY, built }, true).built;
+  assert.deepEqual(facts.map((item) => [item.name, item.text, item.paths.length, item.more]), [["client/dist", "3 files, made by npm run build", 2, 1], ["out", "1 file", 1, 0]]);
+  const diff = "diff --git a/out/x b/out/x\nnew file mode 100644\n--- /dev/null\n+++ b/out/x\n@@ -0,0 +1 @@\n+x\n";
+  assert.deepEqual(fileRows({ review: { ...EMPTY, files: [file()], built }, diff }).map((row) => row.name), ["a.js"]);
+});
+
 test("long lists of names end with a number", () => {
   const names = Array.from({ length: 32 }, (_, index) => `n${index}`);
   assert.deepEqual(partLines([{ why: "w", what: "1 file", names: ["x"] }, { why: "w", what: "2 things" }]), ["x, 1 file (w)", "2 things (w)"]);
@@ -319,6 +328,7 @@ test("what a session waits for, in a few words", () => {
     ["run_confirm", { title: "Run it?" }, "Asks to run a command"],
     ["remote_confirm", {}, "Asks about a remote model"],
     ["remote_confirm", { choices: [{ label: "Start it and retry", decision: "yes" }] }, "Asks about a service"],
+    ["remote_confirm", { title: "Search the web with Exa?" }, "Asks to search the web"],
     ["a_new_kind", { title: "Something?" }, "Waits for your answer"],
   ];
   for (const [kind, more, want] of cases) {
