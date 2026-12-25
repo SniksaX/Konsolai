@@ -2,7 +2,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { OTHER_FOLDER, contextPercent, flowChoices, folderChoices, modelChoices, noSandboxLine, placeholderFor } from "../src/composer.ts";
+import {
+  OTHER_FOLDER,
+  agentModels,
+  boxModel,
+  contextPercent,
+  entryKey,
+  flowChoices,
+  folderChoices,
+  goneBlock,
+  modelChoices,
+  modelKey,
+  noSandboxLine,
+  placeholderFor,
+} from "../src/composer.ts";
 import type { ModelInfo } from "../src/types.ts";
 
 function model(name: string, more: Partial<ModelInfo> = {}): ModelInfo {
@@ -73,6 +86,43 @@ test("the model menu: where a model runs, and its state only when it is not up",
   assert.deepEqual(choices.map((choice) => choice.value), ["a", "b", "c", "d", "e"]);
   // One model with two entries in the config.
   assert.deepEqual(modelChoices([model("a", { model: "m" }), model("b", { model: "m" })]).map((choice) => choice.name), ["m (a)", "m (b)"]);
+});
+
+test("the model of the box is the saved one, and a missing one never becomes another", () => {
+  // The main entry of the settings has no id, and another entry is named "main".
+  const local = model("main", { entry: "local-qwen", model: "", served: "/models/Qwen3-27B.gguf" });
+  const other = model("entry:main", { entry: "main", model: "big-one", remote: true });
+  const rows = [local, other];
+  assert.equal(modelKey(local), "entry:local-qwen");
+  assert.deepEqual(modelChoices(rows).map((choice) => [choice.value, choice.name]), [
+    ["entry:local-qwen", "Qwen3-27B.gguf"],
+    ["entry:main", "big-one"],
+  ]);
+  assert.equal(boxModel(rows, null).model, local);
+  assert.equal(boxModel(rows, entryKey("main")).model, other);
+  // The roles changed: the session keeps its model.
+  const swapped = [model("main", { entry: "main", model: "big-one", remote: true }), model("local-qwen", { entry: "local-qwen", model: "" })];
+  assert.equal(boxModel(swapped, entryKey("local-qwen")).model?.entry, "local-qwen");
+  // A server without entries still gets its label.
+  assert.equal(modelKey(model("main")), "main");
+  assert.equal(entryKey(undefined), null);
+
+  const gone = boxModel(rows, entryKey("old"));
+  assert.deepEqual(gone, { model: null, gone: "old" });
+  assert.deepEqual(goneBlock(rows, gone.gone), {
+    text: "old is not in the settings any more",
+    use: { value: "entry:local-qwen", name: "Qwen3-27B.gguf" },
+  });
+  assert.equal(goneBlock(rows, ""), null);
+  // Before the first list there is nothing to say.
+  assert.deepEqual(boxModel([], entryKey("old")), { model: null, gone: "" });
+});
+
+test("a message to an agent goes to the model of the agent", () => {
+  const rows = [model("main", { entry: "a", model: "one" }), model("b", { entry: "b", model: "two" })];
+  assert.deepEqual(agentModels(rows, "b"), [rows[1]]);
+  assert.deepEqual(agentModels(rows, "one"), [rows[0]]);
+  assert.deepEqual(agentModels(rows, "none"), []);
 });
 
 test("the folder menu: the recent ones, the chosen one always, then another folder", () => {
