@@ -430,6 +430,14 @@ func SettleBox(ctx context.Context, cfg Config, stopped bool) error {
 	if cfg.Box.Off() {
 		return nil
 	}
+	// Run has reported its stats. What the user is asked here counts too.
+	cfg.asked = &asked{}
+	defer func() {
+		if cfg.Stats != nil {
+			cfg.Stats.Questions += cfg.asked.n
+			cfg.Stats.AnswerTime += cfg.asked.took
+		}
+	}()
 	rec := cfg.Recorder
 	if rec == nil {
 		rec = NopRecorder{}
