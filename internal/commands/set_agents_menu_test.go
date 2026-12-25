@@ -10,7 +10,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 )
 
-// agentsSubKeys are the agents.* keys besides agents.enabled, by the name the
+// agentsSubKeys are the agents.* keys besides agents.mode, by the name the
 // /set agents level uses for each.
 var agentsSubKeys = map[string]string{
 	"max_per_turn": "agents.max_per_turn",
@@ -20,7 +20,7 @@ var agentsSubKeys = map[string]string{
 }
 
 // TestSetMenuListsEveryAgentsKey: the interactive /set menu has an agents
-// entry whose level reaches every agents.* key (on/off for agents.enabled),
+// entry whose level reaches every agents.* key (auto/on/off for agents.mode),
 // and tab completion offers the same names.
 func TestSetMenuListsEveryAgentsKey(t *testing.T) {
 	env := &Env{Profile: config.Builtin()}
@@ -35,7 +35,7 @@ func TestSetMenuListsEveryAgentsKey(t *testing.T) {
 		t.Fatalf("/set menu has no agents entry: %v", choiceValues(setTree(env)))
 	}
 	level := choiceValues(agents.Children())
-	for _, want := range []string{"on", "off", "max_per_turn", "token_budget", "model", "depth"} {
+	for _, want := range []string{"auto", "on", "off", "max_per_turn", "token_budget", "model", "depth"} {
 		if !slices.Contains(level, want) {
 			t.Errorf("/set agents level %v misses %q", level, want)
 		}
@@ -49,13 +49,13 @@ func TestSetMenuListsEveryAgentsKey(t *testing.T) {
 	}
 
 	top := config.CompleteSet(nil, "ag", false)
-	for _, want := range []string{"agents", "agents.enabled", "agents.max_per_turn", "agents.token_budget", "agents.model", "agents.depth"} {
+	for _, want := range []string{"agents", "agents.mode", "agents.max_per_turn", "agents.token_budget", "agents.model", "agents.depth"} {
 		if !slices.Contains(top, want) {
 			t.Errorf("/set ag completes %v, misses %q", top, want)
 		}
 	}
 	sub := config.CompleteSet([]string{"agents"}, "", true)
-	for _, want := range []string{"on", "off", "max_per_turn", "token_budget", "model", "depth"} {
+	for _, want := range []string{"auto", "on", "off", "max_per_turn", "token_budget", "model", "depth"} {
 		if !slices.Contains(sub, want) {
 			t.Errorf("/set agents <tab> completes %v, misses %q", sub, want)
 		}
