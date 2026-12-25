@@ -82,8 +82,9 @@ func runWebCommand(args []string) int {
 		<-sigs
 		cancel()
 		<-sigs
-		os.Exit(130)
+		exitNow(130)
 	}()
+	exitOnHangup()
 
 	history := "not-saved"
 	var svc session.Service
@@ -179,7 +180,7 @@ func runWebCommand(args []string) int {
 	build := func(profile config.Profile) *webCore {
 		return newWebCore(app.WebStarterOptions{
 			Profile: profile, Config: configSvc, Mem: mem, Runtime: rt, MCPRuntime: mcpRT,
-			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk, Sandbox: engine,
+			Version: version, CWD: filepath.Clean(cwd), SetAsk: setActiveAsk, Sandbox: engine, Apps: processApps,
 		})
 	}
 	// Everything built from the profile sits behind one pointer: the first-run
@@ -195,7 +196,7 @@ func runWebCommand(args []string) int {
 	commandEnv := func(context.Context) *commands.Env {
 		return &commands.Env{
 			Profile: core.Load().profile, Cwd: filepath.Clean(cwd), Version: version,
-			Mem: mem, ConfigSvc: configSvc, Sandbox: sandboxInfo,
+			Mem: mem, ConfigSvc: configSvc, Sandbox: sandboxInfo, Apps: processApps,
 			Out: io.Discard, Err: io.Discard,
 			Interactor: interaction.NewNonInteractive(false),
 		}
@@ -213,6 +214,8 @@ func runWebCommand(args []string) int {
 		if strings.EqualFold(strings.TrimSpace(name), "fast") {
 			role = profile.Roles.Fast
 			endpoint = profile.FastEndpoint()
+		} else if m, ok := profile.Models[name]; ok && name != "main" {
+			role, endpoint = name, m.Endpoint
 		}
 		c := llm.New(endpoint, model)
 		applyModelOptions(c, profile, role)
@@ -254,6 +257,7 @@ func runWebCommand(args []string) int {
 			},
 			Port:     *port,
 			MaxTurns: *maxTurns,
+			Apps:     processApps,
 			StartTurn: func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
 				return core.Load().startTurn(ctx, req, sink, ask)
 			},
