@@ -258,6 +258,11 @@ button.work__header:hover {
   color: var(--bad);
 }
 
+.work-row--not-run,
+.work-row__side--not_run {
+  color: var(--muted);
+}
+
 .work-row__side--waiting,
 .work-row__side--partial,
 .work-row__place {
