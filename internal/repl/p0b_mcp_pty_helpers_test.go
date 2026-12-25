@@ -328,7 +328,7 @@ func ptyChildRun() {
 	cwd, _ := os.Getwd()
 	prof := config.Builtin()
 	prof.SetMain(modelURL+"/v1", "main-model", false)
-	prof.Agents.Enabled = false // not about scouts, and the server counts requests
+	prof.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	prof.Roles.Fast = ""
 	prof.Roles.Embed = ""
 	prof.Roles.Rerank = ""
