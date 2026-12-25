@@ -216,7 +216,8 @@ func (p Packages) LeftOut() string {
 		return ""
 	}
 	const most = 6
-	top, one := topPackages(p.Caches[0]), true
+	top := topPackages(p.Caches[0])
+	one := top != ""
 	for _, c := range p.Caches {
 		one = one && topPackages(c) == top
 	}
