@@ -171,8 +171,12 @@ export function displayCommandText(raw: unknown): string {
   return stripMachineSyntax(payload).slice(0, 160);
 }
 
-/** WorkRowStatus is the traffic-light of one work row. */
-export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout";
+/**
+ * WorkRowStatus is the traffic-light of one work row. "not_run" is a call that
+ * the core refused before it ran and that the model then made better itself:
+ * wrong arguments, or a tool that is not there.
+ */
+export type WorkRowStatus = "ok" | "running" | "error" | "rejected" | "waiting" | "blocked" | "denied" | "timeout" | "not_run";
 
 export interface WorkRow {
   readonly id: string;
@@ -228,7 +232,7 @@ function outcomeOf(action: SessionAction): {
   return { blocked, denied, timeout, waiting };
 }
 
-function rowStatus(action: SessionAction): WorkRowStatus {
+function rowStatus(action: SessionAction, broke: boolean): WorkRowStatus {
   const { blocked, denied, timeout, waiting } = outcomeOf(action);
   if (timeout) {
     return "timeout";
@@ -242,6 +246,9 @@ function rowStatus(action: SessionAction): WorkRowStatus {
   if (denied) {
     return "denied";
   }
+  if (action.decision === "invalid" && !broke) {
+    return "not_run";
+  }
   if (action.is_error === true) {
     return "error";
   }
@@ -252,6 +259,8 @@ function rowStatus(action: SessionAction): WorkRowStatus {
 export const WAITING_CHIP = "waiting for plan approval";
 /** A running call paused on a question the user has not answered yet. */
 export const ASKING_CHIP = "waiting for your answer";
+/** A refused try that the model solved by itself. */
+export const NOT_RUN_CHIP = "not run";
 
 /**
  * outcomeChip is the one status mapping for live and stored rows (0.7.1 A15):
@@ -266,6 +275,8 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
       return status;
     case "waiting":
       return WAITING_CHIP;
+    case "not_run":
+      return NOT_RUN_CHIP;
     default:
       break;
   }
@@ -293,7 +304,7 @@ export function clarifyRowHidden(tool: string, status: string): boolean {
   if (tool.trim().toLowerCase() !== CLARIFY_TOOL) {
     return false;
   }
-  return status !== "waiting" && status !== "error" && status !== "blocked" && status !== "denied" && status !== "timeout";
+  return status !== "waiting" && status !== "error" && status !== "blocked" && status !== "denied" && status !== "timeout" && status !== "not_run";
 }
 
 /** isWorkRowTool says whether a call is a Work row (the plan and the finish are not). */
@@ -314,7 +325,7 @@ function rowMeta(action: SessionAction, kind: ActionKind, status: WorkRowStatus)
   const rawExit = typeof action.exit_code === "number" && Number.isFinite(action.exit_code) ? Math.trunc(action.exit_code) : null;
   // A refused or timed-out call has no meaningful exit (a timeout's 124 is
   // synthetic); its chip says what happened instead.
-  const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" ? null : rawExit;
+  const exitCode = status === "blocked" || status === "denied" || status === "timeout" || status === "waiting" || status === "not_run" ? null : rawExit;
   const legacy = typeof action.started_at !== "string" && typeof action.call_id !== "string";
   const chip = outcomeChip(kind, status, exitCode, legacy);
   if (kind === "run") {
@@ -402,11 +413,15 @@ export function withoutColors(text: string): string {
  * rowDetail is the expandable text of a row, built the same way for a live and
  * a stored row: the output, or the error of a failed non-command call. The page
  * gets the output of a live read or search only with the stored row.
- * A refused call has none (its reason is the chip's title).
+ * A refused call has none (its reason is the chip's title), but a try that did
+ * not run opens the text that the model got.
  */
 function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string, mcp = false): string {
   if (status === "blocked" || status === "waiting" || status === "denied") {
     return "";
+  }
+  if (status === "not_run") {
+    return error.trim().replace(/^error:\s*/, "");
   }
   if (kind === "run") {
     return commandOutput(output);
@@ -418,7 +433,7 @@ function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, erro
   return status === "error" ? error.trim() : output.trimEnd();
 }
 
-function rowFromAction(action: SessionAction, index: number): WorkRow | null {
+function rowFromAction(action: SessionAction, index: number, broke: boolean): WorkRow | null {
   const tool = typeof action.tool === "string" ? action.tool.trim() : "";
   if (SKIP_ROWS.has(tool.toLowerCase())) {
     // propose_plan renders as the plan card; finish/final are the Answer.
@@ -426,25 +441,27 @@ function rowFromAction(action: SessionAction, index: number): WorkRow | null {
   }
   const kind = actionKind(tool);
   const target = rowTarget(kind, tool, action.target, displayCommandText(action.command));
-  const status = rowStatus(action);
+  const status = rowStatus(action, broke);
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
   const meta = rowMeta(action, kind, status);
+  const output = typeof action.output === "string" ? action.output : "";
+  const text = status === "not_run" && output.trim().length === 0 ? meta.reason : output;
   const path = rowLink(kind, action.target, action.path, target);
   const callId = typeof action.call_id === "string" ? action.call_id : "";
   return {
     id: `action-${typeof action.seq === "number" ? action.seq : index}`,
     kind,
-    verb: wroteOver(kind, action) ? "Wrote" : actionVerb(kind),
+    verb: status === "not_run" ? "Tried" : wroteOver(kind, action) ? "Wrote" : actionVerb(kind),
     target,
     command: target,
     status,
-    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", typeof action.output === "string" ? action.output : "", isMCPTool(tool)),
+    detail: rowDetail(kind, status, typeof action.output === "string" ? action.output : "", text, isMCPTool(tool)),
     running: false,
     ...(meta.meta.length > 0 ? { meta: meta.meta } : {}),
     ...(meta.chip.length > 0 ? { chip: meta.chip } : {}),
-    ...(meta.reason.length > 0 ? { reason: meta.reason } : {}),
+    ...(status !== "not_run" && meta.reason.length > 0 ? { reason: meta.reason } : {}),
     ...(meta.exitCode !== null ? { exitCode: meta.exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(callId.length > 0 ? { callId } : {}),
@@ -503,18 +520,17 @@ export interface LiveActivityLike {
 
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
 
-function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null {
+function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean): WorkRow | null {
   const tool = typeof item.tool === "string" ? item.tool.trim() : "";
   if (SKIP_ROWS.has(tool.toLowerCase())) {
     return null;
   }
   const kind = actionKind(tool);
   const target = rowTarget(kind, tool, item.target, displayCommandText(item.summary));
-  // A legacy "rejected" frame without an outcome is a refused call: it reads
-  // as an error row, never as a running one.
-  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : "error";
-  // A refused call that fits no class (an argument error) still shows why.
+  // A refused call that fits no class (an argument error) did not run. The one
+  // that ended the turn is an error and shows why.
   const rejected = item.status === "rejected";
+  const status: WorkRowStatus = LIVE_STATUSES.has(item.status) ? (item.status as WorkRowStatus) : rejected && !broke ? "not_run" : "error";
   if (clarifyRowHidden(tool, status)) {
     return null;
   }
@@ -531,14 +547,14 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
   return {
     id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
     kind,
-    verb: wroteOver(kind, item) ? "Wrote" : actionVerb(kind),
+    verb: status === "not_run" ? "Tried" : wroteOver(kind, item) ? "Wrote" : actionVerb(kind),
     target,
     command: target,
     status,
     detail: rowDetail(kind, status, typeof item.output === "string" ? item.output : "", reason, isMCPTool(tool)),
     running: status === "running",
     ...(chip.length > 0 ? { chip } : {}),
-    ...((refused || rejected || status === "timeout") && reason.length > 0 ? { reason } : {}),
+    ...((refused || (rejected && broke) || status === "timeout") && reason.length > 0 ? { reason } : {}),
     ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
@@ -674,6 +690,8 @@ export interface AnswerViewInput {
   readonly liveActivity?: readonly LiveActivityLike[];
   readonly turnActive: boolean;
   readonly outcome: Pick<TurnOutcome, "status"> | null;
+  /** The turn did not come to its normal end, also when outcome does not say it. */
+  readonly unfinished?: boolean;
   /** Model narration between the steps, in order. A bare string lands after
    * the last row; NarrationEntry places it before a row index. */
   readonly narration?: readonly (string | NarrationEntry)[];
@@ -754,12 +772,16 @@ export interface TurnAnswerView {
  */
 export function buildAnswerView(input: AnswerViewInput): TurnAnswerView {
   const stored = Array.isArray(input.actions) && input.actions.length > 0;
+  const failed = !input.turnActive && (input.unfinished === true || input.outcome?.status === "failed" || input.outcome?.status === "refused");
+  const calls: readonly { readonly tool: string }[] = (stored ? input.actions : input.liveActivity) ?? [];
+  // The last step of a turn that failed is why it failed.
+  const lastStep = failed ? calls.map((call) => isWorkRowTool(call.tool)).lastIndexOf(true) : -1;
   const rowSource: readonly WorkRow[] = stored
     ? (input.actions ?? [])
-        .map((action, index) => rowFromAction(action, index))
+        .map((action, index) => rowFromAction(action, index, index === lastStep))
         .filter((row): row is WorkRow => row !== null)
     : (input.liveActivity ?? [])
-        .map((item, index) => rowFromActivity(item, index))
+        .map((item, index) => rowFromActivity(item, index, index === lastStep))
         .filter((row): row is WorkRow => row !== null);
   const steps = withOwnDiffs(rowSource, input.fileChanges ?? []);
   const narrationByIndex = new Map<number, WorkRow[]>();
