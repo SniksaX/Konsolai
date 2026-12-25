@@ -10,6 +10,8 @@ import { isMCPTool } from "./transcript.ts";
 import type { RateLimitSpanLike } from "./transcript.ts";
 import type { CommandPlace, SessionAction, TurnOutcome } from "./types.ts";
 import { isRecord } from "./read.ts";
+import { START_APP_TOOL } from "./apps.ts";
+import { SHOW_PLAN_TOOL } from "./shownPlan.ts";
 
 /** ActionKind is the colour/verb family of one work row. */
 export type ActionKind = "read" | "list" | "search" | "edit" | "create" | "run" | "ask" | "other";
@@ -40,6 +42,7 @@ const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   run_command: "run",
   command: "run",
   terminal: "run",
+  [START_APP_TOOL]: "run",
   ask_user: "ask",
   question: "ask",
   ask: "ask",
@@ -216,6 +219,8 @@ export interface WorkRow {
   readonly mcp?: boolean;
   /** Where the command ran. An old stored row does not know it. */
   readonly place?: CommandPlace;
+  /** It starts an app that goes on running. */
+  readonly app?: boolean;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -289,7 +294,7 @@ function outcomeChip(kind: ActionKind, status: WorkRowStatus, exitCode: number |
   return legacy ? "exit not recorded" : "";
 }
 
-const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", "plan_progress", "summary"]);
+const SKIP_ROWS: ReadonlySet<string> = new Set(["finish", "final", "propose_plan", SHOW_PLAN_TOOL, "plan_progress", "summary"]);
 
 /** CLARIFY_TOOL is the clarifying question's tool name (v0.8.2). */
 export const CLARIFY_TOOL = "ask_clarification";
@@ -466,6 +471,7 @@ function rowFromAction(action: SessionAction, index: number, broke: boolean): Wo
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(callId.length > 0 ? { callId } : {}),
     ...descriptionOf(action.description),
+    ...startsApp(tool, false),
     ...(typeof action.cwd === "string" && action.cwd.trim().length > 0 ? { cwd: action.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
     ...(kind === "run" && action.place !== undefined ? { place: action.place } : {}),
@@ -487,6 +493,11 @@ function ownLines(kind: ActionKind, from: { readonly added?: number; readonly re
     ...(typeof from.added === "number" ? { added: from.added } : {}),
     ...(typeof from.removed === "number" ? { removed: from.removed } : {}),
   };
+}
+
+/** startsApp gives the step of start_app its words. */
+function startsApp(tool: string, running: boolean): Pick<WorkRow, "description" | "app"> {
+  return tool === START_APP_TOOL ? { description: running ? "Starting the app" : "Start the app", app: true } : {};
 }
 
 /** descriptionOf keeps a non-empty description string, else nothing. */
@@ -559,6 +570,7 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
     ...descriptionOf(item.description),
+    ...startsApp(tool, status === "running"),
     ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
     ...(kind === "run" && item.place !== undefined ? { place: item.place } : {}),
