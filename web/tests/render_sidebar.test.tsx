@@ -13,6 +13,7 @@ import { BrandMark } from "../src/brand";
 import { BootError } from "../src/components/StateViews";
 import { App } from "../src/App";
 import { readFileSync } from "node:fs";
+import { call, probe } from "./probe";
 
 function sidebar(props: Record<string, unknown> = {}): string {
   return renderToString(
@@ -476,4 +477,50 @@ test("bottom: Consumption and Settings, and nothing else", () => {
   assert.ok(html.indexOf("<footer") > html.indexOf("bulk: scaffold the routes"));
   assert.equal(foot.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"), "|Consumption|Settings|");
   assert.equal(count(foot, "<button"), 2);
+});
+
+// ---- the chats --------------------------------------------------------------
+
+/** The chats of the sidebar, newest first, as the server gives them. */
+function chatProjects(number: number) {
+  const chats = Array.from({ length: number }, (_, index) => ({ id: `c${index + 1}`, title: `Chat no. ${index + 1}.`, status: "finished", age_ms: index, updated_at: null, kind: "chat" }));
+  return [{ id: "chats", name: "Chats", chats: true, sessions: chats }, SHOP];
+}
+
+test("chats: a group between Now and the projects, with rename and delete", () => {
+  const html = sidebar({ projects: chatProjects(2), runningViews: [turn("a")], onRenameSession: () => undefined, onDeleteSession: () => undefined });
+  assert.equal(count(html, 'aria-label="Chats"'), 1);
+  assert.ok(html.indexOf('aria-label="Now"') < html.indexOf('aria-label="Chats"') && html.indexOf('aria-label="Chats"') < html.indexOf(">shop<"));
+  assert.equal(html.includes("New session in Chats"), false, "nothing starts in it");
+  const group = html.slice(html.indexOf('aria-label="Chats"'), html.indexOf(">shop<"));
+  assert.match(group, /aria-label="Rename[^"]*Chat no\. 1\./);
+  assert.match(group, /aria-label="Delete[^"]*Chat no\. 1\./);
+  assert.equal(sidebar({ projects: [SHOP] }).includes('aria-label="Chats"'), false);
+});
+
+test("chats: ten, then Show all; a search shows every hit", () => {
+  const ten = sidebar({ projects: chatProjects(10) });
+  assert.equal(ten.includes("Show all"), false);
+  const more = sidebar({ projects: chatProjects(12) });
+  assert.equal(more.includes("Chat no. 10."), true);
+  assert.equal(more.includes("Chat no. 11."), false);
+  assert.match(more, /aria-expanded="false"[^>]*>Show all</);
+  const all = probe(Sidebar, { projects: chatProjects(12), selectedId: null, search: "", page: null } as never, (elements) => {
+    call(elements.find((element) => element.props["className"] === "sb-more"), "onClick");
+  });
+  assert.equal(all.includes("Chat no. 12."), true);
+  assert.match(all, /aria-expanded="true"[^>]*>Show fewer</);
+  const found = sidebar({ projects: chatProjects(12), search: "chat" });
+  assert.equal(found.includes("Chat no. 12."), true);
+  assert.equal(found.includes("Show all"), false);
+});
+
+test("chats: with nothing else there is no text about missing sessions", () => {
+  assert.equal(/No sessions/.test(sidebar({ projects: chatProjects(1).slice(0, 1) })), false);
+  assert.equal(/No sessions/.test(sidebar({ projects: chatProjects(1).slice(0, 1), search: "chat" })), false);
+});
+
+test("chats: a chat that runs is under Now only", () => {
+  const html = sidebar({ projects: chatProjects(2), runningViews: [turn("c1")] });
+  assert.equal(count(html, "Chat no. 1."), count(html.slice(0, html.indexOf('aria-label="Chats"')), "Chat no. 1."));
 });
