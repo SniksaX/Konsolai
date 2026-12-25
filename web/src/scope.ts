@@ -17,7 +17,7 @@
 
 import type { ApprovalPolicy, SessionDetail, TrajectoryResponse } from "./types.ts";
 import type { AgentLane, LiveAgent } from "./agents.ts";
-import { agentTurnViewProps, scoutsText } from "./agents.ts";
+import { agentTurnViewProps, subAgentsText } from "./agents.ts";
 import { storedAgentAnswerView } from "./conversation.ts";
 import type { TurnView as LeadTurn } from "./conversation.ts";
 import { answerHtmlFromMarkdown, previewText } from "./markdown.ts";
@@ -268,11 +268,16 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
   const canResume = !running && sessionId !== null && inputs.resumeAgentMessage !== undefined;
   const otherTurnRunning = inputs.turnActive && !running;
   const canSend = agent !== null && group.length === 1 && !otherTurnRunning && (canSendRunning || canResume);
-  const turnViews = group.flatMap((one) => agentViews(one, scopeAgentLive(inputs, one.id, one), inputs)).map((view, index) => ({ ...view, index }));
+  const turnViews = group.flatMap((one) => agentViews(one, scopeAgentLive(inputs, one.id, one), inputs)).map((view, index) => ({
+    ...view,
+    index,
+    // All agents of one call were there for the same reason.
+    ...(index === 0 && view.agent !== undefined && view.agent.run.why.length > 0 ? { agent: { ...view.agent, why: view.agent.run.why } } : {}),
+  }));
   return {
     scope,
     agent,
-    title: agent === null ? null : group.length > 1 ? scoutsText(group.length) : agent.name || agent.id,
+    title: agent === null ? null : group.length > 1 ? subAgentsText(group.length) : agent.name || agent.id,
     chat: {
       turnViews,
       // Not the turn of the lead: its open question is answered in its own chat.
