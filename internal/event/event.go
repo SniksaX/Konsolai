@@ -59,11 +59,13 @@ type Model struct {
 	Remote bool   `json:"remote,omitempty"`
 }
 
-// Pricing is the price per million tokens for a remote model.
+// Pricing is the price per million tokens for a remote model. A nil PriceCached
+// means that cached input tokens cost PriceIn.
 type Pricing struct {
-	Remote   bool    `json:"remote,omitempty"`
-	PriceIn  float64 `json:"price_in,omitempty"`
-	PriceOut float64 `json:"price_out,omitempty"`
+	Remote      bool     `json:"remote,omitempty"`
+	PriceIn     float64  `json:"price_in,omitempty"`
+	PriceOut    float64  `json:"price_out,omitempty"`
+	PriceCached *float64 `json:"price_cached,omitempty"`
 }
 
 // Stats is the data behind the end-of-turn stats line and summary block.
@@ -75,6 +77,7 @@ type Stats struct {
 	ReasoningTokens  int           `json:"reasoning_tokens,omitempty"`
 	MaxStep          time.Duration `json:"max_step_ns"`
 	PromptTokens     int           `json:"prompt_tokens,omitempty"`
+	CachedTokens     int           `json:"cached_tokens,omitempty"`
 	CompletionTokens int           `json:"completion_tokens,omitempty"`
 	ModelTime        time.Duration `json:"model_time_ns,omitempty"`
 	ToolTime         time.Duration `json:"tool_time_ns,omitempty"`
@@ -174,6 +177,10 @@ type ToolFinished struct {
 	// Place is where a shell command ran: sealed, network or host, see
 	// interaction.PlaceSealed. It is empty for every other tool.
 	Place string `json:"place,omitempty"`
+	// Added and Removed are the lines of exactly this edit, for write_file and
+	// edit_file. They are nil when that is not known.
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
 }
 
 // ToolRejected reports a refused tool call.
