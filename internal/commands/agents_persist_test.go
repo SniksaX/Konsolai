@@ -11,13 +11,13 @@ import (
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 )
 
-// agentsPersistEnv is a REPL env over a profile config with no agents key,
+// agentsPersistEnv is a REPL env over a profile config with agents off,
 // wired to the config service the way the REPL and one-shot paths wire it.
 func agentsPersistEnv(t *testing.T) (*Env, string) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	body := "default_profile: home\ndefaults:\n  ui:\n    theme: jade\nprofiles:\n  home: {}\n"
+	body := "default_profile: home\ndefaults:\n  ui:\n    theme: jade\n  agents:\n    enabled: false\nprofiles:\n  home: {}\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
