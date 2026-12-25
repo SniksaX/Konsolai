@@ -486,6 +486,7 @@ export class ApiClient implements WebClient {
       body: JSON.stringify({
         undo_files: request.undo_files === true,
         ...(request.model !== undefined && request.model !== "" ? { model: request.model } : {}),
+        ...(request.sub_agents !== undefined ? { sub_agents: request.sub_agents } : {}),
       }),
     });
   }
