@@ -15,14 +15,17 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/banner"
 	"github.com/SniksaX/Konsolai/internal/commands"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/safety"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/shellmode"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/ui"
 	"github.com/SniksaX/Konsolai/internal/ui/theme"
@@ -545,8 +548,25 @@ func Run(ctx context.Context, cfg Config) int {
 		if cancelled {
 			fmt.Fprintln(out, p.Muted("cancelled"))
 		}
+		if hint := startHint(res.Start, env.Apps); hint != "" {
+			fmt.Fprintln(out, p.Muted(hint))
+		}
 		fmt.Fprintln(out)
 	}
+}
+
+// startHint is the terminal's form of the page's button "Start it". The answer
+// itself does not name the command.
+func startHint(start *tools.StartCommand, running *apps.Manager) string {
+	if start == nil {
+		return ""
+	}
+	for _, a := range running.List() {
+		if a.State != apps.Ended && a.Command == start.Command {
+			return ""
+		}
+	}
+	return "to start it: " + sandbox.Visible(start.Command)
 }
 
 // What is said before leaving ends changes that could still come back.
