@@ -511,3 +511,17 @@ func TestTranscriptConcurrentWriters(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// The row of a new sub-agent says why there are some, where it fits.
+func TestTranscriptSaysWhySubAgents(t *testing.T) {
+	const why = "(Auto: this project has more than 100,000 tokens of code)"
+	for width, fits := range map[int]bool{80: false, 140: true} {
+		sink, scr, _ := trSink(t, width)
+		sink.Emit(event.ToolStarted{ID: "1", Tool: "agent_spawn", Description: "Look for the tests", Summary: "agent_spawn tests"})
+		sink.Emit(event.ToolFinished{ID: "1", Name: "agent_spawn", OK: true, Meta: "a1 started " + why, Duration: time.Second})
+		lines := strings.Join(scr.lines(), "\n")
+		if !strings.Contains(lines, "Look for the tests") || !strings.Contains(lines, "a1 started") || strings.Contains(lines, why) != fits {
+			t.Errorf("width %d:\n%s", width, lines)
+		}
+	}
+}
