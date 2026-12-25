@@ -9,8 +9,6 @@ export interface RightPanelProps {
   readonly lineStart?: number;
   readonly lineEnd?: number;
   readonly filesCapability?: boolean;
-  /** Present only when this session changed the file (opens the diff view). */
-  readonly onOpenChanges?: (path: string) => void;
   /** Injected fetch; without it the file comes from this server. */
   readonly fetchFile?: FetchFile;
   readonly onClose: () => void;
