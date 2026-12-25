@@ -95,6 +95,8 @@ type Result struct {
 	Draft string
 	// Check is the command a finish call names as the turn's check, or "".
 	Check string
+	// Start is how a finish call says that the user can start the app, or nil.
+	Start *StartCommand
 	// ReadStart and ReadEnd are the 1-based inclusive lines a read_file
 	// actually returned. They are zero for other tools and for a read that
 	// showed no line, so a caller never treats an unshown range as read.
@@ -153,6 +155,9 @@ type Options struct {
 	Scratch *Scratch
 	// Box is the turn's sandbox for run_shell; nil runs commands on the host.
 	Box *staging.Box
+	// StartApps offers start_app, and the start command in finish. The caller sets
+	// it only where a user can answer and the process stays.
+	StartApps bool
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -212,8 +217,11 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		newRecall(o.Recall),
 		export,
 		newOutline(g, files),
-		newFinish(),
+		&finishTool{startApps: o.StartApps},
 	)
+	if o.StartApps {
+		list = append(list, newStartApp(g, o.DocsTask, o.ExtraSensitive))
+	}
 	port := configPort{svc: o.Config}
 	for _, t := range list {
 		if c, ok := t.(interface{ setConfig(configPort) }); ok {
