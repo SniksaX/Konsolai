@@ -34,7 +34,7 @@ import {
   agentFilterOptions,
   turnStepLabel,
 } from "../trajectory";
-import type { DetailRow, DetailTab, TrajectoryFilters } from "../trajectory";
+import type { DetailRow, DetailTab, TimelineBar, TrajectoryFilters } from "../trajectory";
 import type { AgentLane } from "../agents";
 import { scoutSpawnView } from "../trajectory_agents";
 import type { SpawnEvent } from "../trajectory_agents";
@@ -497,118 +497,119 @@ export function TrajectoryView({
   const sequenceMode = window.mode === "sequence";
   const lanes = laneRows(window.bars);
   return (
-    <div className="trajectory">
-      <div className="trajectory__main">
-        <header className="trajectory__header">
-          <div>
-            <h2>
-              Trajectory {live ? <span className="tag tag--live">live</span> : null}
-            </h2>
-            <p className="muted">
-              {title} · {filtered.length} of {totalCount} events
-              {events.length < totalCount ? ` · ${events.length} loaded` : ""}
-              {live ? " · updating from the event stream" : ""}
-              {sequenceMode ? " · no timing recorded · ordered by sequence" : ""}
-            </p>
-          </div>
-          <div className="trajectory__actions">
-            <div className="trajectory__zoom" role="group" aria-label="Timeline zoom">
-              {([1, 2, 4] as const).map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  className={cx("button", "button--ghost", "button--small", zoom === level && "button--primary")}
-                  disabled={sequenceMode}
-                  aria-pressed={zoom === level}
-                  onClick={() => setZoom(level)}
-                >
-                  {level}×
-                </button>
-              ))}
+    <div className="trajectory-page">
+      <div className="trajectory">
+        <div className="trajectory__main">
+          <header className="trajectory__header">
+            <div>
+              <h2>
+                Trajectory {live ? <span className="tag tag--live">live</span> : null}
+              </h2>
+              <p className="muted">
+                {title} · {filtered.length} of {totalCount} events
+                {events.length < totalCount ? ` · ${events.length} loaded` : ""}
+                {live ? " · updating from the event stream" : ""}
+                {sequenceMode ? " · no timing recorded · ordered by sequence" : ""}
+              </p>
             </div>
-            <button type="button" className="button button--ghost button--small" onClick={onRefresh}>
-              <IconRefresh /> Refresh
-            </button>
-            <button type="button" className="button button--ghost button--small" onClick={onBackToChat}>
-              <IconChat /> Chat
-            </button>
-          </div>
-        </header>
-        <Filters filters={filters} turns={turnOptions(events)} agents={agentFilterOptions(events, agentNames)} onChange={setFilters} />
-        {events.length === 0 && spawns.length === 0 ? (
-          <div className="empty-state empty-state--inline">
-            <h3>No trajectory recorded for this session</h3>
-            <p className="muted">Run a turn and the input, model and tool events appear here.</p>
-          </div>
-        ) : (
-          <>
-            {filtered.length > 0 ? (
-              <div className="timeline" role="group" aria-label="Trajectory timeline: input, model and tools lanes">
-                {lanes.map((lane) => (
-                  <div key={lane.lane} className="timeline__lane" data-lane={lane.lane} aria-label={`${lane.label} lane`}>
-                    <span className="timeline__lane-label">{lane.label}</span>
-                    <div className="timeline__track">
-                      {lane.bars.map((bar) => (
-                        <button
-                          key={bar.event.id}
-                          type="button"
-                          className={cx(
-                            "timeline__bar",
-                            `timeline__bar--${bar.event.kind.toLowerCase()}`,
-                            bandClass(bar.event),
-                            selected?.id === bar.event.id && "timeline__bar--selected",
-                          )}
-                          style={{ left: `${bar.left * 100}%`, width: `${Math.max(0.8, bar.width * 100)}%` }}
-                          title={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
-                          aria-label={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
-                          aria-pressed={selected?.id === bar.event.id}
-                          onClick={() => setSelectedId(bar.event.id)}
-                        />
-                      ))}
-                    </div>
-                  </div>
+            <div className="trajectory__actions">
+              <div className="tabs tabs--small" role="group" aria-label="Timeline zoom">
+                {([1, 2, 4] as const).map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    className={cx("tab", zoom === level && "tab--active")}
+                    disabled={sequenceMode}
+                    aria-pressed={zoom === level}
+                    onClick={() => setZoom(level)}
+                  >
+                    {level}×
+                  </button>
                 ))}
               </div>
-            ) : null}
-            <ul className="event-list" aria-label="Events">
-              {spawns.map((spawn) => (
-                <SpawnEventRow key={spawn.id} spawn={spawn} onOpen={onOpenAgent} />
-              ))}
-              {filtered.map((event) => (
-            <li key={event.id}>
-              <button
-                type="button"
-                className={cx("event-row", selected?.id === event.id && "event-row--selected")}
-                onClick={() => setSelectedId(event.id)}
-                aria-pressed={selected?.id === event.id}
-              >
-                <span className={cx("kind-tag", `kind-tag--${(eventKindLabel(event) === "MODEL" ? "assistant" : event.kind.toLowerCase())}`)}>
-                  {eventKindLabel(event)}
-                </span>
-                <span className="event-row__body">
-                  <span className="event-row__summary" title={event.description !== undefined ? event.summary : undefined}>
-                    {event.description ?? event.summary}
-                  </span>
-                  <span className="event-row__meta">
-                    {event.agent !== undefined ? `${agentNames[event.agent] || event.agent} · ` : ""}
-                    {turnStepLabel(event)} · {laneLabel(event.lane)}
-                    {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
-                  </span>
-                  {listResultText(event) !== null ? <span className="event-row__result">{listResultText(event)}</span> : null}
-                </span>
-                {/* A25: only a model call spends tokens; tool, input and no-call rows have no cell. */}
-                {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
+              <button type="button" className="button button--ghost button--small" onClick={onRefresh}>
+                <IconRefresh /> Refresh
               </button>
-            </li>
-              ))}
-              {filtered.length === 0 ? (
-                <li className="muted">No events match these filters</li>
+              <button type="button" className="button button--ghost button--small" onClick={onBackToChat}>
+                <IconChat /> Chat
+              </button>
+            </div>
+          </header>
+          <Filters filters={filters} turns={turnOptions(events)} agents={agentFilterOptions(events, agentNames)} onChange={setFilters} />
+          {events.length === 0 && spawns.length === 0 ? (
+            <div className="empty-state empty-state--inline">
+              <h3>No trajectory recorded for this session</h3>
+              <p className="muted">Run a turn and the input, model and tool events appear here.</p>
+            </div>
+          ) : (
+            <>
+              {filtered.length > 0 ? (
+                <div className="timeline" role="group" aria-label="Trajectory timeline: input, model and tools lanes">
+                  {lanes.map((lane) => (
+                    <div key={lane.lane} className="timeline__lane" data-lane={lane.lane} aria-label={`${lane.label} lane`}>
+                      <span className="timeline__lane-label">{lane.label}</span>
+                      <div className="timeline__track">
+                        {lane.bars.map((bar) => (
+                          <button
+                            key={bar.event.id}
+                            type="button"
+                            className={cx(
+                              "timeline__bar",
+                              bandClass(bar.event),
+                              selected?.id === bar.event.id && "timeline__bar--selected",
+                            )}
+                            style={barPlace(bar)}
+                            title={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                            aria-label={`${turnStepLabel(bar.event)} · ${bar.event.summary}`}
+                            aria-pressed={selected?.id === bar.event.id}
+                            onClick={() => setSelectedId(bar.event.id)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               ) : null}
-            </ul>
-          </>
-        )}
+              <ul className="event-list" aria-label="Events">
+                {spawns.map((spawn) => (
+                  <SpawnEventRow key={spawn.id} spawn={spawn} onOpen={onOpenAgent} />
+                ))}
+                {filtered.map((event) => (
+              <li key={event.id}>
+                <button
+                  type="button"
+                  className={cx("event-row", selected?.id === event.id && "event-row--selected")}
+                  onClick={() => setSelectedId(event.id)}
+                  aria-pressed={selected?.id === event.id}
+                >
+                  <span className={cx("kind-tag", `kind-tag--${(eventKindLabel(event) === "MODEL" ? "assistant" : event.kind.toLowerCase())}`)}>
+                    {eventKindLabel(event)}
+                  </span>
+                  <span className="event-row__body">
+                    <span className="event-row__summary" title={event.description !== undefined ? event.summary : undefined}>
+                      {event.description ?? event.summary}
+                    </span>
+                    <span className="event-row__meta">
+                      {event.agent !== undefined ? `${agentNames[event.agent] || event.agent} · ` : ""}
+                      {turnStepLabel(event)} · {laneLabel(event.lane)}
+                      {hasDuration(event) ? ` · ${durationText(event, live, nowMs)}` : ""}
+                    </span>
+                    {listResultText(event) !== null ? <span className="event-row__result">{listResultText(event)}</span> : null}
+                  </span>
+                  {/* A25: only a model call spends tokens; tool, input and no-call rows have no cell. */}
+                  {rowClass(event) === "model" ? <span className="muted event-row__tokens">{tokenText(event)}</span> : null}
+                </button>
+              </li>
+                ))}
+                {filtered.length === 0 ? (
+                  <li className="muted">No events match these filters</li>
+                ) : null}
+              </ul>
+            </>
+          )}
+        </div>
+        <Detail event={selected} live={live} now={nowMs} initialTab={initialTab} />
       </div>
-      <Detail event={selected} live={live} now={nowMs} initialTab={initialTab} />
     </div>
   );
 }
@@ -664,6 +665,12 @@ export function SpawnEventRow({
       </button>
     </li>
   );
+}
+
+/** barPlace keeps a bar in its lane: it is never too thin to click, and one at the end does not stick out. */
+function barPlace(bar: TimelineBar): { readonly left: string; readonly width: string } {
+  const width = Math.max(0.8, bar.width * 100);
+  return { left: `${Math.min(bar.left * 100, 100 - width)}%`, width: `${width}%` };
 }
 
 function bandClass(event: TrajectoryEvent): string {
