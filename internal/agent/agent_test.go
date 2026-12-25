@@ -412,7 +412,8 @@ func TestContextElision(t *testing.T) {
 	}
 	replies = append(replies, llm.Message{Role: llm.RoleAssistant, Content: "done"})
 	client, rep := newReplay(t, replies)
-	rep.promptTokens = []int{32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000, 32000}
+	// Near the window of the model, with room for the system prompt after elision.
+	rep.promptTokens = []int{31000, 31000, 31000, 31000, 31000, 31000, 31000, 31000, 31000}
 	err = testRun(context.Background(), Config{
 		Client:    client,
 		Tools:     tools.NewRegistry(g, io.Discard, list, nil, nil),
