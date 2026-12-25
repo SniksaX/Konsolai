@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 import {
   agentRenameURL,
+  agentCallView,
   agentRowView,
   agentStopURL,
   frameAgent,
@@ -73,7 +74,7 @@ test("agents: the step stops only a running scout of a running turn, once", () =
   const done = agentRowView(agents[0] as LiveAgent, true);
   assert.equal(done.canStop, false);
   assert.equal(done.statusLabel, "done");
-  assert.equal(done.does, "find main");
+  assert.equal(done.does, "", "its task is the message below it");
   const running = agentRowView(agents[1] as LiveAgent, true);
   assert.equal(running.canStop, true);
   assert.equal(agentRowView(agents[1] as LiveAgent, false).canStop, false, "no Stop once the turn ended");
@@ -85,6 +86,20 @@ test("agents: the step stops only a running scout of a running turn, once", () =
   const ended = reduceAgents(stopping, "agent_ended", { agent: "a2", status: "stopped", tokens_in: 0, tokens_out: 0, duration_ms: 500 }, NOW);
   assert.equal(ended[1]?.status, "stopped");
   assert.equal(ended[1]?.stopping, false);
+});
+
+test("agents: the scouts of one call are one step that says how far they are", () => {
+  const one = (status: string, name = "x"): LiveAgent => ({ id: "a1", name, status }) as LiveAgent;
+  const view = (...agents: LiveAgent[]): readonly string[] => {
+    const call = agentCallView(agents);
+    return [call.label, call.names, call.status, call.side];
+  };
+  assert.deepEqual(view(one("done", "loader"), one("running", "")), ["2 scouts read the code", "loader, a1", "running", "1 of 2 done"]);
+  assert.deepEqual(view(one("running")), ["1 scout read the code", "x", "running", "running"]);
+  assert.deepEqual(view(one("done"), one("done")).slice(2), ["done", ""]);
+  assert.deepEqual(view(one("failed"), one("done"), one("stopped")).slice(2), ["partial", "1 failed, 1 stopped"]);
+  assert.deepEqual(view(one("failed"), one("failed")).slice(2), ["failed", "2 failed"]);
+  assert.deepEqual(view(one("stopped")).slice(2), ["stopped", "stopped"]);
 });
 
 test("agents: a reload rebuilds the same agents as the live turn", () => {
