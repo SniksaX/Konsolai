@@ -239,11 +239,11 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 `try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first. One line says why; with the default flow it is left out without a sandbox, with `--yes` and when nobody can answer. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
 
-Every act and build turn stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared:
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of a lookup has no flow:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
-FROM actions WHERE tool = 'turn_flow' GROUP BY 1;
+FROM actions WHERE tool = 'turn_flow' AND args ? 'flow' GROUP BY 1;
 ```
 
 ## Scouts
