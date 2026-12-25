@@ -283,10 +283,10 @@ func actionReason(a store.ActionRow) string {
 
 // turnStatsJSON is the footer block of one turn. duration_ms is the turn's
 // WALL time, from its user message to the last recorded event of the turn
-// (message, model call or action), and the token fields are sums over the
-// turn's provider calls (never the model+tool duration sum). user_seq keys the
-// turn to its user message (0.7.1 A24); model is the model that served the
-// turn's last provider call (A22).
+// (message, model call or action), without the time the user took to answer
+// questions, and the token fields are sums over the turn's provider calls (never
+// the model+tool duration sum). user_seq keys the turn to its user message (0.7.1
+// A24); model is the model that served the turn's last provider call (A22).
 type turnStatsJSON struct {
 	Turn             int    `json:"turn"`
 	UserSeq          int    `json:"user_seq"`
@@ -315,6 +315,8 @@ type turnStatsJSON struct {
 	// Flow says how an act or build turn ended. Absent when no row of it was
 	// loaded.
 	Flow *turnFlowJSON `json:"flow,omitempty"`
+	// start is when the turn began.
+	start time.Time
 }
 
 // turnFlowJSON is the stored row of store.FlowTool. Kept and Check are set for
@@ -330,21 +332,38 @@ type turnFlowJSON struct {
 }
 
 // addTurnFlows gives each turn the flow row recorded before the next user
-// message. before is the bound of an older page: a later row may belong to a
-// turn that is not on it. cut says that rows are missing in changes, so that
-// nothing can be called undone.
+// message, and takes the time of the user's answers out of the turn's time. A
+// row of an older version does not say when the turn ended, so the time of that
+// turn stays as it is. before is the bound of an older page: a later row may
+// belong to a turn that is not on it. cut says that rows are missing in changes,
+// so that nothing can be called undone.
 func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, changes []store.FileChangeRow, cut bool) {
 	for i := range turns {
 		from, to := turns[i].UserSeq, before
 		if i+1 < len(turns) {
 			to = turns[i+1].UserSeq
 		}
+		answers := int64(0)
 		for _, a := range acts {
 			if a.Tool != store.FlowTool || a.Seq <= from || to > 0 && a.Seq >= to {
 				continue
 			}
-			var flow turnFlowJSON
-			if json.Unmarshal(a.Args, &flow) != nil || flow.Flow == "" {
+			var row struct {
+				turnFlowJSON
+				AnswerMS int64 `json:"answer_ms"`
+				// BroughtBack is a second row: the time between them is no work.
+				BroughtBack bool `json:"brought_back"`
+			}
+			if json.Unmarshal(a.Args, &row) != nil {
+				continue
+			}
+			if row.BroughtBack {
+				// Its answer decides, and the turn keeps its time.
+			} else if answers += max(0, row.AnswerMS); a.StartedAt != nil && !turns[i].start.IsZero() {
+				turns[i].DurationMS = max(0, a.StartedAt.Sub(turns[i].start).Milliseconds()-answers)
+			}
+			flow := row.turnFlowJSON
+			if flow.Flow == "" {
 				continue
 			}
 			left := slices.ContainsFunc(changes, func(c store.FileChangeRow) bool { return c.Seq > from && c.Seq < a.Seq })
@@ -499,7 +518,7 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 			start = user.CreatedAt
 		}
 		if !start.IsZero() {
-			stats.StartedAt = start.UTC().Format(time.RFC3339)
+			stats.start, stats.StartedAt = start, start.UTC().Format(time.RFC3339)
 		}
 		if !start.IsZero() && latest.After(start) {
 			stats.DurationMS = latest.Sub(start).Milliseconds()
