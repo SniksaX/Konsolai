@@ -99,6 +99,11 @@ type layer struct {
 	tracked, reports map[string]bool
 	// ran are the commands that could write, for Built.Command.
 	ran []ranCommand
+	// foreign are files that a command with network left, wherever they are now,
+	// and those of a saved copy, whose origin nobody knows.
+	foreign map[node]bool
+	// built remembers what builtFolder found in a folder.
+	built map[string]builtFound
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
@@ -126,7 +131,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 	if err != nil {
 		return nil, err
 	}
-	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, named: map[string]bool{}}
+	l := &layer{e: e, turn: t, method: method, dir: dir, network: network, mu: make(ctxLock, 1), base: map[string]fingerprint{}, mirror: map[string]bool{}, brought: map[string]origin{}, foreign: map[node]bool{}, built: map[string]builtFound{}, named: map[string]bool{}}
 	if l.turn.Since.IsZero() {
 		l.turn.Since = time.Now()
 	}
@@ -301,7 +306,7 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 		return Outcome{}, err
 	}
 	if !c.ReadOnly {
-		l.ran = append(l.ran, ranCommand{line: cmp.Or(c.Shown, c.Line), started: started})
+		l.ran = append(l.ran, ranCommand{line: cmp.Or(c.Shown, c.Line), started: started, network: c.Network})
 	}
 	if c.Network && !l.network {
 		return l.runNetwork(ctx, c)
