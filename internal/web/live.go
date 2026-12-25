@@ -689,6 +689,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 	// The same as detail, as facts. Both are the real text and never masked.
 	if p.q.Review != nil {
 		fields["review"] = p.q.Review
+		if diff := p.q.Diff + p.q.Review.BuiltDiff; diff != "" {
+			fields["diff"] = diff
+		}
 	}
 	if p.q.Access != nil {
 		fields["access"] = p.q.Access
@@ -1283,6 +1286,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown effort")
 		return
 	}
+	if refused := req.checkKind(); refused != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", refused)
+		return
+	}
 	if req.Workspace != "" {
 		// The turn workspace uses exactly the file-browser confinement (R5):
 		// absolute, existing, symlink-resolved, inside $HOME or /tmp, never a
@@ -1318,7 +1325,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	if req.SessionID == "" {
 		req.UpdateRouting = true
 	}
-	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, req)
+	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, &req)
 	if status != 0 {
 		s.turnMu.Unlock()
 		if message != "" {
@@ -1386,11 +1393,11 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 // given id must exist; its stored cwd wins over a supplied workspace, and a
 // mismatch is a 400. An absent id creates a new session in the workspace (or
 // the server cwd), so a turn never resumes an older session by cwd or idle
-// time. A nil session service leaves the id empty.
-func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnRequest) (sessionID, cwd string, status int, code, message string) {
+// time. A chat has no directory. A nil session service leaves the id empty.
+func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *TurnRequest) (sessionID, cwd string, status int, code, message string) {
 	ctx := r.Context()
 	cwd = s.opts.CWD
-	if req.Workspace != "" {
+	if req.Workspace != "" || req.Kind == store.KindChat {
 		cwd = req.Workspace
 	}
 	if s.opts.Sessions == nil {
@@ -1407,6 +1414,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 		if req.Workspace != "" && !sameWorkspace(req.Workspace, sess.CWD) {
 			return "", "", http.StatusBadRequest, "bad_request", "workspace does not match the session"
 		}
+		req.Kind = sess.Kind
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
 	title := session.AutoTitle(req.Text)
@@ -1414,11 +1422,11 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).
 	var projectID *int64
-	if s.opts.ProjectID != nil {
+	if s.opts.ProjectID != nil && req.Kind != store.KindChat {
 		projectID = s.opts.ProjectID(ctx, cwd)
 	}
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
-		Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
+		Kind: req.Kind, Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
 		Model: s.mainModelID(), Title: title,
 		// A new session starts with the process default; the page can change it
 		// per session and later turns read the row.
