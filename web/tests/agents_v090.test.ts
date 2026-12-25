@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { agentMessageURL, agentResumeURL, agentRowView, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
+import { agentMessageURL, agentResumeURL, agentRowView, agentTaskText, agentTurnViewProps, readAgentRuns } from "../src/agents.ts";
 import { answerHtmlFromMarkdown, previewText } from "../src/markdown.ts";
 import type { LiveAgent } from "../src/agents.ts";
 import { agentAnswerView, storedAgentAnswerView } from "../src/conversation.ts";
@@ -622,4 +622,9 @@ test("WEB-33 4 a plan step shows the agent and task id from plan_progress", () =
   assert.ok(oldView !== null);
   assert.equal(oldView.items[0]?.agent, undefined);
   assert.equal(oldView.items[0]?.task, undefined);
+});
+
+test("the task of a scout is shown without the notes that the program adds for the model", () => {
+  assert.equal(agentTaskText("Task: Find the code\nTargets: src\nLead findings so far: OS: Linux\nShell: bash"), "Find the code\nTargets: src");
+  assert.equal(agentTaskText("Find the code"), "Find the code");
 });
