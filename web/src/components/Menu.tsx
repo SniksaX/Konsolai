@@ -13,6 +13,8 @@ export interface MenuButtonProps<T extends string> {
   readonly label: string;
   /** The choice, as the button shows it. */
   readonly text: string;
+  /** Shown after the text, quieter; a long text is cut before it. */
+  readonly tail?: string;
   /** Read out after the text: what the button shows only as a mark. */
   readonly detail?: string;
   readonly icon?: React.ReactNode;
@@ -24,6 +26,8 @@ export interface MenuButtonProps<T extends string> {
   readonly disabled?: boolean;
   /** The text in the accent color: something is still to choose. */
   readonly accent?: boolean;
+  /** The text in the warn color: the choice cannot be used. */
+  readonly warn?: boolean;
   /** Below the choices, for example a MenuSwitch. */
   readonly children?: React.ReactNode;
   /** With open the caller holds the state. */
@@ -39,6 +43,7 @@ function entriesOf(menu: HTMLElement): HTMLElement[] {
 export function MenuButton<T extends string>({
   label,
   text,
+  tail = "",
   detail = "",
   icon,
   value,
@@ -46,6 +51,7 @@ export function MenuButton<T extends string>({
   onPick,
   disabled = false,
   accent = false,
+  warn = false,
   children,
   open,
   onOpenChange,
@@ -125,10 +131,10 @@ export function MenuButton<T extends string>({
       <button
         ref={button}
         type="button"
-        className={cx("menu-button__button", accent && "menu-button__button--accent")}
+        className={cx("menu-button__button", accent && "menu-button__button--accent", warn && "menu-button__button--warn")}
         aria-haspopup="menu"
         aria-expanded={shown}
-        aria-label={`${label}: ${text}${detail.length > 0 ? `, ${detail}` : ""}`}
+        aria-label={[`${label}: ${text}`, tail, detail].filter((part) => part.length > 0).join(", ")}
         disabled={disabled}
         onClick={() => setOpen(true)}
         onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -140,6 +146,7 @@ export function MenuButton<T extends string>({
       >
         {icon}
         <span className="menu-button__text">{text}</span>
+        {tail.length > 0 ? <span className="menu-button__tail">{tail}</span> : null}
         <svg className="menu-button__arrow" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M2 3.5 5 6.5 8 3.5" />
         </svg>
