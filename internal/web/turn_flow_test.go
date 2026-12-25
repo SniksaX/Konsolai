@@ -40,6 +40,8 @@ func TestTurnFlow(t *testing.T) {
 			want: [2]string{`{"flow":"try_first","outcome":"dropped","kept":0,"check":"none","steps":2}`, "null"}},
 		"plan first": {acts: []store.ActionRow{flowRow(15, `{"flow":"plan_first","steps":2,"outcome":"finished"}`)},
 			want: [2]string{"null", `{"flow":"plan_first","outcome":"finished","steps":2}`}},
+		"auto, stopped at the plan": {acts: []store.ActionRow{flowRow(9, `{"flow":"auto","steps":0,"plans":1,"plan":"stopped","outcome":"stopped"}`)},
+			want: [2]string{`{"flow":"auto","outcome":"stopped","steps":0}`, "null"}},
 		"cannot be read":     {acts: []store.ActionRow{flowRow(8, `"x"`), flowRow(9, `{}`)}, want: [2]string{"null", "null"}},
 		"past an older page": {acts: []store.ActionRow{flowRow(30, kept)}, before: 20, want: [2]string{"null", "null"}},
 	} {
