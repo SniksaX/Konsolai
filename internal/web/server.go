@@ -33,7 +33,7 @@ const (
 	maxBodyBytes = 1 << 20
 	maxSSE       = 8
 	cookieName   = "konsolai_web"
-	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	headerPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	// DefaultMaxTurns is the per-process cap on active turns when the entry
 	// passes no --max-turns value.
@@ -165,6 +165,9 @@ type Options struct {
 	// sandbox, such as "no sandbox", and "" otherwise. It must not block: every
 	// bootstrap and status request calls it.
 	Sandbox func() string
+	// SandboxOn says that they run in the sandbox. While both have nothing to
+	// say, the check is not done yet. It must not block either.
+	SandboxOn func() bool
 
 	// Setup is the first-run setup screen. Nil never offers it.
 	Setup *SetupOptions
@@ -549,6 +552,15 @@ func (s *Server) sandboxLabel() string {
 	return s.opts.Sandbox()
 }
 
+// addSandbox puts what is known about the sandbox into an answer.
+func (s *Server) addSandbox(body map[string]any) {
+	if label := s.sandboxLabel(); label != "" {
+		body["sandbox"] = label
+	} else if s.opts.SandboxOn != nil && s.opts.SandboxOn() {
+		body["sandbox_on"] = true
+	}
+}
+
 func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
@@ -569,9 +581,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if warning := s.storeWarning(); warning != "" {
 		payload["store_warning"] = warning
 	}
-	if label := s.sandboxLabel(); label != "" {
-		payload["sandbox"] = label
-	}
+	s.addSandbox(payload)
 	// Themes, appearance, the approval mode and other settings come from the
 	// feature files (R9/R11) without editing the bootstrap shape here.
 	for k, v := range s.bootstrapExtras() {
@@ -586,7 +596,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	src, models := s.statusSrc, s.models
 	s.mu.Unlock()
-	src.serveHTTP(w, r, models, s.sandboxLabel())
+	src.serveHTTP(w, r, models, s.addSandbox)
 }
 
 // modelRows is the current model list. The slice is replaced, never edited.
@@ -826,8 +836,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acts, _, _ := s.opts.Sessions.ListActionsPage(r.Context(), id, ActionsMax)
+	flows := acts // with the rows that no view shows
 	acts = store.WithoutFlow(acts)
-	changes, moreChanges, _ := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
+	changes, moreChanges, changesErr := s.opts.Sessions.ListFileChangesPage(r.Context(), id, FileChangesMax)
 	var nextCursor *string
 	if hasMore && len(msgs) > 0 {
 		cursor := encodeMessageCursor(msgs[0].Seq)
@@ -867,6 +878,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// seq, so a reloaded conversation shows each turn's own footer. turn_stats
 	// stays the last turn's block for older pages.
 	if turns := s.turnStatsForSession(r.Context(), sess.ID, msgs, hasMore, acts, changes); len(turns) > 0 {
+		addTurnFlows(turns, beforeSeq, flows, changes, moreChanges || changesErr != nil)
 		detail["turns"] = turns
 		detail["turn_stats"] = turns[len(turns)-1]
 	}
