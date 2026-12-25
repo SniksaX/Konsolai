@@ -164,6 +164,8 @@ export interface WebClient {
   regenerate?(sessionId: string, request: RegenerateRequest): Promise<TurnCreated>;
   /** Takes the file changes of a turn back; the answer names what changed since. */
   undoTurn?(sessionId: string, request?: UndoRequest): Promise<UndoAnswer>;
+  /** Opens the question about the work of the last "Keep nothing" again, as a turn. */
+  bringBack?(sessionId: string): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -477,6 +479,10 @@ export class ApiClient implements WebClient {
         ...(request.model !== undefined && request.model !== "" ? { model: request.model } : {}),
       }),
     });
+  }
+
+  async bringBack(sessionId: string): Promise<TurnCreated> {
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/bring-back`, { method: "POST" });
   }
 
   async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
