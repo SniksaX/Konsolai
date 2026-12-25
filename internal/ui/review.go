@@ -48,7 +48,7 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 	}
 	fmt.Fprint(out, "? "+q.Title+"\n")
 	var options, keys []string
-	for _, o := range []struct {
+	texts := []struct {
 		choice interaction.Choice
 		text   string
 	}{
@@ -56,7 +56,12 @@ func (i *Interactor) askReview(ctx context.Context, q interaction.Question, out 
 		{interaction.ChoiceChange, "[c] change something"},
 		{interaction.ChoiceContinue, "[g] go on"},
 		{interaction.ChoiceReject, "[n] keep nothing"},
-	} {
+	}
+	if q.Review != nil && q.Review.ByUser {
+		texts[0].text = "[y] keep anyway"
+		texts[0], texts[1], texts[2] = texts[2], texts[0], texts[1]
+	}
+	for _, o := range texts {
 		if q.ChoiceAllowed(o.choice) {
 			options, keys = append(options, o.text), append(keys, o.text[1:2])
 		}
