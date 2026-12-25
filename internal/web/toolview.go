@@ -45,7 +45,7 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 	}
 	name := strings.TrimSpace(tool)
 	switch name {
-	case "run_shell":
+	case "run_shell", "start_app":
 		cmd := str("cmd")
 		if cmd == "" {
 			cmd = str("command")
@@ -99,6 +99,8 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 		return toolView{Target: truncateRunes(str("fact"), 120)}
 	case "propose_plan", "finish":
 		return toolView{Target: truncateRunes(firstLine(str("summary")), 120)}
+	case "show_plan":
+		return toolView{Target: truncateRunes(firstLine(str("title")), 120)}
 	case "ask_clarification":
 		// v0.8.3: the clarifying question's row and answered line show the
 		// question, never the tool name.
