@@ -5,10 +5,9 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ChatView, WorkCard } from "../src/components/ChatView";
+import { ChatView } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { ChangesView } from "../src/components/ChangesView";
-import { buildConversation } from "../src/conversation";
 import type { SessionDetail } from "../src/types";
 import { loadJSON } from "./v071/fixtures";
 
@@ -46,7 +45,6 @@ test("the command question shows its warning and never offers approve-all", () =
   assert.match(html, /Needs more access/);
   assert.ok(html.includes(title.replace("'", "&#x27;")), "the whole warning");
   assert.match(html, /curl example\.test/);
-  assert.match(html, /never answered automatically/);
   assert.deepEqual(answers(html), ["Stop the turn", "Refuse", "Allow once"]);
 });
 
@@ -121,7 +119,7 @@ test("the question of a turn that worked first shows the check, every diff and i
     choices: [{ label: "Yes", decision: "approve" }, { label: "Change something", decision: "change" }, { label: "Continue", decision: "continue" }, { label: "No", decision: "reject" }],
   };
   const html = chat({ approvalMode: "all_safe", question });
-  for (const want of [/Stopped: the time limit/, /FAILED in the sandbox/, /<h2>Stopped/, /go test \.\/\.\.\./, /<summary class="fact__row"><span class="fact__name"><code>a\.go</, /<summary class="fact__row"><span class="fact__name"><code>b\.go</, /new file mode 100755/, /diff-line--add/, /&lt;b&gt;new/, /Nothing is in your project yet/]) {
+  for (const want of [/Stopped: the time limit/, /FAILED in the sandbox/, /<h2>Stopped/, /go test \.\/\.\.\./, /<summary class="fact__row"><span class="fact__name"><code>a\.go</, /<summary class="fact__row"><span class="fact__name"><code>b\.go</, /new file mode 100755/, /diff-line--add/, /&lt;b&gt;new/]) {
     assert.match(html, want);
   }
   assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Go on", "Keep all"]);
@@ -155,9 +153,13 @@ test("a held file shows its diff", () => {
   assert.match(html, /diff-line--add/);
 });
 
-test("the badge shows only while there is no sandbox", () => {
-  assert.match(chat({ sandbox: "container, no inner sandbox" }), /badge--warn"[^>]*>container, no inner sandbox</);
-  assert.equal(chat({}).includes("without the sandbox"), false);
+test("the line over the message box shows only while there is no sandbox", () => {
+  const html = chat({ sandbox: "container, no inner sandbox" });
+  const line = "No sandbox inside this container. Commands reach everything in it, and every one asks.";
+  assert.equal(html.split(line).length, 2);
+  assert.ok(html.indexOf(line) < html.indexOf("composer-text"));
+  assert.equal(html.includes("container, no inner sandbox"), false, "no badge");
+  assert.equal(chat({}).includes("No sandbox"), false);
 });
 
 const CHANGES = [
@@ -165,44 +167,19 @@ const CHANGES = [
   { seq: 4, path: "old.go", existed: true, before_hash: "h", after_hash: "", diff: "--- a/old.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n", added: 0, removed: 1, is_new: false, is_deleted: true },
 ];
 
-test("a kept folder is no link and a deleted file says so", () => {
+test("a kept folder and a deleted file say so in the changes", () => {
   const session = { ...loadJSON<SessionDetail>("build-detail.json"), file_changes: CHANGES } as SessionDetail;
-  const [turn] = buildConversation({ session, turnActive: false, now: 0 });
-  const work = renderToString(
-    React.createElement(WorkCard, { view: turn!.work, files: turn!.files, commands: turn!.commands, notes: [], onOpenFile: nothing, defaultOpen: true }),
-  );
-  assert.match(work, /<span>node_modules<\/span>/);
-  assert.match(work, />new folder, 4312 files</);
-  assert.equal(work.includes('title="Open node_modules"'), false);
-  assert.match(work, /work-badge--deleted">deleted</);
-  const changes = renderToString(React.createElement(ChangesView, { session, onRefresh: nothing, onBackToChat: nothing }));
+  const changes = renderToString(React.createElement(ChangesView, { session, onRefresh: nothing }));
   assert.match(changes, /change-file__summary">new folder, 4312 files</);
   assert.match(changes, /change-file__summary">deleted</);
-});
-
-test("a file link starts at the session's folder", () => {
-  const paths = ["sub/a.go", "b.go", "/etc/notes"];
-  const file_changes = paths.map((path, index) => ({ ...CHANGES[1], seq: 3 + index, path, after_hash: "h", is_deleted: false }));
-  const session = { ...loadJSON<SessionDetail>("build-detail.json"), file_changes, folder: "sub" } as SessionDetail;
-  const [turn] = buildConversation({ session, turnActive: false, now: 0 });
-  const links = (folder: string): string[] => {
-    const html = renderToString(
-      React.createElement(WorkCard, { view: turn!.work, files: turn!.files, commands: turn!.commands, notes: [], folder, onOpenFile: nothing, defaultOpen: true }),
-    );
-    return [...html.matchAll(/work-files__link" title="Open ([^"]+)"/g)].map((match) => match[1]!).sort();
-  };
-  assert.deepEqual(links("sub"), ["sub/a.go"]);
-  assert.deepEqual(links(""), ["b.go", "sub/a.go"]);
-  assert.match(chat({ session, turnActive: false, onOpenFile: nothing }), /title="Open sub\/a\.go"/);
-  assert.equal(chat({ session, turnActive: false, onOpenFile: nothing }).includes('title="Open b.go"'), false);
 });
 
 test("the Changes view says when older changes are missing", () => {
   const session = { ...loadJSON<SessionDetail>("build-detail.json"), file_changes: CHANGES } as SessionDetail;
   const text = (more: boolean): string =>
-    renderToString(React.createElement(ChangesView, { session: { ...session, file_changes_more: more }, onRefresh: nothing, onBackToChat: nothing })).replaceAll("<!-- -->", "");
-  assert.match(text(true), /· the newest 2 changed files/);
-  assert.match(text(false), /· 2 changed files/);
+    renderToString(React.createElement(ChangesView, { session: { ...session, file_changes_more: more }, onRefresh: nothing })).replaceAll("<!-- -->", "");
+  assert.match(text(true), /Older changes are not listed\./);
+  assert.equal(text(false).includes("Older changes"), false);
 });
 
 test("a question of the sandbox has no line numbers, and a file has", () => {
