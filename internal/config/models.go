@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"sort"
@@ -127,18 +128,24 @@ func applyModelFields(m *Model, n *yaml.Node, full string) error {
 				return err
 			}
 			m.SendTemperature = &b
-		case "price_in", "price_out":
+		case "price_in", "price_out", "price_cached":
+			if kn.Value == "price_cached" && isNull(vn) {
+				continue
+			}
 			if vn.Kind != yaml.ScalarNode {
 				return fmt.Errorf("config: %s.%s must be a number (line %d)", full, kn.Value, vn.Line)
 			}
 			v, err := strconv.ParseFloat(vn.Value, 64)
-			if err != nil || v < 0 {
+			if err != nil || !ValidPrice(v) {
 				return fmt.Errorf("config: %s.%s must be a number >= 0 (line %d)", full, kn.Value, vn.Line)
 			}
-			if kn.Value == "price_in" {
+			switch kn.Value {
+			case "price_in":
 				m.PriceIn = v
-			} else {
+			case "price_out":
 				m.PriceOut = v
+			default:
+				m.PriceCached = &v
 			}
 		case "thinking_kwargs":
 			b, err := parseBool(vn, full+".thinking_kwargs")
@@ -249,11 +256,35 @@ func validateModels(c Config) error {
 		default:
 			return fmt.Errorf("config: models.%s.max_tokens_field must be max_tokens or max_completion_tokens", name)
 		}
-		if m.PriceIn < 0 || m.PriceOut < 0 {
+		if !ValidPrice(m.PriceIn) || !ValidPrice(m.PriceOut) || m.PriceCached != nil && !ValidPrice(*m.PriceCached) {
 			return fmt.Errorf("config: models.%s prices must be >= 0", name)
 		}
 	}
 	return nil
+}
+
+// ModelFor finds the entry of a recorded call. id is the model id the server was
+// asked for, endpoint the recorded address or "". When several entries have the
+// id, the endpoint decides, then the roles, then the name. An entry without an
+// id uses what its server offers, so only the endpoint can tell that it served.
+func (c Config) ModelFor(id, endpoint string) (Model, bool) {
+	address := func(raw string) string { return strings.TrimRight(strings.TrimSpace(raw), "/") }
+	var first Model
+	found := false
+	for _, name := range append([]string{c.Roles.Main, c.Roles.Fast}, c.ModelNames()...) {
+		m, ok := c.Models[strings.TrimSpace(name)]
+		if !ok {
+			continue
+		}
+		served := endpoint != "" && address(m.Endpoint) == address(endpoint)
+		if served && (m.Model == id || m.Model == "") {
+			return m, true
+		}
+		if m.Model == id && !found {
+			first, found = m, true
+		}
+	}
+	return first, found
 }
 
 func optionalURL(name, raw string) error {
@@ -263,6 +294,10 @@ func optionalURL(name, raw string) error {
 	}
 	return requireURL(name, raw)
 }
+
+// ValidPrice refuses a negative price, and NaN and infinity, which are no
+// price and have no JSON form.
+func ValidPrice(v float64) bool { return v >= 0 && !math.IsInf(v, 1) }
 
 func formatPrice(v float64) string {
 	if v == 0 {
@@ -476,6 +511,12 @@ func writeModels(b *strings.Builder, c Config, indent int, mask bool) {
 		fmt.Fprintf(b, "%s    send_temperature: %s   # some providers reject temperature\n", pad, strconv.FormatBool(m.SendsTemperature()))
 		fmt.Fprintf(b, "%s    price_in: %s   # USD per million input tokens\n", pad, formatPrice(m.PriceIn))
 		fmt.Fprintf(b, "%s    price_out: %s   # USD per million output tokens\n", pad, formatPrice(m.PriceOut))
+		if m.PriceCached != nil {
+			fmt.Fprintf(b, "%s    price_cached: %s   # USD per million cached input tokens\n", pad, formatPrice(*m.PriceCached))
+		} else if !mask {
+			// Only a written file lists the key while it is not set.
+			fmt.Fprintf(b, "%s    price_cached: null   # USD per million cached input tokens; null: they cost price_in\n", pad)
+		}
 		fmt.Fprintf(b, "%s    thinking_kwargs: %s   # send chat_template_kwargs.enable_thinking\n", pad, strconv.FormatBool(m.ThinkingKwargs))
 		fmt.Fprintf(b, "%s    tool_choice_mode: %s   # named, required or auto when a tool is forced\n", pad, yamlScalar(m.ToolChoiceMode))
 		fmt.Fprintf(b, "%s    thinking_mode: %s   # enabled or disabled (DeepSeek thinking toggle)\n", pad, yamlScalar(m.ThinkingMode))
