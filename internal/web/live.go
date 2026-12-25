@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,9 +21,12 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/llm"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
@@ -219,7 +223,8 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	}
 	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", end.durationMS)
 	fallback := s.turnEndedFallback(tctx, lt, end, sink.sawAnswerText())
-	if req.BringBack {
+	end.start = res.Start
+	if req.BringBack || req.StartApp {
 		fallback = nil // the turn before has the answer
 	}
 	lt.publishEnded(end, fallback)
@@ -462,6 +467,8 @@ type turnEnd struct {
 	durationMS       int64
 	promptTokens     int
 	completionTokens int
+	// start is how the user can start the app of the turn.
+	start *tools.StartCommand
 }
 
 // turnTokenTotals sums the recorded prompt/completion tokens over the newest
@@ -506,6 +513,8 @@ type turnEndedData struct {
 	Generated       bool   `json:"generated,omitempty"`
 	// BringBack says that the changes the user did not keep can come back.
 	BringBack bool `json:"bring_back,omitempty"`
+	// Start is how the user can start the app of the turn.
+	Start *tools.StartCommand `json:"start,omitempty"`
 	// WEB-33: the footer values. duration_ms is the turn WALL time without the
 	// time it waited for the user; the token fields are sums over the turn's
 	// provider calls.
@@ -520,7 +529,7 @@ type turnEndedData struct {
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
 		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
-		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session)}
+		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session), Start: end.start}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
@@ -659,7 +668,7 @@ func notifySubs(subs []chan struct{}) {
 func questionFields(p *pendingQuestion) map[string]any {
 	choices := make([]map[string]string, 0, len(p.q.Choices))
 	for _, c := range p.q.Choices {
-		choices = append(choices, map[string]string{"label": c.Label(), "decision": string(c)})
+		choices = append(choices, map[string]string{"label": p.q.Label(c), "decision": string(c)})
 	}
 	fields := map[string]any{
 		"question_id": p.id, "kind": p.q.Kind.String(), "title": p.q.Title, "detail": p.q.Detail,
@@ -683,6 +692,12 @@ func questionFields(p *pendingQuestion) map[string]any {
 	}
 	if p.q.Access != nil {
 		fields["access"] = p.q.Access
+	}
+	if p.q.Plan != nil {
+		fields["plan"] = p.q.Plan
+	}
+	if p.q.App != nil {
+		fields["app"] = p.q.App
 	}
 	return fields
 }
@@ -1223,6 +1238,17 @@ func (s *Server) startTurnHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "internal", "turns are not wired in this adapter yet")
 		return
 	}
+	if isTurnForm(r) {
+		req, err := readTurnForm(r)
+		if err != nil {
+			// A browser reads the answer only after it could send everything.
+			_, _ = io.Copy(io.Discard, r.Body)
+			writePictureError(w, err)
+			return
+		}
+		s.startTurn(w, r, req)
+		return
+	}
 	var req TurnRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err := dec.Decode(&req); err != nil {
@@ -1269,6 +1295,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		}
 		req.Workspace = resolved
 	}
+	if !s.takePictures(w, r, &req) {
+		return
+	}
 
 	s.turnMu.Lock()
 	// One turn per session: a second turn in the same session must wait for the
@@ -1304,10 +1333,18 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	// failure before the first token still leaves the conversation readable
 	// (the core is told to reuse this row instead of appending a second one).
 	if !req.ReuseUserMessage && s.opts.Sessions != nil && sessionID != "" {
-		seq, err := s.opts.Sessions.NextSeq(r.Context(), sessionID)
+		var err error
+		for _, p := range req.Pictures {
+			err = cmp.Or(err, pictures.Save(sessionID, p.Info, p.Data))
+		}
+		seq := 0
+		if err == nil {
+			seq, err = s.opts.Sessions.NextSeq(r.Context(), sessionID)
+		}
 		if err == nil {
 			err = s.opts.Sessions.AppendMessage(r.Context(), sessionID, seq, store.Message{
 				Role: "user", Content: req.Text,
+				Attachments: llm.Message{Pictures: req.Pictures}.PictureInfos(),
 			})
 			if err == nil {
 				err = s.opts.Sessions.TouchSession(r.Context(), sessionID)
