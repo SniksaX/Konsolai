@@ -54,10 +54,10 @@ func TestLiveClientNode(t *testing.T) {
 	// Replies in order: turn 1 plan+finish, turn 2's silent reply (consumed while
 	// held and cancelled), turn 3 plan+finish.
 	server := startApprovalServerDecision(t, buildDecision,
-		approvalPlan("write the guide", []string{"docs/guide.md"}, []string{"go build ./..."}),
+		approvalPlan("write the guide", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 		testsupport.ContentMessage("held for the cancel"),
-		approvalPlan("write the docs", []string{"docs/web.md"}, []string{"go build ./..."}),
+		approvalPlan("write the docs", nil, []string{"go build ./..."}),
 		testsupport.FinishCall(),
 	)
 
