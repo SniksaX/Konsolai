@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 )
 
@@ -16,10 +17,14 @@ func RemotePrompt(ask interaction.Interactor) func(host string) (bool, error) {
 		if ask == nil {
 			return false, nil
 		}
+		detail := "The request leaves this machine for this host."
+		if config.Runtime().Remote().Pictures(host) {
+			detail = "The request and its pictures leave this machine for this host."
+		}
 		q := interaction.Question{
 			Kind:    interaction.RemoteConfirm,
 			Title:   fmt.Sprintf("Allow remote model host %s?", host),
-			Detail:  "The request leaves this machine for this host.",
+			Detail:  detail,
 			Choices: []interaction.Choice{interaction.ChoiceYes, interaction.ChoiceNo},
 			Default: interaction.ChoiceNo,
 		}
