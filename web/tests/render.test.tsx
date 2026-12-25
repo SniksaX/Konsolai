@@ -2679,6 +2679,18 @@ test("WEB-32b a generated fallback renders as the Answer with its muted note", (
   } as never);
   assert.match(live, /LIVE_FALLBACK_ANSWER/);
   assert.match(live, /Summary generated from the recorded actions/);
+  // It only repeats the steps and the reason of a turn that says why it ended.
+  const failed = renderChat({
+    session: {
+      ...SESSION,
+      status: "failed",
+      last_reason: "step limit reached (30 steps)",
+      messages: [{ seq: 1, role: "user", content: "do it", html: null, tool_calls: null, tool_call_id: null, cwd: null }],
+      answer_fallback: { text: "FALLBACK_ANSWER", generated: true },
+    },
+  } as never);
+  assert.match(failed, /step limit reached/);
+  assert.doesNotMatch(failed, /FALLBACK_ANSWER/);
   // A real final answer always wins over the fallback.
   const final = renderChat({
     session: {
