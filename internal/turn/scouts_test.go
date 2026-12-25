@@ -142,7 +142,10 @@ func scoutRunner(t *testing.T, model *scoutModel, conf *countConfirm, enabled bo
 	prof := r.Profile
 	prof.Roles.Main = "main"
 	prof.Models = map[string]config.Model{"main": {Endpoint: url, Model: "test"}}
-	prof.Agents.Enabled = enabled
+	prof.Agents.Mode = config.AgentsOff
+	if enabled {
+		prof.Agents.Mode = config.AgentsOn
+	}
 	r.Profile = prof
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
@@ -274,18 +277,15 @@ func TestScoutOfferedForLookup(t *testing.T) {
 	}
 }
 
-// A new config offers scouts and says in the prompt when to use them. A model
-// with a small context window gets neither: they would leave no room.
-func TestScoutsByDefault(t *testing.T) {
-	if !config.Builtin().AgentsOn() {
-		t.Fatal("off by default")
-	}
+// A turn that offers scouts says in the prompt when to use them. A model with a
+// small context window gets neither: they would leave no room.
+func TestScoutsNeedAWindow(t *testing.T) {
 	for window, want := range map[int]bool{32768: true, 8192: false} {
 		var bodies []string
 		client := scriptModelBodies(t, []llm.Message{matrixCall("end", "finish", `{"summary":"done"}`)}, &bodies)
 		client.PinContext(window)
 		r := testRunner(t, client, &countConfirm{})
-		r.Profile.Agents = config.Builtin().Agents
+		r.Profile.Agents.Mode = config.AgentsOn
 		r.Profile.LLM.StickySlots = "off" // no request besides the chat
 		if res := r.RunTurn(context.Background(), Request{Text: "look around", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true}); res.ExitCode != 0 {
 			t.Fatalf("window %d: exit %d", window, res.ExitCode)
@@ -310,7 +310,7 @@ func TestScoutsAfterTheStepUp(t *testing.T) {
 		shellCall("m", "touch new.txt", ""), matrixCall("end", "finish", `{"summary":"done"}`),
 	}, &bodies)
 	r := testRunner(t, client, &countConfirm{})
-	r.Profile.Agents = config.Builtin().Agents
+	r.Profile.Agents.Mode = config.AgentsOn
 	r.Profile.LLM.StickySlots = "off" // no request besides the chat
 	r.RunTurn(context.Background(), Request{Text: "look around", Intent: "lookup", Cwd: t.TempDir(), New: true, Yes: true})
 	last := strings.Join(toolNamesOf([]byte(bodies[len(bodies)-1])), " ")
@@ -347,7 +347,7 @@ func TestStopEndsTheScouts(t *testing.T) {
 	r := testRunner(t, client, &countConfirm{})
 	r.Profile.Roles.Main = "main"
 	r.Profile.Models = map[string]config.Model{"main": {Endpoint: srv.URL + "/v1", Model: "test"}}
-	r.Profile.Agents = config.Builtin().Agents
+	r.Profile.Agents.Mode = config.AgentsOn
 	r.Profile.LLM.StickySlots = "off" // no request besides the chat
 	res := r.RunTurn(ctx, Request{Text: "look around", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true})
 	if res.ExitCode != 130 {
