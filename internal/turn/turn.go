@@ -54,7 +54,9 @@ func ParseThinkMode(s string) (ThinkMode, bool) {
 
 type Runner struct {
 	lastReason string
-	Profile    config.Profile
+	// lastOutcome is Result.Outcome of the running turn.
+	lastOutcome string
+	Profile     config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -200,6 +202,17 @@ type Request struct {
 	ReuseUserMessage bool
 	KeepOpen         bool
 	Cwd              string
+	// AfterStop lets a try-first turn go on after a stop by the user: it still
+	// asks about the work so far. It returns a new context for the rest of the
+	// turn, or false when nobody can or should be asked, as at the end of the
+	// process. atQuestion says that the question about all changes was open. nil
+	// ends a stopped turn at once. With it, work that the user does not keep can
+	// come back, see HasHeld.
+	AfterStop func(atQuestion bool) (context.Context, bool)
+	// BringBack opens the question about such work of the session again. The
+	// request has no text, and the model is not called for it.
+	BringBack bool
+	held      *heldTurn
 }
 
 type Result struct {
@@ -208,7 +221,10 @@ type Result struct {
 	ExitCode  int
 	// Reason is the specific, sanitized turn-end reason (checks failed, step
 	// limit, model stopped without finishing); empty for a clean turn.
-	Reason       string
+	Reason string
+	// Outcome says what became of the changes of a try-first turn: kept,
+	// dropped, stopped or no changes.
+	Outcome      string
 	Answer       string
 	PromptTokens int
 	Window       int
