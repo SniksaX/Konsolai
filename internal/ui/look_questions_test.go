@@ -169,6 +169,23 @@ func TestLookKeepAt60(t *testing.T) {
 	})
 }
 
+// The proof stands on the line of the check, and only when it is one.
+func TestLookProofLine(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		scr := lookAt(t, 96, 60)
+		q := vitestQuestion()
+		q.Review.Check.FailedBefore = before
+		open, _, _ := asks(t, scr, q, "y")
+		want := "✓ npm run test passed on exactly these files"
+		if before {
+			want += "; it failed earlier in this turn"
+		}
+		if !strings.Contains(open, want+"  ") || strings.Contains(open, "failed earlier") != before {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+}
+
 func TestLookStoppedQuestion(t *testing.T) {
 	scr := lookAt(t, 96, 60)
 	q := vitestQuestion()
