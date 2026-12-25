@@ -118,7 +118,7 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 		mark = "✗"
 	}
 	fmt.Fprintf(env.out(), "%s %s · %s\n", mark, res.Meta, elapsed.Round(time.Millisecond))
-	if sid := items[0].ID; sid != "" && env.Mem != nil && env.Mem.Store() != nil {
+	if sid := items[0].ID; sid != "" && !items[0].Chat && env.Mem != nil && env.Mem.Store() != nil {
 		s := env.Mem.Store()
 		seq, err := s.NextSeq(ctx, sid)
 		if err == nil {
