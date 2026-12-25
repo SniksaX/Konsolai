@@ -11,7 +11,7 @@ line or the schema 9 -> 11 pin:
   internal/store/report_test.go
 No other testdata or recording file may be modified except the re-recorded
 files listed below with their reason. The base has 9 migrations: 0001-0009
-must be untouched, and the 13 later ones (0010-0022, 22 in all) may only be
+must be untouched, and the 14 later ones (0010-0023, 23 in all) may only be
 added, each pinned in allowed_added with what it changes. v0.8.0 also pins the
 agents.* setting lines in the same files.
 """
@@ -42,9 +42,12 @@ FLOW_LINE = "  flow: try_first   # work in the sandbox and ask at the end, or as
 # The price of cached tokens adds one optional model key. Only a written config
 # lists it while it is not set, so /config show stays the same.
 PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
+# So does the model key that says whether a model reads pictures.
+VISION_LINE = "      vision: null   # true when the model can read pictures; null: only deepseek-flash can"
 ADDED_ONLY = {
     "config.example.yaml": [
         PRICE_CACHED_LINE,
+        VISION_LINE,
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
         "  " + SANDBOX_LINE,
@@ -97,6 +100,7 @@ STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"
 )
 PRICE_CACHED_INSERT = re.compile(re.escape(PRICE_CACHED_LINE + "\\n"))
+VISION_INSERT = re.compile(re.escape(VISION_LINE + "\\n"))
 CONST_FILES = {
     "internal/commands/step0_recordings_test.go": 1,
     "internal/config/recordings_batch3_data_test.go": 4,
@@ -142,11 +146,11 @@ GROUP5_RERECORDED = {
 # file gains exactly the one /effort row; nothing else in them changes.
 V090_RERECORDED = {
     "internal/commands/recording_b2_replindexhelptheme_test.go":
-        "/help lists /effort [preset] (help-plain and help-repl)",
+        "/help lists /effort [preset] and /apps [action] [id] (help-plain and help-repl)",
     "internal/commands/step0_result_path_test.go":
-        "/help lists /effort [preset] (one shot and REPL data path)",
+        "/help lists /effort [preset] and /apps [action] [id] (one shot and REPL data path)",
     "web/tests/fixtures/live/api/commands-list.json":
-        "the page command list has the /effort entry (terminal_only)",
+        "the page command list has the /effort (terminal_only) and /apps entries",
 }
 
 
@@ -221,6 +225,7 @@ def main() -> int:
             stripped = SANDBOX_INSERT.sub("", STICKY_INSERT.sub("", stripped, count=1), count=1)
             stripped = FLOW_INSERT.sub("", stripped, count=1)
             stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
+            stripped = VISION_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
@@ -273,6 +278,10 @@ def main() -> int:
             # deletes memory_files rows whose chunks another project owns. No
             # chunk is changed or deleted.
             "internal/store/migrations/0022_chunk_project_key.sql",
+            # Pictures in a message: one additive, nullable migration is
+            # explicitly pinned here. It only adds messages.attachments;
+            # nothing else changes.
+            "internal/store/migrations/0023_message_attachments.sql",
         }
         if path not in allowed_added:
             errors.append(f"unexpected migration change: {status} {path}")
