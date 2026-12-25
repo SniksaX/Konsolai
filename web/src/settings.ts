@@ -64,6 +64,14 @@ export function configSectionLabel(name: string): string {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
+/** The name of the optional key for web searches with Exa (config.SearchKeyName). */
+export const EXA_KEY = "exa_search";
+
+/** keyNote is what the page adds to the description of a config key, or "". */
+export function keyNote(key: string): string {
+  return key === "tools.web.search" ? `Exa needs no key. When its free limit is too small for you, add one under API keys as ${EXA_KEY}.` : "";
+}
+
 /** defaultDisplay renders one default value as a compact single line. */
 export function defaultDisplay(value: unknown): string {
   if (value === undefined || value === null) {
