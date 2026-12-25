@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 const (
@@ -374,7 +377,11 @@ func (l *layer) args(c Command, overlays []overlay) []string {
 	for _, o := range l.folders {
 		mountAt(o)
 	}
-	for _, h := range l.hidden() {
+	hidden := l.hidden()
+	if c.NoEnvFiles {
+		hidden = append(hidden, l.envFiles(hidden)...)
+	}
+	for _, h := range hidden {
 		if h.dir {
 			a = append(a, "--tmpfs", h.path)
 		} else {
@@ -427,6 +434,32 @@ func (l *layer) hidden() []hiddenPath {
 		if fi, err := os.Stat(p); err == nil {
 			out = append(out, hiddenPath{p, fi.IsDir()})
 		}
+	}
+	return out
+}
+
+// envFiles returns the files with keys that a command would see in the project,
+// also those that came with a loan, without those that hidden covers. A link is
+// covered where it leads.
+func (l *layer) envFiles(hidden []hiddenPath) (out []hiddenPath) {
+	seen := map[string]bool{}
+	add := func(p string) {
+		covered := slices.ContainsFunc(hidden, func(h hiddenPath) bool { return h.dir && contains(h.path, p) || h.path == p })
+		if !covered && !seen[p] {
+			seen[p] = true
+			out = append(out, hiddenPath{path: p})
+		}
+	}
+	for _, rel := range safety.EnvFiles(l.turn.Project) {
+		if kind, _, err := l.look(rel); err == nil && kind == upGone {
+			continue // the command does not see it
+		}
+		if p, err := filepath.EvalSymlinks(filepath.Join(l.turn.Project, rel)); err == nil {
+			add(p)
+		}
+	}
+	for _, rel := range safety.EnvFiles(filepath.Join(l.dir, "up")) {
+		add(filepath.Join(l.turn.Project, rel))
 	}
 	return out
 }
