@@ -95,9 +95,9 @@ type Plan struct {
 	MCPTools      []string `json:"mcp_tools,omitempty"`
 	AbsolutePaths []string `json:"absolute_paths,omitempty"`
 	// Later are those of Files that run code later, so that each asks again.
-	// Sealed says that commands run in the sandbox. Both are for the terminal.
-	Later  []string `json:"-"`
-	Sealed bool     `json:"-"`
+	// Sealed says that commands run in the sandbox.
+	Later  []string `json:"later,omitempty"`
+	Sealed bool     `json:"sealed,omitempty"`
 }
 
 // TurnStarted opens one turn.
@@ -240,9 +240,9 @@ type StatsReady struct {
 type Notice struct {
 	Level string `json:"level"`
 	Text  string `json:"text"`
-	// Kept is set when Text says what a try-first turn kept. It is for the
-	// terminal, which draws it.
-	Kept *Kept `json:"-"`
+	// Kept is set when Text says what a try-first turn kept. A color terminal
+	// and the page draw it instead of Text.
+	Kept *Kept `json:"kept,omitempty"`
 	// Once names a notice that a color terminal shows once per start, muted.
 	Once string `json:"-"`
 }
@@ -250,11 +250,11 @@ type Notice struct {
 // Kept is what the user said yes to at the end of a turn.
 type Kept struct {
 	// Size names it, such as "3 files" and "35 packages".
-	Size []string
+	Size []string `json:"size"`
 	// Commit says that the project is a git repository. Undo says that /undo can
 	// take it back.
-	Commit bool
-	Undo   bool
+	Commit bool `json:"commit"`
+	Undo   bool `json:"undo"`
 }
 
 // TurnEnded closes one turn.
