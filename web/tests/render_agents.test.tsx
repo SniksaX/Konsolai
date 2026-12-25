@@ -244,8 +244,10 @@ test("WEB-33 3e lead and agent scopes render the same page shell (turns aside)",
     live: data.chat.live,
   })));
   // A pending-card slot belongs to the lead's conversation area, not the page
-  // shell; the shell (chat column, composer, status/footer) is identical.
-  const shell = (html: string): string[] => classStructure(stripTurnSections(html)).filter((entry) => entry !== "div.turn-cards");
+  // shell; the shell (chat column, composer, status/footer) is identical. Only
+  // a message to an agent takes no pictures.
+  const pictures = ["input.composer__file", "button.composer__picture"];
+  const shell = (html: string): string[] => classStructure(stripTurnSections(html)).filter((entry) => entry !== "div.turn-cards" && !pictures.includes(entry));
   assert.deepEqual(shell(agent), shell(lead));
 });
 
