@@ -252,7 +252,7 @@ func FriendlyTable() string {
 		{"ctx", "warn|hot <pct>", "ui.ctx_warn_pct, ui.ctx_hot_pct"},
 		{"timeout", "shell <sec> | model <sec>", "tools.shell.default_timeout_sec, llm.idle_timeout_seconds"},
 		{"mcp", "add stdio <name> <command> [args...] | add http <name> <url> | remove | enable | disable | trust <name> ask|read_only|auto | allow | deny <name> <glob> | header | env <name> <KEY> <value>", "mcp.servers.*, mcp.max_inline_tools"},
-		{"agents", "on | off | max_per_turn <n> | token_budget <n> | model <name> | depth <n>", "agents.enabled, agents.max_per_turn, agents.token_budget, agents.model, agents.depth"},
+		{"agents", "auto | on | off | max_per_turn <n> | token_budget <n> | model <name> | depth <n>", "agents.mode, agents.max_per_turn, agents.token_budget, agents.model, agents.depth"},
 	}
 	var b strings.Builder
 	b.WriteString("| name | values | keys |\n| --- | --- | --- |\n")
@@ -263,7 +263,7 @@ func FriendlyTable() string {
 }
 
 // AgentsSubNames are the names `/set agents <name> <value>` takes, one per
-// agents.* key besides agents.enabled (which is `/set agents on|off`).
+// agents.* key besides agents.mode (which is `/set agents auto|on|off`).
 var AgentsSubNames = []string{"max_per_turn", "token_budget", "model", "depth"}
 
 // CompleteSet returns tab candidates for /set.
@@ -327,7 +327,7 @@ func CompleteSet(parts []string, partial string, haveSpace bool) []string {
 		return filterPrefix([]string{"on", "off", "results", "search", "searxng_url", "key"}, partial)
 	case "agents":
 		if len(parts) == 1 || (len(parts) == 2 && !haveSpace) {
-			return filterPrefix(append([]string{"on", "off", "default"}, AgentsSubNames...), partial)
+			return filterPrefix(append([]string{AgentsAuto, AgentsOn, AgentsOff, "default"}, AgentsSubNames...), partial)
 		}
 		return nil
 	case "mcp":
