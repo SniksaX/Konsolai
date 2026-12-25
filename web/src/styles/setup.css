@@ -1,112 +1,229 @@
-/* First-run setup screen (components/SetupScreen.tsx). Colours come from the
-   palette variables only. */
+/* The first start (components/SetupScreen.tsx). It stands in the place of the
+   whole page, so it brings its own panel. */
 
 .setup {
-  display: grid;
-  place-items: start center;
+  display: flex;
   height: 100dvh;
-  padding: 6vh 20px 40px;
-  overflow-y: auto;
+  padding: 8px;
 }
 
 .setup__panel {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: min(600px, 100%);
-  padding: 28px;
+  flex: 1;
+  min-width: 0;
+  padding: 48px 24px;
+  overflow-y: auto;
   background: var(--panel);
-  border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--border-soft);
 }
 
-.setup__panel h1 {
-  font-size: 20px;
+/* Auto margins center the column and still let a low page scroll to its top. */
+.setup__column {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: 100%;
+  min-width: 0;
+  max-width: 560px;
+  margin: auto;
 }
 
-.setup__panel p {
-  margin: 0;
+.setup__mark {
+  display: flex;
 }
 
+.setup__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup__head h1 {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+}
+
+.setup__head p {
+  color: var(--text-soft);
+  text-wrap: pretty;
+}
+
+.setup__status {
+  font-size: 14px;
+}
+
+.setup__status p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An empty status takes no gap. It is not display: none, because a screen reader
+   must know the region before its text comes. */
 .setup__status:empty {
-  display: none;
+  position: absolute;
+}
+
+/* The place is kept, so the buttons do not move when a test starts. */
+.setup__status--test,
+.setup__status--test:empty {
+  position: static;
+  min-height: 24px;
 }
 
 .setup__error {
   color: var(--bad);
+  overflow-wrap: anywhere;
 }
 
 .setup__server {
-  max-height: 40vh;
+  min-width: 0;
   margin: 0;
-  padding: 8px 14px 12px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 0;
+  border: 0;
 }
 
-.setup__server legend {
-  padding: 0 6px;
+.setup__server legend,
+.setup__commands dt {
+  padding: 0 0 8px;
+  font-size: 13.5px;
   font-weight: 600;
+}
+
+.setup__port {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* A long list scrolls here, so the buttons stay in reach. */
+.setup__models {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: max(200px, 40vh);
+  overflow-y: auto;
 }
 
 .setup__model {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 10px;
-  padding: 6px 4px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 10px;
   cursor: pointer;
+}
+
+.setup__model:hover {
+  background: var(--panel-2);
+}
+
+.setup__model--picked,
+.setup__model--picked:hover {
+  background: var(--panel-3);
+}
+
+.setup__model input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
 }
 
 .setup__model span {
   min-width: 0;
   overflow-wrap: anywhere;
   font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
 .setup__commands {
   display: grid;
-  gap: 10px;
-  margin: 0;
-}
-
-.setup__commands dd {
-  margin: 4px 0 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
 }
 
 .setup__commands code {
   display: block;
-  padding: 8px 10px;
+  padding: 10px 14px;
   overflow-x: auto;
-  font-family: var(--mono);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--panel-2);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .setup__actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
+.setup__actions .button {
+  min-height: 44px;
+}
+
+.setup__skip {
+  margin-left: auto;
+  color: var(--text-soft);
+}
+
+.setup__manual {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 14px;
+}
+
 .setup__manual summary {
+  min-height: 32px;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .setup__manual-form {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 12px;
-  justify-items: start;
-  margin-top: 12px;
+  padding-top: 10px;
 }
 
-.setup__manual-form .field {
-  display: grid;
+.setup__field {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
   gap: 4px;
-  width: 100%;
 }
 
-.setup__manual-form .field input {
+.setup__field input {
   width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  background: var(--panel-3);
+  border-color: var(--border-soft);
+  border-radius: 9px;
+  font-family: var(--mono);
+  font-size: 13.5px;
+}
+
+.setup__note {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+@media (max-width: 560px) {
+  .setup__panel {
+    padding: 32px 16px;
+  }
 }
