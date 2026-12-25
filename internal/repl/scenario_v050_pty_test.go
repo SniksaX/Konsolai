@@ -137,7 +137,7 @@ func scenarioChild() {
 	remote.UI.ClearOnStart = false
 
 	local := config.Builtin()
-	local.Agents.Enabled = false // not about scouts, and the server counts requests
+	local.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	local.UI.AnswerPanel = true
 	local.UI.Banner = false
 	local.UI.ClearOnStart = false
