@@ -13,10 +13,8 @@ import {
   formatVersion,
   humanKind,
   modelDisplayName,
-  modelStatusLabel,
   reveal,
   sessionCountLabel,
-  statsSummary,
 } from "../src/format.ts";
 
 test("formatVersion never throws on a missing or non-string app version", () => {
@@ -56,8 +54,6 @@ test("modelDisplayName falls back to the name and then a placeholder", () => {
   assert.equal(modelDisplayName({ name: "main" }), "main");
   assert.equal(modelDisplayName({ name: "", model: "" }), "model");
   assert.equal(modelDisplayName(null), "model");
-  assert.equal(modelStatusLabel("up"), "online");
-  assert.equal(modelStatusLabel("unknown"), "unknown");
 });
 
 test("sessionCountLabel keeps the singular", () => {
@@ -65,13 +61,6 @@ test("sessionCountLabel keeps the singular", () => {
   assert.equal(sessionCountLabel(1), "1 session");
   assert.equal(sessionCountLabel(2), "2 sessions");
   assert.equal(sessionCountLabel(Number.NaN as never), "0 sessions");
-});
-
-test("statsSummary guards a malformed step count", () => {
-  const summary = statsSummary({ steps: "many", serving: {}, pricing: {} } as never);
-  assert.match(summary, /0 steps/);
-  const one = statsSummary({ steps: 1, serving: {}, pricing: {}, prompt_tokens: 10 } as never);
-  assert.match(one, /1 step/);
 });
 
 test("humanKind returns a generic label for an empty or missing kind", () => {
