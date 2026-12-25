@@ -9,6 +9,12 @@ type Built struct {
 	// Files are the plain ones. One that a check found something in is named
 	// like any other file instead.
 	Files []string
+	// Ignored says that git ignores the folder. It is kept as a whole, so the
+	// files that are named by themselves are in Odd, and Diff has the diffs of
+	// Files as far as there is room.
+	Ignored bool
+	Odd     []Held
+	Diff    string
 }
 
 // Made is the command for the user, on one line.
@@ -21,5 +27,12 @@ func (b Built) Made() string {
 
 // Line says all of it, for a question.
 func (b Built) Line() string {
-	return ShownName(b.Folder) + ", " + Count(len(b.Files), "file") + ", made by " + b.Made()
+	return ShownName(b.Folder) + ", " + Count(len(b.Files), "file") + ", made by " + b.Made() + b.ignored()
+}
+
+func (b Built) ignored() string {
+	if b.Ignored {
+		return ", git ignores it"
+	}
+	return ""
 }
