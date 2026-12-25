@@ -2,14 +2,13 @@ package session
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 // TestChatContract runs on both backends: a chat is in no folder and in no
-// project, until it is opened in one.
+// project.
 func TestChatContract(t *testing.T) {
 	for _, f := range serviceFactories(t) {
 		t.Run(f.name, func(t *testing.T) {
@@ -51,25 +50,6 @@ func TestChatContract(t *testing.T) {
 				if n, err := svc.ClearSessions(ctx, "p", cwd, false, false); err != nil || n.Sessions != 0 {
 					t.Fatalf("clearing the project %q deleted %d sessions: %v", cwd, n.Sessions, err)
 				}
-			}
-			if err := svc.OpenInFolder(ctx, "p", code, "/work/app", nil); !errors.Is(err, ErrNotChat) {
-				t.Fatalf("a code session was opened again: %v", err)
-			}
-			if err := svc.OpenInFolder(ctx, "other", chat, "/work/app", nil); err == nil {
-				t.Fatal("a chat of another profile was opened")
-			}
-			if err := svc.OpenInFolder(ctx, "p", chat, "/work/new", nil); err != nil {
-				t.Fatal(err)
-			}
-			got, err := svc.SessionByID(ctx, chat)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Kind != store.KindCode || got.CWD != "/work/new" {
-				t.Fatalf("after opening: kind %q, folder %q", got.Kind, got.CWD)
-			}
-			if n := len(ids(store.KindChat)); n != 0 {
-				t.Fatalf("%d chats left", n)
 			}
 		})
 	}
