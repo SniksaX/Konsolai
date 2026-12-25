@@ -14,7 +14,7 @@ import { START_APP_TOOL } from "./apps.ts";
 import { SHOW_PLAN_TOOL } from "./shownPlan.ts";
 
 /** ActionKind is the colour/verb family of one work row. */
-export type ActionKind = "read" | "list" | "search" | "edit" | "create" | "run" | "ask" | "other";
+export type ActionKind = "read" | "list" | "search" | "web" | "edit" | "create" | "run" | "ask" | "other";
 
 const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   read_file: "read",
@@ -30,6 +30,7 @@ const TOOL_KINDS: Readonly<Record<string, ActionKind>> = {
   grep: "search",
   ripgrep: "search",
   find: "search",
+  web_search: "web",
   edit_file: "edit",
   edit: "edit",
   apply_patch: "edit",
@@ -70,6 +71,7 @@ const VERBS: Readonly<Record<ActionKind, string>> = {
   read: "Read",
   list: "Listed",
   search: "Searched",
+  web: "Searched the web",
   edit: "Edited",
   create: "Created",
   run: "Ran",
@@ -81,12 +83,24 @@ const RUNNING_VERBS: Readonly<Record<ActionKind, string>> = {
   read: "Reading",
   list: "Listing",
   search: "Searching",
+  web: "Searching the web",
   edit: "Editing",
   create: "Creating",
   run: "Running",
   ask: "Asking",
   other: "Using",
 };
+
+/** doneVerb is the verb of a row that ended. A search that failed or that the user refused is not called a search. */
+function doneVerb(kind: ActionKind, status: WorkRowStatus, wrote: boolean): string {
+  if (status === "not_run") {
+    return "Tried";
+  }
+  if (kind === "web" && status !== "ok" && status !== "running") {
+    return "Tried to search the web";
+  }
+  return wrote ? "Wrote" : actionVerb(kind);
+}
 
 /** actionVerb is the one-line verb shown before the row target. */
 export function actionVerb(kind: ActionKind, running = false): string {
@@ -458,7 +472,7 @@ function rowFromAction(action: SessionAction, index: number, broke: boolean): Wo
   return {
     id: `action-${typeof action.seq === "number" ? action.seq : index}`,
     kind,
-    verb: status === "not_run" ? "Tried" : wroteOver(kind, action) ? "Wrote" : actionVerb(kind),
+    verb: doneVerb(kind, status, wroteOver(kind, action)),
     target,
     command: target,
     status,
@@ -470,7 +484,7 @@ function rowFromAction(action: SessionAction, index: number, broke: boolean): Wo
     ...(meta.exitCode !== null ? { exitCode: meta.exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(callId.length > 0 ? { callId } : {}),
-    ...descriptionOf(action.description),
+    ...(kind === "web" ? {} : descriptionOf(action.description)),
     ...startsApp(tool, false),
     ...(typeof action.cwd === "string" && action.cwd.trim().length > 0 ? { cwd: action.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
@@ -558,7 +572,7 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
   return {
     id: `activity-${typeof item.id === "string" && item.id.length > 0 ? item.id : index}`,
     kind,
-    verb: status === "not_run" ? "Tried" : wroteOver(kind, item) ? "Wrote" : actionVerb(kind),
+    verb: doneVerb(kind, status, wroteOver(kind, item)),
     target,
     command: target,
     status,
@@ -569,7 +583,8 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
     ...(exitCode !== null ? { exitCode } : {}),
     ...(path.path.length > 0 ? { filePath: path.path, ...(path.lineStart !== undefined ? { lineStart: path.lineStart } : {}), ...(path.lineEnd !== undefined ? { lineEnd: path.lineEnd } : {}) } : {}),
     ...(typeof item.id === "string" && item.id.length > 0 ? { callId: item.id } : {}),
-    ...descriptionOf(item.description),
+    // The verb of a web search says that its words left the machine.
+    ...(kind === "web" ? {} : descriptionOf(item.description)),
     ...startsApp(tool, status === "running"),
     ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
