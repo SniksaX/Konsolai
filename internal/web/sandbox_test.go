@@ -187,3 +187,19 @@ func TestSandboxBadge(t *testing.T) {
 		}
 	}
 }
+
+// A file of build output has no diff in the text of the question, and the page
+// can open it all the same.
+func TestQuestionHasTheDiffsOfBuildOutput(t *testing.T) {
+	q := interaction.ReviewQuestion("Keep these changes?", "Build output:", "diff --git a/x.js b/x.js\n+x\n", []interaction.Choice{interaction.ChoiceApprove})
+	q.Review = &interaction.Review{BuiltDiff: "diff --git a/dist/a.js b/dist/a.js\n+a\n",
+		Built: []interaction.ReviewBuilt{{Folder: "dist", Files: 1, Command: "npm run build", Names: []string{"dist/a.js"}}}}
+	fields := questionFields(&pendingQuestion{id: "q", q: q})
+	if fields["diff"] != q.Diff+q.Review.BuiltDiff {
+		t.Errorf("diff %q", fields["diff"])
+	}
+	raw, err := json.Marshal(fields["review"])
+	if err != nil || !strings.Contains(string(raw), `"built":[{"folder":"dist","files":1,"command":"npm run build","names":["dist/a.js"]}]`) || strings.Contains(string(raw), "+a") {
+		t.Errorf("%s %v", raw, err)
+	}
+}
