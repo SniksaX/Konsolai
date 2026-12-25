@@ -27,7 +27,8 @@ func TestMigration0014AddsTrajectoryDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AppendMessage(ctx, id, seq, Message{Role: "user", Content: "hello"}); err != nil {
+	// Not AppendMessage: it writes a column of a later migration.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO messages (session_id, seq, role, content, token_estimate) VALUES ($1::uuid, $2, 'user', 'hello', 1)`, id, seq); err != nil {
 		t.Fatal(err)
 	}
 
