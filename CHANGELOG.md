@@ -22,6 +22,8 @@
 - Undo in the web page takes back the file changes of the last turn, with the same code as `/undo` (`POST /api/sessions/{id}/undo`). It asks first, names the files that changed since, and says what an undo does not cover.
 - Consumption in the web page: tokens and cost of the last 7 or 30 days, a bar for each day, and one table by project, model or session. A click on a day shows only that day. The numbers come from `GET /api/usage?days=7|30&tz=...`, one row for each day, session and model.
 - `price_cached` for a model: USD for a million cached input tokens, in the config, `/set model price_cached` and the settings page. Not set means cached tokens cost `price_in`, as before; 0 means they cost nothing. The terminal, `/stats` and Consumption use the same calculation.
+- Stop and Ctrl+C no longer throw work away. A turn that works first asks "You stopped it. What about the work so far?": go on, keep anyway, change something or keep nothing. Exit code 130 also when the work is kept.
+- Changes that you did not keep can come back for one hour, until the next message of the session: "Bring it back" on the page (`POST /api/sessions/{id}/bring-back`), or a short message such as `continue` there and in the terminal. Konsolai asks once before it exits with such changes.
 
 ### Changed
 - Web page: each fact and each button has one place. The side column "Details" is gone, with its stages, plan list and places; so are the "More actions" menu, the running list, Stop and the agents in the header, the lists of files and commands under a turn, and the footer with tokens and speed. New session, Consumption and Settings are in the sidebar; Stop is in the message box, or in the row of another session. A file opened from a link still stands at the right side.
@@ -32,6 +34,16 @@
 - On Linux the sandbox is on by default. If bubblewrap is missing or blocked, every shell command asks and `--yes` refuses it: install `bubblewrap`, or set `safety.sandbox: off` for the old behaviour. With `--yes`, commands that need the network (`npm ci`, `git push`) are refused with exit code 6. macOS and the Docker image run commands as before.
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
 - The settings page no longer lists `ui.answer_panel` and `ui.json_max_lines`, which change nothing any more. They stay valid in the config file.
+- `continue`, `go on`, `vas-y` and similar short messages take the intent of the turn before, also on the web page and with a few more words. A question that turns out to need a change can step up to a turn that may change files.
+- The final answer after a change is at most six short lines: what works, how to start it, and what was not checked.
+- An install with network may write its first lock file. The question names the file. Before, the model had to create it first.
+- A call that was refused before it ran, after which the model did something else, is a quiet step marked `not run`, not a failure.
+- The time of a turn no longer includes the time its questions waited, on the page, in the terminal and in the history.
+- `/stats` includes the tokens of scouts.
+- A title made from the first message ends after a whole word.
+
+### Removed
+- Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
 - A command that ran a file written in the same turn is stored in the history. The database refused its row, so the step was missing after the turn. An answer "no" to that question was lost the same way.
@@ -79,6 +91,11 @@
 - `konsolai web` without a database keeps the session: answers, tool activity, file changes and the Trajectory no longer disappear when the turn ends, and a follow-up question sees the earlier exchange. It is all in memory, bounded, masked like stored history, and lost on restart; the page now says so. The conversation is no longer copied to the local last-session file in this mode. Limits are in docs/web.md.
 - Two projects that contain the same file (two clones, a vendored copy) can both index and recall it. Before, only the first one stored it, and the other was marked as indexed with nothing to recall. Run `/index` once in each project that was missing files.
 - A model's `thinking_mode` and `reasoning_effort` apply from startup. They were left out of requests until the model was changed or chosen again.
+- Web page: the chat no longer jumps back to the end when you scroll up while text streams.
+- Web page: an open file starts below the header and no longer covers the title and the tabs.
+- Web page: a note on a line in Changes keeps its text when the question is answered or comes back.
+- Web page: a turn that failed no longer shows a generated list of its steps under the reason why it ended.
+- Stopping two turns in one terminal session no longer ends Konsolai.
 
 ## v0.9.0
 
