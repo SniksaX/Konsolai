@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -83,8 +84,15 @@ func approvalModeOrDefault(mode string) string {
 	return mode
 }
 
+// The kinds of a session. A chat has no folder and no project.
+const (
+	KindCode = "code"
+	KindChat = "chat"
+)
+
 type Session struct {
 	ID             string
+	Kind           string
 	Profile        string
 	ProjectID      *int64
 	CWD            string
@@ -113,6 +121,8 @@ type Session struct {
 }
 
 type NewSession struct {
+	// Kind is KindCode when empty.
+	Kind      string
 	Profile   string
 	ProjectID *int64
 	CWD       string
@@ -310,7 +320,7 @@ var RequiredColumns = map[string][]string{
 	"agent_runs":  {"turn_id", "parent_action_id", "transcript", "name", "effort"},
 	"agent_tasks": {"turn_id", "task_key", "title", "brief", "targets", "depends_on", "agent_run_id", "updated_at"},
 	"llm_calls":   {"started_at", "duration_ms", "rate_limits", "cached_tokens", "agent"},
-	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason"},
+	"sessions":    {"owner_host", "owner_pid", "owner_start", "approval_mode", "last_reason", "kind"},
 	"messages":    {"cwd"},
 	"turn_stats":  {"reasoning_tokens"},
 }
@@ -347,6 +357,8 @@ func schemaFix(table, column string) string {
 		return "0011_session_owner.sql"
 	case table == "sessions" && column == "approval_mode":
 		return "0013_session_approval_mode.sql"
+	case table == "sessions" && column == "kind":
+		return "0024_session_kind.sql"
 	case table == "messages" && column == "cwd":
 		return "0003_message_cwd.sql"
 	case table == "turn_stats" && column == "reasoning_tokens":
@@ -520,10 +532,11 @@ func (s *Store) CreateSession(ctx context.Context, ns NewSession) (string, error
 	defer cancel()
 	var id string
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7)
+		INSERT INTO sessions (profile, project_id, cwd, mode, model, title, status, approval_mode, kind)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8)
 		RETURNING id::text`,
-		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode)).Scan(&id)
+		ns.Profile, ns.ProjectID, ns.CWD, ns.Mode, ns.Model, redact.String(ns.Title), approvalModeOrDefault(ns.ApprovalMode),
+		cmp.Or(ns.Kind, KindCode)).Scan(&id)
 	if err != nil {
 		storeWriteError("sessions", "create", err)
 		return "", fmt.Errorf("store: create session: %w", err)
@@ -646,11 +659,14 @@ func (s *Store) SessionByID(ctx context.Context, id string) (Session, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
 		       started_at, last_activity_at, ended_at, compacted_upto, COALESCE(compact_summary, ''),
-		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, '')
+		       COALESCE(approval_mode, 'ask'), owner_host, owner_pid, owner_start, COALESCE(last_reason, ''), kind
 		FROM sessions WHERE id = $1::uuid`, id).Scan(
 		&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
 		&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.CompactedUpto, &sess.CompactSummary,
-		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason)
+		&sess.ApprovalMode, &sess.OwnerHost, &sess.OwnerPID, &sess.OwnerStart, &sess.LastReason, &sess.Kind)
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
+		return Session{}, fmt.Errorf("store: session by id: %w: %w", ErrSessionNotFound, err)
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("store: session by id: %w", err)
 	}
@@ -949,7 +965,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, profile, project_id, cwd, mode, model, title, status,
-		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask'), COALESCE(last_reason, '')
+		       started_at, last_activity_at, ended_at, COALESCE(approval_mode, 'ask'), COALESCE(last_reason, ''), kind
 		FROM sessions WHERE profile = $1
 		ORDER BY last_activity_at DESC
 		LIMIT $2`, profile, limit)
@@ -961,7 +977,7 @@ func (s *Store) ListSessions(ctx context.Context, profile string, limit int) ([]
 	for rows.Next() {
 		var sess Session
 		if err := rows.Scan(&sess.ID, &sess.Profile, &sess.ProjectID, &sess.CWD, &sess.Mode, &sess.Model, &sess.Title, &sess.Status,
-			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode, &sess.LastReason); err != nil {
+			&sess.StartedAt, &sess.LastActivity, &sess.EndedAt, &sess.ApprovalMode, &sess.LastReason, &sess.Kind); err != nil {
 			return nil, fmt.Errorf("store: scan session: %w", err)
 		}
 		out = append(out, sess)
@@ -1167,7 +1183,7 @@ func Here(projectID *int64, cwd string, sess Session) bool {
 	if projectID != nil {
 		return sess.ProjectID != nil && *sess.ProjectID == *projectID
 	}
-	return sess.CWD == cwd
+	return sess.CWD == cwd && sess.Kind != KindChat
 }
 
 // NumberedSessions is the list for /history, /resume, /show, /diff and the
@@ -1175,6 +1191,17 @@ func Here(projectID *int64, cwd string, sess Session) bool {
 // is no project) come first, then every other open session, newest first
 // inside each group. hereOnly keeps the current project.
 func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]ListedSession, error) {
+	return s.listSessions(ctx, profile, "", projectID, cwd, limit, hereOnly)
+}
+
+// SessionsOfKind is NumberedSessions for the sessions of one kind, outside any
+// project.
+func (s *Store) SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]ListedSession, error) {
+	return s.listSessions(ctx, profile, kind, nil, cwd, limit, false)
+}
+
+// listSessions lists the sessions of one kind, or of both when kind is "".
+func (s *Store) listSessions(ctx context.Context, profile, kind string, projectID *int64, cwd string, limit int, hereOnly bool) ([]ListedSession, error) {
 	if s == nil || s.pool == nil {
 		return nil, fmt.Errorf("store: list sessions: no pool")
 	}
@@ -1185,7 +1212,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, s.profile, s.project_id, s.cwd, s.mode, s.model, s.title, s.status,
-		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, ''),
+		       s.started_at, s.last_activity_at, s.ended_at, COALESCE(s.approval_mode, 'ask'), COALESCE(s.last_reason, ''), s.kind,
 		       COALESCE((
 		         SELECT m.content FROM messages m
 		         WHERE m.session_id = s.id AND m.role = 'user'
@@ -1201,6 +1228,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 		FROM sessions s
 		WHERE s.profile = $1
 		  AND NOT s.closed
+		  AND ($6 = '' OR s.kind = $6)
 		  AND (
 		    NOT $4::bool
 		    OR ($2::bigint IS NOT NULL AND s.project_id = $2)
@@ -1213,7 +1241,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 		    ELSE 1
 		  END
 		), s.last_activity_at DESC
-		LIMIT $5`, profile, projectID, cwd, hereOnly, limit)
+		LIMIT $5`, profile, projectID, cwd, hereOnly, limit, kind)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sessions: %w", err)
 	}
@@ -1222,7 +1250,7 @@ func (s *Store) NumberedSessions(ctx context.Context, profile string, projectID 
 	for rows.Next() {
 		var row ListedSession
 		if err := rows.Scan(&row.ID, &row.Profile, &row.ProjectID, &row.CWD, &row.Mode, &row.Model, &row.Title, &row.Status,
-			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.Session.LastReason, &row.FirstUser, &row.Intent); err != nil {
+			&row.StartedAt, &row.LastActivity, &row.EndedAt, &row.Session.ApprovalMode, &row.Session.LastReason, &row.Kind, &row.FirstUser, &row.Intent); err != nil {
 			return nil, fmt.Errorf("store: scan list session: %w", err)
 		}
 		out = append(out, row)
