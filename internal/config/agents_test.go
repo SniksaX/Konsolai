@@ -21,8 +21,8 @@ func agentsProfile() Config {
 
 func TestAgentsDefaults(t *testing.T) {
 	c := Builtin()
-	if !c.AgentsOn() {
-		t.Fatal("agents are off by default")
+	if c.AgentsMode() != AgentsAuto || (Config{}).AgentsMode() != AgentsAuto {
+		t.Fatalf("default mode %q", c.AgentsMode())
 	}
 	if c.AgentsMaxPerTurn() != 4 || c.AgentsDepth() != 1 || c.AgentsTokenBudget() != 100000 {
 		t.Fatalf("defaults: %d %d %d", c.AgentsMaxPerTurn(), c.AgentsDepth(), c.AgentsTokenBudget())
@@ -32,18 +32,26 @@ func TestAgentsDefaults(t *testing.T) {
 	}
 }
 
-// A value in the user's file wins over the default.
-func TestAgentsEnabledInTheFile(t *testing.T) {
+// A value in the user's file wins over the default. The older agents.enabled
+// still counts, and agents.mode wins over it wherever it stands.
+func TestAgentsModeInTheFile(t *testing.T) {
 	t.Setenv("KONSOLAI_PROFILE", "")
 	const model = "defaults:\n  models:\n    default:\n      endpoint: http://localhost:8000/v1\n"
 	for name, c := range map[string]struct {
 		file string
-		want bool
+		want string
 	}{
-		"nothing set":     {model, true},
-		"off":             {model + "  agents:\n    enabled: false\n", false},
-		"another setting": {model + "  agents:\n    max_per_turn: 2\n", true},
-		"in the profile":  {model + "default_profile: work\nprofiles:\n  work:\n    agents:\n      enabled: false\n", false},
+		"nothing set":      {model, "auto"},
+		"another setting":  {model + "  agents:\n    max_per_turn: 2\n", "auto"},
+		"mode on":          {model + "  agents:\n    mode: on\n", "on"},
+		"mode off":         {model + "  agents:\n    mode: off\n", "off"},
+		"mode auto":        {model + "  agents:\n    mode: auto\n", "auto"},
+		"enabled":          {model + "  agents:\n    enabled: true\n", "on"},
+		"not enabled":      {model + "  agents:\n    enabled: false\n", "off"},
+		"mode, then old":   {model + "  agents:\n    mode: auto\n    enabled: false\n", "auto"},
+		"old, then mode":   {model + "  agents:\n    enabled: true\n    mode: off\n", "off"},
+		"old in a profile": {model + "default_profile: work\nprofiles:\n  work:\n    agents:\n      enabled: false\n", "off"},
+		"mode and profile": {model + "  agents:\n    mode: on\ndefault_profile: work\nprofiles:\n  work:\n    agents:\n      enabled: false\n", "on"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, err := Parse([]byte(c.file), "test")
@@ -54,10 +62,22 @@ func TestAgentsEnabledInTheFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.AgentsOn() != c.want {
-				t.Errorf("agents on: %v, want %v", got.AgentsOn(), c.want)
+			if got.AgentsMode() != c.want {
+				t.Errorf("mode %q, want %q", got.AgentsMode(), c.want)
 			}
 		})
+	}
+}
+
+func TestAgentsModeRefusesOtherValues(t *testing.T) {
+	for _, line := range []string{"mode: sometimes", "mode: true", "enabled: maybe"} {
+		f, err := Parse([]byte("defaults:\n  agents:\n    "+line+"\n"), "test")
+		if err == nil {
+			_, err = f.Resolve("")
+		}
+		if err == nil || !strings.Contains(err.Error(), "agents.") {
+			t.Errorf("%s: %v", line, err)
+		}
 	}
 }
 
