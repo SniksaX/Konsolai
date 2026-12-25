@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -56,7 +57,9 @@ type Runner struct {
 	lastReason string
 	// lastOutcome is Result.Outcome of the running turn.
 	lastOutcome string
-	Profile     config.Profile
+	// lastStart is Result.Start of the running turn.
+	lastStart *tools.StartCommand
+	Profile   config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -104,6 +107,9 @@ type Runner struct {
 	// Sandbox runs the model's shell commands. The entry creates one per
 	// process. Nil runs them on the host, as tests of the host path need it.
 	Sandbox sandbox.Engine
+	// Apps keeps the apps of this process. The entry creates and closes it. nil
+	// offers no start_app, as in a one-shot run.
+	Apps *apps.Manager
 	// ToolBusy and ToolQuiet are the frontend's tool progress hooks. Nil
 	// draws nothing, so the core never imports the terminal adapter.
 	ToolBusy  tools.Busy
@@ -124,13 +130,17 @@ type Runner struct {
 	lastPromise   bool
 	lastEscalate  intent.Intent
 	answerCut     bool
-	escalated     bool
-	RebindNext    bool
-	remoteYes     bool
-	statMu        sync.Mutex
-	statOn        bool
-	statIntent    string
-	statSession   string
+	// stoppedPlan holds the arguments of the plan at which the user stopped the
+	// last turn, and stoppedRequest what he had asked for.
+	stoppedPlan    string
+	stoppedRequest string
+	escalated      bool
+	RebindNext     bool
+	remoteYes      bool
+	statMu         sync.Mutex
+	statOn         bool
+	statIntent     string
+	statSession    string
 	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
 	// records nothing; it is created after the session id is known. It is
 	// read from the store hooks and client callbacks, hence atomic.
@@ -212,7 +222,14 @@ type Request struct {
 	// BringBack opens the question about such work of the session again. The
 	// request has no text, and the model is not called for it.
 	BringBack bool
-	held      *heldTurn
+	// StartApp asks about the start command of the session's last turn and starts
+	// the app. The request has no text, and the model is not called for it.
+	StartApp bool
+	// Pictures belong to the message. With ReuseUserMessage they may come
+	// without their bytes.
+	Pictures []llm.Picture
+	held     *heldTurn
+	plan     planBefore
 }
 
 type Result struct {
@@ -224,7 +241,9 @@ type Result struct {
 	Reason string
 	// Outcome says what became of the changes of a try-first turn: kept,
 	// dropped, stopped or no changes.
-	Outcome      string
+	Outcome string
+	// Start is how the user can start the app of this turn, or nil.
+	Start        *tools.StartCommand
 	Answer       string
 	PromptTokens int
 	Window       int
@@ -314,9 +333,11 @@ func (r *Runner) fastClient() *llm.Client {
 	return c
 }
 
-// setReasoningHeadroom gives a client the reasoning budget of one model.
-func setReasoningHeadroom(c *llm.Client, prof config.Profile, name string) {
+// setLiveOptions gives a client the options of one model that /set can change
+// between turns.
+func setLiveOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetVision(prof.ReadsPictures(name))
 }
 
 // applyModelOptions copies one model's auth and request quirks onto a client.
@@ -324,7 +345,7 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	if c == nil {
 		return
 	}
-	setReasoningHeadroom(c, prof, name)
+	setLiveOptions(c, prof, name)
 	m, ok := prof.Models[name]
 	if !ok {
 		return
