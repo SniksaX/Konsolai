@@ -17,6 +17,12 @@ type ModelStat struct {
 	TokPerSec *float64
 	P50MS     float64
 	P95MS     float64
+	// CachedTokens is the part of PromptTokens served from the provider's cache,
+	// from the llm_calls rows: turn_stats does not have it. Scouts have no
+	// turn_stats rows, so their calls stay out.
+	CachedTokens int
+	// Endpoint is the address of the model's last call.
+	Endpoint string
 }
 
 // IntentStat aggregates turn_stats rows for one intent.
@@ -82,7 +88,12 @@ func (s *Store) modelStats(ctx context.Context, since any) (UsageReport, error) 
 			COALESCE(SUM(completion_tokens) FILTER (WHERE model_ms > 0), 0)::float8,
 			COALESCE(SUM(model_ms) FILTER (WHERE model_ms > 0), 0)::float8,
 			COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY model_ms), 0)::float8,
-			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY model_ms), 0)::float8
+			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY model_ms), 0)::float8,
+			COALESCE((
+				SELECT SUM(LEAST(COALESCE(c.cached_tokens, 0), COALESCE(c.prompt_tokens, 0))) FROM llm_calls c
+				WHERE c.model = turn_stats.model AND c.agent IS NULL AND ($1::timestamptz IS NULL OR c.created_at >= $1)
+			), 0)::int,
+			(array_agg(endpoint ORDER BY created_at DESC, id DESC))[1]
 		FROM turn_stats
 		WHERE ($1::timestamptz IS NULL OR created_at >= $1)
 		GROUP BY model
@@ -96,7 +107,7 @@ func (s *Store) modelStats(ctx context.Context, since any) (UsageReport, error) 
 		var row ModelStat
 		var compPos, msPos float64
 		if err := rows.Scan(&row.Model, &row.Calls, &row.PromptTokens, &row.CompletionTokens, &row.ReasoningTokens,
-			&compPos, &msPos, &row.P50MS, &row.P95MS); err != nil {
+			&compPos, &msPos, &row.P50MS, &row.P95MS, &row.CachedTokens, &row.Endpoint); err != nil {
 			return UsageReport{}, fmt.Errorf("store: usage models: %w", err)
 		}
 		if msPos > 0 {
