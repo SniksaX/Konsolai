@@ -1,5 +1,5 @@
-// v0.8 read-only scouts in the page: the pure view model behind the Details
-// agent rows and the Trajectory agent lanes. Live frames (agent_started,
+// v0.8 read-only scouts in the page: the pure view model behind their steps in
+// the chat and their rows in the Trajectory. Live frames (agent_started,
 // agent_ended and the tool frames that carry an "agent" id) and the stored
 // agent_runs of a reloaded session both become the same LiveAgent values, so
 // a reload shows the same rows and lanes as the live turn.
@@ -465,22 +465,15 @@ export function mergeAgents(stored: readonly LiveAgent[], live: readonly LiveAge
   return [...stored.filter((agent) => !liveKeys.has(`${agent.callId}/${agent.id}`)), ...live];
 }
 
-/** The Details row of one scout. */
+/** One agent as a step of the chat. */
 export interface AgentRowView {
   readonly id: string;
   readonly name: string;
-  readonly title: string;
-  /** v0.9.0: the effort preset, "" when unknown. */
-  readonly effort: string;
-  /** v0.9.0: the current (or last) step's description. */
-  readonly step: string;
+  /** What it does now, and after the end what it was asked to do. */
+  readonly does: string;
   readonly status: AgentStatus;
   readonly statusLabel: string;
-  readonly elapsedMs: number | null;
-  readonly tokens: number;
-  readonly steps: number;
   readonly canStop: boolean;
-  readonly stopping: boolean;
   /** v0.9.0: the rename route needs the turn still running. */
   readonly canRename: boolean;
 }
@@ -493,23 +486,17 @@ const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
   stopped: "stopped",
 };
 
-/** agentRowView is the Details row: a running scout can be stopped once. */
-export function agentRowView(agent: LiveAgent, now: number, turnRunning: boolean): AgentRowView {
+/** agentRowView is the step of one agent: a running one can be stopped once. */
+export function agentRowView(agent: LiveAgent, turnRunning: boolean): AgentRowView {
   const running = agent.status === "running";
-  const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
+  const doing = running && agent.step.length > 0 ? agent.step : agent.task;
   return {
     id: agent.id,
     name: agent.name,
-    title: agent.task.length > 0 ? previewText(agent.task, 120) : "scout",
-    effort: agent.effort,
-    step: previewText(agent.step, 120),
+    does: previewText(doing, 120),
     status: agent.status,
     statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
-    elapsedMs: elapsed,
-    tokens: agent.tokensIn + agent.tokensOut,
-    steps: agent.steps.length,
     canStop: running && turnRunning && !agent.stopping,
-    stopping: agent.stopping,
     canRename: turnRunning,
   };
 }
@@ -521,17 +508,6 @@ export interface AgentLane {
   readonly status: AgentStatus;
   readonly summary: string;
   readonly steps: readonly AgentStep[];
-}
-
-/** agentLanes is one lane per scout, in start order. */
-export function agentLanes(agents: readonly LiveAgent[]): readonly AgentLane[] {
-  return agents.map((agent) => ({
-    id: agent.id,
-    label: agent.task.length > 0 ? previewText(`${agent.name || agent.id} · ${agent.task}`, 160) : previewText(agent.name || agent.id, 64),
-    status: agent.status,
-    summary: previewText(agent.status === "failed" && agent.error.length > 0 ? agent.error : agent.summary, 160),
-    steps: agent.steps,
-  }));
 }
 
 /** agentStopURL is the per-scout stop route of a running turn. */
@@ -556,65 +532,24 @@ export function agentResumeURL(sessionId: string, agentId: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/messages`;
 }
 
-/** One clickable agent in the lead's chat row (v0.9.0). */
-export interface AgentChatItem {
-  readonly id: string;
-  readonly label: string;
-  readonly status: AgentStatus;
-}
-
-/** The lead's compact chat row of the agents it spawned (v0.9.0). */
-export interface AgentChatRow {
-  /** "2 agents", the lead-in before the items. */
-  readonly title: string;
-  readonly items: readonly AgentChatItem[];
-}
-
-/**
- * agentChatRow is the lead's compact row ("2 agents: repo-scan running,
- * deps-check done"), or null when the turn spawned none.
- */
-export function agentChatRow(agents: readonly LiveAgent[]): AgentChatRow | null {
-  if (agents.length === 0) {
-    return null;
-  }
-  return {
-    title: agents.length === 1 ? "1 agent" : `${agents.length} agents`,
-    items: agents.map((agent) => ({
-      id: agent.id,
-      label: `${previewText(agent.name || agent.id, 48)} ${agent.stopping ? "stopping" : STATUS_LABEL[agent.status]}`,
-      status: agent.status,
-    })),
-  };
-}
-
-/** agentChatText is the row as one line of text. */
-export function agentChatText(row: AgentChatRow): string {
-  return `${row.title}: ${row.items.map((item) => item.label).join(", ")}`;
-}
-
-
 // ---------------------------------------------------------------------------
 // WEB-33 group 3d step 2: adapt one stored/live agent record to the lead's
 // exact TurnView props. Brief = user bubble, transcript = Work rows (through
-// the existing storedAgentAnswerView conversion), summary = answer markdown,
-// tokens/elapsed = footer stats. No new server fields.
+// the existing storedAgentAnswerView conversion), summary = answer markdown.
+// No new server fields.
 // ---------------------------------------------------------------------------
 
 import type { TurnViewProps, LinkProps } from "./components/TurnView.tsx";
 import type { TurnView as LeadTurn } from "./conversation.ts";
 import { agentAnswerView, storedAgentAnswerView } from "./conversation.ts";
 import type { LiveState } from "./live.ts";
-import { answerFooterFacts } from "./answerView.ts";
 
 export interface AgentTurnOptions {
   readonly now: number;
   readonly workspaceRoot?: string;
   readonly approvalMode?: TurnViewProps["approvalMode"];
   readonly linkProps?: LinkProps;
-  readonly onOpenTrajectory?: () => void;
   readonly onCopy?: (value: string) => void;
-  readonly onOpenChanges?: () => void;
   /** The agent's own live state while it runs (null for a stored run). */
   readonly live?: LiveState | null;
 }
@@ -624,15 +559,7 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
   const now = options.now;
   const workspace = options.workspaceRoot ?? "";
   const running = agent.status === "running";
-  const elapsed = agent.durationMs ?? (running && agent.startedAtMs !== null ? Math.max(0, now - agent.startedAtMs) : null);
   const work = options.live !== null && options.live !== undefined ? agentAnswerView(options.live, now) : storedAgentAnswerView(agent, now, workspace);
-  const footer = answerFooterFacts({
-    model: agent.model,
-    stats: { prompt_tokens: agent.tokensIn, completion_tokens: agent.tokensOut },
-    durationMs: elapsed,
-    finishedAt: null,
-    answerMarkdown: agent.summary,
-  });
   const failureReason =
     agent.status === "failed" ? (agent.error.length > 0 ? agent.error : "the agent failed") : null;
   const warningReason =
@@ -645,7 +572,7 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
     running,
     work,
     // Full agent answers use the same markdown path as the lead Answer panel
-    // (the raw markdown stays in answerText for Copy answer).
+    // (the raw markdown stays in answerText for Copy).
     answerHtml: agent.summary.trim().length > 0 ? answerHtmlFromMarkdown(agent.summary) : null,
     answerText: agent.summary,
     answerGenerated: false,
@@ -653,8 +580,6 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
     failureReason,
     ...(warningReason !== null ? { warningReason } : {}),
     files: [],
-    commands: [],
-    footer,
     plan: null,
     clarify: null,
     notes: [],
@@ -664,7 +589,6 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
   return {
     turn,
     index: 0,
-    clock: now,
     agents: [],
     hasOlder: false,
     approvalMode: options.approvalMode ?? "ask",
@@ -672,11 +596,9 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
     regenerateUnavailable: true,
     onRegenerate: () => undefined,
     copyValue: options.onCopy ?? (() => undefined),
-    onOpenTrajectory: options.onOpenTrajectory ?? (() => undefined),
     liveTurnCards: null,
     storedLeading: () => null,
     workNotes: [],
     linkProps,
-    ...(options.onOpenChanges !== undefined ? { onOpenChanges: options.onOpenChanges } : {}),
   };
 }
