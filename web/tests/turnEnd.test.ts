@@ -15,7 +15,7 @@ function flow(outcome: string, more: Partial<TurnFlow> = {}): TurnFlow {
 }
 
 function end(input: Partial<TurnEndInput>) {
-  return turnEnd({ changes: 0, project: "shop", ...input });
+  return turnEnd({ changes: 0, ...input });
 }
 
 test("stored flow: every field is read, and only what the server can mean", () => {
@@ -28,33 +28,34 @@ test("stored flow: every field is read, and only what the server can mean", () =
   }
 });
 
-test("kept in this page: the words of the server, and Commit only in a git repository", () => {
-  assert.deepEqual(end({ kept: KEPT, changes: 3 }), { kind: "kept", text: "Kept 3 files and 35 packages in shop", commit: true, undo: true });
+test("kept in this page: Undo, and Commit only in a git repository", () => {
+  assert.deepEqual(end({ kept: KEPT, changes: 3 }), { kind: "kept", text: "Kept in your project", commit: true, undo: true });
   assert.equal(end({ kept: { ...KEPT, commit: false }, changes: 3 })?.commit, false);
   assert.equal(end({ kept: KEPT, changes: 0 })?.undo, false, "without a recorded change there is nothing to take back");
   // The page knows more than the stored end that comes later.
-  assert.equal(end({ kept: KEPT, flow: flow("kept", { kept: 3 }), changes: 3 })?.text, "Kept 3 files and 35 packages in shop");
+  assert.equal(end({ kept: KEPT, flow: flow("kept", { kept: 3 }), changes: 3 })?.commit, true);
   assert.equal(end({ kept: { ...KEPT, size: [] } }), null);
 });
 
-test("kept after a reload: the number of files, and never Commit", () => {
-  assert.deepEqual(end({ flow: flow("kept", { kept: 1 }), changes: 1 }), { kind: "kept", text: "Kept 1 file in shop", commit: false, undo: true });
-  assert.equal(end({ flow: flow("kept"), changes: 2 })?.text, "Kept 2 files in shop");
-  assert.equal(end({ flow: flow("kept"), changes: 0 })?.text, "Kept the changes in shop");
+test("kept after a reload: the same words, and never Commit", () => {
+  assert.deepEqual(end({ flow: flow("kept", { kept: 1 }), changes: 1 }), { kind: "kept", text: "Kept in your project", commit: false, undo: true });
+  assert.equal(end({ flow: flow("kept"), changes: 0 })?.undo, false);
 });
 
 test("dropped and stopped: nothing was kept", () => {
-  assert.deepEqual(end({ flow: flow("dropped") }), { kind: "dropped", text: "Nothing was kept in shop.", commit: false, undo: false });
-  assert.deepEqual(end({ flow: flow("stopped") }), { kind: "dropped", text: "The turn stopped. Nothing was kept in shop.", commit: false, undo: false });
-  assert.deepEqual(end({ decision: "reject" }), { kind: "dropped", text: "Nothing was kept in shop.", commit: false, undo: false });
+  assert.deepEqual(end({ flow: flow("dropped") }), { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false });
+  assert.deepEqual(end({ flow: flow("stopped") }), { kind: "dropped", text: "The turn stopped. Nothing was kept. The project is unchanged.", commit: false, undo: false });
+  assert.deepEqual(end({ decision: "reject" }), { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false });
   // A change that was approved on its own stays, so it can be undone.
-  assert.equal(end({ flow: flow("dropped"), changes: 1 })?.undo, true);
+  assert.deepEqual(end({ flow: flow("dropped"), changes: 1 }), { kind: "dropped", text: "Nothing else was kept. What you approved earlier stays.", commit: false, undo: true });
+  // Nobody knows what a command on the user's machine changed.
+  assert.equal(end({ flow: flow("dropped"), onMachine: true })?.text, "Nothing was kept. What ran on your machine stays.");
   assert.equal(end({ decision: "change" }), null, "the turn goes on");
 });
 
 test("undone: as before only when no path was left alone", () => {
   const before = { flow: flow("kept", { kept: 3 }), kept: KEPT, changes: 3 };
-  assert.deepEqual(end({ ...before, pageUndo: { skipped: 0 } }), { kind: "undone", text: "Undone. The files of shop are as they were before.", commit: false, undo: false });
+  assert.deepEqual(end({ ...before, pageUndo: { skipped: 0 } }), { kind: "undone", text: "Undone. The project is as it was before.", commit: false, undo: false });
   assert.deepEqual(end({ ...before, pageUndo: { skipped: 1 } }), { kind: "undone", text: "Undone, but 1 path was left as it is.", commit: false, undo: true });
   assert.deepEqual(end({ ...before, pageUndo: { skipped: 4 } }), { kind: "undone", text: "Undone, but 4 paths were left as they are.", commit: false, undo: true });
   // The stored end does not say what was left alone, so neither does the line.
@@ -63,9 +64,7 @@ test("undone: as before only when no path was left alone", () => {
 });
 
 test("a turn that wrote at once, and one without changes", () => {
-  assert.deepEqual(end({ flow: { flow: "plan_first", outcome: "finished" }, changes: 2 }), { kind: "changed", text: "Changed 2 files in shop", commit: false, undo: true });
-  assert.equal(end({ changes: 1 })?.text, "Changed 1 file in shop");
+  assert.deepEqual(end({ flow: { flow: "plan_first", outcome: "finished" }, changes: 2 }), { kind: "changed", text: "Changed in your project", commit: false, undo: true });
   assert.equal(end({}), null);
   assert.equal(end({ flow: flow("no changes") }), null);
-  assert.equal(end({ changes: 1, project: "" })?.text, "Changed 1 file in the project");
 });
