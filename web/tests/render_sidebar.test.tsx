@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
+import { SideSwitch } from "../src/components/SideSwitch";
 import { Sidebar } from "../src/components/Sidebar";
 import { initialSidebarOpen, shellClass } from "../src/layout";
 import { readWorkspaces, workspacesToProjects } from "../src/workspace";
@@ -19,6 +20,8 @@ function sidebar(props: Record<string, unknown> = {}): string {
   return renderToString(
     React.createElement(Sidebar, {
       projects: [],
+      side: "code",
+      onSide: () => undefined,
       selectedId: null,
       search: "",
       onSearch: () => undefined,
@@ -479,48 +482,110 @@ test("bottom: Consumption and Settings, and nothing else", () => {
   assert.equal(count(foot, "<button"), 2);
 });
 
-// ---- the chats --------------------------------------------------------------
+// ---- the two sides ----------------------------------------------------------
 
-/** The chats of the sidebar, newest first, as the server gives them. */
-function chatProjects(number: number) {
-  const chats = Array.from({ length: number }, (_, index) => ({ id: `c${index + 1}`, title: `Chat no. ${index + 1}.`, status: "finished", age_ms: index, updated_at: null, kind: "chat" }));
-  return [{ id: "chats", name: "Chats", chats: true, sessions: chats }, SHOP];
+const DAY = 86_400_000;
+const NOON = new Date(2026, 11, 9, 12, 0, 0).getTime();
+
+function chatRow(id: string, title: string, ago: number) {
+  return { id, title, status: "finished", age_ms: ago, updated_at: new Date(NOON - ago).toISOString(), kind: "chat" };
 }
 
-test("chats: a group between Now and the projects, with rename and delete", () => {
-  const html = sidebar({ projects: chatProjects(2), runningViews: [turn("a")], onRenameSession: () => undefined, onDeleteSession: () => undefined });
-  assert.equal(count(html, 'aria-label="Chats"'), 1);
-  assert.ok(html.indexOf('aria-label="Now"') < html.indexOf('aria-label="Chats"') && html.indexOf('aria-label="Chats"') < html.indexOf(">shop<"));
-  assert.equal(html.includes("New session in Chats"), false, "nothing starts in it");
-  const group = html.slice(html.indexOf('aria-label="Chats"'), html.indexOf(">shop<"));
-  assert.match(group, /aria-label="Rename[^"]*Chat no\. 1\./);
-  assert.match(group, /aria-label="Delete[^"]*Chat no\. 1\./);
-  assert.equal(sidebar({ projects: [SHOP] }).includes('aria-label="Chats"'), false);
+const CHATS = {
+  id: "chats", name: "Chats", chats: true,
+  sessions: [chatRow("c1", "Names for a calendar app", 1000), chatRow("c2", "Compare Bun and Node", DAY), chatRow("c3", "Explain RAG", 5 * DAY)],
+};
+
+const text = (html: string): string => html.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+
+test("sides: Chat has the chats by day and New chat, and no folder", () => {
+  const html = sidebar({ projects: [CHATS, SHOP], side: "chat", today: NOON, onRenameSession: () => undefined, onDeleteSession: () => undefined });
+  assert.match(text(html), /\|New chat\|/);
+  assert.match(text(html), /\|Today\|Names for a calendar app\|Yesterday\|Compare Bun and Node\|Earlier\|Explain RAG\|/);
+  assert.equal(html.includes(">shop<"), false);
+  assert.match(html, /aria-label="Rename[^"]*Explain RAG/);
+  assert.match(html, /aria-label="Delete[^"]*Explain RAG/);
 });
 
-test("chats: ten, then Show all; a search shows every hit", () => {
-  const ten = sidebar({ projects: chatProjects(10) });
-  assert.equal(ten.includes("Show all"), false);
-  const more = sidebar({ projects: chatProjects(12) });
-  assert.equal(more.includes("Chat no. 10."), true);
-  assert.equal(more.includes("Chat no. 11."), false);
-  assert.match(more, /aria-expanded="false"[^>]*>Show all</);
-  const all = probe(Sidebar, { projects: chatProjects(12), selectedId: null, search: "", page: null } as never, (elements) => {
-    call(elements.find((element) => element.props["className"] === "sb-more"), "onClick");
+test("sides: Code has Now and the folders and New session, and no chat", () => {
+  const html = sidebar({ projects: [CHATS, SHOP], runningViews: [turn("a"), turn("c1")], today: NOON });
+  assert.match(text(html), /\|New session\|/);
+  assert.match(html, />shop</);
+  assert.equal(/Names for a calendar app|Compare Bun|Today/.test(html), false);
+});
+
+test("sides: a chat that runs or waits says so in its day", () => {
+  const html = sidebar({ projects: [CHATS, SHOP], side: "chat", runningViews: [turn("c1"), turn("a")], today: NOON });
+  assert.match(text(html), /\|Today\|Names for a calendar app\|Working\|Yesterday\|/);
+  assert.equal(html.includes('aria-label="Now"'), false);
+});
+
+test("sides: an empty side says so", () => {
+  assert.match(sidebar({ projects: [SHOP], side: "chat" }), /No chats yet/);
+  assert.match(sidebar({ projects: [CHATS] }), /No sessions yet/);
+});
+
+test("sides: a search shows both kinds, each with the icon of its side", () => {
+  for (const side of ["chat", "code"]) {
+    const html = sidebar({ projects: [CHATS, SHOP], side, search: "a", today: NOON });
+    assert.equal(count(html, 'role="img" aria-label="Chat"'), CHATS.sessions.length, side);
+    assert.equal(count(html, 'role="img" aria-label="Code"'), SHOP.sessions.length, side);
+    const chatFirst = html.indexOf("Names for a calendar app") < html.indexOf(">shop<");
+    assert.equal(chatFirst, side === "chat", "the shown side comes first");
+  }
+  assert.equal(count(sidebar({ projects: [CHATS, SHOP], today: NOON }), 'role="img" aria-label="Code"'), 0);
+});
+
+// ---- the switch -------------------------------------------------------------
+
+function sideSwitch(more: Record<string, unknown> = {}): string {
+  return renderToString(React.createElement(SideSwitch, { side: "code", waiting: { chat: 0, code: 0 }, onSide: () => undefined, ...more } as never)).replaceAll("<!-- -->", "");
+}
+
+test("switch: it stands between the logo and New session", () => {
+  const html = sidebar();
+  assert.ok(html.indexOf("sb-brand__close") < html.indexOf('role="radiogroup"'));
+  assert.ok(html.indexOf('role="radiogroup"') < html.indexOf("New session"));
+});
+
+test("switch: a radio group; one side is chosen, and only that one is in the Tab order", () => {
+  const html = sideSwitch();
+  assert.match(html, /role="radio"[^>]*aria-checked="false"[^>]*aria-label="Chat"[^>]*title="Chat"[^>]*tabindex="-1"/i);
+  assert.match(html, /role="radio"[^>]*aria-checked="true"[^>]*aria-label="Code"[^>]*tabindex="0"/i);
+  assert.equal(count(html, "title="), 1, "only the side without a visible name has a tooltip");
+  const css = readFileSync("src/styles/sidebar.css", "utf8");
+  assert.match(/\n\.side-switch__side \{([^}]*)\}/.exec(css)?.[1] ?? "", /height: 36px;/);
+});
+
+test("switch: a session that waits on the hidden side has a mark and is in the name", () => {
+  assert.match(sideSwitch({ side: "chat", waiting: { chat: 0, code: 1 } }), /aria-label="Code, 1 session waits for you"/);
+  assert.match(sideSwitch({ side: "chat", waiting: { chat: 3, code: 2 } }), /aria-label="Code, 2 sessions wait for you"/);
+  assert.match(sideSwitch({ waiting: { chat: 1, code: 0 } }), /aria-label="Chat, 1 chat waits for you"/);
+  assert.equal(count(sideSwitch({ side: "chat", waiting: { chat: 3, code: 2 } }), "side-switch__wait"), 1, "the shown side has its own rows for that");
+  assert.equal(sideSwitch({ waiting: { chat: 0, code: 2 } }).includes("side-switch__wait"), false);
+});
+
+test("switch: a click and every arrow go to the other side; the chosen one does nothing", () => {
+  const picked: string[] = [];
+  probe(SideSwitch, { side: "code", waiting: { chat: 0, code: 0 }, onSide: (side: string) => picked.push(side) } as never, (elements) => {
+    const radios = elements.filter((element) => element.props["role"] === "radio");
+    call(radios[0], "onClick");
+    call(radios[1], "onClick");
+    const group = elements.find((element) => element.props["role"] === "radiogroup");
+    for (const key of ["ArrowLeft", "ArrowRight", "Tab"]) {
+      call(group, "onKeyDown", { key, preventDefault: () => undefined });
+    }
   });
-  assert.equal(all.includes("Chat no. 12."), true);
-  assert.match(all, /aria-expanded="true"[^>]*>Show fewer</);
-  const found = sidebar({ projects: chatProjects(12), search: "chat" });
-  assert.equal(found.includes("Chat no. 12."), true);
-  assert.equal(found.includes("Show all"), false);
+  assert.deepEqual(picked, ["chat", "chat", "chat"]);
 });
 
-test("chats: with nothing else there is no text about missing sessions", () => {
-  assert.equal(/No sessions/.test(sidebar({ projects: chatProjects(1).slice(0, 1) })), false);
-  assert.equal(/No sessions/.test(sidebar({ projects: chatProjects(1).slice(0, 1), search: "chat" })), false);
-});
-
-test("chats: a chat that runs is under Now only", () => {
-  const html = sidebar({ projects: chatProjects(2), runningViews: [turn("c1")] });
-  assert.equal(count(html, "Chat no. 1."), count(html.slice(0, html.indexOf('aria-label="Chats"')), "Chat no. 1."));
+test("switch: every motion needs a change of the side, and none runs with less motion", () => {
+  const css = readFileSync("src/styles/sidebar.css", "utf8");
+  const start = css.indexOf("@media (prefers-reduced-motion: no-preference) {");
+  const moving = css.slice(start, css.indexOf("\n}\n", start));
+  const rest = css.slice(0, start) + css.slice(start + moving.length).replace(/@keyframes[\s\S]*?\n\}\n/g, "");
+  assert.equal(/animation:|transition:/.test(rest), false);
+  for (const rule of moving.matchAll(/\n  ([^{}@]+)\{[^}]*(?:animation|transition)/g)) {
+    assert.ok((rule[1] ?? "").trim().replace(/\/\*[\s\S]*?\*\//g, "").trim().startsWith(".shell--moves "), rule[1]);
+  }
 });
