@@ -76,6 +76,7 @@ func (m *Memory) RegeneratePoint(_ context.Context, profile, id string) (Regener
 		if msg.Role == "user" && msg.Seq > point.LastUserSeq {
 			point.LastUserSeq = msg.Seq
 			point.LastUserText = msg.Content
+			point.LastUserAttachments = msg.Attachments
 		}
 	}
 	if point.LastUserSeq == 0 {
