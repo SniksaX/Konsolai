@@ -73,7 +73,8 @@ func toolCall(id, name, args string) llm.ToolCall {
 func TestBuildTurnCompletesOnAutoMode(t *testing.T) {
 	ss, srv := newStrictChoiceServer(t,
 		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("1", "propose_plan", `{"summary":"a","steps":["a"],"files":["a.txt"],"commands":[]}`)}},
-		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("2", "finish", `{"summary":"done"}`)}},
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("2", "write_file", `{"path":"a.txt","content":"a"}`)}},
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("3", "finish", `{"summary":"done"}`)}},
 	)
 	prof := config.Builtin()
 	prof.Models = map[string]config.Model{"deepseek-flash": {Endpoint: srv.URL + "/v1", Model: "deepseek-flash", ToolChoiceMode: "auto"}}
