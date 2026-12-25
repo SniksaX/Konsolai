@@ -252,6 +252,9 @@ func Run(ctx context.Context, cfg Config) int {
 			return newServiceHintConfirmer(interactor, editorRead), func() {}, nil
 		}
 	}
+	if cfg.Runner != nil && cfg.Runner.AskRemote == nil {
+		cfg.Runner.AskRemote = interactor.Ask
+	}
 	// The REPL only starts on two TTYs, so this run has an interactive
 	// terminal; the one-shot entry installs its own runtime instead.
 	config.SetRemoteInteractive(func() bool { return true })
