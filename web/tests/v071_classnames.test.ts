@@ -68,7 +68,8 @@ function classLiterals(): Map<string, string> {
         if (/[=!]==?$/.test(before) || /^[=!]==?/.test(after)) {
           continue;
         }
-        const text = literal[1] ?? literal[2] ?? literal[3] ?? "";
+        // The words of a ${...} part are code, not classes.
+        const text = (literal[1] ?? literal[2] ?? literal[3] ?? "").replace(/\$\{[^}]*\}/g, "$");
         for (const token of text.split(/\s+/)) {
           if (token.length === 0 || token.includes("$") || token.includes("}") || !/^[a-z][a-z0-9_-]*$/i.test(token)) {
             continue;
@@ -83,14 +84,25 @@ function classLiterals(): Map<string, string> {
   return found;
 }
 
-// The Work card builds these from row data (`work-row--${row.kind}` …).
+// The page builds these from its data (`stage--${stage.state}` …). They are the
+// states with a look of their own: a step is one quiet line, and what is wrong
+// or waits colors the facts beside it, not its verb.
 const DYNAMIC: readonly string[] = [
-  ...["read", "list", "search", "edit", "create", "run", "ask", "other"].map((kind) => `work-row--${kind}`),
-  ...["ok", "running", "error", "waiting", "blocked", "denied", "timeout"].map((status) => `work-row--${status}`),
-  ...["ok", "error", "waiting", "blocked", "denied", "timeout"].map((status) => `work-row__chip--${status}`),
-  ...["ok", "failed", "cancelled", "running"].map((chip) => `work-chip--${chip}`),
-  ...["ok", "bad", "muted"].map((tone) => `work-commands__chip--${tone}`),
-  ...["approved", "rejected", "proposed"].map((decision) => `work__plan--${decision}`),
+  ...["error", "timeout", "blocked", "denied", "rejected", "waiting"].map((status) => `work-row__side--${status}`),
+  ...["network", "host"].map((place) => `work-row__place--${place}`),
+  ...["failed", "cancelled", "warnings", "running"].map((chip) => `work-chip--${chip}`),
+  "work-commands__chip--bad",
+  "work__plan--rejected",
+  ...["done", "now", "you", "bad", "warn", "next"].map((state) => `stage--${state}`),
+  ...["bad", "warn"].map((tone) => `card--${tone}`),
+  ...["ok", "bad", "warn"].map((tone) => `check--${tone}`),
+  ...["bad", "warn"].map((tone) => `fact-list--${tone}`),
+  ...["bad", "warn"].map((tone) => `ran__side--${tone}`),
+  ...["ok", "bad", "warn", "run", "sealed"].map((name) => `glyph--${name}`),
+  ...["warn", "error"].map((level) => `notice--${level}`),
+  ...["done", "failed", "skipped", "not_reported"].map((status) => `todo__item--${status}`),
+  ...["kept", "dropped", "undone"].map((kind) => `turn-end--${kind}`),
+  ...["waiting", "running", "failed", "rest"].map((state) => `home-recent__text--${state}`),
   ...["comment", "keyword", "number", "string", "tag"].map((kind) => `file-view__tok--${kind}`),
 ];
 
@@ -98,6 +110,24 @@ const DYNAMIC: readonly string[] = [
 // is styled (an icon-button, a project row, a settings view) and need no rule
 // of their own. The list is closed: a new class must be styled.
 const UNSTYLED_HOOKS: ReadonlySet<string> = new Set([
+  "stats-footer__reason",
+  "chat-column--home",
+  "card--question",
+  "card--pending",
+  "status-bar__context",
+  "todo__done",
+  "todo__item",
+  "work-row__added",
+  "work-row__meta",
+  "work-row__chip",
+  "work-group__label",
+  "work-group__names",
+  "thinking__label",
+  "work-files__badge",
+  "answer-footer__model",
+  "answer--streaming",
+  "fact",
+  "message",
   "brand-mark__prompt",
   "changes--loading",
   "changes--error",
@@ -122,7 +152,6 @@ const UNSTYLED_HOOKS: ReadonlySet<string> = new Set([
   "sidebar__settings",
   "project--nested",
   "project--hidden",
-  "status-dot--running",
   "topbar__more-button",
   "topbar__new",
   "topbar__panel-toggle",
