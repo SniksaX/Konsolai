@@ -25,11 +25,11 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "c5bc041"
 # here exactly, next to the safety key, so no other expected byte can change.
 AGENTS_LINES = [
     "agents:",
-    "  enabled: true   # offer read-only scout agents to the main agent",
-    "  max_per_turn: 4   # scouts one turn may start",
-    "  depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)",
-    '  model: ""   # model name scouts use; empty uses the main model',
-    "  token_budget: 100000   # tokens one scout may spend before it must summarize",
+    "  mode: auto   # read-only sub-agents search at the same time: auto (only in a big project) | on | off",
+    "  max_per_turn: 4   # sub-agents one turn may start",
+    "  depth: 1   # fixed at 1: a sub-agent cannot start sub-agents",
+    '  model: ""   # model name sub-agents use; empty uses the main model',
+    "  token_budget: 100000   # tokens one sub-agent may spend before it must summarize",
     # v0.9.0: the per-endpoint request limit.
     "  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default",
 ]
@@ -67,7 +67,7 @@ ADDED_ONLY = {
     "internal/commands/testdata/set_menu.golden": [
         "  safety.extra_sensitive_paths []",
         "agents",
-        "  agents.enabled               true",
+        "  agents.mode                  auto",
         "  agents.max_per_turn          4",
         "  agents.depth                 1",
         '  agents.model                 ""',
@@ -92,11 +92,11 @@ CONST_INSERT = re.compile(
 # The same agents block inside an escaped Go string constant, at any indent.
 AGENTS_INSERT = re.compile(
     r"( *)agents:\\n"
-    r"\1  enabled: true   # offer read-only scout agents to the main agent\\n"
-    r"\1  max_per_turn: 4   # scouts one turn may start\\n"
-    r"\1  depth: 1   # scout depth; fixed at 1 \(a scout cannot start scouts\)\\n"
-    r'\1  model: \\"\\"   # model name scouts use; empty uses the main model\\n'
-    r"\1  token_budget: 100000   # tokens one scout may spend before it must summarize\\n"
+    r"\1  mode: auto   # read-only sub-agents search at the same time: auto \(only in a big project\) \| on \| off\\n"
+    r"\1  max_per_turn: 4   # sub-agents one turn may start\\n"
+    r"\1  depth: 1   # fixed at 1: a sub-agent cannot start sub-agents\\n"
+    r'\1  model: \\"\\"   # model name sub-agents use; empty uses the main model\\n'
+    r"\1  token_budget: 100000   # tokens one sub-agent may spend before it must summarize\\n"
     r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
 )
 SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
