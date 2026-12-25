@@ -1,5 +1,5 @@
 // The sidebar rows without markup: which sessions stand under "Now", and the
-// mark and the words of a row.
+// mark, the words and the cut title of a row.
 
 import type { GlyphName } from "./glyphs.tsx";
 import { waitingText } from "./review.ts";
@@ -7,14 +7,14 @@ import { needsAnswer } from "./turns.ts";
 import type { RunningTurnView } from "./turns.ts";
 import type { ProjectGroup, SessionSummary } from "./types.ts";
 
-export type NowKind = "waiting" | "running" | "kept";
+export type NowKind = "waiting" | "running";
 
 /** One session under "Now". */
 export interface NowRow {
   readonly sessionId: string;
   readonly kind: NowKind;
   readonly mark: GlyphName;
-  /** What it waits for, what runs, or how its turn ended. */
+  /** What it waits for, "Working", or "Stopping". */
   readonly text: string;
   readonly title: string;
   /** The name of its project, because the row does not stand under it. */
@@ -23,6 +23,8 @@ export interface NowRow {
   readonly session: SessionSummary | null;
   /** The turn that Stop ends; null when no turn is known. */
   readonly turnId: string | null;
+  /** Stop was asked for, so it cannot be asked again. */
+  readonly stopping: boolean;
 }
 
 export interface NowSources {
@@ -30,8 +32,6 @@ export interface NowSources {
   readonly views: readonly RunningTurnView[];
   /** Sessions with a running turn that has no view yet. */
   readonly runningIds?: ReadonlySet<string>;
-  /** Session id to the end of its turn, such as "Nothing kept". */
-  readonly kept?: Readonly<Record<string, string>>;
   /** Session id to its first message, for a running session that is not stored. */
   readonly titles?: Readonly<Record<string, string>>;
   /** With a search the projects hold only the hits, so a session outside them is no hit. */
@@ -59,26 +59,6 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function sentence(value: string): string {
-  return value.length === 0 ? value : value[0]!.toUpperCase() + value.slice(1);
-}
-
-/** runningText says what a turn does now: its first tool, the last check, or the phase of the model. */
-export function runningText(view: RunningTurnView): string {
-  const tool = view.tools[0];
-  if (tool !== undefined) {
-    // The summary of a command is "run: make lint".
-    const what = oneLine(tool.summary).replace(/^run: /, "") || oneLine(tool.tool);
-    return what.length > 0 ? `Running ${what}` : "Running";
-  }
-  const question = view.pendingQuestion;
-  if (question !== null && question.kind === "check_running" && question.title.length > 0) {
-    return oneLine(question.title);
-  }
-  const phase = oneLine(view.phase.replace(/_/g, " "));
-  return phase === "waiting first token" ? "Waiting for the first token" : sentence(phase) || "Running";
-}
-
 function questionText(view: RunningTurnView): string {
   const question = view.pendingQuestion;
   return question !== null && needsAnswer(question) ? oneLine(waitingText(question)) : "Waits for your answer";
@@ -88,8 +68,8 @@ function lastPart(path: string): string {
   return path.split("/").filter((part) => part.length > 0).pop() ?? "";
 }
 
-/** nowRows lists the sessions that wait for the user, then those that run, then those that ended here. */
-export function nowRows({ projects, views, runningIds, kept = {}, titles = {}, search = "" }: NowSources): readonly NowRow[] {
+/** nowRows lists the sessions that wait for the user, then those that run. */
+export function nowRows({ projects, views, runningIds, titles = {}, search = "" }: NowSources): readonly NowRow[] {
   const known = new Map<string, { readonly session: SessionSummary; readonly folder: string }>();
   for (const project of projects) {
     for (const session of sessionsOf(project)) {
@@ -99,7 +79,7 @@ export function nowRows({ projects, views, runningIds, kept = {}, titles = {}, s
     }
   }
   const rows = new Map<string, NowRow>();
-  const add = (sessionId: string, kind: NowKind, mark: GlyphName, text: string, view?: RunningTurnView): void => {
+  const add = (sessionId: string, kind: NowKind, text: string, view?: RunningTurnView): void => {
     const entry = known.get(sessionId);
     if (rows.has(sessionId) || (entry === undefined && (view === undefined || search.trim().length > 0))) {
       return;
@@ -108,27 +88,47 @@ export function nowRows({ projects, views, runningIds, kept = {}, titles = {}, s
     rows.set(sessionId, {
       sessionId,
       kind,
-      mark,
+      mark: kind === "waiting" ? "warn" : "run",
       text,
       title: entry !== undefined ? sessionTitle(entry.session) : (titles[sessionId] ?? "").length > 0 ? titles[sessionId]! : folder.length > 0 ? `Session in ${folder}` : "Untitled session",
       folder,
       session: entry?.session ?? null,
       turnId: view?.turnId ?? null,
+      stopping: view?.stopping === true,
     });
   };
-  for (const view of views.filter((item) => item.waitingForAnswer)) {
-    add(view.sessionId, "waiting", "warn", questionText(view), view);
+  // A turn that stops waits for nobody any more.
+  for (const view of views.filter((item) => item.waitingForAnswer && !item.stopping)) {
+    add(view.sessionId, "waiting", questionText(view), view);
   }
   for (const view of views) {
-    add(view.sessionId, "running", "run", runningText(view), view);
+    add(view.sessionId, "running", view.stopping ? "Stopping" : "Working", view);
   }
   for (const id of runningIds ?? []) {
-    add(id, "running", "run", "Running");
-  }
-  for (const [id, text] of Object.entries(kept)) {
-    if (text.trim().length > 0) {
-      add(id, "kept", /^nothing/i.test(text) ? "dot" : "ok", oneLine(text));
-    }
+    add(id, "running", "Working");
   }
   return [...rows.values()];
+}
+
+/**
+ * cutTitle shortens a title that does not fit: it ends after a whole word, with
+ * an ellipsis. A first word that is too long stays, the style breaks it.
+ */
+export function cutTitle(title: string, fits: (text: string) => boolean): string {
+  if (fits(title)) {
+    return title;
+  }
+  const words = title.split(/\s+/);
+  const upTo = (count: number): string => `${words.slice(0, count).join(" ").replace(/[,.;:]+$/, "")}\u2026`;
+  let low = 0;
+  let high = words.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(upTo(middle))) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low === 0 ? title : upTo(low);
 }
