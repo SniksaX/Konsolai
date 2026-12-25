@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 import { buildConversation } from "../src/conversation.ts";
 import type { TurnView } from "../src/conversation.ts";
-import { beginTurn, replayFrames, setOptimisticUser } from "../src/live.ts";
+import { attachActiveTurn, beginBringBack, beginTurn, readActiveTurn, replayFrames, setOptimisticUser } from "../src/live.ts";
 import type { SessionDetail } from "../src/types.ts";
 import { turnTime } from "../src/workSummary.ts";
 import { frames, loadJSON } from "./v071/fixtures.ts";
@@ -146,4 +146,30 @@ test("a stored turn that did not finish shows its reason although it has an answ
 test("v071 conversation: an empty session has no turn", () => {
   const session = loadJSON<SessionDetail>("build-detail.json");
   assert.deepEqual(buildConversation({ session: { ...session, messages: [], actions: [], file_changes: [], turns: [] }, turnActive: false, now: NOW }), []);
+});
+
+test("work that came back: the steps and the answer of the turn before stay, and the new steps follow without a message", () => {
+  const detail = loadJSON<SessionDetail>("build-detail.json");
+  const flow = { flow: "try_first", outcome: "dropped" };
+  const session = { ...detail, turns: (detail.turns ?? []).map((turn) => ({ ...turn, flow })) } as unknown as SessionDetail;
+  // With an answer, and stopped before there was one.
+  const open = { ...session, messages: session.messages.slice(0, 1) } as SessionDetail;
+  const stored = buildConversation({ session, turnActive: false, now: NOW });
+  for (const [name, before] of [["answered", session], ["stopped", open]] as const) {
+    const views = buildConversation({ session: before, live: beginBringBack(before.id, NOW), turnActive: true, now: NOW });
+    assert.equal(views.length, 2, name);
+    assert.deepEqual(rowFacts(views[0]!), rowFacts(stored[0]!), name);
+    assert.deepEqual([views[0]?.broughtBack, views[0]?.last, views[0]?.live], [true, false, false], name);
+    assert.deepEqual([views[1]?.userText, views[1]?.userSeq, views[1]?.live, views[1]?.running, views[1]?.last], ["", null, true, true, true], name);
+  }
+  assert.equal(buildConversation({ session, live: beginBringBack(session.id, NOW), turnActive: true, now: NOW })[0]?.answerText, stored[0]?.answerText);
+
+  // After a reload the running turn has no mark, but the last stored turn has its end.
+  const active = readActiveTurn({ turn_id: "t9", session_id: session.id, started_at: "2026-12-05T14:57:00Z", pending_question: null, last_event_id: 1 });
+  assert.ok(active !== null);
+  const live = attachActiveTurn(active, NOW);
+  assert.equal(buildConversation({ session: { ...open, active_turn: active }, live, turnActive: true, now: NOW }).length, 2);
+  // A turn that runs for the first time has no end yet: its live view replaces the stored one.
+  const first = { ...open, turns: detail.turns ?? [], active_turn: active } as SessionDetail;
+  assert.equal(buildConversation({ session: first, live, turnActive: true, now: NOW }).length, 1);
 });
