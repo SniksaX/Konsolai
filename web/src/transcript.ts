@@ -14,10 +14,10 @@ export interface WorkRowGroup {
   readonly rows: readonly WorkRow[];
 }
 
-/** An agent that the turn started, in the place of the call that started it. */
+/** The agents that one call started, in the place of that call. */
 export interface AgentItem {
   readonly id: string;
-  readonly agent: LiveAgent;
+  readonly agents: readonly LiveAgent[];
 }
 
 export type WorkItem = WorkRow | WorkRowGroup;
@@ -28,13 +28,14 @@ export function isWorkGroup(item: StepItem): item is WorkRowGroup {
 }
 
 export function isAgentItem(item: StepItem): item is AgentItem {
-  return (item as AgentItem).agent !== undefined;
+  return (item as AgentItem).agents !== undefined;
 }
 
 const NOUNS: Readonly<Record<ActionKind, readonly [string, string]>> = {
   read: ["file", "files"],
   list: ["folder", "folders"],
   search: ["search", "searches"],
+  web: ["web search", "web searches"],
   edit: ["file", "files"],
   create: ["file", "files"],
   run: ["command", "commands"],
@@ -46,6 +47,7 @@ const VERBS: Readonly<Record<ActionKind, string>> = {
   read: "Read",
   list: "Listed",
   search: "Ran",
+  web: "Ran",
   edit: "Edited",
   create: "Created",
   run: "Ran",
@@ -110,28 +112,27 @@ export function rowKey(row: WorkRow): string {
 }
 
 /**
- * stepItems is the list of steps as it is shown. The call that started agents
- * is replaced by them. A step that waits for the user's answer is left out: the
+ * stepItems is the list of steps as it is shown. The agents of one call are one
+ * step, in the place of the call. A step that waits for the user's answer is left out: the
  * open question shows it.
  */
 export function stepItems(rows: readonly WorkRow[], agents: readonly LiveAgent[] = []): readonly StepItem[] {
   const shown = rows.filter((row) => !(row.status === "waiting" && row.reason === undefined));
-  const placed = new Set<LiveAgent>();
-  const out: StepItem[] = [];
-  const add = (agent: LiveAgent): void => {
-    placed.add(agent);
-    out.push({ id: `agent-${agent.callId}-${agent.id}`, agent });
-  };
-  for (const item of groupWorkRows(shown)) {
-    const started = isWorkGroup(item) || item.callId === undefined ? [] : agents.filter((agent) => agent.callId === item.callId);
-    if (started.length > 0) {
-      started.forEach(add);
-    } else {
-      out.push(item);
-    }
+  const calls = new Map<string, LiveAgent[]>();
+  for (const agent of agents) {
+    calls.set(agent.callId, [...(calls.get(agent.callId) ?? []), agent]);
   }
-  agents.filter((agent) => !placed.has(agent)).forEach(add);
-  return out;
+  const step = (started: readonly LiveAgent[]): AgentItem => ({ id: `agents-${started[0]?.callId}-${started[0]?.id}`, agents: started });
+  const out = groupWorkRows(shown).map((item): StepItem => {
+    const callId = isWorkGroup(item) ? undefined : item.callId;
+    const started = callId === undefined ? undefined : calls.get(callId);
+    if (callId === undefined || started === undefined) {
+      return item;
+    }
+    calls.delete(callId);
+    return step(started);
+  });
+  return [...out, ...[...calls.values()].map(step)];
 }
 
 /** stepCount counts the steps of that list; what the model said is none. */
