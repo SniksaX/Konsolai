@@ -11,12 +11,23 @@ export interface FlowButtonProps {
   readonly flow: AgentFlow | null;
   readonly saving?: boolean;
   readonly disabled?: boolean;
+  /** There is no sandbox, so a turn asks for a plan although the setting is Try first. */
+  readonly noSandbox?: boolean;
   readonly onChange: (next: AgentFlow) => void;
 }
 
-export function FlowButton({ flow, saving = false, disabled = false, onChange }: FlowButtonProps): React.ReactElement | null {
+export function FlowButton({ flow, saving = false, disabled = false, noSandbox = false, onChange }: FlowButtonProps): React.ReactElement | null {
   if (flow === null) {
     return null;
+  }
+  if (flow === "try_first" && noSandbox) {
+    return (
+      <span className="flow-switch">
+        <button type="button" className="flow-switch__button" aria-label="Flow: Plan first. Try first needs the sandbox" title="Try first needs the sandbox" disabled>
+          {NAMES.plan_first}
+        </button>
+      </span>
+    );
   }
   const next: AgentFlow = flow === "try_first" ? "plan_first" : "try_first";
   return (
