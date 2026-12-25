@@ -104,9 +104,6 @@ type Service interface {
 	// returns the stored (redacted) title. A missing or foreign id returns
 	// ErrSessionNotFound.
 	RenameSession(ctx context.Context, profile, id, title string) (string, error)
-	// OpenInFolder makes a chat a code session in cwd and keeps all it has. A
-	// code session returns ErrNotChat, a missing or foreign id ErrSessionNotFound.
-	OpenInFolder(ctx context.Context, profile, id, cwd string, projectID *int64) error
 	// SetSessionApprovalMode stores one session's page approval mode ("ask" or
 	// "all_safe", migration 0013). No other column changes and a mode change
 	// never reorders the session list. An unknown mode returns
