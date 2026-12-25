@@ -516,11 +516,20 @@ func setTimeout(env *Env, args []string, session bool) int {
 
 func setWeb(env *Env, args []string, session bool) int {
 	if len(args) == 0 {
-		fmt.Fprintf(env.out(), "web %s\nresults %d\n", onOff(env.Profile.Tools.Web.Enabled), env.Profile.Tools.Web.Results)
+		fmt.Fprintf(env.out(), "web %s\nresults %d\nsearch %s\n", onOff(env.Profile.Tools.Web.Enabled), env.Profile.Tools.Web.Results, env.Profile.WebSearch())
 		return 0
 	}
-	if args[0] == "results" {
-		return setOne(env, "tools.web.results", args[1:], session)
+	switch args[0] {
+	case "results", "search":
+		return setOne(env, "tools.web."+args[0], args[1:], session)
+	case "searxng_url":
+		return setURLRole(env, "tools.web.searxng_url", args[1:], session)
+	case "key":
+		if len(args) != 1 {
+			fmt.Fprintln(env.errw(), "usage: /set web key (the Exa key is read with hidden input)")
+			return 2
+		}
+		return storeKey(env, "Exa", config.SearchKeyName)
 	}
 	return setBoolKey(env, "tools.web.enabled", args, session)
 }
@@ -656,11 +665,16 @@ func setKey(env *Env, args []string) int {
 		fmt.Fprintf(env.errw(), "config: model %q is not configured; valid names: %s\n", name, strings.Join(env.Profile.ModelNames(), ", "))
 		return 2
 	}
+	return storeKey(env, name, name)
+}
+
+// storeKey reads the key of owner and stores it under name.
+func storeKey(env *Env, owner, name string) int {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		fmt.Fprintln(env.errw(), "/set key needs a terminal; the key is read with hidden input")
 		return 2
 	}
-	fmt.Fprintf(env.out(), "API key for %s: ", name)
+	fmt.Fprintf(env.out(), "API key for %s: ", owner)
 	raw, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(env.out())
 	if err != nil {
