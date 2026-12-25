@@ -1,10 +1,10 @@
 // How a turn works, and what the home page offers to try first.
 
-export type AgentFlow = "try_first" | "plan_first";
+export type AgentFlow = "auto" | "try_first" | "plan_first";
 
 /** readFlow reads the config value `agent.flow`; null means that nobody knows it. */
 export function readFlow(value: unknown): AgentFlow | null {
-  return value === "try_first" || value === "plan_first" ? value : null;
+  return value === "auto" || value === "try_first" || value === "plan_first" ? value : null;
 }
 
 export interface Starter {
