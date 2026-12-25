@@ -61,6 +61,9 @@ export interface LiveActivity {
   readonly cwd?: string;
   /** Where a finished shell command ran. */
   readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -137,8 +140,6 @@ export interface LiveState {
   readonly notices: readonly NoticeData[];
   /** The turn works in a sealed copy and asks at the end; null until the server says. */
   readonly tryFirst: boolean | null;
-  /** The finished commands of the turn by where they ran. */
-  readonly places: Readonly<Record<CommandPlace, number>>;
   /** The last question of the turn and its answer, kept until the next turn. */
   readonly review: ReviewedQuestion | null;
   /** What a yes at the end kept. */
@@ -162,10 +163,6 @@ export interface LiveState {
   readonly reattachLastEventId: number | null;
   /** Wall clock of the last applied frame, used for running durations. */
   readonly nowMs: number;
-  /** Live counters while the turn runs: messages (prompt + answer endings). */
-  readonly liveMessages: number;
-  /** Live counters while the turn runs: tool actions that started. */
-  readonly liveActions: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
   /** The id of the question that ended last. */
@@ -275,7 +272,6 @@ export function resetUnknownFrameLog(): void {
   loggedUnknownTypes.clear();
 }
 
-const NO_PLACES: Readonly<Record<CommandPlace, number>> = { sealed: 0, network: 0, host: 0 };
 
 export function createLiveState(now = Date.now()): LiveState {
   return {
@@ -298,7 +294,6 @@ export function createLiveState(now = Date.now()): LiveState {
     stats: null,
     notices: [],
     tryFirst: null,
-    places: NO_PLACES,
     review: null,
     kept: null,
     outcome: null,
@@ -307,8 +302,6 @@ export function createLiveState(now = Date.now()): LiveState {
     reattachedPendingId: null,
     reattachLastEventId: null,
     nowMs: now,
-    liveMessages: 0,
-    liveActions: 0,
     turnStartedAt: null,
     endedQuestion: null,
     modelState: null,
@@ -958,23 +951,6 @@ export function readTurnEnd(value: unknown): TurnEnd {
   };
 }
 
-export function turnEndedNotice(end: TurnEnd): NoticeData {
-  const reason = end.reason.length > 0 ? ` · ${end.reason}` : "";
-  if (end.exitCode === 6) {
-    return { level: "warn", text: `refused · exit 6: the action was refused and nothing was written${reason}` };
-  }
-  if (end.exitCode === 3 || end.exitCode === 130) {
-    return { level: "warn", text: `aborted · exit ${end.exitCode}${reason}` };
-  }
-  if (end.status === "done_with_warnings") {
-    return { level: "warn", text: `done with warnings · exit ${end.exitCode}${reason}` };
-  }
-  if (end.exitCode !== 0) {
-    return { level: "error", text: `failed · exit ${end.exitCode}${reason}` };
-  }
-  return { level: "muted", text: `finished · exit 0${reason}` };
-}
-
 /**
  * visibleTrajectory is what the Trajectory tab shows: while the live turn is
  * running its SSE events own the view (replay from the ring gives the whole
@@ -1047,18 +1023,6 @@ export function shouldRestartStream(phase: string): boolean {
   return phase === "idle" || phase === "offline";
 }
 
-/** The exit-badge text plus the reason, for the footer. */
-export function turnOutcomeLabel(outcome: TurnOutcome): string {
-  const base =
-    outcome.exitCode === 6
-      ? `refused · exit 6`
-      : outcome.status === "done_with_warnings"
-        ? `done with warnings · exit ${outcome.exitCode}`
-        : `${outcome.status} · exit ${outcome.exitCode}`;
-  const reason = sanitizeReason(outcome.reason);
-  return reason.length > 0 ? `${base} · ${reason}` : base;
-}
-
 // ---------------------------------------------------------------------------
 // Trajectory helpers. Live events get deterministic ids so a replay test and
 // a render test see the same list, and so text deltas update one event.
@@ -1113,24 +1077,6 @@ function finishRunning(events: readonly TrajectoryEvent[], now: number, result: 
  * its calls in tool_calls and an empty content: it renders as compact tool
  * lines, never as an empty assistant bubble.
  */
-/**
- * toolNameByCallID maps every assistant tool-call id to its tool name, so the
- * page can render a finish call's reply as the turn summary instead of a tool
- * line or a synthetic failed reply.
- */
-export function toolNameByCallID(messages: readonly { readonly role: string; readonly tool_calls?: unknown }[]): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const message of Array.isArray(messages) ? messages : []) {
-    if (!isRecord(message) || message.role !== "assistant") {
-      continue;
-    }
-    for (const line of toolCallLines(message.tool_calls)) {
-      names.set(line.id, line.name);
-    }
-  }
-  return names;
-}
-
 export function toolCallLines(value: unknown): readonly { readonly id: string; readonly name: string; readonly summary: string }[] {
   if (!Array.isArray(value)) {
     return [];
@@ -1183,16 +1129,7 @@ function withNotice(state: LiveState, notice: NoticeData): LiveState {
 /** beginTurn clears the previous live view and starts a locally sent turn. */
 export function beginTurn(sessionId: string, now = Date.now()): LiveState {
   const fresh = createLiveState(now);
-  // The user's prompt is one message as soon as the turn starts.
-  return { ...fresh, turn: { id: "pending", sessionId, pending: true }, liveMessages: 1 };
-}
-
-/** liveTurnCounts is the running turn's live message/action counts, or null. */
-export function liveTurnCounts(state: LiveState): { readonly messages: number; readonly actions: number } | null {
-  if (state.turn === null) {
-    return null;
-  }
-  return { messages: Math.max(1, state.liveMessages), actions: Math.max(0, state.liveActions) };
+  return { ...fresh, turn: { id: "pending", sessionId, pending: true } };
 }
 
 export function setOptimisticUser(state: LiveState, text: string | null): LiveState {
@@ -1221,7 +1158,6 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
   return {
     ...fresh,
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
-    liveMessages: 1,
     question: active.pending_question,
     review: reviewed(active.pending_question, null),
     tryFirst: active.try_first ?? null,
@@ -1234,10 +1170,6 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
       : {}),
     reattachedPendingId: active.pending_question !== null ? active.pending_question.question_id : null,
     reattachLastEventId: parseEventId(active.last_event_id),
-    notices:
-      active.pending_question !== null
-        ? [{ level: "info", text: "reattached to the running turn; its pending question is below" }]
-        : [{ level: "info", text: "reattached to the running turn" }],
   };
 }
 
@@ -1273,7 +1205,7 @@ export function abandonTurn(state: LiveState): LiveState {
  */
 export function settleStoredTurn(state: LiveState): LiveState {
   const fresh = createLiveState(state.nowMs);
-  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, tryFirst: state.tryFirst, places: state.places, review: state.review, kept: state.kept, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
+  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, tryFirst: state.tryFirst, review: state.review, kept: state.kept, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
 }
 
 export function setStopping(state: LiveState, value: boolean): LiveState {
@@ -1667,7 +1599,6 @@ function applyFrame(
         servedModel: null,
         narration: [],
         tryFirst: null,
-        places: NO_PLACES,
         review: null,
         kept: null,
         reasoning: "",
@@ -1746,7 +1677,6 @@ function applyFrame(
         ...state,
         streamText: text.length > 0 ? text : state.streamText,
         trajectory: upsertTrajectory(state.trajectory, answerEvent),
-        liveMessages: text.length > 0 ? state.liveMessages + 1 : state.liveMessages,
       };
     }
     case "tool_started": {
@@ -1775,7 +1705,6 @@ function applyFrame(
         ...flushed,
         activity: upsertActivity(state.activity, started),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: state.liveActions + 1,
         reasoningBreak: state.reasoning.length > 0,
       };
     }
@@ -1794,6 +1723,8 @@ function applyFrame(
       const existing = state.activity.find((item) => item.id === id);
       const exitCode = num(data["exit_code"]);
       const place = readPlace(data["place"]);
+      const added = num(data["added"]);
+      const removed = num(data["removed"]);
       const error = str(data["error"]).trim();
       const timedOut = !ok && (/^timed out\b/i.test(meta) || /^timed out\b/i.test(error));
       // A code-running or written-file run the user (or auto-approve) refused.
@@ -1816,6 +1747,7 @@ function applyFrame(
         ...(existing?.description !== undefined ? { description: existing.description } : {}),
         ...(existing?.cwd !== undefined ? { cwd: existing.cwd } : {}),
         ...(place !== null ? { place } : {}),
+        ...(added !== null && removed !== null ? { added, removed } : {}),
       };
       const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
       const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
@@ -1835,14 +1767,10 @@ function applyFrame(
         result: ok ? "ok" : "error",
         ...(exitCode !== null ? { exit_code: Math.trunc(exitCode) } : {}),
       };
-      // 0.7.1: the call was counted at tool_started; finishing it is not a
-      // second action (the header counted 5 actions for 3 calls).
       return {
         ...state,
         activity: upsertActivity(state.activity, activity),
-        ...(place !== null && existing?.place === undefined ? { places: { ...state.places, [place]: state.places[place] + 1 } } : {}),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "tool_rejected": {
@@ -1893,7 +1821,6 @@ function applyFrame(
         ...flushed,
         activity: upsertActivity(state.activity, activity),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
-        liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
     }
     case "plan_shown": {
@@ -2136,30 +2063,28 @@ function applyFrame(
         duration_ms: start === null ? 0 : Math.max(0, now - start),
         result: end.reason.length > 0 ? `${end.status}: ${end.reason}` : end.status,
       };
-      return withNotice(
-        {
-          ...state,
-          turn: null,
-          stopping: false,
-          reconnecting: false,
-          busyLabel: null,
-          question: null,
-          modelState: null,
-          // 0.7.1 A3: the finished turn's rows keep their command output until
-          // the next turn starts, like the stored rows that replace them.
-          reattachedPendingId: null,
-          reattachLastEventId: null,
-          outcome,
-          planEnded: true,
-          fallbackSummary:
-            data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
-              ? str(data["fallback_summary"]).trim().slice(0, 8000)
-              : state.fallbackSummary,
-          activity,
-          trajectory: upsertTrajectory(finishedTrajectory, endEvent),
-        },
-        turnEndedNotice(end),
-      );
+      // The turn itself says how it ended, so there is no notice for it.
+      return {
+        ...state,
+        turn: null,
+        stopping: false,
+        reconnecting: false,
+        busyLabel: null,
+        question: null,
+        modelState: null,
+        // 0.7.1 A3: the finished turn's rows keep their command output until
+        // the next turn starts, like the stored rows that replace them.
+        reattachedPendingId: null,
+        reattachLastEventId: null,
+        outcome,
+        planEnded: true,
+        fallbackSummary:
+          data !== null && data["generated"] === true && str(data["fallback_summary"]).trim().length > 0
+            ? str(data["fallback_summary"]).trim().slice(0, 8000)
+            : state.fallbackSummary,
+        activity,
+        trajectory: upsertTrajectory(finishedTrajectory, endEvent),
+      };
     }
     case "context_reset": {
       // The end of the open question may be among the lost frames. One that
