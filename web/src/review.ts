@@ -807,7 +807,7 @@ export function accessFacts(access: Access): AccessFacts {
 
 /** What a yes for all never answers, in the words of the terminal. */
 export const STILL_ASKS =
-  "Konsolai still asks about the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results and what to keep at the end.";
+  "Konsolai still asks about the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results, starting an app and what to keep at the end.";
 
 /**
  * WEB-32c: the local-service hint reuses the remote_confirm backend kind. It is
@@ -824,6 +824,8 @@ export function isLocalServiceQuestion(question: Pick<Question, "kind" | "choice
 const WAITS: Readonly<Record<string, string>> = {
   keep_files: "Waits for your yes",
   plan_approval: "Asks about the plan",
+  show_plan: "Asks about the plan",
+  start_app: "Asks to start the app",
   clarify: "Asks what you mean",
   confirm_action: "Asks about a step",
   outside_plan: "Asks about a step",
