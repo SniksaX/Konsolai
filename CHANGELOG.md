@@ -25,13 +25,13 @@
 - Stop and Ctrl+C no longer throw work away. A turn that works first asks "You stopped it. What about the work so far?": go on, keep anyway, change something or keep nothing. Exit code 130 also when the work is kept.
 - Changes that you did not keep can come back for one hour, until the next message of the session: "Bring it back" on the page (`POST /api/sessions/{id}/bring-back`), or a short message such as `continue` there and in the terminal. Konsolai asks once before it exits with such changes.
 - `agent.flow: auto`, the default: the model works in the sandbox as with `try_first`, but for a new project, bigger work or a real choice it first shows a short plan. You say build it, change something, or stop. A yes allows nothing else: the network and the changes at the end are still asked about. Stop ends the turn with nothing changed, and `continue` shows the same plan again.
-- Pictures in a message: up to 6 PNG, JPEG, GIF or WebP files of at most 8 MB, on the page (button, paste or drop) or as `@shot.png`. The page scales them down and removes the place and camera data of photos. Retry sends them again, and they are deleted with the session. Database migration 0023 adds `messages.attachments`.
+- Pictures in a message: up to 6 PNG, JPEG, GIF or WebP files of at most 8 MB, on the page (button, paste or drop) or as `@shot.png`. Place, camera and text data are removed before a picture is stored or sent, and a photo on its side is turned. The page also scales them down. Retry sends them again, and they are deleted with the session. Database migration 0023 adds `messages.attachments`.
 - `vision` for a model, in the config, `/set model vision` and the settings page. A model that cannot read pictures refuses them before anything is sent; the page offers one that can, and the terminal names one.
 - Start the app that a turn built. The model can ask for it, and the page has the button Start it. You are asked every time, with the command, the folder and the port. A line above the message box has the address, the output and Stop; `/apps` and `/apps stop` do it in the terminal. The app ends with Konsolai.
 - Web search: the model can search the web with `web_search`, with Exa (no key needed) or your own SearXNG server. Konsolai asks once before the words of a search leave the machine; a SearXNG server in your private network does not ask. The page shows each search as a step with its words, and `2 searches` for a turn that did nothing else.
 - `tools.web.search: exa|searxng|off` and `tools.web.searxng_url`, also in `/set web` and the settings page. `/set web key` stores an optional Exa key.
-- Chats without a folder: choose Chat on Home and ask. A chat belongs to no project. It can search the web, open pages and recall your own facts and other chats, and it has no files, commands or MCP servers. Chats have their own group in the sidebar and in Consumption. "Open in a folder" turns one into a session there with all its messages (`POST /api/sessions/{id}/open-folder`). The terminal lists chats as `chat` and can resume them. Database migration 0024 adds `sessions.kind`.
-- The output of a build is one line in the last question, such as "client/dist, 3 files, made by npm run build", and is not counted on the Changes tab. The same yes keeps it. Files in it that can run code later, links and hidden characters are still named one by one. A coverage report is left out.
+- Chats without a folder: choose Chat at the top of the sidebar and ask. A chat belongs to no project. It can search the web, open pages and recall your own facts and other chats, and it has no files, commands or MCP servers. When a job needs files, the model says that it needs a Code session. Chats have their own side of the sidebar and their own row in Consumption. The terminal lists chats as `chat` and can resume them. Database migration 0024 adds `sessions.kind`.
+- The output of a build is one line in the last question, such as "client/dist, 3 files, made by npm run build", and is not counted on the Changes tab. The same yes keeps it. Files in it that can run code later, links and hidden characters are still named one by one. A folder that git ignores is in this line too when commands without network made all of it in this turn. A coverage report is left out.
 
 ### Changed
 - Web page: each fact and each button has one place. The side column "Details" is gone, with its stages, plan list and places; so are the "More actions" menu, the running list, Stop and the agents in the header, the lists of files and commands under a turn, and the footer with tokens and speed. New session, Consumption and Settings are in the sidebar; Stop is in the message box, or in the row of another session. A file opened from a link still stands at the right side.
@@ -47,13 +47,17 @@
 - An install with network may write its first lock file. The question names the file. Before, the model had to create it first.
 - A call that was refused before it ran, after which the model did something else, is a quiet step marked `not run`, not a failure.
 - The time of a turn no longer includes the time its questions waited, on the page, in the terminal and in the history.
-- `/stats` includes the tokens of scouts.
+- `/stats` includes the tokens of sub-agents.
 - A title made from the first message ends after a whole word.
 - Web page: Regenerate and Retry use the model that is chosen in the message box.
 - Web page: the text of a failed send no longer appears in the box of another session.
-- **Scouts are on by default** (`agents.enabled: true`): the model can send read-only helpers to search several places at once. They use tokens of their own. `/set agents off` turns them off, and a value in your config wins. Low effort and models with a context window below 16384 tokens get none.
-- A turn may start 4 scouts (`agents.max_per_turn`, it was 3), and a scout may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
-- Web page: the scouts of one call are one step, "2 scouts read the code". A click opens their own view, where you stop and rename them.
+- **Sub-agents start by themselves in a big project** (`agents.mode: auto`, the default): the model can send read-only helpers to search several places at once when the project has more code than half of its window, or more than 100,000 tokens. They use tokens of their own. `/set agents on` or `off` decides for every project, and on the page the first menu of the message box decides for one session. The old `agents.enabled` still works. Low effort and models with a context window below 16384 tokens get none.
+- `/agents`, and a click on the step of the call on the page, say why the turn had sub-agents.
+- API: `sub_agents` (`auto`, `on`, `off`) on a new turn and on regenerate; `why` on `agent_started` and on the runs of a session.
+- Web page: Chat and Code are a switch at the top of the sidebar. Each side has its own list, opens the session that you had open there, and shows a mark when a session on the other side waits for you. Search finds both. The switch on Home is gone.
+- Web page: Copy and Regenerate stand below the message or the answer, not on it. They show when you point at it or reach them with Tab, and always on a touch screen. Your own messages have them too.
+- A turn may start 4 sub-agents (`agents.max_per_turn`, it was 3), and a sub-agent may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
+- Web page: the sub-agents of one call are one step, "2 sub-agents read the code". A click opens their own view, where you stop and rename them.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
@@ -109,12 +113,12 @@
 - Web page: a note on a line in Changes keeps its text when the question is answered or comes back.
 - Web page: a turn that failed no longer shows a generated list of its steps under the reason why it ended.
 - Stopping two turns in one terminal session no longer ends Konsolai.
-- With scouts on, a remote server was asked for its slots before you had agreed to use it.
-- Stop and Ctrl+C end running scouts and a wait for them.
-- A lookup that turned into a change lost the scout tools.
-- A scout whose token budget is used up writes its report in one last call. It was cut off without one, so the main model did the work again.
-- The main model gets the whole report of a scout that it started with `agent_spawn`, not the first 500 bytes.
-- Web page: the view of a finished scout no longer shows the open question of the chat with buttons that do nothing, and it shows the task without the notes about the machine.
+- With sub-agents on, a remote server was asked for its slots before you had agreed to use it.
+- Stop and Ctrl+C end running sub-agents and a wait for them.
+- A lookup that turned into a change lost the sub-agent tools.
+- A sub-agent whose token budget is used up writes its report in one last call. It was cut off without one, so the main model did the work again.
+- The main model gets the whole report of a sub-agent that it started with `agent_spawn`, not the first 500 bytes.
+- Web page: the view of a finished sub-agent no longer shows the open question of the chat with buttons that do nothing, and it shows the task without the notes about the machine.
 - Web page: the question about a remote model names the host under "What leaves this machine".
 
 ## v0.9.0
