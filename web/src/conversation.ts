@@ -272,7 +272,11 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
       answerGenerated = true;
     }
   }
-  const failureReason = last && answer === null && session.status === "failed" ? sanitize(session.last_reason) || null : null;
+  const flow = storedFlow(turn.stats);
+  // The answer of a failed turn can sound done. Its own record must say so: the
+  // session can have failed in a later turn that is not on the page.
+  const unfinished = answer === null || flow?.outcome === "not finished";
+  const failureReason = last && unfinished && session.status === "failed" ? sanitize(session.last_reason) || null : null;
   // A finished session keeps a reason only when the turn ended done with
   // warnings (stopped after its last check passed).
   const warningReason = last && session.status === "finished" ? sanitize(session.last_reason) || null : null;
@@ -310,7 +314,6 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   const started = timeMs(turn.stats?.started_at);
   const finishedAt = started !== null && durationMs !== null ? started + durationMs : last ? timeMs(session.updated_at) : null;
   const hasAnswer = answerText.trim().length > 0 || answerHtml !== null;
-  const flow = storedFlow(turn.stats);
   return {
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
