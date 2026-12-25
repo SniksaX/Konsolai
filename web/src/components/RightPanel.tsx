@@ -1,12 +1,18 @@
 import * as React from "react";
-import type { PlanData } from "../types";
+import type { PlanData, SessionDetail } from "../types";
 import type { LiveState } from "../live";
 import type { RunningTurnView } from "../turns";
 import { planProgress } from "../plan";
+import { cx, formatTokens } from "../format";
+import { Glyph } from "../glyphs";
+import { turnStages } from "../stages";
+import type { Stage } from "../stages";
+import { percent, statusView } from "../status";
+import "../styles/side.css";
 import { FileView } from "./FileView";
 import type { FetchFile } from "./FileView";
 import { RunningList } from "./RunningIndicator";
-import { IconCheck, IconClose } from "../icons";
+import { IconClose } from "../icons";
 import type { AgentRowView } from "../agents";
 import { AgentMirror } from "./AgentsSection";
 
@@ -45,6 +51,87 @@ export interface RightPanelProps {
   readonly onRenameAgent?: (agentId: string, name: string) => void;
   /** v0.9.0: open one agent's own view. */
   readonly onOpenAgent?: (agentId: string) => void;
+  /** The session with its stored turns, for the stages and the context. */
+  readonly session?: SessionDetail | null;
+  readonly turnActive?: boolean;
+}
+
+function Stages({ stages }: { readonly stages: readonly Stage[] }): React.ReactElement {
+  return (
+    <section className="right-panel__section" aria-labelledby="right-panel-turn">
+      <h3 id="right-panel-turn">This turn</h3>
+      <ol className="stages">
+        {stages.map((stage) => (
+          <li key={stage.label} className={cx("stage", `stage--${stage.state}`)} {...(stage.state === "now" || stage.state === "you" ? { "aria-current": "step" as const } : {})}>
+            <span className="stage__mark" aria-hidden="true" />
+            <span className="stage__label">
+              {stage.label}
+              <span className="sr-only">, {STAGE_WORDS[stage.state]}</span>
+            </span>
+            <span className="stage__note">{stage.note}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+const STAGE_WORDS: Readonly<Record<Stage["state"], string>> = {
+  done: "done",
+  now: "running",
+  you: "waits for you",
+  bad: "failed",
+  warn: "look at it",
+  next: "not yet",
+};
+
+function Places({ places }: { readonly places: LiveState["places"] }): React.ReactElement | null {
+  const rows = [
+    { label: "In the sealed copy", count: places.sealed, tone: "" },
+    { label: "With network, you allowed it", count: places.network, tone: "warn" },
+    { label: "Outside the sandbox", count: places.host, tone: "bad" },
+  ];
+  if (rows.every((row) => row.count === 0)) {
+    return null;
+  }
+  return (
+    <section className="right-panel__section" aria-labelledby="right-panel-places">
+      <h3 id="right-panel-places">Where commands ran</h3>
+      <dl className="places">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}</dt>
+            <dd className={row.count === 0 ? "places__none" : row.tone.length > 0 ? `places__${row.tone}` : undefined}>{row.count}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+const CELLS = 24;
+
+function Context({ fill, used, window }: { readonly fill: number; readonly used: number; readonly window: number }): React.ReactElement {
+  const on = fill > 0 ? Math.max(1, Math.round(fill * CELLS)) : 0;
+  return (
+    <section className="right-panel__section" aria-labelledby="right-panel-context">
+      <h3 id="right-panel-context">
+        Context{" "}
+        <span className="right-panel__side" title={`${formatTokens(used)} of ${formatTokens(window)} tokens`}>
+          {percent(fill)}
+        </span>
+      </h3>
+      <div
+        className={cx("cells", fill >= 0.9 ? "cells--full" : fill >= 0.7 ? "cells--high" : null)}
+        role="img"
+        aria-label={`${percent(fill)} of the context window used`}
+      >
+        {Array.from({ length: CELLS }, (_, index) => (
+          <span key={index} className={cx("cells__cell", index < on && "cells__cell--on")} />
+        ))}
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -65,6 +152,8 @@ export function RightPanel({
   onStopAgent = () => undefined,
   onRenameAgent,
   onOpenAgent,
+  session = null,
+  turnActive = false,
 }: RightPanelProps): React.ReactElement | null {
   if (!open) {
     return null;
@@ -87,18 +176,28 @@ export function RightPanel({
     );
   }
   const progress = planProgress(plan, live);
+  const stages = turnStages(session, live, turnActive);
+  const status = statusView(
+    Array.isArray(session?.turns) ? session.turns : [],
+    live !== undefined ? { trajectory: Array.isArray(live.trajectory) ? live.trajectory : [], contextWindow: live.contextWindow ?? null, lastPromptTokens: live.lastPromptTokens ?? null } : null,
+    turnActive,
+  );
+  const others = views.filter((view) => view.sessionId !== session?.id);
   return (
     <aside className="right-panel" id="details-panel" aria-label="Details">
       <header className="right-panel__header">
-        <h2>Details</h2>
+        <h2 className="sr-only">Details</h2>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close details">
           <IconClose />
         </button>
       </header>
+      {stages !== null ? <Stages stages={stages} /> : null}
+      {live !== undefined && live.places !== undefined ? <Places places={live.places} /> : null}
+      {status.contextFill !== null ? <Context fill={status.contextFill} used={status.lastPromptTokens ?? 0} window={status.contextWindow ?? 0} /> : null}
       {plan !== null ? (
         <section className="right-panel__section" aria-labelledby="right-panel-plan">
           <h3 id="right-panel-plan">
-            Plan <span className="muted">{progress.done}/{progress.total}</span>
+            Plan <span className="right-panel__side">{progress.done}/{progress.total}</span>
           </h3>
           {progress.files.length > 0 || progress.commands.length > 0 ? (
             <ul className="plan-progress">
@@ -119,11 +218,11 @@ export function RightPanel({
                           : "plan-progress__item"
                     }
                   >
-                    <span className="plan-progress__mark" aria-hidden="true">
-                      {item.done ? <IconCheck /> : "○"}
+                    <span aria-hidden="true">
+                      {item.done ? <Glyph name="ok" size={12} /> : <span className="plan-progress__open" />}
                     </span>
                     <span className="plan-progress__label">{item.label}</span>
-                    <span className="tag tag--plan">{item.kind}</span>
+                    <span className="plan-progress__kind">{item.kind}</span>
                   </li>
                 ));
               })()}
@@ -140,7 +239,7 @@ export function RightPanel({
         </section>
       ) : null}
       <section className="right-panel__section" aria-labelledby="right-panel-running">
-        <h3 id="right-panel-running">Running</h3>
+        <h3 id="right-panel-running">{others.length > 0 && others.length < views.length ? "Running, all sessions" : "Running"}</h3>
         {views.length === 0 ? (
           <p className="muted">Nothing is running.</p>
         ) : (
