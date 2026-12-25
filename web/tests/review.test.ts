@@ -108,6 +108,10 @@ test("the check: passed, failed, unclear and not run again", () => {
   assert.deepEqual(checkFacts(check({ millis: 700, notes: ["n"] })), {
     tone: "ok", name: "npm test", head: "passed on exactly these files", command: "", exit: "", time: "0.7 s", lines: [], output: "", notes: ["n"],
   });
+  const proven = check({ text: "passed in the sandbox, 0.7 s; it failed earlier in this turn", failed_before: true });
+  assert.equal(checkFacts(proven).head, "passed on exactly these files; it failed earlier in this turn");
+  const read = (more: object): unknown => readReview({ check: { ...proven, ...more } })?.check?.failed_before;
+  assert.deepEqual([read({}), read({ failed_before: false }), read({ failed_before: "yes" }), read({ result: "failed" })], [true, undefined, undefined, undefined]);
   const failed = checkFacts(check({ result: "failed", text: "FAILED in the sandbox, exit 1", exit: 1, folder: "web/", output: "\u001b[1;31mno\u001b[0m\n<b>\n\n" }));
   assert.deepEqual([failed.tone, failed.head, failed.exit, failed.output], ["bad", "in web/ failed on exactly these files", "exit 1", "no\n<b>"]);
   const unclear = checkFacts(check({ result: "unclear", text: "exit 0; in the sandbox, no tests ran" }));
