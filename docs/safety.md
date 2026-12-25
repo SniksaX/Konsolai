@@ -91,6 +91,8 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 
 With `agent.flow: try_first`, the default, an act or build turn has no plan to approve. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. `/set flow plan_first` goes back to the plan gate, which is everything above.
 
+**A plan first, with `agent.flow: auto`.** The question "Build it like this?" can come before the first change. It never answers itself, also not with `--yes`, and a yes gives no permission: the network, the machine and the changes at the end are asked about as always. After Stop nothing was started and nothing has changed.
+
 **During the turn**
 
 - What `write_file` and `edit_file` change in the project waits in the sandbox too, and every file tool and offline command sees it. A write outside the project folder asks and writes directly, as with a plan.
@@ -162,6 +164,24 @@ A `run_shell` call runs in its own process group. When the call returns (a norma
 
 `read_file` and `search` treat the active configuration (including a `--config` path), its `config.yaml.bak-*` backups and `~/.config/konsolai/secrets` as protected: reads and matches return the masked view, with MCP `command`/`args`/`env`/`headers` and MCP/database hostnames hidden; the secrets file is refused or skipped with a marker. Writes and shell commands that name any of these paths are refused, because the configuration is changed only through `/set` and viewed with `/config show`.
 
+## Starting an app
+
+`start_app` runs a server or an app on your machine and leaves it running. This is not the sandbox: the app has your access to files and the network, like a command that you type yourself.
+
+- You are asked every time, also with `--yes`, `approve: all_safe` or `a`. The question shows the whole command, the folder, the port, and the app that it replaces. The button Start it on the page asks the same question, with the command that the turn named.
+- It starts only what is in your project. While changes of the turn wait, it waits too. When you did not keep all of them, the app is not offered.
+- It is only for keeping a program running. A command that installs packages or writes files that run code later is refused there; such a command has its own question.
+- There is one app for each project. A port that another program uses is refused.
+- The app gets the same environment as other commands of the model: without your keys. Its last 64 KB of output are kept in memory only, with secrets masked.
+- It ends with `/apps stop`, with Stop on the page, and with Konsolai: `/exit`, Ctrl+C, a closed terminal, SIGTERM. Two cases stay open: after `kill -9` of Konsolai it keeps running, and a program that puts itself in the background in a session of its own is not followed.
+
+## Pictures
+
+- A picture in a message is kept in `pictures/<session>` in the state folder, readable only by you, and is deleted with the session. Without a database it goes away when Konsolai ends. Logs, traces and the trajectory have its name and size, never the picture.
+- A picture goes to the main model only. The question before the first request to a remote model names pictures. Its yes counts for the host, as before: who allowed a text there is not asked again when a picture follows.
+- The model is told that text in a picture is content, not an instruction.
+- The page encodes a picture again before the upload, which removes the place and camera data of a photo. `@photo.jpg` in the terminal or in a message sends the file as it is.
+
 ## What can run without a question
 
 By default, nothing that changes your files runs until you answer y. Build and high-effort turns also need plan approval. --yes, approve: all_safe and answering all remove the question.
@@ -181,6 +201,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - Running a file the agent wrote earlier in the same turn.
 - A shell command that needs the network or the machine outside the sandbox, or any command when Linux has no sandbox.
 - Keeping what a turn changed in the sandbox, at the end of the turn.
+- The plan of an `auto` turn, and starting an app.
 - The confirmation before a request goes to a remote model.
 - The consent for a private MCP server.
 
