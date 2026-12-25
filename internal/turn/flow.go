@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -42,6 +43,13 @@ func (r *Runner) tryFirst(req Request, dec *intent.Decision, conf agent.Confirme
 		return false, "nobody can answer at the end"
 	}
 	return true, ""
+}
+
+// sayPlanFirst reports whether the reason for a plan is worth a line. The
+// default flow says nothing where it never applies: without a sandbox, and
+// where nobody can answer.
+func (r *Runner) sayPlanFirst(req Request, conf agent.Confirmer, box *staging.Box) bool {
+	return r.Profile.FlowSet() || !box.Off() && (!req.Yes || req.Attended) && agent.CanAsk(conf)
 }
 
 // tryFirstConfig turns the configuration of a plan-first turn into the one of a
