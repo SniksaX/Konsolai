@@ -248,16 +248,6 @@ export function IconCommand({ size = 15, className }: IconProps): React.ReactEle
   );
 }
 
-export function IconDiff({ size = 15, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <path d="M7 4v10M4 8h6" />
-      <path d="M17 20V10M14 17h6" />
-      <path d="M4 20h16" />
-    </svg>
-  );
-}
-
 /** Two circular arrows: the regenerate action (never a check mark). */
 export function IconRegenerate({ size = 15, className }: IconProps): React.ReactElement {
   return (
