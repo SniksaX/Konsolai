@@ -43,7 +43,8 @@ function harness(names: readonly string[]): Harness {
   });
   const container = {
     querySelector: (_selector: string): Target | null => targets[0] ?? null,
-    querySelectorAll: (_selector: string): readonly Target[] => targets,
+    // Like the NodeList of a page: numbered, but without the methods of an array.
+    querySelectorAll: (_selector: string): ArrayLike<Target> => ({ length: targets.length, ...targets }),
   };
   const closed: string[] = [];
   let close = (): void => {
