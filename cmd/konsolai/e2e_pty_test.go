@@ -183,6 +183,8 @@ func startE2ESandbox(t *testing.T, endpoint, cwd, sandbox string) *e2eSess {
 		"    sandbox: \"" + sandbox + "\"\n" +
 		"  rag:\n" +
 		"    enabled: false\n" +
+		"  agents:\n" + // no test here is about scouts, and the servers count requests
+		"    enabled: false\n" +
 		"  ui:\n" +
 		"    banner: false\n" +
 		"    clear_on_start: false\n" +
