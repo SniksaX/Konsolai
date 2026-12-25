@@ -42,8 +42,11 @@ type proposal struct {
 	p       sandbox.Preview
 	offers  []sandbox.Held // chosen so far, by path
 	folders []sandbox.Entry
-	// built are folders of build output. Their files are in offers.
+	// built are folders of build output. Their files are in offers, or in
+	// folders when git ignores them. odd are files of those that are named by
+	// themselves.
 	built []sandbox.Built
+	odd   []sandbox.Held
 	// shown are those of offers whose diff is in the question.
 	shown []sandbox.Held
 	// left out by the user, with the reason. noOthers are those of out that are
@@ -100,7 +103,35 @@ func (pr proposal) files() (out []sandbox.Held) {
 			out = append(out, h)
 		}
 	}
-	return out
+	return append(out, pr.odd...)
+}
+
+// take adds a file that is kept.
+func (pr *proposal) take(h sandbox.Held) {
+	if h.Within != "" {
+		pr.odd = append(pr.odd, h)
+	} else {
+		pr.offers = append(pr.offers, h)
+	}
+}
+
+// takeBuilt adds a folder of build output that git ignores, without those of its
+// odd files that were not taken.
+func (pr *proposal) takeBuilt(f sandbox.Entry) {
+	f.Files = len(f.Built.Files)
+	for _, h := range f.Built.Odd {
+		if slices.ContainsFunc(pr.odd, func(o sandbox.Held) bool { return o.Path == h.Path }) {
+			f.Files++
+		} else {
+			pr.without = append(pr.without, h.Path)
+		}
+	}
+	if f.Files > 0 {
+		pr.folders = append(pr.folders, f)
+	}
+	if len(f.Built.Files) > 0 {
+		pr.built = append(pr.built, *f.Built)
+	}
 }
 
 // otherLinks counts the links to other packages that no line about the installed
@@ -127,7 +158,7 @@ func (pr proposal) sizes(lines string) (parts []string) {
 	}
 	folders, inside := 0, 0
 	for _, f := range pr.folders {
-		if !f.Packages {
+		if !f.Packages && f.Built == nil {
 			folders, inside = folders+1, inside+f.Files
 		}
 	}
@@ -444,14 +475,14 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 
 // askSingly asks about each file that the last question cannot cover: one that
 // runs code later, one whose diff is too long, and a new folder that git
-// ignores. What a plain install brought needs no answer, and everything else in
+// ignores, unless it is build output that offline commands of this turn made. What a plain install brought needs no answer, and everything else in
 // folders of installed packages is one question. The npm lock file of another
 // command with network belongs to it, and alone it needs none. Build output has
 // one line in the last question, however long its files are. An answer counts
 // until that file changes. With later it asks nothing, and marks what still needs
 // an answer.
 func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandbox.Preview, later bool) (proposal, error) {
-	pr := proposal{p: p, built: p.Built, later: map[string]bool{}}
+	pr := proposal{p: p, built: slices.Clone(p.Built), later: map[string]bool{}}
 	built := pr.builtFiles()
 	if len(p.Conflicts) > 0 {
 		pr.offers, pr.installs, pr.others = p.Offers, p.Installs, p.Others
@@ -495,7 +526,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	single := func(h sandbox.Held, why string) error {
 		ok, err := ask(h.Path, seenAs(h), "keep "+sandbox.ShownName(h.Path)+": "+why, cmp.Or(h.Show, h.Diff))
 		if ok {
-			pr.offers = append(pr.offers, h)
+			pr.take(h)
 		}
 		return err
 	}
@@ -510,6 +541,18 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			pr.offers = append(pr.offers, h)
 		case !h.Other:
 			short = append(short, h)
+		}
+	}
+	for _, f := range p.Folders {
+		if f.Built == nil {
+			continue
+		}
+		for _, h := range f.Built.Odd {
+			if h.Reason == "" {
+				short = append(short, h)
+			} else if err := single(h, h.Reason); err != nil {
+				return pr, err
+			}
 		}
 	}
 	keepOthers := len(p.Others) == 0
@@ -555,9 +598,14 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			continue
 		}
 		lines, size = lines+n, size+len(h.Diff)
-		pr.offers, pr.shown = append(pr.offers, h), append(pr.shown, h)
+		pr.take(h)
+		pr.shown = append(pr.shown, h)
 	}
 	for _, f := range p.Folders {
+		if f.Built != nil {
+			pr.takeBuilt(f)
+			continue
+		}
 		if f.Packages {
 			if !keepOthers {
 				f.Files -= f.Others
@@ -588,6 +636,8 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	byPath := func(a, b sandbox.Held) int { return strings.Compare(a.Path, b.Path) }
 	slices.SortFunc(pr.offers, byPath)
 	slices.SortFunc(pr.shown, byPath)
+	slices.SortFunc(pr.odd, byPath)
+	slices.SortFunc(pr.built, func(a, b sandbox.Built) int { return strings.Compare(a.Folder, b.Folder) })
 	err := cfg.chooseLinks(ctx, &pr)
 	return pr, err
 }
@@ -687,7 +737,7 @@ func files(n int) string {
 func names(pr proposal) string {
 	var list []string
 	built := pr.builtFiles()
-	for _, h := range pr.offers {
+	for _, h := range slices.Concat(pr.offers, pr.odd) {
 		if (!h.Install && !h.Other || safety.DependencyFolder(h.Path) == "") && !built[h.Path] {
 			list = append(list, sandbox.ShownName(h.Path))
 		}
@@ -696,7 +746,7 @@ func names(pr proposal) string {
 		list = append(list, fmt.Sprintf("%s (%s)", sandbox.ShownName(b.Folder+"/"), files(len(b.Files))))
 	}
 	for _, f := range pr.folders {
-		if !f.Packages {
+		if !f.Packages && f.Built == nil {
 			list = append(list, sandbox.ShownName(f.Path+"/"))
 		}
 	}
@@ -1055,7 +1105,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		}
 	}
 	for _, f := range pr.folders {
-		if !f.Packages {
+		if !f.Packages && f.Built == nil {
 			fact := interaction.ReviewFile{Path: sandbox.ShownName(f.Path + "/"), Kind: "new", Files: f.Files, Approved: true, RunsLater: true}
 			said := "you approved it"
 			if pr.later[f.Path+"/"] {
@@ -1086,12 +1136,18 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	var builtDiffs strings.Builder
 	for _, f := range pr.built {
 		built = append(built, f.Line())
-		fact := interaction.ReviewBuilt{Folder: sandbox.ShownName(f.Folder), Files: len(f.Files), Command: f.Made()}
+		fact := interaction.ReviewBuilt{Folder: sandbox.ShownName(f.Folder), Files: len(f.Files), Command: f.Made(), Ignored: f.Ignored}
 		for _, rel := range f.Files {
 			fact.Names = append(fact.Names, sandbox.ShownName(rel))
+			if f.Ignored {
+				continue
+			}
 			if diff := withHeader(offered[rel]); builtDiffs.Len()+len(diff) <= maxDiffBytes {
 				builtDiffs.WriteString(diff)
 			}
+		}
+		if builtDiffs.Len()+len(f.Diff) <= maxDiffBytes {
+			builtDiffs.WriteString(f.Diff)
 		}
 		facts.Built = append(facts.Built, fact)
 	}
