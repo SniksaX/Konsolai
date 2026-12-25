@@ -14,7 +14,7 @@ import (
 // without the conditional entries: recall is added when RAG is enabled, and
 // read-only MCP tools (with mcp_find_tool) when the turn offers them. Every
 // other tool, the scout tool included, is unknown to a scout.
-var BaseTools = []string{"read_file", "list_dir", "find_files", "search", "outline", "run_shell", "web_fetch", "finish"}
+var BaseTools = []string{"read_file", "list_dir", "find_files", "search", "outline", "run_shell", "web_fetch", tools.WebSearchName, "finish"}
 
 // Names is the exact tool set of one scout.
 func Names(rag bool, mcp []tools.Tool) []string {
