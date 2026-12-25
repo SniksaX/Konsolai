@@ -28,6 +28,21 @@ test("stored flow: every field is read, and only what the server can mean", () =
   }
 });
 
+test("the app of a turn: Start it stands beside Undo and Commit, or alone, and not after an undo", () => {
+  const start = { command: "npm run dev", port: 3000 };
+  assert.deepEqual(storedFlow({ flow: { flow: "auto", outcome: "kept", start: { command: "npm run dev", port: 3000 } } }), { flow: "auto", outcome: "kept", start });
+  assert.deepEqual(end({ kept: KEPT, changes: 3, start }), { kind: "kept", text: "Kept in your project", commit: true, undo: true, start });
+  assert.deepEqual(end({ start }), { kind: "ready", text: "The app can be started", commit: false, undo: false, start });
+  assert.equal(end({ flow: flow("kept", { undone: true }), changes: 3, start })?.start, undefined);
+  assert.equal(end({ flow: flow("dropped"), start })?.start, undefined);
+});
+
+test("Auto ends like Try first, and a stop at the plan has no line of its own", () => {
+  assert.equal(end({ flow: { flow: "auto", outcome: "dropped" } })?.kind, "dropped");
+  assert.equal(end({ flow: { flow: "auto", outcome: "stopped" }, atPlan: true }), null);
+  assert.equal(end({ atPlan: true, changes: 1 })?.kind, "changed");
+});
+
 test("kept in this page: Undo, and Commit only in a git repository", () => {
   assert.deepEqual(end({ kept: KEPT, changes: 3 }), { kind: "kept", text: "Kept in your project", commit: true, undo: true });
   assert.equal(end({ kept: { ...KEPT, commit: false }, changes: 3 })?.commit, false);
