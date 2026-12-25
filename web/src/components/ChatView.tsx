@@ -1248,7 +1248,7 @@ export function ChatView({
               <IconFolder size={15} /> <span>{draftWorkspace.name}</span>
             </button>
           ) : null}
-          {onFlowChange !== undefined && turnViews === undefined ? <FlowButton flow={flow} saving={flowSaving} onChange={onFlowChange} /> : null}
+          {onFlowChange !== undefined && turnViews === undefined ? <FlowButton flow={flow} saving={flowSaving} noSandbox={sandbox.trim().length > 0} onChange={onFlowChange} /> : null}
         </>
       }
       {...(draft !== undefined ? { draft } : {})}
