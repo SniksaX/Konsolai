@@ -29,6 +29,8 @@ export interface TurnEnd {
   readonly commit: boolean;
   /** There are changes in the project that an undo can take back. */
   readonly undo: boolean;
+  /** What was not kept is still there and can come back. */
+  readonly bring?: boolean;
 }
 
 /** An undo this page asked for. After a reload only the stored end is known. */
@@ -47,6 +49,8 @@ export interface TurnEndInput {
   readonly changes: number;
   /** A command of the turn ran on the user's machine. */
   readonly onMachine?: boolean | undefined;
+  /** The server still holds the work of the "Keep nothing" at the end of this turn. */
+  readonly bringBack?: boolean | undefined;
 }
 
 /** What is in the project although the user kept nothing at the end. */
@@ -59,8 +63,9 @@ function rest(still: boolean, onMachine: boolean): string {
 
 /** turnEnd returns null when the turn has no end to speak of. */
 export function turnEnd(input: TurnEndInput): TurnEnd | null {
-  const { flow, kept = null, decision = null, pageUndo = null, changes, onMachine = false } = input;
+  const { flow, kept = null, decision = null, pageUndo = null, changes, onMachine = false, bringBack = false } = input;
   const still = changes > 0;
+  const dropped = (text: string): TurnEnd => ({ kind: "dropped", text, commit: false, undo: still, ...(bringBack ? { bring: true } : {}) });
   if (pageUndo !== null) {
     return pageUndo.skipped === 0
       ? { kind: "undone", text: "Undone. The project is as it was before.", commit: false, undo: false }
@@ -82,14 +87,14 @@ export function turnEnd(input: TurnEndInput): TurnEnd | null {
       return { kind: "kept", text: "Kept in your project", commit: false, undo: still };
     }
     if (flow.outcome === "dropped") {
-      return { kind: "dropped", text: rest(still, onMachine), commit: false, undo: still };
+      return dropped(rest(still, onMachine));
     }
     if (flow.outcome === "stopped") {
-      return { kind: "dropped", text: `The turn stopped. ${rest(still, onMachine)}`, commit: false, undo: still };
+      return dropped(`The turn stopped. ${rest(still, onMachine)}`);
     }
   }
-  if (decision === "reject") {
-    return { kind: "dropped", text: rest(still, onMachine), commit: false, undo: still };
+  if (decision === "reject" || bringBack) {
+    return dropped(rest(still, onMachine));
   }
   return still ? { kind: "changed", text: "Changed in your project", commit: false, undo: true } : null;
 }
