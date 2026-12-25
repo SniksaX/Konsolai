@@ -193,7 +193,7 @@ The pending question is `data` of the SSE `question` frame: `{"question_id","kin
 
 `review` (the end of a try-first turn):
 - `stopped`: why the turn stopped early. `problem`: why the last yes copied nothing. `conflicts`: files that changed in the project too, so nothing can be copied.
-- `check`: `command`, `folder`, `again` (always; it ran again on exactly these files), `why` (why it did not), `result` (`passed`, `failed`, `unclear`), `text` (how it ended, in words), `exit` (always), `millis`, `output` (the last lines) and `notes` (sentences that weaken the result). Without a check, `not_tested` says why.
+- `check`: `command`, `folder`, `again` (always; it ran again on exactly these files), `why` (why it did not), `result` (`passed`, `failed`, `unclear`), `text` (how it ended, in words), `exit` (always), `failed_before` (it passed now, and the same command failed earlier in this turn), `millis`, `output` (the last lines) and `notes` (sentences that weaken the result). Without a check, `not_tested` says why.
 - `files`: `path`, `kind` (`changed`, `new`, `deleted`, `link`), `added` and `removed` (always), `files` (above zero for a folder, which has no diff), `test`, `approved` (the user already said yes to this file alone), `runs_later`, `why` (why it needs a yes of its own) and `hidden` (why its diff is not shown).
 - `installs`, one for each approved install: `command`, `packages`, `files`, `programs` (always), `replaced`, `deleted`, `folders` (the same numbers for each folder, and `old`: packages that were there before) and `lock` (the lock files: `path`, `text`, `added`, `removed`, `approved`).
 - `parts`: other new things in folders of packages: `why`, `what`, `names`. `locks`: lock files that another command left. `stays`: folders of packages that are not copied: `path`, `why`, `text`, and `command`, which brings the packages. `left_out`: `path`, `text`. `links`: a sentence about links to other packages. `refused` (`path`, `text`) and `refused_parts` (as `parts`) are never kept.
@@ -248,7 +248,7 @@ Exit codes (also the process exit of a one-shot turn; a web turn carries the sam
 | 2 | usage: no request text (an empty prompt). |
 | 3 | aborted: the user/interaction aborted the turn. |
 | 4 | step limit reached: the agent stopped after the configured maximum steps (`step limit reached (N steps)`), or a turn that worked first reached its time limit. |
-| 5 | not completed: the model stopped without finishing (the specific reason names a failing check when one exists, e.g. `checks failed: bun test (exit 1)`). |
+| 5 | not completed: the model stopped without finishing (the specific reason names a failing check when one exists, e.g. `checks failed: bun test (exit 1)`), or the approved plan names files and nothing was changed (`The plan was approved, but nothing was changed`). |
 | 6 | refused: a safety/policy refusal (remote model consent, a refused action, etc.); no reason is attached because the status says it. |
 | 7 | done_with_warnings: the turn stopped (stall rule or step limit) right after its most recent check passed, e.g. `stopped after steps with no new result · last check passed: pytest -q (exit 0)`. The session is stored as `finished` and keeps the reason in `last_reason`. |
 
