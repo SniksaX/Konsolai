@@ -14,6 +14,7 @@ defaults:
       send_temperature: true   # some providers reject temperature
       price_in: 0   # USD per million input tokens
       price_out: 0   # USD per million output tokens
+      price_cached: null   # USD per million cached input tokens; null: they cost price_in
       thinking_kwargs: false   # send chat_template_kwargs.enable_thinking
       tool_choice_mode: ""   # named, required or auto when a tool is forced
       thinking_mode: ""   # enabled or disabled (DeepSeek thinking toggle)
