@@ -41,6 +41,10 @@ export interface ChangesViewProps {
   /** Opens the undo dialog. Without it there is no undo. */
   readonly onUndo?: () => void;
   readonly onCommit?: () => void;
+  /** Opens the question about the work of a "Keep nothing" again. */
+  readonly onBringBack?: () => void;
+  /** Why that work could not come back. */
+  readonly bringError?: string;
   /** Sends a normal message. */
   readonly onSend?: (text: string) => void;
   /** Scrolls to this file and opens it, once for each nonce. */
@@ -139,7 +143,7 @@ interface Note {
 }
 
 /** The unsent note of each session: another tab of the page unmounts this view. */
-const noteDrafts = new Map<string, Note>();
+export const noteDrafts = new Map<string, Note>();
 
 function NoteField({
   note,
@@ -458,6 +462,8 @@ function ChangesPage({
   undoNote,
   onUndo,
   onCommit,
+  onBringBack,
+  bringError,
   onSend,
   focusPath = null,
 }: ChangesViewProps): React.ReactElement {
@@ -590,7 +596,8 @@ function ChangesPage({
       </div>
     ) : (
       <NoteField
-        note={current}
+        // The field moves when its question goes away or comes back, and then starts from the draft.
+        note={{ ...current, text: noteDrafts.get(scope)?.text ?? current.text }}
         max={waiting !== null ? CHANGE_TEXT_MAX - noteText(current.name, "").length : undefined}
         sending={answering}
         blocked={blocked}
@@ -734,8 +741,8 @@ function ChangesPage({
         ) : cards.length === 0 && facts === null ? (
           waiting !== null ? null : (
             <div className="chg-empty">
-              <h2>No file changes recorded for this session</h2>
-              <p>Turns that write files record their diffs here.</p>
+              <h2>{running ? "Konsolai is still working" : "No file changes recorded for this session"}</h2>
+              <p>{running ? "Nothing has changed in your project yet." : "Turns that write files record their diffs here."}</p>
             </div>
           )
         ) : (
@@ -770,6 +777,8 @@ function ChangesPage({
             {...(undoNote !== undefined ? { undoNote } : {})}
             {...(onUndo !== undefined && !running ? { onUndo } : {})}
             {...(onCommit !== undefined && !running ? { onCommit } : {})}
+            {...(onBringBack !== undefined && !running ? { onBringBack } : {})}
+            {...(bringError !== undefined ? { bringError } : {})}
           />
         </div>
       ) : null}
