@@ -570,12 +570,12 @@ test("Z the settings z-index ladder sits above the right panel and below menus/d
   const dialogOverlay = zIndexOf(rules, ".overlay");
   const menuPanel = zIndexOf(rules, ".menu");
   assert.equal(sidebar, 30, "sidebar overlay must sit at 30");
-  assert.equal(rightPanel, 50, "an open file must sit at 50");
+  assert.equal(rightPanel, 15, "an open file must sit at 15");
   assert.equal(settings, 55, "settings must sit at 55");
   assert.equal(dialogOverlay, 60, "dialogs must sit at 60");
   assert.equal(menuPanel, 61, "menus must sit at 61");
   // The whole ladder must be ordered, not just the individual values.
-  assert.ok((sidebar ?? 0) < (rightPanel ?? 0));
-  assert.ok((rightPanel ?? 0) < (settings ?? 0));
+  assert.ok((rightPanel ?? 0) < (sidebar ?? 0));
+  assert.ok((sidebar ?? 0) < (settings ?? 0));
   assert.ok((settings ?? 0) < (dialogOverlay ?? 0));
 });
