@@ -1,6 +1,9 @@
 package llm
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Normalize prepares a chat history for a model request: merge consecutive
 // user messages, drop empty assistants, start with a user after system, and
@@ -19,6 +22,7 @@ func Normalize(msgs []Message) []Message {
 			prev := strings.TrimRight(merged[len(merged)-1].Content, "\n")
 			next := strings.TrimLeft(m.Content, "\n")
 			merged[len(merged)-1].Content = prev + "\n\n" + next
+			merged[len(merged)-1].Pictures = append(slices.Clip(merged[len(merged)-1].Pictures), m.Pictures...)
 			continue
 		}
 		merged = append(merged, m)
