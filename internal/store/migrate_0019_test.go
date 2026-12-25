@@ -14,10 +14,7 @@ func TestMigration0019AddsNullableRateLimits(t *testing.T) {
 	s := openSchema(t)
 	applySchemaUpTo(t, s, 18)
 	ctx := context.Background()
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Title: "old calls"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := oldSession(t, s, NewSession{Profile: "p", CWD: "/work/app", Mode: "answer", Title: "old calls"})
 	if _, err := s.pool.Exec(ctx, `INSERT INTO llm_calls (session_id, seq, turn, step, started_at, duration_ms)
 		VALUES ($1::uuid, 1, 1, 1, $2, 900)`, id, time.Now().UTC()); err != nil {
 		t.Fatalf("insert at 0018: %v", err)
