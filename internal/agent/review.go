@@ -766,10 +766,17 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 		b.WriteString("Check, run again on exactly these files:\n")
 	}
 	how := howEnded(res.ExitCode, noTests, run.toFile, cut)
-	show(res.ExitCode, lastLines(out.String()), fmt.Sprintf("%s in the sandbox, %.1f s", how, took.Seconds()))
+	ended := fmt.Sprintf("%s in the sandbox, %.1f s", how, took.Seconds())
 	if how == interaction.CheckOK {
 		facts.Result = how
+		if facts.FailedBefore = c.state.failedRuns[proofKey(run)]; facts.FailedBefore {
+			ended += "; " + interaction.CheckFailedBefore
+		}
 	}
+	if res.ExitCode > 0 {
+		c.state.noteFailed(run)
+	}
+	show(res.ExitCode, lastLines(out.String()), ended)
 	if res.ExitCode != 0 && run.exit == 0 {
 		before := "passed"
 		if run.noTests || run.toFile || run.cut {
