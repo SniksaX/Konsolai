@@ -1,152 +1,67 @@
-// 0.7.1 A7: the facts of the run summary inside a turn's Work card. Pure: the
-// files table (merged per path, grouped by folder above eight files) and the
-// command list (duration plus one exit, blocked, timeout or waiting chip),
-// built from the same rows and file changes for a live and a stored turn.
+// The line over the steps of a turn: how many there were, where they ran and
+// how long it took. And the paths that a turn changed.
 
 import type { WorkRow } from "./answerView.ts";
 
-export interface SummaryFile {
-  readonly path: string;
-  readonly added: number;
-  readonly removed: number;
-  readonly isNew: boolean;
-  readonly isDeleted: boolean;
-  /** Above 0 when path is a new folder kept as one change. */
-  readonly fileCount: number;
+export interface StepsFacts {
+  /** The steps as they are listed: a run of reads is one. */
+  readonly steps: number;
+  readonly rows: readonly WorkRow[];
+  /** It works, or worked, in a sealed copy; null or absent: not known. */
+  readonly tryFirst?: boolean | null | undefined;
+  /** This machine has no sandbox now. */
+  readonly noSandbox?: boolean;
 }
 
-export interface SummaryFileInput {
-  readonly path: string;
-  readonly added?: number;
-  readonly removed?: number;
-  readonly isNew?: boolean;
-  readonly isDeleted?: boolean;
-  readonly fileCount?: number;
+export interface StepsLine {
+  readonly text: string;
+  /** Something ran on the user's machine although there is a sandbox. */
+  readonly warn: boolean;
 }
 
-/** A file inside a folder group: name is the part shown under the folder. */
-export interface SummaryFileEntry extends SummaryFile {
-  readonly name: string;
+const NOT_RUN: ReadonlySet<string> = new Set(["running", "waiting", "blocked", "denied"]);
+
+function stepWord(count: number): string {
+  return `${count} ${count === 1 ? "step" : "steps"}`;
 }
 
-export interface SummaryFileGroup {
-  /** The folder ("" for the flat list, "." for files at the workspace root). */
-  readonly folder: string;
-  readonly files: readonly SummaryFileEntry[];
-}
-
-export interface GroupedFiles {
-  readonly grouped: boolean;
-  readonly total: number;
-  readonly groups: readonly SummaryFileGroup[];
-}
-
-/**
- * openablePath turns the path of a changed file, which starts at the project
- * root, into one the file view opens, which starts at the session's folder.
- * null: the file is outside that folder and cannot be opened.
- */
-export function openablePath(path: string, folder = ""): string | null {
-  if (path.startsWith("/")) {
-    return null;
+/** stepsLine is the folded line of a turn that ended: "7 steps in a sealed copy". */
+export function stepsLine({ steps, rows, tryFirst, noSandbox = false }: StepsFacts): StepsLine {
+  const commands = rows.filter((row) => row.kind === "run" && row.narration !== true && !NOT_RUN.has(row.status));
+  const onMachine = commands.filter((row) => row.place === "host").length;
+  if (onMachine > 0) {
+    const all = onMachine === steps || (noSandbox && onMachine === commands.length);
+    return { text: all ? `${stepWord(steps)} on your machine` : `${stepWord(steps)}, ${onMachine} on your machine`, warn: !(all && noSandbox) };
   }
-  if (folder === "") {
-    return path;
+  // An old row does not know where its command ran, so the line does not say it.
+  const known = commands.every((row) => row.place !== undefined);
+  return { text: tryFirst === true && known ? `${stepWord(steps)} in a sealed copy` : stepWord(steps), warn: false };
+}
+
+/** workingLine stands over the steps while the turn works. */
+export function workingLine({ rows, tryFirst, noSandbox = false }: Omit<StepsFacts, "steps">): StepsLine {
+  if (tryFirst === true) {
+    const onMachine = rows.filter((row) => row.place === "host").length;
+    return onMachine > 0
+      ? { text: `Working in a sealed copy, ${stepWord(onMachine)} on your machine`, warn: true }
+      : { text: "Working in a sealed copy", warn: false };
   }
-  return path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null;
+  return { text: noSandbox ? "Working on your machine" : tryFirst === false ? "Working in your project" : "Working", warn: false };
 }
 
-/** Above this many files the table groups them by folder. */
-export const FILE_GROUP_THRESHOLD = 8;
-
-function count(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
-}
-
-function cleanPath(path: unknown): string {
-  return typeof path === "string" ? path.trim().replace(/^\.\//, "") : "";
-}
-
-/**
- * mergeSummaryFiles merges the changes of one turn per path, in the order the
- * paths first changed: counts add up, a file is new only when its first change
- * created it, and deleted when its last change removed it.
- */
-export function mergeSummaryFiles(changes: readonly SummaryFileInput[]): readonly SummaryFile[] {
-  const order: string[] = [];
-  const merged = new Map<string, SummaryFile>();
-  for (const change of changes) {
-    const path = cleanPath(change?.path);
-    if (path.length === 0) {
-      continue;
-    }
-    const previous = merged.get(path);
-    if (previous === undefined) {
-      order.push(path);
-    }
-    merged.set(path, {
-      path,
-      added: (previous?.added ?? 0) + count(change.added),
-      removed: (previous?.removed ?? 0) + count(change.removed),
-      isNew: previous === undefined ? change.isNew === true : previous.isNew,
-      isDeleted: change.isDeleted === true,
-      fileCount: count(change.fileCount),
-    });
+/** turnTime is the time beside that line, "" when none was measured. */
+export function turnTime(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms) || ms <= 0) {
+    return "";
   }
-  return order.map((path) => merged.get(path) as SummaryFile);
-}
-
-function splitPath(path: string): { readonly folder: string; readonly name: string } {
-  const index = path.lastIndexOf("/");
-  return index < 0 ? { folder: ".", name: path } : { folder: path.slice(0, index), name: path.slice(index + 1) };
-}
-
-/** groupSummaryFiles groups the table by folder once it has more than eight files. */
-export function groupSummaryFiles(files: readonly SummaryFile[], threshold = FILE_GROUP_THRESHOLD): GroupedFiles {
-  if (files.length <= threshold) {
-    return { grouped: false, total: files.length, groups: [{ folder: "", files: files.map((file) => ({ ...file, name: file.path })) }] };
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) {
+    return "under 1 s";
   }
-  const order: string[] = [];
-  const byFolder = new Map<string, SummaryFileEntry[]>();
-  for (const file of files) {
-    const { folder, name } = splitPath(file.path);
-    let bucket = byFolder.get(folder);
-    if (bucket === undefined) {
-      bucket = [];
-      byFolder.set(folder, bucket);
-      order.push(folder);
-    }
-    bucket.push({ ...file, name });
-  }
-  return { grouped: true, total: files.length, groups: order.map((folder) => ({ folder, files: byFolder.get(folder) ?? [] })) };
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-export interface SummaryCommand {
-  readonly id: string;
-  readonly command: string;
-  /** "exit 0", "exit 2", "blocked", "timeout", "denied", "waiting for plan approval" or "". */
-  readonly chip: string;
-  readonly tone: "ok" | "bad" | "muted";
-  /** Formatted duration, "" when the command never ran. */
-  readonly duration: string;
-  readonly reason: string;
-  /** Blocked, denied or rejected before it ran: the reason is shown beside it. */
-  readonly refused?: boolean;
-}
-
-/** summaryCommands lists the turn's shell commands in order. */
-export function summaryCommands(rows: readonly WorkRow[]): readonly SummaryCommand[] {
-  return rows
-    .filter((row) => row.kind === "run" && row.narration !== true)
-    .map((row) => ({
-      id: row.id,
-      command: row.target,
-      chip: row.chip ?? (row.status === "running" ? "running" : ""),
-      tone: row.status === "ok" ? "ok" : row.status === "waiting" || row.status === "running" ? "muted" : "bad",
-      duration: row.meta ?? "",
-      reason: row.reason ?? "",
-      ...(row.status === "blocked" || row.status === "denied" || (row.status === "error" && row.exitCode === undefined && (row.reason ?? "").length > 0)
-        ? { refused: true }
-        : {}),
-    }));
+/** changedPaths is each changed path once. */
+export function changedPaths(changes: readonly { readonly path: string }[]): readonly string[] {
+  return [...new Set(changes.map((change) => change.path.trim().replace(/^\.\//, "")).filter((path) => path.length > 0))];
 }
