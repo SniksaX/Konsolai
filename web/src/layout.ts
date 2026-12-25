@@ -201,9 +201,12 @@ export interface PanelLimit {
 }
 
 export const PANEL_LIMITS: Readonly<Record<PanelSide, PanelLimit>> = {
-  sidebar: { min: 220, max: 440, initial: 292 },
-  panel: { min: 280, max: 640, initial: 320 },
+  sidebar: { min: 220, max: 440, initial: 264 },
+  panel: { min: 260, max: 640, initial: 288 },
 };
+
+/** From this width on, the side column of the chat starts open. */
+export const SIDE_COLUMN_MIN_WINDOW = 1100;
 
 /** The conversation column never gets narrower than this while resizing. */
 export const MAIN_MIN_WIDTH = 480;
