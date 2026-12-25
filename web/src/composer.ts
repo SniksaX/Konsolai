@@ -94,17 +94,59 @@ export function modelState(model: ModelInfo): string {
   }
 }
 
+/** The prefix of a model that is named by its entry in the settings. */
+const ENTRY = "entry:";
+
+/** modelKey names a model for the server. The entry of the settings, because a label can mean another model later. */
+export function modelKey(model: ModelInfo): string {
+  return typeof model.entry === "string" && model.entry.length > 0 ? `${ENTRY}${model.entry}` : typeof model.name === "string" ? model.name : "";
+}
+
+/** entryKey is modelKey for the saved model of a session; null without one. */
+export function entryKey(entry: string | null | undefined): string | null {
+  return typeof entry === "string" && entry.length > 0 ? `${ENTRY}${entry}` : null;
+}
+
+/** modelPlace says next to the name where a model runs. */
+export function modelPlace(model: ModelInfo): string {
+  return model.remote === true ? "remote" : "this machine";
+}
+
+/**
+ * boxModel is the model of the message box. Without a choice it is the main
+ * one. A chosen model that is not in the settings any more is gone, and no
+ * other one takes its place.
+ */
+export function boxModel(models: readonly ModelInfo[], chosen: string | null): { readonly model: ModelInfo | null; readonly gone: string } {
+  if (chosen === null) {
+    return { model: models[0] ?? null, gone: "" };
+  }
+  const model = models.find((option) => modelKey(option) === chosen) ?? models.find((option) => option.name === chosen) ?? null;
+  return { model, gone: model === null && models.length > 0 ? chosen.replace(ENTRY, "") : "" };
+}
+
+/** goneBlock is the line for a chosen model that is gone, with the main model to take instead. */
+export function goneBlock(models: readonly ModelInfo[], gone: string): ReturnType<typeof pictureBlock> {
+  const main = modelChoices(models)[0];
+  return gone.length === 0 ? null : { text: `${gone} is not in the settings any more`, use: main === undefined ? null : { value: main.value, name: main.name } };
+}
+
+/** agentModels is the one model that gets a message to an agent: the one it runs on. */
+export function agentModels(models: readonly ModelInfo[], agent: string): readonly ModelInfo[] {
+  return models.filter((option) => option.entry === agent || option.name === agent || option.model === agent).slice(0, 1);
+}
+
 /** modelChoices are the entries of the model menu: where a model runs, and its state when it is not up. */
 export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<string>[] {
   return models.map((model) => {
     const name = modelDisplayName(model);
-    const key = typeof model.name === "string" ? model.name : "";
+    const key = modelKey(model);
     const state = modelState(model);
     const place = `${model.remote === true ? "Remote." : "On this machine."}${model.vision === true ? " Reads pictures." : ""}`;
     return {
       value: key,
       // Two entries of the config can use one model; then the name tells them apart.
-      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key})` : name,
+      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key.replace(ENTRY, "")})` : name,
       note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
     };
   });
