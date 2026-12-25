@@ -19,21 +19,28 @@ export function TitleText({ text, room }: TitleTextProps): React.ReactElement {
     if (node === null || around === null) {
       return;
     }
-    let width = -1;
-    const observer = new ResizeObserver(() => {
-      if (around.clientWidth === width) {
-        return;
-      }
-      width = around.clientWidth;
+    const cut = (): void => {
       const shown = cutTitle(text, (part) => {
         node.textContent = part;
         return node.scrollHeight <= node.clientHeight;
       });
       node.textContent = shown;
       node.title = shown === text ? "" : text;
+    };
+    let width = -1;
+    const observer = new ResizeObserver(() => {
+      // Not clientWidth: it is rounded, and a part of a pixel can be too little.
+      const now = around.getBoundingClientRect().width;
+      if (now !== width) {
+        width = now;
+        cut();
+      }
     });
     observer.observe(around);
+    // The words get wider when the font of the page arrives after the first look.
+    document.fonts.addEventListener("loadingdone", cut);
     return () => {
+      document.fonts.removeEventListener("loadingdone", cut);
       observer.disconnect();
     };
   }, [text, room]);
