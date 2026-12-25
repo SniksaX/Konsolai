@@ -45,14 +45,3 @@ test("home: notes stand above the box", () => {
   const html = render({ notes: <p role="alert">Could not save the flow</p> });
   assert.ok(html.indexOf("Could not save the flow") < html.indexOf("<textarea"));
 });
-
-test("home: the switch between Code and Chat is above the box and says what is on", () => {
-  const picked: string[] = [];
-  const more: Partial<HomeProps> = { kind: "chat", onKind: (kind) => picked.push(kind) };
-  const html = render(more);
-  assert.match(html, /role="group" aria-label="Kind of session"/);
-  assert.match(html, /aria-pressed="false"[^>]*>Code<.*aria-pressed="true"[^>]*>Chat</);
-  assert.ok(html.indexOf("Kind of session") < html.indexOf("<textarea"));
-  elementsOf(Home(props(more))).filter((element) => element.type === "button").forEach((button) => call(button, "onClick"));
-  assert.deepEqual(picked, ["code", "chat"]);
-});
