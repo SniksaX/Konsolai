@@ -158,6 +158,12 @@ func e2eChildEnv(t *testing.T, xdg string) []string {
 
 func startE2E(t *testing.T, endpoint, cwd string) *e2eSess {
 	t.Helper()
+	// What these tests expect must not depend on the machine.
+	return startE2ESandbox(t, endpoint, cwd, "off")
+}
+
+func startE2ESandbox(t *testing.T, endpoint, cwd, sandbox string) *e2eSess {
+	t.Helper()
 	xdg := t.TempDir()
 	cfgDir := filepath.Join(xdg, "konsolai")
 	if err := os.MkdirAll(cfgDir, 0700); err != nil {
@@ -173,9 +179,8 @@ func startE2E(t *testing.T, endpoint, cwd string) *e2eSess {
 		"    endpoint: " + endpoint + "\n" +
 		"  database:\n" +
 		"    url: \"\"\n" +
-		// What these tests expect must not depend on the machine.
 		"  safety:\n" +
-		"    sandbox: \"off\"\n" +
+		"    sandbox: \"" + sandbox + "\"\n" +
 		"  rag:\n" +
 		"    enabled: false\n" +
 		"  ui:\n" +
