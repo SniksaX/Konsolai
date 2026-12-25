@@ -136,13 +136,6 @@ export function undoAgreed(state: UndoState): readonly string[] | undefined {
 
 // ---- the last turn ---------------------------------------------------------
 
-export interface LastTurn {
-  readonly state: "kept" | "gone" | null;
-  /** Why its changes are not in the project. */
-  readonly why: "no" | "stopped" | "undone" | null;
-  readonly canUndo: boolean;
-}
-
 /** lastTurnSeq is the user message of the last turn, which also names it for an undo. */
 export function lastTurnSeq(session: SessionDetail | null): number | null {
   const turn = Array.isArray(session?.turns) ? session.turns.at(-1) : undefined;
@@ -152,6 +145,16 @@ export function lastTurnSeq(session: SessionDetail | null): number | null {
   const messages = Array.isArray(session?.messages) ? session.messages : [];
   const seq = messages.filter((message) => message?.role === "user").at(-1)?.seq;
   return typeof seq === "number" ? seq : null;
+}
+
+/** changedTurnSeq is the user message of the last turn that changed files. */
+export function changedTurnSeq(session: SessionDetail | null, changes: readonly FileChangeView[]): number | null {
+  const last = Math.max(...changes.map((change) => change.seq ?? Number.NEGATIVE_INFINITY));
+  const starts = [
+    ...(Array.isArray(session?.turns) ? session.turns : []).map((turn) => turn?.user_seq),
+    ...(Array.isArray(session?.messages) ? session.messages : []).filter((message) => message?.role === "user").map((message) => message.seq),
+  ].filter((seq): seq is number => typeof seq === "number" && seq < last);
+  return starts.length > 0 ? Math.max(...starts) : null;
 }
 
 /** ofLastTurn picks the stored changes after the user message of the last turn. */
@@ -181,26 +184,26 @@ export function lastTurn(input: {
   readonly reviewed?: ReviewedQuestion | null;
   readonly kept?: KeptData | null;
   readonly turnActive?: boolean;
-}): LastTurn {
+}): "kept" | "gone" | null {
   const { session, changes, reviewed = null, kept = null, turnActive = false } = input;
   const decision = reviewed?.decision ?? null;
   if (decision === "reject") {
-    return { state: "gone", why: "no", canUndo: false };
+    return "gone";
   }
   const from = turnActive ? null : lastTurnSeq(session);
   const flow = turnActive || !Array.isArray(session?.turns) ? undefined : storedFlow(session.turns.at(-1));
   const rows = ofLastTurn(changes, from).length;
   if (rows === 0 && (flow?.undone === true || saysUndone(session, from))) {
-    return { state: "gone", why: "undone", canUndo: false };
+    return "gone";
   }
   if (rows > 0) {
-    return { state: "kept", why: null, canUndo: true };
+    return "kept";
   }
   if (kept === null && (flow?.outcome === "dropped" || flow?.outcome === "stopped")) {
-    return { state: "gone", why: flow.outcome === "dropped" ? "no" : "stopped", canUndo: false };
+    return "gone";
   }
   if (kept !== null || decision === "approve" || decision === "keep_some" || flow?.outcome === "kept") {
-    return { state: "kept", why: null, canUndo: kept !== null || flow?.kept !== 0 };
+    return "kept";
   }
-  return { state: null, why: null, canUndo: false };
+  return null;
 }
