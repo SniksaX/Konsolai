@@ -7,11 +7,14 @@ import assert from "node:assert/strict";
 import {
   accessFacts,
   checkFacts,
-  commandFacts,
+  fileRows,
   fileWords,
-  installRows,
+  groupFiles,
   itemLines,
+  packageFacts,
+  packageRows,
   partLines,
+  partlyFacts,
   readAccess,
   readPlace,
   readReview,
@@ -93,7 +96,7 @@ test("the words of a file", () => {
     [{ kind: "link" }, "link"],
     [{ hidden: "it is long" }, "changed, not shown: it is long"],
     [{ hidden: "you saw it", approved: true }, "changed, you saw it"],
-    [{ approved: true, why: "make runs it" }, "changed, you approved it"],
+    [{ approved: true, why: "make runs it" }, "changed, make runs it, you approved it"],
     [{ why: "make runs it", runs_later: true }, "changed, make runs it, it needs a yes of its own"],
     [{ runs_later: true }, "changed, runs or steers something later"],
     [{ kind: "new", files: 9, approved: true, runs_later: true }, "new folder, not shown, you approved it"],
@@ -106,24 +109,25 @@ test("the words of a file", () => {
 
 test("the check: passed, failed, unclear and not run again", () => {
   assert.deepEqual(checkFacts(check({ millis: 700, notes: ["n"] })), {
-    tone: "ok", name: "npm test", head: "passed on exactly these files", command: "", exit: "", time: "0.7 s", lines: [], output: "", notes: ["n"],
+    tone: "ok", name: "npm test", head: "passed", command: "", side: "", lines: [], output: "", notes: ["n"], run: "It ran again on exactly these files, 0.7 s.",
   });
   const proven = check({ text: "passed in the sandbox, 0.7 s; it failed earlier in this turn", failed_before: true });
-  assert.equal(checkFacts(proven).head, "passed on exactly these files; it failed earlier in this turn");
+  assert.deepEqual([checkFacts(proven).head, checkFacts(proven).side], ["passed", "failed earlier in this turn"]);
   const read = (more: object): unknown => readReview({ check: { ...proven, ...more } })?.check?.failed_before;
   assert.deepEqual([read({}), read({ failed_before: false }), read({ failed_before: "yes" }), read({ result: "failed" })], [true, undefined, undefined, undefined]);
   const failed = checkFacts(check({ result: "failed", text: "FAILED in the sandbox, exit 1", exit: 1, folder: "web/", output: "\u001b[1;31mno\u001b[0m\n<b>\n\n" }));
-  assert.deepEqual([failed.tone, failed.head, failed.exit, failed.output], ["bad", "in web/ failed on exactly these files", "exit 1", "no\n<b>"]);
+  assert.deepEqual([failed.tone, failed.head, failed.side, failed.output], ["bad", "in web/ failed", "exit 1", "no\n<b>"]);
   const unclear = checkFacts(check({ result: "unclear", text: "exit 0; in the sandbox, no tests ran" }));
   assert.deepEqual([unclear.tone, unclear.head], ["warn", "ran on exactly these files: exit 0"]);
   const old = checkFacts(check({ again: false, result: "failed", why: "it ran once with network", text: "ran once with network, exit 1", exit: 1, millis: 900 }));
-  assert.deepEqual([old.tone, old.head, old.lines, old.exit, old.time], ["bad", "was not run again: it ran once with network", ["Result: ran once with network, exit 1"], "", ""]);
+  assert.deepEqual([old.tone, old.head, old.lines, old.side, old.run], ["bad", "was not run again: it ran once with network", ["Result: ran once with network, exit 1"], "", ""]);
+  assert.equal(checkFacts(check({ again: false, why: "you skipped it" })).tone, "warn", "only a check that ran again is green");
 });
 
 test("the check: a command that can look like a result gets a line of its own, whole", () => {
   for (const text of ["npm test # passed", "echo 'ok'", 'echo "ok"', "x: passed", "a\nb", "y".repeat(121)]) {
     const facts = checkFacts(check({ command: text }));
-    assert.deepEqual([facts.name, facts.head, facts.command], ["", "The check passed on exactly these files", text]);
+    assert.deepEqual([facts.name, facts.head, facts.command], ["", "The check passed", text]);
   }
   assert.equal(checkFacts(check({ command: "y".repeat(120) })).command, "");
 });
@@ -132,17 +136,66 @@ test("a time", () => {
   assert.deepEqual([0, 700, 59_949, 59_950, 65_000, -5].map(shortTime), ["0.0 s", "0.7 s", "59.9 s", "1 min 0 s", "1 min 5 s", "0.0 s"]);
 });
 
-test("installs: folders, old packages, the command once, and always the lock file", () => {
+const LOCK = "62 packages listed, all at registry.npmjs.org, 1 with an install script";
+
+test("packages: one row for a folder, with how many of them run code", () => {
   const install = { command: "npm i", packages: 3, files: 9, programs: 1 };
-  const folder = { path: "node_modules/", packages: 1, files: 9, programs: 1 };
-  const [one, two, lock] = installRows([
-    { ...install, folders: [{ ...folder, old: 1 }, { ...folder, path: "web/node_modules/", packages: 2, programs: 0, old: 2, replaced: 1, deleted: 3 }], lock: [{ path: "lock", text: "3 packages are listed", approved: true }] },
+  const folder = { path: "node_modules/", packages: 35, files: 9, programs: 1 };
+  const names = (review: Partial<Review>): unknown => packageRows({ ...EMPTY, ...review }).map((row) => [row.name, row.text]);
+  assert.deepEqual(names({ installs: [{ ...install, folders: [folder, { ...folder, path: "web/node_modules/", packages: 1 }], lock: [{ path: "package-lock.json", text: LOCK }, { path: "web/package-lock.json", text: LOCK.replace("1 with", "3 with") }] }] }), [
+    ["node_modules/", "35 packages, 1 runs code when it is installed"],
+    ["web/node_modules/", "1 package, 3 run code when they are installed"],
   ]);
-  assert.deepEqual([one?.name, one?.text, one?.files, one?.below], ["node_modules/", "1 package, 1 program", 9, ["1 package was there before"]]);
-  assert.deepEqual([two?.text, two?.below], ["2 packages", ["2 packages were there before: 1 file replaced, 3 deleted", "npm i, which you approved"]]);
-  assert.deepEqual([lock?.name, lock?.text, lock?.below], ["lock", "3 packages are listed, you approved it", []]);
-  assert.deepEqual(installRows([{ ...install, lock: [{ path: "lock", added: 4, removed: 0 }] }]).map((row) => [row.name, row.added, row.below]), [["lock", 4, ["npm i, which you approved"]]]);
-  assert.deepEqual(installRows([install]).map((row) => [row.name, row.text, row.files, row.below]), [["installed", "3 packages", 9, ["npm i, which you approved"]]]);
+  // A lock file without a folder beside it, and an install that left nothing with a name.
+  assert.deepEqual(names({ installs: [{ ...install, lock: [{ path: "package-lock.json", text: LOCK }] }, install] }), [
+    ["package-lock.json", "lock file, 1 package runs code when it is installed"],
+    ["installed", "3 packages"],
+  ]);
+  assert.deepEqual(names({ locks: [{ path: "yarn.lock" }], parts: [{ why: "w", what: "1 file", names: ["x"] }, { why: "v", what: "2 things" }] }), [
+    ["yarn.lock", "lock file, left by a command with network"],
+    ["other parts of packages", "1 file, 2 things, you approved them"],
+  ]);
+});
+
+test("packages: the Changes page has the numbers, the command and what the lock file lists", () => {
+  const install = { command: "npm i", packages: 3, files: 9, programs: 2, replaced: 1 };
+  const [one] = packageFacts([{ ...install, folders: [{ path: "node_modules/", packages: 35, files: 601, programs: 5, old: 2, replaced: 1, deleted: 3 }], lock: [{ path: "package-lock.json", text: LOCK, approved: true, added: 4 }] }]);
+  assert.deepEqual(one, {
+    name: "node_modules/", size: "35 packages", command: "npm i",
+    lines: ["35 packages with 601 files and 5 programs.", "2 packages were there before: 1 file replaced, 3 deleted."],
+    runs: "1 package runs code when it is installed.",
+    locks: [{ name: "package-lock.json", text: "62 packages listed, all at registry.npmjs.org, you approved it", added: 4, removed: 0 }],
+  });
+  assert.deepEqual(packageFacts([install]).map((item) => [item.name, item.lines, item.runs]), [["installed", ["3 packages with 9 files and 2 programs.", "1 file replaced."], ""]]);
+});
+
+test("many files: one row for each top folder, and what runs code stays alone", () => {
+  const files = [
+    ...Array.from({ length: 14 }, (_, index) => file({ path: `client/src/${index < 7 ? "ui/" : ""}f${index}.ts`, kind: "new", added: 58 })),
+    file({ path: "server/a.js", added: 2, removed: 1 }), file({ path: "server/lib/b.js", kind: "deleted", removed: 4 }),
+    file({ path: "client/vite.config.ts", kind: "new", added: 3, runs_later: true }), file({ path: "README.md", added: 1 }), file({ path: "docs/one.md" }),
+  ];
+  const shown = groupFiles(fileRows({ review: { ...EMPTY, files } }));
+  assert.deepEqual(shown.map((row) => [row.name, row.text, row.added, row.removed]), [
+    ["client/src", "14 new files", 812, 0],
+    ["server", "2 files, 1 changed, 1 deleted", 2, 5],
+    ["client/vite.config.ts", "new, runs or steers something later", 3, 0],
+    ["README.md", "changed", 1, 0],
+    ["docs/one.md", "changed", 0, 0],
+  ]);
+  const inside = shown.flatMap((row) => ("rows" in row ? row.rows : [row]));
+  assert.deepEqual(inside.map((row) => row.name).sort(), files.map((item) => item.path).sort(), "no file gets lost");
+  const twelve = fileRows({ review: { ...EMPTY, files: files.slice(0, 12) } });
+  assert.equal(groupFiles(twelve).length, 12);
+  // A file that waits for a yes of its own or whose diff is missing stays alone too.
+  for (const more of [{ why: "make runs it" }, { hidden: "it is long" }, { files: 3 }]) {
+    assert.ok(groupFiles(fileRows({ review: { ...EMPTY, files: [...files.slice(0, 13), file({ path: "client/src/x", ...more })] } })).some((row) => row.name === "client/src/x"));
+  }
+});
+
+test("a diff that no fact names gets a row", () => {
+  const rows = fileRows({ review: { ...EMPTY, files: [file()] }, diff: "diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/odd b/odd\nnew file mode 100755\n--- /dev/null\n+++ b/odd\n@@ -0,0 +1 @@\n+x\n" });
+  assert.deepEqual(rows.map((row) => [row.name, row.text, row.added]), [["a.js", "changed", 0], ["odd", "new", 1]]);
 });
 
 test("long lists of names end with a number", () => {
@@ -153,33 +206,28 @@ test("long lists of names end with a number", () => {
   assert.deepEqual([items.length, items[29], items[30]], [31, "n29 (t)", "and 2 more"]);
 });
 
-test("commands: only what the user must look at is named, and all are counted", () => {
-  assert.equal(commandFacts(undefined), null);
-  assert.equal(commandFacts([]), null);
-  const quiet = commandFacts([command(), command()]);
-  assert.deepEqual([quiet?.counts, quiet?.named, quiet?.partly], ["2 in the sealed copy", [], []]);
-  const facts = commandFacts([
-    command({ command: "bad", exit: 3 }), command({ command: "said", note: " no\n tests " }), command({ command: "lost", no_exit: true }),
-    command({ command: "net", place: "network" }), command({ command: "out", place: "host", exit: 1 }), command({ command: "part", place: "host", partly: true }),
-  ]);
-  assert.equal(facts?.counts, "3 in the sealed copy, 1 with network that you allowed, 2 outside the sandbox");
-  assert.deepEqual(facts?.named, [
-    { command: "bad", exit: "exit 3", tone: "bad", place: "", note: "" },
-    { command: "said", exit: "exit 0", tone: "ok", place: "", note: "no tests" },
-    { command: "lost", exit: "exit ?", tone: "warn", place: "", note: "" },
-    { command: "net", exit: "exit 0", tone: "ok", place: "network", note: "" },
-    { command: "out", exit: "exit 1", tone: "bad", place: "outside the sandbox", note: "" },
-  ]);
-  assert.deepEqual(facts?.partly.map((item) => item.command), ["part"]);
-  const many = commandFacts([...Array.from({ length: 14 }, () => command({ exit: 1 })), ...Array.from({ length: 13 }, () => command({ partly: true }))]);
-  assert.deepEqual([many?.named.length, many?.more, many?.partly.length, many?.morePartly], [12, 2, 12, 1]);
+test("commands: only those that ran without these changes, and only while no check passed", () => {
+  const commands = [command({ command: "bad", exit: 3 }), command({ command: "part", place: "host", partly: true, note: " no\n tests " }), command({ command: "lost", place: "network", partly: true, no_exit: true })];
+  assert.deepEqual(partlyFacts({ ...EMPTY, commands }), {
+    list: [{ command: "part", exit: "exit 0", place: "outside the sandbox", note: "no tests" }, { command: "lost", exit: "exit ?", place: "network", note: "" }],
+    more: 0,
+  });
+  assert.equal(partlyFacts({ ...EMPTY, commands, check: check() }), null);
+  assert.notEqual(partlyFacts({ ...EMPTY, commands, check: check({ again: false }) }), null);
+  assert.equal(partlyFacts({ ...EMPTY, commands: commands.slice(0, 1) }), null);
+  const many = partlyFacts({ ...EMPTY, commands: Array.from({ length: 13 }, () => command({ partly: true })) });
+  assert.deepEqual([many?.list.length, many?.more], [12, 1]);
 });
 
 test("the facts of the last question", () => {
   const facts = reviewFacts({ ...EMPTY, not_tested: " Not tested. ", left_out: [{ path: "a/.x/", text: "tool cache" }, { path: "a/.y", text: "tool cache" }, { path: ".z", text: "tool cache" }, { path: "l", text: "gone" }] }, true);
   assert.equal(facts.notTested, "Not tested.");
   assert.equal(facts.caches, "2 tool caches in a (.x, .y), 1 tool cache (.z)");
-  assert.deepEqual(facts.lists, [{ title: "Links to other packages in node_modules that are left out:", tone: null, lines: ["l (gone)"] }]);
+  assert.equal(facts.leftOut, "Left out: 3 tool caches and 1 link");
+  assert.deepEqual(facts.more, [{ title: "Links to other packages in node_modules that are left out:", tone: null, lines: ["l (gone)"] }]);
+  assert.equal(reviewFacts({ ...EMPTY, left_out: [{ path: "node_modules/.vite", text: "tool cache" }, { path: "node_modules/.vitest-cache", text: "tool cache" }] }, true).leftOut, "Left out: .vite and .vitest-cache");
+  assert.equal(reviewFacts(EMPTY, true).notTested, "Not tested.", "a missing check stays said");
+  assert.equal(reviewFacts(EMPTY, false).notTested, "");
   assert.equal(reviewFacts({ ...EMPTY, check: check(), not_tested: "Not tested." }, true).notTested, "", "a check was run");
   // The title already says why it stopped, unless nothing can be kept.
   const stopped = { ...EMPTY, stopped: "time is up" };
@@ -222,25 +270,32 @@ test("a command question: what it gets, and which notes warn", () => {
   const of = (access: Partial<Access>) => accessFacts({ command: "x", ...access });
   const network = of({ network: true, install_scripts: true, notes: ["It cannot read .env.", "The last question of this turn covers what it installs, in one line.", "It runs a.sh, which was changed in this turn."] });
   assert.deepEqual([network.title, network.tone], ["Allow the network for one command?", "warn"]);
-  assert.deepEqual(network.facts, ["It gets the whole network, including this machine, and can send project files out.", "It can run install scripts of the packages."]);
+  assert.deepEqual(network.facts, ["It can reach the whole network and this machine, and it can send project files out.", "The packages may run code while they install."]);
   assert.deepEqual(network.warnings, ["It runs a.sh, which was changed in this turn."]);
-  assert.deepEqual(network.notes, ["It cannot read .env.", "What it installs waits in the sealed copy. It is part of the question at the end."]);
+  assert.deepEqual(network.notes, ["It cannot read .env."]);
   const host = of({ host: true, network: true, why: "it needs docker" });
   assert.deepEqual([host.title, host.tone, host.facts], ["Run this command outside the sandbox?", "bad", ["It needs docker.", "It has your full access to files and network."]]);
   const none = of({ no_sandbox: true, network: true, host: true, why: "bwrap is missing" });
   assert.deepEqual([none.title, none.tone, none.facts], ["Run this command without a sandbox?", "bad", ["No sandbox on this machine: bwrap is missing.", "It has your full access to files and network."]]);
   const files = of({ network: true, lent: [file({ scripts: "npm runs it" }), file({ path: "b.js" })], unseen: ["c.js"], downloads: ["d.js"] });
   assert.deepEqual(files.lists.map((list) => list.lines), [["a.js: npm runs it"], ["c.js"], ["d.js"]]);
-  assert.equal(files.lent.length, 2);
+  assert.equal(of({ network: true, folder: "web/" }).facts[0], "It runs in web/.");
 });
 
-test("what a session waits for", () => {
-  const files = [file(), file({ path: "b.js" })];
-  assert.equal(waitingText(question("keep_files", { review: { ...EMPTY, files } })), "2 files wait for your yes");
-  assert.equal(waitingText(question("keep_files", { review: { ...EMPTY, packages: 1 } })), "1 package waits for your yes");
-  assert.equal(waitingText(question("keep_files")), "Changes wait for your yes");
-  assert.equal(waitingText(question("host_command", { access: { command: "x", network: true } })), "Asks for the network");
-  assert.equal(waitingText(question("host_command", { access: { command: "x", network: true, no_sandbox: true } })), "Asks to run a command outside the sandbox");
-  assert.equal(waitingText(question("plan_approval")), "Plan ready for you");
-  assert.equal(waitingText(question("run_confirm", { title: "Run it?" })), "Run it?");
+test("what a session waits for, in a few words", () => {
+  const cases: readonly (readonly [string, Partial<Question>, string])[] = [
+    ["keep_files", { review: { ...EMPTY, files: [file()] } }, "Waits for your yes"],
+    ["host_command", { access: { command: "x", network: true } }, "Asks for the network"],
+    ["host_command", { access: { command: "x", network: true, no_sandbox: true } }, "Asks for your machine"],
+    ["host_command", {}, "Asks about a command"],
+    ["plan_approval", {}, "Asks about the plan"],
+    ["clarify", {}, "Asks what you mean"],
+    ["run_confirm", { title: "Run it?" }, "Asks to run a command"],
+    ["remote_confirm", {}, "Asks about a remote model"],
+    ["remote_confirm", { choices: [{ label: "Start it and retry", decision: "yes" }] }, "Asks about a service"],
+    ["a_new_kind", { title: "Something?" }, "Waits for your answer"],
+  ];
+  for (const [kind, more, want] of cases) {
+    assert.equal(waitingText(question(kind, more)), want);
+  }
 });
