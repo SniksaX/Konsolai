@@ -536,6 +536,12 @@ const PRICES = [
   { field: "price_out", label: "Output price" },
 ] as const;
 
+const VISION = [
+  { value: undefined, label: "Not set" },
+  { value: true, label: "Yes" },
+  { value: false, label: "No" },
+] as const;
+
 function ModelCard({
   model,
   busy,
@@ -567,7 +573,7 @@ function ModelCard({
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
   const changed =
     problem === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out"] as const).some((field) => next[field] !== model[field]);
+    (["model", "endpoint", "price_in", "price_cached", "price_out", "vision"] as const).some((field) => next[field] !== model[field]);
   return (
     <li className="sx-model-card" data-model={name}>
       <div className="sx-model-card__head">
@@ -646,6 +652,23 @@ function ModelCard({
           )}
         </div>
       ) : null}
+      <div className="sx-model-card__role" role="group" aria-label={`Reads pictures of ${name}`}>
+        <span className="sx-note sx-note--muted">Reads pictures</span>
+        {VISION.map(({ value, label }) => (
+          <button
+            key={label}
+            type="button"
+            className={cx("sx-segment", draft.vision === value && "sx-segment--active")}
+            aria-pressed={draft.vision === value}
+            onClick={() => {
+              setDraft((previous) => ({ ...previous, vision: value }));
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        {draft.vision === undefined ? <span className="sx-note sx-note--muted">Not set: only deepseek-flash reads them.</span> : null}
+      </div>
       <div className="sx-model-card__role" role="group" aria-label={`Role of ${name}`}>
         <span className="sx-note sx-note--muted">Role</span>
         {(["main", "fast"] as const).map((choice) => (
