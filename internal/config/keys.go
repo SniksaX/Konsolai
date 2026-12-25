@@ -387,6 +387,11 @@ var keyTable = []Key{
 		func(c *Config, v bool) { c.Tools.Web.Enabled = v }, func(c Config) bool { return c.Tools.Web.Enabled }).named("web").when(ApplyNext),
 	knn("tools.web.results", "web result cap; 0 means no cap", 0,
 		func(c *Config, v int) { c.Tools.Web.Results = v }, func(c Config) int { return c.Tools.Web.Results }).when(ApplyNext),
+	ks("tools.web.search", "who searches the web: exa | searxng | off", "", SearchExa,
+		func(c *Config, v string) { c.Tools.Web.Search = v }, func(c Config) string { return c.Tools.Web.Search }).
+		chk(CheckEnum).allowed(SearchExa, SearchSearxng, SearchOff).when(ApplyNext),
+	ks("tools.web.searxng_url", "address of a SearXNG server for searxng", "", "",
+		func(c *Config, v string) { c.Tools.Web.SearxngURL = v }, func(c Config) string { return c.Tools.Web.SearxngURL }).chk(CheckURLOptional).when(ApplyNext),
 	knn("mcp.max_inline_tools", "inline MCP tool cap; larger catalogs are listed on demand", 15,
 		func(c *Config, v int) { c.MCP.MaxInlineTools = v }, func(c Config) int { return c.MCP.MaxInlineTools }).named("mcp").when(ApplyNext),
 
@@ -429,7 +434,7 @@ var keyTable = []Key{
 		func(c *Config, v []string) { c.Privacy.RemoteRoles = v }, func(c Config) []string { return c.Privacy.RemoteRoles }).when(ApplyNext),
 	knn("privacy.session_token_cap", "stop remote calls after this many tokens; 0 = off", 0,
 		func(c *Config, v int) { c.Privacy.SessionTokenCap = v }, func(c Config) int { return c.Privacy.SessionTokenCap }).when(ApplyNext),
-	kb("agents.enabled", "offer read-only scout agents to the main agent", false,
+	kb("agents.enabled", "offer read-only scout agents to the main agent", true,
 		func(c *Config, v bool) { c.Agents.Enabled = v }, func(c Config) bool { return c.Agents.Enabled }).named("agents").when(ApplyNext),
 	ki("agents.max_per_turn", "scouts one turn may start", DefaultAgentsMaxPerTurn,
 		func(c *Config, v int) { c.Agents.MaxPerTurn = v }, func(c Config) int { return c.Agents.MaxPerTurn }).when(ApplyNext),
