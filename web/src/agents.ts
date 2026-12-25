@@ -469,7 +469,7 @@ export function mergeAgents(stored: readonly LiveAgent[], live: readonly LiveAge
 export interface AgentRowView {
   readonly id: string;
   readonly name: string;
-  /** What it does now, and after the end what it was asked to do. */
+  /** What it does now. Its task stands below it. */
   readonly does: string;
   readonly status: AgentStatus;
   readonly statusLabel: string;
@@ -489,15 +489,47 @@ const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
 /** agentRowView is the step of one agent: a running one can be stopped once. */
 export function agentRowView(agent: LiveAgent, turnRunning: boolean): AgentRowView {
   const running = agent.status === "running";
-  const doing = running && agent.step.length > 0 ? agent.step : agent.task;
   return {
     id: agent.id,
     name: agent.name,
-    does: previewText(doing, 120),
+    does: running ? previewText(agent.step, 120) : "",
     status: agent.status,
     statusLabel: agent.stopping ? "stopping" : STATUS_LABEL[agent.status],
     canStop: running && turnRunning && !agent.stopping,
     canRename: turnRunning,
+  };
+}
+
+/** The scouts of one call as one step of the chat. */
+export interface AgentCallView {
+  readonly label: string;
+  readonly names: string;
+  readonly status: AgentStatus;
+  /** How far they are, or what did not go well. */
+  readonly side: string;
+}
+
+/** scoutsText is "2 scouts". */
+export function scoutsText(count: number): string {
+  return `${count} ${count === 1 ? "scout" : "scouts"}`;
+}
+
+export function agentCallView(agents: readonly LiveAgent[]): AgentCallView {
+  const count = (status: AgentStatus): number => agents.filter((agent) => agent.status === status).length;
+  const all = agents.length;
+  const running = count("running");
+  const bad = (["partial", "failed", "stopped"] as const).filter((status) => count(status) > 0);
+  const status = running > 0 ? "running" : bad.length === 0 ? "done" : bad.length === 1 && count(bad[0]!) === all ? bad[0]! : "partial";
+  return {
+    label: `${scoutsText(all)} read the code`,
+    names: agents.map((agent) => agent.name || agent.id).join(", "),
+    status,
+    side:
+      running > 0
+        ? all === 1
+          ? "running"
+          : `${all - running} of ${all} done`
+        : bad.map((one) => (all === 1 ? STATUS_LABEL[one] : `${count(one)} ${STATUS_LABEL[one]}`)).join(", "),
   };
 }
 
@@ -554,6 +586,12 @@ export interface AgentTurnOptions {
   readonly live?: LiveState | null;
 }
 
+/** agentTaskText is the task as it was given: without the label and without the notes about the machine that the program adds for the model. */
+export function agentTaskText(task: string): string {
+  const end = task.indexOf("\nLead findings so far: ");
+  return (end < 0 ? task : task.slice(0, end)).replace(/^Task: /, "");
+}
+
 /** agentTurnViewProps is the pure adapter: one agent record -> one lead turn. */
 export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions): TurnViewProps {
   const now = options.now;
@@ -567,7 +605,7 @@ export function agentTurnViewProps(agent: LiveAgent, options: AgentTurnOptions):
   const turn: LeadTurn = {
     key: `agent-${agent.id}`,
     userSeq: null,
-    userText: previewText(agent.task, 400),
+    userText: previewText(agentTaskText(agent.task), 400),
     live: running,
     running,
     work,
