@@ -19,12 +19,13 @@ import type { PaletteEntry } from "../commands";
 import { copyText } from "../clipboard";
 import type { CommandRun } from "../commands";
 import type { CommandInfo } from "../types";
-import { cx, formatTokens, humanKind, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
-import { createLiveState, planPreviewAddsDetail, readPlan, readQuestionLoose, sanitizeReason, turnOutcomeLabel } from "../live";
+import { cx, formatTokens, modelDisplayName, modelStatusLabel, statsSummary } from "../format";
+import { createLiveState, sanitizeReason, turnOutcomeLabel } from "../live";
 import type { LiveActivity as ReducerActivity } from "../live";
-import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
-import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
-import { parseUnifiedDiff, splitDiffs } from "../diff";
+import type { AgentFlow, RecentSession } from "../home";
+import { waitingText } from "../review";
+import { turnEnd } from "../turnEnd";
+import type { PageUndo } from "../turnEnd";
 import { approvalTooltipFor, shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
 import { shouldStickToBottom } from "../layout";
 import type { TurnSummary } from "../turnSummary";
@@ -36,9 +37,12 @@ import type { StoredClarify, StoredPlan } from "../conversation";
 import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
 import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import "../styles.css";
+import "../styles/chat.css";
 import { CommandResults } from "./CommandResultView";
-import { CollapsibleText } from "./CollapsibleText";
-import { DiffBlock } from "./DiffBlock";
+import { FlowButton } from "./FlowButton";
+import { Home } from "./Home";
+import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questionUsesPlan } from "./QuestionCards";
+import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
 import type { TurnViewProps } from "./TurnView";
 import { TodoPanel } from "./TodoPanel";
@@ -56,23 +60,18 @@ import {
   IconFile,
   IconFolder,
   IconInfo,
-  IconSend,
   IconStop,
-  IconTool,
   IconWarning,
 } from "../icons";
 
 // WEB-33 group 3d step 1: the turn renderer and the components it moved live in
 // TurnView.tsx; re-export the public ones so existing imports keep working.
 export { AnswerFooter, WorkCard, answerHtmlFromMarkdown } from "./TurnView";
+export { ClarifyCard } from "./QuestionCards";
+export type { AnsweredQuestionView } from "./QuestionCards";
 
 /** The reducer's activity row (one per tool call). */
 export type LiveActivity = ReducerActivity;
-
-export interface AnsweredQuestionView {
-  readonly question: Question;
-  readonly label: string;
-}
 
 export interface DisplayMessage {
   readonly seq: number;
@@ -187,6 +186,18 @@ export interface ChatViewProps {
   readonly turnViews?: readonly TurnViewProps[] | undefined;
   /** WEB-33 group 3e: the one composer's disabled state (a stored agent run). */
   readonly composerDisabled?: boolean | undefined;
+  /** How a turn works, from the settings; null when the server does not say it. */
+  readonly flow?: AgentFlow | null;
+  readonly flowSaving?: boolean;
+  readonly onFlowChange?: (flow: AgentFlow) => void;
+  /** The sessions to go back to, on the page of an empty session. */
+  readonly recent?: readonly RecentSession[];
+  readonly onOpenSession?: (id: string) => void;
+  /** An undo this page asked for, with what it does not cover. */
+  readonly pageUndo?: PageUndo | null;
+  readonly undoNote?: string;
+  /** Asks first, then takes back what the last turn changed. */
+  readonly onUndo?: () => void;
 }
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
@@ -210,846 +221,6 @@ export function applyComposerDraft(
     return current.trim().length === 0 ? { text: draft.text, restored: draft.text } : { text: current, restored: null };
   }
   return { text: restored !== null && current === restored ? "" : current, restored: null };
-}
-
-function PlanCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
-  const safe = readPlan(plan);
-  if (safe === null) {
-    return (
-      <section className="card card--plan" aria-label="Proposed plan">
-        <header className="card__header">
-          <span className="tag tag--plan">plan</span>
-          <h2>Proposed plan</h2>
-        </header>
-        <p className="muted">The plan details could not be read from this event.</p>
-      </section>
-    );
-  }
-  const steps = safeArray(safe.steps);
-  const files = safeArray(safe.files);
-  const commands = safeArray(safe.commands);
-  const mcpTools = safeArray(safe.mcp_tools);
-  const absolutePaths = safeArray(safe.absolute_paths);
-  const preview = safeText(safe.preview);
-  return (
-    <section className="card card--plan" aria-label="Proposed plan">
-      <header className="card__header">
-        <span className="tag tag--plan">plan</span>
-        <h2>{safeText(safe.summary) || "Proposed plan"}</h2>
-      </header>
-      {preview.length > 0 && planPreviewAddsDetail(preview, safe) ? <p className="card__preview">{preview}</p> : null}
-      <div className="plan-grid">
-        {steps.length > 0 ? (
-          <div className="plan-column">
-            <h3>Steps</h3>
-            <ol className="plan-steps">
-              {steps.map((step, index) => (
-                <li key={`${index}-${step}`}>{step}</li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-        {files.length > 0 ? (
-          <div className="plan-column">
-            <h3>Files</h3>
-            <ul className="plan-list">
-              {files.map((file) => (
-                <li key={file}>
-                  <IconFile />
-                  <code>{file}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {commands.length > 0 ? (
-          <div className="plan-column">
-            <h3>Commands</h3>
-            <ul className="plan-list">
-              {commands.map((command) => (
-                <li key={command}>
-                  <IconTool />
-                  <code>{command}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {mcpTools.length > 0 ? (
-          <div className="plan-column">
-            <h3>MCP tools</h3>
-            <ul className="plan-list">
-              {mcpTools.map((tool) => (
-                <li key={tool}>
-                  <IconTool />
-                  <code>{tool}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        {absolutePaths.length > 0 ? (
-          <div className="plan-column plan-column--wide">
-            <h3>Named write roots</h3>
-            <ul className="plan-list">
-              {absolutePaths.map((item) => (
-                <li key={item}>
-                  <IconFile />
-                  <code>{item}</code>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-const QUESTION_TAG: Record<string, string> = {
-  plan_approval: "Plan approval",
-  confirm_action: "Confirm action",
-  outside_plan: "Outside the plan",
-  remote_confirm: "Remote model",
-  mcp_private: "Private MCP server",
-  set_confirm: "Change a setting",
-  index_confirm: "Index the project",
-  run_confirm: "Run a command",
-  undo_confirm: "Undo file changes",
-  sensitive_write: "Code-running write",
-  run_written_file: "Run a written file",
-  host_command: "Needs more access",
-  keep_files: "Keep files",
-  check_running: "Last check",
-};
-
-// A plan_approval question shows the plan grid only when it approves THIS
-// plan: the core prefixes "plan: " in some places, so the title and the plan
-// summary match exactly or one ends with the other. Any other plan_approval
-// question (a second write confirmation) keeps its own title and detail.
-function planCoversQuestion(question: Question, plan: PlanData): boolean {
-  const title = question.title.trim();
-  const summary = plan.summary.trim();
-  if (title.length === 0 || summary.length === 0) {
-    return false;
-  }
-  return title === summary || title.endsWith(summary) || summary.endsWith(title);
-}
-
-function numberedPreview(detail: string): string {
-  const width = String(detail.split("\n").length).length;
-  return detail
-    .split("\n")
-    .map((line, index) => `${String(index + 1).padStart(width, " ")}  ${line}`)
-    .join("\n");
-}
-
-/**
- * splitCommand takes the marked command out of the detail of a host_command
- * question. command is null when the detail is the command alone.
- */
-function splitCommand(detail: string): { readonly lists: string; readonly command: string | null } {
-  const lines = detail.split("\n");
-  const at = lines.indexOf("Command:");
-  const marked = lines.slice(at + 1);
-  if (at < 0 || marked.length === 0 || !marked.every((line) => line.startsWith("  | "))) {
-    return { lists: detail, command: null };
-  }
-  return { lists: lines.slice(0, at).join("\n"), command: marked.map((line) => line.slice(4)).join("\n") };
-}
-
-function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
-  if (kind === "remote_confirm") {
-    return [
-      `Your prompts, project context and file contents go to ${subject}.`,
-      "The model's answer comes back from that host.",
-      "Nothing is sent until you approve this question.",
-    ];
-  }
-  if (kind === "mcp_private") {
-    return [
-      `Tool results from the private MCP server ${subject} go to the remote model.`,
-      "The tool arguments and the server command line are not shown to it.",
-      "Nothing is sent until you approve this question.",
-    ];
-  }
-  return [];
-}
-
-const LOCAL_SERVICE_ADDRESS = /(127\.0\.0\.1|localhost|\[::1\])/i;
-
-/**
- * WEB-32c: the local-service hint reuses the remote_confirm backend kind. It is
- * told apart by its loopback address or its three continue/start/stop choices,
- * so it never wears the remote-model/host-upload framing while a real remote
- * model confirmation keeps it.
- */
-function isLocalServiceQuestion(question: {
-  readonly kind: string;
-  readonly title: string;
-  readonly detail: string;
-  readonly choices: readonly { readonly label: string }[];
-}): boolean {
-  if (question.kind !== "remote_confirm") {
-    return false;
-  }
-  const labels = question.choices.map((choice) => choice.label.toLowerCase());
-  if (labels.some((label) => label.includes("continue without this check") || label.includes("start it and retry"))) {
-    return true;
-  }
-  return LOCAL_SERVICE_ADDRESS.test(`${question.title}\n${question.detail}`);
-}
-
-// A plan_approval question already renders the plan grid; the standalone plan
-// card would show the same plan twice.
-function questionUsesPlan(question: Question | null, plan: PlanData | null): boolean {
-  if (question === null || plan === null || question.kind !== "plan_approval") {
-    return false;
-  }
-  const safePlan = readPlan(plan);
-  return safePlan !== null && planCoversQuestion(readQuestionLoose(question), safePlan);
-}
-
-// isTypingTarget reports a key pressed inside a text field, which the clarify
-// card's shortcuts must never take over (the composer included).
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (target === null || typeof target !== "object") {
-    return false;
-  }
-  const element = target as { tagName?: unknown; isContentEditable?: unknown };
-  const tag = typeof element.tagName === "string" ? element.tagName.toLowerCase() : "";
-  return tag === "input" || tag === "textarea" || tag === "select" || element.isContentEditable === true;
-}
-
-/**
- * v0.8.2: the clarifying question, inline in the chat with the REPL's keys:
- * 1 to 3 pick an option, 4 types something else, s skips, c cancels the turn
- * (the Stop path). It renders the same from a live frame or from the pending
- * question of a reopened tab.
- */
-export function ClarifyCard({
-  question,
-  answering,
-  onAnswer,
-  onCancel,
-  initialTyping = false,
-}: {
-  readonly question: Question;
-  readonly answering: boolean;
-  readonly onAnswer: (decision: Decision, text?: string) => void;
-  readonly onCancel: () => void;
-  readonly initialTyping?: boolean;
-}): React.ReactElement {
-  const safe = readQuestionLoose(question);
-  const title = safeText(safe.title).trim();
-  const options = clarifyOptions(question);
-  const [typing, setTyping] = React.useState(initialTyping);
-  const [draft, setDraft] = React.useState("");
-  const input = React.useRef<HTMLInputElement | null>(null);
-  const typed = clarifyText(draft);
-
-  React.useEffect(() => {
-    if (typing) {
-      input.current?.focus();
-    }
-  }, [typing]);
-
-  React.useEffect(() => {
-    if (answering) {
-      return undefined;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const action = clarifyKeyAction(
-        event.key,
-        isTypingTarget(event.target),
-        event.ctrlKey || event.metaKey || event.altKey,
-      );
-      if (action === null) {
-        return;
-      }
-      event.preventDefault();
-      if (action.kind === "option") {
-        onAnswer(action.decision);
-      } else if (action.kind === "type") {
-        setTyping(true);
-      } else if (action.kind === "skip") {
-        onAnswer("skip");
-      } else {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [answering, onAnswer, onCancel]);
-
-  const submitTyped = (): void => {
-    if (typed !== null && !answering) {
-      onAnswer("option_4", typed);
-    }
-  };
-
-  return (
-    <section className="card card--question card--pending card--clarify" role="group" aria-label="Clarifying question" aria-busy={answering}>
-      <p className="card__waiting" role="status">
-        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
-      </p>
-      <header className="card__header">
-        <span className="tag tag--ask">Clarifying question</span>
-        <h2>{title.length > 0 ? title : "Which do you mean?"}</h2>
-      </header>
-      <ol className="clarify-options">
-        {options.map((option, index) => (
-          <li key={`${index}-${option}`}>
-            <button
-              type="button"
-              className="clarify-option"
-              disabled={answering}
-              onClick={() => {
-                onAnswer(`option_${index + 1}` as Decision);
-              }}
-            >
-              <kbd className="clarify-key">{index + 1}</kbd>
-              <span>{option}</span>
-            </button>
-          </li>
-        ))}
-        <li>
-          {typing ? (
-            <form
-              className="clarify-other"
-              onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-                event.preventDefault();
-                submitTyped();
-              }}
-            >
-              <kbd className="clarify-key">4</kbd>
-              <input
-                ref={input}
-                className="clarify-other__input"
-                type="text"
-                aria-label="Something else"
-                placeholder="Something else…"
-                maxLength={CLARIFY_TEXT_MAX}
-                value={draft}
-                disabled={answering}
-                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                  setDraft(event.target.value);
-                }}
-                onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setTyping(false);
-                  }
-                }}
-              />
-              <button type="submit" className="button button--primary" disabled={answering || typed === null}>
-                {answering ? "Sending…" : "Send"}
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              className="clarify-option"
-              disabled={answering}
-              onClick={() => {
-                setTyping(true);
-              }}
-            >
-              <kbd className="clarify-key">4</kbd>
-              <span>Something else</span>
-            </button>
-          )}
-        </li>
-      </ol>
-      <div className="question-actions">
-        <button
-          type="button"
-          className="button button--outline"
-          disabled={answering}
-          onClick={() => {
-            onAnswer("skip");
-          }}
-        >
-          <kbd className="clarify-key">s</kbd> Skip
-        </button>
-        <button type="button" className="button button--ghost" disabled={answering} onClick={onCancel}>
-          <kbd className="clarify-key">c</kbd> Cancel
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** KeepFilesCard asks which groups of files, changed outside the plan, to keep. */
-function KeepFilesCard({
-  question,
-  answering,
-  onAnswer,
-}: {
-  readonly question: Question;
-  readonly answering: boolean;
-  readonly onAnswer: (decision: Decision, text?: string) => void;
-}): React.ReactElement {
-  const safe = readQuestionLoose(question);
-  const groups = safe.options ?? [];
-  const [checked, setChecked] = React.useState<Record<number, boolean>>({});
-  const numbers = groupNumbers(groups.map((_, index) => checked[index] === true));
-  return (
-    <section className="card card--question card--pending card--clarify" role="group" aria-label="Keep files" aria-busy={answering}>
-      <p className="card__waiting" role="status">
-        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
-      </p>
-      <header className="card__header">
-        <span className="tag tag--ask">Keep files</span>
-        <h2>{safe.title.length > 0 ? safe.title : "Keep these files?"}</h2>
-      </header>
-      <ul className="clarify-options">
-        {groups.map((group, index) => (
-          <li key={`${index}-${group}`}>
-            <label className="clarify-option">
-              <input
-                type="checkbox"
-                checked={checked[index] === true}
-                disabled={answering}
-                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                  const on = event.target.checked;
-                  setChecked((previous) => ({ ...previous, [index]: on }));
-                }}
-              />
-              <span>{group}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
-      {safe.detail.length > 0 ? (
-        <div className="question-preview">
-          <span className="question-preview__label muted">files</span>
-          <CollapsibleText text={safe.detail} label="files" bodyClassName="card__detail card__detail--scroll" maxLines={12} />
-        </div>
-      ) : null}
-      <p className="card__note">
-        <IconWarning /> This question is never answered automatically, even with approve-all.
-      </p>
-      <div className="question-actions">
-        <button
-          type="button"
-          className="button button--primary"
-          disabled={answering || numbers.length === 0}
-          onClick={() => {
-            onAnswer("keep_some", numbers);
-          }}
-        >
-          Keep selected
-        </button>
-        <button
-          type="button"
-          className="button button--outline"
-          disabled={answering}
-          onClick={() => {
-            onAnswer("approve");
-          }}
-        >
-          Keep all
-        </button>
-        <button
-          type="button"
-          className="button button--ghost"
-          disabled={answering}
-          onClick={() => {
-            onAnswer("reject");
-          }}
-        >
-          Keep nothing
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** More files than this start folded, so that the buttons stay near. */
-const OPEN_DIFFS = 5;
-
-/** DiffFiles shows the diffs of a question, one per file. */
-function DiffFiles({ files }: { readonly files: ReturnType<typeof splitDiffs> }): React.ReactElement {
-  return (
-    <>
-      {files.map((file, index) => (
-        <details key={`${index}-${file.path}`} className="review-file" open={files.length <= OPEN_DIFFS}>
-          <summary>{file.path}</summary>
-          <DiffBlock diff={file.diff} path={file.path} />
-        </details>
-      ))}
-    </>
-  );
-}
-
-/**
- * ReviewCard is the one question at the end of a turn that worked first: what
- * changed, what the last check said, and what happens now.
- */
-function ReviewCard({
-  question,
-  answering,
-  onAnswer,
-}: {
-  readonly question: Question;
-  readonly answering: boolean;
-  readonly onAnswer: (decision: Decision, text?: string) => void;
-}): React.ReactElement {
-  const safe = readQuestionLoose(question);
-  const id = question.question_id;
-  const [typing, setTyping] = React.useState(() => reviewDraft(id).typing);
-  const [draft, setDraft] = React.useState(() => reviewDraft(id).text);
-  React.useEffect(() => {
-    keepReviewDraft(id, { typing, text: draft });
-  }, [id, typing, draft]);
-  const field = React.useRef<HTMLTextAreaElement>(null);
-  React.useEffect(() => {
-    if (typing) {
-      field.current?.focus();
-    }
-  }, [typing]);
-  const offers = (decision: Decision): boolean => safe.choices.some((choice) => choice.decision === decision);
-  const files = splitDiffs(safe.diff ?? "");
-  const wish = draft.trim();
-  return (
-    <section className="card card--question card--pending" role="group" aria-label="Keep the changes" aria-busy={answering}>
-      <p className="card__waiting" role="status">
-        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
-      </p>
-      <header className="card__header">
-        <span className="tag tag--ask">Keep files</span>
-        <h2>{safe.title.length > 0 ? safe.title : "Keep these changes?"}</h2>
-      </header>
-      {safe.detail.length > 0 ? (
-        <div className="question-preview">
-          <CollapsibleText text={safe.detail} label="check and files" bodyClassName="card__detail card__detail--scroll" maxLines={60} maxChars={16000} />
-        </div>
-      ) : null}
-      <DiffFiles files={files} />
-      <p className="card__note">
-        <IconWarning /> Nothing is in your project yet. This question is never answered automatically, even with approve-all.
-      </p>
-      {typing ? (
-        <form
-          className="review-change"
-          onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-            event.preventDefault();
-            if (wish.length > 0) {
-              onAnswer("change", wish);
-            }
-          }}
-        >
-          <textarea
-            ref={field}
-            className="review-change__input"
-            aria-label="What should change"
-            placeholder="What should change?"
-            rows={3}
-            maxLength={CHANGE_TEXT_MAX}
-            value={draft}
-            disabled={answering}
-            onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
-              setDraft(event.target.value);
-            }}
-          />
-          <div className="question-actions">
-            <button type="submit" className="button button--primary" disabled={answering || wish.length === 0}>
-              {answering ? "Sending…" : "Send"}
-            </button>
-            <button
-              type="button"
-              className="button button--ghost"
-              disabled={answering}
-              onClick={() => {
-                setTyping(false);
-              }}
-            >
-              Back
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div className="question-actions">
-          {offers("approve") ? (
-            <button type="button" className="button button--primary" disabled={answering} onClick={() => { onAnswer("approve"); }}>
-              Keep all
-            </button>
-          ) : null}
-          {offers("change") ? (
-            <button type="button" className="button button--outline" disabled={answering} onClick={() => { setTyping(true); }}>
-              Change something
-            </button>
-          ) : null}
-          {offers("continue") ? (
-            <button type="button" className="button button--outline" disabled={answering} onClick={() => { onAnswer("continue"); }}>
-              Continue
-            </button>
-          ) : null}
-          <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("reject"); }}>
-            Keep nothing
-          </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** CheckRunningCard shows the last check while it runs. */
-function CheckRunningCard({
-  question,
-  answering,
-  onAnswer,
-}: {
-  readonly question: Question;
-  readonly answering: boolean;
-  readonly onAnswer: (decision: Decision, text?: string) => void;
-}): React.ReactElement {
-  const safe = readQuestionLoose(question);
-  return (
-    <section className="card card--question" role="group" aria-label="Last check" aria-busy={true}>
-      <header className="card__header">
-        <span className="tag">Last check</span>
-        <h2>{safe.title}</h2>
-      </header>
-      <CollapsibleText text={safe.detail} label="command" bodyClassName="card__detail card__detail--scroll" maxLines={6} />
-      <div className="question-actions">
-        <button type="button" className="button button--ghost" disabled={answering} onClick={() => { onAnswer("skip"); }}>
-          Skip the check
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function QuestionCard({
-  question,
-  plan,
-  answering,
-  onAnswer,
-  onCancel,
-}: {
-  readonly question: Question;
-  readonly plan: PlanData | null;
-  readonly answering: boolean;
-  readonly onAnswer: (decision: Decision, text?: string) => void;
-  readonly onCancel: () => void;
-}): React.ReactElement {
-  if (question.kind === "clarify") {
-    return <ClarifyCard question={question} answering={answering} onAnswer={onAnswer} onCancel={onCancel} />;
-  }
-  if (question.kind === "check_running") {
-    return <CheckRunningCard question={question} answering={answering} onAnswer={onAnswer} />;
-  }
-  if (question.kind === "keep_files" && (question.options ?? []).length === 0) {
-    return <ReviewCard question={question} answering={answering} onAnswer={onAnswer} />;
-  }
-  if (question.kind === "keep_files") {
-    return <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />;
-  }
-  // Defensive read: a malformed or unknown-kind question still renders a
-  // generic card with a heading and its offered choices instead of throwing.
-  const safe = readQuestionLoose(question);
-  const kind = safe.kind;
-  const title = safeText(safe.title).trim();
-  const detail = safeText(safe.detail);
-  const choices = safeArray(safe.choices).filter(
-    (choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0,
-  );
-  const localService = isLocalServiceQuestion({ kind, title, detail, choices });
-  const neverAuto = kind === "sensitive_write" || kind === "run_written_file" || kind === "host_command";
-  const tag = localService
-    ? "Local service"
-    : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
-  const leaves = localService ? [] : whatLeaves(kind, detail);
-  const heading = localService ? "Local service unreachable" : title.length > 0 ? title : "Confirmation required";
-  const safePlan = readPlan(plan);
-  const matchedPlan =
-    kind === "plan_approval" && safePlan !== null && planCoversQuestion(safe, safePlan) ? safePlan : null;
-  const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
-  const numbered = kind === "sensitive_write" && safe.plain !== true;
-  const { lists, command } = kind === "host_command" ? splitCommand(detail) : { lists: detail, command: null };
-  const diff = kind === "host_command" ? safeText(safe.diff) : "";
-  return (
-    <section className="card card--question card--pending" role="group" aria-label={tag} aria-busy={answering}>
-      <p className="card__waiting" role="status">
-        <span className="card__waiting-dot" aria-hidden="true" /> Waiting for your answer
-      </p>
-      <header className="card__header">
-        <span className="tag tag--ask">{tag}</span>
-        <h2>{matchedPlan !== null ? safeText(matchedPlan.summary) : heading}</h2>
-        {safeText(safe.default).length > 0 ? <span className="card__default muted">default: {safeText(safe.default)}</span> : null}
-      </header>
-      {matchedPlan !== null ? (
-        <div className="plan-grid">
-          {safeArray(matchedPlan.steps).length > 0 ? (
-            <div className="plan-column">
-              <h3>Steps</h3>
-              <ol className="plan-steps">
-                {safeArray(matchedPlan.steps).map((step, index) => (
-                  <li key={`${index}-${step}`}>{step}</li>
-                ))}
-              </ol>
-            </div>
-          ) : null}
-          {safeArray(matchedPlan.files).length > 0 ? (
-            <div className="plan-column">
-              <h3>Files</h3>
-              <ul className="plan-list">
-                {safeArray(matchedPlan.files).map((file) => (
-                  <li key={file}>
-                    <IconFile />
-                    <code>{file}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          {safeArray(matchedPlan.commands).length > 0 ? (
-            <div className="plan-column">
-              <h3>Commands</h3>
-              <ul className="plan-list">
-                {safeArray(matchedPlan.commands).map((command) => (
-                  <li key={command}>
-                    <IconTool />
-                    <code>{command}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          {safeArray(matchedPlan.mcp_tools).length > 0 ? (
-            <div className="plan-column">
-              <h3>MCP tools</h3>
-              <ul className="plan-list">
-                {safeArray(matchedPlan.mcp_tools).map((tool) => (
-                  <li key={tool}>
-                    <IconTool />
-                    <code>{tool}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {leaves.length > 0 ? (
-        <div className="question-leaves">
-          <h3>What leaves this machine</h3>
-          <ul>
-            {leaves.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {command !== null ? (
-        <div className="question-preview">
-          <span className="question-preview__label muted">Command</span>
-          <CollapsibleText text={command} label="command" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} />
-        </div>
-      ) : null}
-      {isDiff ? (
-        <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
-      ) : lists.length > 0 && (matchedPlan === null || planPreviewAddsDetail(detail, matchedPlan)) ? (
-        <div className="question-preview">
-          <span className="question-preview__label muted">{numbered ? "preview (numbered)" : "preview"}</span>
-          {/* Without a diff the lists could be lines of a command that imitates the mark, so they start open. */}
-          <CollapsibleText text={numbered ? numberedPreview(lists) : lists} label="preview" bodyClassName="card__detail card__detail--scroll" maxLines={40} maxChars={16000} defaultOpen={command !== null && diff.length === 0} />
-        </div>
-      ) : null}
-      {kind === "host_command" ? <DiffFiles files={splitDiffs(diff)} /> : null}
-      {localService ? (
-        <p className="card__note">
-          <IconInfo /> This is a service running on this machine; no project data leaves it.
-        </p>
-      ) : null}
-      {kind === "outside_plan" ? (
-        <p className="card__note">
-          <IconWarning /> This call is outside the approved plan and will ask again.
-        </p>
-      ) : null}
-      {neverAuto ? (
-        <p className="card__note">
-          <IconWarning /> This question is never answered automatically, even with approve-all.
-        </p>
-      ) : null}
-      <div className="question-actions">
-        {choices.length === 0 ? (
-          <p className="muted">No choices were offered by the core.</p>
-        ) : (
-          choices.map((choice, index) => (
-            <button
-              key={`${safeText(choice.decision)}-${safeText(choice.label)}`}
-              type="button"
-              className={cx(
-                "button",
-                // 0.7.1 A19: one primary action; the other approvals are
-                // outlined so nothing looks already chosen.
-                choice.decision === "reject" || choice.decision === "quit" || choice.decision === "no"
-                  ? "button--ghost"
-                  : index === choices.findIndex((other) => other.decision !== "reject" && other.decision !== "quit" && other.decision !== "no")
-                    ? "button--primary"
-                    : "button--outline",
-              )}
-              disabled={answering}
-              aria-busy={answering}
-              onClick={() => {
-                onAnswer(choice.decision);
-              }}
-            >
-              {answering ? "Sending…" : safeText(choice.label)}
-            </button>
-          ))
-        )}
-      </div>
-    </section>
-  );
-}
-
-function PlanApprovedCard({ plan }: { readonly plan: PlanData }): React.ReactElement {
-  const [open, setOpen] = React.useState(false);
-  const safe = readPlan(plan);
-  const files = safeArray(safe?.files).length;
-  const commands = safeArray(safe?.commands).length;
-  const steps = safeArray(safe?.steps).length;
-  const parts = [
-    `${files} file${files === 1 ? "" : "s"}`,
-    `${commands} command${commands === 1 ? "" : "s"}`,
-    ...(steps > 0 ? [`${steps} step${steps === 1 ? "" : "s"}`] : []),
-  ];
-  return (
-    <section className="card card--plan-approved" aria-label="Approved plan">
-      <button
-        type="button"
-        className="plan-approved__summary"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((value) => !value);
-        }}
-      >
-        <span className="tag tag--ok">plan approved</span>
-        <span className="plan-approved__text">Plan approved · {parts.join(" · ")}</span>
-        <span className="plan-approved__toggle">{open ? "Hide" : "Show"}</span>
-      </button>
-      {open ? <PlanCard plan={plan} /> : null}
-    </section>
-  );
-}
-
-function AnsweredQuestionCard({ item }: { readonly item: AnsweredQuestionView }): React.ReactElement {
-  const safe = readQuestionLoose(item?.question);
-  const tag = QUESTION_TAG[safe.kind] ?? (safeText(safe.kind).length > 0 ? humanKind(safe.kind) : "Question");
-  // 0.7.1 A19: an answered question collapses to one muted line.
-  return (
-    <p className="answered-line" aria-label={`Answered: ${tag}`}>
-      <span className="answered-line__tag">{tag}</span>
-      <span className="answered-line__title">{safeText(safe.title)}</span>
-      <span className="answered-line__answer">You answered: {safeText(item?.label) || "answered"}</span>
-    </p>
-  );
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -1173,6 +344,13 @@ function StatsFooter({
 }
 
 
+/** The id of a session that was not sent yet. */
+const DRAFT_ID = "draft";
+
+function basename(path: string): string {
+  return path.split("/").filter((part) => part.length > 0).at(-1) ?? "";
+}
+
 /**
  * storedLeading is what leads a stored turn's Work card: its plan line and
  * (v0.8.3) the answered Clarify line, the same line the live turn showed.
@@ -1193,7 +371,7 @@ function storedLeading(plan: StoredPlan | null, clarify: StoredClarify | null): 
 function StoredClarifyLine({ clarify }: { readonly clarify: StoredClarify }): React.ReactElement {
   return (
     <p className="answered-line" aria-label="Answered: Clarify">
-      <span className="answered-line__tag">Clarify</span>
+      <span>Clarify</span>
       <span className="answered-line__title">{clarify.question}</span>
       <span className="answered-line__answer">You answered: {clarify.answer}</span>
     </p>
@@ -1281,6 +459,11 @@ export function Composer({
   mentionWorkspace = null,
   listMentions,
   onOpenMention,
+  placeholder = "Ask a follow-up",
+  chosen = null,
+  onChoose,
+  tools,
+  starter,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -1307,6 +490,14 @@ export function Composer({
   readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
   /** Opens a file picked with @ in the right panel. */
   readonly onOpenMention?: (path: string) => void;
+  readonly placeholder?: string;
+  /** The chosen model; the page holds it, because the box moves between two places. */
+  readonly chosen?: string | null;
+  readonly onChoose?: (model: string) => void;
+  /** Buttons before the selects: the folder and the flow. */
+  readonly tools?: React.ReactNode;
+  /** A starter of the home page: it goes into the box and nothing is sent. */
+  readonly starter?: ComposerDraft;
 }): React.ReactElement {
   const displayModels = safeArray(models ?? bootstrap.models).filter(
     (option): option is ModelInfo => option !== null && typeof option === "object",
@@ -1328,11 +519,35 @@ export function Composer({
       setText(next.text);
     }
   }, [draftNonce, draftText]);
-  const [model, setModel] = React.useState<string>(firstModel?.name ?? "main");
+  const starterRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (starter === undefined || starter.nonce === 0) {
+      return;
+    }
+    const current = textRef.current;
+    // Words of the user stay; an untouched starter is replaced by the next one.
+    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : `${current}\n${starter.text}`;
+    starterRef.current = next;
+    setText(next);
+    textareaRef.current?.focus();
+  }, [starter?.nonce]);
+  const [ownModel, setOwnModel] = React.useState<string>(firstModel?.name ?? "main");
+  const model = chosen ?? ownModel;
+  const setModel = (name: string): void => {
+    setOwnModel(name);
+    onChoose?.(name);
+  };
   const selectedModel: ModelInfo | null = displayModels.find((option) => option.name === model) ?? firstModel;
+  const modelUp = selectedModel !== null && (selectedModel.status === "up" || selectedModel.status === "online");
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  // The box moves when the first message leaves Home, or a folder is picked: the keyboard goes with it.
+  React.useEffect(() => {
+    if (document.activeElement === document.body && navigator.userActivation?.hasBeenActive === true) {
+      textareaRef.current?.focus();
+    }
+  }, []);
   const serverCommands: readonly CommandInfo[] = [];
   for (const raw of Array.isArray(commands) ? commands : []) {
     const command = readCommandInfo(raw);
@@ -1516,9 +731,10 @@ export function Composer({
         id="composer-text"
         ref={textareaRef}
         className="composer__text"
-        rows={3}
+        rows={1}
         value={text}
-        placeholder="Ask Konsolai…  / commands, @ files, ? shortcuts"
+        placeholder={placeholder}
+        title="/ for commands, @ for files, Enter sends, Shift+Enter makes a new line"
         onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
           setText(event.target.value);
           setPaletteHidden(false);
@@ -1596,15 +812,48 @@ export function Composer({
         disabled={disabled}
       />
       <div className="composer__tools">
-        <label className="field">
-          <span>Model</span>
+        {tools}
+        <label className="composer__pick" title={approvalTooltipFor(approvalMode)} aria-label="Session approval mode">
+          <span className="sr-only">Approval</span>
+          <select
+            value={approvalMode}
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+              onApprovalChange(event.target.value === "all_safe" ? "all_safe" : "ask");
+            }}
+            disabled={disabled}
+          >
+            <option value="ask">Ask</option>
+            <option value="all_safe">Don&apos;t ask</option>
+          </select>
+        </label>
+        {onEffortChange !== undefined ? (
+          <label className="composer__pick" title={effortTooltip(effort ?? DEFAULT_EFFORT)} aria-label="Turn effort">
+            <span className="sr-only">Effort</span>
+            <select
+              value={effort ?? DEFAULT_EFFORT}
+              onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
+                onEffortChange(readEffort(event.target.value));
+              }}
+              disabled={disabled}
+            >
+              {EFFORT_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {effortLabel(preset)} effort
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <span className="composer__spacer" />
+        <label className="composer__pick">
+          <span className="sr-only">Model</span>
           {selectedModel !== null ? (
             <span className="composer__model-status" title={`${modelDisplayName(selectedModel)} · ${modelStatusLabel(selectedModel.status)}`}>
               <span
-                className={cx("status-dot", `status-dot--${selectedModel.status === "up" || selectedModel.status === "online" ? "online" : selectedModel.status}`)}
+                className={cx("status-dot", `status-dot--${modelUp ? "online" : selectedModel.status}`)}
                 aria-hidden="true"
               />
-              <span className="muted">{modelStatusLabel(selectedModel.status)}</span>
+              <span className={modelUp ? "sr-only" : "muted"}>{modelStatusLabel(selectedModel.status)}</span>
               {selectedModel.remote === true ? <IconCloud size={12} /> : null}
             </span>
           ) : null}
@@ -1628,52 +877,23 @@ export function Composer({
             })}
           </select>
         </label>
-        <label
-          className="field"
-          title={approvalTooltipFor(approvalMode)}
-          aria-label="Session approval mode"
-        >
-          <span>Approval</span>
-          <select
-            value={approvalMode}
-            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
-              onApprovalChange(event.target.value === "all_safe" ? "all_safe" : "ask");
-            }}
-            disabled={disabled}
-          >
-            <option value="ask">Ask</option>
-            <option value="all_safe">Don&apos;t ask</option>
-          </select>
-        </label>
-        {onEffortChange !== undefined ? (
-          <label className="field" title={effortTooltip(effort ?? DEFAULT_EFFORT)} aria-label="Turn effort">
-            <span>Effort</span>
-            <select
-              value={effort ?? DEFAULT_EFFORT}
-              onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
-                onEffortChange(readEffort(event.target.value));
-              }}
-              disabled={disabled}
-            >
-              {EFFORT_PRESETS.map((preset) => (
-                <option key={preset} value={preset}>
-                  {effortLabel(preset)}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        <span className="composer__spacer" />
-        <span className="composer__hint">
-          <kbd className="kbd">Enter</kbd> send · <kbd className="kbd">Shift+Enter</kbd> newline
-        </span>
         {active ? (
-          <button type="button" className="button button--danger" onClick={onStop} disabled={stopping} aria-busy={stopping}>
-            <IconStop /> {stopping ? "Stopping…" : "Stop"}
+          <button
+            type="button"
+            className="composer__send composer__send--stop"
+            aria-label={stopping ? "Stopping…" : "Stop"}
+            title={stopping ? "Stopping…" : "Stop"}
+            onClick={onStop}
+            disabled={stopping}
+            aria-busy={stopping}
+          >
+            <IconStop />
           </button>
         ) : (
-          <button type="button" className="button button--primary" disabled={!canSend} onClick={submit}>
-            <IconSend /> Send
+          <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={!canSend} onClick={submit}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+            </svg>
           </button>
         )}
       </div>
@@ -1740,11 +960,20 @@ export function ChatView({
   mentionWorkspace,
   listMentions,
   onOpenMention,
+  flow = null,
+  flowSaving = false,
+  onFlowChange,
+  recent = [],
+  onOpenSession,
+  pageUndo = null,
+  undoNote = "",
+  onUndo,
 }: ChatViewProps): React.ReactElement {
   const scroller = React.useRef<HTMLDivElement | null>(null);
   // 0.7.1: follow new content while the reader is at the bottom; scrolling up
   // stops following and shows "Jump to latest"; sending always re-sticks.
   const stickToBottom = React.useRef(true);
+  const [starter, setStarter] = React.useState<ComposerDraft>({ text: "", nonce: 0 });
   const [atBottom, setAtBottom] = React.useState(true);
   const clock = typeof now === "number" && Number.isFinite(now) ? now : live?.nowMs ?? Date.now();
   // A running turn always has a live state (the page passes it; a bare
@@ -1803,12 +1032,29 @@ export function ChatView({
     live?.question?.question_id ?? "",
     safeArray(commandRuns).length,
   ].join("|");
-  React.useEffect(() => {
+  const lastTop = React.useRef(0);
+  const toBottom = (): void => {
     const node = scroller.current;
-    if (node !== null && stickToBottom.current) {
+    if (node !== null) {
       node.scrollTop = node.scrollHeight;
+      lastTop.current = node.scrollTop;
+    }
+  };
+  React.useEffect(() => {
+    if (stickToBottom.current) {
+      toBottom();
     }
   }, [followKey]);
+  // A question takes the place of the box, and the focus that nothing else has.
+  const askDock = React.useRef<HTMLDivElement>(null);
+  const composerDock = React.useRef<HTMLDivElement>(null);
+  const askedId = live?.question !== null && live?.question !== undefined && live.question.kind !== "check_running" ? live.question.question_id : "";
+  React.useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (askedId.length > 0 && (active === null || active === document.body || composerDock.current?.contains(active) === true)) {
+      askDock.current?.focus({ preventScroll: true });
+    }
+  }, [askedId]);
   // Any change inside the log (a Work card collapsing at the end of a turn,
   // the run summary appearing, a streamed line) keeps a reader who is at the
   // bottom there; those changes do not always re-render ChatView itself.
@@ -1820,31 +1066,45 @@ export function ChatView({
     }
     const observer = new MutationObserver(() => {
       if (stickToBottom.current) {
-        node.scrollTop = node.scrollHeight;
+        toBottom();
       }
     });
     observer.observe(node, { childList: true, subtree: true, characterData: true });
+    // The log gets lower when a question opens under it.
+    const sizes =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            if (stickToBottom.current) {
+              toBottom();
+            }
+          });
+    sizes?.observe(node);
     return () => {
       observer.disconnect();
+      sizes?.disconnect();
     };
   }, [hasLog]);
   // A newly opened session starts at its latest turn.
   const sessionId = session !== null ? safeText(session.id) : "";
+  // The chosen model stays while a new session gets its id with the first message.
+  const [chosen, setChosen] = React.useState<{ readonly model: string; readonly session: string } | null>(null);
+  const carried = chosen !== null && chosen.session === DRAFT_ID && turnActive;
+  const chosenModel = chosen !== null && (chosen.session === sessionId || carried) ? chosen.model : null;
+  React.useEffect(() => {
+    if (carried && sessionId !== DRAFT_ID) {
+      setChosen((previous) => (previous === null ? null : { ...previous, session: sessionId }));
+    }
+  }, [carried, sessionId]);
   React.useEffect(() => {
     stickToBottom.current = true;
     setAtBottom(true);
-    const node = scroller.current;
-    if (node !== null) {
-      node.scrollTop = node.scrollHeight;
-    }
+    toBottom();
   }, [sessionId, loading]);
   const jumpToLatest = (): void => {
     stickToBottom.current = true;
     setAtBottom(true);
-    const node = scroller.current;
-    if (node !== null) {
-      node.scrollTop = node.scrollHeight;
-    }
+    toBottom();
   };
 
   if (loading) {
@@ -1880,7 +1140,6 @@ export function ChatView({
     );
   }
 
-  const title = safeText(session.title).trim().length > 0 ? safeText(session.title) : "Untitled session";
   const copyValue = (value: string): void => {
     void copyText(value);
   };
@@ -1900,75 +1159,134 @@ export function ChatView({
 
   // 0.7.1: a decided plan and answered questions lead the Work card (they
   // shaped the work below them); a pending question or plan follows the rows.
+  const asked = live?.question ?? question;
+  const pendingQuestion = asked !== null && shouldRenderQuestion(asked.kind, approvalMode) ? asked : null;
   const liveCards = (): { readonly leading: React.ReactNode[]; readonly trailing: React.ReactNode[] } => {
     const leading: React.ReactNode[] = [];
-    const nodes: React.ReactNode[] = [];
-    const pendingQuestion = live?.question ?? question;
+    const trailing: React.ReactNode[] = [];
     // A20: an approved plan card already says the plan was approved; the
     // "You answered: Yes" line for that same question would say it twice.
     const approvedPlanShown = (kind: string): boolean =>
       kind === "plan_approval" && planApproved && plan !== null && shouldRenderPlanCard(approvalMode);
+    const addPlan = (item: PlanData, key: string): void => {
+      // The plan the open question asks about is always on the page.
+      const asks = questionUsesPlan(pendingQuestion, item);
+      if (!asks && !shouldRenderPlanCard(approvalMode)) {
+        return;
+      }
+      if (planApproved && !asks) {
+        leading.push(<PlanApprovedCard key={key} plan={item} />);
+      } else {
+        trailing.push(<PlanCard key={key} plan={item} {...(asks ? { detail: safeText(pendingQuestion?.detail) } : {})} />);
+      }
+    };
+    const addAnswered = (item: AnsweredQuestionView, key: string): void => {
+      if (shouldRenderAnsweredQuestion(item.question.kind, approvalMode) && !approvedPlanShown(item.question.kind)) {
+        leading.push(<AnsweredQuestionCard key={key} item={{ question: item.question, label: item.label }} />);
+      }
+    };
     liveItems.forEach((item, index) => {
       if (item.kind === "plan") {
-        // A20: the pending approval card carries the plan; the plan card shows
-        // only when no approval covers it.
-        if (!shouldRenderPlanCard(approvalMode) || questionUsesPlan(pendingQuestion ?? null, item.plan)) {
-          return;
-        }
-        if (planApproved) {
-          leading.push(<PlanApprovedCard key={`plan-${index}`} plan={item.plan} />);
-        } else {
-          nodes.push(<PlanCard key={`plan-${index}`} plan={item.plan} />);
-        }
-        return;
-      }
-      if (item.kind === "question") {
-        if (!shouldRenderQuestion(item.question.kind, approvalMode)) {
-          return;
-        }
-        nodes.push(
-          <QuestionCard
-            key={`question-${item.question.question_id}-${index}`}
-            question={item.question}
-            plan={plan}
-            answering={answering}
-            onAnswer={onAnswer}
-            onCancel={onStop}
-          />,
-        );
-        return;
-      }
-      if (item.kind === "answered") {
-        if (!shouldRenderAnsweredQuestion(item.question.kind, approvalMode) || approvedPlanShown(item.question.kind)) {
-          return;
-        }
-        leading.push(<AnsweredQuestionCard key={`answered-${item.question.question_id}-${index}`} item={{ question: item.question, label: item.label }} />);
+        addPlan(item.plan, `plan-${index}`);
+      } else if (item.kind === "answered") {
+        addAnswered(item, `answered-${item.question.question_id}-${index}`);
       }
     });
     if (liveItems.length === 0) {
-      if (plan !== null && shouldRenderPlanCard(approvalMode) && !questionUsesPlan(question, plan)) {
-        if (planApproved) {
-          leading.push(<PlanApprovedCard key="plan" plan={plan} />);
-        } else {
-          nodes.push(<PlanCard key="plan" plan={plan} />);
-        }
+      if (plan !== null) {
+        addPlan(plan, "plan");
       }
-      if (question !== null && shouldRenderQuestion(question.kind, approvalMode)) {
-        nodes.push(<QuestionCard key="question" question={question} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} />);
-      } else if (
-        answeredQuestion !== null &&
-        shouldRenderAnsweredQuestion(answeredQuestion.question.kind, approvalMode) &&
-        !approvedPlanShown(answeredQuestion.question.kind)
-      ) {
-        leading.push(<AnsweredQuestionCard key="answered" item={answeredQuestion} />);
+      if (pendingQuestion === null && answeredQuestion !== null) {
+        addAnswered(answeredQuestion, "answered");
       }
     }
-    return { leading, trailing: nodes };
+    return { leading, trailing };
   };
   const liveTurnCards = turns.some((turn) => turn.live) ? liveCards() : null;
+  // While a turn waits for an answer the box cannot send, so the question takes its place.
+  const asking = pendingQuestion !== null && pendingQuestion.kind !== "check_running";
+  const isHome = turnViews === undefined && turns.length === 0 && !hasOlder && !turnActive && pendingQuestion === null;
+  const project = basename(safeText(session.cwd)) || basename(workspaceRoot);
+  const extras = (
+    <>
+      <CommandResults runs={safeArray(commandRuns)} {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})} />
+      <NoticeList notices={otherNotices} />
+    </>
+  );
+  const composer = (
+    <Composer
+      bootstrap={bootstrap}
+      models={models ?? bootstrap.models}
+      disabled={composerDisabled ?? turnActive}
+      active={turnActive}
+      stopping={stopping}
+      approvalMode={approvalMode}
+      onApprovalChange={onApprovalChange ?? (() => undefined)}
+      {...(onEffortChange !== undefined ? { onEffortChange, effort: effort ?? DEFAULT_EFFORT } : {})}
+      onSend={(text: string, model: string) => {
+        jumpToLatest();
+        onSend(text, model);
+      }}
+      onStop={onStop}
+      placeholder={isHome ? "What are we fixing today?" : "Ask a follow-up"}
+      chosen={chosenModel}
+      onChoose={(model: string) => {
+        setChosen({ model, session: sessionId });
+      }}
+      starter={starter}
+      tools={
+        <>
+          {isHome && draftWorkspace !== undefined ? (
+            <button
+              type="button"
+              className="composer__folder"
+              title={draftWorkspace.path}
+              aria-label={`New session in ${draftWorkspace.name}, ${draftWorkspace.path}. Change the folder`}
+              disabled={onChangeDraftWorkspace === undefined}
+              onClick={onChangeDraftWorkspace}
+            >
+              <IconFolder size={15} /> <span>{draftWorkspace.name}</span>
+            </button>
+          ) : null}
+          {onFlowChange !== undefined && turnViews === undefined ? <FlowButton flow={flow} saving={flowSaving} onChange={onFlowChange} /> : null}
+        </>
+      }
+      {...(draft !== undefined ? { draft } : {})}
+      {...(mentionWorkspace !== undefined ? { mentionWorkspace } : {})}
+      {...(listMentions !== undefined ? { listMentions } : {})}
+      {...(onOpenMention !== undefined ? { onOpenMention } : {})}
+      {...(commands !== undefined ? { commands } : {})}
+      {...(onRunCommand !== undefined ? { onRunCommand } : {})}
+      {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
+      {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
+    />
+  );
+  const footer = (
+    <StatsFooter stats={stats} session={session} history={history} sandbox={sandbox} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
+  );
+
+  if (isHome) {
+    return (
+      <div className="chat-column chat-column--home">
+        <Home
+          composer={composer}
+          chooser={null}
+          flow={flow}
+          sandboxText={sandbox}
+          recent={recent}
+          onStarter={(text: string) => {
+            setStarter((previous) => ({ text, nonce: previous.nonce + 1 }));
+          }}
+          onOpenSession={onOpenSession ?? (() => undefined)}
+          notes={safeArray(commandRuns).length > 0 || otherNotices.length > 0 ? <div>{extras}</div> : null}
+        />
+        <div className="chat-foot">{footer}</div>
+      </div>
+    );
+  }
 
   return (
-    <div className="chat-column">
+    <div className={cx("chat-column", pendingQuestion !== null && "chat-column--asking")}>
       <div
         className="chat"
         ref={scroller}
@@ -1977,7 +1295,14 @@ export function ChatView({
         aria-label="Conversation"
         onScroll={(event: { readonly currentTarget: HTMLDivElement }) => {
           const node = event.currentTarget;
-          const bottom = shouldStickToBottom(node.scrollTop, node.clientHeight, node.scrollHeight);
+          const bottom =
+            shouldStickToBottom(node.scrollTop, node.clientHeight, node.scrollHeight) ||
+            // Not the reader: a card opened under the log before this event came.
+            (stickToBottom.current && node.scrollTop >= lastTop.current);
+          if (bottom && stickToBottom.current) {
+            toBottom();
+          }
+          lastTop.current = node.scrollTop;
           stickToBottom.current = bottom;
           setAtBottom(bottom);
         }}
@@ -1989,31 +1314,13 @@ export function ChatView({
             </button>
           </div>
         ) : null}
-        {turnViews === undefined && turns.length === 0 ? (
-          <div className="session-intro">
-            <h2>{title}</h2>
-            <p>This session is empty. Ask for an explanation, a change, or a plan.</p>
-            {draftWorkspace !== undefined ? (
-              <p className="session-intro__workspace">
-                <span>
-                  New session in <strong>{draftWorkspace.name}</strong>
-                </span>
-                <code className="session-intro__path">{draftWorkspace.path}</code>
-                {onChangeDraftWorkspace !== undefined ? (
-                  <button type="button" className="button button--ghost button--small" onClick={onChangeDraftWorkspace}>
-                    Change
-                  </button>
-                ) : null}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
         {turnViews !== undefined
           ? turnViews.map((props) => <TurnView key={props.turn.key} {...props} />)
           : turns.map((turn, index) => (
           <TurnView
             key={turn.key}
-            turn={turn}
+            // While a question waits the answer is complete.
+            turn={asking && turn.streaming ? { ...turn, streaming: false } : turn}
             index={index}
             clock={clock}
             agents={agents}
@@ -2035,21 +1342,35 @@ export function ChatView({
             folder={safeText(session.folder)}
             {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
             {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
+            end={
+              turn.running
+                ? null
+                : turnEnd({
+                    flow: turn.flow,
+                    kept: turn.last ? (live?.kept ?? null) : null,
+                    decision: turn.last ? (live?.review?.decision ?? null) : null,
+                    pageUndo: turn.last ? pageUndo : null,
+                    changes: turn.files.length,
+                    project,
+                  })
+            }
+            {...(turn.last && undoNote.length > 0 ? { undoNote } : {})}
+            {...(turn.last && !turnActive
+              ? {
+                  onCommit: () => {
+                    onSend("commit these changes", chosenModel ?? safeText(bootstrap.models[0]?.name));
+                  },
+                  ...(onUndo !== undefined ? { onUndo } : {}),
+                }
+              : {})}
           />
           ))}
         {turnViews === undefined && !turns.some((turn) => turn.live) ? (
-          // A pending question without a live turn (an older server or a
-          // reattach before the replay) is still answerable.
-          <div className="turn-cards">
-            {(() => {
-              // Only what still waits for the user: a decided plan or answer
-              // belongs to its finished turn, which already shows it.
-              return liveCards().trailing;
-            })()}
-          </div>
+          // A plan that waits without a live turn (an older server or a
+          // reattach before the replay). A decided one belongs to its turn.
+          <div className="turn-cards">{liveCards().trailing}</div>
         ) : null}
-        <CommandResults runs={safeArray(commandRuns)} {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})} />
-        <NoticeList notices={otherNotices} />
+        {extras}
       </div>
       {!atBottom ? (
         <button type="button" className="chat__jump" onClick={jumpToLatest}>
@@ -2059,36 +1380,22 @@ export function ChatView({
       {todo !== null ? (
         <TodoPanel view={todo} now={clock} activity={liveState !== undefined && liveState.turn !== null ? activityLine(todo, liveState.activity) : null} />
       ) : null}
-      <Composer
-        bootstrap={bootstrap}
-        models={models ?? bootstrap.models}
-        disabled={composerDisabled ?? turnActive}
-        active={turnActive}
-        stopping={stopping}
-        approvalMode={approvalMode}
-        onApprovalChange={onApprovalChange ?? (() => undefined)}
-        {...(onEffortChange !== undefined ? { onEffortChange, effort: effort ?? DEFAULT_EFFORT } : {})}
-        onSend={(text: string, model: string) => {
-          stickToBottom.current = true;
-          setAtBottom(true);
-          const node = scroller.current;
-          if (node !== null) {
-            node.scrollTop = node.scrollHeight;
-          }
-          onSend(text, model);
-        }}
-        onStop={onStop}
-        {...(draft !== undefined ? { draft } : {})}
-        {...(mentionWorkspace !== undefined ? { mentionWorkspace } : {})}
-        {...(listMentions !== undefined ? { listMentions } : {})}
-        {...(onOpenMention !== undefined ? { onOpenMention } : {})}
-        {...(commands !== undefined ? { commands } : {})}
-        {...(onRunCommand !== undefined ? { onRunCommand } : {})}
-        {...(onTerminalCommand !== undefined ? { onTerminalCommand } : {})}
-        {...(onUnknownCommand !== undefined ? { onUnknownCommand } : {})}
-      />
-      {status !== null ? <StatusBar view={status} {...(onEffortChange !== undefined ? { effort: effort ?? DEFAULT_EFFORT } : {})} /> : null}
-      <StatsFooter stats={stats} session={session} history={history} sandbox={sandbox} outcome={outcome} turnActive={turnActive} liveCounts={liveCounts} />
+      {pendingQuestion !== null ? (
+        <div className="ask-dock" ref={askDock} tabIndex={-1}>
+          <QuestionCard key={pendingQuestion.question_id} question={pendingQuestion} plan={plan} answering={answering} onAnswer={onAnswer} onCancel={onStop} />
+        </div>
+      ) : null}
+      {/* The box stays mounted, so a draft in it is not lost. */}
+      <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
+        {composer}
+      </div>
+      <p className="sr-only" role="status">
+        {pendingQuestion !== null ? waitingText(pendingQuestion) : ""}
+      </p>
+      <div className="chat-foot">
+        {status !== null ? <StatusBar view={status} {...(onEffortChange !== undefined ? { effort: effort ?? DEFAULT_EFFORT } : {})} /> : null}
+        {footer}
+      </div>
     </div>
   );
 }
