@@ -46,18 +46,22 @@ const (
 // boxScratch is the scratch folder in the sandbox.
 const boxScratch = "/tmp/scratch"
 
-const boxDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+// networkRules keep the model from asking for a network that it does not need.
+const networkRules = "Never test whether the network works. " +
+	"A server needs no network when one command starts it, calls it on localhost and stops it. "
+
+const boxDescription = " Commands run in a sandbox without network and without the user's home; localhost has only what the same command started. " + networkRules +
 	"Only changes to files of the approved plan reach the project. Other changed files stay in the sandbox: later run_shell calls see them, " +
 	"read_file and the other tools do not, and the user decides about them when the turn ends. " +
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. " +
 	"To commit, run git as a command of its own."
 
-const tryFirstDescription = " Commands run in a sandbox without network, not even localhost, and without the user's home. " +
+const tryFirstDescription = " Commands run in a sandbox without network and without the user's home; localhost has only what the same command started. " + networkRules +
 	"What they change, and what write_file and edit_file change, waits in the sandbox: every tool sees it, and the user decides about it when the turn ends. " +
 	"If a command cannot work without the network or without something outside the project, set \"needs\"; the user is asked every time. A command with network does not see what waits, except the files you name in \"files\": to add a dependency, name the manifest and the lock file that wait. " +
 	"Git commands that write work only before the first change, as a command of their own."
 
-const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
+const boxNeeds = `"needs":{"type":"string","enum":["network","host"],"description":"Only when the command cannot work without it. network: internet or localhost. host: files, services or keys outside the project. The user is asked, so never use it only to try."},"files":{"type":"array","items":{"type":"string"},"description":"Only with needs network: the changed files that wait in the sandbox and that this command must see or change, such as package.json and package-lock.json, or a folder for all below it. The user sees their diffs. An empty list says that it needs none."},`
 
 // place decides where the command runs and what the user must be asked.
 func (t *shellTool) place(a *shellAction, needs string, files []string) error {
@@ -125,6 +129,9 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		more := func(sentence string) {
 			a.ask += " " + sentence
 			a.access.Notes = append(a.access.Notes, sentence)
+		}
+		if text := a.lending.newLocks(); text != "" {
+			more(text)
 		}
 		if a.install = t.plainInstall(a); a.install != nil {
 			more(t.coversInstall(a))
@@ -485,6 +492,9 @@ func (a *shellAction) offlineNote(output string) string {
 	for _, sign := range offlineSigns {
 		if !strings.Contains(low, sign) {
 			continue
+		}
+		if safety.CallsOwnServer(a.cmd) {
+			return "\nnote: this command had no network, but it can call a server that it started itself on localhost. Read the server's output: it can have failed or need more time to start."
 		}
 		if a.box.BoxOnly {
 			return "\nnote: the sandbox has no network, not even localhost."
