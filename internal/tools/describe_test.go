@@ -24,6 +24,7 @@ var describeArgs = map[string]string{
 	"find_files":   `{"glob":"*.txt"}`,
 	"outline":      `{"path":"a.txt"}`,
 	"web_fetch":    `{"url":"https://example.test/"}`,
+	"web_search":   `{"query":"tabs or spaces"}`,
 	"export_doc":   `{"path":"out.html","format":"html"}`,
 	"remember":     `{"fact":"the user likes tabs"}`,
 	"recall":       `{"query":"tabs"}`,
@@ -45,7 +46,7 @@ func describeRegistry(t *testing.T) *Registry {
 		t.Fatal(err)
 	}
 	list := func(context.Context) ([]string, error) { return []string{"a.txt"}, nil }
-	return NewRegistry(g, io.Discard, list, nil, nil)
+	return NewRegistry(g, io.Discard, list, nil, nil, Options{Search: &Search{}})
 }
 
 // withField adds one field to a JSON object of arguments.
