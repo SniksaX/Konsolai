@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 const instructionsCap = 16 * 1024
@@ -63,6 +65,24 @@ func nodeCommands(root string) []string {
 		cmds = append(cmds, "npx tsc --noEmit")
 	}
 	return cmds
+}
+
+// noSource are the first words of files that every project can have before its
+// first line of code.
+var noSource = []string{"readme", "license", "licence", "copying", "konsolai", "agents"}
+
+// HasSource reports whether one of the files is part of a project that somebody
+// began. The usual text files at the top and everything with a dot in front are
+// not.
+func HasSource(files []string) bool {
+	return slices.ContainsFunc(files, func(f string) bool {
+		if strings.HasPrefix(f, ".") || strings.Contains(f, "/.") {
+			return false
+		}
+		name, ext, _ := strings.Cut(strings.ToLower(f), ".")
+		text := ext == "" || ext == "md" || ext == "txt" || ext == "rst"
+		return !text || !slices.Contains(noSource, name)
+	})
 }
 
 func Instructions(root string) (string, error) {
