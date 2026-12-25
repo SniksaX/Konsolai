@@ -400,7 +400,7 @@ test("WEB-32b readability: work rows, answer, code header, file view and reason 
     [".work-row--narration", ""],
     [".work__header", "var(--muted)"],
     [".work__title--warn", "var(--warn)"],
-    [".answer-footer .button", "var(--muted)"],
+    [".message-action", "var(--muted)"],
     [".answer__failure strong", "color-mix(in srgb, var(--bad) 86%, var(--text))"],
     [".code-block__bar", "var(--muted)"],
     [".file-view__path", "var(--text)"],
