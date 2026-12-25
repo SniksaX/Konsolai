@@ -171,7 +171,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
 		req2 := turn.Request{
-			Text: req.Text, Intent: req.Intent, Model: req.Model, Effort: req.Effort, Cwd: cwd, Kind: req.Kind,
+			Text: req.Text, Intent: req.Intent, Model: req.Model, Effort: req.Effort, SubAgents: req.SubAgents, Cwd: cwd, Kind: req.Kind,
 			Plain: true, New: true, UpdateRouting: req.UpdateRouting,
 			// The page supplies the whole conversation: no pasted previous
 			// exchange, no previous-turn routing context and no local-file
@@ -364,8 +364,8 @@ func AgentStarter(o WebStarterOptions) web.AgentTurnFunc {
 	runner := newWebRunner(o)
 	return func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
 		profile := o.Profile
-		if !profile.AgentsOn() {
-			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: "agents are disabled in this profile"}
+		if profile.AgentsMode() == config.AgentsOff {
+			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: "sub-agents are off; turn them on in Settings"}
 		}
 		if budget := profile.AgentsTokenBudget(); budget > 0 && req.Run.TokensIn+req.Run.TokensOut >= budget {
 			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusConflict, Code: "conflict", Message: "agent budget exhausted"}
