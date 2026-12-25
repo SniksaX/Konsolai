@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/result"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
@@ -37,13 +38,17 @@ func historyData(ctx context.Context, env *Env, args []string) (result.Result, e
 		if it.Other {
 			cwdStyle = result.StyleMuted
 		}
+		folder := orDash(it.CWD)
+		if it.Chat {
+			folder = store.KindChat
+		}
 		rows[i] = []result.Cell{
 			{Text: strconv.Itoa(i + 1)},
 			{Text: ageLabel(it.Age), Style: result.StyleMuted},
 			{Text: orDash(it.Mode), Style: result.StyleAccent},
 			{Text: orDash(it.Status), Style: historyStatusStyle(it.Status)},
 			{Text: clipTitle(it.Title)},
-			{Text: orDash(it.CWD), Style: cwdStyle},
+			{Text: folder, Style: cwdStyle},
 		}
 	}
 	columns := []result.Column{{Align: result.AlignRight}, {}, {}, {}, {}, {}}
