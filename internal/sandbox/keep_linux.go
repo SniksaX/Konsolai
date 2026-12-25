@@ -456,6 +456,13 @@ func (l *layer) Leftovers(ctx context.Context) ([]Entry, Packages, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	var plain []string
+	for _, e := range out {
+		if e.Kind == Added && !e.Never && !e.RunsCode && !e.Install && !e.Other {
+			plain = append(plain, e.Path)
+		}
+	}
+	sorted.Built = l.builtFrom(plain)
 	return out, sorted.Packages, nil
 }
 
