@@ -27,14 +27,17 @@ export function contextPercent(context: { readonly used: number; readonly window
 }
 
 /** placeholderFor says what the box takes now; a box that cannot send says so. */
-export function placeholderFor(state: { readonly home: boolean; readonly active: boolean; readonly disabled: boolean }): string {
+export function placeholderFor(state: { readonly home: boolean; readonly chat?: boolean; readonly active: boolean; readonly disabled: boolean }): string {
   if (state.disabled) {
     return state.active ? "You can write again when this turn ends" : "You cannot write here now";
   }
   if (state.active) {
     return "Add something for the next step";
   }
-  return state.home ? "Describe it" : "Ask a follow-up";
+  if (!state.home) {
+    return "Ask a follow-up";
+  }
+  return state.chat === true ? "Ask anything. No folder needed." : "Describe it, or paste a screenshot";
 }
 
 export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { auto: "Auto", try_first: "Try first", plan_first: "Plan first" };
