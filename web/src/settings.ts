@@ -6,6 +6,7 @@
 import type {
   AboutResponse,
   ConfigKey,
+  ConfigModel,
   ConfigModelsResponse,
   ConfigResponse,
   ConfigSection,
@@ -432,12 +433,48 @@ export function readErrorMessage(value: unknown): string {
   return text.length > 400 ? `${text.slice(0, 399)}…` : text;
 }
 
-/** modelFieldDraft builds the editable model draft of one card. */
-export function modelFieldDraft(model: { readonly model: string; readonly endpoint: string } | null | undefined): {
+/** The editable fields of one model card. The prices are the text of their fields. */
+export interface ModelFieldDraft {
   readonly model: string;
   readonly endpoint: string;
-} {
-  return { model: readTrimmed(model?.model ?? ""), endpoint: readTrimmed(model?.endpoint ?? "") };
+  readonly price_in: string;
+  readonly price_cached: string;
+  readonly price_out: string;
+}
+
+/** modelFieldDraft builds the editable model draft of one card. */
+export function modelFieldDraft(model: Partial<ConfigModel> | null | undefined): ModelFieldDraft {
+  const price = (value: number | undefined): string => (value === undefined ? "" : String(value));
+  return {
+    model: readTrimmed(model?.model ?? ""),
+    endpoint: readTrimmed(model?.endpoint ?? ""),
+    price_in: price(model?.price_in),
+    price_cached: price(model?.price_cached),
+    price_out: price(model?.price_out),
+  };
+}
+
+/** priceProblem checks one price field: empty, or a number that is not below 0. */
+export function priceProblem(text: string): string | null {
+  const value = parseNumberDraft(text);
+  return text.trim().length === 0 || (value !== null && value >= 0) ? null : "A price is a number, 0 or more";
+}
+
+/**
+ * modelFromDraft puts the fields of a card into its model. An empty price_in or
+ * price_out is 0, no price. An empty price_cached is not set, and 0 is a price.
+ */
+export function modelFromDraft(model: ConfigModel, draft: ModelFieldDraft): ConfigModel {
+  const price = (text: string, saved: number | undefined, empty: number | undefined): number | undefined =>
+    priceProblem(text) !== null ? saved : (parseNumberDraft(text) ?? empty);
+  return {
+    ...model,
+    model: draft.model,
+    endpoint: draft.endpoint,
+    price_in: price(draft.price_in, model.price_in, model.price_in === undefined ? undefined : 0),
+    price_cached: price(draft.price_cached, model.price_cached, undefined),
+    price_out: price(draft.price_out, model.price_out, model.price_out === undefined ? undefined : 0),
+  };
 }
 
 /** addModelProblem validates the "Add a model" form. */
