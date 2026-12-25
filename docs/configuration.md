@@ -87,7 +87,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | sticky_slots | auto \| on \| off | llm.sticky_slots |
 | sandbox | auto \| off | safety.sandbox |
 | approve | ask \| in_plan \| all_safe | agent.approve |
-| flow | plan_first \| try_first | agent.flow |
+| flow | try_first \| plan_first | agent.flow |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -224,16 +224,16 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 `/doctor` and `/status` show the state, and `/doctor` prints the fix. A project folder that is, or contains, your home folder cannot be sandboxed: start Konsolai in a folder of its own. While there is no sandbox, the welcome, the footer and a line on stderr before a one-shot run say so. In a container the text is `container, no inner sandbox`: the container is then the only wall. What the sandbox does and does not protect is in [safety.md](safety.md).
 
-## Plan first or work first
+## Work first or plan first
 
-`agent.flow` decides when you are asked. `/set flow try_first` is the short form.
+`agent.flow` decides when you are asked. The default is `try_first`; `/set flow plan_first` goes back to a plan before every change.
 
 | Value | Meaning |
 |---|---|
-| `plan_first` (default) | The model proposes a plan where one is required, and you approve it before anything changes. |
-| `try_first` | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
+| `try_first` (default) | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
+| `plan_first` | The model proposes a plan where one is required, and you approve it before anything changes. |
 
-`try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first and one line says why. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
+`try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first. One line says why; with the default flow it is left out without a sandbox, with `--yes` and when nobody can answer. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
 
 Every act and build turn stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared:
 
