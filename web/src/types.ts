@@ -30,6 +30,8 @@ export interface StatusModel {
 export interface StatusResponse {
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** The check has answered and commands run in the sandbox. */
+  readonly sandbox_on?: boolean;
   readonly models: readonly StatusModel[];
 }
 
@@ -64,6 +66,8 @@ export interface Bootstrap {
   readonly store_warning?: string;
   /** The badge text when shell commands run without the sandbox; absent otherwise. */
   readonly sandbox?: string;
+  /** The check has answered and commands run in the sandbox. */
+  readonly sandbox_on?: boolean;
   /** True while no config file exists: the page offers the first-run setup. */
   readonly setup_needed?: boolean;
 }
@@ -151,6 +155,21 @@ export interface TurnStatsDetail {
   readonly cache_prompt_tokens?: number;
   readonly generation_ms?: number;
   readonly generation_tokens?: number;
+  /** How an act or build turn ended; absent when the server does not know it. */
+  readonly flow?: TurnFlow;
+}
+
+/** The stored end of a turn: which flow it used and what became of its files. */
+export interface TurnFlow {
+  readonly flow: "try_first" | "plan_first";
+  /** kept, dropped, stopped, no changes, finished, not finished. */
+  readonly outcome: string;
+  /** The files that were kept; only a try-first turn has it. */
+  readonly kept?: number;
+  readonly check?: string;
+  readonly steps?: number;
+  /** Files were kept and all of them were taken back since. */
+  readonly undone?: boolean;
 }
 
 export interface SessionAction {
@@ -379,7 +398,11 @@ export type Decision =
   // The keep_files question of a turn that worked first: go on with what the
   // user typed, or as before.
   | "change"
-  | "continue";
+  | "continue"
+  // A check that failed because a service on this machine does not answer.
+  | "Start it and retry"
+  | "Continue without this check"
+  | "Stop";
 
 export interface QuestionChoice {
   readonly label: string;
@@ -597,6 +620,10 @@ export interface PlanData {
   readonly commands?: readonly string[];
   readonly mcp_tools?: readonly string[];
   readonly absolute_paths?: readonly string[];
+  /** The files that run code later: each of them asks again. */
+  readonly later?: readonly string[];
+  /** The commands run in the sandbox. */
+  readonly sealed?: boolean;
 }
 
 export interface PlanShownData {
@@ -663,9 +690,25 @@ export interface StatsReadyData {
 
 export type NoticeLevel = "info" | "warn" | "error" | "muted";
 
+/** What a yes at the end of a turn kept. */
+export interface KeptData {
+  /** Names it, such as "3 files" and "35 packages". */
+  readonly size: readonly string[];
+  /** The project is a git repository. */
+  readonly commit: boolean;
+  /** An undo can take it back. */
+  readonly undo: boolean;
+}
+
 export interface NoticeData {
   readonly level: NoticeLevel;
   readonly text: string;
+  readonly kept?: KeptData;
+}
+
+/** Says whether the turn works in a sealed copy and asks at the end. */
+export interface TurnFlowData {
+  readonly try_first: boolean;
 }
 
 export interface TurnEndedData {
@@ -726,6 +769,8 @@ export interface ActiveTurn {
   /** v0.8.3: the approved plan and its reported steps, for the to-do panel. */
   readonly plan?: { readonly summary: string; readonly steps: readonly string[] };
   readonly plan_progress?: readonly ActivePlanStep[];
+  /** The turn works in a sealed copy and asks at the end. Absent until known. */
+  readonly try_first?: boolean;
 }
 
 /** v0.8 R13: the model call phase of one running turn. */
@@ -796,10 +841,11 @@ export type WireEventType =
   | "reasoning_delta"
   | "plan_progress";
 
-export type StreamEventType = WireEventType | "question" | "question_ended" | "context_reset" | "stream_closed";
+export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
 
 export interface StreamEventMap {
   readonly turn_started: TurnStartedData;
+  readonly turn_flow: TurnFlowData;
   readonly busy: BusyData;
   readonly text_delta: TextDeltaData;
   readonly answer_ended: AnswerEndedData;
