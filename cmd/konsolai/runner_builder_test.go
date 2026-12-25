@@ -26,7 +26,7 @@ func TestEntriesUseTheRunnerBuilder(t *testing.T) {
 func TestEntriesPassTheSandbox(t *testing.T) {
 	for file, want := range map[string][]string{
 		"main.go":    {"engine := sandbox.New(", "Sandbox:     engine,", "env.Sandbox = sandboxInfo", "sandboxInfo.Notice("},
-		"web_cmd.go": {"engine := sandbox.New(", "Sandbox: engine,", "Sandbox: sandboxInfo,", "Sandbox: sandboxInfo.Label,"},
+		"web_cmd.go": {"engine := sandbox.New(", "Sandbox: engine,", "Sandbox: sandboxInfo,", "Sandbox:   sandboxInfo.Label,", "SandboxOn: sandboxInfo.On,"},
 		// One set of options starts turns and agent follow-ups.
 		"web_core.go": {"app.WebStarter(o)", "app.AgentStarter(o)"},
 	} {
