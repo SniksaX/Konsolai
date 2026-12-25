@@ -388,6 +388,8 @@ test("the recorded rename list renders the renamed session in the sidebar", () =
   assert.doesNotThrow(() => {
     html = renderToString(
       React.createElement(Sidebar, {
+        side: "code",
+        onSide: () => undefined,
         projects,
         selectedId: null,
         search: "",
@@ -412,6 +414,8 @@ test("the recorded delete leaves no deleted session in the sidebar", () => {
   const projects = (record(last?.body)["projects"] ?? []) as ProjectGroup[];
   const html = renderToString(
     React.createElement(Sidebar, {
+      side: "code",
+      onSide: () => undefined,
       projects,
       selectedId: null,
       search: "",
