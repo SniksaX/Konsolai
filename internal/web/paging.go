@@ -169,13 +169,17 @@ func pageActionRows(acts []store.ActionRow, workspace string) []actionJSON {
 		if a.StartedAt != nil && !a.StartedAt.IsZero() {
 			startedAt = a.StartedAt.UTC().Format(time.RFC3339)
 		}
-		out = append(out, actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
+		row := actionJSON{Seq: a.Seq, Tool: a.Tool, Kind: a.Kind,
 			Decision: a.Decision, IsError: a.IsError, Blocked: blocked, Denied: denied, Waiting: waiting,
 			Timeout: timeout, TimedOut: timeout, Reason: reason,
 			Output: output, ExitCode: exitCode, Command: actionCommand(a, workspace), DurationMS: a.DurationMS,
 			OutputTruncated: truncated, OutputBytes: total,
 			CallID: a.ToolCallID, Target: view.Target, Path: view.Path, StartedAt: startedAt,
-			Description: tools.DescriptionOf(string(a.Args)), Cwd: shellCwd(a.Tool, a.Args)})
+			Description: tools.DescriptionOf(string(a.Args)), Cwd: shellCwd(a.Tool, a.Args), Place: a.Place}
+		if added, removed, ok := tools.EditLines(a.Tool, a.Args, a.Meta); ok && !a.IsError {
+			row.Added, row.Removed = &added, &removed
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -243,6 +247,9 @@ func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, r
 	}
 	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
 		return false, false, false, true, strings.TrimSpace(a.Meta)
+	}
+	if a.Meta == store.StoppedMeta && a.IsError {
+		return false, false, false, false, a.Meta
 	}
 	return false, false, false, false, ""
 }
