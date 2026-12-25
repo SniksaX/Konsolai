@@ -70,7 +70,7 @@ func pictureRunner(t *testing.T, vision bool) (*Runner, *pictureServer, *bytes.B
 		"seer": {Endpoint: srv.URL + "/v1", Model: "deepseek-flash"},
 	}
 	c.Roles.Main, c.Roles.Fast = "box", ""
-	c.Agents.Enabled = false // not about scouts, and the server counts requests
+	c.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	r := testRunner(t, llm.New(srv.URL+"/v1", "m"), autoConfirm{})
 	r.Profile = c
 	var errB bytes.Buffer
@@ -135,6 +135,36 @@ func TestMentionedPictureGoesToTheModel(t *testing.T) {
 	if got := strings.Join(srv.take(), ""); strings.Contains(got, encoded) || strings.Contains(got, agent.PictureRule) ||
 		!strings.Contains(got, "[picture: shot.png, 4x3; this model cannot read pictures]") {
 		t.Errorf("model without vision: %.2000s", got)
+	}
+}
+
+// A picture from a folder loses what it says besides the pixels before it is stored
+// or sent. One that cannot be cleaned stops the message.
+func TestMentionedPictureIsCleaned(t *testing.T) {
+	r, srv, errB, cwd := pictureRunner(t, true)
+	r.Mem = memory.NewGuardService(session.NewMemory(session.MemoryOptions{}), nil)
+	plain := testPNG(t, 4, 3)
+	writeFile(t, cwd, "shot.png", append(bytes.Clone(plain), "taken at home"...))
+	res := r.RunTurn(context.Background(), Request{Text: "what is in @shot.png", Cwd: cwd, New: true, KeepOpen: true})
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d: %s", res.ExitCode, errB)
+	}
+	if sent := strings.Join(srv.take(), ""); !strings.Contains(sent, `base64,`+base64.StdEncoding.EncodeToString(plain)+`"`) {
+		t.Errorf("the model got %.2000s", sent)
+	}
+	info, err := pictures.Check("shot.png", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := pictures.Read(res.SessionID, info.Hash); err != nil || !bytes.Equal(kept, plain) {
+		t.Errorf("file: %d bytes, %v", len(kept), err)
+	}
+	writeFile(t, cwd, "cut.png", plain[:50])
+	if res := r.RunTurn(context.Background(), Request{Text: "look at @cut.png", Cwd: cwd, New: true}); res.ExitCode != 2 || !strings.Contains(errB.String(), "cut.png: "+pictures.ErrClean.Error()) {
+		t.Errorf("exit %d: %q", res.ExitCode, errB)
+	}
+	if sent := srv.take(); len(sent) != 0 {
+		t.Errorf("%d requests", len(sent))
 	}
 }
 
