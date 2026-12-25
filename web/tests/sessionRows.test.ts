@@ -1,10 +1,10 @@
 // The rows of the sidebar without markup: who stands under "Now", in which
-// order, with which mark and words.
+// order, with which mark and words, and where a long title ends.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { nowRows, runningText, sessionMark } from "../src/sessionRows.ts";
+import { cutTitle, nowRows, sessionMark } from "../src/sessionRows.ts";
 import type { RunningToolView, RunningTurnView } from "../src/turns.ts";
 import type { Question } from "../src/types.ts";
 
@@ -46,48 +46,28 @@ const PROJECTS = [
   { id: "/work/site", name: "site", sessions: [session("d"), session("e")] },
 ];
 
-test("now: waiting sessions first, then running, then the turns that ended here", () => {
-  const rows = nowRows({
-    projects: PROJECTS,
-    views: [view("a"), waits("d", question("plan_approval"))],
-    kept: { e: "Kept, 3 files", b: "Nothing kept" },
-  });
+test("now: waiting sessions first, then running, and no other", () => {
+  const rows = nowRows({ projects: PROJECTS, views: [view("a"), waits("d", question("plan_approval"))] });
   assert.deepEqual(
     rows.map((row) => [row.sessionId, row.kind, row.mark, row.text, row.folder, row.turnId]),
     [
-      ["d", "waiting", "warn", "Plan ready for you", "site", "turn-d"],
-      ["a", "running", "run", "Thinking", "The shop", "turn-a"],
-      ["e", "kept", "ok", "Kept, 3 files", "site", null],
-      ["b", "kept", "dot", "Nothing kept", "The shop", null],
+      ["d", "waiting", "warn", "Asks about the plan", "site", "turn-d"],
+      ["a", "running", "run", "Working", "The shop", "turn-a"],
     ],
   );
+  assert.deepEqual(nowRows({ projects: PROJECTS, views: [] }), []);
 });
 
-test("now: a session has one row, and a new turn replaces the end of the last one", () => {
-  const rows = nowRows({ projects: PROJECTS, views: [view("a"), view("a")], runningIds: new Set(["a"]), kept: { a: "Kept, 1 file" } });
+test("now: a session has one row", () => {
+  const rows = nowRows({ projects: PROJECTS, views: [view("a"), view("a")], runningIds: new Set(["a"]) });
   assert.deepEqual(rows.map((row) => [row.sessionId, row.kind]), [["a", "running"]]);
 });
 
-test("now: nothing runs, nothing ended", () => {
-  assert.deepEqual(nowRows({ projects: PROJECTS, views: [] }), []);
-  assert.deepEqual(nowRows({ projects: PROJECTS, views: [], kept: { a: " ", gone: "Kept, 1 file" } }), []);
-});
-
-test("now: what a session waits for, with and without the facts of the server", () => {
-  const file = (path: string) => ({ path, kind: "new" as const, added: 1, removed: 0 });
-  const review = { added: 1, removed: 0, packages: 0 };
+test("now: what a session waits for", () => {
   const cases: readonly (readonly [Question | null, string])[] = [
-    [question("keep_files", { review: { ...review, files: [file("a"), file("b"), file("c")] } }), "3 files wait for your yes"],
-    [question("keep_files", { review: { ...review, files: [file("a")] } }), "1 file waits for your yes"],
-    [question("keep_files", { review: { ...review, packages: 2 } }), "2 packages wait for your yes"],
-    [question("keep_files"), "Changes wait for your yes"],
+    [question("keep_files"), "Waits for your yes"],
     [question("host_command", { access: { command: "npm i", network: true } }), "Asks for the network"],
-    [question("host_command", { access: { command: "npm i", network: true, host: true } }), "Asks to run a command outside the sandbox"],
-    [question("host_command"), "Asks about a command"],
-    [question("plan_approval"), "Plan ready for you"],
-    [question("clarify"), "Asks what you mean"],
-    [question("sensitive_write", { title: "Write .env?\nIt has keys" }), "Write .env? It has keys"],
-    [question("sensitive_write"), "Waits for your answer"],
+    [question("plan_approval"), "Asks about the plan"],
     [null, "Waits for your answer"],
   ];
   for (const [asked, text] of cases) {
@@ -97,23 +77,25 @@ test("now: what a session waits for, with and without the facts of the server", 
   }
 });
 
-test("now: what a running turn does", () => {
-  assert.equal(runningText(view("a", { tools: [tool("run: make lint"), tool("read a.go")] })), "Running make lint");
-  assert.equal(runningText(view("a", { tools: [tool("write a.go\n  (3 B)")] })), "Running write a.go (3 B)");
-  assert.equal(runningText(view("a", { tools: [tool("", "read_file")] })), "Running read_file");
-  assert.equal(runningText(view("a", { phase: "waiting_first_token" })), "Waiting for the first token");
-  assert.equal(runningText(view("a", { phase: "streaming" })), "Streaming");
-  assert.equal(runningText(view("a", { phase: "some_new_phase" })), "Some new phase");
-  assert.equal(runningText(view("a", { phase: "" })), "Running");
+test("now: a running turn says Working, whatever it does", () => {
+  const busy = [
+    view("a", { tools: [tool("run: make lint"), tool("read a.go")] }),
+    view("a", { phase: "waiting_first_token" }),
+    // The check that runs by itself waits for nobody.
+    view("a", { pendingQuestion: question("check_running", { title: "Checking the result again" }) }),
+  ];
+  for (const running of busy) {
+    const [row] = nowRows({ projects: PROJECTS, views: [running] });
+    assert.deepEqual([row?.kind, row?.text, row?.stopping], ["running", "Working", false]);
+  }
 });
 
-test("now: the check that runs by itself waits for nobody", () => {
-  const [row] = nowRows({
-    projects: PROJECTS,
-    views: [view("a", { pendingQuestion: question("check_running", { title: "Checking the result again" }) })],
-  });
-  assert.equal(row?.kind, "running");
-  assert.equal(row?.text, "Checking the result again");
+test("now: a turn that stops says so, and asks for nothing more", () => {
+  const rows = nowRows({ projects: PROJECTS, views: [view("a", { stopping: true }), { ...waits("d", question("keep_files")), stopping: true }] });
+  assert.deepEqual(rows.map((row) => [row.sessionId, row.kind, row.text, row.stopping]), [
+    ["a", "running", "Stopping", true],
+    ["d", "running", "Stopping", true],
+  ]);
 });
 
 test("now: a turn whose session is not in the list keeps a row, but not in a search", () => {
@@ -141,11 +123,28 @@ test("now: a running session that is not stored shows its first message", () => 
 
 test("now: a running session without a view has no turn to stop", () => {
   const [row] = nowRows({ projects: PROJECTS, views: [], runningIds: new Set(["a"]) });
-  assert.deepEqual([row?.kind, row?.text, row?.turnId], ["running", "Running", null]);
+  assert.deepEqual([row?.kind, row?.text, row?.turnId], ["running", "Working", null]);
 });
 
 test("a plain row: failed has its own mark", () => {
   assert.equal(sessionMark("failed"), "bad");
   assert.equal(sessionMark("finished"), "dot");
   assert.equal(sessionMark("active"), "dot");
+});
+
+test("a title that does not fit ends after a whole word", () => {
+  const upTo = (length: number) => (text: string): boolean => text.length <= length;
+  assert.equal(cutTitle("Fix the retry", upTo(13)), "Fix the retry");
+  assert.equal(cutTitle("Fix the retry", upTo(12)), "Fix the\u2026");
+  assert.equal(cutTitle("Fix the retry", upTo(7)), "Fix\u2026");
+  // No comma before the ellipsis.
+  assert.equal(cutTitle("Fix the retry, then the timer", upTo(16)), "Fix the retry\u2026");
+  // Not even the first word fits: the style breaks it.
+  assert.equal(cutTitle("internal/web/a_long_path.go is wrong", upTo(10)), "internal/web/a_long_path.go is wrong");
+  assert.equal(cutTitle("oneword", upTo(3)), "oneword");
+  const long = "one two three four five six seven eight nine ten".split(" ");
+  for (let count = 1; count < long.length; count += 1) {
+    const wanted = `${long.slice(0, count).join(" ")}\u2026`;
+    assert.equal(cutTitle(long.join(" "), upTo(wanted.length)), wanted);
+  }
 });
