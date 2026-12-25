@@ -471,7 +471,7 @@ func (l *layer) sortedScan(ctx context.Context) (*sorting, []Entry, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	files = slices.DeleteFunc(sorted.keep(files), func(e Entry) bool { return hasString(l.plan, e.Path) })
+	files = slices.DeleteFunc(sorted.keep(ctx, files), func(e Entry) bool { return hasString(l.plan, e.Path) })
 	all, err := l.wholeFolders(ctx, files)
 	if err != nil {
 		return nil, nil, err
