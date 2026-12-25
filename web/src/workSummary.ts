@@ -19,7 +19,7 @@ export interface StepsLine {
   readonly warn: boolean;
 }
 
-const NOT_RUN: ReadonlySet<string> = new Set(["running", "waiting", "blocked", "denied"]);
+const NOT_RUN: ReadonlySet<string> = new Set(["running", "waiting", "blocked", "denied", "not_run"]);
 
 function stepWord(count: number): string {
   return `${count} ${count === 1 ? "step" : "steps"}`;
