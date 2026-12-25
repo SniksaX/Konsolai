@@ -236,7 +236,7 @@ func FriendlyTable() string {
 		{"sticky_slots", "auto | on | off", "llm.sticky_slots"},
 		{"sandbox", "auto | off", "safety.sandbox"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
-		{"flow", "try_first | plan_first", "agent.flow"},
+		{"flow", "auto | try_first | plan_first", "agent.flow"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
 		{"trace", "on | off", "ui.trace"},
 		{"stats", "on | off", "ui.stats"},
