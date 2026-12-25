@@ -49,6 +49,9 @@ const (
 	CheckUnclear = "unclear"
 )
 
+// CheckFailedBefore is what the line of a passed check says about FailedBefore.
+const CheckFailedBefore = "it failed earlier in this turn"
+
 // ReviewCheck is the check of the turn.
 type ReviewCheck struct {
 	Command string `json:"command"`
@@ -62,9 +65,12 @@ type ReviewCheck struct {
 	// that something passed is passed.
 	Result string `json:"result"`
 	// Text says in words how it ended.
-	Text   string `json:"text"`
-	Exit   int    `json:"exit"`
-	Millis int64  `json:"millis,omitempty"`
+	Text string `json:"text"`
+	Exit int    `json:"exit"`
+	// FailedBefore says that the same command failed earlier in this turn. It
+	// is only set on a check that passed.
+	FailedBefore bool  `json:"failed_before,omitempty"`
+	Millis       int64 `json:"millis,omitempty"`
 	// Output holds the last lines, without colors.
 	Output string `json:"output,omitempty"`
 	// Notes are sentences that weaken the result.
