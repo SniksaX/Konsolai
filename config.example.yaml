@@ -183,11 +183,11 @@ defaults:
     remote_roles: ["main", "fast"]   # roles that may point at a remote model
     session_token_cap: 0   # stop remote calls after this many tokens; 0 = off
   agents:
-    enabled: true   # offer read-only scout agents to the main agent
-    max_per_turn: 4   # scouts one turn may start
-    depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)
-    model: ""   # model name scouts use; empty uses the main model
-    token_budget: 100000   # tokens one scout may spend before it must summarize
+    mode: auto   # read-only sub-agents search at the same time: auto (only in a big project) | on | off
+    max_per_turn: 4   # sub-agents one turn may start
+    depth: 1   # fixed at 1: a sub-agent cannot start sub-agents
+    model: ""   # model name sub-agents use; empty uses the main model
+    token_budget: 100000   # tokens one sub-agent may spend before it must summarize
     max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default
   mcp:
     max_inline_tools: 15   # inline MCP tool cap; larger catalogs are listed on demand
