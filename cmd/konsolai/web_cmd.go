@@ -208,17 +208,13 @@ func runWebCommand(args []string) int {
 	// GET /api/status probes the endpoint behind each exposed model name. The
 	// endpoint and key stay in this package; the page only gets the label.
 	statusProbe := func(ctx context.Context, name, model string) llm.ProbeResult {
-		profile := core.Load().profile
-		role := profile.Roles.Main
-		endpoint := profile.MainEndpoint()
-		if strings.EqualFold(strings.TrimSpace(name), "fast") {
-			role = profile.Roles.Fast
-			endpoint = profile.FastEndpoint()
-		} else if m, ok := profile.Models[name]; ok && name != "main" {
-			role, endpoint = name, m.Endpoint
+		profile := configSvc.Snapshot()
+		entry, err := app.ResolvePageModel(profile, name)
+		if err != nil {
+			return llm.ProbeResult{Kind: llm.ProbeUnreachable, Err: err}
 		}
-		c := llm.New(endpoint, model)
-		applyModelOptions(c, profile, role)
+		c := llm.New(profile.Models[entry].Endpoint, model)
+		applyModelOptions(c, profile, entry)
 		c.SetProbeTimeout(profile.ProbeTimeout())
 		c.SetRemoteProbeTimeout(profile.RemoteProbeTimeout())
 		return c.Probe(ctx)
@@ -232,7 +228,7 @@ func runWebCommand(args []string) int {
 	web.ConfigureConfig(web.ConfigWiring{
 		Service: configSvc,
 		Probe: func(ctx context.Context, name string, m config.Model) llm.ProbeResult {
-			profile := core.Load().profile
+			profile := configSvc.Snapshot()
 			c := llm.New(m.Endpoint, m.Model)
 			applyModelOptions(c, profile, name)
 			c.SetProbeTimeout(profile.ProbeTimeout())
@@ -249,7 +245,7 @@ func runWebCommand(args []string) int {
 			Version:     version,
 			History:     history,
 			Approval:    approval,
-			Models:      webModelRows(profile),
+			LiveModels:  func() []web.Model { return app.WebModelRows(configSvc.Snapshot()) },
 			StatusProbe: statusProbe,
 			Commands:    &web.CommandsOptions{Registry: commands.Default(), Env: commandEnv},
 			ProjectID: func(ctx context.Context, dir string) *int64 {
@@ -271,7 +267,7 @@ func runWebCommand(args []string) int {
 				Reload: func(cfg config.Config) []web.Model {
 					mcpRT.UseProfile(cfg)
 					core.Store(build(cfg))
-					return webModelRows(cfg)
+					return app.WebModelRows(cfg)
 				},
 			},
 			Sandbox:   sandboxInfo.Label,
