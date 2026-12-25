@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,7 +266,10 @@ type Config struct {
 	Out            io.Writer
 	MaxSteps       int
 	ThinkingPolicy ThinkingPolicy
-	RequirePlan    bool
+	// Stop is asked before each step. When it says yes, the run ends as at the
+	// step limit: one last call without tools writes the summary.
+	Stop        func() bool
+	RequirePlan bool
 	// Clarify offers ask_clarification before the plan is proposed: the main
 	// agent of an act or build turn only, never a scout or a sub-agent.
 	Clarify     bool
@@ -476,6 +481,8 @@ const (
 // runState holds the flags, counters and slices that the steps of one Run
 // share. Run keeps the control flow; the struct only gives the state a name.
 type runState struct {
+	// searchOff says that the user refused web search, so it is not offered.
+	searchOff bool
 	// clarified is set once ask_clarification asked its one question;
 	// clarifyClosed once a plan was proposed or a mutating call ran (the tool is offered no more).
 	clarified        bool
@@ -695,6 +702,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		if cfg.TryFirst && cfg.WorkLimit > 0 && state.work >= cfg.WorkLimit {
 			return ErrWorkTime
 		}
+		if cfg.Stop != nil && cfg.Stop() {
+			break
+		}
 		if cfg.PendingMessages != nil {
 			for _, text := range cfg.PendingMessages() {
 				if strings.TrimSpace(text) == "" {
@@ -804,6 +814,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		}
 		if planProgressOffered(state) && !planForced && !state.toolsGone && opts.ToolChoice == "" {
 			stepSpecs = append(append([]llm.ToolSpec(nil), stepSpecs...), planProgressSpec())
+		}
+		if state.searchOff {
+			stepSpecs = slices.DeleteFunc(slices.Clone(stepSpecs), func(s llm.ToolSpec) bool { return s.Function.Name == tools.WebSearchName })
 		}
 		_, maxTok, elide, err := cfg.prepCall(msgs, stepSpecs, &state.readSpans, state.seenRead)
 		if err != nil {
@@ -1656,6 +1669,14 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						}
 					}
 				}
+			}
+			if search, ok := action.(*tools.WebSearchAction); ok {
+				answer, err := cfg.askSearch(ctx, search)
+				if err != nil {
+					return err
+				}
+				decision = cmp.Or(answer, decision)
+				state.searchOff = state.searchOff || answer == "rejected"
 			}
 			if !codeRunning {
 				cfg.markBefore(ctx, state, action)
