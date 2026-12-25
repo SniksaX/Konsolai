@@ -256,7 +256,7 @@ func FormatRouter(model string, d time.Duration, effort string) string {
 func shortArgSummary(raw string) string {
 	var m map[string]any
 	if json.Unmarshal([]byte(raw), &m) == nil {
-		for _, k := range []string{"path", "cmd", "summary"} {
+		for _, k := range []string{"path", "cmd", "command", "summary"} {
 			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
 				return s
 			}
