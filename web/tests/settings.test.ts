@@ -355,8 +355,9 @@ test("settings probe chips and model drafts are tolerant", () => {
     price_in: "0.15",
     price_cached: "",
     price_out: "0",
+    vision: undefined,
   });
-  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "" });
+  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "", vision: undefined });
   assert.equal(readModelProbe(null)["x"], undefined);
   assert.deepEqual(readModelProbe({ a: "online", b: "" }), { a: "online" });
 });
@@ -364,7 +365,7 @@ test("settings probe chips and model drafts are tolerant", () => {
 test("settings model prices: an empty cached price is not set, and 0 is a price", () => {
   const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
   const draft = modelFieldDraft(model);
-  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined });
+  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined, vision: undefined });
   assert.equal(modelFromDraft(model, { ...draft, price_cached: "0" }).price_cached, 0);
   assert.equal(modelFromDraft(model, { ...draft, price_cached: " 0.003 " }).price_cached, 0.003);
   assert.equal(modelFromDraft({ ...model, price_cached: 0 }, { ...draft, price_cached: "" }).price_cached, undefined);
