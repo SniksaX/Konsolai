@@ -127,21 +127,31 @@ func TestLookupTurnWithAgentsOffHasNoScout(t *testing.T) {
 	}
 }
 
-// TestEscalatedLookupReturnsTheRefusalToTheModel: an answer turn escalates to
-// lookup, where the model asks for a mutating command. The turn cannot
-// escalate a second time, so the command is refused, the refusal goes back to
-// the model as a tool error and the turn goes on; the command never runs.
-func TestEscalatedLookupReturnsTheRefusalToTheModel(t *testing.T) {
+// TestAnswerToLookupToAct: an answer turn steps up to lookup, where the model
+// asks for something that changes files. That step does not use up the one to
+// act. The attempt itself never runs in the lookup, also for a tool that a lookup
+// does not offer.
+func TestAnswerToLookupToAct(t *testing.T) {
+	for name, attempt := range map[string]llm.Message{
+		"command": matrixCall("s1", "run_shell", `{"cmd":"touch made.txt"}`),
+		"write":   matrixCall("s1", "write_file", `{"path":"made.txt","content":"x"}`),
+		"edit":    matrixCall("s1", "edit_file", `{"path":"made.txt"}`),
+	} {
+		t.Run(name, func(t *testing.T) { answerToAct(t, attempt) })
+	}
+}
+
+func answerToAct(t *testing.T, attempt llm.Message) {
 	dir := t.TempDir()
 	rec := &matrixRecorder{reps: []llm.Message{
 		matrixCall("e1", "escalate", `{"intent":"lookup","reason":"needs the files"}`),
-		matrixCall("s1", "run_shell", `{"cmd":"touch made.txt"}`),
+		attempt,
 		matrixCall("f1", "finish", `{"summary":"looked"}`),
 	}}
 	r := testRunner(t, rec.client(t), autoConfirm{})
 	res := r.RunTurn(context.Background(), Request{Text: "what is in this folder", Intent: "answer", Yes: true, Cwd: dir, New: true})
-	if res.ExitCode != 0 {
-		t.Fatalf("exit %d reason %q", res.ExitCode, res.Reason)
+	if res.ExitCode != 0 || res.Intent != "act" {
+		t.Fatalf("exit %d intent %q reason %q", res.ExitCode, res.Intent, res.Reason)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "made.txt")); err == nil {
 		t.Fatal("the mutating command ran in a lookup turn")
@@ -149,7 +159,7 @@ func TestEscalatedLookupReturnsTheRefusalToTheModel(t *testing.T) {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if len(rec.seen) != 3 {
-		t.Fatalf("%d model requests, want 3 (answer, lookup, lookup after the refusal): %v", len(rec.seen), rec.seen)
+		t.Fatalf("%d model requests, want 3 (answer, lookup, act): %v", len(rec.seen), rec.seen)
 	}
 }
 
