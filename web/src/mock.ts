@@ -363,8 +363,23 @@ export function createMockClient(): WebClient {
     activeTurn = null;
   }
 
+  let app: Record<string, unknown> | null = {
+    id: "app_mock",
+    session_id: seedSession.id,
+    project: "/work/atlas",
+    command: "npm run dev",
+    url: "http://localhost:3000",
+    state: "running",
+    exit_code: null,
+  };
+
   return {
     bootstrap: async (): Promise<Bootstrap> => bootstrap,
+    apps: async (): Promise<unknown> => ({ apps: app === null ? [] : [app] }),
+    stopApp: async (): Promise<void> => {
+      app = null;
+    },
+    appOutput: async (): Promise<unknown> => ({ output: "ready in 300 ms\nlistening on http://localhost:3000\n", truncated: false }),
     status: async (): Promise<StatusResponse> => ({
       models: bootstrap.models.map((model) => ({
         name: model.name,
