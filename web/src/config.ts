@@ -220,6 +220,7 @@ export function readConfigModel(value: unknown): ConfigModel | null {
     roles: readRoleList(record["roles"]),
     price_in: typeof record["price_in"] === "number" ? (readNumber(record["price_in"]) ?? undefined) : undefined,
     price_out: typeof record["price_out"] === "number" ? (readNumber(record["price_out"]) ?? undefined) : undefined,
+    price_cached: typeof record["price_cached"] === "number" ? (readNumber(record["price_cached"]) ?? undefined) : undefined,
     context: typeof record["context"] === "number" ? (readNumber(record["context"]) ?? undefined) : undefined,
   };
 }
@@ -329,6 +330,14 @@ export async function saveModelAndReload(
   if (updater === undefined) {
     throw new Error("This server does not expose model edits.");
   }
-  await updater.call(client, model.name, { roles: model.roles, model: model.model, endpoint: model.endpoint });
+  await updater.call(client, model.name, {
+    roles: model.roles,
+    model: model.model,
+    endpoint: model.endpoint,
+    ...(model.price_in !== undefined ? { price_in: model.price_in } : {}),
+    ...(model.price_out !== undefined ? { price_out: model.price_out } : {}),
+    // null takes the price away; 0 is a price.
+    price_cached: model.price_cached ?? null,
+  });
   return reloadModels(client);
 }
