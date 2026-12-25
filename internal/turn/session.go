@@ -17,6 +17,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
@@ -123,10 +124,7 @@ func CreateSession(ctx context.Context, mem *memory.Guard, prof config.Profile, 
 	if svc == nil {
 		return ""
 	}
-	title := request
-	if utf8.RuneCountInString(title) > 80 {
-		title = string([]rune(title)[:80])
-	}
+	title := session.AutoTitle(request)
 	id, err := svc.CreateSession(ctx, store.NewSession{
 		Profile: prof.Name, ProjectID: projectID, CWD: cwd,
 		Mode: mode, Model: prof.MainModelID(), Title: title,
@@ -451,10 +449,7 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 		}
 	}
 	if mem.Store() == nil && !mem.InMemory() {
-		title := req.Text
-		if utf8.RuneCountInString(title) > 80 {
-			title = string([]rune(title)[:80])
-		}
+		title := session.AutoTitle(req.Text)
 		_ = memory.SaveLast(memory.LastSession{
 			Profile: r.Profile.Name, CWD: cwd, Title: title,
 			Messages: []llm.Message{user, assistant},
