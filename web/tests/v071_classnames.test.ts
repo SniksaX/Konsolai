@@ -84,25 +84,20 @@ function classLiterals(): Map<string, string> {
   return found;
 }
 
-// The page builds these from its data (`stage--${stage.state}` …). They are the
+// The page builds these from its data (`glyph--${name}` …). They are the
 // states with a look of their own: a step is one quiet line, and what is wrong
 // or waits colors the facts beside it, not its verb.
 const DYNAMIC: readonly string[] = [
-  ...["error", "timeout", "blocked", "denied", "rejected", "waiting"].map((status) => `work-row__side--${status}`),
-  ...["network", "host"].map((place) => `work-row__place--${place}`),
-  ...["failed", "cancelled", "warnings", "running"].map((chip) => `work-chip--${chip}`),
-  "work-commands__chip--bad",
+  ...["error", "timeout", "blocked", "denied", "rejected", "waiting", "partial", "failed"].map((status) => `work-row__side--${status}`),
   "work__plan--rejected",
-  ...["done", "now", "you", "bad", "warn", "next"].map((state) => `stage--${state}`),
   ...["bad", "warn"].map((tone) => `card--${tone}`),
   ...["ok", "bad", "warn"].map((tone) => `check--${tone}`),
   ...["bad", "warn"].map((tone) => `fact-list--${tone}`),
-  ...["bad", "warn"].map((tone) => `ran__side--${tone}`),
+  ...["bad", "warn"].map((tone) => `keep-bar--${tone}`),
   ...["ok", "bad", "warn", "run", "sealed"].map((name) => `glyph--${name}`),
   ...["warn", "error"].map((level) => `notice--${level}`),
   ...["done", "failed", "skipped", "not_reported"].map((status) => `todo__item--${status}`),
-  ...["kept", "dropped", "undone"].map((kind) => `turn-end--${kind}`),
-  ...["waiting", "running", "failed", "rest"].map((state) => `home-recent__text--${state}`),
+  ...["dropped", "undone"].map((kind) => `turn-end--${kind}`),
   ...["comment", "keyword", "number", "string", "tag"].map((kind) => `file-view__tok--${kind}`),
 ];
 
@@ -110,23 +105,11 @@ const DYNAMIC: readonly string[] = [
 // is styled (an icon-button, a project row, a settings view) and need no rule
 // of their own. The list is closed: a new class must be styled.
 const UNSTYLED_HOOKS: ReadonlySet<string> = new Set([
-  "stats-footer__reason",
   "chat-column--home",
   "card--question",
   "card--pending",
-  "status-bar__context",
-  "todo__done",
-  "todo__item",
-  "work-row__added",
-  "work-row__meta",
-  "work-row__chip",
-  "work-group__label",
-  "work-group__names",
   "thinking__label",
-  "work-files__badge",
-  "answer-footer__model",
   "answer--streaming",
-  "fact",
   "message",
   "brand-mark__prompt",
   "changes--loading",
@@ -149,12 +132,8 @@ const UNSTYLED_HOOKS: ReadonlySet<string> = new Set([
   "sx-key-row--saved",
   "project__action",
   "session-row__stop",
-  "sidebar__settings",
   "project--nested",
   "project--hidden",
-  "topbar__more-button",
-  "topbar__new",
-  "topbar__panel-toggle",
   "ws-pane--left",
   "ws-pane--right",
   "ws-pane__path",
@@ -172,9 +151,9 @@ function sourceCss(): string {
   return files.map((file) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
 }
 
-test("v071 classnames: the extractor finds the run summary classes", () => {
+test("v071 classnames: the extractor finds the classes of a turn", () => {
   const found = classLiterals();
-  for (const name of ["work-files__row", "work-commands__chip", "answered-line", "card--pending", "file-view__title"]) {
+  for (const name of ["work-row__side", "work__title--warn", "answered-line", "card--pending", "file-view__title"]) {
     assert.ok(found.has(name), `${name} is used by a component`);
   }
   // Compared strings are not classes.
