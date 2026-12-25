@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -36,7 +37,8 @@ func sorted(names ...string) []string {
 func TestRegistryIsExactlyTheReadOnlySet(t *testing.T) {
 	p := newProject(t)
 	cfg := Config{Guard: p.guard}
-	want := sorted("read_file", "list_dir", "find_files", "search", "outline", "run_shell", "web_fetch", "finish")
+	cfg.Options.Search = &tools.Search{}
+	want := sorted("read_file", "list_dir", "find_files", "search", "outline", "run_shell", "web_fetch", "web_search", "finish")
 	if got := specNames(Registry(cfg)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("registry %v\nwant %v", got, want)
 	}
@@ -122,26 +124,30 @@ func TestMutatingShellIsRefusedInsideTheScout(t *testing.T) {
 	}
 }
 
-// F: the token budget stops the run and the summary is marked partial.
+// F: when the token budget is spent, one last call without tools writes the
+// report, and it is marked partial.
 func TestTokenBudgetStopsWithPartialSummary(t *testing.T) {
 	p := newProject(t)
 	f, url := newFakeModel(t, func(in turnOf) llm.Message {
+		if strings.Contains(in.Body, agent.MaxStepsNote) {
+			return llm.Message{Role: llm.RoleAssistant, Content: "main is in cmd, the rest is not read"}
+		}
 		n := len(in.Tools)
 		return toolCalls(call("r"+string(rune('a'+n)), "list_dir", map[string]string{"path": "."}))
 	})
 	cfg := baseConfig(p, url)
-	cfg.Budget = 200 // 120 tokens per call: the third call is refused
+	cfg.Budget = 200 // 120 tokens per call: the third call is the report
 	r := Run(context.Background(), cfg)
 	if r.Status != event.AgentPartial || !r.Partial() {
 		t.Fatalf("status %s err %s", r.Status, r.Err)
 	}
-	if !strings.HasPrefix(r.Summary, PartialPrefix+"token budget reached]") {
+	if !strings.HasPrefix(r.Summary, PartialPrefix+"token budget reached]") || !strings.Contains(r.Summary, "main is in cmd") {
 		t.Fatalf("summary not marked partial: %q", r.Summary)
 	}
-	if f.Calls() != 2 {
-		t.Fatalf("model calls %d, want 2 before the budget stops", f.Calls())
+	if f.Calls() != 3 {
+		t.Fatalf("model calls %d, want 2 and the report", f.Calls())
 	}
-	if r.TokensIn != 200 || r.TokensOut != 40 {
+	if r.TokensIn != 300 || r.TokensOut != 60 {
 		t.Fatalf("tokens %d/%d", r.TokensIn, r.TokensOut)
 	}
 }
