@@ -13,7 +13,7 @@ The request is one argument. `new` closes resumable sessions so the next request
 
 `!ls` runs that line in `bash` in the working directory. `/cmd` toggles shell mode (`exit` or `/cmd` leaves it). Commands from that mode are attached as context on the next model request.
 
-`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment.
+`@path` attaches a file (32 KiB) or a directory outline. `\@path` stays literal. A missing path is left as text. An email address is not an attachment. When the file is a PNG, JPEG, GIF or WebP picture, `@shot.png` attaches the picture itself, for a model that can read pictures (see [configuration.md](configuration.md#models)): up to 6 in a message, 8 MiB each. Konsolai looks at the content, not at the name. An SVG is attached as text. The terminal sends a picture as it is, with the place and camera data of a photo.
 
 A paste of at least `ui.paste_chip_lines` lines (default 11) or `ui.paste_chip_chars` characters (default 1000) is shown as `[pasted #N · L lines]` and expanded before the turn.
 
@@ -29,7 +29,7 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 
 **The start screen** shows the project with its branch and changes, the main model, the sandbox, what is not working (a helper model, the memory, an MCP server) and the recent sessions. Their numbers are those of `/resume`. The version and the counts are in `/status`. `ui.welcome: frame` and `minimal` still draw their own screens.
 
-**The input box** has a rule with one word above the text: what the next request does (`try first`, `plan first`), or the mode you are in (`shell`, `your answer`). Below it stands where you work and which model answers. It adds the effort when that is not medium, `no sandbox`, `main down`, the role when another model than the main one answers, and how full the context is. A notice that comes while you type goes above the box, and your text stays.
+**The input box** has a rule with one word above the text: what the next request does (`auto`, `try first`, `plan first`), or the mode you are in (`shell`, `your answer`). Below it stands where you work and which model answers. It adds the effort when that is not medium, `no sandbox`, `main down`, the role when another model than the main one answers, and how full the context is. A notice that comes while you type goes above the box, and your text stays.
 
 **During a turn** each action is one line: what it does, the command or file, the result and the time. Reads in a row are one line. A command says where it ran when that was not the sandbox: `network` or `outside the sandbox`. A failed command shows the end of its output. The last line says what happens now and that Ctrl+C stops it.
 
@@ -40,6 +40,8 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | Question | Keys |
 | --- | --- |
 | Run this plan? | `y` run it, `a` run it and ask less, `n` reject, `q` stop |
+| Build it like this? (`agent.flow: auto`) | `y` build it, `c` change something, `q` stop |
+| Start this app on your machine? | `y` start it, `n` do not start it |
 | An edit or a command in `plan_first` | `y` yes, `a` yes and ask less, `n` no, `q` stop |
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
@@ -47,9 +49,11 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
-`a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results and what to keep at the end.
+`a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results, starting an app and what to keep at the end.
 
 A command that ended with 0 in the sandbox and has nothing to remark is only counted in "Keep these changes?": its own line stands above. Commands that failed, have a remark or ran elsewhere are listed, at most 12 of each kind.
+
+**Your app.** When a turn made something that you can start, the terminal prints the command after the question. Ask for it ("start it") and the model asks to run it on your machine. The app keeps running while you go on; `/apps` lists the apps with their addresses, and `/apps stop` ends the one of this project. All of them end when Konsolai ends. A one-shot run cannot start an app.
 
 The answer has no panel any more. The keys `ui.answer_panel` and `ui.json_max_lines` are still read, so that an old config file stays valid, but they change nothing.
 
@@ -90,7 +94,7 @@ Exit codes of a one-shot run:
 | 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one. Also: the approved plan names files to change, but nothing was changed |
 | 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it. With `agent.flow: try_first` also: you kept nothing, or left a file out |
 | 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
-| 130 | Interrupted (Ctrl-C), also when you then kept the work so far |
+| 130 | Interrupted (Ctrl-C), also when you then kept the work so far. Also when you stop at the plan of an `auto` turn; then nothing was started |
 
 A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
 
@@ -198,6 +202,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /facts | | List remembered facts |
 | /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the read-only scouts of the last turn |
+| /apps | [action] [id] | List the apps that Konsolai started, or stop one |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |
