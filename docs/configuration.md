@@ -94,7 +94,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | badge | on \| off | ui.badge |
 | language | auto \| en \| fr | language.mode |
 | languages | \<list\> | language.languages |
-| web | on\|off \| results \<n\> | tools.web.enabled, tools.web.results |
+| web | on\|off \| results \<n\> \| search exa\|searxng\|off \| searxng_url \<url\>\|off \| key | tools.web.enabled, tools.web.results, tools.web.search, tools.web.searxng_url |
 | memory | on \| off | memory.enabled |
 | rag | on \| off | rag.enabled |
 | idle | \<minutes\> | memory.session_idle_minutes |
@@ -253,21 +253,21 @@ FROM actions WHERE tool = 'turn_flow' AND args ? 'flow' GROUP BY 1;
 
 ## Scouts
 
-Scouts are read-only child agents the main agent may start with the `scout` tool during a turn, including the read-only steps before a plan (v0.8.0). They are off by default. With `agents.enabled` false the `scout` tool is not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
+Scouts are read-only child agents the main agent may start with the tools `agent_spawn` and `agent_wait` during a turn, including the read-only steps before a plan. They are on by default; `/set agents off` turns them off. A turn with low effort, or a model with a context window below 16384 tokens, gets none. With `agents.enabled` false the tools are not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `agents.enabled` | `false` | Offer the `scout` tool to the main agent. `/set agents on` is the short form. |
-| `agents.max_per_turn` | `3` | Scouts one turn may start. |
+| `agents.enabled` | `true` | Offer the scout tools to the main agent. `/set agents off` is the short form to turn them off. |
+| `agents.max_per_turn` | `4` | Scouts one turn may start. |
 | `agents.depth` | `1` | Fixed at 1: a scout cannot start scouts. Any other value is refused. |
 | `agents.model` | empty (the main model) | Configured model name the scouts use. |
-| `agents.token_budget` | `20000` | Tokens (prompt plus completion) one scout may spend. The budget is checked before each model call; a scout over it stops and returns a summary marked partial, and it can end one call over the budget. |
+| `agents.token_budget` | `100000` | Tokens (prompt plus completion, added up over all its calls) one scout may spend. It is checked before each step. A scout over it writes its report in one last call without tools, marked partial, so it can end two calls over the budget. |
 | `agents.max_parallel` | `0` | Concurrent model requests per endpoint while scouts are enabled. When 0, the limit is the smallest `models.<name>.max_concurrent` among the models on that endpoint, then the server's slot count when `/slots` answers, then 3 for a loopback or private host and 15 for a public one. Two models on one endpoint share one limit. |
 | `llm.sticky_slots` | `auto` | Give each agent its own llama.cpp slot (`id_slot`), the main agent slot 0. `auto` reads `/slots` once per endpoint and sends nothing when it does not answer; `on` always sends a slot within the endpoint limit; `off` never does. |
 
 Since v0.9.0 a scout has a readable, session-unique name from its task (rename it with `/agents rename <id> <name>` or on the web page; the id stays the key), and an effort preset that changes its model usage and available budget: `low` sets thinking off and a smaller step/scout-token budget, `medium` keeps the behaviour above, and `max` turns thinking on and doubles the step and scout-token budgets. The web page shows the agents in a Lead / N agents switcher with one popover row each (status, current step, tokens, elapsed, Stop, inline rename) and one Spawn row per agent in the Trajectory; selecting an agent opens the same chat page as the lead, with that agent's conversation, trajectory, changes and composer. A finished or reloaded agent can be sent a follow-up: it resumes from its stored transcript with the same model, effort, read-only tools and remaining budget, and the lead conversation is not changed. Everything here is off while `agents.enabled` is false.
 
-Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. The values 3 and 20000 were checked on one local server (v0.8); the public host default is not measured. The results are in [performance.md](performance.md).
+Every key applies from the next turn. Since v0.9.0 the limit is per endpoint. `models.<name>.max_concurrent` is deprecated: it still counts when `agents.max_parallel` is unset (the smallest value among the endpoint's models), and the trace log (`KONSOLAI_TRACE`) notes it once per process. `/set model add` still stores it. The limit is adaptive: it is halved (minimum 1) on a 429 or a timeout and grows back by one after a run of successes, never above the configured value. A budget of 20000 tokens, the old default, was gone after about three steps in a larger project; the public host default is not measured. The results are in [performance.md](performance.md).
 
 The scout model must be a configured model on the main model's host, or on a loopback or private host. `/set` refuses another public host, and the check runs again when a turn starts scouts, so a hand-edited file cannot route scouts to a host the remote consent did not cover. A scout never asks the remote question: on a remote model it runs only when this process already agreed, under the same `privacy.*` rules and the same `privacy.session_token_cap` as the main agent.
 
@@ -277,6 +277,14 @@ konsolai /set agents.max_per_turn 2
 konsolai /set agents.model local
 konsolai /set model concurrency local 4
 ```
+
+Scouts read the project as it is on disk. In a turn that works in the sandbox first they do not see the changes that wait; the tool result says so.
+
+## Web search
+
+`tools.web.search` says who searches the web: `exa` (the default), `searxng` or `off`. Exa works without a key up to a free limit, and then only over IPv4. `/set web key` stores a key of your own in the secrets file under the name `exa_search`. For your own server use `/set web searxng_url http://localhost:8888` and `/set web search searxng`; the server must allow json (`search.formats` in its `settings.yml`). `tools.web.results` caps the number of results. `tools.web.enabled: false` turns off searching and opening pages.
+
+What a search sends, and when Konsolai asks, is in [safety.md](safety.md#what-can-run-without-a-question).
 
 ## MCP servers
 
