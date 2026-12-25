@@ -169,3 +169,56 @@
   justify-content: flex-end;
   background: var(--accent);
 }
+
+/* A name with a few short choices next to each other. */
+.menu__options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+}
+
+.menu__options .menu__words {
+  flex: 1 1 150px;
+}
+
+.menu__row {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  background: var(--panel-2);
+  border-radius: 8px;
+}
+
+.menu__option {
+  height: 30px;
+  padding: 0 10px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.menu__option:hover {
+  color: var(--text);
+}
+
+.menu__option[aria-checked="true"] {
+  color: var(--text);
+  background: var(--panel-3);
+}
+
+.menu__option:focus-visible {
+  outline-offset: -2px;
+}
+
+.menu__option[aria-disabled="true"] {
+  cursor: default;
+}
