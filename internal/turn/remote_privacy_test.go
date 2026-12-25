@@ -45,7 +45,7 @@ func installPrivacyRuntime(t *testing.T, in *ui.Interactor, interactive bool) {
 	t.Helper()
 	ctx := context.Background()
 	rt := corestate.New(corestate.Options{
-		RemotePrompt: func(host string) (bool, error) { return in.AskRemote(ctx, host) },
+		RemotePrompt: func(host string) (bool, error) { return in.AskRemote(ctx, host, false) },
 		RemoteInteractive: func() bool {
 			return interactive
 		},
