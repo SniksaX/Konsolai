@@ -162,7 +162,7 @@ func PersistCompact(ctx context.Context, mem *memory.Guard, sessionID, profile, 
 			mem.Fail(err)
 		}
 	}
-	if mem.InMemory() {
+	if mem.InMemory() || cwd == "" {
 		return
 	}
 	prev, _ := memory.LoadLast(profile, cwd, 0)
