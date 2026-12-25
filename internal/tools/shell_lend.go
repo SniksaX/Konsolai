@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -70,6 +71,13 @@ func (t *shellTool) lend(a *shellAction, names []string) error {
 	chosen, err := t.chosenDrafts(a, names, c.List)
 	if err != nil {
 		return err
+	}
+	if a.noEnv {
+		// A package manager does not need them, and the question lists them among
+		// what the command does not see.
+		chosen = slices.DeleteFunc(chosen, func(p string) bool {
+			return safety.IsEnvFile(path.Base(p)) && safety.DependencyFolder(p) == ""
+		})
 	}
 	chosen, shown := wholeFolders(chosen, c.List)
 	given := make(map[string]bool, len(chosen))
