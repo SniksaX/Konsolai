@@ -64,6 +64,8 @@ export interface SidebarProps {
 
 const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
+/** So many chats before "Show all". */
+const CHATS_SHOWN = 10;
 
 /** Both keys work everywhere; the row names the one of this system. */
 function shortcut(key: string): string {
@@ -247,8 +249,8 @@ function SessionRow({
 
 /**
  * Sidebar: the way to Home, New session and Search, then "Now" (the sessions
- * that wait or run), then each project with its other sessions, and at the
- * bottom Consumption and Settings.
+ * that wait or run), the chats, then each project with its other sessions, and
+ * at the bottom Consumption and Settings.
  */
 export function Sidebar({
   projects,
@@ -283,9 +285,13 @@ export function Sidebar({
   liveTitles = NO_TITLES,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
-  const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
+  const filtered = projectList.filter((project) => project.chats !== true && (sessionsOf(project).length > 0 || search.length === 0));
   const now = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, titles: liveTitles, search });
   const nowIds = new Set(now.map((row) => row.sessionId));
+  const chats = projectList.filter((project) => project.chats === true).flatMap(sessionsOf).filter((session) => !nowIds.has(session.id));
+  const [allChats, setAllChats] = React.useState(false);
+  // A search shows every hit.
+  const shownChats = allChats || search.trim().length > 0 ? chats : chats.slice(0, CHATS_SHOWN);
   const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(initialProjectRenamePath ?? null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
   const totalSessions = projectList.reduce((count, project) => count + sessionsOf(project).length, 0);
@@ -398,7 +404,24 @@ export function Sidebar({
             </ul>
           </section>
         ) : null}
-        {filtered.length === 0 && now.length > 0 ? null : projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
+        {chats.length > 0 ? (
+          <section className="sb-now" aria-label="Chats">
+            <h2 className="sb-now__title">Chats</h2>
+            <ul className="sb-rows">
+              {shownChats.map((session) => (
+                <li key={session.id}>
+                  <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} />
+                </li>
+              ))}
+            </ul>
+            {search.trim().length === 0 && chats.length > CHATS_SHOWN ? (
+              <button type="button" className="sb-more" aria-expanded={allChats} onClick={() => setAllChats(!allChats)}>
+                {allChats ? "Show fewer" : "Show all"}
+              </button>
+            ) : null}
+          </section>
+        ) : null}
+        {filtered.length === 0 && now.length + chats.length > 0 ? null : projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
           <p className="sb-empty">No sessions yet</p>
         ) : filtered.length === 0 ? (
           <p className="sb-empty">No sessions match {search}</p>
