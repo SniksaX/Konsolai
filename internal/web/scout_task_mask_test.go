@@ -92,7 +92,7 @@ func TestScoutTaskIsMaskedEverywhere(t *testing.T) {
 			t.Fatal(err)
 		}
 		profile.SetMain(endpoint, "test", false)
-		profile.Agents.Enabled = true
+		profile.Agents.Mode = config.AgentsOn
 		client := llm.New(endpoint, "test")
 		client.PinContext(32768)
 		client.SetRetry(0, 0)
@@ -127,10 +127,14 @@ func TestScoutTaskIsMaskedEverywhere(t *testing.T) {
 			var env struct {
 				Data struct {
 					Task string `json:"task"`
+					Why  string `json:"why"`
 				} `json:"data"`
 			}
 			if err := json.Unmarshal(f.Data, &env); err != nil {
 				t.Fatal(err)
+			}
+			if env.Data.Why != "On" {
+				t.Errorf("agent_started why %q", env.Data.Why)
 			}
 			if !strings.Contains(env.Data.Task, "check where") || !strings.Contains(env.Data.Task, "are used") {
 				t.Errorf("agent_started task lost its text: %q", env.Data.Task)
@@ -145,6 +149,9 @@ func TestScoutTaskIsMaskedEverywhere(t *testing.T) {
 	status, detail := server.getRaw("/api/sessions/" + sessionID)
 	if status != http.StatusOK {
 		t.Fatalf("session detail: %d %s", status, detail)
+	}
+	if !strings.Contains(string(detail), `"why":"On"`) {
+		t.Errorf("the reloaded session does not say why: %s", detail)
 	}
 	if !strings.Contains(string(detail), `"agent_runs"`) || !strings.Contains(string(detail), "check where") {
 		t.Fatalf("session detail misses the scout run: %s", detail)
