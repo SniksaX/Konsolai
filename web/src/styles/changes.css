@@ -487,6 +487,14 @@
   overflow-wrap: anywhere;
 }
 
+.chg-block .chg-files {
+  gap: 0;
+}
+
+.chg-block .chg-file__toggle {
+  padding-left: 0;
+}
+
 .chg-block h2 {
   display: flex;
   flex-wrap: wrap;
