@@ -488,19 +488,15 @@ func run() int {
 	return res.ExitCode
 }
 
-// installSecondInterruptExit makes a second SIGINT within the same run exit
-// immediately, after the first one has already asked the turn to stop.
+// installSecondInterruptExit makes a second SIGINT within the same turn exit
+// immediately, after the first one has already asked the turn to stop. A turn
+// that asks what happens to its changes has answered the first one.
 func installSecondInterruptExit() {
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, os.Interrupt)
 	go func() {
-		n := 0
 		for range ch {
-			if ui.InterruptSkips() {
-				continue
-			}
-			n++
-			if n >= 2 {
+			if !ui.InterruptSkips() && ui.SecondInterrupt() {
 				os.Exit(130)
 			}
 		}
