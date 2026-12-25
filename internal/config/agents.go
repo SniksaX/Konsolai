@@ -8,8 +8,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
-// Agents configures read-only scout agents (v0.8). Scouts are off by default:
-// with Enabled false no scout tool is offered and the endpoint limiter stays
+// Agents configures read-only scout agents (v0.8). Scouts are on by default.
+// With Enabled false no scout tool is offered and the endpoint limiter stays
 // off, so a turn behaves exactly as in v0.7.5.
 type Agents struct {
 	Enabled     bool   `yaml:"enabled"`
@@ -23,9 +23,9 @@ type Agents struct {
 // Scout defaults. They are proposals until measured on a real model server
 // (docs/performance.md).
 const (
-	DefaultAgentsMaxPerTurn  = 3
+	DefaultAgentsMaxPerTurn  = 4
 	DefaultAgentsDepth       = 1
-	DefaultAgentsTokenBudget = 20000
+	DefaultAgentsTokenBudget = 100000
 	// MaxAgentsDepth is the only depth 0.8 accepts: a scout cannot start scouts.
 	MaxAgentsDepth = 1
 	// DefaultMaxConcurrentLocal and DefaultMaxConcurrentPublic are the
