@@ -11,6 +11,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 // The page history contract. The confirm phrases are returned by
@@ -74,6 +75,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not delete session")
 		return
 	}
+	turn.DropHeld(id)
 	// A deleted session must not survive in the local last-session file either.
 	_ = memory.ClearLast()
 	w.WriteHeader(http.StatusNoContent)
@@ -234,6 +236,11 @@ func (s *Server) clearHistory(w http.ResponseWriter, r *http.Request) {
 		s.logHistoryError("clear history", err)
 		writeError(w, http.StatusInternalServerError, "internal", "could not clear history")
 		return
+	}
+	for _, id := range turn.HeldSessions() {
+		if _, err := hm.SessionByID(r.Context(), id); err != nil {
+			turn.DropHeld(id)
+		}
 	}
 	// Clearing history also clears the on-disk carry-over source; the web turn
 	// itself never reads it (FullHistory), but nothing may bring the content back.
