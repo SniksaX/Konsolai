@@ -122,6 +122,8 @@ tools
   tools.shell.wait_delay_ms    2000
   tools.web.enabled            true
   tools.web.results            0
+  tools.web.search             exa
+  tools.web.searxng_url        ""
 mcp
   mcp.max_inline_tools         15
 store
@@ -149,9 +151,9 @@ privacy
   privacy.remote_roles         ["main", "fast"]
   privacy.session_token_cap    0
 agents
-  agents.enabled               false
-  agents.max_per_turn          3
+  agents.enabled               true
+  agents.max_per_turn          4
   agents.depth                 1
   agents.model                 ""
-  agents.token_budget          20000
+  agents.token_budget          100000
   agents.max_parallel          0
