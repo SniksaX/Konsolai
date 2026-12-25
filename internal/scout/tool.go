@@ -208,7 +208,7 @@ func (s *scoutTool) Spec() llm.ToolSpec {
 	return llm.ToolSpec{Type: "function", Function: llm.FunctionSpec{
 		Name: ToolName,
 		Description: fmt.Sprintf("Start read-only scouts that explore the project in parallel, each in its own context, and return short reports. "+
-			"Use it for broad searches you do not need to see step by step. Scouts cannot change anything or ask the user. At most %d scouts per turn.", s.turn.max),
+			UseRule+" Scouts cannot change anything or ask the user. At most %d scouts per turn.", s.turn.max),
 		Parameters: tools.WithDescription(params),
 	}}
 }
@@ -301,6 +301,7 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 		fmt.Fprintf(&b, "not started: %d task(s) over the limit of %d scouts per turn\n", skipped, a.turn.max)
 	}
 	b.WriteString(FenceRule)
+	b.WriteString(a.turn.base.waitingNote(ctx))
 	return tools.Result{Output: b.String(), IsError: failed == len(results), Meta: resultLine(results, len(a.tasks)-len(ids))}, nil
 }
 
