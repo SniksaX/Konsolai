@@ -54,7 +54,10 @@ type TurnRequest struct {
 	Approval string `json:"approval"`
 	// Effort is the composer's effort preset (v0.9.0): low, medium or max;
 	// empty uses the runner's session preset.
-	Effort    string `json:"effort,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// SubAgents is agents.mode for this turn: auto, on or off; empty uses the
+	// config.
+	SubAgents string `json:"sub_agents,omitempty"`
 	SessionID string `json:"session_id"`
 	// Workspace is the optional absolute directory a NEW session runs in. With
 	// a session id the stored session cwd wins and a different workspace is a
@@ -932,7 +935,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	// v0.8: the session's stored scouts, so a reloaded page rebuilds the agent
 	// rows and lanes. Absent when the session never ran a scout.
 	if runs, err := s.opts.Sessions.ListAgentRuns(r.Context(), sess.ID); err == nil && len(runs) > 0 {
-		detail["agent_runs"] = agentRunRows(runs, sess.CWD)
+		detail["agent_runs"] = agentRunRows(runs, acts, sess.CWD)
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
