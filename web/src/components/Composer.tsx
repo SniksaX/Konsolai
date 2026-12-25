@@ -27,7 +27,9 @@ import type { MentionEntry, MentionList, MentionToken } from "../mention";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
-import { MenuButton, MenuSwitch } from "./Menu";
+import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
+import type { SubAgentsMode } from "../subAgents";
+import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
 import { PictureImage } from "./Pictures";
 import "../styles/composer.css";
 
@@ -153,6 +155,8 @@ export function Composer({
   flow = null,
   flowSaving = false,
   onFlowChange,
+  subAgents = null,
+  onSubAgentsChange,
   folder,
   chat = false,
   context = null,
@@ -197,6 +201,9 @@ export function Composer({
   readonly flow?: AgentFlow | null;
   readonly flowSaving?: boolean;
   readonly onFlowChange?: (flow: AgentFlow) => void;
+  /** When the turns of this session may use sub-agents; null when the server does not say it. */
+  readonly subAgents?: SubAgentsMode | null;
+  readonly onSubAgentsChange?: (mode: SubAgentsMode) => void;
   /** Only on Home. Without a current folder Send asks for one and keeps the text. */
   readonly folder?: ComposerFolder;
   /** A chat without a folder: no flow, no ordinary questions, no files. */
@@ -302,6 +309,10 @@ export function Composer({
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   // The box moves when the first message leaves Home, or a folder is picked: the keyboard goes with it.
   React.useEffect(() => {
+    // The arrows of the switch between Chat and Code go on from there.
+    if (document.activeElement?.closest(".side-switch") != null) {
+      return;
+    }
     if (autoFocus || (document.activeElement === document.body && navigator.userActivation?.hasBeenActive === true)) {
       textareaRef.current?.focus();
     }
@@ -404,7 +415,7 @@ export function Composer({
       textareaRef.current?.focus();
       return;
     }
-    if (folder !== undefined && folder.current === null) {
+    if (!chat && folder !== undefined && folder.current === null) {
       sendWaits.current = true;
       setFolderOpen(true);
       return;
@@ -458,6 +469,17 @@ export function Composer({
       onChange={(on) => onApprovalChange(on ? "all_safe" : "ask")}
     />
   );
+  const agentsRow =
+    subAgents !== null && onSubAgentsChange !== undefined ? (
+      <MenuOptions
+        name="Sub-agents"
+        note={subAgentsNote(subAgents, effort === "low")}
+        value={subAgents}
+        choices={SUB_AGENTS_MODES.map(({ mode, name }) => ({ value: mode, name }))}
+        disabled={disabled}
+        onPick={onSubAgentsChange}
+      />
+    ) : null;
   const usedContext = contextPercent(context);
   return (
     <>
@@ -610,7 +632,7 @@ export function Composer({
           className="composer__text"
           rows={1}
           value={text}
-          placeholder={placeholder ?? placeholderFor({ home: folder !== undefined, active, disabled })}
+          placeholder={placeholder ?? placeholderFor({ home: folder !== undefined, chat, active, disabled })}
           title={`/ for commands, ${chat ? "" : "@ for files, "}Enter sends, Shift+Enter makes a new line`}
           onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
             setText(event.target.value);
@@ -722,51 +744,59 @@ export function Composer({
               </button>
             </>
           ) : null}
-          {folder !== undefined ? (
-            <MenuButton
-              label="Folder"
-              text={folder.current?.name ?? "Choose a folder"}
-              icon={<IconFolder size={16} />}
-              value={folder.current?.path ?? null}
-              choices={folderChoices(folder.current, folder.recent)}
-              accent={folder.current === null}
-              open={folderOpen}
-              onOpenChange={(open) => {
-                sendWaits.current = sendWaits.current && !open;
-                setFolderOpen(open);
-              }}
-              onPick={(path) => {
-                if (path === OTHER_FOLDER) {
-                  folder.onBrowse();
-                  return;
-                }
-                folder.onPick(path);
-                if (sendWaits.current) {
-                  textareaRef.current?.focus();
-                }
-              }}
-            />
-          ) : null}
-          {chat ? null : shownFlow !== null ? (
-            <MenuButton
-              label="How it works"
-              text={FLOW_NAMES[shownFlow]}
-              detail={skips ? "ordinary questions are skipped" : ""}
-              value={shownFlow}
-              choices={flowChoices(sandboxLine.length > 0, skips)}
-              onPick={(next) => {
-                if (!flowSaving) {
-                  setAskedFlow(next);
-                  onFlowChange?.(next);
-                }
-              }}
-            >
-              {skipSwitch}
-            </MenuButton>
-          ) : (
-            <MenuButton label="Ordinary questions" text={skips ? "Don't ask" : "Ask"} value={null} choices={[]} onPick={() => undefined}>
-              {skipSwitch}
-            </MenuButton>
+          {chat && folder === undefined ? null : (
+            <div className={cx("composer__fold", chat && "composer__fold--closed")}>
+              <div className="composer__fold-in">
+                {folder !== undefined ? (
+                  <MenuButton
+                    label="Folder"
+                    text={folder.current?.name ?? "Choose a folder"}
+                    icon={<IconFolder size={16} />}
+                    value={folder.current?.path ?? null}
+                    choices={folderChoices(folder.current, folder.recent)}
+                    accent={folder.current === null}
+                    open={folderOpen}
+                    onOpenChange={(open) => {
+                      sendWaits.current = sendWaits.current && !open;
+                      setFolderOpen(open);
+                    }}
+                    onPick={(path) => {
+                      if (path === OTHER_FOLDER) {
+                        folder.onBrowse();
+                        return;
+                      }
+                      folder.onPick(path);
+                      if (sendWaits.current) {
+                        textareaRef.current?.focus();
+                      }
+                    }}
+                  />
+                ) : null}
+                {shownFlow !== null ? (
+                  <MenuButton
+                    label="How it works"
+                    text={FLOW_NAMES[shownFlow]}
+                    detail={skips ? "ordinary questions are skipped" : ""}
+                    value={shownFlow}
+                    choices={flowChoices(sandboxLine.length > 0, skips)}
+                    onPick={(next) => {
+                      if (!flowSaving) {
+                        setAskedFlow(next);
+                        onFlowChange?.(next);
+                      }
+                    }}
+                  >
+                    {agentsRow}
+                    {skipSwitch}
+                  </MenuButton>
+                ) : (
+                  <MenuButton label="Ordinary questions" text={skips ? "Don't ask" : "Ask"} value={null} choices={[]} onPick={() => undefined}>
+                    {agentsRow}
+                    {skipSwitch}
+                  </MenuButton>
+                )}
+              </div>
+            </div>
           )}
           {onEffortChange !== undefined ? (
             <MenuButton
