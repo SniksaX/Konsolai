@@ -159,9 +159,9 @@ test("v071 render: a stored turn reads user, steps, answer, with one Copy", () =
   const user = html.indexOf("create a small db module");
   const work = html.indexOf('class="work"');
   const answer = html.indexOf('class="answer"');
-  const footer = html.indexOf('class="answer-footer"');
+  const footer = html.indexOf('class="message-actions message-actions--answer"');
   assert.ok(user >= 0 && work > user && answer > work && footer > answer, "user, steps, answer, buttons");
-  assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 1);
+  assert.equal((html.match(/class="message-actions message-actions--answer"/g) ?? []).length, 1);
   // Its commands were stored without their place, so the line does not say one.
   assert.match(html, /<span class="work__title">7 steps<\/span><span class="work__time" aria-live="off">3 s</);
   assert.match(html, /aria-expanded="false"/);
@@ -219,7 +219,7 @@ test("v071 render: two turns render in order, Regenerate only on the last", () =
   assert.match(turns[1]!, /what does it do\?[\s\S]*scripted answer/);
   assert.equal(turns[0]!.includes("Regenerate"), false);
   assert.match(turns[1]!, /Regenerate/);
-  assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="message-actions message-actions--answer"/g) ?? []).length, 2);
 });
 
 test("v071 render: a running turn ticks, keeps the stored turns above and has no Copy", () => {
@@ -233,7 +233,7 @@ test("v071 render: a running turn ticks, keeps the stored turns above and has no
   assert.match(turns[1]!, /turn--live/);
   assert.match(turns[1]!, /what does it do\?/);
   assert.match(turns[1]!, />Working<\/span><span class="work__time" aria-live="off">12 s</);
-  assert.equal(turns[1]!.includes('class="answer-footer"'), false);
+  assert.equal(turns[1]!.includes('class="message-actions message-actions--answer"'), false);
 });
 
 test("v071 render: the pending plan question is one waiting card, the answer one muted line", () => {
@@ -263,10 +263,10 @@ test("v071 render: the pending plan question is one waiting card, the answer one
 
 test("v071 render: an empty session shows no answer footer", () => {
   const html = view({ session: emptied(loadJSON<SessionDetail>("build-detail.json")) });
-  assert.equal(html.includes("answer-footer"), false);
+  assert.equal(html.includes("message-actions"), false);
   assert.equal(html.includes("Copy answer"), false);
   assert.match(html, /chat-column--home/);
-  assert.match(html, /placeholder="Describe it"/);
+  assert.match(html, /placeholder="Describe it, or paste a screenshot"/);
   assert.equal(html.includes('role="log"'), false, "no empty chat");
 });
 
@@ -395,7 +395,7 @@ test("v071 render: nothing of a finished turn renders again after its footer", (
   const answeredQuestion = live.answered[live.answered.length - 1] ?? null;
   assert.ok(answeredQuestion !== null);
   const html = chat(view({ session: detail, live, turnActive: false, planApproved: true, plan: live.plan, answeredQuestion }));
-  const footer = html.lastIndexOf('class="answer-footer"');
+  const footer = html.lastIndexOf('class="message-actions message-actions--answer"');
   assert.ok(footer >= 0);
   const after = html.slice(footer);
   assert.equal(after.includes("card--plan-approved"), false, "no plan card after the footer");
