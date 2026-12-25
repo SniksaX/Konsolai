@@ -9,6 +9,9 @@ export type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
 export interface DiffLine {
   readonly kind: DiffLineKind;
   readonly text: string;
+  /** The line numbers in the old and in the new file; null when the diff does not say them. */
+  readonly old: number | null;
+  readonly new: number | null;
 }
 
 export interface ParsedDiff {
@@ -57,11 +60,18 @@ function classify(line: string, inHunk: boolean): DiffLineKind {
   return "context";
 }
 
-/** hunkSize reads the line counts of "@@ -1,2 +3,4 @@"; one line is the default. */
-function hunkSize(line: string): [number, number] {
-  const match = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-  return match === null ? [0, 0] : [Number(match[1] ?? 1), Number(match[2] ?? 1)];
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+/** hunkHead reads "@@ -1,2 +3,4 @@": the first lines and the line counts; one line is the default. */
+function hunkHead(line: string): { oldAt: number; newAt: number; left: number; right: number } {
+  const match = HUNK.exec(line);
+  return match === null
+    ? { oldAt: 0, newAt: 0, left: 0, right: 0 }
+    : { oldAt: Number(match[1]), left: Number(match[2] ?? 1), newAt: Number(match[3]), right: Number(match[4] ?? 1) };
 }
+
+/** How the server marks the end of a diff that it cut. */
+const CUT_MARKER = "[diff truncated";
 
 /** parseUnifiedDiff splits a unified diff into highlighted lines and counts. */
 export function parseUnifiedDiff(value: unknown): ParsedDiff {
@@ -78,26 +88,104 @@ export function parseUnifiedDiff(value: unknown): ParsedDiff {
   let added = 0;
   let removed = 0;
   let hasHunks = false;
-  let left = 0;
-  let right = 0;
-  for (const raw of rawLines) {
-    const kind = classify(raw, left > 0 || right > 0);
+  let [left, right, oldAt, newAt] = [0, 0, 0, 0];
+  rawLines.forEach((raw, index) => {
+    const inHunk = left > 0 || right > 0;
+    const kind = classify(raw, inHunk);
+    let [oldNumber, newNumber]: [number | null, number | null] = [null, null];
     if (kind === "add") {
       added += 1;
+      newNumber = inHunk ? newAt++ : null;
       right -= 1;
     } else if (kind === "del") {
       removed += 1;
+      oldNumber = inHunk ? oldAt++ : null;
       left -= 1;
     } else if (kind === "hunk") {
       hasHunks = true;
-      [left, right] = hunkSize(raw);
-    } else if (raw.startsWith(" ")) {
+      ({ left, right, oldAt, newAt } = hunkHead(raw));
+    } else if (inHunk && (raw.startsWith(" ") || (raw === "" && rawLines[index + 1]?.startsWith(CUT_MARKER) !== true))) {
+      // Some tools drop the one space of an empty context line.
+      [oldNumber, newNumber] = [oldAt++, newAt++];
       left -= 1;
       right -= 1;
     }
-    lines.push({ kind, text: raw });
-  }
+    lines.push({ kind, text: raw, old: oldNumber, new: newNumber });
+  });
   return { lines, added, removed, hasHunks };
+}
+
+/** One row of a shown diff. index is its place in ParsedDiff.lines. */
+export interface DiffRow {
+  readonly index: number;
+  readonly line: DiffLine;
+  /** The text without the sign, which has a column of its own. */
+  readonly text: string;
+}
+
+/** plainName takes the quotes off a name that the server quoted for a sentence. */
+export function plainName(path: string): string {
+  return /^".*"$/s.test(path) && path.length > 1 ? path.slice(1, -1).replaceAll('\\"', '"') : path;
+}
+
+/**
+ * diffRows leaves out only what is said elsewhere: header lines that repeat the
+ * name, and the numbers of a hunk, which stand beside its lines. With named the
+ * page also says next to the diff that a file is new or deleted.
+ */
+export function diffRows(parsed: ParsedDiff, path: string, named = false): readonly DiffRow[] {
+  const name = plainName(path);
+  const same = new Set([`--- a/${name}`, `+++ b/${name}`, `diff --git a/${name} b/${name}`, ...(named ? ["--- /dev/null", "+++ /dev/null"] : [])]);
+  const rows: DiffRow[] = [];
+  let hunks = 0;
+  parsed.lines.forEach((line, index) => {
+    let text = line.text;
+    if (line.kind === "meta" && same.has(text.replace(/\t.*$/, ""))) {
+      return;
+    }
+    if (line.kind === "hunk") {
+      const section = HUNK.exec(text)?.[5]?.trim();
+      hunks += 1;
+      if (section === "" && hunks === 1) {
+        return;
+      }
+      text = section === undefined ? text : section.length > 0 ? section : "…";
+    } else if (line.kind === "add" || line.kind === "del" || line.new !== null) {
+      text = text.slice(1);
+    }
+    rows.push({ index, line, text });
+  });
+  return rows.length > 0 ? rows : parsed.lines.map((line, index) => ({ index, line, text: line.text }));
+}
+
+/** A longer diff starts with this many lines. */
+export const FIRST_LINES = 400;
+
+/** firstRows cuts a long diff; hidden is above 0 when lines are left out. */
+export function firstRows<T>(rows: readonly T[], all: boolean): { readonly rows: readonly T[]; readonly hidden: number } {
+  return all || rows.length <= FIRST_LINES ? { rows, hidden: 0 } : { rows: rows.slice(0, FIRST_LINES), hidden: rows.length - FIRST_LINES };
+}
+
+/** lineName says which line a note is about. A removed line has only its old number. */
+export function lineName(path: string, line: Pick<DiffLine, "old" | "new">): string {
+  return line.new !== null ? `${path}, line ${line.new}` : line.old !== null ? `${path}, removed line ${line.old}` : path;
+}
+
+/** noteText is what a note on a line sends. */
+export function noteText(name: string, text: string): string {
+  return `${name}: ${text.trim()}`;
+}
+
+/** diffWords says what a diff does to its file, for a question without facts. */
+export function diffWords(diff: string): string {
+  const head = diff.split(/^@@/m)[0] ?? "";
+  if (/^(new |--- \/dev\/null)/m.test(head) && !/^old mode/m.test(head)) {
+    return "new";
+  }
+  if (/^(deleted |\+\+\+ \/dev\/null)/m.test(head)) {
+    return "deleted";
+  }
+  return /^@@ -0,0 /m.test(diff) ? "new" : /^@@ -\d+(,\d+)? \+0,0 /m.test(diff) ? "deleted" : "changed";
 }
 
 /** splitDiffs cuts a text of several git diffs into one per file. */
@@ -106,6 +194,9 @@ export function splitDiffs(value: string): readonly { readonly path: string; rea
     .split(/^(?=diff --git )/m)
     .filter((part) => part.trim().length > 0)
     .map((part) => {
+      if (!part.startsWith("diff --git ")) {
+        return { path: /^(?:\+\+\+ b|--- a)\/(.+)$/m.exec(part)?.[1] ?? "changes", diff: part };
+      }
       const end = part.indexOf("\n");
       const head = end < 0 ? part : part.slice(0, end);
       // Both names are the same, so the second one starts in the middle.
@@ -127,6 +218,8 @@ export interface FileChangeView {
   readonly truncated: boolean;
   /** Original byte size when the server reports one. */
   readonly bytes: number | null;
+  /** Where the change stands in the session; null for a live change and an older server. */
+  readonly seq: number | null;
   readonly parsed: ParsedDiff;
 }
 
@@ -148,6 +241,7 @@ export function readFileChange(value: unknown): FileChangeView | null {
     diff: diff.length > 0 ? diff : null,
     truncated: readBool(record["diff_truncated"]) === true,
     bytes: readNumber(record["diff_bytes"]) === null ? null : Math.max(0, Math.trunc(readNumber(record["diff_bytes"]) as number)),
+    seq: readNumber(record["seq"]),
     parsed: parseUnifiedDiff(diff),
   };
 }
@@ -253,6 +347,7 @@ function liveChangeView(change: LiveFileChangeInput): FileChangeView {
     diff: change.diff.length > 0 ? change.diff : null,
     truncated: change.truncated === true,
     bytes: change.originalBytes,
+    seq: null,
     // The server reports the real line counts; a capped/short diff can parse
     // lower, so the declared counts win for the summary.
     parsed: {
