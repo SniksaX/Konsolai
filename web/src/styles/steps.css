@@ -111,6 +111,16 @@ button.work__header:hover {
   cursor: pointer;
 }
 
+.work-row--button {
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+}
+
 .work-row--opens:hover {
   background: var(--panel-2);
   box-shadow: -8px 0 0 var(--panel-2), 8px 0 0 var(--panel-2);
