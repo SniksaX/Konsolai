@@ -103,6 +103,36 @@ func PythonCache(rel string) string {
 	return ""
 }
 
+// BuildFolders returns the folders above rel that have a name of build output,
+// the topmost first. Only what is in them can say whether a program made them.
+func BuildFolders(rel string) (out []string) {
+	if DependencyFolder(rel) != "" {
+		return nil
+	}
+	for i, c := range rel {
+		if c != '/' {
+			continue
+		}
+		switch path.Base(rel[:i]) {
+		case "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "coverage":
+			out = append(out, rel[:i])
+		}
+	}
+	return out
+}
+
+// CoverageReport reports a file that the tools for test coverage write into a
+// folder named coverage. Source code can lie in such a folder too.
+func CoverageReport(rel string) bool {
+	switch name := path.Base(rel); name {
+	case "lcov.info", "clover.xml", "index.html", ".last_run.json":
+		return true
+	default:
+		ext := path.Ext(name)
+		return strings.HasPrefix(name, "coverage") && (ext == ".json" || ext == ".xml")
+	}
+}
+
 func pythonCache(name string) bool {
 	switch name {
 	case "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache":
