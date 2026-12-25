@@ -70,6 +70,7 @@ func pictureRunner(t *testing.T, vision bool) (*Runner, *pictureServer, *bytes.B
 		"seer": {Endpoint: srv.URL + "/v1", Model: "deepseek-flash"},
 	}
 	c.Roles.Main, c.Roles.Fast = "box", ""
+	c.Agents.Enabled = false // not about scouts, and the server counts requests
 	r := testRunner(t, llm.New(srv.URL+"/v1", "m"), autoConfirm{})
 	r.Profile = c
 	var errB bytes.Buffer
