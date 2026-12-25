@@ -138,6 +138,10 @@ func (p *Prompter) promptWith(kind interaction.Kind, summary, preview string, al
 	if !all {
 		options, hint = promptOptionsWithoutAll(), "answer y, n or q"
 	}
+	if kind == interaction.StartApp {
+		c := Current()
+		options, hint = "["+c.Accent("y")+"] start it ["+c.Accent("n")+"] do not start", "answer y or n"
+	}
 	w := p.writer()
 	BeforeOutput()
 	fmt.Fprintln(w)
