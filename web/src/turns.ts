@@ -182,6 +182,18 @@ export function needsAnswer(question: Question | null | undefined): boolean {
   return question !== null && question !== undefined && question.kind !== "check_running";
 }
 
+/**
+ * stopIsOver: the last question came after Stop, or the one that was open then
+ * has its answer. The turn goes on after "Go on", so Stop must work again.
+ * before is the id of the question that was open at the stop, or "".
+ */
+export function stopIsOver(live: LiveState | undefined, before: string): boolean {
+  if (live?.question?.kind === "keep_files" && live.question.question_id !== before) {
+    return true;
+  }
+  return before.length > 0 && live?.review?.question.question_id === before && live.review.decision !== null;
+}
+
 export function runningToolViews(turn: ActiveTurn, live: LiveState | undefined, now: number): readonly RunningToolView[] {
   const tools: RunningToolView[] = [];
   const seen = new Set<string>();
