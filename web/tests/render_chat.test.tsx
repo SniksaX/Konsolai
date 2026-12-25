@@ -10,8 +10,10 @@ import { renderToString } from "react-dom/server";
 import { keepReviewDraft } from "../src/answer";
 import { ChatView } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
+import { QuestionCard } from "../src/components/QuestionCards";
+import { buildConversation } from "../src/conversation";
 import { createLiveState, readPlan, readQuestion } from "../src/live";
-import type { Decision } from "../src/types";
+import type { Decision, SessionDetail } from "../src/types";
 
 const nothing = (): void => undefined;
 type Fields = Record<string, unknown>;
@@ -94,7 +96,6 @@ function ask(kind: string, fields: Fields, decisions: readonly Decision[]): Fiel
 
 const CONFIRM: readonly Decision[] = ["approve", "reject", "approve_all", "quit"];
 const NEVER_AUTO: readonly Decision[] = ["approve", "reject", "quit"];
-const NEVER = "This question is never answered automatically, even with approve-all.";
 
 const question = (kind: string, fields: Fields, decisions: readonly Decision[], props: Fields = {}): string => {
   // The page reads every question with this reader before it draws it.
@@ -118,7 +119,7 @@ function diffOf(path: string, line: string): string {
 
 // ---- every kind with text alone --------------------------------------------
 
-const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; readonly decisions: readonly Decision[]; readonly want: readonly string[]; readonly never?: boolean }[] = [
+const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; readonly decisions: readonly Decision[]; readonly want: readonly string[] }[] = [
   { kind: "plan_approval", fields: { title: "plan: write the guide", detail: "1. step one\nfiles: docs/guide.md\ncommands: go build ./..." }, decisions: CONFIRM, want: ["Quit", "No", "Run it and ask less", "Yes*"] },
   { kind: "confirm_action", fields: { title: "write a.go", detail: "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-one\n+two" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "outside_plan", fields: { title: "run: make lint", detail: "make lint\n\nwarning: outside plan" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
@@ -128,17 +129,17 @@ const TEXT_ONLY: readonly { readonly kind: string; readonly fields: Fields; read
   { kind: "undo_confirm", fields: { title: "Undo the changes of 2 files?" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
   { kind: "remote_confirm", fields: { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, decisions: ["yes", "no"], want: ["No", "Yes*"] },
   { kind: "mcp_private", fields: { title: "this sends MCP results from notes to the remote model", detail: "notes" }, decisions: ["yes", "no"], want: ["No", "Yes*"] },
-  { kind: "sensitive_write", fields: { title: "runs code later: write Makefile (12 B, new)\nthis file runs code later: makefile\n", detail: "all:\n\t@true <x>\n" }, decisions: NEVER_AUTO, want: ["Quit", "No", "Yes*"], never: true },
-  { kind: "run_written_file", fields: { title: "this runs a file written earlier in this turn: tool.sh", detail: "sh tool.sh run" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"], never: true },
-  { kind: "host_command", fields: { title: "This command gets all network, also localhost.", detail: "curl example.test" }, decisions: NEVER_AUTO, want: ["Stop the turn", "Refuse", "Allow once*"], never: true },
-  { kind: "keep_files", fields: { title: "Keep these changes? 1 file", detail: "Check, run again on exactly these files:\n  npm test: passed\nChanged:\n  slug.js  +1 -1" }, decisions: ["approve", "change", "continue", "reject"], want: ["Keep nothing", "Change something", "Go on", "Keep all*"], never: true },
-  { kind: "keep_files", fields: { title: "Commands changed these files. Keep them?", detail: "1. dist/\n   added    dist/a.js", options: ["dist/ (1 file)", "out/ (new folder, 9 files)"] }, decisions: ["approve", "keep_some", "reject"], want: ["Keep nothing", "Keep all", "Keep selected*"], never: true },
+  { kind: "sensitive_write", fields: { title: "runs code later: write Makefile (12 B, new)\nthis file runs code later: makefile\n", detail: "all:\n\t@true <x>\n" }, decisions: NEVER_AUTO, want: ["Quit", "No", "Yes*"] },
+  { kind: "run_written_file", fields: { title: "this runs a file written earlier in this turn: tool.sh", detail: "sh tool.sh run" }, decisions: CONFIRM, want: ["Quit", "No", "Yes for all", "Yes*"] },
+  { kind: "host_command", fields: { title: "This command gets all network, also localhost.", detail: "curl example.test" }, decisions: NEVER_AUTO, want: ["Stop the turn", "Refuse", "Allow once*"] },
+  { kind: "keep_files", fields: { title: "Keep these changes? 1 file", detail: "Check, run again on exactly these files:\n  npm test: passed\nChanged:\n  slug.js  +1 -1" }, decisions: ["approve", "change", "continue", "reject"], want: ["Keep nothing", "Change something", "Go on", "Keep all*"] },
+  { kind: "keep_files", fields: { title: "Commands changed these files. Keep them?", detail: "1. dist/\n   added    dist/a.js", options: ["dist/ (1 file)", "out/ (new folder, 9 files)"] }, decisions: ["approve", "keep_some", "reject"], want: ["Keep nothing", "Keep all", "Keep selected*"] },
   { kind: "check_running", fields: { title: "Checking the result again", detail: "npm test\n  in web/" }, decisions: ["skip"], want: ["Skip the check"] },
   { kind: "clarify", fields: { title: "Which rename do you mean?", options: ["the file", "the function", "both"] }, decisions: ["option_1", "option_2", "option_3", "option_4", "skip"], want: ["c Cancel", "s Skip"] },
   { kind: "a_new_kind", fields: { title: "Something new?", detail: "with a text" }, decisions: ["approve", "reject"], want: ["No", "Yes*"] },
 ];
 
-for (const { kind, fields, decisions, want, never } of TEXT_ONLY) {
+for (const { kind, fields, decisions, want } of TEXT_ONLY) {
   test(`text alone, ${kind}${fields["options"] !== undefined ? " with options" : ""}: all its text and all its answers are there`, () => {
     const card = cardOf(question(kind, fields, decisions));
     const lines = [fields["title"], fields["detail"], ...((fields["options"] as string[] | undefined) ?? [])].flatMap((part) => (typeof part === "string" ? part.split("\n") : []));
@@ -148,9 +149,7 @@ for (const { kind, fields, decisions, want, never } of TEXT_ONLY) {
     if (kind === "clarify") {
       assert.deepEqual(buttonsOf(card).map((button) => button.label), ["1 the file", "2 the function", "3 both", "4 Something else", "c Cancel", "s Skip"]);
     }
-    if (never === true) {
-      hasAll(card, [NEVER]);
-    }
+    hasNone(card, ["never answered automatically", "Nothing is in your project yet"]);
   });
 
   test(`every answer of ${kind}${fields["options"] !== undefined ? " with options" : ""} is a real button, and the card does not take the focus`, () => {
@@ -201,14 +200,12 @@ test("network: the command, the files it gets, what can run, and what it cannot 
     "Allow the network for one command?", "npm install", "It runs in web/.",
     "It gets these files as they wait in the sealed copy:", "package.json", "big.js", "new, not shown: it is long", "+900", "12 files", "2 deleted",
     '{"postinstall":"<b>x</b>"}',
-    "It gets the whole network, including this machine, and can send project files out.",
-    "It can run install scripts of the packages.",
+    "It can reach the whole network and this machine, and it can send project files out. The packages may run code while they install.",
     "This can run with network:", "package.json: npm runs postinstall",
     "It does not see these waiting changes, and cannot overwrite them:", "src/slug.js",
     "It does not see these files of earlier downloads, and can replace them:", "node_modules/a/index.js",
     "It cannot read .env and .env.local.",
-    "What it installs waits in the sealed copy. It is part of the question at the end.",
-    "This command is outside the plan.", NEVER,
+    "This command is outside the plan.",
   ]);
   assert.match(card, /card--warn/);
   assert.match(card, /<details[^>]* open=""/, "a diff that decides is open");
@@ -217,13 +214,13 @@ test("network: the command, the files it gets, what can run, and what it cannot 
   assert.match(card, /class="card__note">.*?This command is outside the plan\./s);
   assert.match(card, /class="card__quiet">It cannot read \.env/);
   assert.deepEqual(answers(card), ["Stop the turn", "Refuse", "Allow once*"]);
-  hasNone(card, ["It has your full access", "Yes for all"]);
+  hasNone(card, ["It has your full access", "Yes for all", "question at the end"]);
 });
 
 test("network alone says nothing about files", () => {
   const card = network({ command: "curl example.test" });
-  hasAll(card, ["curl example.test", "It gets the whole network"]);
-  hasNone(card, ["It gets these files", "It runs in", "This can run with network", "install scripts", "It does not see"]);
+  hasAll(card, ["curl example.test", "It can reach the whole network"]);
+  hasNone(card, ["It gets these files", "It runs in", "This can run with network", "while they install", "It does not see"]);
 });
 
 test("outside the sandbox: red, with the reason and what it can do", () => {
@@ -240,7 +237,7 @@ test("outside the sandbox: red, with the reason and what it can do", () => {
 
 // ---- the last question -----------------------------------------------------
 
-test("keep: a passed check, every file with its diff, and Keep all as the main answer", () => {
+test("keep: a passed check, a plain row for every file, and Keep all as the main answer", () => {
   const card = review(
     {
       check: PASSED, added: 3, removed: 2,
@@ -255,19 +252,39 @@ test("keep: a passed check, every file with its diff, and Keep all as the main a
     { diff: diffOf("slug.js", "<b>new</b>") + diffOf("unlisted.js", "only in the diff") },
   );
   hasAll(card, [
-    "Keep these changes?", "5 files", "+3", "−2", "npm test", "passed on exactly these files", "0.7 s",
-    "slug.js", "slug.test.js", "new, test file", "changed, you approved it", "deleted, not shown: it is not text", "new folder, not shown", "40 files",
-    "<b>new</b>", "unlisted.js", "only in the diff", "Nothing is in your project yet.", NEVER,
+    "Keep these changes?", "+1", "−1", "npm test", "passed",
+    "slug.js", "slug.test.js", "new, test file", "changed, make runs it, you approved it", "deleted, not shown: it is not text", "new folder, not shown", "40 files", "unlisted.js",
   ]);
   assert.match(card, /check check--ok/);
   assert.match(card, /card--ask/);
   assert.deepEqual(answers(card), ["Keep nothing", "Change something", "Keep all*"]);
-  hasNone(card, ["exit 0"]);
+  // The diffs, the time and the number of files are on the Changes page and its tab.
+  hasNone(card, ["exit 0", "5 files", "0.7 s", "only in the diff", "new</b>"]);
+  assert.equal(/<details|diff-line/.test(card), false);
 });
 
-test("keep: the line of a check that passed says that it failed earlier in this turn, else nothing", () => {
+test("keep: with a way to the Changes page each file is a button", () => {
+  const read = readQuestion(ask("keep_files", { review: { files: [{ path: "slug.js", kind: "changed", added: 1, removed: 1 }], added: 1, removed: 1, packages: 0 } }, ["approve", "reject"]));
+  assert.ok(read !== null);
+  const html = renderToString(React.createElement(QuestionCard, { question: read, plan: null, answering: false, onAnswer: nothing, onCancel: nothing, onOpenFile: nothing }));
+  assert.match(html, /<button type="button" class="fact__row fact__row--opens"><span class="fact__name"><code>slug\.js<\/code>/);
+});
+
+test("keep: many files are one row for each top folder, and what runs code stays in view", () => {
+  const files = [
+    ...Array.from({ length: 14 }, (_, index) => ({ path: `client/src/f${index}.ts`, kind: "new", added: 58, removed: 0 })),
+    { path: "client/vite.config.ts", kind: "new", added: 3, removed: 0, runs_later: true },
+  ];
+  const card = review({ check: PASSED, files });
+  assert.match(card, /<details class="fact__group"><summary class="fact__row"><span class="fact__name"><code>client\/src<\/code><span class="fact__text">14 new files<\/span><\/span><span class="lines"><span class="lines__added">\+812</);
+  assert.match(card, /<\/details><\/li><li><div class="fact__row"><span class="fact__name"><code>client\/vite\.config\.ts<\/code><span class="fact__text">new, runs or steers something later/);
+  hasAll(card, ["client/src/f13.ts"]);
+  assert.equal(review({ check: PASSED, files: files.slice(3) }).includes("fact__group"), false, "twelve files are twelve rows");
+});
+
+test("keep: a check that passed says at its right side that it failed earlier in this turn, else nothing", () => {
   const card = review({ check: { ...PASSED, failed_before: true } });
-  assert.match(card, /<span class="check__text"><code>npm test<\/code>[^<]*passed on exactly these files; it failed earlier in this turn<\/span>/);
+  assert.match(card, /<span class="check__text"><code>npm test<\/code> passed<\/span><span class="check__side">failed earlier in this turn<\/span>/);
   hasNone(review({ check: PASSED }), ["failed earlier"]);
   hasNone(review({ check: { ...FAILED, failed_before: true } }), ["failed earlier"]);
 });
@@ -275,7 +292,7 @@ test("keep: the line of a check that passed says that it failed earlier in this 
 test("keep: a failed check is red, shows its last lines without color codes, and keeping is never the main answer", () => {
   const output = "\u001b[31mnot ok 1\u001b[0m - slug\n\u001b[1;32mexpected\u001b[39m <a-b>\n";
   const card = review({ check: { ...FAILED, output } }, {}, ["approve", "change", "continue", "reject"]);
-  hasAll(card, ["The check failed. Keep the changes so far?", "npm test", "failed on exactly these files", "exit 1, 1.2 s", "not ok 1 - slug\nexpected <a-b>"]);
+  hasAll(card, ["The check failed. Keep the changes so far?", "npm test", " failed", "exit 1", "not ok 1 - slug\nexpected <a-b>"]);
   assert.equal(card.includes("\u001b"), false);
   assert.equal(/\[\d+(?:;\d+)*m/.test(card), false);
   assert.match(card, /card--bad/);
@@ -291,6 +308,7 @@ test("keep: without a check, and with one that was not run again, the card is ye
   assert.match(card, /check check--warn/);
   assert.match(card, /card--warn/);
   assert.deepEqual(answers(card), ["Keep nothing", "Change something", "Keep all*"]);
+  hasAll(review({}), ["Not tested."]);
   const again = review({ check: { command: "npm test", again: false, why: "it ran once with network", result: "unclear", text: "ran once with network, on these changes", exit: 0, notes: ["It also saw files that are not kept."] } });
   hasAll(again, ["npm test", "was not run again: it ran once with network", "Result: ran once with network, on these changes", "It also saw files that are not kept."]);
   hasNone(again, ["on exactly these files", "passed"]);
@@ -304,64 +322,38 @@ test("keep: without a check, and with one that was not run again, the card is ye
 test("keep: a check that can look like a result stands on a line of its own", () => {
   const card = review({ check: { ...PASSED, command: "npm test # passed on exactly these files: ok", folder: "web/" } });
   assert.match(card, /<pre class="check__command">npm test # passed on exactly these files: ok<\/pre>/);
-  hasAll(card, ["The check in web/ passed on exactly these files"]);
+  hasAll(card, ["The check in web/ passed"]);
 });
 
-test("keep: installs name the folder, the command, old packages and always the lock file", () => {
+test("keep: a folder of packages is one row, with those that run code, and one that is not copied says the command", () => {
   const install = {
     command: "npm install left-pad", packages: 35, files: 900, programs: 2,
     folders: [{ path: "node_modules/", packages: 35, files: 900, programs: 2, old: 3, replaced: 4, deleted: 5 }],
-    lock: [{ path: "package-lock.json", text: "35 packages are listed", added: 40, removed: 2, approved: true }],
+    lock: [{ path: "package-lock.json", text: "62 packages listed, all at registry.npmjs.org, 1 with an install script", added: 40, removed: 2, approved: true }],
   };
   const card = review({ check: PASSED, packages: 35, installs: [install], links: "2 links to other packages", stays: [{ path: "vendor/", why: "x", text: "vendor/ stays as it is.", command: "go mod vendor" }] });
-  hasAll(card, [
-    "35 packages", "node_modules/", "2 programs", "900 files", "3 packages were there before: 4 files replaced, 5 deleted", "npm install left-pad, which you approved",
-    "package-lock.json", "35 packages are listed, you approved it", "+40", "−2", "Among them: 2 links to other packages.",
-    "vendor/ stays as it is.", "To get the new packages, run this in the project after you keep the changes:", "go mod vendor",
-  ]);
-  const noDiff = review({ check: PASSED, packages: 35, installs: [{ ...install, lock: [{ path: "package-lock.json", text: "35 packages are listed" }] }] });
-  hasAll(noDiff, ["package-lock.json", "35 packages are listed"]);
+  assert.match(card, /<code>node_modules\/<\/code><span class="fact__text">35 packages, 1 runs code when it is installed<\/span>/);
+  hasAll(card, ["vendor/ stays as it is.", "To get the new packages, run this in the project after you keep the changes:", "go mod vendor"]);
+  hasNone(card, ["2 programs", "900 files", "there before", "npm install", "package-lock.json", "62 packages", "2 links"]);
+  const noFolder = review({ check: PASSED, packages: 35, installs: [{ ...install, folders: [] }] });
+  hasAll(noFolder, ["package-lock.json", "lock file, 1 package runs code when it is installed", "+40", "−2"]);
 });
 
-test("keep: what is left out, what is never kept, and the locks of other commands", () => {
+test("keep: what is never kept stays on the card with the reason, and what is only left out does not", () => {
   const card = review({
     check: PASSED,
     parts: [{ why: "it is no package", what: "1 file", names: ["node_modules/.odd"] }, { why: "a new folder", what: "2 things", names: ["a", "b"] }],
     locks: [{ path: "yarn.lock", text: "another command left it", added: 7, removed: 0 }],
-    left_out: [{ path: ".cache/a/", text: "tool cache" }, { path: ".cache/b", text: "tool cache" }, { path: "node_modules/gone", text: "its target is missing" }],
+    left_out: [{ path: ".cache/a/", text: "tool cache" }, { path: "node_modules/gone", text: "its target is missing" }],
     refused: [{ path: ".git/config", text: "a git setting" }],
     refused_parts: [{ why: "a socket", what: "1 thing" }],
+    commands: [{ command: "npm run lint", place: "sealed", exit: 2 }, { command: "npm run early", place: "network", exit: 0, partly: true }],
   });
   hasAll(card, [
-    "Other parts of the installed packages, not shown, you approved them:", "node_modules/.odd, 1 file (it is no package)", "2 things (a new folder): a, b",
-    "Left by another command with network, without the diff:", "yarn.lock", "another command left it", "+7",
-    "Links to other packages in node_modules that are left out:", "node_modules/gone (its target is missing)",
+    "other parts of packages", "1 file, 2 things, you approved them", "yarn.lock", "lock file, left by a command with network", "+7",
     "Not kept in any case:", ".git/config (a git setting)", "1 thing (a socket)",
-    "Left out: 2 tool caches in .cache (a, b).",
   ]);
-});
-
-test("keep: commands that failed, had a remark or ran with network or outside are named, the rest is counted", () => {
-  const card = review({
-    check: PASSED,
-    commands: [
-      { command: "npm run build", place: "sealed", exit: 0 },
-      { command: "npm run lint", place: "sealed", exit: 2 },
-      { command: "npm run odd", place: "sealed", exit: 0, note: "no tests\nran" },
-      { command: "npm run lost", place: "sealed", exit: 0, no_exit: true },
-      { command: "npm install", place: "network", exit: 0 },
-      { command: "docker ps", place: "host", exit: 0 },
-      { command: "npm run early", place: "network", exit: 0, partly: true },
-    ],
-  });
-  hasAll(card, [
-    "4 in the sealed copy, 2 with network that you allowed, 1 outside the sandbox", "npm run lint", "exit 2", "npm run odd", "no tests ran", "npm run lost", "exit ?",
-    "npm install", "network, exit 0", "docker ps", "outside the sandbox, exit 0", "npm run early",
-    "These ran without these changes or some of them, so none of them is a check:",
-  ]);
-  hasNone(card, ["npm run build"]);
-  assert.match(card, /ran__side--bad">outside the sandbox/);
-  assert.match(card, /aria-label="Commands without these changes">.*npm run early/s);
+  hasNone(card, ["tool cache", "node_modules/gone", "npm run"]);
 });
 
 test("keep: a conflict, a stop and nothing left change the title and the answers", () => {
@@ -430,9 +422,10 @@ function planned(plan: Fields, fields: Fields = {}, decisions = CONFIRM): string
   return question("plan_approval", { title: plan["summary"], detail: "1. Change the regex\n2. Add a test\nfiles: slug.js, Makefile\ncommands: npm test\nmcp tools: notes: search", ...fields }, decisions, { plan: read });
 }
 
-test("the plan: numbered steps, then files, commands and MCP tools, and the question under it", () => {
+test("the plan: numbered steps, then files, commands and MCP tools, in the card of the question", () => {
   const html = planned(PLAN);
-  const plan = /<section class="plan".*?<\/section>/s.exec(html)?.[0] ?? "";
+  const card = cardOf(html);
+  const plan = card.slice(0, card.indexOf('class="question-actions"'));
   hasAll(plan, ["use a dash in", "Change the regex", "Add a test", "slug.js", "Makefile", "runs code later, so it asks again", "npm test", "notes: search"]);
   hasNone(plan, ["plan: use"]);
   assert.match(plan, /<ol class="plan-steps"/);
@@ -440,10 +433,9 @@ test("the plan: numbered steps, then files, commands and MCP tools, and the ques
   const at = ['class="plan-steps"', "<h3>Files</h3>", "<h3>Commands</h3>", "<h3>MCP tools</h3>"].map((mark) => plan.indexOf(mark));
   assert.ok(at.every((place) => place >= 0), String(at));
   assert.deepEqual([...at].sort((a, b) => a - b), at);
-  const card = cardOf(html);
   hasAll(card, ["Run this plan?", "2 files, 1 command, 1 MCP tool", "Run it and ask less: Konsolai still asks about the network, commands outside the sandbox"]);
   assert.deepEqual(answers(card), ["Stop", "Reject", "Run it and ask less", "Run plan*"]);
-  assert.ok(html.indexOf('class="plan"') < html.indexOf('class="card card--question'));
+  assert.equal((html.match(/class="plan-steps"/g) ?? []).length, 1, "the plan stands in the card and nowhere else");
   assert.equal(/autofocus/i.test(html), false);
 });
 
@@ -470,7 +462,7 @@ test("a sensitive write with a diff shows the diff, and one with a content shows
   const card = cardOf(question("sensitive_write", { title: "runs code later: Makefile", detail: diff, plain: true }, NEVER_AUTO));
   assert.match(card, /diff-line--del/);
   assert.match(card, /diff-line--add/);
-  hasAll(card, ["Code-running write", "runs code later: Makefile", "all: <evil>", NEVER]);
+  hasAll(card, ["Code-running write", "runs code later: Makefile", "all: <evil>"]);
   const content = cardOf(question("sensitive_write", { title: "t", detail: "all:\n\techo" }, NEVER_AUTO));
   hasAll(content, ["1  all:\n2  \techo"]);
   const plain = cardOf(question("sensitive_write", { title: "t", detail: "node_modules/a  1 file", plain: true }, NEVER_AUTO));
@@ -524,8 +516,6 @@ for (const [name, command] of [["many lines", LINES], ["one very long line", WID
     "a command with network, marked in the text": () => cardOf(question("host_command", { title: "t", detail: marked }, NEVER_AUTO)),
     "the check that runs": () => cardOf(question("check_running", { title: "t", detail: command }, ["skip"])),
     "the check of the last question": () => review({ check: { ...PASSED, command } }),
-    "a command of the turn": () => review({ check: PASSED, commands: [{ command, place: "host", exit: 0 }] }),
-    "an install": () => review({ check: PASSED, installs: [{ command, packages: 1, files: 1, programs: 0, folders: [{ path: "node_modules/", packages: 1, files: 1, programs: 0 }] }] }),
     "a command of the plan": () => planned({ ...PLAN, commands: [command] }),
     "a written file that runs": () => cardOf(question("run_written_file", { title: "this runs a file written earlier in this turn: a.sh", detail: command }, CONFIRM)),
     "a command outside the plan": () => cardOf(question("outside_plan", { title: "run: echo", detail: command }, CONFIRM)),
@@ -576,16 +566,9 @@ for (const [where, draw] of Object.entries(RAW)) {
 // ---- the steps -------------------------------------------------------------
 
 test("the output of a failed step has no color codes", () => {
-  const html = chat({
-    turnActive: false,
-    session: {
-      ...SESSION, status: "finished",
-      actions: [{ seq: 2, tool: "run_shell", kind: "read_only", decision: "auto", is_error: true, duration_ms: 5, exit_code: 1, command: "npm test", output: "\u001b[31mnot ok\u001b[0m 1\nexit_code: 1" }],
-    },
-  });
-  hasAll(html, ["npm test", "not ok 1"]);
-  assert.equal(html.includes("\u001b"), false);
-  assert.equal(html.includes("[31m"), false);
+  const actions = [{ seq: 2, tool: "run_shell", kind: "read_only", decision: "auto", is_error: true, duration_ms: 5, exit_code: 1, command: "npm test", output: "\u001b[31mnot ok\u001b[0m 1\nexit_code: 1" }];
+  const [turn] = buildConversation({ session: { ...SESSION, status: "finished", actions } as unknown as SessionDetail, turnActive: false, now: 0 });
+  assert.equal(turn?.work.rows[0]?.detail, "not ok 1");
 });
 
 // ---- the end of a turn -----------------------------------------------------
@@ -605,7 +588,7 @@ function ended(flow: Fields | null, props: Fields = {}, changes: readonly unknow
     ...props,
   });
   const from = html.indexOf('<div class="turn-end ');
-  const end = from < 0 ? "" : html.slice(from, html.indexOf("</section>", from)).replace(/<footer.*$/s, "");
+  const end = from < 0 ? "" : html.slice(from, html.indexOf("</section>", from));
   return { text: words(/<p class="turn-end__text".*?<\/p>/s.exec(end)?.[0] ?? "").trim(), buttons: buttonsOf(end).map((button) => button.label), html: end };
 }
 
@@ -615,39 +598,39 @@ const KEPT = { flow: "try_first", outcome: "kept", kept: 2, check: "exit 0", ste
 test("the end: kept, with Commit only in a git repository", () => {
   const kept = { size: ["2 files", "35 packages"], commit: true, undo: true };
   const now = ended(null, live({ kept }));
-  assert.equal(now.text, "Kept 2 files and 35 packages in shop");
-  assert.deepEqual(now.buttons, ["Commit", "Open changes", "Undo all of it"]);
+  assert.equal(now.text, "Kept in your project");
+  assert.deepEqual(now.buttons, ["Undo", "Commit"]);
   assert.match(now.html, /turn-end--kept/);
   assert.match(now.html, /glyph--ok/);
   for (const tag of buttonsOf(now.html)) {
     assert.match(tag.tag, /type="button"/);
   }
-  assert.deepEqual(ended(null, live({ kept: { ...kept, commit: false } })).buttons, ["Open changes", "Undo all of it"]);
+  assert.deepEqual(ended(null, live({ kept: { ...kept, commit: false } })).buttons, ["Undo"]);
   const reloaded = ended(KEPT);
-  assert.equal(reloaded.text, "Kept 2 files in shop");
-  assert.deepEqual(reloaded.buttons, ["Open changes", "Undo all of it"]);
+  assert.equal(reloaded.text, "Kept in your project");
+  assert.deepEqual(reloaded.buttons, ["Undo"]);
 });
 
 test("the end: dropped and stopped say that nothing was kept and offer nothing to undo", () => {
   const dropped = ended({ flow: "try_first", outcome: "dropped" }, {}, []);
-  assert.equal(dropped.text, "Nothing was kept in shop.");
+  assert.equal(dropped.text, "Nothing was kept. The project is unchanged.");
   assert.deepEqual(dropped.buttons, []);
   assert.match(dropped.html, /turn-end--dropped/);
   const answer = { question: ask("keep_files", {}, []), decision: "reject" };
-  assert.equal(ended(null, live({ review: answer }), []).text, "Nothing was kept in shop.");
+  assert.equal(ended(null, live({ review: answer }), []).text, "Nothing was kept. The project is unchanged.");
   const stopped = ended({ flow: "try_first", outcome: "stopped" }, {}, []);
-  assert.equal(stopped.text, "The turn stopped. Nothing was kept in shop.");
+  assert.equal(stopped.text, "The turn stopped. Nothing was kept. The project is unchanged.");
   assert.deepEqual(stopped.buttons, []);
 });
 
 test("the end: undone says as it was only when nothing was left alone", () => {
   const all = ended(KEPT, { pageUndo: { skipped: 0 } });
-  assert.equal(all.text, "Undone. The files of shop are as they were before.");
+  assert.equal(all.text, "Undone. The project is as it was before.");
   assert.deepEqual(all.buttons, []);
   const note = "slug.js changed since and was left alone.";
   const part = ended(KEPT, { pageUndo: { skipped: 1 }, undoNote: note });
   assert.equal(part.text, "Undone, but 1 path was left as it is.");
-  assert.deepEqual(part.buttons, ["Open changes", "Undo all of it"]);
+  assert.deepEqual(part.buttons, ["Undo"]);
   hasAll(part.html, [note]);
   const more = ended(KEPT, { pageUndo: { skipped: 2 } });
   assert.equal(more.text, "Undone, but 2 paths were left as they are.");
@@ -662,9 +645,9 @@ test("the end: undone says as it was only when nothing was left alone", () => {
 
 test("the end: a turn that wrote at once, one that changed nothing, and one that runs", () => {
   const changed = ended({ flow: "plan_first", outcome: "finished" });
-  assert.equal(changed.text, "Changed 2 files in shop");
-  assert.deepEqual(changed.buttons, ["Open changes", "Undo all of it"]);
+  assert.equal(changed.text, "Changed in your project");
+  assert.deepEqual(changed.buttons, ["Undo"]);
   assert.equal(ended(null, {}, []).html, "");
-  assert.equal(ended(KEPT, { turnActive: true, ...live({ turn: { id: "t", sessionId: "s1", pending: false } }) }).buttons.includes("Undo all of it"), false);
-  assert.deepEqual(ended(KEPT, { onUndo: undefined }).buttons, ["Open changes"], "no undo without a server that can");
+  assert.equal(ended(KEPT, { turnActive: true, ...live({ turn: { id: "t", sessionId: "s1", pending: false } }) }).buttons.includes("Undo"), false);
+  assert.deepEqual(ended(KEPT, { onUndo: undefined }).buttons, [], "no undo without a server that can");
 });
