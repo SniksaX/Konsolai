@@ -74,6 +74,8 @@ func TestWhereACommandRuns(t *testing.T) {
 		{name: "host check with another command", cmd: "ps aux; touch x", place: inBox},
 		{name: "install", cmd: "npm ci", place: withNetwork, ask: "files out. The last question of this turn covers what it installs, in one line."},
 		{name: "asked network", cmd: "make", needs: "network", place: withNetwork, ask: "the whole network, including localhost"},
+		{name: "own server", cmd: "node a.js & sleep 1; curl -s localhost:3000; kill %1", place: inBox},
+		{name: "a server of the user", cmd: "curl -s localhost:3000", place: withNetwork, ask: "the whole network, including localhost"},
 		{name: "old kernel", cmd: "make", needs: "network", box: testBox(staging.Options{Desktop: true}), place: withNetwork, ask: "type into your other windows"},
 		{name: "asked host", cmd: "make", needs: "host", place: onHost, ask: "outside the sandbox"},
 		{name: "docker", cmd: "docker ps", place: onHost, ask: "docker works with your services or keys"},
