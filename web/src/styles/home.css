@@ -1,0 +1,393 @@
+/* The page of a new session (components/Home.tsx), its question for a folder
+   (ProjectChooser.tsx) and the flow button of the composer (FlowButton.tsx). */
+
+.home {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 48px 24px;
+  overflow-y: auto;
+}
+
+/* Auto margins center the column and still let a low page scroll to its top. */
+.home__column {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  width: 100%;
+  min-width: 0;
+  max-width: 720px;
+  margin: auto;
+}
+
+.home__name {
+  display: flex;
+  justify-content: center;
+}
+
+.home__wordmark {
+  width: min(400px, 78%);
+  height: auto;
+  color: var(--accent);
+}
+
+.home__letter {
+  animation: home-letter 250ms steps(3) backwards;
+}
+
+.home__letter:nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.home__letter:nth-child(3) {
+  animation-delay: 140ms;
+}
+
+.home__letter:nth-child(4) {
+  animation-delay: 210ms;
+}
+
+.home__letter:nth-child(5) {
+  animation-delay: 280ms;
+}
+
+.home__letter:nth-child(6) {
+  animation-delay: 350ms;
+}
+
+.home__letter:nth-child(7) {
+  color: color-mix(in srgb, var(--accent) 67%, var(--panel));
+  animation-delay: 420ms;
+}
+
+.home__letter:nth-child(8) {
+  color: color-mix(in srgb, var(--accent) 34%, var(--panel));
+  animation-delay: 490ms;
+}
+
+@keyframes home-letter {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home__letter {
+    animation: none;
+  }
+}
+
+.home__box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.home__line {
+  padding: 0 20px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.home__line--warn {
+  color: var(--warn);
+}
+
+.home__starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+}
+
+.home-starter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px 14px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 0;
+  border-radius: 12px;
+  text-align: left;
+  transition: background 110ms ease;
+}
+
+.home-starter:hover {
+  background: var(--panel-3);
+}
+
+.home-starter__title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.home-starter__note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+/* The width of the column decides, not that of the window: the sidebar and the
+   side column take their part. */
+.home-recent {
+  container: home-recent / inline-size;
+}
+
+.home-recent__head {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.home-recent ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home-recent__row {
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  width: calc(100% + 24px);
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 4px 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.home-recent__row:hover {
+  background: var(--panel-2);
+}
+
+.home-recent__title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+}
+
+.home-recent__text {
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-recent__text--waiting {
+  color: var(--warn);
+}
+
+.home-recent__text--running {
+  color: var(--accent);
+}
+
+.home-recent__text--failed {
+  color: var(--bad);
+}
+
+.home-recent__text--rest {
+  color: var(--muted);
+}
+
+.home-recent__action {
+  flex: none;
+  min-width: 60px;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+}
+
+@container home-recent (max-width: 520px) {
+  .home-recent__row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 8px 12px;
+  }
+
+  .home-recent__title {
+    grid-column: 2 / -1;
+  }
+
+  /* There is room below the title, so a long reason is not cut. */
+  .home-recent__text {
+    grid-column: 2;
+    max-width: none;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+/* ---- the question for a folder ------------------------------------------ */
+
+.folders {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+  background: var(--panel-2);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--border-soft);
+}
+
+.folders__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.folders__lead {
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+/* Many projects scroll here, so the button for another folder stays in reach. */
+.folders__list {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 4px;
+  max-height: max(180px, 40vh);
+  margin: 0 -8px;
+  overflow-y: auto;
+}
+
+.folders__list .project-choice {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.folders__list .project-choice:hover {
+  background: var(--panel-3);
+}
+
+/* The list cuts what stands outside of it. */
+.folders__list .project-choice:focus-visible {
+  outline-offset: -2px;
+}
+
+.folders__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.folders__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folders__name {
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.folders__path {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.folders__facts {
+  flex: none;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.folders__other {
+  background: var(--panel-3);
+}
+
+.folders__other:hover:not(:disabled) {
+  background: var(--accent-dim);
+}
+
+@media (max-width: 560px) {
+  .home {
+    padding: 32px 16px;
+  }
+
+  .folders {
+    padding: 16px;
+  }
+
+  .folders__list .project-choice {
+    flex-wrap: wrap;
+  }
+
+  .folders__text {
+    flex-basis: calc(100% - 40px);
+  }
+
+  .folders__facts {
+    margin-left: 27px;
+  }
+}
+
+/* ---- the flow button ---------------------------------------------------- */
+
+.flow-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.flow-switch__button {
+  min-height: 36px;
+  padding: 0 10px;
+  color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.flow-switch__button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.flow-switch__button:disabled {
+  color: var(--muted);
+}
+
+.flow-switch__button[aria-disabled="true"] {
+  cursor: progress;
+}
