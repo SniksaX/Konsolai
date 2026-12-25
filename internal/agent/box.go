@@ -248,7 +248,10 @@ func (cfg Config) shownDir(action tools.Action) string {
 
 // boxAsker connects the box to this turn's questions and records.
 func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
-	a := staging.Asker{Record: func(c sandbox.Change) error { return rec.FileChange(ctx, changeOf(c)) }}
+	a := staging.Asker{Record: func(c sandbox.Change) error {
+		cfg.noteChange(changeOf(c))
+		return rec.FileChange(ctx, changeOf(c))
+	}}
 	if cfg.Yes {
 		a.Silent = "--yes does not answer for it"
 	}
@@ -273,6 +276,15 @@ func (cfg Config) boxAsker(ctx context.Context, rec Recorder) staging.Asker {
 	}
 	a.Ask = func(q interaction.Question) (interaction.Answer, error) { return cfg.ask(ctx, q) }
 	return a
+}
+
+// noteChange tells the watch of the plan about a recorded change.
+func (cfg Config) noteChange(c tools.FileChange) {
+	root := ""
+	if cfg.Guard != nil {
+		root = cfg.Guard.Root()
+	}
+	cfg.Plan.changed(root, c)
 }
 
 func changeOf(c sandbox.Change) tools.FileChange {
