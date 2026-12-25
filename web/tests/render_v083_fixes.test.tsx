@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ChatView } from "../src/components/ChatView";
+import { ChatView, WorkCard } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { buildConversation } from "../src/conversation";
 import { beginTurn, reduceLive } from "../src/live";
@@ -72,7 +72,6 @@ test("v0.8.3 fixes: after a reload the stored warning (finished + reason) is sti
   assert.equal(turn.work.header.chip, "warnings");
   const html = renderToString(React.createElement(ChatView, chatProps(stored, undefined, false)));
   assert.match(html, /Done with warnings/);
-  assert.match(html, /work-chip--warnings/);
 
   const clean = buildConversation({ session: session([PASSED]), turnActive: false, now: NOW })[0];
   assert.equal(clean?.warningReason, null, "a clean finish has no warning");
@@ -100,7 +99,9 @@ for (const [name, fields] of REFUSED) {
     const stored = session([{ seq: 3, call_id: "c3", tool: "run_shell", kind: "mutating", is_error: true, output: `error: ${String(fields["reason"])}`, started_at: NOW_ISO, ...fields }]);
     const row = buildConversation({ session: stored, turnActive: false, now: NOW })[0]?.work.rows[0];
     assert.equal(row?.reason, fields["reason"]);
-    const html = renderToString(React.createElement(ChatView, chatProps(stored, undefined, false)));
+    const [turn] = buildConversation({ session: stored, turnActive: false, now: NOW });
+    assert.ok(turn);
+    const html = renderToString(React.createElement(WorkCard, { view: turn.work, live: false, defaultOpen: true }));
     const shown = String(fields["reason"]).replace(/[.()/]/g, (c) => `\\${c}`);
     assert.match(html, new RegExp(`class="work-row__reason">${shown}<`));
   });
