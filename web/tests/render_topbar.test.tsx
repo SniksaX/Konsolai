@@ -7,10 +7,7 @@ import { readFileSync } from "node:fs";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { MenuButton } from "../src/components/Menu";
 import { TopBar } from "../src/components/TopBar";
-import { OTHER_FOLDER } from "../src/composer";
-import { call, elementsOf } from "./probe";
 
 const SESSION = { id: "s1", title: "Add vitest and fix slug.js", status: "active", messages: [], actions: [], file_changes: [] };
 
@@ -106,16 +103,13 @@ test("header: the title is cut after a word again when its room or its font chan
   assert.match(source, /observer\.observe\(around\)/);
 });
 
-test("header: a chat has no folder and no Changes, but Open in a folder", () => {
-  const picked: string[] = [];
-  const openIn = { recent: [{ name: "shop", path: "/work/shop" }], disabled: false, onPick: (path: string) => picked.push(path), onBrowse: () => picked.push("browse") };
-  const chat = { chat: true, folder: "", branch: undefined, openIn };
-  assert.equal(words(topBar(chat)), "|Add vitest and fix slug.js|Chat|Trajectory|Open in a folder|");
-  const menu = elementsOf(TopBar({ session: SESSION, tab: "chat", onTab: () => undefined, sidebarOpen: true, onOpenSidebar: () => undefined, ...chat } as never)).find((element) => element.type === MenuButton);
-  assert.deepEqual((menu?.props["choices"] as { value: string }[]).map((choice) => choice.value), ["/work/shop", OTHER_FOLDER]);
-  call(menu, "onPick", "/work/shop");
-  call(menu, "onPick", OTHER_FOLDER);
-  assert.deepEqual(picked, ["/work/shop", "browse"]);
-  assert.match(topBar({ ...chat, openIn: { ...openIn, disabled: true } }), /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Open in a folder/);
-  assert.equal(topBar().includes("Open in a folder"), false);
+test("header: a chat has no folder and no Changes, and no way into a folder", () => {
+  assert.equal(words(topBar({ chat: true, folder: "", branch: undefined })), "|Add vitest and fix slug.js|Chat|Trajectory|");
+});
+
+test("header: with the sidebar closed, its button says what waits on the hidden side", () => {
+  const html = topBar({ sidebarOpen: false, waiting: "Code: 1 session waits for you" });
+  assert.match(html, /aria-label="Open the sidebar\. Code: 1 session waits for you"/);
+  assert.match(html, /topbar__wait/);
+  assert.equal(topBar({ sidebarOpen: false }).includes("topbar__wait"), false);
 });
