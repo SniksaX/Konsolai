@@ -1,4 +1,7 @@
 import * as React from "react";
+import { readFlow, recentSessions } from "./home";
+import type { AgentFlow } from "./home";
+import type { PageUndo } from "./turnEnd";
 import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { WebClient } from "./api";
 import { ChatView } from "./components/ChatView";
@@ -23,6 +26,9 @@ import { ProjectChooser } from "./components/ProjectChooser";
 import { fileResolveInputs } from "./markdown";
 import type { ResolvedFileLink } from "./markdown";
 import { Sidebar } from "./components/Sidebar";
+import { cx } from "./format";
+import { Home } from "./components/Home";
+import { UndoDialog, sentence } from "./components/UndoDialog";
 import { TopBar } from "./components/TopBar";
 import type { ViewTab } from "./components/TopBar";
 import { TrajectoryView } from "./components/TrajectoryView";
@@ -49,6 +55,7 @@ import {
   readSidebarPreference,
   shellClass,
   sidebarOpenForResize,
+  SIDE_COLUMN_MIN_WINDOW,
   SIDEBAR_BREAKPOINT,
   writePanelWidths,
   writeSidebarPreference,
@@ -182,6 +189,7 @@ import type {
   ConfigModelsResponse,
   ConfigResponse,
   Decision,
+  KeptData,
   Message,
   ModelInfo,
   ProjectGroup,
@@ -378,7 +386,22 @@ export function App(): React.ReactElement {
       readSidebarPreference(sidebarStorage()),
     ),
   );
-  const [panelOpen, setPanelOpen] = React.useState(false);
+  // The side column belongs to the chat and starts open there when there is
+  // room; the other pages open it on demand.
+  const panelPlace = tab === "chat" && selectedId !== null ? "chat" : "other";
+  const panelPlaceRef = React.useRef<"chat" | "other">(panelPlace);
+  panelPlaceRef.current = panelPlace;
+  const [panels, setPanels] = React.useState(() => ({
+    chat: typeof window !== "undefined" && window.innerWidth >= SIDE_COLUMN_MIN_WINDOW,
+    other: false,
+  }));
+  const panelOpen = panels[panelPlace];
+  const setPanelOpen = React.useCallback((next: boolean | ((current: boolean) => boolean)): void => {
+    setPanels((previous) => {
+      const place = panelPlaceRef.current;
+      return { ...previous, [place]: typeof next === "function" ? next(previous[place]) : next };
+    });
+  }, []);
   // WEB-32 A3: the file opened from an answer/narration/action link. It keeps
   // the right panel in file mode until Back/Close, and is cleared per session.
   const [openFile, setOpenFile] = React.useState<{
@@ -395,6 +418,12 @@ export function App(): React.ReactElement {
     () => (openFileProject === null ? undefined : workspaceFetchFile(openFileProject)),
     [openFileProject],
   );
+  // Under 900 the side column stands below the chat, so opening it goes there.
+  React.useEffect(() => {
+    if (panelOpen && openFile === null && isOverlayLayout(window.innerWidth)) {
+      document.getElementById("details-panel")?.scrollIntoView({ block: "start" });
+    }
+  }, [panelOpen]);
   const openFileSessionRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const current = session?.id ?? null;
@@ -407,6 +436,10 @@ export function App(): React.ReactElement {
   const [statusModels, setStatusModels] = React.useState<readonly StatusModel[] | null>(null);
   // The poll follows a changed setting; until it answers the bootstrap counts.
   const [statusSandbox, setStatusSandbox] = React.useState<string | null>(null);
+  const [statusSandboxOn, setStatusSandboxOn] = React.useState<boolean | null>(null);
+  // An undo asked for in this page: it belongs to the turn that was the last one then.
+  const [undoOpen, setUndoOpen] = React.useState(false);
+  const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string; readonly kept: KeptData | null }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   // v0.9.0: the composer's effort preset, sent with every turn (in memory).
@@ -622,7 +655,7 @@ export function App(): React.ReactElement {
     }
   }, [selectedId]);
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
-  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null;
+  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null || undoOpen;
   menuOpenRef.current = menuOpen;
   settingsOpenRef.current = settingsOpen;
   pickerOpenRef.current = pickerOpen;
@@ -958,12 +991,12 @@ export function App(): React.ReactElement {
   }, [client]);
 
   const saveConfigKey = React.useCallback(
-    (key: string, value: unknown): void => {
+    (key: string, value: unknown, failed: (message: string) => void = setConfigError): void => {
       if (client === null) {
         return;
       }
       if (client.setConfig === undefined) {
-        setConfigError("This server does not expose configuration writes.");
+        failed("This server does not expose configuration writes.");
         return;
       }
       setSavingKey(key);
@@ -982,13 +1015,22 @@ export function App(): React.ReactElement {
           }
         })
         .catch((error: unknown) => {
-          setConfigError(describeError(error));
+          failed(describeError(error));
         })
         .finally(() => {
           setSavingKey(null);
         });
     },
     [client],
+  );
+
+  const changeFlow = React.useCallback(
+    (flow: AgentFlow): void => {
+      saveConfigKey("agent.flow", flow, (message) => {
+        setBanner({ message: `Could not change the flow: ${message}`, actions: [] });
+      });
+    },
+    [saveConfigKey],
   );
 
   const applyTheme = React.useCallback(
@@ -1248,6 +1290,7 @@ export function App(): React.ReactElement {
         if (!cancelled) {
           setStatusModels(response.models);
           setStatusSandbox(response.sandbox ?? "");
+          setStatusSandboxOn(response.sandbox_on === true);
           setStatusFailed(false);
         }
       } catch {
@@ -1707,7 +1750,7 @@ export function App(): React.ReactElement {
         .then(() => {
           setAnswering(false);
           setLiveBySession((previous) =>
-            withState(previous, key, (state) => recordAnswer(state, target, label), () => createLiveState()),
+            withState(previous, key, (state) => recordAnswer(state, target, label, undefined, decision), () => createLiveState()),
           );
           // R3: answering approve_all optimistically switches this session's
           // selector to Don't ask (never-auto questions never offer it).
@@ -2188,6 +2231,12 @@ export function App(): React.ReactElement {
         const focusInField =
           tag === "input" || tag === "textarea" || tag === "select" || (target !== null && target.isContentEditable);
         const focusIsComposer = target !== null && target.id === "composer-text";
+        // On a narrow window the sidebar covers the page: Esc closes it before it stops a turn.
+        if (sidebarOpen && !focusInField && !dialogOpenRef.current && window.matchMedia("(max-width: 900px)").matches) {
+          event.preventDefault();
+          setSidebarOpen(false);
+          return;
+        }
         const action = escAction({
           menuOpen: menuOpenRef.current,
           settingsOpen: settingsOpenRef.current,
@@ -2554,6 +2603,37 @@ export function App(): React.ReactElement {
     }))
     .filter((project) => project.sessions.length > 0 || normalizedSearch.length === 0);
 
+  const turnCount = Array.isArray(session?.turns) ? session.turns.length : 0;
+  const pageUndo = selectedId !== null && !turnActive && pageUndos[selectedId]?.turns === turnCount ? pageUndos[selectedId] : undefined;
+  const keptSessions: Record<string, string> = {};
+  const liveTitles: Record<string, string> = {};
+  for (const [id, state] of Object.entries(liveBySession)) {
+    if (id === DRAFT_SESSION_KEY) {
+      continue;
+    }
+    if (state.turn !== null) {
+      if (id === selectedId && pendingTitle.trim().length > 0) {
+        liveTitles[id] = pendingTitle;
+      } else if (state.optimisticUser !== null) {
+        liveTitles[id] = optimisticSessionTitle(state.optimisticUser);
+      }
+      continue;
+    }
+    const undone = pageUndos[id];
+    if (undone !== undefined && undone.kept !== null && undone.kept === state.kept) {
+      keptSessions[id] = undone.undo.skipped === 0 ? "Undone" : "Undone in part";
+    } else if (state.kept !== null && state.kept.size.length > 0) {
+      keptSessions[id] = `Kept, ${state.kept.size.join(" and ")}`;
+    } else if (state.review?.decision === "reject") {
+      keptSessions[id] = "Nothing kept";
+    }
+  }
+  const sandboxText = statusSandbox ?? bootstrap.sandbox ?? "";
+  const sandboxOn = statusSandboxOn ?? bootstrap.sandbox_on === true;
+  const flow = readFlow(configKeyValue(configData, "agent.flow"));
+  const recent = recentSessions(safeProjects, runningViews, clock);
+  const askUndo = client?.undoTurn !== undefined && selectedId !== null && !turnActive ? (): void => setUndoOpen(true) : undefined;
+
   const displayMessages = displayMessagesFor(session, live.optimisticUser);
   const choices = projectChoices(applyProjectPrefs(mergeOptimisticSession(safeProjects, optimisticSession), projectPrefs));
   const draftChoice = draftWorkspace === null ? null : (choices.find((choice) => choice.path === draftWorkspace) ?? null);
@@ -2636,6 +2716,14 @@ export function App(): React.ReactElement {
     },
   });
 
+  const fileShown = openFile !== null && (session !== null || openFile.project !== null);
+  const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
+  const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
+  const changedPaths = new Set(
+    (Array.isArray(session?.file_changes) ? session.file_changes : []).map((change) => change.path),
+  );
+  const changeCount = agentScope ? 0 : waitingReview !== undefined ? (waitingReview.files?.length ?? 0) : changedPaths.size;
+
   return (
     <div className={shellClass(sidebarOpen, panelOpen)} style={shellStyle}>
       <a className="skip-link" href="#main">
@@ -2699,6 +2787,11 @@ export function App(): React.ReactElement {
         }}
         searchOpen={sidebarSearchOpen}
         onSearchOpenChange={setSidebarSearchOpen}
+        models={displayModels}
+        sandboxText={sandboxText}
+        sandboxOn={sandboxOn}
+        keptSessions={keptSessions}
+        liveTitles={liveTitles}
       />
       <button
         type="button"
@@ -2720,6 +2813,9 @@ export function App(): React.ReactElement {
           runningViews={runningViews}
           panelOpen={panelOpen}
           titleOverride={pendingTitle}
+          folder={folderPath.length > 0 ? basename(folderPath) : ""}
+          folderPath={folderPath}
+          changeCount={changeCount}
           menuOpen={menuOpen}
           onToggleMenu={toggleMenu}
           onCloseMenu={closeMenu}
@@ -2777,7 +2873,8 @@ export function App(): React.ReactElement {
             </span>
           </div>
         ) : null}
-        <div className="main__body">
+        <div className={cx("main__body", panelOpen && "main__body--side")}>
+          <div className="main__page">
           <ErrorBoundary
             key={tab}
             label={tab === "chat" ? "The conversation view" : tab === "trajectory" ? "The trajectory view" : "The changes view"}
@@ -2798,12 +2895,22 @@ export function App(): React.ReactElement {
                   </button>
                 </div>
               ) : choosingProject ? (
-                <ProjectChooser
-                  choices={choices}
-                  onPick={pickDraftProject}
-                  onBrowse={() => {
-                    setPickerOpen(true);
-                  }}
+                <Home
+                  composer={null}
+                  chooser={
+                    <ProjectChooser
+                      choices={choices}
+                      onPick={pickDraftProject}
+                      onBrowse={() => {
+                        setPickerOpen(true);
+                      }}
+                    />
+                  }
+                  flow={flow}
+                  sandboxText={sandboxText}
+                  recent={recent}
+                  onStarter={() => undefined}
+                  onOpenSession={selectSession}
                 />
               ) : (
                 <ChatView
@@ -2843,7 +2950,15 @@ export function App(): React.ReactElement {
                   notices={agentScope ? [] : visibleNotices}
                   turnActive={agentScope ? scopeData.agent?.status === "running" : turnActive}
                   history={bootstrap.history}
-                  sandbox={statusSandbox ?? bootstrap.sandbox ?? ""}
+                  sandbox={sandboxText}
+                  flow={flow}
+                  flowSaving={savingKey === "agent.flow"}
+                  onFlowChange={changeFlow}
+                  recent={recent}
+                  onOpenSession={selectSession}
+                  pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
+                  {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
+                  {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
                   answering={agentScope ? false : answering}
                   stopping={agentScope ? false : selectedStopping || live.stopping}
                   regenerateUnavailable={agentScope ? true : regenerateUnavailable}
@@ -2942,9 +3057,67 @@ export function App(): React.ReactElement {
                 onBackToChat={() => {
                   setTab("chat");
                 }}
+                {...(agentScope
+                  ? {}
+                  : {
+                      question: live.question,
+                      answering,
+                      onAnswer: answerQuestion,
+                      reviewed: live.review,
+                      kept: live.kept,
+                      turnActive,
+                      onSend: (text: string) => {
+                        sendTurnRef.current(text, lastModelRef.current);
+                      },
+                      ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
+                    })}
               />
             )}
           </ErrorBoundary>
+          </div>
+          <RightPanel
+            open={panelOpen}
+            file={
+              fileShown && openFile !== null
+                ? {
+                    sessionId: session?.id ?? "",
+                    ...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {}),
+                    path: openFile.path,
+                    lineStart: openFile.lineStart ?? undefined,
+                    lineEnd: openFile.lineEnd ?? undefined,
+                    filesCapability: bootstrap.capabilities.files,
+                    onBack: () => {
+                      setOpenFile(null);
+                    },
+                    onOpenChanges:
+                      session !== null &&
+                      session.file_changes.some(
+                        (change) => change.path === openFile.path || change.path.endsWith("/" + openFile.path),
+                      )
+                        ? () => {
+                            setOpenFile(null);
+                            setTab("changes");
+                          }
+                        : undefined,
+                  }
+                : null
+            }
+            plan={live.plan}
+            live={live}
+            views={runningViews}
+            session={agentScope ? null : session}
+            turnActive={turnActive}
+            onFocus={focusSession}
+            onStop={stopTurnById}
+            agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
+            onStopAgent={stopAgent}
+            onRenameAgent={renameAgent}
+            onOpenAgent={openAgent}
+            onClose={() => {
+              setOpenFile(null);
+              setPanelOpen(false);
+            }}
+          />
         </div>
       </main>
       {settingsOpen ? (
@@ -3006,47 +3179,31 @@ export function App(): React.ReactElement {
           onOpen={chooseWorkspace}
         />
       ) : null}
-      <RightPanel
-        open={panelOpen}
-        file={
-          openFile !== null && (session !== null || openFile.project !== null)
-            ? {
-                sessionId: session?.id ?? "",
-                ...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {}),
-                path: openFile.path,
-                lineStart: openFile.lineStart ?? undefined,
-                lineEnd: openFile.lineEnd ?? undefined,
-                filesCapability: bootstrap.capabilities.files,
-                onBack: () => {
-                  setOpenFile(null);
-                },
-                onOpenChanges:
-                  session !== null &&
-                  session.file_changes.some(
-                    (change) => change.path === openFile.path || change.path.endsWith("/" + openFile.path),
-                  )
-                    ? () => {
-                        setOpenFile(null);
-                        setTab("changes");
-                      }
-                    : undefined,
-              }
-            : null
-        }
-        plan={live.plan}
-        live={live}
-        views={runningViews}
-        onFocus={focusSession}
-        onStop={stopTurnById}
-        agents={agents.map((agent) => agentRowView(agent, clock, turnActive))}
-        onStopAgent={stopAgent}
-        onRenameAgent={renameAgent}
-        onOpenAgent={openAgent}
-        onClose={() => {
-          setOpenFile(null);
-          setPanelOpen(false);
-        }}
-      />
+      {undoOpen && selectedId !== null ? (
+        <UndoDialog
+          projectName={folderPath.length > 0 ? basename(folderPath) : ""}
+          onUndo={(restoreChanged) => {
+            const undo = client?.undoTurn;
+            return undo === undefined
+              ? Promise.reject(new Error("This server cannot undo from the page."))
+              : undo
+                  .call(client, selectedId, restoreChanged !== undefined ? { restore_changed: restoreChanged } : {})
+                  // Also after an error: a part of the files can be back.
+                  .finally(refreshSession);
+          }}
+          onClose={() => {
+            setUndoOpen(false);
+          }}
+          onDone={(answer) => {
+            if (answer.undone) {
+              setPageUndos((previous) => ({
+                ...previous,
+                [selectedId]: { turns: turnCount, undo: { skipped: answer.skipped.length }, note: sentence(answer.notCovered), kept: live.kept },
+              }));
+            }
+          }}
+        />
+      ) : null}
       {regenFilesChanged !== null ? (
         <RegenerateDialog
           filesChanged={regenFilesChanged}
