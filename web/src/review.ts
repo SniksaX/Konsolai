@@ -168,6 +168,7 @@ function readCheck(value: unknown): ReviewCheck | null {
     result: result === "passed" || result === "failed" ? result : "unclear",
     text: text(value["text"]),
     exit: typeof exit === "number" && Number.isFinite(exit) ? Math.trunc(exit) : 0,
+    ...(result === "passed" && value["failed_before"] === true ? { failed_before: true } : {}),
     ...filled({
       folder: text(value["folder"]),
       why: text(value["why"]),
@@ -406,7 +407,7 @@ export function checkFacts(check: ReviewCheck): CheckFacts {
   const how = check.text.split(" in the sandbox")[0] ?? "";
   const said = check.again
     ? check.result === "passed" || how === "FAILED"
-      ? `${how.toLowerCase()} on exactly these files`
+      ? `${how.toLowerCase()} on exactly these files${check.failed_before === true ? "; it failed earlier in this turn" : ""}`
       : `ran on exactly these files: ${how.replace(/;$/, "")}`
     : `was not run again: ${check.why ?? ""}`;
   return {
