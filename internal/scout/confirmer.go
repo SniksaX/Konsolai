@@ -7,7 +7,7 @@ import (
 )
 
 // RefusedReason is the reason a scout's refused action carries back to it.
-const RefusedReason = "scouts are read-only: this action is refused without asking"
+const RefusedReason = "sub-agents are read-only: this action is refused without asking"
 
 // Confirmer is the scout's confirmation port. It never asks anyone: every
 // question the agent loop would put to the user is answered Reject, so only
