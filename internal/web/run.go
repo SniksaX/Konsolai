@@ -48,6 +48,9 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	go func() { errCh <- httpSrv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
+		if n := srv.waitingChanges(); n > 0 && out != nil {
+			out(waitingLine(n))
+		}
 		srv.Shutdown()
 		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -59,6 +62,15 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 		}
 		return url, err
 	}
+}
+
+// waitingLine is said when the server stops while changes wait.
+func waitingLine(sessions int) string {
+	where := "one session"
+	if sessions > 1 {
+		where = fmt.Sprintf("%d sessions", sessions)
+	}
+	return "Changes in " + where + " were not kept. They end with this server, and your project is as it was."
 }
 
 func openBrowser(url string) {
