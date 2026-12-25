@@ -205,7 +205,7 @@ test("WEB-32 B7 a failed session shows its persisted last_reason tooltip after a
   };
   const html = sidebar({ projects: [{ id: "/tmp/shop", name: "shop", sessions: [persistedRow] }] } as never);
   assert.match(html, /title="failed · the model server is unreachable"/);
-  assert.match(html, /status-dot--failed/);
+  assert.match(html, /glyph--bad/);
 });
 
 
@@ -246,17 +246,19 @@ test("0.7.1 A12 a project with no session yet is listed, with its empty line", (
   assert.equal(html.includes("No sessions yet<"), false);
 });
 
-// The sidebar after the reference layout: New session, the app entries, then
-// a Workspaces list of folder rows with each session's compact age. Rows come
+// The rows of real projects come
 // from the captured GET /api/workspaces answer.
 function capturedProjects(): ReturnType<typeof workspacesToProjects> {
   const raw = JSON.parse(readFileSync("tests/fixtures/v071/workspaces.json", "utf8")) as unknown;
   return workspacesToProjects(readWorkspaces(raw));
 }
 
-test("sidebar: a Workspaces header whose search button opens the search field", () => {
+test("sidebar: New session, Search and Open folder come first, and Search opens the field", () => {
   const closed = sidebar({ projects: capturedProjects(), onOpenFolder: () => undefined });
-  assert.match(closed, /class="sidebar__section-title">Workspaces</);
+  const order = [">New session<", ">Search<", ">Open folder<", 'aria-label="Projects and sessions"'].map((part) => closed.indexOf(part));
+  assert.ok(order.every((at, index) => at > (order[index - 1] ?? 0)), `order: ${order.join(", ")}`);
+  assert.match(closed, />(Ctrl |\u2318)N</);
+  assert.match(closed, />(Ctrl |\u2318)K</);
   assert.match(closed, /aria-label="Search sessions" aria-expanded="false"/);
   assert.match(closed, /aria-label="Open folder"/);
   assert.equal(closed.includes('id="session-search"'), false);
@@ -271,18 +273,244 @@ test("sidebar: projects are folder rows and sessions show a compact age", () => 
   assert.match(html, /project__icon--open/);
   assert.match(html, /class="session-item__age">31m</);
   assert.match(html, /title="finished · 31m ago"/);
-  // A finished row carries no status dot; only rows that need attention do.
+  // A finished row has the quiet mark; only rows that need attention stand out.
+  assert.match(html, /glyph--dot/);
+  assert.equal(/glyph--(bad|warn|run|ok)/.test(html), false);
   assert.equal(html.includes("status-dot"), false);
   const collapsed = sidebar({ projects: capturedProjects(), collapsedProjects: new Set(["/work/projy"]) });
   assert.equal(collapsed.includes("bulk: scaffold the routes"), false);
   assert.match(collapsed, /aria-label="Expand project projy"/);
 });
 
-test("sidebar: Settings sits under New session and Clear history at the bottom", () => {
-  const html = sidebar({ projects: capturedProjects(), onOpenSettings: () => undefined, onClearHistory: () => undefined });
-  const settings = html.indexOf("sidebar__settings");
-  const workspaces = html.indexOf("Workspaces");
-  const clear = html.indexOf("Clear history…");
-  assert.ok(settings > html.indexOf("sidebar__new") && settings < workspaces, "Settings is between New session and Workspaces");
-  assert.ok(clear > html.indexOf("bulk: scaffold the routes"), "Clear history is after the session list");
+// ---- "Now" ------------------------------------------------------------------
+
+const SHOP = {
+  id: "/work/shop",
+  name: "shop",
+  workspace: "/work/shop",
+  sessions: [
+    { id: "a", title: "Add the tests", status: "active", age_ms: 0, updated_at: null },
+    { id: "b", title: "Explain the retry", status: "finished", age_ms: 3_600_000, updated_at: null },
+  ],
+};
+
+function turn(sessionId: string, more: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    turnId: `turn-${sessionId}`,
+    sessionId,
+    workspace: "/work/shop",
+    model: "main",
+    phase: "thinking",
+    tokens: null,
+    elapsedMs: 0,
+    waitingForAnswer: false,
+    pendingQuestion: null,
+    stopping: false,
+    tools: [],
+    ...more,
+  };
+}
+
+function asks(kind: string, more: Record<string, unknown> = {}): Record<string, unknown> {
+  return turn("a", { waitingForAnswer: true, pendingQuestion: { question_id: "q", kind, title: "", detail: "", choices: [], ...more } });
+}
+
+/** The part of the page between two headings: "Now", or everything after it. */
+function parts(html: string): { readonly now: string; readonly rest: string } {
+  const start = html.indexOf('<section class="sb-now"');
+  if (start < 0) {
+    return { now: "", rest: html };
+  }
+  const end = html.indexOf("</section>", start);
+  return { now: html.slice(start, end), rest: html.slice(end) };
+}
+
+const count = (html: string, text: string): number => html.split(text).length - 1;
+
+test("now: every question says in the warn color what it waits for", () => {
+  const files = ["a.js", "b.js", "c.js"].map((path) => ({ path, kind: "new", added: 1, removed: 0 }));
+  const cases: readonly (readonly [Record<string, unknown>, string])[] = [
+    [asks("keep_files", { review: { added: 3, removed: 0, packages: 0, files } }), "3 files wait for your yes"],
+    [asks("keep_files"), "Changes wait for your yes"],
+    [asks("host_command", { access: { command: "npm i", network: true } }), "Asks for the network"],
+    [asks("host_command", { access: { command: "make", host: true } }), "Asks to run a command outside the sandbox"],
+    [asks("host_command"), "Asks about a command"],
+    [asks("plan_approval"), "Plan ready for you"],
+    [asks("clarify"), "Asks what you mean"],
+    [asks("remote_host", { title: "Use this host?" }), "Use this host?"],
+    [turn("a", { waitingForAnswer: true }), "Waits for your answer"],
+  ];
+  for (const [view, text] of cases) {
+    const { now, rest } = parts(sidebar({ projects: [SHOP], runningViews: [view] }));
+    assert.ok(now.includes(`<span class="sb-row__text sb-row__text--waiting">${text}</span>`), `${text}: ${now}`);
+    assert.match(now, /glyph--warn/);
+    assert.equal(now.includes("glyph--run"), false);
+    assert.match(now, /<span class="sr-only">waiting for you<\/span>/);
+    assert.equal(rest.includes("Add the tests"), false, "the session is not listed a second time");
+    assert.match(rest, /Explain the retry/);
+  }
+});
+
+test("now: a running turn names its tool or its phase, and its project", () => {
+  const withTool = parts(sidebar({ projects: [SHOP], runningViews: [turn("a", { tools: [{ id: "c", tool: "run_command", summary: "run: make lint", output: "" }] })] })).now;
+  assert.match(withTool, /<span class="sb-row__text">Running make lint<\/span>/);
+  assert.match(withTool, /glyph--run/);
+  assert.match(withTool, /<span class="sr-only">running<\/span>/);
+  assert.match(withTool, /<span class="sb-row__folder">shop<\/span>/);
+  assert.match(withTool, /title="Running make lint · shop · now"/);
+  assert.match(parts(sidebar({ projects: [SHOP], runningViews: [turn("a")] })).now, />Thinking</);
+});
+
+test("now: a turn that ended in this page keeps its row with the result", () => {
+  const { now, rest } = parts(sidebar({ projects: [SHOP], keptSessions: { b: "Kept, 3 files" } }));
+  assert.match(now, /Explain the retry/);
+  assert.match(now, /glyph--ok/);
+  assert.match(now, />Kept, 3 files</);
+  assert.equal(now.includes("Details"), false, "nothing runs, so there is nothing to open");
+  assert.equal(rest.includes("Explain the retry"), false);
+  assert.match(parts(sidebar({ projects: [SHOP], keptSessions: { b: "Nothing kept" } })).now, />Nothing kept</);
+});
+
+test("now: no heading when nothing runs and nothing ended", () => {
+  assert.equal(sidebar({ projects: [SHOP] }).includes("sb-now"), false);
+});
+
+test("now: waiting stands before running, and the heading opens the details", () => {
+  const views = [turn("b"), asks("plan_approval")];
+  const html = sidebar({ projects: [SHOP], runningViews: views, onToggleRunningPanel: () => undefined });
+  const { now } = parts(html);
+  assert.ok(now.indexOf("Add the tests") < now.indexOf("Explain the retry"));
+  assert.match(now, /aria-expanded="false" aria-controls="details-panel"/);
+  assert.match(now, />Running (<!-- -->)?2</);
+  assert.match(now, /Details<\/button>/);
+  assert.match(sidebar({ projects: [SHOP], runningViews: views, runningPanelOpen: true }), /aria-expanded="true" aria-controls="details-panel"/);
+});
+
+test("now: a project whose sessions all stand above says so and stays", () => {
+  const one = { ...SHOP, sessions: [SHOP.sessions[0]] };
+  const html = parts(sidebar({ projects: [one], runningViews: [turn("a")] })).rest;
+  assert.match(html, /class="project__name">shop</);
+  assert.match(html, /Its session is under Now\./);
+  assert.equal(html.includes("No sessions in this project yet"), false);
+  assert.match(sidebar({ projects: [SHOP], runningViews: [turn("a"), turn("b")] }), /Its sessions are under Now\./);
+});
+
+test("now: a row keeps Stop, Rename, Delete, the rename form and the selection", () => {
+  const actions = { onStopTurn: () => undefined, onRenameSession: () => undefined, onDeleteSession: () => undefined };
+  const { now, rest } = parts(sidebar({ projects: [SHOP], runningViews: [turn("a")], selectedId: "a", ...actions }));
+  for (const label of ["Stop the turn in Add the tests", "Rename Add the tests", "Delete Add the tests"]) {
+    assert.equal(count(now, `aria-label="${label}"`), 1);
+  }
+  assert.match(now, /aria-current="page"/);
+  assert.equal(rest.includes('aria-current="page"'), false);
+  assert.equal(rest.includes("Stop the turn"), false);
+  const renaming = sidebar({ projects: [SHOP], runningViews: [turn("a")], renameId: "a", renameValue: "Better", ...actions });
+  assert.equal(count(renaming, 'aria-label="Save session name"'), 1);
+  assert.match(parts(renaming).now, /value="Better"/);
+});
+
+test("now: a session that the list does not have can be opened and stopped, not renamed", () => {
+  const html = sidebar({ projects: [], runningViews: [turn("x")], onStopTurn: () => undefined, onRenameSession: () => undefined, onDeleteSession: () => undefined });
+  assert.match(html, /aria-label="Stop the turn in Session in shop"/);
+  assert.equal(html.includes('aria-label="Rename'), false);
+  assert.equal(html.includes('aria-label="Delete'), false);
+  assert.equal(html.includes("No sessions yet"), false);
+});
+
+test("now: a collapsed project hides its other sessions, not what runs", () => {
+  const html = sidebar({ projects: [SHOP], runningViews: [turn("a")], collapsedProjects: new Set(["/work/shop"]) });
+  assert.match(parts(html).now, /Add the tests/);
+  assert.equal(html.includes("Explain the retry"), false);
+});
+
+test("a long title and a long text stay whole in the page; only the style cuts them", () => {
+  const title = "A very long session title ".repeat(6).trim();
+  const command = "go test ./internal/some/long/path ".repeat(6).trim();
+  const project = { ...SHOP, sessions: [{ ...SHOP.sessions[0], title }, { ...SHOP.sessions[1], title: `${title} two` }] };
+  const html = sidebar({ projects: [project], runningViews: [turn("a", { tools: [{ id: "c", tool: "run_command", summary: `run: ${command}`, output: "" }] })] });
+  assert.ok(html.includes(`<span class="sb-row__title">${title}</span>`));
+  assert.ok(html.includes(`<span class="sb-row__title">${title} two</span>`));
+  assert.ok(html.includes(`>Running ${command}</span>`));
+  const css = readFileSync("src/styles/sidebar.css", "utf8");
+  for (const name of ["sb-row__title", "sb-row__text", "sb-row__folder", "project__name", "sb-foot__name--model"]) {
+    assert.match(css, new RegExp(`\\n\\.${name} \\{[^}]*text-overflow: ellipsis;`), name);
+  }
+});
+
+test("the row actions stay in the Tab order and show on touch screens", () => {
+  const css = readFileSync("src/styles/sidebar.css", "utf8");
+  const hidden = /\n\.sb-row__actions \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(hidden, /opacity: 0;/);
+  assert.equal(/display: none|visibility: hidden/.test(hidden), false);
+  assert.match(css, /\.sb-row:focus-within \.sb-row__actions/);
+  const touch = css.slice(css.indexOf("@media (hover: none)"));
+  assert.match(touch, /\.sb-row__actions[^{]*\{[^}]*opacity: 1;/);
+  assert.match(touch, /\.project__rename-button \{[^}]*opacity: 1;/);
+});
+
+// ---- the bottom -------------------------------------------------------------
+
+/** The bottom of the sidebar as text. */
+function bottom(props: Record<string, unknown>): { readonly html: string; readonly text: string } {
+  const page = sidebar(props);
+  const html = page.slice(page.indexOf("<footer"));
+  return { html, text: html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|") };
+}
+
+test("bottom: the sandbox says on only when the server says so", () => {
+  const on = bottom({ sandboxOn: true });
+  assert.match(on.html, /glyph--sealed/);
+  assert.match(on.text, /\|Sandbox on\|Commands run in a sealed copy\|/);
+  const off = bottom({ sandboxText: "no sandbox" });
+  assert.match(off.html, /glyph--warn/);
+  assert.match(off.text, /\|No sandbox\|Commands run on your machine\|/);
+  const container = bottom({ sandboxText: "container, no inner sandbox" });
+  assert.match(container.html, /glyph--warn/);
+  assert.match(container.text, /\|Container, no inner sandbox\|The container is the only wall\|/);
+  const unknown = bottom({});
+  assert.match(unknown.html, /glyph--dot/);
+  assert.match(unknown.text, /\|Checking the sandbox\|/);
+  assert.equal(/sealed copy|your machine/.test(unknown.text), false, "no promise before the server answers");
+  // A warning wins, whatever else the server says.
+  assert.match(bottom({ sandboxText: "no sandbox", sandboxOn: true }).text, /\|No sandbox\|/);
+});
+
+test("bottom: the first configured model with its place and state", () => {
+  const model = (status: string, remote: boolean) => ({ name: "main", model: "qwen-coder", remote, status });
+  const cases: readonly (readonly [string, boolean, string, string])[] = [
+    ["online", true, "remote, online", "online"],
+    ["up", false, "local, online", "online"],
+    ["checking", false, "local, checking", "checking"],
+    ["degraded", true, "remote, degraded", "degraded"],
+    ["offline", false, "local, offline", "offline"],
+  ];
+  for (const [status, remote, text, dot] of cases) {
+    const { html, text: words } = bottom({ models: [model(status, remote), { name: "fast", model: "other", remote, status: "online" }] });
+    assert.ok(words.includes(`|qwen-coder|${text}|`), words);
+    assert.ok(html.includes(`sb-foot__dot--${dot}"`), html);
+    assert.equal(words.includes("other"), false);
+  }
+  const unknown = bottom({ models: [model("unknown", false)] });
+  assert.match(unknown.text, /\|local, unknown\|/);
+  assert.match(unknown.html, /class="sb-foot__dot"/);
+});
+
+test("bottom: no model", () => {
+  assert.match(bottom({ models: [] }).text, /\|No model configured\|/);
+  // Without a list nothing is claimed.
+  const none = bottom({ onOpenSettings: () => undefined });
+  assert.equal(/No model|online|offline/.test(none.text), false);
+  assert.match(none.html, /aria-label="Settings"/);
+});
+
+test("bottom: Clear history, the sandbox, the model and Settings, below the list", () => {
+  const html = sidebar({
+    projects: capturedProjects(),
+    models: [{ name: "main", model: "qwen-coder", remote: false, status: "online" }],
+    sandboxOn: true,
+    onOpenSettings: () => undefined,
+    onClearHistory: () => undefined,
+  });
+  const order = ["bulk: scaffold the routes", "Clear history…", "Sandbox on", "qwen-coder", 'aria-label="Settings" title="Settings"'].map((part) => html.indexOf(part));
+  assert.ok(order.every((at, index) => at > (order[index - 1] ?? 0)), `order: ${order.join(", ")}`);
 });
