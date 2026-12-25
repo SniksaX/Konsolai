@@ -21,6 +21,8 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* The page keeps the place itself (follow.ts); two of them would fight. */
+  overflow-anchor: none;
   scrollbar-gutter: stable both-edges;
 }
 
