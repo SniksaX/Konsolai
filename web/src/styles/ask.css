@@ -369,6 +369,31 @@ summary.fact__row:hover {
   font-size: 13px;
 }
 
+.plan-steps__how {
+  margin-left: 4px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+}
+
+.plan__note {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+/* A plan that the user stopped at. */
+.plan--stopped {
+  padding: 14px 18px;
+  background: var(--panel-2);
+  border-radius: 12px;
+}
+
+.plan--stopped p {
+  margin: 0;
+}
+
 .plan-column h3 {
   color: var(--muted);
   font-size: 13.5px;
@@ -436,6 +461,11 @@ summary.fact__row:hover {
 .plan-approved__text {
   flex: 1;
   min-width: 0;
+}
+
+.plan-approved__more {
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
 }
 
 .plan-approved__toggle {
