@@ -1,155 +1,56 @@
-/* WEB-27 P6/P5: sidebar-only presentation. Colours come exclusively from the
-   shared CSS variable contract (Track B owns app.css and the palette). */
+/* The sidebar: it stands on the page background, without a box or a line.
+   Position and width come from the grid and the overlay rules in app.css. */
 
-.project__title {
-  cursor: pointer;
-}
-
-/* The whole folder row opens or closes the project. */
-.project__collapse {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  padding: 7px 8px;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.project__collapse:hover,
-.project__collapse:focus-visible {
-  color: var(--text);
-  background: var(--panel);
-}
-
-.project__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* App entries under New session (Settings, Running) and Clear history at the
-   bottom share one plain row style. */
-.sidebar__nav {
+.sidebar {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 12px 12px;
+  color: var(--text);
+  background: var(--bg);
+  border-right: 0;
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
-.sidebar__nav-item {
+/* ---- brand --------------------------------------------------------------- */
+
+.sb-brand {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  padding: 8px;
-  color: var(--text-soft);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  cursor: pointer;
+  min-height: 26px;
+  padding: 0 0 0 8px;
 }
 
-.sidebar__nav-item:hover,
-.sidebar__nav-item:focus-visible {
-  color: var(--text);
-  background: var(--panel);
-}
-
-.sidebar__running-title .pulse-dot {
-  margin: 0 3px;
-}
-
-.sidebar__section-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 14px 4px 4px 8px;
-}
-
-.sidebar__section-title {
-  flex: 1;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.sidebar__section-actions {
-  display: flex;
-  gap: 2px;
-}
-
-.sidebar__section-action {
-  width: 28px;
-  height: 28px;
-  color: var(--muted);
-}
-
-.sidebar__section-action:hover,
-.sidebar__section-action--on {
-  color: var(--text);
-}
-
-.sidebar .search-field {
-  margin: 2px 0 6px;
-}
-
-.sidebar__close {
-  color: var(--muted);
-}
-
-.project__selected-marker {
-  flex: none;
-  margin-left: 2px;
-  color: var(--accent);
-  font-size: 9px;
-  line-height: 1;
-}
-
-/* WEB-28 Q2: only the pencil button fades on hover/focus; the inline rename
-   FORM must never be hidden by an opacity rule. */
-.project__rename-button {
-  opacity: 0;
-  transition: opacity 100ms ease;
-}
-
-.project__title:hover .project__rename-button,
-.project__title:focus-within .project__rename-button,
-.project__rename-button:focus-visible {
-  opacity: 1;
-}
-
-.project__rename-form {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.project__rename-form input {
+.sb-brand__name {
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  color: var(--input-text);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-/* WEB-29 T4: the real Konsolai K mark. The SVG draws the plate, gradient and
-   ring; this wrapper only sizes it, and the attention tone retints the plate
-   through inherited custom properties so the K/ring ink stays brand-fg. */
+.sb-brand__close {
+  margin: -5px 0;
+  color: var(--muted);
+}
+
+/* The SVG draws the plate and the letter; the state of the page only recolors
+   the plate through a property that it inherits. */
 .brand-mark {
   display: grid;
   place-items: center;
   border-radius: var(--radius-sm);
+}
+
+.sb-brand .brand-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
 }
 
 .brand-mark svg {
@@ -168,15 +69,496 @@
   --brand-plate: var(--ok);
 }
 
-.brand-screen {
+/* ---- New session, Search, Open folder ------------------------------------ */
+
+.sb-menu {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 18px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.brand-screen .brand-mark {
-  width: 44px;
-  height: 44px;
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-item:hover,
+.sb-item--on {
+  background: var(--panel);
+}
+
+.sb-item__name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.sb-item__key {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.sb-search {
+  width: 100%;
+  margin: 4px 0;
+  padding: 0 10px;
+  font-size: 13.5px;
+}
+
+/* ---- the list ------------------------------------------------------------ */
+
+/* The list goes to the edge, so that a focus ring is not cut off. */
+.sb-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  margin: -8px -12px 0;
+  padding: 4px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.sb-now,
+.project {
+  flex: none;
+  min-width: 0;
+}
+
+.sb-now__head,
+.project__title {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sb-now__title {
+  flex: 1;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sb-now__details {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sb-now__details:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.sb-now__count {
+  margin-right: 6px;
+}
+
+.sb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sb-empty,
+.sb-note {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.sb-note {
+  padding-left: 30px;
+  font-size: 12px;
+}
+
+/* ---- a session ----------------------------------------------------------- */
+
+.sb-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 8px;
+  color: var(--text-soft);
+}
+
+.sb-row:hover {
+  background: var(--panel);
+}
+
+.sb-row--now {
+  color: var(--text);
+}
+
+.sb-row--active,
+.sb-row--active:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+/* On a light page --panel-2 is almost the color of the background. */
+[data-appearance="light"] .sb-row--active,
+[data-appearance="light"] .sb-row--active:hover {
+  background: var(--panel-3);
+}
+
+.sb-row__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-row--now .sb-row__open {
+  align-items: flex-start;
+  padding: 8px;
+}
+
+.sb-row--now .sb-row__mark {
+  margin-top: 4px;
+}
+
+.sb-row__mark--active {
+  color: var(--accent);
+}
+
+.sb-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sb-row__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-row--now .sb-row__title {
+  font-weight: 500;
+}
+
+/* One line: a project name without room wraps to a second line, which is cut off. */
+.sb-row__line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  height: 18px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.sb-row__text {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-row__text--waiting {
+  color: var(--warn);
+}
+
+.sb-row__text--kept {
+  color: var(--ok);
+}
+
+.sb-row__folder {
+  max-width: 100%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-item__age {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The actions have no width until they show, so a title gets the whole row.
+   They stay in the Tab order, and the focus opens them. */
+.sb-row__actions {
+  display: flex;
+  flex: none;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.sb-row:hover .sb-row__actions,
+.sb-row:focus-within .sb-row__actions {
+  width: auto;
+  padding: 0 4px 0 0;
+  overflow: visible;
+  opacity: 1;
+}
+
+.sb-row:hover .sb-row__open:not(:last-child) .session-item__age,
+.sb-row:focus-within .sb-row__open:not(:last-child) .session-item__age {
+  display: none;
+}
+
+.sb-action {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.sb-action--danger:hover {
+  color: var(--bad);
+}
+
+.sb-rename,
+.project__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sb-rename input,
+.project__rename-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 13.5px;
+}
+
+/* ---- a project ----------------------------------------------------------- */
+
+.project[aria-level="2"] {
+  padding-left: 14px;
+}
+
+.project__title {
+  cursor: pointer;
+}
+
+.project__collapse {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project__collapse:hover {
+  color: var(--text);
+}
+
+.project__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The closed folder always shows; the open one only when it can be used. */
+.project__icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.project__icon--open {
+  opacity: 0;
+}
+
+.project__title:hover .project__icon--open,
+.project__title:focus-within .project__icon--open {
+  opacity: 1;
+}
+
+.project__selected-marker {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+/* Only the pencil fades; the rename form must never be hidden. */
+.project__rename-button {
+  opacity: 0;
+}
+
+.project__title:hover .project__rename-button,
+.project__title:focus-within .project__rename-button {
+  opacity: 1;
+}
+
+/* ---- the bottom ---------------------------------------------------------- */
+
+.sb-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-foot__clear {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  align-self: flex-start;
+  height: 28px;
+  margin-bottom: 4px;
+  padding: 0 8px 0 7px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sb-foot__clear:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.sb-foot__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 5px 0 5px 8px;
+}
+
+.sb-foot__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sb-foot .icon-button {
+  flex: none;
+  color: var(--muted);
+}
+
+.sb-foot .icon-button:hover {
+  color: var(--text);
+}
+
+.sb-foot__name {
+  font-weight: 500;
+}
+
+.sb-foot__name--model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-foot__text {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sb-foot__text--mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.sb-foot__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 2px;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.sb-foot__dot--online {
+  background: var(--ok);
+}
+
+.sb-foot__dot--checking,
+.sb-foot__dot--degraded {
+  background: var(--warn);
+}
+
+.sb-foot__dot--offline {
+  background: var(--bad);
+}
+
+/* ---- touch --------------------------------------------------------------- */
+
+@media (hover: none) {
+  .sb-row__actions,
+  .sb-row:hover .sb-row__actions {
+    width: auto;
+    padding: 0 4px 0 0;
+    overflow: visible;
+    opacity: 1;
+  }
+
+  .sb-row:hover .sb-row__open:not(:last-child) .session-item__age,
+  .sb-row:focus-within .sb-row__open:not(:last-child) .session-item__age {
+    display: inline;
+  }
+
+  .project__icon--open,
+  .project__rename-button {
+    opacity: 1;
+  }
 }
