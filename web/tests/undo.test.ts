@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { readFileChanges } from "../src/diff.ts";
-import { UNDO_START, asksFirst, lastTurn, lastTurnSeq, ofLastTurn, readUndoAnswer, undoAgreed, undoErrorText, undoReducer } from "../src/undo.ts";
+import { UNDO_START, asksFirst, lastTurn, changedTurnSeq, lastTurnSeq, ofLastTurn, readUndoAnswer, undoAgreed, undoErrorText, undoReducer } from "../src/undo.ts";
 import type { UndoAnswer } from "../src/undo.ts";
 import type { ReviewedQuestion } from "../src/live.ts";
 import type { Decision, SessionDetail } from "../src/types.ts";
@@ -104,9 +104,8 @@ function session(flow: Record<string, unknown> | undefined, changes: readonly un
   } as unknown as SessionDetail;
 }
 
-function turnOf(detail: SessionDetail, more: { reviewed?: ReviewedQuestion; kept?: never; turnActive?: boolean } | Record<string, unknown> = {}): [string | null, string | null, boolean] {
-  const turn = lastTurn({ session: detail, changes: readFileChanges(detail.file_changes), ...more });
-  return [turn.state, turn.why, turn.canUndo];
+function turnOf(detail: SessionDetail, more: { reviewed?: ReviewedQuestion; kept?: never; turnActive?: boolean } | Record<string, unknown> = {}): "kept" | "gone" | null {
+  return lastTurn({ session: detail, changes: readFileChanges(detail.file_changes), ...more });
 }
 
 function reviewed(decision: Decision | null): ReviewedQuestion {
@@ -121,31 +120,39 @@ test("the last turn is the one after the last user message", () => {
   assert.deepEqual(ofLastTurn(readFileChanges([{ path: "no-seq.js" }]), 20), []);
 });
 
+test("the last turn that changed files", () => {
+  const of = (changes: readonly unknown[]): number | null => changedTurnSeq(session(undefined, changes), readFileChanges(changes));
+  assert.equal(of(CHANGES), 20);
+  assert.equal(of(CHANGES.slice(0, 1)), 1, "the last turn changed none");
+  assert.equal(of([]), null);
+  assert.equal(of([{ path: "no-seq.js" }]), null);
+});
+
 test("lastTurn says what is in the project after a reload", () => {
   const before = CHANGES.slice(0, 1);
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 })), ["kept", null, true]);
-  assert.deepEqual(turnOf(session({ flow: "plan_first", outcome: "finished" })), ["kept", null, true], "a plan-first turn wrote files");
-  assert.deepEqual(turnOf(session({ flow: "plan_first", outcome: "finished" }, before)), [null, null, false], "it wrote none");
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "dropped", kept: 0 }, before)), ["gone", "no", false]);
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "stopped", kept: 0 }, before)), ["gone", "stopped", false]);
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "no changes", kept: 0 }, before)), [null, null, false]);
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1, undone: true }, before)), ["gone", "undone", false]);
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 })), "kept");
+  assert.equal(turnOf(session({ flow: "plan_first", outcome: "finished" })), "kept", "a plan-first turn wrote files");
+  assert.equal(turnOf(session({ flow: "plan_first", outcome: "finished" }, before)), null, "it wrote none");
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "dropped", kept: 0 }, before)), "gone");
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "stopped", kept: 0 }, before)), "gone");
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "no changes", kept: 0 }, before)), null);
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1, undone: true }, before)), "gone");
   const note = [{ seq: 30, role: "system", content: "Changes of this turn: undone. Removed: new.js." }];
-  assert.deepEqual(turnOf(session({ flow: "plan_first", outcome: "finished" }, before, note)), ["gone", "undone", false]);
-  assert.deepEqual(turnOf(session({ flow: "plan_first", outcome: "finished" }, CHANGES, note)), ["kept", null, true], "a part of it is still there");
-  assert.deepEqual(turnOf(session(undefined, before)), [null, null, false]);
+  assert.equal(turnOf(session({ flow: "plan_first", outcome: "finished" }, before, note)), "gone");
+  assert.equal(turnOf(session({ flow: "plan_first", outcome: "finished" }, CHANGES, note)), "kept", "a part of it is still there");
+  assert.equal(turnOf(session(undefined, before)), null);
 });
 
 test("the answer given in this page counts before the session is loaded again", () => {
   const before = CHANGES.slice(0, 1);
-  assert.deepEqual(turnOf(session(undefined, before), { reviewed: reviewed("approve") }), ["kept", null, true]);
-  assert.deepEqual(turnOf(session(undefined, before), { reviewed: reviewed("keep_some") }), ["kept", null, true]);
-  assert.deepEqual(turnOf(session(undefined, before), { kept: { size: ["3 files"], commit: true, undo: true } }), ["kept", null, true]);
+  assert.equal(turnOf(session(undefined, before), { reviewed: reviewed("approve") }), "kept");
+  assert.equal(turnOf(session(undefined, before), { reviewed: reviewed("keep_some") }), "kept");
+  assert.equal(turnOf(session(undefined, before), { kept: { size: ["3 files"], commit: true, undo: true } }), "kept");
   // The stored turns are older than this no.
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 }), { reviewed: reviewed("reject") }), ["gone", "no", false]);
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1, undone: true }, before), { reviewed: reviewed("approve") }), ["gone", "undone", false]);
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 }), { reviewed: reviewed("reject") }), "gone");
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1, undone: true }, before), { reviewed: reviewed("approve") }), "gone");
   for (const decision of ["change", "continue", null] as const) {
-    assert.deepEqual(turnOf(session(undefined, before), { reviewed: reviewed(decision) }), [null, null, false], String(decision));
+    assert.equal(turnOf(session(undefined, before), { reviewed: reviewed(decision) }), null, String(decision));
   }
-  assert.deepEqual(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 }), { turnActive: true }), [null, null, false], "the stored turns are earlier ones");
+  assert.equal(turnOf(session({ flow: "try_first", outcome: "kept", kept: 1 }), { turnActive: true }), null, "the stored turns are earlier ones");
 });
