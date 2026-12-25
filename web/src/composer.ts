@@ -37,18 +37,26 @@ export function placeholderFor(state: { readonly home: boolean; readonly active:
   return state.home ? "Describe it" : "Ask a follow-up";
 }
 
-export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { try_first: "Try first", plan_first: "Plan first" };
+export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { auto: "Auto", try_first: "Try first", plan_first: "Plan first" };
 
 /**
- * flowChoices are the entries of the flow menu. Try first needs the sandbox. A
- * plan is one of the ordinary questions, so nobody sees it when those are skipped.
+ * flowChoices are the entries of the flow menu. Auto and Try first need the
+ * sandbox. The plan of Plan first is one of the ordinary questions, so nobody
+ * sees it when those are skipped.
  */
 export function flowChoices(noSandbox: boolean, skipsQuestions: boolean): readonly MenuChoice<AgentFlow>[] {
+  const needs = "Needs the sandbox, and there is none.";
   return [
+    {
+      value: "auto",
+      name: FLOW_NAMES.auto,
+      note: noSandbox ? needs : "Starts at once. Shows a plan first when the job is big or unclear.",
+      disabled: noSandbox,
+    },
     {
       value: "try_first",
       name: FLOW_NAMES.try_first,
-      note: noSandbox ? "Needs the sandbox, and there is none." : "Never stops for a plan. Asks once, at the end.",
+      note: noSandbox ? needs : "Never stops for a plan. Asks once, at the end.",
       disabled: noSandbox,
     },
     {
@@ -89,7 +97,7 @@ export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<
     const name = modelDisplayName(model);
     const key = typeof model.name === "string" ? model.name : "";
     const state = modelState(model);
-    const place = model.remote === true ? "Remote." : "On this machine.";
+    const place = `${model.remote === true ? "Remote." : "On this machine."}${model.vision === true ? " Reads pictures." : ""}`;
     return {
       value: key,
       // Two entries of the config can use one model; then the name tells them apart.
@@ -97,6 +105,24 @@ export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<
       note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
     };
   });
+}
+
+/**
+ * pictureBlock says why the pictures in the box cannot go to the chosen model,
+ * with a model that can read them; null when they can.
+ */
+export function pictureBlock(
+  models: readonly ModelInfo[],
+  selected: ModelInfo | null,
+): { readonly text: string; readonly use: { readonly value: string; readonly name: string } | null } | null {
+  if (selected === null || selected.vision === true) {
+    return null;
+  }
+  const able = models.filter((model) => model.vision === true);
+  const other = able.find(modelIsUp) ?? able[0];
+  const use = other === undefined ? undefined : modelChoices(models)[models.indexOf(other)];
+  const text = `${modelDisplayName(selected)} cannot read pictures`;
+  return use === undefined ? { text: `${text}. Set vision for a model in Settings.`, use: null } : { text, use: { value: use.value, name: use.name } };
 }
 
 export interface FolderRef {
