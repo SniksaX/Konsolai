@@ -69,7 +69,7 @@ func TestSetAgentsKeysValidate(t *testing.T) {
 	if code := runSet(context.Background(), env, []string{"agents.enabled", "true", "--session"}); code != 0 {
 		t.Fatalf("enable: code %d, err %q", code, errs())
 	}
-	if !env.Profile.AgentsOn() {
+	if env.Profile.AgentsMode() != config.AgentsOn {
 		t.Fatal("agents.enabled not applied")
 	}
 	if code := runSet(context.Background(), env, []string{"agents.depth", "2", "--session"}); code == 0 {
