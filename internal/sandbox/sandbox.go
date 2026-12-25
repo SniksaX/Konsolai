@@ -421,6 +421,8 @@ type Held struct {
 	// Install says that a plain install left the file like this, and Other that
 	// it is in Packages.Others. Only Preview sets them.
 	Install, Other bool
+	// Within is the new folder that this file is kept with, see Built.Odd.
+	Within string
 }
 
 // Refusal is a file that was not copied, with the reason.
@@ -482,6 +484,9 @@ type Entry struct {
 	Installed, Others int
 	// Install and Other are those of Held, for a single file.
 	Install, Other bool
+	// Built is set for a Folder of build output that needs no question of its
+	// own: offline commands of this turn made every file in it.
+	Built *Built
 	// Group names the folder whose files are counted together with this one, when
 	// it is not the top folder.
 	Group string
