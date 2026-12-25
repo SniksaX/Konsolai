@@ -4,15 +4,18 @@
 // with recorded fixtures; the malformed-frame behaviour below is the contract
 // the render tests and the replay tests share.
 
-import { humanKind } from "./format.ts";
+import { humanKind, reveal } from "./format.ts";
 import { rateLimitTotalMs, readTrajectoryRateLimits } from "./trajectory.ts";
 import { frameAgent, isAgentFrame, reduceAgents } from "./agents.ts";
 import type { LiveAgent } from "./agents.ts";
 import { displayCommandText, isWorkRowTool } from "./answerView.ts";
+import { readAccess, readPlace, readReview } from "./review.ts";
 import type {
   ActivePlanStep,
   ActiveTurn,
+  CommandPlace,
   Decision,
+  KeptData,
   NoticeData,
   NoticeLevel,
   PlanData,
@@ -56,6 +59,8 @@ export interface LiveActivity {
   readonly description?: string;
   /** v0.8.3: the folder a shell call named (from the frame's arguments). */
   readonly cwd?: string;
+  /** Where a finished shell command ran. */
+  readonly place?: CommandPlace;
 }
 
 /** A question this tab has already answered in the live view. */
@@ -99,6 +104,12 @@ export interface LiveTurn {
   readonly pending: boolean;
 }
 
+/** The question at the end of a turn after its answer. */
+export interface ReviewedQuestion {
+  readonly question: Question;
+  readonly decision: Decision | null;
+}
+
 export interface LiveState {
   readonly turn: LiveTurn | null;
   readonly stopping: boolean;
@@ -124,6 +135,14 @@ export interface LiveState {
   readonly busyLabel: string | null;
   readonly stats: TurnStats | null;
   readonly notices: readonly NoticeData[];
+  /** The turn works in a sealed copy and asks at the end; null until the server says. */
+  readonly tryFirst: boolean | null;
+  /** The finished commands of the turn by where they ran. */
+  readonly places: Readonly<Record<CommandPlace, number>>;
+  /** The last question of the turn and its answer, kept until the next turn. */
+  readonly review: ReviewedQuestion | null;
+  /** What a yes at the end kept. */
+  readonly kept: KeptData | null;
   readonly outcome: TurnOutcome | null;
   /** WEB-32b: generated fallback summary from turn_ended (null when none). */
   readonly fallbackSummary: string | null;
@@ -194,6 +213,7 @@ export interface ReduceOptions {
 /** The frame types reduceLive knows. Anything else is ignored and logged once. */
 export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "turn_started",
+  "turn_flow",
   "busy",
   "text_delta",
   "answer_ended",
@@ -255,6 +275,8 @@ export function resetUnknownFrameLog(): void {
   loggedUnknownTypes.clear();
 }
 
+const NO_PLACES: Readonly<Record<CommandPlace, number>> = { sealed: 0, network: 0, host: 0 };
+
 export function createLiveState(now = Date.now()): LiveState {
   return {
     turn: null,
@@ -275,6 +297,10 @@ export function createLiveState(now = Date.now()): LiveState {
     busyLabel: null,
     stats: null,
     notices: [],
+    tryFirst: null,
+    places: NO_PLACES,
+    review: null,
+    kept: null,
     outcome: null,
     fallbackSummary: null,
     optimisticUser: null,
@@ -378,6 +404,9 @@ const DECISIONS: ReadonlySet<string> = new Set([
   "keep_some",
   "change",
   "continue",
+  "Start it and retry",
+  "Continue without this check",
+  "Stop",
 ]);
 /** The busy id of the check that runs before the question at the end. */
 const LAST_CHECK = "last-check";
@@ -436,10 +465,15 @@ export function readQuestion(value: unknown): Question | null {
   const withDiff: Question = diff.length > 0 ? { ...base, diff } : base;
   const withOptions: Question = options.length > 0 ? { ...withDiff, options } : withDiff;
   const fallback = str(value["default"]).trim();
-  if (fallback.length > 0) {
-    return { ...withOptions, default: fallback };
-  }
-  return withOptions;
+  // The facts of the two questions that a card draws. Without them it shows the text.
+  const review = kind === "keep_files" ? readReview(value["review"]) : null;
+  const access = kind === "host_command" ? readAccess(value["access"]) : null;
+  return {
+    ...withOptions,
+    ...(fallback.length > 0 ? { default: fallback } : {}),
+    ...(review !== null ? { review } : {}),
+    ...(access !== null ? { access } : {}),
+  };
 }
 
 /**
@@ -484,6 +518,8 @@ export function planPreviewAddsDetail(detail: string, plan: PlanData | null): bo
   for (const file of plan.files ?? []) add(file);
   for (const command of plan.commands ?? []) add(command);
   for (const tool of plan.mcp_tools ?? []) add(tool);
+  // The preview writes each list in one line, and a command can hold a comma.
+  for (const list of [plan.files, plan.commands, plan.mcp_tools]) add((list ?? []).join(", "));
   for (const line of text.split("\n")) {
     let body = line.trim();
     if (body.length === 0) {
@@ -493,8 +529,9 @@ export function planPreviewAddsDetail(detail: string, plan: PlanData | null): bo
     const lower = body.toLowerCase();
     const labelled = lower.match(/^(steps?|files?|commands?|mcp tools?)\s*:\s*(.*)$/);
     if (labelled !== null) {
-      const rest = (labelled[2] ?? "").trim();
-      if (rest.length === 0) {
+      // The plan says beside a file that it runs code later.
+      const rest = (labelled[2] ?? "").replaceAll(" (runs code later: asks separately)", "").trim();
+      if (rest.length === 0 || known.has(rest)) {
         continue;
       }
       const items = rest.split(/\s*,\s*/).filter((item) => item.length > 0);
@@ -515,13 +552,15 @@ export function readPlan(value: unknown): PlanData | null {
   if (!isRecord(value)) {
     return null;
   }
-  const summary = str(value["summary"]).trim();
-  const preview = str(value["preview"]);
-  const steps = strArray(value["steps"]);
-  const files = strArray(value["files"]);
-  const commands = strArray(value["commands"]);
-  const mcpTools = strArray(value["mcp_tools"]);
-  const absolutePaths = strArray(value["absolute_paths"]);
+  const list = (key: string): readonly string[] => strArray(value[key]).map(reveal);
+  const summary = reveal(str(value["summary"])).trim();
+  const preview = reveal(str(value["preview"]));
+  const steps = list("steps");
+  const files = list("files");
+  const commands = list("commands");
+  const mcpTools = list("mcp_tools");
+  const absolutePaths = list("absolute_paths");
+  const later = list("later");
   if (
     summary.length === 0 &&
     preview.length === 0 &&
@@ -541,6 +580,8 @@ export function readPlan(value: unknown): PlanData | null {
     ...(commands.length > 0 ? { commands } : {}),
     ...(mcpTools.length > 0 ? { mcp_tools: mcpTools } : {}),
     ...(absolutePaths.length > 0 ? { absolute_paths: absolutePaths } : {}),
+    ...(later.length > 0 ? { later } : {}),
+    ...(value["sealed"] === true ? { sealed: true } : {}),
   };
   return plan;
 }
@@ -554,7 +595,16 @@ export function readNotice(value: unknown): NoticeData | null {
     return null;
   }
   const level = str(value["level"]).trim();
-  return { text, level: (NOTICE_LEVELS.has(level) ? level : "info") as NoticeLevel };
+  const kept = readKept(value["kept"]);
+  return { text, level: (NOTICE_LEVELS.has(level) ? level : "info") as NoticeLevel, ...(kept !== null ? { kept } : {}) };
+}
+
+function readKept(value: unknown): KeptData | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const size = strArray(value["size"]);
+  return size.length === 0 ? null : { size, commit: value["commit"] === true, undo: value["undo"] === true };
 }
 
 export function readStats(value: unknown): TurnStats | null {
@@ -651,6 +701,7 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
       ? { running_tools: readRunningTools(value["running_tools"]) }
       : {}),
     ...readActivePlan(value),
+    ...(typeof value["try_first"] === "boolean" ? { try_first: value["try_first"] } : {}),
   };
 }
 
@@ -1172,6 +1223,8 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     turn: { id: active.turn_id, sessionId: active.session_id, pending: false },
     liveMessages: 1,
     question: active.pending_question,
+    review: reviewed(active.pending_question, null),
+    tryFirst: active.try_first ?? null,
     turnStartedAt: Number.isFinite(Date.parse(active.started_at)) ? Date.parse(active.started_at) : null,
     ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
       ? {
@@ -1220,7 +1273,7 @@ export function abandonTurn(state: LiveState): LiveState {
  */
 export function settleStoredTurn(state: LiveState): LiveState {
   const fresh = createLiveState(state.nowMs);
-  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
+  return { ...fresh, plan: state.plan, answered: state.answered, planProgress: state.planProgress, planEnded: state.planProgress.length > 0 || state.planEnded, tryFirst: state.tryFirst, places: state.places, review: state.review, kept: state.kept, contextWindow: state.contextWindow, lastPromptTokens: state.lastPromptTokens };
 }
 
 export function setStopping(state: LiveState, value: boolean): LiveState {
@@ -1290,7 +1343,13 @@ export function tickLive(state: LiveState, now: number): LiveState {
  * recordAnswer marks one question answered: the card is replaced by the
  * answered line and the trajectory shows the question and its answer.
  */
-export function recordAnswer(state: LiveState, question: Question, label: string, now = Date.now()): LiveState {
+export function recordAnswer(
+  state: LiveState,
+  question: Question,
+  label: string,
+  now = Date.now(),
+  decision: Decision | null = null,
+): LiveState {
   if (state.answered.some((item) => item.question.question_id === question.question_id)) {
     return state;
   }
@@ -1328,6 +1387,7 @@ export function recordAnswer(state: LiveState, question: Question, label: string
   return {
     ...state,
     question: nextQuestion,
+    ...(state.review?.question.question_id === question.question_id ? { review: { question, decision } } : {}),
     activity,
     reattachedPendingId: null,
     reattachLastEventId: null,
@@ -1368,6 +1428,11 @@ function markWaiting(state: LiveState): LiveState {
   return { ...state, activity };
 }
 
+/** reviewed keeps the question at the end of a turn past its answer; another question changes nothing. */
+function reviewed(question: Question | null, before: ReviewedQuestion | null): ReviewedQuestion | null {
+  return question?.kind === "keep_files" && (question.options ?? []).length === 0 ? { question, decision: null } : before;
+}
+
 function applyQuestion(state: LiveState, question: Question, now: number, frameId: number): LiveState {
   if (state.answered.some((item) => item.question.question_id === question.question_id)) {
     return state;
@@ -1389,6 +1454,7 @@ function applyQuestion(state: LiveState, question: Question, now: number, frameI
   }
   const clearedReplay: LiveState = {
     ...state,
+    review: reviewed(question, state.review),
     reattachedPendingId: null,
     reattachLastEventId: replaying ? null : state.reattachLastEventId,
   };
@@ -1600,6 +1666,10 @@ function applyFrame(
         liveFileChanges: [],
         servedModel: null,
         narration: [],
+        tryFirst: null,
+        places: NO_PLACES,
+        review: null,
+        kept: null,
         reasoning: "",
         reasoningBreak: false,
         planProgress: [],
@@ -1607,6 +1677,8 @@ function applyFrame(
         trajectory: upsertTrajectory(state.trajectory, startEvent),
       };
     }
+    case "turn_flow":
+      return data !== null && typeof data["try_first"] === "boolean" ? { ...state, tryFirst: data["try_first"] } : state;
     case "busy": {
       const on = data !== null && data["on"] === true;
       const label = data !== null ? str(data["label"]).trim() : "";
@@ -1721,6 +1793,7 @@ function applyFrame(
       const ok = data["ok"] === true;
       const existing = state.activity.find((item) => item.id === id);
       const exitCode = num(data["exit_code"]);
+      const place = readPlace(data["place"]);
       const error = str(data["error"]).trim();
       const timedOut = !ok && (/^timed out\b/i.test(meta) || /^timed out\b/i.test(error));
       // A code-running or written-file run the user (or auto-approve) refused.
@@ -1739,6 +1812,10 @@ function applyFrame(
         ...(existing?.target !== undefined ? { target: existing.target } : {}),
         ...(existing?.path !== undefined ? { path: existing.path } : {}),
         ...(exitCode !== null && !timedOut ? { exitCode: Math.trunc(exitCode) } : {}),
+        // The finished row keeps what the started one said about the call.
+        ...(existing?.description !== undefined ? { description: existing.description } : {}),
+        ...(existing?.cwd !== undefined ? { cwd: existing.cwd } : {}),
+        ...(place !== null ? { place } : {}),
       };
       const existingEvent = state.trajectory.find((event) => event.id === `live-tool-${id}`);
       const start = existingEvent !== undefined ? startTimeMs(existingEvent) : null;
@@ -1763,6 +1840,7 @@ function applyFrame(
       return {
         ...state,
         activity: upsertActivity(state.activity, activity),
+        ...(place !== null && existing?.place === undefined ? { places: { ...state.places, [place]: state.places[place] + 1 } } : {}),
         trajectory: upsertTrajectory(state.trajectory, toolEvent),
         liveActions: existing === undefined ? state.liveActions + 1 : state.liveActions,
       };
@@ -2022,7 +2100,11 @@ function applyFrame(
     }
     case "notice": {
       const notice = readNotice(data);
-      return notice === null ? state : withNotice(state, notice);
+      if (notice === null) {
+        return state;
+      }
+      // What was kept is a row of its own with its buttons, so no line repeats it.
+      return notice.kept !== undefined ? { ...state, kept: notice.kept } : withNotice(state, notice);
     }
     case "turn_ended": {
       const end = readTurnEnd(data);
