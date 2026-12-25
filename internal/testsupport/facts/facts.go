@@ -31,7 +31,7 @@ var own = []string{
 	"Does not see these waiting changes, and cannot overwrite them:",
 	"Does not see these files of earlier downloads, and can replace them:",
 	"Can run with network:", "Command:", "\n  | ",
-	"Keep these changes?", "Stopped:", "Keep the changes so far?", "also changed in your project, so nothing can be copied. Change something, or drop the changes?",
+	"Keep these changes?", "Stopped:", "Keep the changes so far?", "You stopped it. What about the work so far?", "also changed in your project, so nothing can be copied. Change something, or drop the changes?",
 	"No file is left to keep. Change something, or drop the changes?",
 	"This command gets the whole network, including localhost. It can send the project's files out.",
 	"This command runs outside the sandbox:", "It has your full access to files and network.", "No sandbox on this machine:", "This command runs with your full access to files and network.",
