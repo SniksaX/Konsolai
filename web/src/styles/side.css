@@ -1,6 +1,7 @@
 /* The page inside the panel, with the side column of the chat beside it. */
 
 .main__body {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
@@ -46,12 +47,12 @@
     overflow: visible;
   }
 
-  /* A file covers the page, as before. */
+  /* A file covers the page, but not the header. The sidebar opens above it. */
   .right-panel--file {
-    position: fixed;
+    position: absolute;
     inset: 0 0 0 auto;
-    z-index: 50;
-    width: min(420px, 100vw);
+    z-index: 15;
+    width: min(420px, 100%);
     background: var(--panel);
     box-shadow: -24px 0 60px var(--shadow-strong);
   }
