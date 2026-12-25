@@ -143,9 +143,9 @@ func TestTaskBoardStop(t *testing.T) {
 // The tools that start scouts say when to use them, and all of them say when
 // the scouts cannot see changes that wait.
 func TestScoutToolsSayWhatToKnow(t *testing.T) {
-	const rule = "Use scouts when you need to find something in several places of a project you do not know yet: 2 to 4 narrow questions at once. " +
-		"Do not use them for a file you can name or for one search."
-	const note = "Scouts see the project without your changes, which still wait in the sandbox."
+	const rule = "Use scouts when the job touches three or more separate parts of the project, or when you have questions that do not depend on each other. " +
+		"Not for a file you can name, and not for one search."
+	const note = "Sub-agents see the project without your changes, which still wait in the sandbox."
 	for _, waits := range []bool{true, false} {
 		b := boardFor(t, func(turnOf) llm.Message { return finish("done") }, func(cfg *BoardConfig) {
 			cfg.Base.Waiting = func(context.Context) bool { return waits }
