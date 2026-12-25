@@ -130,6 +130,8 @@ type Runner struct {
 	lastPromise   bool
 	lastEscalate  intent.Intent
 	answerCut     bool
+	// lastChat is the last session that was a chat.
+	lastChat string
 	// stoppedPlan holds the arguments of the plan at which the user stopped the
 	// last turn, and stoppedRequest what he had asked for.
 	stoppedPlan    string
@@ -212,6 +214,9 @@ type Request struct {
 	ReuseUserMessage bool
 	KeepOpen         bool
 	Cwd              string
+	// Kind is store.KindCode or store.KindChat. Empty is what the session is,
+	// and code without one. A chat never uses Cwd.
+	Kind string
 	// AfterStop lets a try-first turn go on after a stop by the user: it still
 	// asks about the work so far. It returns a new context for the rest of the
 	// turn, or false when nobody can or should be asked, as at the end of the
