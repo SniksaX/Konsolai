@@ -91,3 +91,45 @@ func TestSetAgentsKeysValidate(t *testing.T) {
 		t.Fatalf("agents.model = %q", env.Profile.AgentsModel())
 	}
 }
+
+// TestSetModelPrices: "off" unsets the price of cached tokens, 0 makes them free.
+func TestSetModelPrices(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	saved := func() config.Model {
+		t.Helper()
+		f, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.Resolve("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Models["main"]
+	}
+	set := func(want int, args ...string) {
+		t.Helper()
+		if code := runSet(context.Background(), env, append([]string{"model"}, args...)); code != want {
+			t.Fatalf("%v: code %d, err %q", args, code, errs())
+		}
+	}
+	set(0, "price_in", "main", "1.5")
+	set(0, "price_out", "main", "6")
+	set(0, "price_cached", "main", "0.15")
+	if m := saved(); m.PriceIn != 1.5 || m.PriceOut != 6 || m.PriceCached == nil || *m.PriceCached != 0.15 {
+		t.Fatalf("saved %+v", m)
+	}
+	set(0, "price_cached", "main", "0")
+	if m := saved(); m.PriceCached == nil || *m.PriceCached != 0 {
+		t.Fatalf("free %+v", m)
+	}
+	set(0, "price_cached", "main", "off")
+	if m := saved(); m.PriceCached != nil || env.Profile.Models["main"].PriceCached != nil {
+		t.Fatalf("unset %+v", m)
+	}
+	set(2, "price_cached", "main", "-1")
+	set(2, "price_cached", "main", "NaN")
+	set(2, "price_in", "main", "off")
+	set(2, "price_in", "nope", "1")
+	set(2, "price_in", "main")
+}
