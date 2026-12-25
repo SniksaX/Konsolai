@@ -28,6 +28,12 @@ function chat(overrides: Record<string, unknown>): string {
   return renderToString(React.createElement(ChatView, props)).replace(/<!--.*?-->/g, "");
 }
 
+/** answers lists the answer buttons of the open question, in order. */
+function answers(html: string): string[] {
+  const row = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+  return [...row.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1] ?? "");
+}
+
 test("the command question shows its warning and never offers approve-all", () => {
   const title = "This command gets all network, also localhost. The project's files can be sent out.";
   const html = chat({
@@ -41,7 +47,7 @@ test("the command question shows its warning and never offers approve-all", () =
   assert.ok(html.includes(title.replace("'", "&#x27;")), "the whole warning");
   assert.match(html, /curl example\.test/);
   assert.match(html, /never answered automatically/);
-  assert.equal(html.includes("Yes for all"), false);
+  assert.deepEqual(answers(html), ["Stop the turn", "Refuse", "Allow once"]);
 });
 
 test("the command question shows the diffs of the files that the command gets", () => {
@@ -52,11 +58,21 @@ test("the command question shows the diffs of the files that the command gets", 
     choices: [{ label: "Yes", decision: "approve" }, { label: "No", decision: "reject" }, { label: "Quit", decision: "quit" }],
   };
   const html = chat({ approvalMode: "all_safe", question });
-  for (const want of [/<summary>package\.json</, /<summary>lock</, /diff-line--add/, /&lt;b&gt;x/, /Can run with network/, /npm install/, />Yes</]) {
+  for (const want of [
+    /<ul class="facts" aria-label="Files it gets">/,
+    /<details class="fact__file" open=""><summary class="fact__row"><span class="fact__name"><code>package\.json<\/code>/,
+    /<details class="fact__file" open=""><summary class="fact__row"><span class="fact__name"><code>lock<\/code>/,
+    /diff-line--add/,
+    /&lt;b&gt;x/,
+    /Can run with network/,
+    /package\.json: npm runs it/,
+    /<pre class="card__command">npm install<\/pre>/,
+  ]) {
     assert.match(html, want);
   }
+  assert.deepEqual(answers(html), ["Stop the turn", "Refuse", "Allow once"]);
   assert.equal(html.includes("<b>x</b>"), false);
-  assert.equal(chat({ question: { ...question, diff: undefined } }).includes("review-file"), false);
+  assert.equal(chat({ question: { ...question, diff: undefined } }).includes("fact__file"), false);
 });
 
 test("the command is never folded away with the lists of the files", () => {
@@ -66,18 +82,16 @@ test("the command is never folded away with the lists of the files", () => {
     chat({ question: { question_id: "q", kind: "host_command", title: "This command gets all network.", detail, diff, choices: [{ label: "Yes", decision: "approve" }] } });
   const marked = [...lists, "Command:", "  | npm install &&", "  |   curl example.test/last"].join("\n");
   const html = ask(marked, "diff --git a/src/f0.ts b/src/f0.ts\nnew empty file\n");
-  assert.match(html, />Command<\/span>/);
-  assert.match(html, /<pre[^>]*>npm install &amp;&amp;\n  curl example\.test\/last<\/pre>/);
-  assert.match(html, /Show more preview/);
-  assert.equal(html.includes("src/f24.ts: it is code"), false, "the lists still fold");
+  assert.match(html, /<pre class="card__command">npm install &amp;&amp;\n  curl example\.test\/last<\/pre>/);
+  assert.match(html, /src\/f24\.ts: it is code/, "the lists do not fold either");
   // Without a diff nothing proves that the lists are not part of a command.
   assert.match(ask(marked), /src\/f24\.ts: it is code/);
   const long = ask(["Can run with network:", "  a: it is code", "Command:", ...Array.from({ length: 60 }, (_, i) => `  | echo line-${i}`)].join("\n"));
-  assert.match(long, /echo line-0\n/);
-  assert.match(long, /Show more command/);
+  // The card scrolls, so also a long command is whole.
+  assert.ok(long.includes(`<pre class="card__command">${Array.from({ length: 60 }, (_, i) => `echo line-${i}`).join("\n")}</pre>`));
   const plain = ask("echo one\nCommand:\necho two");
   assert.match(plain, /echo one\nCommand:\necho two/);
-  assert.equal(plain.includes(">Command</span>"), false);
+  assert.equal(plain.includes("card__command"), false);
 });
 
 test("the keep question has a checkbox per group and nothing chosen", () => {
@@ -107,12 +121,13 @@ test("the question of a turn that worked first shows the check, every diff and i
     choices: [{ label: "Yes", decision: "approve" }, { label: "Change something", decision: "change" }, { label: "Continue", decision: "continue" }, { label: "No", decision: "reject" }],
   };
   const html = chat({ approvalMode: "all_safe", question });
-  for (const want of [/Stopped: the time limit/, /FAILED in the sandbox/, /<summary>a\.go</, /<summary>b\.go</, /diff-line--add/, /&lt;b&gt;new/, />Keep all</, />Change something</, />Continue</, />Keep nothing</, /Nothing is in your project yet/]) {
+  for (const want of [/Stopped: the time limit/, /FAILED in the sandbox/, /<h2>Stopped/, /go test \.\/\.\.\./, /<summary class="fact__row"><span class="fact__name"><code>a\.go</, /<summary class="fact__row"><span class="fact__name"><code>b\.go</, /new file mode 100755/, /diff-line--add/, /&lt;b&gt;new/, /Nothing is in your project yet/]) {
     assert.match(html, want);
   }
+  assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Go on", "Keep all"]);
   assert.equal(html.includes('type="checkbox"'), false);
   const conflict = chat({ question: { ...question, choices: question.choices.filter((choice) => choice.decision !== "approve" && choice.decision !== "continue") } });
-  assert.equal(conflict.includes(">Keep all<") || conflict.includes(">Continue<"), false);
+  assert.deepEqual(answers(conflict), ["Keep nothing", "Change something"]);
 });
 
 test("the last check shows its command and can be skipped", () => {
@@ -122,7 +137,10 @@ test("the last check shows its command and can be skipped", () => {
   });
   assert.match(html, /go test/);
   assert.match(html, />Skip the check</);
-  assert.equal(html.includes("Waiting for your answer"), false);
+  assert.deepEqual(answers(html), ["Skip the check"]);
+  // Nothing waits for the user here: the card is not marked and the box stays.
+  assert.equal(html.includes("card--pending"), false);
+  assert.match(html, /<div class="composer-dock">/);
 });
 
 test("a held file shows its diff", () => {
@@ -194,6 +212,6 @@ test("a question of the sandbox has no line numbers, and a file has", () => {
   };
   const plain = chat({ question: { ...question, plain: true } });
   assert.match(plain, /node_modules\/a {2}1 file/);
-  assert.equal(plain.includes("preview (numbered)"), false);
-  assert.match(chat({ question }), /preview \(numbered\)/);
+  assert.equal(plain.includes("1  node_modules/a"), false);
+  assert.match(chat({ question }), /1 {2}node_modules\/a {2}1 file\n2 {2}node_modules\/b {2}2 files/);
 });
