@@ -220,6 +220,8 @@ test("F6 the optimistic session row appears immediately and is replaced, not dup
   assert.equal(optimisticSessionTitle("  Fix the retry  "), "Fix the retry");
   assert.equal(optimisticSessionTitle("   "), "New session");
   assert.equal([...optimisticSessionTitle("x".repeat(120))].length, 80);
+  // A title ends after a whole word, as on the server.
+  assert.equal(optimisticSessionTitle("Fix the retry of the event stream when the server restarts in the middle of a very long answer"), "Fix the retry of the event stream when the server restarts in the middle of a…");
 });
 
 test("Q1 renaming a session in the workspaces source keeps order and only that title", () => {
