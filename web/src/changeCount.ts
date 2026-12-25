@@ -1,5 +1,6 @@
 // The one number of changed files on the page: it stands on the Changes tab.
 
+import { actionKind } from "./answerView.ts";
 import type { LiveFileChange } from "./live.ts";
 import type { Review, SessionDetail } from "./types.ts";
 
@@ -12,8 +13,23 @@ export function ofPackages(path: string, fileCount = 0): boolean {
   return fileCount > 0 || parts.includes("node_modules") || LOCK_FILES.has(parts[parts.length - 1] ?? "");
 }
 
-function countable(change: { readonly path: string; readonly file_count?: number }): boolean {
-  return !ofPackages(change.path, change.file_count ?? 0);
+/** The names of safety.BuildFolders. */
+const BUILD_FOLDERS: ReadonlySet<string> = new Set(["dist", "build", "out", ".next", ".nuxt", ".svelte-kit"]);
+
+/** ofBuild: a new file in a folder of build output. The server stores no word about who made it. */
+function ofBuild(path: string): boolean {
+  return path.split("/").slice(0, -1).some((part) => BUILD_FOLDERS.has(part));
+}
+
+interface Counted {
+  readonly path: string;
+  readonly file_count?: number;
+  readonly existed?: boolean;
+}
+
+/** countable: written are the paths that the agent itself wrote, so no build made them. */
+function countable(change: Counted, written: ReadonlySet<string>): boolean {
+  return !ofPackages(change.path, change.file_count ?? 0) && (change.existed !== false || !ofBuild(change.path) || written.has(change.path));
 }
 
 function seqOf(value: unknown): number | null {
@@ -23,18 +39,19 @@ function seqOf(value: unknown): number | null {
 /**
  * changedFileCount counts the files of the question while it waits, and else the
  * files of the last turn that changed any: of the running one when it has changed
- * a file. Packages and their lock files do not count.
+ * a file. Packages, their lock files and build output do not count.
  */
 export function changedFileCount(session: SessionDetail | null, waiting?: Review, live: readonly LiveFileChange[] = []): number {
   if (waiting !== undefined) {
     return (waiting.files ?? []).filter((file) => file.kind !== "packages" && !ofPackages(file.path)).length;
   }
-  const now = new Set(live.map((change) => ({ path: change.path, file_count: change.fileCount ?? 0 })).filter(countable).map((change) => change.path));
+  const written = new Set((Array.isArray(session?.actions) ? session.actions : []).flatMap((action) => (typeof action?.path === "string" && ["edit", "create"].includes(actionKind(action.tool)) ? [action.path] : [])));
+  const now = new Set(live.filter((change) => countable({ path: change.path, file_count: change.fileCount ?? 0, existed: change.isNew !== true }, written)).map((change) => change.path));
   if (now.size > 0) {
     return now.size;
   }
   const changes = (Array.isArray(session?.file_changes) ? session.file_changes : []).filter(
-    (change) => typeof change?.path === "string" && countable(change),
+    (change) => typeof change?.path === "string" && countable(change, written),
   );
   const last = Math.max(...changes.map((change) => seqOf(change.seq) ?? Number.NEGATIVE_INFINITY));
   const starts = [
