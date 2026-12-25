@@ -75,6 +75,9 @@ export function readConfigKey(value: unknown): ConfigKey | null {
   return normalized;
 }
 
+/** Keys that change only the terminal. They stay valid, but this page does not offer them. */
+const TERMINAL_KEYS: ReadonlySet<string> = new Set(["ui.answer_panel", "ui.json_max_lines"]);
+
 /** readConfigResponse normalizes GET /api/config. */
 export function readConfigResponse(value: unknown): ConfigResponse | null {
   const record = isRecord(value) ? value : null;
@@ -95,7 +98,7 @@ export function readConfigResponse(value: unknown): ConfigResponse | null {
     const keys: ConfigKey[] = [];
     for (const rawKey of readArray(sectionRecord["keys"])) {
       const configKey = readConfigKey(rawKey);
-      if (configKey !== null) {
+      if (configKey !== null && !TERMINAL_KEYS.has(configKey.key)) {
         keys.push(configKey);
       }
     }
