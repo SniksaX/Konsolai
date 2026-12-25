@@ -5,6 +5,8 @@ import * as React from "react";
 
 import type { WebClient } from "../api";
 import { BrandMark } from "../brand";
+import { cx } from "../format";
+import { Glyph } from "../glyphs";
 import { IconRefresh } from "../icons";
 import { addModelProblem } from "../settings";
 import { INITIAL_SETUP, canSaveChoice, foundServers, readSetupServers, readSetupTest, setupReducer } from "../setup";
@@ -58,23 +60,28 @@ function ServerModels({
   return (
     <fieldset className="setup__server" disabled={disabled}>
       <legend>
-        {server.name} <span className="muted">port {server.port}</span>
+        {server.name} <span className="setup__port">port {server.port}</span>
       </legend>
       {server.models.length === 0 ? (
-        <p className="muted">This server is running but lists no models. Add or load a model there, then look again.</p>
+        <p className="setup__note">This server is running but lists no models. Add or load a model there, then look again.</p>
       ) : (
-        server.models.map((model) => (
-          <label key={model} className="setup__model">
-            <input
-              type="radio"
-              name="setup-model"
-              value={`${server.id} ${model}`}
-              checked={choice !== null && choice.server === server.id && choice.model === model}
-              onChange={() => onChoose({ server: server.id, model })}
-            />
-            <span>{model}</span>
-          </label>
-        ))
+        <div className="setup__models">
+          {server.models.map((model) => {
+            const picked = choice !== null && choice.server === server.id && choice.model === model;
+            return (
+              <label key={model} className={cx("setup__model", picked && "setup__model--picked")}>
+                <input
+                  type="radio"
+                  name="setup-model"
+                  value={`${server.id} ${model}`}
+                  checked={picked}
+                  onChange={() => onChoose({ server: server.id, model })}
+                />
+                <span>{model}</span>
+              </label>
+            );
+          })}
+        </div>
       )}
     </fieldset>
   );
@@ -90,7 +97,7 @@ function ManualForm({
   const [draft, setDraft] = React.useState<ManualModel>({ name: "local", model: "", endpoint: "" });
   const problem = addModelProblem(draft);
   const field = (key: keyof ManualModel, label: string, placeholder: string): React.ReactElement => (
-    <label className="field">
+    <label className="setup__field">
       <span>{label}</span>
       <input
         type="text"
@@ -118,11 +125,11 @@ function ManualForm({
       {field("endpoint", "Endpoint", "http://localhost:8000/v1")}
       {field("model", "Model id", "the id the server lists")}
       {field("name", "Name in Konsolai", "local")}
-      <p className="muted">
+      <p className="setup__note">
         This entry is saved without a test. For an address outside this machine and your private network, Konsolai asks for
         your permission before it sends the first message.
       </p>
-      <button type="submit" className="button button--outline" disabled={problem !== null || saving}>
+      <button type="submit" className="button" disabled={problem !== null || saving}>
         Save and open chat
       </button>
     </form>
@@ -136,99 +143,112 @@ export function SetupView(props: SetupViewProps): React.ReactElement {
   const missing = detection.phase === "done" && found.length === 0;
   const pickable = found.some((server) => server.models.length > 0);
   const testing = test.phase === "running";
+  const passed = test.phase === "ok";
   return (
     <main className="setup" aria-labelledby="setup-title">
       <div className="setup__panel">
-        <span className="brand-mark" aria-hidden="true">
-          <BrandMark size={30} />
-        </span>
-        <h1 id="setup-title">Connect a model</h1>
-        <p className="muted">Konsolai has no configuration yet. Pick a model server running on this machine to start.</p>
+        <div className="setup__column">
+          <span className="setup__mark" aria-hidden="true">
+            <BrandMark size={40} />
+          </span>
+          <div className="setup__head">
+            <h1 id="setup-title">Connect a model</h1>
+            <p>Konsolai has no configuration yet. Pick a model server running on this machine to start.</p>
+          </div>
 
-        <div role="status" className="setup__status">
-          {detection.phase === "looking" ? <p>Looking for model servers on this machine…</p> : null}
-          {missing ? <p>No model server found. Start one of these, then look again.</p> : null}
-        </div>
-        {detection.phase === "failed" ? (
-          <p role="alert" className="setup__error">
-            Could not look for model servers: {detection.message}
-          </p>
-        ) : null}
-
-        {missing && detection.phase === "done" ? (
-          <dl className="setup__commands">
-            {detection.servers.map((server) => (
-              <div key={server.id}>
-                <dt>
-                  {server.name} <span className="muted">port {server.port}</span>
-                </dt>
-                <dd>
-                  <code>{server.startCommand}</code>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-
-        {found.map((server) => (
-          <ServerModels key={server.id} server={server} choice={choice} disabled={saving} onChoose={props.onChoose} />
-        ))}
-
-        <div role="status" className={test.phase === "failed" ? "setup__status setup__error" : "setup__status"}>
-          {test.phase === "idle" ? null : <p>{testText(test)}</p>}
-        </div>
-        {saveError !== null ? (
-          <p role="alert" className="setup__error">
-            Could not save: {saveError}
-          </p>
-        ) : null}
-
-        <div className="setup__actions">
-          {/* aria-disabled, not disabled, while a request runs: the button keeps the keyboard focus. */}
-          {pickable ? (
-            <>
-              <button
-                type="button"
-                className="button button--outline"
-                disabled={choice === null || saving}
-                aria-disabled={testing}
-                onClick={() => {
-                  if (!testing) {
-                    props.onTest();
-                  }
-                }}
-              >
-                {testing ? "Testing…" : "Test model"}
-              </button>
-              <button type="button" className="button button--primary" disabled={!canSaveChoice(state)} onClick={props.onSave}>
-                {saving ? "Saving…" : "Save and open chat"}
-              </button>
-            </>
+          <div role="status" className="setup__status">
+            {detection.phase === "looking" ? <p>Looking for model servers on this machine…</p> : null}
+            {missing ? <p>No model server found. Start one of these, then look again.</p> : null}
+          </div>
+          {detection.phase === "failed" ? (
+            <p role="alert" className="setup__error">
+              Could not look for model servers: {detection.message}
+            </p>
           ) : null}
-          <button
-            type="button"
-            className={missing || detection.phase === "failed" ? "button button--primary" : "button button--outline"}
-            disabled={saving}
-            aria-disabled={detection.phase === "looking"}
-            onClick={() => {
-              if (detection.phase !== "looking") {
-                props.onLook();
-              }
-            }}
-          >
-            <IconRefresh /> Retry
-          </button>
-          <button type="button" className="button button--outline" disabled={saving} onClick={props.onSkip}>
-            Skip
-          </button>
-        </div>
 
-        {detection.phase === "looking" ? null : (
-          <details className="setup__manual" open={!pickable}>
-            <summary>Enter a server by hand</summary>
-            <ManualForm saving={saving} onSave={props.onSaveManual} />
-          </details>
-        )}
+          {missing && detection.phase === "done" ? (
+            <dl className="setup__commands">
+              {detection.servers.map((server) => (
+                <div key={server.id}>
+                  <dt>
+                    {server.name} <span className="setup__port">port {server.port}</span>
+                  </dt>
+                  <dd>
+                    <code>{server.startCommand}</code>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+
+          {found.map((server) => (
+            <ServerModels key={server.id} server={server} choice={choice} disabled={saving} onChoose={props.onChoose} />
+          ))}
+
+          <div
+            role="status"
+            className={cx("setup__status", pickable && "setup__status--test", test.phase === "failed" && "setup__error")}
+          >
+            {test.phase === "idle" ? null : (
+              <p>
+                {testing ? <Glyph name="run" /> : passed ? <Glyph name="ok" /> : null}
+                {testText(test)}
+              </p>
+            )}
+          </div>
+          {saveError !== null ? (
+            <p role="alert" className="setup__error">
+              Could not save: {saveError}
+            </p>
+          ) : null}
+
+          <div className="setup__actions">
+            {/* aria-disabled, not disabled, while a request runs: the button keeps the keyboard focus. */}
+            {pickable ? (
+              <>
+                <button
+                  type="button"
+                  className={passed ? "button" : "button button--primary"}
+                  disabled={choice === null || saving}
+                  aria-disabled={testing}
+                  onClick={() => {
+                    if (!testing) {
+                      props.onTest();
+                    }
+                  }}
+                >
+                  {testing ? "Testing…" : "Test model"}
+                </button>
+                <button type="button" className={passed ? "button button--primary" : "button"} disabled={!canSaveChoice(state)} onClick={props.onSave}>
+                  {saving ? "Saving…" : "Save and open chat"}
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className={missing || detection.phase === "failed" ? "button button--primary" : "button button--ghost"}
+              disabled={saving}
+              aria-disabled={detection.phase === "looking"}
+              onClick={() => {
+                if (detection.phase !== "looking") {
+                  props.onLook();
+                }
+              }}
+            >
+              <IconRefresh /> Retry
+            </button>
+            <button type="button" className="button button--ghost setup__skip" disabled={saving} onClick={props.onSkip}>
+              Skip
+            </button>
+          </div>
+
+          {detection.phase === "looking" ? null : (
+            <details className="setup__manual" open={!pickable}>
+              <summary>Enter a server by hand</summary>
+              <ManualForm saving={saving} onSave={props.onSaveManual} />
+            </details>
+          )}
+        </div>
       </div>
     </main>
   );
