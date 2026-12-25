@@ -26,7 +26,20 @@ func splitSetArgs(args []string) (session bool, rest []string) {
 
 // agentsSubKey turns the /set agents level form, `agents <name> <value>`, into
 // the key path form `agents.<name> <value>` both dispatch paths already route.
+// The key agents.enabled from before agents.mode still works.
 func agentsSubKey(rest []string) []string {
+	if len(rest) > 0 && rest[0] == "agents.enabled" {
+		rest = append([]string{"agents.mode"}, rest[1:]...)
+		if len(rest) > 1 {
+			switch strings.ToLower(rest[1]) {
+			case "true", "yes":
+				rest[1] = config.AgentsOn
+			case "false", "no":
+				rest[1] = config.AgentsOff
+			}
+		}
+		return rest
+	}
 	if len(rest) < 2 || rest[0] != "agents" {
 		return rest
 	}
