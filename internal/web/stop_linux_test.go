@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/app"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/corestate"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -26,6 +27,12 @@ import (
 // startSandboxSite is the page with the real sandbox, where a turn works first
 // and asks at the end. The turns write to the history that the page reads.
 func startSandboxSite(t *testing.T, replies ...llm.Message) *approvalServer {
+	t.Helper()
+	return startSandboxSiteWith(t, nil, replies...)
+}
+
+// startSandboxSiteWith is startSandboxSite whose turns can start apps.
+func startSandboxSiteWith(t *testing.T, running *apps.Manager, replies ...llm.Message) *approvalServer {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -51,10 +58,10 @@ func startSandboxSite(t *testing.T, replies ...llm.Message) *approvalServer {
 		t.Skipf("no sandbox here: %s", s.Reason)
 	}
 	svc := session.NewMemory(session.MemoryOptions{})
-	server := startApprovalSiteTuned(t, "ask", approvalActDecision, nil, func(o *web.Options) { o.Sessions = svc },
+	server := startApprovalSiteTuned(t, "ask", approvalActDecision, nil, func(o *web.Options) { o.Sessions, o.Apps = svc, running },
 		func(p config.Profile, c *llm.Client, _ *testsupport.ScriptedProvider, cwd string) web.StartTurn {
 			return app.WebStarter(app.WebStarterOptions{
-				Profile: p, Client: c, Mem: memory.NewGuardService(svc, nil), Sandbox: e,
+				Profile: p, Client: c, Mem: memory.NewGuardService(svc, nil), Sandbox: e, Apps: running,
 				Runtime: corestate.New(corestate.Options{}), Version: "test", CWD: cwd,
 			})
 		}, replies...)
