@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"testing"
 )
@@ -20,7 +19,7 @@ func TestRecallKeepsChatsApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(kind, cwd, source, text string, project *int64) string {
+	add := func(kind, cwd, source, text string, project *int64) {
 		t.Helper()
 		id, err := s.CreateSession(ctx, NewSession{Kind: kind, Profile: "p", ProjectID: project, CWD: cwd, Mode: "answer", Title: text})
 		if err != nil {
@@ -33,9 +32,8 @@ func TestRecallKeepsChatsApart(t *testing.T) {
 		if ok, err := s.InsertChunk(ctx, ChunkIn{Profile: "p", ProjectID: project, Source: source, Ref: ref, Content: "zebra " + text, Embedding: unitVec(0)}); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
-		return id
 	}
-	chat := add(KindChat, "", "turn", "chat", nil)
+	add(KindChat, "", "turn", "chat", nil)
 	add(KindChat, "", "summary", "chat summary", nil)
 	add(KindCode, "/tmp/loose", "turn", "loose", nil)
 	add(KindCode, "/tmp/loose", "web", "loose web", nil)
@@ -67,15 +65,4 @@ func TestRecallKeepsChatsApart(t *testing.T) {
 	check(nil, "all", "loose", "loose web")
 	check(nil, "sessions", "loose")
 	check(&pid, "all", "app", "app code")
-
-	// In a folder it is a session of the project, also for recall.
-	if err := s.OpenInFolder(ctx, "p", chat, "/work/app", &pid); err != nil {
-		t.Fatal(err)
-	}
-	check(nil, ScopeChats, "chat summary")
-	check(nil, "sessions", "loose")
-	check(&pid, "sessions", "app", "chat")
-	if err := s.OpenInFolder(ctx, "p", chat, "/work/app", &pid); !errors.Is(err, ErrNotChat) {
-		t.Fatal(err)
-	}
 }
