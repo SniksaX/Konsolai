@@ -1074,7 +1074,9 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
   const localService = isLocalServiceQuestion(safe);
   const search = isWebSearchQuestion(safe);
   const tag = localService ? "Local service unreachable" : search ? "Web search" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
-  const leaves = localService ? [] : search ? [detail, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
+  // The question for one session says itself what goes to the host.
+  const ownText = search || (kind === "remote_confirm" && remoteHost(title) === undefined && detail.includes(" "));
+  const leaves = localService ? [] : ownText ? [detail, NOT_YET] : whatLeaves(kind, remoteHost(title) ?? detail);
   const heading = title.length > 0 ? title : "Confirmation required";
   const isDiff = kind === "sensitive_write" && parseUnifiedDiff(detail).hasHunks;
   const numbered = kind === "sensitive_write" && safe.plain !== true;
@@ -1111,7 +1113,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
       {diff.length > 0 ? <DiffRows label="Files it gets" rows={fileRows({ diff })} diffs={splitDiffs(diff)} /> : null}
       {isDiff ? (
         <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
-      ) : !search && lists.length > 0 && planPreviewAddsDetail(detail, null) ? (
+      ) : !ownText && lists.length > 0 && planPreviewAddsDetail(detail, null) ? (
         <CollapsibleText
           text={numbered ? numberedPreview(lists) : lists}
           label="preview"
