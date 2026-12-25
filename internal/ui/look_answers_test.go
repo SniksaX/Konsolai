@@ -233,8 +233,9 @@ func TestPlanNamesWhatStillAsks(t *testing.T) {
 		}) bool {
 			return a.kind == k
 		})
-		// The card of the running check is no question.
-		if want := (interaction.Question{Kind: k}).NeverAutoAnswered() && k != interaction.CheckRunning; named != want {
+		// The card of the running check is no question, and a turn with a plan to
+		// approve never shows the plan of an Auto turn.
+		if want := (interaction.Question{Kind: k}).NeverAutoAnswered() && k != interaction.CheckRunning && k != interaction.ShowPlan; named != want {
 			t.Errorf("%s: named %v, want %v", k, named, want)
 		}
 	}
