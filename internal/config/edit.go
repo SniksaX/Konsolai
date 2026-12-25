@@ -167,6 +167,11 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 		setScalar(body, "send_temperature", boolText(m.SendsTemperature()))
 		setScalar(body, "price_in", formatPrice(m.PriceIn))
 		setScalar(body, "price_out", formatPrice(m.PriceOut))
+		if m.PriceCached != nil {
+			setScalar(body, "price_cached", formatPrice(*m.PriceCached))
+		} else {
+			deleteKey(body, "price_cached")
+		}
 		setScalar(body, "thinking_kwargs", boolText(m.ThinkingKwargs))
 		setScalar(body, "tool_choice_mode", m.ToolChoiceMode)
 		setScalar(body, "thinking_mode", m.ThinkingMode)
