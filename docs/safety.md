@@ -1,8 +1,10 @@
 # Safety model
 
-The plan gate is on for every build turn, and for an act turn only when effort is high. Until `propose_plan` is approved, a mutating tool is rejected with `call propose_plan first`. Before the plan is approved, a build turn (and a high-effort act) offers only read-only tools and `propose_plan`; a change request answered in prose is nudged once to call `propose_plan`. You confirm the plan at the `y` / `n` / `a` / `q` prompt.
+By default a turn works in the sandbox first and asks at the end: see [Work first, ask at the end](#work-first-ask-at-the-end). With `agent.flow: plan_first`, and wherever that is not possible (no sandbox, `--yes`, nobody to answer), the plan gate below applies. It is on for every build turn, and for an act turn only when effort is high. Until `propose_plan` is approved, a mutating tool is rejected with `call propose_plan first`. Before the plan is approved, a build turn (and a high-effort act) offers only read-only tools and `propose_plan`; a change request answered in prose is nudged once to call `propose_plan`. You confirm the plan at the `y` / `n` / `a` / `q` prompt.
 
 After approval, a file write must be one of the plan's files. A shell line must pass `safety.MatchPlan`: a read-only command, a command declared on the plan, a file operation on a planned file, or a git command in the same family as the plan. A match runs with no second prompt.
+
+When the approved plan names files to change and the turn changes no file, it ends with "The plan was approved, but nothing was changed" and exit code 5. Konsolai compares the files themselves, so a file that was changed and changed back counts as not changed. A plan that names no file, and a turn that changed another file instead, end as usual.
 
 Anything outside the plan is confirmed again. `a` (approve the rest) does not cover that second prompt, except an outside-plan shell command after `a`, which runs and is marked outside the plan. `--yes`, and `/yes on` in the REPL, approve ordinary actions without a prompt. An outside-plan action under `--yes` still prints a warning.
 
@@ -87,7 +89,7 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 
 ## Work first, ask at the end
 
-With `agent.flow: try_first` an act or build turn has no plan to approve. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. The default is `plan_first`, which is everything above.
+With `agent.flow: try_first`, the default, an act or build turn has no plan to approve. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. `/set flow plan_first` goes back to the plan gate, which is everything above.
 
 **During the turn**
 
@@ -118,6 +120,7 @@ The yes counts for this one command and exactly these versions. When a file chan
 - A command counts as a check only when its failure must reach the exit code: one plain command, or a chain with `&&` only. Each command may end with `2>&1` and one `| tail` that has only a line count (`-20` or `-n 20`): every command of the model runs in bash with `pipefail`, in the sandbox, outside it and in the last check, so `npm test 2>&1 | tail -20` fails when the tests fail. It does not count when the line switches `pipefail` off, or inside `bash -c`, where it is not on. After any other pipe, `;`, `||`, `&` or `!`, inside `if`, a group or `$(...)`, or with a flag such as `--exit-zero`, it is not run again and the question says "the exit code does not show whether it passed". Konsolai tells the model once to run the plain command. What a script or a `make` target does with a failure inside is not checked: read it when it is among the changed files.
 - A run that executed no test says "no tests ran", never "passed". Konsolai reads that from the output of the common test runners. When the output goes to a file, it says that nobody saw whether tests ran. It says the same when `| tail` may have cut lines off and what is left shows no test. Two cases stay open: `go test -v | tail` with only skipped tests, and `node --test | tail` with files that hold no test, can say "passed" when the lines that show it are cut off.
 - The same command in two folders counts as two checks. If one of them failed, that one is run again and shown, with its folder.
+- When the check passes and the same command failed earlier in this turn, in the same folder, its line adds "it failed earlier in this turn". That comes from the recorded runs, never from the text of the model. A timeout does not count as a failure. Nothing is said when it did not fail before.
 - Without any check, or when files changed after it, the question says "not tested since the last edit".
 - A pass only means that this command passed. The model could have changed the test: read the test files that the question names.
 
@@ -137,7 +140,7 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 
 **Limits.** A round ends after the step limit, after 20 minutes of work in a build turn or 5 in an act turn (the time you take to answer does not count), when three steps bring nothing new, or when the same command failed five times with the same result. Numbers in the output do not count as a difference, except those of errors, failures, warnings and passed tests. A command that only looks, such as `grep`, does not count. You then see the reason and the last results, and can keep what is there, go on or drop it. When the sandbox itself is lost, for example at its disk limit, the turn ends and offers the files from before that command as "not tested". You can keep them or say what should change; the model then goes on with them in a new sandbox. Files above 64 MiB in total are not saved, and a message says so when anything was lost.
 
-**When it plans first anyway.** With `--yes`, without anyone to ask, without a sandbox, for documents and with `approve: in_plan`, the turn asks for a plan as before and one line says why.
+**When it plans first anyway.** With `--yes`, without anyone to ask, without a sandbox, for documents and with `approve: in_plan`, the turn asks for a plan, and one line says why. When you did not set the flow yourself, that line is left out without a sandbox, with `--yes` and without anyone to ask.
 
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
