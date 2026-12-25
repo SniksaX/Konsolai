@@ -7,7 +7,7 @@ import { renderToString } from "react-dom/server";
 
 import { ApiClient, ApiError } from "../src/api";
 import { keepReviewDraft } from "../src/answer";
-import { ChangesView } from "../src/components/ChangesView";
+import { ChangesView, noteDrafts } from "../src/components/ChangesView";
 import type { ChangesViewProps } from "../src/components/ChangesView";
 import { DiffBlock } from "../src/components/DiffBlock";
 import { UndoDialog } from "../src/components/UndoDialog";
@@ -308,6 +308,10 @@ test("an empty session says so", () => {
   const html = page({});
   assert.match(html, /No file changes recorded for this session/);
   assert.equal(html.includes("chg-dock") || html.includes("<button"), false);
+  // Not while the changes are made: they wait in the sealed copy.
+  const working = page({ streaming: true, turnActive: true });
+  assert.match(working, /Konsolai is still working/);
+  assert.doesNotMatch(working, /No file changes recorded/);
 });
 
 test("a diff has two columns of numbers and the sign once", () => {
@@ -338,6 +342,65 @@ test("each line is a button for a note, and only one of a file is a tab stop", (
   assert.equal((html.match(/tabindex="0" aria-label="Note on/gi) ?? []).length, 3);
   assert.equal((html.match(/tabindex="-1" aria-label="Note on/gi) ?? []).length, 2);
   assert.equal(page({ question: ask(), onAnswer: undefined }).includes("Note on"), false);
+});
+
+test("a note stands under its line, with the name of the line and what sends it", () => {
+  const draft = { file: "q1-0-parse.go", index: 3, name: "parse.go, line 4", text: "why <this>?" };
+  try {
+    noteDrafts.set("s", draft);
+    const html = page({ question: ask() });
+    const under = /<div class="df__under">(.*?)<\/form><\/div>/s.exec(html)?.[1] ?? "";
+    assert.match(under, /<textarea[^>]*aria-label="Note on parse\.go, line 4"[^>]*>why &lt;this&gt;\?<\/textarea>/);
+    assert.match(under, /<span class="chg-note__name">parse\.go, line 4<\/span>/);
+    assert.match(under, /<button type="button"[^>]*>Discard<\/button><button type="submit"[^>]*>Ask in chat<\/button>/);
+    // The server cuts a text at 4000, and the name of the line is a part of it.
+    assert.match(under, new RegExp(`maxLength="${4000 - "parse.go, line 4: ".length}"`));
+    assert.equal(under.includes("disabled"), false);
+    assert.match(page({ question: ask(), answering: true }), /<button type="submit"[^>]*disabled=""[^>]*>Sending…<\/button>/);
+
+    // The question went away or came back under a new name: the text is kept, at the top.
+    const moved = page({ question: ask(REVIEW, { question_id: "q2" }) });
+    assert.equal(moved.includes("df__under"), false);
+    assert.ok(moved.indexOf("why &lt;this&gt;?") > 0 && moved.indexOf("why &lt;this&gt;?") < moved.indexOf('class="chg-cols"'));
+
+    // A question without a text, and a turn that runs: it says why, and nothing can be sent.
+    assert.match(page({ question: ask(REVIEW, {}, ["change"]) }), /This question takes no text\. Answer it first\..*<button type="submit"[^>]*disabled=""/s);
+    assert.match(page({ session: stored(null), turnActive: true }), /A turn is running\. You can ask when it has ended\..*<button type="submit"[^>]*disabled=""/s);
+  } finally {
+    noteDrafts.delete("s");
+  }
+});
+
+test("a note on a stored change can be sent as a message", () => {
+  try {
+    noteDrafts.set("s", { file: "12-last.go", index: 1, name: "last.go, removed line 1", text: "keep it" });
+    const html = page({ session: stored({ flow: "try_first", outcome: "kept", kept: 1 }), end: KEPT });
+    assert.match(html, /<div class="df__under"><form class="chg-note">.*?keep it<\/textarea>/s);
+    assert.equal(/maxLength/.test(html), false);
+    assert.equal(/<button type="submit"[^>]*disabled/.test(html), false);
+  } finally {
+    noteDrafts.delete("s");
+  }
+});
+
+test("after a no the line has Bring it back while the server holds the work", () => {
+  const line: TurnEnd = { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false, bring: true };
+  const held = page({ end: line, onBringBack: nothing });
+  assert.match(dock(held), /Nothing was kept\. The project is unchanged\./);
+  assert.deepEqual(answers(held), ["Bring it back"]);
+  assert.deepEqual(answers(page({ end: line, onBringBack: nothing, turnActive: true })), []);
+  const { bring: _gone, ...over } = line;
+  const failed = page({ end: over, onBringBack: nothing, bringError: "The work is gone." });
+  assert.deepEqual(answers(failed), []);
+  assert.match(dock(failed), /role="alert">The work is gone\.</);
+});
+
+test("the question after a stop has the same words and answers as in the chat", () => {
+  const check = { ...REVIEW.check, again: false, why: "you stopped it", result: "unclear", text: "", output: "", notes: [] };
+  const question = ask({ ...REVIEW, by_user: true, check });
+  const html = page({ question: { ...question, choices: [...question.choices, { label: "Go on", decision: "continue" }] } });
+  assert.match(dock(html), /keep-bar--warn.*<h2>You stopped it\. What about the work so far\?<\/h2>.*<code>go test \.\/\.\.\.<\/code> did not run on this work yet/s);
+  assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Keep anyway", "Go on*"]);
 });
 
 // ---- undo ------------------------------------------------------------------
@@ -407,6 +470,21 @@ test("undoTurn sends only what was given and refuses an unknown answer", async (
     assert.match(calls[0]!.url, /\/api\/sessions\/a%2Fb\/undo$/);
     reply = { undone: true };
     await assert.rejects(client.undoTurn("s"), ApiError);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("bringBack asks for the turn without a body", async () => {
+  const realFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method} ${url} ${String(init?.body)}`);
+    return new Response(JSON.stringify({ turn_id: "t2", session_id: "a/b" }), { status: 202, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    assert.equal((await new ApiClient().bringBack("a/b")).turn_id, "t2");
+    assert.deepEqual(calls, ["POST /api/sessions/a%2Fb/bring-back undefined"]);
   } finally {
     globalThis.fetch = realFetch;
   }
