@@ -63,8 +63,8 @@ func TestBuildOutput(t *testing.T) {
 	})
 }
 
-// TestBuildOutputWithNetwork: the command is known there too, and git may ignore
-// the folder, which stays a question of its own.
+// TestBuildOutputWithNetwork: the command is known there too. A folder that git
+// ignores stays a question of its own then.
 func TestBuildOutputWithNetwork(t *testing.T) {
 	onEachParallel(t, func(t *testing.T, e *engine) {
 		b := newBox(t, e, map[string]string{".gitignore": "build\n", "a": "a\n"})
@@ -72,7 +72,7 @@ func TestBuildOutputWithNetwork(t *testing.T) {
 		b.runCmd(Command{Line: "mkdir dist build; echo 1 > dist/a.js; echo 1 > build/a.js", Shown: "npm run fetch", Network: true})
 		p := b.preview()
 		want(t, "built", builtLines(p.Packages), "dist, 1 file, made by npm run fetch: dist/a.js")
-		if len(p.Folders) != 1 || p.Folders[0].Path != "build" {
+		if len(p.Folders) != 1 || p.Folders[0].Path != "build" || p.Folders[0].Built != nil {
 			t.Errorf("folders %v", p.Folders)
 		}
 	})
@@ -111,5 +111,141 @@ func TestBuildOutputWithoutGit(t *testing.T) {
 		b := newBox(t, e, map[string]string{"build/tool.js": "mine\n"})
 		b.runCmd(Command{Line: "mkdir dist; echo 1 > dist/a.js; echo 2 > build/tool.js; echo 2 > build/b.js", Shown: "make"})
 		want(t, "built", builtLines(b.preview().Packages), "dist, 1 file, made by make: dist/a.js")
+	})
+}
+
+// ignoredBox is a project in which git ignores each folder of build output.
+func ignoredBox(t *testing.T, e *engine) *box {
+	b := newBox(t, e, map[string]string{".gitignore": "dist\nbuild\nout\nother\n", "client/a.js": "a\n"})
+	git(t, b.project, "init", "-q")
+	git(t, b.project, "add", ".")
+	return b
+}
+
+// ignoredLines are the folders of build output that need no question.
+func ignoredLines(folders []Entry) string {
+	var out []string
+	for _, f := range folders {
+		if f.Built != nil {
+			out = append(out, f.Built.Line())
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestIgnoredBuildOutput: offline commands made all of the folder, so one line is
+// enough. It is still one record, and what a check finds is named.
+func TestIgnoredBuildOutput(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := ignoredBox(t, e)
+		b.runCmd(Command{Line: `mkdir -p client/dist/assets/dist; cd client/dist; echo h > index.html; seq 5000 > assets/app.js; printf '\211PNG\0\1' > assets/dist/logo.png`, Shown: "npm run build"})
+		b.run(`cd client/dist; ln -s index.html link; echo x > run.sh; chmod +x run.sh; printf 'a\342\200\256b\n' > hidden.js; echo '{"scripts":{"postinstall":"x"}}' > package.json; echo x > tsconfig.json; printf '\177ELF\0\0\0\0\0' > lib.so; ln -s ../../.. away; mkfifo pipe`)
+		const line = "client/dist, 3 files, made by npm run build, git ignores it"
+		p := b.preview()
+		if len(p.Folders) != 1 || len(p.Offers) != 0 {
+			t.Fatalf("folders %+v, offers %s", p.Folders, offers(p))
+		}
+		want(t, "line", ignoredLines(p.Folders), line)
+		built := p.Folders[0].Built
+		var odd, asks []string
+		for _, h := range built.Odd {
+			if odd = append(odd, h.Path[len("client/dist/"):]); h.Reason != "" {
+				asks = append(asks, h.Path[len("client/dist/"):])
+			}
+			if h.Within != "client/dist" || h.Diff == "" {
+				t.Errorf("%+v", h)
+			}
+		}
+		want(t, "named", strings.Join(odd, " "), "hidden.js lib.so link package.json run.sh tsconfig.json")
+		want(t, "asked", strings.Join(asks, " "), "hidden.js lib.so package.json")
+		if !strings.Contains(built.Diff, "diff --git a/client/dist/index.html b/client/dist/index.html\n--- ") || !strings.Contains(built.Diff, "+h\n") || strings.Contains(built.Diff, "hidden.js") {
+			t.Errorf("%.500s", built.Diff)
+		}
+		if len(p.Refused) != 2 || p.Refused[0].Path != "client/dist/away" || p.Refused[1].Path != "client/dist/pipe" {
+			t.Errorf("refused %v", p.Refused)
+		}
+
+		// With a plan, the first try holds what needs a yes and copies nothing of it.
+		want(t, "left", ignoredLines([]Entry{b.leftovers()["client/dist"]}), line)
+		rep := b.keepLeft(nil, "client/dist")
+		want(t, "held", held(rep)+"|"+kept(rep)+"|"+strings.Join(rep.Waiting, " "), "client/dist/hidden.js client/dist/lib.so client/dist/package.json||client/dist")
+		rep = b.keepLeft(map[string]string{"client/dist/lib.so": rep.Held[1].Approval}, "client/dist")
+		want(t, "kept", kept(rep), "client/dist")
+		for name, there := range map[string]bool{"index.html": true, "assets/dist/logo.png": true, "link": true, "run.sh": true, "tsconfig.json": true, "lib.so": true, "hidden.js": false, "package.json": false, "away": false, "pipe": false} {
+			if exists(b.path("client/dist/"+name)) != there {
+				t.Errorf("%s exists: %v", name, !there)
+			}
+		}
+		mark, err := MarkFolder(b.path("client/dist"))
+		if err != nil || len(b.records) != 1 || b.records[0].AfterHash != mark || b.records[0].Files != 7 {
+			t.Errorf("%v %+v", err, b.records)
+		}
+	})
+}
+
+// TestIgnoredBuildOutputAsks: when it is not sure that offline commands of this
+// turn made every file, the folder keeps its question.
+func TestIgnoredBuildOutputAsks(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		online := func(line string) Command { return Command{Line: line, Network: true} }
+		for name, tc := range map[string]struct {
+			prepare func(b *box)
+			cmds    []Command
+			want    string
+		}{
+			"made with network":     {nil, []Command{online("mkdir dist; echo 1 > dist/a")}, ""},
+			"one file with network": {nil, []Command{online("mkdir dist; echo 1 > dist/a"), {Line: "echo 2 > dist/b"}}, ""},
+			"network at the end":    {nil, []Command{{Line: "mkdir dist; echo 1 > dist/a"}, online("mkdir -p dist; echo 2 > dist/b")}, ""},
+			"network, then changed": {nil, []Command{online("mkdir dist; echo 1 > dist/a"), {Line: "echo 2 >> dist/a; chmod 600 dist/a"}}, ""},
+			"network, then moved":   {nil, []Command{online("echo 1 > a"), {Line: "mkdir dist; mv a dist/b"}}, ""},
+			"network, folder moved": {nil, []Command{online("mkdir x; echo 1 > x/a"), {Line: "mv x dist"}}, ""},
+			"network elsewhere":     {nil, []Command{online("echo 1 > a"), {Line: "mkdir dist; echo 1 > dist/a"}}, "dist, 1 file, made by mkdir dist; echo 1 > dist/a, git ignores it"},
+			"not a build name":      {nil, []Command{{Line: "mkdir -p other/dist; echo 1 > other/dist/a"}}, ""},
+			"packages inside":       {nil, []Command{{Line: "mkdir -p dist/node_modules/p; echo 1 > dist/a; echo 1 > dist/node_modules/p/i.js"}}, ""},
+			"too many odd files":    {nil, []Command{{Line: "mkdir dist; echo 1 > dist/a; for i in $(seq 21); do ln -s a dist/$i; done"}}, ""},
+			"more than 500 files":   {nil, []Command{{Line: "mkdir dist; for i in $(seq 600); do echo $i > dist/$i; done", Shown: "make"}}, "dist, 600 files, made by make, git ignores it"},
+			"git tracks one of them": {func(b *box) {
+				put(t, b.path("dist/a"), "1\n")
+				git(t, b.project, "add", "-f", "dist")
+				_ = removeTree(b.path("dist"))
+			}, []Command{{Line: "mkdir dist; echo 1 > dist/b"}}, ""},
+			"there at the start":     {func(b *box) { put(t, b.path("dist/a"), "1\n") }, []Command{{Line: "rm -r dist; mkdir dist; echo 2 > dist/a"}}, ""},
+			"written by a file tool": {func(b *box) { b.stage("dist/a", "1\n") }, []Command{{Line: "echo 2 > dist/b"}}, ""},
+		} {
+			b := ignoredBox(t, e)
+			if tc.prepare != nil {
+				tc.prepare(b)
+			}
+			for _, c := range tc.cmds {
+				b.runCmd(c)
+			}
+			p := b.preview()
+			want(t, name, ignoredLines(p.Folders), tc.want)
+			if name != "there at the start" && len(p.Folders) != 1 {
+				t.Errorf("%s: folders %v", name, p.Folders)
+			}
+			_ = b.l.Close()
+			_ = removeTree(b.project)
+		}
+
+		// The user removed it while the command ran, or the sandbox was lost.
+		b := ignoredBox(t, e)
+		put(t, b.path("dist/a"), "mine\n")
+		b.run("rm -r dist; mkdir dist; echo 1 > dist/a")
+		_ = removeTree(b.path("dist"))
+		want(t, "there before", ignoredLines(b.preview().Folders), "")
+		b.reopen(Turn{})
+		b.run("mkdir dist; echo 1 > dist/a")
+		want(t, "before the loss", ignoredLines(b.preview().Folders), "dist, 1 file, made by mkdir dist; echo 1 > dist/a, git ignores it")
+		s, err := b.l.Save(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.reopen(Turn{})
+		if err := b.l.Restore(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		b.run("echo 2 > dist/b; chmod 600 dist/a")
+		want(t, "restored", ignoredLines(b.preview().Folders), "")
 	})
 }
