@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -43,9 +42,10 @@ type WebStarterOptions struct {
 	// MCPRuntime is the process MCP runtime built with turn.NewMCPRuntime. A
 	// nil runtime leaves MCP tools off this web process entirely.
 	MCPRuntime *turn.MCPRuntime
-	// ModelClient builds the client of one configured model name the page
-	// selected for a turn. Nil means a per-turn model choice cannot be served.
-	ModelClient func(name string) (*llm.Client, error)
+	// ModelClient builds the client of one configured model from the settings
+	// of the turn; fast asks for the client of the fast role. Nil serves every
+	// turn with Client and FastClient, and no other model.
+	ModelClient func(prof config.Profile, name string, fast bool) (*llm.Client, error)
 	Version     string
 	CWD         string
 	// SetAsk records the page interactor of one running turn (turnID empty when
@@ -123,41 +123,19 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			// goes through the same interactor as the plan questions.
 			runner.MCPPrivateConfirm = MCPPrivatePrompt(ask)
 		}
-		// A page-selected model runs as the main role for this turn: the client
-		// comes from the entry (endpoint/key/quirks stay there) and the profile
-		// copy names it so attribution, pricing and the remote gate use it.
-		// The runner is private to this turn, so the swap needs no restore.
-		// The page lists role labels ("main", "fast"), not config model names
-		// (0.7.1 A1): "main" is this process's main client, "fast" is the model
-		// roles.fast names. Only another name selects a config model directly.
-		selected := resolvePageModel(runner.Profile, req.Model)
-		if selected == "" && req.Model != "" {
-			// The turn frame and its remote flag name the real main model, never
-			// a config entry that shares the label.
-			req.Model = strings.TrimSpace(runner.Profile.Roles.Main)
+		// The model in the message box serves the turn, with the settings of this
+		// moment: the clients and the profile always come from the same ones.
+		done, err := useModel(o, runner, &req)
+		if err != nil {
+			fmt.Fprintln(runner.Err, "konsolai:", err)
+			return turn.Result{ExitCode: 1, Reason: err.Error()}
 		}
-		if selected != "" {
-			req.Model = selected
-			if o.ModelClient == nil {
-				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
-				return turn.Result{ExitCode: 1}
+		defer done()
+		runner.AskRemote = func(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+			if ask == nil {
+				return interaction.Answer{Choice: interaction.ChoiceNo}, nil
 			}
-			modelClient, err := o.ModelClient(req.Model)
-			if err != nil || modelClient == nil {
-				fmt.Fprintln(runner.Err, "konsolai: the selected model cannot be served by this process")
-				return turn.Result{ExitCode: 1}
-			}
-			profile := runner.Profile
-			profile.Roles.Main = req.Model
-			profile.Roles.Fast = ""
-			// The page shows and checks the vision setting as it is now.
-			if now, ok := o.Config.Snapshot().Models[selected]; ok {
-				m := profile.Models[selected]
-				m.Vision = now.Vision
-				profile.Models = maps.Clone(profile.Models)
-				profile.Models[selected] = m
-			}
-			runner.Profile, runner.Client, runner.FastClient, runner.Config = profile, modelClient, nil, nil
+			return ask.Ask(ctx, q)
 		}
 		// The workspace is the session cwd for a new session and the stored
 		// session cwd for a continued one; the server resolved it and the guard
@@ -204,25 +182,48 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 	return base, start
 }
 
-// resolvePageModel maps the page's model selection to the config model the
-// turn must swap in, or "" for the process main client. The labels "main" and
-// the main role's own name mean the main client; "fast" means the model
-// roles.fast names (empty: main). Any other value is a config model name.
-func resolvePageModel(prof config.Profile, selection string) string {
-	name := strings.TrimSpace(selection)
-	switch {
-	case name == "":
-		return ""
-	case strings.EqualFold(name, "main"), name == strings.TrimSpace(prof.Roles.Main):
-		return ""
-	case strings.EqualFold(name, "fast"):
-		fast := strings.TrimSpace(prof.Roles.Fast)
-		if fast == "" || fast == strings.TrimSpace(prof.Roles.Main) {
-			return ""
+// useModel gives the runner of one turn the chosen model and its clients. The
+// clients are copies: what a turn sets on them, such as the limit on parallel
+// requests, never reaches a turn of another session. done keeps what the copies
+// learned about their server.
+func useModel(o WebStarterOptions, runner *turn.Runner, req *web.TurnRequest) (done func(), err error) {
+	profile := runner.Profile
+	if o.Config != nil {
+		if now := o.Config.Snapshot(); now.Name != "" {
+			profile = now
 		}
-		return fast
 	}
-	return name
+	entry, err := ResolvePageModel(profile, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	main, fast := o.Client, o.FastClient
+	if entry != strings.TrimSpace(profile.Roles.Main) {
+		// A model chosen for this session does every step itself.
+		profile.Roles.Main, profile.Roles.Fast, fast = entry, "", nil
+	}
+	if o.ModelClient != nil {
+		if main, err = o.ModelClient(profile, entry, false); err != nil || main == nil {
+			return nil, fmt.Errorf("the model %q cannot be used", entry)
+		}
+		if fast = nil; profile.FastOn() {
+			if fast, err = o.ModelClient(profile, strings.TrimSpace(profile.Roles.Fast), true); err != nil {
+				return nil, err
+			}
+		}
+	} else if entry != strings.TrimSpace(runner.Profile.Roles.Main) {
+		return nil, fmt.Errorf("the model %q cannot be used", entry)
+	}
+	if req.Model != "" {
+		req.Model = entry
+	}
+	runner.Profile, runner.ProfileSet = profile, true
+	runner.MainAnswers = true
+	runner.Client, runner.FastClient = main.Copy(), fast.Copy()
+	return func() {
+		main.Learn(runner.Client)
+		fast.Learn(runner.FastClient)
+	}, nil
 }
 
 // recordAsk calls the turn's page-interactor hook, accepting either supported
@@ -361,9 +362,13 @@ func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision,
 // (the page's normal SSE) and writes the merged transcript back to agent_runs.
 // The lead conversation is never written to.
 func AgentStarter(o WebStarterOptions) web.AgentTurnFunc {
-	runner := newWebRunner(o)
 	return func(ctx context.Context, req web.AgentTurnRequest) (web.AgentTurn, error) {
-		profile := o.Profile
+		runner := newWebRunner(o)
+		done, err := useModel(o, runner, &web.TurnRequest{})
+		if err != nil {
+			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: err.Error()}
+		}
+		profile := runner.Profile
 		if profile.AgentsMode() == config.AgentsOff {
 			return web.AgentTurn{}, &web.AgentTurnError{Status: http.StatusBadRequest, Code: "bad_request", Message: "sub-agents are off; turn them on in Settings"}
 		}
@@ -384,6 +389,7 @@ func AgentStarter(o WebStarterOptions) web.AgentTurnFunc {
 			cwd = o.CWD
 		}
 		return web.AgentTurn{Run: func(ctx context.Context, sink event.Sink) turn.Result {
+			defer done()
 			res, err := runner.ResumeStoredAgent(ctx, req.SessionID, cwd, req.Run, req.Text, sink)
 			result := turn.Result{SessionID: req.SessionID, Intent: "lookup", Answer: res.Summary}
 			if err != nil {
