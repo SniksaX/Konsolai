@@ -88,7 +88,7 @@ function classLiterals(): Map<string, string> {
 // states with a look of their own: a step is one quiet line, and what is wrong
 // or waits colors the facts beside it, not its verb.
 const DYNAMIC: readonly string[] = [
-  ...["error", "timeout", "blocked", "denied", "rejected", "waiting", "partial", "failed"].map((status) => `work-row__side--${status}`),
+  ...["error", "timeout", "blocked", "denied", "rejected", "waiting", "partial", "failed", "not_run"].map((status) => `work-row__side--${status}`),
   "work__plan--rejected",
   ...["bad", "warn"].map((tone) => `card--${tone}`),
   ...["ok", "bad", "warn"].map((tone) => `check--${tone}`),
