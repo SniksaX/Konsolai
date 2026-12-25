@@ -43,10 +43,10 @@ const (
 )
 
 // ErrBudget stops a scout whose token budget is spent.
-var ErrBudget = errors.New("scout: token budget reached")
+var ErrBudget = errors.New("sub-agent: token budget reached")
 
 // ErrDepth refuses a scout started from inside a scout.
-var ErrDepth = errors.New("scout: a scout cannot start scouts")
+var ErrDepth = errors.New("a sub-agent cannot start sub-agents")
 
 // Prompt is the scout's system prompt.
 const Prompt = `You are a Konsolai scout: a read-only helper of the main agent. Explore the project to answer one task and report what you found.
@@ -91,6 +91,8 @@ type Config struct {
 	// OpenBox opens the scout's own sandbox; Run closes it. The parent's box in
 	// Options is never used. nil, or a nil box, runs commands on the host.
 	OpenBox func(ctx context.Context, guard *safety.Guard) *staging.Box
+	// Why says for the user why the turn has scouts.
+	Why string
 	// Waiting reports whether changes of the main agent wait in its sandbox,
 	// where no scout sees them; nil is no.
 	Waiting func(ctx context.Context) bool
@@ -136,7 +138,7 @@ func (cfg Config) waitingNote(ctx context.Context) string {
 	if cfg.Waiting == nil || !cfg.Waiting(ctx) {
 		return ""
 	}
-	return "\nScouts see the project without your changes, which still wait in the sandbox."
+	return "\nSub-agents see the project without your changes, which still wait in the sandbox."
 }
 
 // Result is one finished scout.
@@ -146,6 +148,8 @@ type Result struct {
 	Name string
 	// Effort is the preset the agent ran at (v0.9.0).
 	Effort string
+	// Why is Config.Why.
+	Why string
 	// Status is event.AgentDone, AgentPartial, AgentFailed or AgentStopped.
 	Status string
 	// Summary is capped at the summary budget and masked.
@@ -282,16 +286,16 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	// The model gets the task as written; every copy shown or stored (the
 	// result, the agent_started frame) is masked.
 	shownTask := redact.String(cfg.Task)
-	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, Effort: cfg.Effort, StartedAt: now()}
+	res = Result{ID: cfg.ID, CallID: cfg.CallID, Task: shownTask, Model: cfg.Model, Effort: cfg.Effort, Why: cfg.Why, StartedAt: now()}
 	out := newSink(cfg.Sink, cfg.ID)
 	out.emit(event.AgentStarted{Agent: cfg.ID, Name: cfg.Names.Name(cfg.ID), CallID: cfg.CallID, Task: shownTask, Model: cfg.Model,
-		Effort: cfg.Effort, StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
+		Effort: cfg.Effort, Why: cfg.Why, StartedAt: res.StartedAt.UTC().Format(time.RFC3339Nano)})
 	rec := &transcript{}
 	use := &usage{budget: cfg.Budget}
 	defer func() {
 		if p := recover(); p != nil {
 			res.Status = event.AgentFailed
-			res.Err = "scout failed: internal error"
+			res.Err = "the sub-agent failed: internal error"
 			res.Summary = ""
 		}
 		res.EndedAt = now()
@@ -308,7 +312,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 	}
 	if cfg.Client == nil {
 		res.Status = event.AgentFailed
-		res.Err = "scout: no model client"
+		res.Err = "sub-agent: no model client"
 		return res
 	}
 	client := cfg.Client
@@ -410,7 +414,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		res.Summary = answer
 		if strings.TrimSpace(answer) == "" {
 			res.Status = event.AgentFailed
-			res.Err = "scout returned no summary"
+			res.Err = "the sub-agent returned no summary"
 		}
 	}
 	res.Summary = capSummary(redact.String(res.Summary), cfg.summaryTokens(), client.TokensPerChar())
@@ -432,7 +436,7 @@ func partialSummary(why, answer string, rec *transcript) string {
 		body = lastFindings(rec)
 	}
 	if body == "" {
-		body = "nothing was found before the scout stopped"
+		body = "nothing was found before the sub-agent stopped"
 	}
 	return PartialPrefix + why + "] " + body
 }
@@ -494,7 +498,7 @@ func capSummary(s string, maxTokens int, tokensPerChar float64) string {
 func Fence(r Result) string {
 	body := r.Summary
 	if r.Status == event.AgentFailed {
-		body = "scout failed: " + r.Err
+		body = "the sub-agent failed: " + r.Err
 		if r.Summary != "" {
 			body += "\n" + r.Summary
 		}
