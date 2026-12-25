@@ -41,6 +41,7 @@ var w22DocumentedPaths = []string{
 	"/api/sessions/session-1",
 	"/api/sessions/session-1/trajectory",
 	"/api/sessions/session-1/regenerate",
+	"/api/sessions/session-1/undo",
 	"/api/sessions/clear",
 	"/api/turns",
 	"/api/turns/active",
