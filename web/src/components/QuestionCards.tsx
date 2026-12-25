@@ -5,9 +5,9 @@ import { planPreviewAddsDetail, readPlan, readQuestionLoose } from "../live";
 import { CLARIFY_TEXT_MAX, clarifyKeyAction, clarifyOptions, clarifyText } from "../clarify";
 import { CHANGE_TEXT_MAX, groupNumbers, keepReviewDraft, reviewDraft } from "../answer";
 import { parseUnifiedDiff, plainName, splitDiffs } from "../diff";
-import { STILL_ASKS, accessFacts, countOf, reviewFacts, reviewHead } from "../review";
-import type { CheckFacts, CommandFact, CommandFacts, FactList, FactRow, Tone } from "../review";
-import "../styles/chat.css";
+import { STILL_ASKS, accessFacts, countOf, fileRows, groupFiles, isLocalServiceQuestion, reviewFacts, reviewHead } from "../review";
+import type { CheckFacts, FactList, FactRow, FileGroup, ReviewHead, Tone } from "../review";
+import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
@@ -16,6 +16,8 @@ import type { GlyphName } from "../glyphs";
 import { IconInfo, IconWarning } from "../icons";
 
 type OnAnswer = (decision: Decision, text?: string) => void;
+/** Opens the Changes page at the diff of this file. */
+type OnOpenFile = (path: string) => void;
 
 export interface AnsweredQuestionView {
   readonly question: Question;
@@ -47,8 +49,6 @@ export const QUESTION_TAG: Record<string, string> = {
   keep_files: "Keep files",
   check_running: "Last check",
 };
-
-const NEVER_AUTOMATIC = "This question is never answered automatically, even with approve-all.";
 
 // ---- parts of a card -------------------------------------------------------
 
@@ -103,6 +103,8 @@ interface AnswerButtonView {
   readonly key: string;
   readonly label: string;
   readonly main: boolean;
+  /** It opens the field of "Change something". */
+  readonly change?: boolean;
   readonly onClick: () => void;
 }
 
@@ -116,6 +118,7 @@ function AnswerButtons({ buttons, answering }: { readonly buttons: readonly Answ
           className={cx("button", button.main ? "button--primary" : "button--ghost")}
           disabled={answering}
           aria-busy={answering}
+          {...(button.change === true ? { "data-change": true } : {})}
           onClick={button.onClick}
         >
           {answering && button.main ? "Sending…" : button.label}
@@ -125,86 +128,100 @@ function AnswerButtons({ buttons, answering }: { readonly buttons: readonly Answ
   );
 }
 
-function Lines({ added, removed, files }: { readonly added: number; readonly removed: number; readonly files: number }): React.ReactElement | null {
+/** The lines of a file at the right side of its row, or how many files a folder has. */
+export function Lines({ added, removed, files = 0 }: { readonly added: number; readonly removed: number; readonly files?: number }): React.ReactElement | null {
   if (added === 0 && removed === 0 && files === 0) {
     return null;
   }
   return (
     <span className="lines">
       {added > 0 ? <span className="lines__added">+{added}</span> : null}
+      {added > 0 && removed > 0 ? " " : null}
       {removed > 0 ? <span className="lines__removed">−{removed}</span> : null}
       {files > 0 ? <span className="lines__files">{countOf(files, "file", "files")}</span> : null}
     </span>
   );
 }
 
-/** One row of facts. A file with a diff opens it in place. */
-function FactLine({ row, diff, open = false }: { readonly row: FactRow; readonly diff?: string; readonly open?: boolean }): React.ReactElement {
-  const head = (
+function RowText({ row }: { readonly row: FactRow | FileGroup }): React.ReactElement {
+  return (
     <>
       <span className="fact__name">
         <code>{row.name}</code>
         {row.text.length > 0 ? <span className="fact__text">{row.text}</span> : null}
       </span>
-      <Lines added={row.added} removed={row.removed} files={row.files} />
+      <Lines added={row.added} removed={row.removed} files={"files" in row ? row.files : 0} />
     </>
-  );
-  return (
-    <li className="fact">
-      {diff !== undefined && diff.trim().length > 0 ? (
-        <details className="fact__file" open={open}>
-          <summary className="fact__row">{head}</summary>
-          <DiffBlock diff={diff} path={row.name} />
-        </details>
-      ) : (
-        <div className="fact__row">{head}</div>
-      )}
-      {row.below.map((line) => (
-        <p key={line} className="fact__below">
-          {line}
-        </p>
-      ))}
-    </li>
   );
 }
 
-/** More files than this start folded, so that the rest of the card stays near. */
-const OPEN_DIFFS = 5;
-
-/** FactLines lists files with their diffs. A diff without a row gets one, so nothing is lost. */
-function FactLines({
-  label,
-  rows,
-  diffs = [],
-  open = false,
-}: {
-  readonly label: string;
-  readonly rows: readonly FactRow[];
-  readonly diffs?: ReturnType<typeof splitDiffs>;
-  readonly open?: boolean;
-}): React.ReactElement | null {
-  const names = new Set(rows.map((row) => plainName(row.name)));
-  const others = diffs.filter((diff) => !names.has(diff.path));
-  if (rows.length === 0 && others.length === 0) {
+/** Files whose diffs are the question: each one opens in place. A diff without a row gets one, so nothing is lost. */
+function DiffRows({ label, rows, diffs }: { readonly label: string; readonly rows: readonly FactRow[]; readonly diffs: ReturnType<typeof splitDiffs> }): React.ReactElement | null {
+  if (rows.length === 0) {
     return null;
   }
-  const opened = open && diffs.length <= OPEN_DIFFS;
+  // More files than this start folded, so that the rest of the card stays near.
+  const open = diffs.length <= 5;
   return (
     <ul className="facts" aria-label={label}>
       {rows.map((row, index) => {
-        const diff = diffs.find((entry) => entry.path === plainName(row.name))?.diff;
-        return <FactLine key={`${index}-${row.name}`} row={row} open={opened} {...(diff !== undefined ? { diff } : {})} />;
-      })}
-      {others.map((entry, index) => {
-        const { added, removed } = parseUnifiedDiff(entry.diff);
-        const row: FactRow = { name: entry.path, text: "", added, removed, files: 0, below: [], file: true };
-        return <FactLine key={`diff-${index}-${entry.path}`} row={row} diff={entry.diff} open={opened} />;
+        const diff = diffs.find((entry) => entry.path === plainName(row.name))?.diff ?? "";
+        return (
+          <li key={`${index}-${row.name}`}>
+            {diff.trim().length > 0 ? (
+              <details className="fact__file" open={open}>
+                <summary className="fact__row">
+                  <RowText row={row} />
+                </summary>
+                <DiffBlock diff={diff} path={row.name} />
+              </details>
+            ) : (
+              <div className="fact__row">
+                <RowText row={row} />
+              </div>
+            )}
+          </li>
+        );
       })}
     </ul>
   );
 }
 
-const TONE_GLYPH: Record<Tone, GlyphName> = { ok: "ok", bad: "bad", warn: "warn", ask: "warn" };
+/** One plain row. Its diff is on the Changes page, one click away. */
+function PlainRow({ row, onOpen }: { readonly row: FactRow; readonly onOpen: OnOpenFile | undefined }): React.ReactElement {
+  return onOpen === undefined ? (
+    <div className="fact__row">
+      <RowText row={row} />
+    </div>
+  ) : (
+    <button type="button" className="fact__row fact__row--opens" onClick={() => { onOpen(row.name); }}>
+      <RowText row={row} />
+    </button>
+  );
+}
+
+function PlainRows({ label, rows, onOpen }: { readonly label: string; readonly rows: readonly (FactRow | FileGroup)[]; readonly onOpen: OnOpenFile | undefined }): React.ReactElement | null {
+  return rows.length === 0 ? null : (
+    <ul className="facts" aria-label={label}>
+      {rows.map((row, index) => (
+        <li key={`${index}-${row.name}`}>
+          {"rows" in row ? (
+            <details className="fact__group">
+              <summary className="fact__row">
+                <RowText row={row} />
+              </summary>
+              <PlainRows label={row.name} rows={row.rows} onOpen={onOpen} />
+            </details>
+          ) : (
+            <PlainRow row={row} onOpen={onOpen} />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export const TONE_GLYPH: Readonly<Record<Tone, GlyphName>> = { ok: "ok", bad: "bad", warn: "warn", ask: "warn" };
 
 function CheckRow({ check }: { readonly check: CheckFacts }): React.ReactElement {
   return (
@@ -214,16 +231,16 @@ function CheckRow({ check }: { readonly check: CheckFacts }): React.ReactElement
         <span className="check__text">
           {check.name.length > 0 ? <code>{check.name}</code> : null} {check.head}
         </span>
-        {check.exit.length > 0 || check.time.length > 0 ? (
-          <span className="check__side">{[check.exit, check.time].filter((part) => part.length > 0).join(", ")}</span>
-        ) : null}
+        {check.side.length > 0 ? <span className="check__side">{check.side}</span> : null}
       </div>
       {check.command.length > 0 ? <pre className="check__command">{check.command}</pre> : null}
       {check.lines.map((line) => (
-        <p key={line}>{line}</p>
+        <p key={line} className="check__note">
+          {line}
+        </p>
       ))}
-      {check.output.length > 0 ? (
-        <pre className="check__output" aria-label="The last lines it printed">
+      {check.output.length > 0 && check.tone !== "ok" ? (
+        <pre className="check__output" tabIndex={0} aria-label="The last lines it printed">
           {check.output}
         </pre>
       ) : null}
@@ -255,164 +272,149 @@ function FactLists({ lists }: { readonly lists: readonly FactList[] }): React.Re
   );
 }
 
-function CommandLine({ command }: { readonly command: CommandFact }): React.ReactElement {
-  const place = command.place.length > 0 ? `${command.place}, ` : "";
-  return (
-    <li className="ran">
-      <Glyph name={TONE_GLYPH[command.tone]} />
-      <code className="ran__command">{command.command}</code>
-      <span className={cx("ran__side", `ran__side--${command.place === "outside the sandbox" ? "bad" : command.place.length > 0 ? "warn" : command.tone}`)}>
-        {place}
-        {command.exit}
-      </span>
-      {command.note.length > 0 ? <span className="ran__note">{command.note}</span> : null}
-    </li>
-  );
-}
-
-function CommandsBlock({ commands }: { readonly commands: CommandFacts }): React.ReactElement {
-  const listed = (label: string, items: readonly CommandFact[], more: number): React.ReactElement | null =>
-    items.length === 0 ? null : (
-      <ul className="ran-list" aria-label={label}>
-        {items.map((command, index) => (
-          <CommandLine key={`${index}-${command.command}`} command={command} />
-        ))}
-        {more > 0 ? <li className="ran-list__more">and {more} more</li> : null}
-      </ul>
-    );
-  return (
-    <div className="ran-block">
-      <p>
-        <strong>Commands</strong> {commands.counts}
-      </p>
-      {listed("Commands to look at", commands.named, commands.more)}
-      {commands.partly.length > 0 ? <p>These ran without these changes or some of them, so none of them is a check:</p> : null}
-      {listed("Commands without these changes", commands.partly, commands.morePartly)}
-    </div>
-  );
-}
-
 // ---- the last question -----------------------------------------------------
 
-/**
- * ReviewCard is the one question at the end of a turn that worked first: what
- * the check said, what changed, and what happens now.
- */
-export function ReviewCard({
-  question,
-  answering,
-  onAnswer,
-}: {
-  readonly question: Question;
-  readonly answering: boolean;
-  readonly onAnswer: OnAnswer;
-}): React.ReactElement {
-  const safe = readQuestionLoose(question);
-  const id = question.question_id;
+export interface ChangeText {
+  readonly typing: boolean;
+  readonly draft: string;
+  readonly setDraft: (text: string) => void;
+  readonly show: (on: boolean) => void;
+  /** The form around the answers and the field. */
+  readonly form: { current: HTMLFormElement | null };
+}
+
+/** useChangeText is the field of "Change something". The card and the Changes page share its draft. */
+export function useChangeText(id: string): ChangeText {
   const [typing, setTyping] = React.useState(() => reviewDraft(id).typing);
   const [draft, setDraft] = React.useState(() => reviewDraft(id).text);
   React.useEffect(() => {
     keepReviewDraft(id, { typing, text: draft });
   }, [id, typing, draft]);
-  const field = React.useRef<HTMLTextAreaElement>(null);
-  // Only a click moves the focus. A card that comes back with a draft does not.
+  const form = React.useRef<HTMLFormElement>(null);
+  // Only a click moves the focus. A question that comes back with a draft does not.
   const clicked = React.useRef(false);
   React.useEffect(() => {
-    if (typing && clicked.current) {
-      field.current?.focus();
+    if (clicked.current) {
+      clicked.current = false;
+      form.current?.querySelector<HTMLElement>(typing ? "textarea" : "[data-change]")?.focus();
     }
-    clicked.current = false;
   }, [typing]);
+  const show = (on: boolean): void => {
+    clicked.current = true;
+    setTyping(on);
+  };
+  return { typing, draft, setDraft, show, form };
+}
+
+export function ChangeForm({ change, answering, onAnswer, className, children }: { readonly change: ChangeText; readonly answering: boolean; readonly onAnswer: OnAnswer | undefined; readonly className: string; readonly children: React.ReactNode }): React.ReactElement {
+  return (
+    <form
+      ref={change.form}
+      className={className}
+      onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const wish = change.draft.trim();
+        if (change.typing && wish.length > 0 && !answering) {
+          onAnswer?.("change", wish);
+        }
+      }}
+    >
+      {children}
+    </form>
+  );
+}
+
+export function ChangeField({ change, answering }: { readonly change: ChangeText; readonly answering: boolean }): React.ReactElement {
+  return (
+    <textarea
+      className="change-field"
+      aria-label="What should change"
+      placeholder="What should change? It goes on in the same sealed copy."
+      rows={2}
+      maxLength={CHANGE_TEXT_MAX}
+      value={change.draft}
+      disabled={answering}
+      onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+        change.setDraft(event.target.value);
+      }}
+    />
+  );
+}
+
+/** ReviewAnswers are the buttons of the last question, or Back and Send while the user types. */
+export function ReviewAnswers({ head, change, answering, onAnswer }: { readonly head: ReviewHead; readonly change: ChangeText; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  if (change.typing) {
+    return (
+      <div className="question-actions">
+        <button type="button" className="button button--ghost" disabled={answering} onClick={() => { change.show(false); }}>
+          Back
+        </button>
+        <button type="submit" className="button button--primary" disabled={answering || change.draft.trim().length === 0}>
+          {answering ? "Sending…" : "Send"}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <AnswerButtons
+      answering={answering}
+      buttons={head.buttons.map((button) => ({
+        key: button.decision,
+        label: button.label,
+        main: button.main,
+        change: button.decision === "change",
+        onClick: () => {
+          if (button.decision === "change") {
+            change.show(true);
+          } else {
+            onAnswer(button.decision);
+          }
+        },
+      }))}
+    />
+  );
+}
+
+/**
+ * ReviewCard is the one question at the end of a turn that worked first. It has
+ * what matters for the yes; everything else is on the Changes page.
+ */
+function ReviewCard({
+  question,
+  answering,
+  onAnswer,
+  onOpenFile,
+}: {
+  readonly question: Question;
+  readonly answering: boolean;
+  readonly onAnswer: OnAnswer;
+  readonly onOpenFile?: OnOpenFile | undefined;
+}): React.ReactElement {
+  const safe = readQuestionLoose(question);
+  const change = useChangeText(question.question_id);
   const head = reviewHead(safe);
-  const review = safe.review;
   const canKeep = safe.choices.some((choice) => choice.decision === "approve");
-  const facts = review !== undefined ? reviewFacts(review, canKeep) : null;
-  const diffs = splitDiffs(safe.diff ?? "");
-  const wish = draft.trim();
-  const files = review?.files?.length ?? 0;
-  const packages = review?.packages ?? 0;
-  const side =
-    review !== undefined && files + packages > 0 ? (
-      <span className="card__side">
-        {files > 0 ? countOf(files, "file", "files") : null}
-        {files > 0 ? <Lines added={review.added} removed={review.removed} files={0} /> : null}
-        {files > 0 && packages > 0 ? "and " : null}
-        {packages > 0 ? countOf(packages, "package", "packages") : null}
-      </span>
-    ) : undefined;
+  const facts = safe.review !== undefined ? reviewFacts(safe.review, canKeep) : null;
   return (
     <AskCard
       label="Keep the changes"
       title={head.title}
       tone={head.tone}
       busy={answering}
-      {...(side !== undefined ? { side } : {})}
       actions={
-        typing ? (
-          <form
-            className="review-change"
-            onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
-              event.preventDefault();
-              if (wish.length > 0 && !answering) {
-                onAnswer("change", wish);
-              }
-            }}
-          >
-            <textarea
-              ref={field}
-              className="review-change__input"
-              aria-label="What should change"
-              placeholder="What should change? It goes on in the same sealed copy."
-              rows={2}
-              maxLength={CHANGE_TEXT_MAX}
-              value={draft}
-              disabled={answering}
-              onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
-                setDraft(event.target.value);
-              }}
-            />
-            <div className="question-actions">
-              <button
-                type="button"
-                className="button button--ghost"
-                disabled={answering}
-                onClick={() => {
-                  setTyping(false);
-                }}
-              >
-                Back
-              </button>
-              <button type="submit" className="button button--primary" disabled={answering || wish.length === 0}>
-                {answering ? "Sending…" : "Send"}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <AnswerButtons
-            answering={answering}
-            buttons={head.buttons.map((button) => ({
-              key: button.decision,
-              label: button.label,
-              main: button.main,
-              onClick: () => {
-                if (button.decision === "change") {
-                  clicked.current = true;
-                  setTyping(true);
-                } else {
-                  onAnswer(button.decision);
-                }
-              },
-            }))}
-          />
-        )
+        <ChangeForm className="card__answers" change={change} answering={answering} onAnswer={onAnswer}>
+          {change.typing ? <ChangeField change={change} answering={answering} /> : null}
+          <ReviewAnswers head={head} change={change} answering={answering} onAnswer={onAnswer} />
+        </ChangeForm>
       }
     >
       {facts === null ? (
+        // An older server sends no facts, so the text and the diffs are the question.
         <>
           {safe.detail.length > 0 ? (
             <CollapsibleText text={safe.detail} label="check and files" bodyClassName="card__detail" maxLines={60} maxChars={16000} />
           ) : null}
-          <FactLines label="Files" rows={[]} diffs={diffs} open />
+          <DiffRows label="Files" rows={fileRows(safe)} diffs={splitDiffs(safe.diff ?? "")} />
         </>
       ) : (
         <>
@@ -421,7 +423,7 @@ export function ReviewCard({
               {alert}
             </p>
           ))}
-          {facts.lists.filter((list) => list.tone === "bad").length > 0 ? <FactLists lists={facts.lists.filter((list) => list.tone === "bad")} /> : null}
+          <FactLists lists={facts.lists.filter((list) => list.tone === "bad")} />
           {facts.check !== null ? <CheckRow check={facts.check} /> : null}
           {facts.notTested.length > 0 ? (
             <div className="check check--warn">
@@ -431,10 +433,7 @@ export function ReviewCard({
               </div>
             </div>
           ) : null}
-          <FactLines label="Files and packages" rows={[...facts.files, ...facts.installed]} diffs={diffs} />
-          {facts.links.length > 0 ? <p className="card__quiet">{facts.links}</p> : null}
-          {facts.locks.length > 0 ? <p className="card__quiet">Left by another command with network, without the diff:</p> : null}
-          <FactLines label="Lock files" rows={facts.locks} />
+          <PlainRows label="Files and packages" rows={[...groupFiles(fileRows(safe)), ...facts.packages]} onOpen={onOpenFile} />
           {facts.stays !== null ? (
             <div className="fact-list fact-list--warn">
               {facts.stays.texts.map((text) => (
@@ -447,11 +446,8 @@ export function ReviewCard({
             </div>
           ) : null}
           <FactLists lists={facts.lists.filter((list) => list.tone !== "bad")} />
-          {facts.commands !== null ? <CommandsBlock commands={facts.commands} /> : null}
-          {facts.caches.length > 0 ? <p className="card__quiet">Left out: {facts.caches}.</p> : null}
         </>
       )}
-      <p className="card__quiet">Nothing is in your project yet. {NEVER_AUTOMATIC}</p>
     </AskCard>
   );
 }
@@ -522,7 +518,6 @@ function KeepFilesCard({ question, answering, onAnswer }: { readonly question: Q
         ))}
       </ul>
       {safe.detail.length > 0 ? <CollapsibleText text={safe.detail} label="files" bodyClassName="card__detail" maxLines={12} /> : null}
-      <p className="card__quiet">{NEVER_AUTOMATIC}</p>
     </AskCard>
   );
 }
@@ -563,7 +558,9 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
     return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   const facts = accessFacts(access);
-  const diffs = splitDiffs(safeText(question.diff));
+  const diff = safeText(question.diff);
+  const lent = fileRows({ review: { added: 0, removed: 0, packages: 0, files: access.lent ?? [] }, diff });
+  const diffs = splitDiffs(diff);
   return (
     <AskCard
       label={facts.title}
@@ -573,16 +570,13 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
       actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, ACCESS_LABEL)} />}
     >
       <pre className="card__command">{facts.command}</pre>
-      {facts.folder.length > 0 ? <p>It runs in {facts.folder}.</p> : null}
-      {facts.lent.length > 0 || diffs.length > 0 ? (
+      {facts.facts.length > 0 ? <p>{facts.facts.join(" ")}</p> : null}
+      {lent.length > 0 ? (
         <div className="fact-list">
           <p className="fact-list__title">It gets these files as they wait in the sealed copy:</p>
-          <FactLines label="Files it gets" rows={facts.lent} diffs={diffs} open />
+          <DiffRows label="Files it gets" rows={lent} diffs={diffs} />
         </div>
       ) : null}
-      {facts.facts.map((fact) => (
-        <p key={fact}>{fact}</p>
-      ))}
       <FactLists lists={facts.lists} />
       {facts.warnings.map((note) => (
         <p key={note} className="card__note">
@@ -594,7 +588,6 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
           {note}
         </p>
       ))}
-      <p className="card__quiet">{NEVER_AUTOMATIC}</p>
     </AskCard>
   );
 }
@@ -652,24 +645,14 @@ function PlanColumn({
   );
 }
 
-/** PlanCard is the plan in the chat: numbered steps, then files, commands and MCP tools. */
-export function PlanCard({ plan, detail = "", label = "Proposed plan" }: { readonly plan: PlanData; readonly detail?: string; readonly label?: string }): React.ReactElement {
-  const safe = readPlan(plan);
-  if (safe === null) {
-    return (
-      <section className="plan" aria-label={label}>
-        <h2>Plan</h2>
-        <p className="muted">The plan details could not be read from this event.</p>
-      </section>
-    );
-  }
-  const steps = safeArray(safe.steps);
-  const later = safeArray(safe.later);
-  const summary = safeText(safe.summary).trim().replace(/^plan:\s*/i, "");
-  const texts = [safeText(safe.preview), detail].filter((text) => text.length > 0 && planPreviewAddsDetail(text, safe));
+/** PlanParts are the numbered steps, then files, commands and MCP tools, and what only the text says. */
+function PlanParts({ plan, detail }: { readonly plan: PlanData; readonly detail: string }): React.ReactElement {
+  const steps = safeArray(plan.steps);
+  const later = safeArray(plan.later);
+  const summary = safeText(plan.summary).trim().replace(/^plan:\s*/i, "");
+  const texts = [safeText(plan.preview), detail].filter((text) => text.length > 0 && planPreviewAddsDetail(text, plan));
   return (
-    <section className="plan" aria-label={label}>
-      <h2>Plan</h2>
+    <>
       {summary.length > 0 ? (
         <p className="plan__summary">
           <WithCode text={summary} />
@@ -686,20 +669,31 @@ export function PlanCard({ plan, detail = "", label = "Proposed plan" }: { reado
           ))}
         </ol>
       ) : null}
-      <PlanColumn title="Files" items={safeArray(safe.files)} note={(file) => (later.includes(file) ? "runs code later, so it asks again" : "")} />
-      <PlanColumn title="Commands" items={safeArray(safe.commands)} className="plan-column--commands" />
-      <PlanColumn title="MCP tools" items={safeArray(safe.mcp_tools)} />
-      <PlanColumn title="Named write roots" items={safeArray(safe.absolute_paths)} />
+      <PlanColumn title="Files" items={safeArray(plan.files)} note={(file) => (later.includes(file) ? "runs code later, so it asks again" : "")} />
+      <PlanColumn title="Commands" items={safeArray(plan.commands)} className="plan-column--commands" />
+      <PlanColumn title="MCP tools" items={safeArray(plan.mcp_tools)} />
+      <PlanColumn title="Named write roots" items={safeArray(plan.absolute_paths)} />
       {[...new Set(texts)].map((text) => (
         <CollapsibleText key={text} text={text} label="preview" bodyClassName="card__detail" maxLines={40} maxChars={16000} />
       ))}
+    </>
+  );
+}
+
+/** PlanCard is a plan in the chat that no open question is about. */
+export function PlanCard({ plan, detail = "", label = "Proposed plan" }: { readonly plan: PlanData; readonly detail?: string; readonly label?: string }): React.ReactElement {
+  const safe = readPlan(plan);
+  return (
+    <section className="plan" aria-label={label}>
+      <h2>Plan</h2>
+      {safe === null ? <p className="muted">The plan details could not be read from this event.</p> : <PlanParts plan={safe} detail={detail} />}
     </section>
   );
 }
 
 const PLAN_LABEL: Partial<Record<Decision, string>> = { approve: "Run plan", approve_all: "Run it and ask less", reject: "Reject", quit: "Stop" };
 
-/** PlanQuestionCard asks for the yes to the plan above it. */
+/** PlanQuestionCard is the plan with the question about it. */
 function PlanQuestionCard({ question, plan, answering, onAnswer }: { readonly question: Question; readonly plan: PlanData; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   const count = (items: readonly string[] | undefined, one: string, many: string): string[] =>
     safeArray(items).length > 0 ? [countOf(safeArray(items).length, one, many)] : [];
@@ -713,6 +707,7 @@ function PlanQuestionCard({ question, plan, answering, onAnswer }: { readonly qu
       {...(size.length > 0 ? { side: <span className="card__side">{size.join(", ")}</span> } : {})}
       actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, PLAN_LABEL)} />}
     >
+      <PlanParts plan={plan} detail={safeText(question.detail)} />
       {plan.sealed === true ? (
         <p className="card__quiet">
           Linux keeps every command inside this plan. Any other file it changes stays out of your project until you say yes at the end.
@@ -978,22 +973,6 @@ function whatLeaves(kind: Question["kind"], subject: string): readonly string[] 
   return [];
 }
 
-/**
- * WEB-32c: the local-service hint reuses the remote_confirm backend kind. It is
- * told apart by its three choices alone: a remote host can have a name that looks
- * local, and then the card has to say what leaves this machine.
- */
-function isLocalServiceQuestion(question: {
-  readonly kind: string;
-  readonly choices: readonly { readonly label: string }[];
-}): boolean {
-  if (question.kind !== "remote_confirm") {
-    return false;
-  }
-  const labels = question.choices.map((choice) => choice.label.toLowerCase());
-  return labels.some((label) => label.includes("continue without this check") || label.includes("start it and retry"));
-}
-
 /** GenericCard draws a question from its title, its text and its choices. */
 function GenericCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
   // Defensive read: a malformed or unknown-kind question still renders a
@@ -1003,8 +982,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
   const title = safeText(safe.title).trim();
   const detail = safeText(safe.detail);
   const choices = safeArray(safe.choices).filter((choice) => choice !== null && typeof choice === "object" && safeText(choice.label).length > 0);
-  const localService = isLocalServiceQuestion({ kind, choices });
-  const neverAuto = kind === "sensitive_write" || kind === "run_written_file" || kind === "host_command";
+  const localService = isLocalServiceQuestion(safe);
   const tag = localService ? "Local service unreachable" : (QUESTION_TAG[kind] ?? (safeText(kind).length > 0 ? humanKind(kind) : "Question"));
   const leaves = localService ? [] : whatLeaves(kind, detail);
   const heading = title.length > 0 ? title : "Confirmation required";
@@ -1040,7 +1018,7 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
         </div>
       ) : null}
       {command !== null ? <pre className="card__command">{command}</pre> : null}
-      {kind === "host_command" ? <FactLines label="Files it gets" rows={[]} diffs={splitDiffs(diff)} open /> : null}
+      {diff.length > 0 ? <DiffRows label="Files it gets" rows={fileRows({ diff })} diffs={splitDiffs(diff)} /> : null}
       {isDiff ? (
         <DiffBlock diff={detail} path={/^\+\+\+ b\/(.+)$/m.exec(detail)?.[1] ?? "the change"} />
       ) : lists.length > 0 && planPreviewAddsDetail(detail, null) ? (
@@ -1065,7 +1043,6 @@ function GenericCard({ question, answering, onAnswer }: { readonly question: Que
         </p>
       ) : null}
       {less ? <p className="card__quiet">Run it and ask less: {STILL_ASKS}</p> : null}
-      {neverAuto ? <p className="card__quiet">{NEVER_AUTOMATIC}</p> : null}
     </AskCard>
   );
 }
@@ -1081,19 +1058,22 @@ function shownQuestion(question: Question): Question {
   };
 }
 
-/** QuestionCard picks the card of a question. The plan itself stands in the chat (PlanCard). */
+/** QuestionCard picks the card of a question. The card of a plan question has the plan in it. */
 export function QuestionCard({
   question: asked,
   plan,
   answering,
   onAnswer,
   onCancel,
+  onOpenFile,
 }: {
   readonly question: Question;
   readonly plan: PlanData | null;
   readonly answering: boolean;
   readonly onAnswer: OnAnswer;
   readonly onCancel: () => void;
+  /** Opens the Changes page at one file. Without it the rows of files are plain text. */
+  readonly onOpenFile?: OnOpenFile;
 }): React.ReactElement {
   const question = shownQuestion(asked);
   if (question.kind === "clarify") {
@@ -1103,8 +1083,11 @@ export function QuestionCard({
     return <CheckRunningCard question={question} answering={answering} onAnswer={onAnswer} />;
   }
   if (question.kind === "keep_files") {
-    const Card = (question.options ?? []).length === 0 ? ReviewCard : KeepFilesCard;
-    return <Card question={question} answering={answering} onAnswer={onAnswer} />;
+    return (question.options ?? []).length === 0 ? (
+      <ReviewCard question={question} answering={answering} onAnswer={onAnswer} onOpenFile={onOpenFile} />
+    ) : (
+      <KeepFilesCard question={question} answering={answering} onAnswer={onAnswer} />
+    );
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
