@@ -43,6 +43,8 @@ type ActionRecord struct {
 	ToolCallID   string
 	ExitCode     *int
 	Output       string
+	// Place is where a shell command ran, as in event.ToolFinished.
+	Place string
 }
 
 type NopRecorder struct{}
@@ -360,11 +362,7 @@ type Config struct {
 
 // Pricing is the serving model's location and its prices per million tokens.
 // A local model or two unset prices keep the turn's cost line off.
-type Pricing struct {
-	Remote   bool
-	PriceIn  float64
-	PriceOut float64
-}
+type Pricing = event.Pricing
 
 type Stats struct {
 	Steps            int
@@ -372,6 +370,7 @@ type Stats struct {
 	ToolTime         time.Duration
 	PromptTokens     int
 	LastPromptTokens int
+	CachedTokens     int
 	CompletionTokens int
 	ReasoningTokens  int
 	RouterTime       time.Duration
@@ -810,6 +809,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			st.Steps++
 			st.noteModel(modelElapsed)
 			st.PromptTokens += usage.PromptTokens
+			st.CachedTokens += usage.CachedTokens
 			st.CompletionTokens += usage.CompletionTokens
 			st.ReasoningTokens += usage.ReasoningTokens
 			msgs = append(msgs, msg)
@@ -833,6 +833,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				st.Steps++
 				st.noteModel(modelElapsed)
 				st.PromptTokens += usage.PromptTokens
+				st.CachedTokens += usage.CachedTokens
 				st.CompletionTokens += usage.CompletionTokens
 				st.ReasoningTokens += usage.ReasoningTokens
 				if usage.PromptTokens > 0 {
@@ -844,6 +845,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				st.Steps++
 				st.noteModel(modelElapsed)
 				st.PromptTokens += usage.PromptTokens
+				st.CachedTokens += usage.CachedTokens
 				st.CompletionTokens += usage.CompletionTokens
 				st.ReasoningTokens += usage.ReasoningTokens
 				if usage.PromptTokens > 0 {
@@ -909,6 +911,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		st.noteModel(modelElapsed)
 		state.work += modelElapsed
 		st.PromptTokens += usage.PromptTokens
+		st.CachedTokens += usage.CachedTokens
 		st.CompletionTokens += usage.CompletionTokens
 		st.ReasoningTokens += usage.ReasoningTokens
 		if usage.PromptTokens > 0 {
@@ -1607,7 +1610,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				if kerr != nil {
 					// The user stopped at a question about one file. The command ran,
 					// and other files may already be in the project.
-					cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
+					cfg.recordStopped(ctx, rec, call, args, kind, decision, result, action, start, kept)
 					return kerr
 				}
 			}
@@ -1627,6 +1630,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			state.work += elapsed - (cfg.asked.time() - waited)
 			if err != nil {
 				if ctx.Err() != nil {
+					cfg.recordCancelled(ctx, rec, call, args, kind, decision, action, start)
 					return err
 				}
 				result = tools.Result{Output: err.Error(), IsError: true, Meta: err.Error()}
@@ -1637,10 +1641,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if call.Function.Name == "run_shell" && cfg.OnShell != nil {
 				cfg.OnShell(result.Output)
 			}
+			place := placeOf(action, result, err)
 			_ = rec.Action(ctx, ActionRecord{
 				Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision,
 				IsError: result.IsError, Meta: result.Meta, Duration: elapsed, StartedAt: start, ToolCallID: call.ID,
-				ExitCode: result.ExitCode, Output: result.Output,
+				ExitCode: result.ExitCode, Output: result.Output, Place: place,
 			})
 			if call.Function.Name == "run_shell" {
 				if kind != tools.ReadOnly {
@@ -1769,12 +1774,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if cfg.Guard != nil {
 				guardRoot = cfg.Guard.Root()
 			}
-			place := ""
-			if ran, ok := action.(interface{ Ran() tools.ShellRun }); ok && (result.ExitCode != nil || strings.HasPrefix(result.Meta, "timed out")) {
-				place = placeWord(ran.Ran().Place)
+			finished := event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
+				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed, Place: place}
+			if added, removed, ok := tools.EditLines(call.Function.Name, args, result.Meta); ok && !result.IsError {
+				finished.Added, finished.Removed = &added, &removed
 			}
-			emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !result.IsError, Meta: meta,
-				ExitCode: result.ExitCode, Error: toolErrorReason(result, guardRoot), Duration: elapsed, Place: place})
+			emit(cfg, finished)
 			if liveChange != nil {
 				// The file change follows the tool line that produced it, so a live
 				// page renders the change after the call it belongs to.
@@ -1828,7 +1833,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							}
 							kept, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
-								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, start, kept)
+								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, action, start, kept)
 								return kerr
 							}
 							if note != "" {
@@ -2006,6 +2011,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		st.Steps++
 		st.noteModel(time.Since(t0))
 		st.PromptTokens += usage.PromptTokens
+		st.CachedTokens += usage.CachedTokens
 		st.CompletionTokens += usage.CompletionTokens
 		if usage.PromptTokens > 0 {
 			st.LastPromptTokens = usage.PromptTokens
