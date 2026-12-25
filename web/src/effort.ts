@@ -13,19 +13,19 @@ export function readEffort(value: unknown): EffortPreset {
   return value === "low" || value === "max" || value === "medium" ? value : DEFAULT_EFFORT;
 }
 
-/** effortLabel is the composer option text. */
+/** effortLabel is the name of a preset. */
 export function effortLabel(preset: EffortPreset): string {
   return preset === "low" ? "Low" : preset === "max" ? "Max" : "Medium";
 }
 
-/** effortTooltip explains a preset in one line. */
-export function effortTooltip(preset: EffortPreset): string {
+/** effortNote is what a preset means, in one short line. */
+export function effortNote(preset: EffortPreset): string {
   switch (preset) {
     case "low":
-      return "Low effort: main model, no thinking, fewer steps, no scouts";
+      return "No thinking, fewer steps.";
     case "max":
-      return "Max effort: thinking on, twice the steps, larger scout budget";
+      return "Thinks longer, twice the steps.";
     default:
-      return "Medium effort: the default behaviour";
+      return "The normal way.";
   }
 }
