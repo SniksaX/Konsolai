@@ -1,14 +1,11 @@
-/* P4 settings redesign. Every colour and size comes from the CSS variable
-   contract owned by Track B (with documented fallbacks to variables that exist
-   on the current dev tip); this file contains no colour literals. The
-   appearance swatches receive their palette from server data as inline CSSOM
-   custom properties (--sx-swatch-*), so their preview is the real theme. */
+/* The settings page: the sections on the background, the page in one panel.
+   Colors come only from the shared variables. The theme swatches get the colors
+   of their own theme from the server, as --sx-swatch-* set by the component. */
 
 .sx-settings {
   position: fixed;
   inset: 0;
-  /* The settings page must cover the narrow right panel (50) and stay under
-     menus and dialogs (60); the sidebar overlay sits at 30 in app.css. */
+  /* Above the narrow side panel (50), below menus and dialogs (60). */
   z-index: 55;
   display: flex;
   flex-direction: column;
@@ -17,46 +14,36 @@
   color: var(--text);
 }
 
-.sx-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 /* ---- header -------------------------------------------------------------- */
 
 .sx-header {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-raised, var(--panel));
+  gap: 8px 12px;
+  padding: 10px 12px 10px 20px;
 }
 
+/* As wide as the sections below it, so the search starts where the panel does. */
 .sx-header__title {
   display: flex;
+  flex: 0 0 232px;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
 }
 
 .sx-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .sx-header__view {
-  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sx-header__actions {
@@ -66,35 +53,32 @@
   margin-left: auto;
 }
 
-.sx-kbd {
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 11px;
+/* On the background the second plane is too close in the light themes. */
+.sx-header .button {
+  background: var(--panel-3);
 }
 
 .sx-search {
   position: relative;
   display: flex;
+  flex: 1 1 220px;
   align-items: center;
-  flex: 1 1 260px;
   max-width: 420px;
 }
 
 .sx-search__icon {
   position: absolute;
-  left: 10px;
+  left: 11px;
   color: var(--muted);
   pointer-events: none;
 }
 
 .sx-search__input {
-  width: 100%;
+  background: var(--panel-2);
   padding-left: 32px;
 }
 
-/* ---- shell + navigation -------------------------------------------------- */
+/* ---- sections ------------------------------------------------------------ */
 
 .sx-body {
   display: flex;
@@ -103,199 +87,173 @@
 }
 
 .sx-nav {
-  width: 232px;
   flex: none;
-  padding: 14px 10px;
-  border-right: 1px solid var(--border);
-  background: var(--panel);
+  width: 264px;
+  padding: 2px 12px 16px;
   overflow-y: auto;
 }
 
-.sx-nav__list {
+.sx-nav__list,
+.sx-subnav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
-.sx-nav__item {
+.sx-nav__item,
+.sx-subnav__item {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 9px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  min-height: 36px;
+  padding: 0 8px;
   color: var(--text-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
-  cursor: pointer;
 }
 
 .sx-nav__item:hover {
-  background: var(--panel-2);
   color: var(--text);
+  background: var(--panel);
 }
 
-.sx-nav__item--active {
-  background: var(--accent-dim);
-  border-color: var(--border);
+.sx-subnav__item:hover {
   color: var(--text);
-  font-weight: 600;
+  background: var(--panel-2);
+}
+
+.sx-nav__item--active,
+.sx-nav__item--active:hover,
+.sx-subnav__item--active,
+.sx-subnav__item--active:hover {
+  color: var(--text);
+  background: var(--panel-3);
 }
 
 .sx-nav__chevron {
+  order: 1;
+  margin-left: auto;
   color: var(--muted);
 }
 
 .sx-main {
   flex: 1;
   min-width: 0;
-  padding: 20px;
+  margin: 0 8px 8px 0;
+  padding: 24px;
   overflow-y: auto;
+  background: var(--panel);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--border-soft);
 }
 
-/* ---- Configuration: sub-navigation + rows -------------------------------- */
+/* ---- Configuration ------------------------------------------------------- */
 
 .sx-config {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: 190px minmax(0, 860px);
   align-items: start;
+  gap: 28px;
 }
 
 .sx-subnav {
   position: sticky;
   top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
 }
 
 .sx-subnav__item {
-  display: flex;
-  align-items: center;
+  flex: none;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-soft);
-  text-align: left;
-  cursor: pointer;
-}
-
-.sx-subnav__item:hover {
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-.sx-subnav__item--active {
-  background: var(--accent-dim);
-  border-color: var(--border);
-  color: var(--text);
-  font-weight: 600;
+  font-size: 13.5px;
 }
 
 .sx-subnav__count {
-  min-width: 22px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--panel-3, var(--panel-2));
   color: var(--muted);
-  font-size: 11px;
-  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .sx-config__body {
   min-width: 0;
 }
 
-.sx-block {
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
+.sx-block__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-.sx-block__title {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--heading, var(--meta, var(--muted)));
+.sx-block__title .sx-note {
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .sx-key-rows {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: 4px;
 }
 
+/* The rows reach out of the text column, so a colored row keeps its text in it. */
 .sx-key-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.sx-key-row:last-child {
-  border-bottom: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
+  gap: 8px 28px;
+  margin: 0 -14px;
+  padding: 12px 14px;
+  border-radius: 10px;
 }
 
 .sx-key-row--dirty {
-  border-left: 3px solid var(--accent);
-  background: var(--accent-dim);
+  background: var(--panel-2);
 }
 
-.sx-key-row--readonly {
-  opacity: 0.9;
+.sx-key-row--readonly .sx-key-name {
+  color: var(--text-soft);
 }
 
 .sx-key-row__main {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
   min-width: 0;
 }
 
 .sx-key-name {
-  align-self: flex-start;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg, var(--panel-2));
-  color: var(--text-soft);
-  font-size: 11.5px;
-  word-break: break-all;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .sx-key-desc {
-  color: var(--muted);
-  font-size: 12.5px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .sx-badges {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 0 12px;
 }
 
 .sx-note {
-  font-size: 11.5px;
+  font-size: 12.5px;
+  line-height: 20px;
 }
 
 .sx-note--muted {
@@ -305,6 +263,7 @@
 .sx-key-row__control {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
 }
@@ -312,14 +271,16 @@
 .sx-default {
   max-width: 100%;
   overflow: hidden;
-  color: var(--faint);
-  font-size: 11.5px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sx-default__value {
   font-family: var(--mono);
+  font-size: 12px;
 }
 
 .sx-row-actions {
@@ -328,147 +289,73 @@
   gap: 6px;
 }
 
+/* The text of a button without a plane starts where the other text does. */
+.sx-key-row__control > .button--ghost {
+  margin-left: -10px;
+}
+
+.sx-model-card__actions > .button--ghost:first-child {
+  margin-left: -14px;
+}
+
 .sx-row-error {
   color: var(--bad);
-  font-size: 12px;
+  font-size: 13.5px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .sx-row-status {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12.5px;
+  line-height: 20px;
 }
 
 .sx-row-status--ok {
   color: var(--ok);
 }
 
-.sx-view-error {
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--bad);
-  border-radius: var(--radius-sm);
-  color: var(--bad);
-  background: var(--panel-2);
-  font-size: 12.5px;
+.sx-view-error,
+.sx-warning {
+  padding: 10px 14px;
+  background: var(--bad-soft);
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
-.sx-empty {
-  color: var(--muted);
-  font-size: 12.5px;
+.sx-warning {
+  background: var(--warn-soft);
 }
 
+.sx-config__body .sx-view-error {
+  margin-bottom: 16px;
+}
+
+.sx-empty,
 .sx-search-count {
-  margin-bottom: 12px;
   color: var(--text-soft);
-  font-size: 12.5px;
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
-/* ---- shared controls ----------------------------------------------------- */
+/* ---- controls ------------------------------------------------------------ */
 
 .sx-input,
 .sx-select {
   width: 100%;
-  min-height: var(--control-h, 34px);
-  padding: 6px 10px;
-  border: 1px solid var(--input-border, var(--border));
-  border-radius: var(--radius-sm);
-  background: var(--input-bg, var(--panel-2));
-  color: var(--input-text, var(--text));
-  font-size: 13px;
+  border-color: var(--border);
+  border-radius: 9px;
+  font-size: 13.5px;
 }
 
 .sx-input--number {
-  max-width: 180px;
+  max-width: 160px;
 }
 
 .sx-select {
   max-width: 260px;
-}
-
-.sx-input:disabled,
-.sx-select:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.sx-input:focus-visible,
-.sx-select:focus-visible,
-.sx-button:focus-visible,
-.sx-nav__item:focus-visible,
-.sx-subnav__item:focus-visible,
-.sx-segment:focus-visible,
-.sx-swatch:focus-visible,
-.sx-icon-button:focus-visible,
-.sx-chip__remove:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent));
-  outline-offset: 2px;
-}
-
-.sx-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  min-height: var(--control-h, 34px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  color: var(--text);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.sx-button:hover:not(:disabled) {
-  border-color: var(--muted);
-  background: var(--panel-3, var(--panel-2));
-}
-
-.sx-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.sx-button--primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-contrast, var(--brand-fg));
-  font-weight: 600;
-}
-
-.sx-button--primary:hover:not(:disabled) {
-  border-color: var(--brand-end, var(--accent));
-  background: var(--brand-end, var(--accent));
-}
-
-.sx-button--ghost {
-  background: transparent;
-  color: var(--text-soft);
-}
-
-.sx-button--danger {
-  border-color: var(--bad);
-  background: transparent;
-  color: var(--bad);
-}
-
-.sx-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--control-h, 34px);
-  height: var(--control-h, 34px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  color: var(--text-soft);
-  cursor: pointer;
-}
-
-.sx-icon-button:hover {
-  color: var(--text);
-  border-color: var(--muted);
 }
 
 .sx-field {
@@ -476,50 +363,48 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .sx-segmented {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel-2);
+  align-self: flex-start;
+  gap: 2px;
 }
 
 .sx-segment {
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  min-height: 36px;
+  padding: 0 14px;
   color: var(--text-soft);
-  font-size: 12.5px;
-  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
 }
 
-.sx-segment--active {
-  background: var(--accent-dim);
-  border-color: var(--accent);
+.sx-segment:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.sx-segment--active,
+.sx-segment--active:hover:not(:disabled) {
   color: var(--text);
-  font-weight: 600;
+  background: var(--panel-3);
 }
 
-/* ---- chips --------------------------------------------------------------- */
+/* ---- facts beside a name, and the entries of a list ----------------------- */
 
 .sx-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel-2);
+  gap: 5px;
   color: var(--text-soft);
-  font-size: 11px;
-  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 20px;
 }
 
 .sx-chip--muted {
@@ -527,64 +412,70 @@
 }
 
 .sx-chip--ok {
-  border-color: var(--ok);
   color: var(--ok);
 }
 
 .sx-chip--warn {
-  border-color: var(--warn);
   color: var(--warn);
 }
 
 .sx-chip--bad {
-  border-color: var(--bad);
   color: var(--bad);
 }
 
 .sx-chip--item {
-  border-radius: var(--radius-sm);
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 4px 4px 10px;
   color: var(--text);
+  background: var(--panel-2);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.sx-key-row--dirty .sx-chip--item {
+  background: var(--panel-3);
 }
 
 .sx-chip__text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .sx-chip__remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   color: var(--muted);
-  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
 }
 
-.sx-chip__remove:hover {
+.sx-chip__remove:hover:not(:disabled) {
   color: var(--bad);
 }
-
-/* ---- list editor --------------------------------------------------------- */
 
 .sx-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
 }
 
 .sx-list__chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .sx-list__add {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 6px;
 }
 
 /* ---- switch -------------------------------------------------------------- */
@@ -593,17 +484,18 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-height: 36px;
   cursor: pointer;
 }
 
 .sx-switch--labelled {
-  align-items: center;
+  align-self: flex-start;
 }
 
 .sx-switch__input {
-  /* Q7: the real checkbox covers the whole label, so a click anywhere on the
-     track or its text toggles it and keyboard focus/Space reach the control. */
+  /* The real checkbox covers the whole label, so a click anywhere on the track
+     or its text toggles it, and the keyboard reaches the control. */
   position: absolute;
   inset: 0;
   width: 100%;
@@ -615,41 +507,42 @@
 
 .sx-switch__track {
   position: relative;
-  display: inline-block;
-  width: 38px;
-  height: 21px;
   flex: none;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--input-bg, var(--panel-2));
-  transition: background 0.12s ease, border-color 0.12s ease;
+  width: 36px;
+  height: 20px;
+  background: var(--panel-3);
+  border-radius: 10px;
+  transition: background 110ms ease;
 }
 
 .sx-switch__track::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
   background: var(--muted);
-  transition: transform 0.12s ease, background 0.12s ease;
+  border-radius: 50%;
+  transition: transform 110ms ease;
 }
 
 .sx-switch__input:checked + .sx-switch__track {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-}
-
-.sx-switch__input:checked + .sx-switch__track::after {
-  transform: translateX(16px);
   background: var(--accent);
 }
 
+.sx-switch__input:checked + .sx-switch__track::after {
+  background: var(--accent-contrast);
+  transform: translateX(16px);
+}
+
 .sx-switch__input:focus-visible + .sx-switch__track {
-  outline: 2px solid var(--focus-ring, var(--accent));
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.sx-switch__input:disabled {
+  cursor: not-allowed;
 }
 
 .sx-switch__input:disabled + .sx-switch__track {
@@ -657,146 +550,159 @@
 }
 
 .sx-switch__label {
-  color: var(--text-soft);
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
-/* ---- models -------------------------------------------------------------- */
+/* ---- the other sections --------------------------------------------------- */
 
 .sx-view {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-width: 1080px;
+  gap: 16px;
+  max-width: 860px;
 }
 
-.sx-model-cards {
+.sx-view--appearance {
+  gap: 32px;
+}
+
+.sx-view .sx-block > .sx-note {
+  margin-top: 8px;
+}
+
+.sx-view__action {
+  align-self: flex-start;
+}
+
+.sx-model-cards,
+.sx-secret-rows,
+.sx-profile-cards {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sx-model-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-
-.sx-model-card__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
 }
 
+.sx-model-card,
+.sx-add-card {
+  padding: 16px 18px;
+  background: var(--panel-2);
+  border-radius: 14px;
+}
+
+.sx-model-card,
+.sx-add-card--secret,
+.sx-add-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sx-model-card__head,
+.sx-secret-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+}
+
 .sx-model-name {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sx-model-card__head > .sx-note {
+  font-family: var(--mono);
   overflow-wrap: anywhere;
 }
 
 .sx-model-card__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
 }
 
-.sx-model-card__role {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
+.sx-model-card__role,
 .sx-model-card__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
-.sx-add-card {
-  padding: 12px 14px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
-  background: var(--panel-2);
+.sx-model-card__role .sx-note {
+  margin-right: 8px;
+}
+
+.sx-model-card__actions .sx-note {
+  margin: 0 8px;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+/* On a card the planes go one step up. */
+.sx-model-card .button:not(.button--primary, .button--danger, .button--ghost),
+.sx-model-card .button--ghost:hover:not(:disabled),
+.sx-model-card .sx-segment:hover:not(:disabled),
+.sx-model-card .sx-segment--active {
+  background: var(--panel-3);
+}
+
+.sx-add-card .sx-field {
+  max-width: 480px;
+}
+
+.sx-add-card .button {
+  align-self: flex-start;
 }
 
 .sx-add-card__summary {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text-soft);
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
-  font-weight: 600;
 }
 
 .sx-add-card__plus {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   color: var(--accent);
-  font-size: 14px;
-  line-height: 1;
+  font-size: 18px;
+  line-height: 20px;
 }
 
-.sx-add-card__body,
+.sx-add-card__body {
+  padding-top: 14px;
+}
+
 .sx-add-card--secret {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .sx-add-card__title {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-soft);
-}
-
-/* ---- secrets ------------------------------------------------------------- */
-
-.sx-secret-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .sx-secret-row {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel);
+  gap: 10px;
 }
 
 .sx-secret-row__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  min-height: 36px;
 }
 
-.sx-secret-name {
+.sx-secret-row__head .button,
+.sx-profile-card .button {
+  margin-left: auto;
+}
+
+.sx-secret-name,
+.sx-profile-name {
+  font-family: var(--mono);
   font-size: 13px;
-  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -805,85 +711,73 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
+  padding: 12px 14px 14px;
+  background: var(--panel-2);
+  border-radius: 10px;
 }
 
 .sx-secret-form .sx-field {
   flex: 1 1 240px;
 }
 
-/* ---- profiles ------------------------------------------------------------ */
+.sx-secret-form .button--ghost:hover:not(:disabled) {
+  background: var(--panel-3);
+}
 
-.sx-profile-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-width: 520px;
+.sx-profile-cards,
+.sx-secret-rows {
+  gap: 4px;
 }
 
 .sx-profile-card {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
+  gap: 14px;
+  min-height: 44px;
+  margin: 0 -14px;
+  padding: 4px 14px;
+  border-radius: 10px;
 }
 
 .sx-profile-card--current {
-  border-color: var(--accent);
-  background: var(--accent-dim);
+  background: var(--panel-2);
 }
 
-.sx-profile-name {
-  font-family: var(--mono);
-  font-size: 12.5px;
-}
-
-/* ---- appearance ---------------------------------------------------------- */
-
-.sx-view--appearance .sx-block + .sx-block {
-  margin-top: 4px;
-}
+/* ---- appearance ----------------------------------------------------------- */
 
 .sx-swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 10px;
 }
 
 .sx-swatch {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--sx-swatch-panel, var(--panel-2));
+  gap: 6px;
+  padding: 10px 12px;
   color: var(--sx-swatch-text, var(--text));
+  background: var(--sx-swatch-panel, var(--panel-2));
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--border-soft);
   text-align: left;
-  cursor: pointer;
 }
 
 .sx-swatch--active {
-  border-color: var(--sx-swatch-accent, var(--accent));
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .sx-swatch__preview {
   display: flex;
   gap: 4px;
-  height: 34px;
-  padding: 5px;
-  border-radius: var(--radius-sm);
+  height: 36px;
+  padding: 6px;
   background: var(--sx-swatch-bg, var(--bg));
+  border-radius: 8px;
 }
 
 .sx-swatch__bar {
-  display: block;
   flex: 1;
   border-radius: 3px;
 }
@@ -905,87 +799,75 @@
 }
 
 .sx-swatch__label {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
 }
 
-/* ---- about --------------------------------------------------------------- */
-
-.sx-view--about {
-  max-width: 760px;
+/* The page's green may be too dark or too light on another theme. */
+.sx-swatch .sx-chip {
+  color: inherit;
 }
+
+/* ---- about ---------------------------------------------------------------- */
 
 .sx-about-version {
-  font-size: 13px;
   color: var(--text-soft);
 }
 
 .sx-about-version strong {
   color: var(--text);
+  font-weight: 600;
 }
 
 .sx-about-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0;
+  gap: 4px;
 }
 
 .sx-about-row {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 12px;
+  min-height: 36px;
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
 .sx-about-row dt {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-soft);
 }
 
 .sx-about-row dd {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
 }
 
 .sx-about-path {
-  flex: 1 1 240px;
-  color: var(--text-soft);
-  font-size: 12px;
+  min-width: 0;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.sx-warning {
-  padding: 10px 12px;
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  color: var(--text-soft);
-  font-size: 12.5px;
+.sx-about-row .button {
+  flex: none;
 }
 
-/* ---- loading skeleton ---------------------------------------------------- */
+/* ---- loading -------------------------------------------------------------- */
 
 .sx-view--loading {
-  display: flex;
-  flex-direction: column;
   gap: 10px;
-  max-width: 760px;
 }
 
 .sx-skeleton {
-  display: block;
   height: 14px;
-  border-radius: var(--radius-sm);
-  background: var(--border);
+  background: var(--panel-2);
+  border-radius: 6px;
   animation: sx-pulse 1.2s ease-in-out infinite;
 }
 
@@ -999,89 +881,107 @@
 }
 
 @keyframes sx-pulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-
   50% {
-    opacity: 1;
+    opacity: 0.55;
   }
 }
 
-/* ---- narrow windows: navigation becomes top tabs ------------------------- */
+/* ---- narrow: the sections stand above the panel ---------------------------- */
 
-@media (max-width: 980px) {
+@media (max-width: 1100px) {
+  .sx-config {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .sx-subnav {
+    position: static;
+    flex-flow: row wrap;
+    max-height: none;
+    margin: 0 -8px;
+  }
+
+  .sx-subnav__item {
+    width: auto;
+    min-height: 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .sx-header__title {
+    flex: 1 1 auto;
+  }
+
+  .sx-search {
+    flex-basis: 100%;
+    order: 1;
+    max-width: none;
+  }
+
   .sx-body {
     flex-direction: column;
   }
 
   .sx-nav {
-    width: 100%;
-    padding: 8px 10px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    overflow-y: visible;
+    width: auto;
+    padding: 0 12px 10px;
+    overflow: visible;
   }
 
   .sx-nav__list {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-flow: row wrap;
   }
 
   .sx-nav__item {
     width: auto;
-    padding: 7px 10px;
+    min-height: 32px;
+    font-size: 13.5px;
   }
 
-  .sx-config {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sx-subnav {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
-  .sx-subnav__item {
-    width: auto;
+  .sx-nav__chevron {
+    display: none;
   }
 
   .sx-main {
-    padding: 14px;
+    min-height: 0;
+    margin: 0 8px 8px;
   }
 }
 
 @media (max-width: 640px) {
-  .sx-header {
-    padding: 10px 12px;
+  .sx-main {
+    padding: 18px 16px;
   }
 
-  .sx-title {
-    font-size: 17px;
-  }
-
-  .sx-kbd {
+  .sx-header .kbd {
     display: none;
   }
 
-  .sx-key-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .sx-model-card__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+  .sx-key-row,
+  .sx-model-card__grid,
   .sx-about-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .sx-key-row,
+  .sx-profile-card {
+    margin: 0 -10px;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
   .sx-swatches {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sx-skeleton {
+    animation: none;
+  }
+
+  .sx-switch__track,
+  .sx-switch__track::after {
+    transition: none;
   }
 }
