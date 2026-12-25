@@ -79,6 +79,9 @@ type Service interface {
 	RecentShellOutputs(ctx context.Context, profile string, limit int) ([]string, error)
 	CloseSessions(ctx context.Context, profile string, projectID *int64, cwd string) (int64, error)
 	UsageReport(ctx context.Context, since *time.Time) (store.UsageReport, error)
+	// Usage sums the stored model calls of one profile per day, session and
+	// model.
+	Usage(ctx context.Context, profile string, days []store.UsageDay) ([]store.UsageRow, error)
 	SchemaVersion(ctx context.Context) (int, error)
 	WelcomeMemory(ctx context.Context, profile string, projectID *int64) (facts, sessions int, err error)
 	WelcomeRecent(ctx context.Context, profile string, projectID *int64, cwd string, limit int) (display []store.WelcomeRow, latest store.WelcomeRow, hasLatest bool, err error)
