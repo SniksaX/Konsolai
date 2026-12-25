@@ -79,6 +79,9 @@ type liveTurn struct {
 	// scoutMessage sends one follow-up message to an agent of this turn (the
 	// agent chat, group 3e); nil while the turn offers no scouts.
 	scoutMessage func(agent, text string) error
+	// tryFirst says that the turn works in the sandbox first and asks at the
+	// end; nil until the core has decided.
+	tryFirst *bool
 }
 
 // activeTurnJSON is the discovery view of the one running turn. It is served by
@@ -104,6 +107,8 @@ type activeTurnJSON struct {
 	// reload and shows in a second tab. Absent until a step was reported.
 	Plan         *activePlanJSON `json:"plan,omitempty"`
 	PlanProgress []planStepJSON  `json:"plan_progress,omitempty"`
+	// TryFirst is the data of the last turn_flow frame. Absent until known.
+	TryFirst *bool `json:"try_first,omitempty"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
@@ -647,6 +652,7 @@ func (lt *liveTurn) view() activeTurnJSON {
 	lt.mu.Lock()
 	pending := lt.pendingQuestionJSONLocked()
 	lastEventID := lt.nextID
+	tryFirst := lt.tryFirst
 	lt.mu.Unlock()
 	now := time.Now()
 	progress := lt.progress.Load()
@@ -661,6 +667,7 @@ func (lt *liveTurn) view() activeTurnJSON {
 		LastEventID:     lastEventID,
 		ModelState:      state,
 		RunningTools:    tools,
+		TryFirst:        tryFirst,
 	}
 }
 
@@ -866,6 +873,26 @@ func (w *webSink) errorText() string {
 }
 
 func (w *webSink) WantsPlanEvents() bool { return true }
+
+// TryFirst takes the core's word whether the turn works in the sandbox first and
+// asks at the end. The page hears of it when it changes.
+func (w *webSink) TryFirst(on bool) {
+	w.emitMu.Lock()
+	defer w.emitMu.Unlock()
+	data, _ := json.Marshal(map[string]any{
+		"version": event.Version, "type": "turn_flow", "data": map[string]any{"try_first": on},
+	})
+	lt := w.turn
+	lt.mu.Lock()
+	if lt.tryFirst != nil && *lt.tryFirst == on {
+		lt.mu.Unlock()
+		return
+	}
+	lt.tryFirst = &on
+	subs := lt.appendLocked("turn_flow", data)
+	lt.mu.Unlock()
+	notifySubs(subs)
+}
 
 // takeEnded returns the turn_ended the core published, and forgets it. The
 // server publishes it itself once it knows the reason and the final exit code,
