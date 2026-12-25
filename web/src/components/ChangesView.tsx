@@ -6,8 +6,8 @@ import { FIRST_LINES, changeSummary, lineName, mergeLiveFileChanges, noteText, p
 import type { DiffLine, FileChangeView, LiveFileChangeInput } from "../diff";
 import { cx } from "../format";
 import { ofPackages } from "../changeCount";
-import { fileRows, reviewFacts, reviewHead } from "../review";
-import type { CheckFacts, CommandFacts, FactList, LockFact, PackageFacts, ReviewFacts } from "../review";
+import { countOf, fileRows, reviewFacts, reviewHead } from "../review";
+import type { BuiltFacts, CheckFacts, CommandFacts, FactList, LockFact, PackageFacts, ReviewFacts } from "../review";
 import type { TurnEnd } from "../turnEnd";
 import { changedTurnSeq, lastTurn, lastTurnSeq, ofLastTurn } from "../undo";
 import { Glyph } from "../glyphs";
@@ -95,6 +95,28 @@ function questionCards(question: Question): readonly FileCard[] {
       noDiff: "The question has no diff of this path.",
     };
   });
+}
+
+/** The files of one folder of build output. They start closed: a program made them. */
+interface BuiltCards {
+  readonly key: string;
+  readonly facts: BuiltFacts;
+  readonly cards: readonly FileCard[];
+}
+
+/** builtCards takes the diffs of the question, or after a yes those of the session. */
+function builtCards(facts: readonly BuiltFacts[], diff: string, stored: readonly FileCard[]): readonly BuiltCards[] {
+  const diffs = splitDiffs(diff);
+  return facts.map((item, at) => ({
+    key: `built-${at}`,
+    facts: item,
+    cards: item.paths.map((path, index) => {
+      const own = diffs.find((entry) => entry.path === plainName(path))?.diff ?? "";
+      const card = { path, words: "", added: 0, removed: 0, files: 0, truncated: false, bytes: null, live: false, noDiff: "What is in it is not shown here." };
+      const found = own.trim().length > 0 ? { ...card, diff: own } : (stored.find((one) => plainName(one.path) === plainName(path)) ?? { ...card, diff: null });
+      return { ...found, words: "", key: `built-${at}-${index}` };
+    }),
+  }));
 }
 
 function storedCard(change: FileChangeView, index: number, live: boolean): FileCard {
@@ -409,12 +431,14 @@ function Name({ name, onOpen, children }: { readonly name: string; readonly onOp
 function FileNames({
   section,
   alone,
+  built,
   installs,
   onOpen,
 }: {
   readonly section: Section;
   /** There is no other section, so this one needs no name. */
   readonly alone: boolean;
+  readonly built: readonly BuiltCards[];
   readonly installs: readonly PackageFacts[];
   readonly onOpen: (key: string) => void;
 }): React.ReactElement {
@@ -424,6 +448,11 @@ function FileNames({
       {section.cards.map((card) => (
         <Name key={card.key} name={card.path} onOpen={() => { onOpen(card.key); }}>
           <Lines added={card.added} removed={card.removed} files={card.files} />
+        </Name>
+      ))}
+      {built.map((item) => (
+        <Name key={item.key} name={item.facts.name} onOpen={() => { onOpen(item.key); }}>
+          <span className="lines lines__files">{countOf(item.cards.length + item.facts.more, "file", "files")}</span>
         </Name>
       ))}
       {installs.map((item, index) => (
@@ -490,7 +519,7 @@ function ChangesPage({
     const cards = changes.map((change, index) => ({ change, card: storedCard(change, index, livePaths.has(change.path)) }));
     // Packages alone are a section too.
     const own: readonly Section[] =
-      asked.length + (shown?.review?.installs ?? []).length > 0
+      asked.length + (shown?.review?.installs ?? []).length + (shown?.review?.built ?? []).length > 0
         ? [{ id: "question", title: waiting !== null ? "in the sealed copy" : state === "gone" ? "last turn, not in your project" : "last turn", cards: asked }]
         : [];
     const some = (id: Section["id"], title: string, list: readonly FileCard[]): readonly Section[] => (list.length > 0 ? [{ id, title, cards: list }] : []);
@@ -507,7 +536,11 @@ function ChangesPage({
     ];
   }, [shown, changes, session, hasLive, liveChanges, waiting !== null, state, ofLast.length > 0]);
 
-  const cards = sections.flatMap((section) => section.cards);
+  const review = shown?.review ?? (answered !== null && state === "kept" ? answered.review : undefined);
+  // After a no or an undo nothing is installed, so nothing is said about it.
+  const facts = review === undefined || state === "gone" ? null : reviewFacts(review, shown === null || shown.choices.some((choice) => choice.decision === "approve"));
+  const built = builtCards(facts?.built ?? [], (shown ?? answered)?.diff ?? "", shown === null ? (sections[0]?.cards ?? []) : []);
+  const cards = [...sections.flatMap((section) => section.cards), ...built.flatMap((item) => item.cards)];
   const startOpen = React.useMemo(() => openAtFirst(sections[0] === undefined || sections[0].id === "all" ? [] : sections[0].cards), [sections]);
   const [note, setNote] = React.useState<Note | null>(() => noteDrafts.get(scope) ?? null);
   const [opened, setOpened] = React.useState<Readonly<Record<string, boolean>>>(() => (note !== null ? { [note.file]: true } : {}));
@@ -528,9 +561,9 @@ function ChangesPage({
   };
 
   const focused = React.useRef<number | null>(null);
-  const wanted = (section: Section): readonly FileCard[] => section.cards.filter((card) => focusPath !== null && plainName(card.path) === plainName(focusPath.path));
+  const wanted = (section: Pick<Section, "cards">): readonly FileCard[] => section.cards.filter((card) => focusPath !== null && plainName(card.path) === plainName(focusPath.path));
   // The first part of the page is the newest one, and so is the last change of a path in it.
-  const focusKey = sections.map(wanted).find((found) => found.length > 0)?.at(-1)?.key;
+  const focusKey = built.find((item) => item.facts.name === focusPath?.path)?.key ?? [...built, ...sections].map(wanted).find((found) => found.length > 0)?.at(-1)?.key;
   React.useEffect(() => {
     // The file can come later than the wish, with the session.
     if (focusPath !== null && focusKey !== undefined && focused.current !== focusPath.nonce) {
@@ -648,63 +681,63 @@ function ChangesPage({
     return <div className="chg changes--error">{failure}</div>;
   }
 
-  const review = shown?.review ?? (answered !== null && state === "kept" ? answered.review : undefined);
-  // After a no or an undo nothing is installed, so nothing is said about it.
-  const facts = review === undefined || state === "gone" ? null : reviewFacts(review, shown === null || shown.choices.some((choice) => choice.decision === "approve"));
   const conflicts = waiting !== null && facts !== null ? facts.lists.filter((list) => list.tone !== null) : [];
   const alone = sections.length <= 1 && state !== "gone";
   const leftOut = facts?.leftOut ?? "";
   // The facts belong to the files of the question, so older files come after them.
   const [newest, ...rest] = sections;
-  // A package folder that the facts describe is not a second row.
-  const described = new Set((facts?.installs ?? []).map((item) => item.name));
+  // What the facts describe is not a second row: a package folder, and the files of build output.
+  const described = new Set([...(facts?.installs ?? []).map((item) => item.name), ...built.flatMap((item) => item.cards.map((card) => card.path))]);
   const first = newest === undefined ? undefined : { ...newest, cards: newest.cards.filter((card) => !described.has(card.path.replace(/\/$/, ""))) };
 
-  const names = (section: Section, own: readonly PackageFacts[]): React.ReactElement => (
-    <FileNames key={section.id} section={section} alone={alone} installs={own} onOpen={goTo} />
+  const names = (section: Section, ownBuilt: readonly BuiltCards[], own: readonly PackageFacts[]): React.ReactElement => (
+    <FileNames key={section.id} section={section} alone={alone} built={ownBuilt} installs={own} onOpen={goTo} />
+  );
+  const fileList = (list: readonly FileCard[]): React.ReactElement => (
+    <ul className="chg-files">
+      {list.map((card) => {
+        const open = isOpen(card.key);
+        return (
+          <li key={card.key} className="chg-file" data-file={card.key}>
+            <div className="chg-file__head">
+              <button
+                type="button"
+                className="chg-file__toggle"
+                aria-expanded={open}
+                onClick={() => {
+                  setOpened((previous) => ({ ...previous, [card.key]: !open }));
+                }}
+              >
+                <span className="chg-file__path">{card.path}</span>
+                <span className="chg-file__words change-file__summary">{card.words}</span>
+                {card.live ? <span className="tag tag--live">live</span> : null}
+                {card.truncated ? <span className="badge badge--warn">truncated</span> : null}
+                <IconChevron className={cx("chevron", open && "chevron--open")} />
+              </button>
+              {open && card.diff !== null ? <CopyButton text={card.diff} label={`Copy diff for ${card.path}`} /> : null}
+            </div>
+            {!open ? null : card.diff === null ? (
+              <p className="chg-file__none">{card.noDiff}</p>
+            ) : (
+              <DiffBlock
+                bare
+                diff={card.diff}
+                path={card.path}
+                truncated={card.truncated}
+                bytes={card.bytes}
+                {...(canNote ? { onLine: (line: DiffLine, index: number) => { onLine(card, line, index); } } : {})}
+                note={note !== null && note.file === card.key ? { index: note.index, content: noteView(note) } : null}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
   const files = (section: Section): React.ReactElement => (
     <section key={section.id} aria-label={`Files, ${section.title}`}>
       {alone ? null : <h2 className="chg-title">{section.title}</h2>}
-      <ul className="chg-files">
-        {section.cards.map((card) => {
-          const open = isOpen(card.key);
-          return (
-            <li key={card.key} className="chg-file" data-file={card.key}>
-              <div className="chg-file__head">
-                <button
-                  type="button"
-                  className="chg-file__toggle"
-                  aria-expanded={open}
-                  onClick={() => {
-                    setOpened((previous) => ({ ...previous, [card.key]: !open }));
-                  }}
-                >
-                  <span className="chg-file__path">{card.path}</span>
-                  <span className="chg-file__words change-file__summary">{card.words}</span>
-                  {card.live ? <span className="tag tag--live">live</span> : null}
-                  {card.truncated ? <span className="badge badge--warn">truncated</span> : null}
-                  <IconChevron className={cx("chevron", open && "chevron--open")} />
-                </button>
-                {open && card.diff !== null ? <CopyButton text={card.diff} label={`Copy diff for ${card.path}`} /> : null}
-              </div>
-              {!open ? null : card.diff === null ? (
-                <p className="chg-file__none">{card.noDiff}</p>
-              ) : (
-                <DiffBlock
-                  bare
-                  diff={card.diff}
-                  path={card.path}
-                  truncated={card.truncated}
-                  bytes={card.bytes}
-                  {...(canNote ? { onLine: (line: DiffLine, index: number) => { onLine(card, line, index); } } : {})}
-                  note={note !== null && note.file === card.key ? { index: note.index, content: noteView(note) } : null}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {fileList(section.cards)}
     </section>
   );
 
@@ -751,13 +784,23 @@ function ChangesPage({
         ) : (
           <div className="chg-cols">
             <aside className="chg-side" aria-label="Files">
-              {first !== undefined ? names(first, facts?.installs ?? []) : null}
+              {first !== undefined ? names(first, built, facts?.installs ?? []) : null}
               {leftOut.length > 0 ? <p>{leftOut}</p> : null}
-              {rest.map((section) => names(section, []))}
+              {rest.map((section) => names(section, [], []))}
               {session?.file_changes_more === true ? <p>Older changes are not listed.</p> : null}
             </aside>
             <div className="chg-main">
               {first !== undefined ? files(first) : null}
+              {built.map((item) => (
+                <section key={item.key} className="chg-block" data-file={item.key} tabIndex={-1} aria-label={item.facts.name}>
+                  <h2>
+                    <code>{item.facts.name}</code>
+                    <span>{item.facts.text}</span>
+                  </h2>
+                  {fileList(item.cards)}
+                  {item.facts.more > 0 ? <p>and {item.facts.more} more</p> : null}
+                </section>
+              ))}
               {facts !== null ? <MoreFacts facts={facts} waiting={waiting !== null} /> : null}
               {rest.map(files)}
             </div>
