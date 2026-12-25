@@ -85,6 +85,7 @@ func webModelRows(profile config.Profile) []web.Model {
 		Model:  profile.MainModelID(),
 		Remote: config.URLIsRemote(profile.MainEndpoint()),
 		Status: "checking",
+		Vision: profile.ReadsPictures(profile.Roles.Main),
 	}}
 	if ep := strings.TrimSpace(profile.FastEndpoint()); ep != "" {
 		models = append(models, web.Model{
@@ -92,6 +93,7 @@ func webModelRows(profile config.Profile) []web.Model {
 			Model:  profile.FastModelID(),
 			Remote: config.URLIsRemote(ep),
 			Status: "checking",
+			Vision: profile.ReadsPictures(profile.Roles.Fast),
 		})
 	}
 	return models
