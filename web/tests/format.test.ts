@@ -14,6 +14,7 @@ import {
   humanKind,
   modelDisplayName,
   modelStatusLabel,
+  reveal,
   sessionCountLabel,
   statsSummary,
 } from "../src/format.ts";
@@ -77,4 +78,11 @@ test("humanKind returns a generic label for an empty or missing kind", () => {
   assert.equal(humanKind(""), "Unknown");
   assert.equal(humanKind(undefined as never), "Unknown");
   assert.equal(humanKind("sensitive_write"), "Sensitive Write");
+});
+
+test("reveal names what a page would not draw, and keeps the rest", () => {
+  assert.equal(reveal("a\u202eb\u200bc\u001b[31md\u0000"), "a<U+202E>b<U+200B>c<U+001B>[31md<U+0000>");
+  assert.equal(reveal("x\r\ny\rz"), "x\ny<U+000D>z");
+  assert.equal(reveal("a\tb\n\u{1f469}\u200d\u{1f4bb} \u00e9"), "a\tb\n\u{1f469}\u200d\u{1f4bb} \u00e9");
+  assert.equal(reveal("\u{e0041}"), "<U+E0041>");
 });
