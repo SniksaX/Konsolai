@@ -67,6 +67,205 @@
   display: block;
 }
 
+/* ---- the switch between Chat and Code ------------------------------------ */
+
+.side-switch {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr);
+  align-items: center;
+  height: 44px;
+  padding: 4px;
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+  border-radius: 12px;
+}
+
+/* The ground of the chosen side. */
+.side-switch__ground {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 28px) / 2);
+  background: var(--panel-3);
+  border-radius: 9px;
+}
+
+.side-switch[data-side="code"] .side-switch__ground {
+  transform: translateX(calc(100% + 20px));
+}
+
+.side-switch__side {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.side-switch__side--on,
+.side-switch__side:hover {
+  color: var(--text);
+}
+
+.side-switch__name {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+}
+
+.side-switch__name > span {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* The space to the icon goes away with the name. */
+.side-switch__name > span::before {
+  display: inline-block;
+  width: 9px;
+  content: "";
+}
+
+.side-switch__side--on .side-switch__name {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.side-switch__slash {
+  position: relative;
+  color: var(--muted);
+  font: 500 17px/20px var(--mono);
+  text-align: center;
+  transform: rotate(-8deg);
+}
+
+.side-switch[data-side="code"] .side-switch__slash {
+  transform: rotate(14deg);
+}
+
+/* A session of the hidden side waits for the user. */
+.side-switch__wait {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 13px);
+  width: 6px;
+  height: 6px;
+  background: var(--warn);
+  border-radius: 1.5px;
+}
+
+.side-icon {
+  flex: none;
+  overflow: visible;
+}
+
+/* ---- the motion of a change of the side ----------------------------------- */
+
+/* The shell has this class only while the side changes, so nothing moves on
+   load, when the sidebar opens, or when a list is drawn again. */
+@media (prefers-reduced-motion: no-preference) {
+  .shell--moves .side-switch__ground,
+  .shell--moves .side-switch__slash {
+    transition: transform 240ms cubic-bezier(0.3, 0.9, 0.3, 1);
+  }
+
+  .shell--moves .side-switch__side {
+    transition: color 160ms;
+  }
+
+  .shell--moves .side-switch__name {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 140ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot {
+    animation: side-dot 300ms steps(1) both;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot:nth-of-type(3) {
+    animation-delay: 70ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__dot:nth-of-type(4) {
+    animation-delay: 140ms;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__left {
+    animation: side-left 260ms steps(2) both;
+  }
+
+  .shell--moves .side-switch__side--on .side-icon__right {
+    animation: side-right 260ms steps(2) both;
+  }
+
+  .shell--moves .sb-list--chat {
+    animation: from-chat 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
+  }
+
+  .shell--moves .sb-list--code {
+    animation: from-code 200ms cubic-bezier(0.3, 0.9, 0.3, 1) both;
+  }
+
+  /* The folder and the flow in the message box of Home. */
+  .shell--moves .composer__fold-in .menu-button {
+    flex: none;
+  }
+
+  .shell--moves .composer__fold {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 160ms;
+  }
+
+  /* It leaves the Tab order when the motion has ended. */
+  .shell--moves .composer__fold--closed {
+    transition: grid-template-columns 220ms cubic-bezier(0.3, 0.9, 0.3, 1), opacity 120ms, visibility 0s 220ms;
+  }
+}
+
+@keyframes side-dot {
+  0% {
+    opacity: 0;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+@keyframes side-left {
+  from {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes side-right {
+  from {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes from-chat {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+
+@keyframes from-code {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
 /* ---- New session, Search, Consumption, Settings -------------------------- */
 
 .sb-menu {
@@ -169,24 +368,6 @@
   list-style: none;
 }
 
-/* "Show all" under the chats, in line with their titles. */
-.sb-more {
-  height: 28px;
-  margin-top: 2px;
-  padding: 0 8px 0 30px;
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.sb-more:hover {
-  color: var(--text);
-}
-
 .sb-empty,
 .sb-note {
   margin: 0;
@@ -275,6 +456,14 @@
 
 .sb-row__text--waiting {
   color: var(--warn);
+}
+
+/* The side of a session that a search found. */
+.sb-row__side {
+  flex: none;
+  padding-top: 5px;
+  color: var(--muted);
+  line-height: 0;
 }
 
 /* The actions lie over the end of the row, so the title does not move when they
