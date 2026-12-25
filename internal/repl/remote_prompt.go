@@ -40,7 +40,7 @@ func remoteAnswer(line string) bool {
 // A cancelled question is a decline with no error, exactly like Ctrl+C or EOF
 // on the old editor prompt; a prompt failure is returned as an error.
 func remotePromptFromInteractor(ctx context.Context, i interaction.Interactor, host string) (bool, error) {
-	ans, err := i.Ask(ctx, interaction.RemoteConfirmQuestion(host))
+	ans, err := i.Ask(ctx, interaction.RemoteQuestion(host, config.Runtime().Remote().Pictures(host)))
 	if err != nil {
 		return false, err
 	}
