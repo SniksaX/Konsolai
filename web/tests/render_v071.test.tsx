@@ -144,7 +144,7 @@ function emptied(session: SessionDetail): SessionDetail {
 /** rows renders a turn's Work card expanded and returns its row lines. */
 function rows(turn: ReturnType<typeof buildConversation>[number]): readonly string[] {
   const html = renderToString(
-    React.createElement(WorkCard, { view: turn.work, files: turn.files, commands: turn.commands, notes: [], onOpenFile: () => undefined, defaultOpen: true }),
+    React.createElement(WorkCard, { view: turn.work, live: false, onOpenFile: () => undefined, defaultOpen: true }),
   );
   return [...html.matchAll(/<li><(?:div|p) class="work-row[\s\S]*?<\/li>/g)].map((match) =>
     match[0]
@@ -154,53 +154,29 @@ function rows(turn: ReturnType<typeof buildConversation>[number]): readonly stri
   );
 }
 
-test("v071 render: a stored turn reads user, Work, answer, then one footer", () => {
+test("v071 render: a stored turn reads user, steps, answer, with one Copy", () => {
   const html = chat(view({ session: loadJSON<SessionDetail>("build-detail.json") }));
   const user = html.indexOf("create a small db module");
-  const work = html.indexOf('class="work work--ok"');
+  const work = html.indexOf('class="work"');
   const answer = html.indexOf('class="answer"');
   const footer = html.indexOf('class="answer-footer"');
-  assert.ok(user >= 0 && work > user && answer > work && footer > answer, "user, Work, answer, footer");
+  assert.ok(user >= 0 && work > user && answer > work && footer > answer, "user, steps, answer, buttons");
   assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 1);
-  assert.match(html, /Worked for 2\.6s · 7 actions · 2 files · 4 commands/);
-  assert.match(html, /work-chip work-chip--ok">done</);
-  assert.match(html, /answer-footer__model">fake-model</);
-  assert.match(html, /11k(<!-- -->)? prompt/);
-  assert.match(html, />Regenerate</);
-  assert.doesNotMatch(html, /exit not recorded/);
+  // Its commands were stored without their place, so the line does not say one.
+  assert.match(html, /<span class="work__title">7 steps<\/span><span class="work__time" aria-live="off">3 s</);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /Regenerate</);
+  assert.doesNotMatch(html, /fake-model|prompt|View trajectory|View changes/, "no model and tokens under the answer");
   assert.doesNotMatch(html, /tool-call-list|message--tool|message--summary/, "no legacy tool bubbles");
-});
-
-test("v071 render: the run summary lists files and commands with their chips", () => {
-  const html = chat(view({ session: loadJSON<SessionDetail>("build-detail.json") }));
-  const files = [...html.matchAll(/<tr class="work-files__row">([\s\S]*?)<\/tr>/g)].map((match) =>
-    match[1]!.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
-  );
-  assert.deepEqual(files, ["src/db.ts +5 −0 new", "src/app.ts +3 −0 new"]);
-  const commands = [...html.matchAll(/<li class="work-commands__row">([\s\S]*?)<\/li>/g)].map((match) =>
-    match[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
-  );
-  assert.deepEqual(commands, ["echo ok 4ms exit 0", "ls missing-dir 3ms exit 2", "sudo ls denied by rule privilege: sudo ls blocked", "sleep 5 1.0s timeout"]);
-  assert.match(html, /work-commands__chip--ok">exit 0</);
-  assert.match(html, /work-commands__chip--bad" title="denied by rule privilege: sudo ls">blocked</);
-  assert.match(html, />View changes</);
-});
-
-test("v071 render: more than eight files group by folder with Show all", () => {
-  const html = chat(view({ session: loadJSON<SessionDetail>("bulk-detail.json") }));
-  const folders = [...html.matchAll(/<tr class="work-files__folder"><th[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(folders, ["src/routes/", "src/lib/"]);
-  assert.equal((html.match(/class="work-files__row"/g) ?? []).length, 8, "eight rows before Show all");
-  assert.match(html, />Show all (<!-- -->)?10</);
 });
 
 test("v071 render: one row per tool call, file rows link the server path", () => {
   const [turn] = buildConversation({ session: loadJSON<SessionDetail>("build-detail.json"), turnActive: false, now: AT });
   const lines = rows(turn!).filter((line) => !line.includes("work-row--narration"));
   assert.equal(lines.length, 7);
-  assert.match(lines[1]!, /work-row__verb">Created<.*class="work-row__link" title="Open src\/db\.ts">src\/db\.ts<.*work-row__added">\+5</);
-  assert.match(lines[5]!, /sudo ls.*work-row__chip--blocked" title="denied by rule privilege: sudo ls">blocked</);
-  assert.match(lines[6]!, /sleep 5.*work-row__chip--timeout[^>]*>timeout</);
+  assert.match(lines[1]!, /work-row__verb">Created<.*class="work-row__link" title="Open src\/db\.ts">src\/db\.ts</);
+  assert.match(lines[5]!, /sudo ls.*work-row__side--blocked".*title="denied by rule privilege: sudo ls">blocked</);
+  assert.match(lines[6]!, /sleep 5.*work-row__side--timeout".*>timeout</);
 });
 
 test("v071 render: live rows render exactly like the stored rows", () => {
@@ -216,14 +192,13 @@ test("v071 render: live rows render exactly like the stored rows", () => {
   const [liveListed, ...liveOthers] = rows(fromLive!).filter((line) => !line.includes("work-row--narration"));
   assert.deepEqual(liveOthers, others);
   assert.equal(liveOthers.length, 6);
-  assert.match(liveListed!, /work-row--list/);
   assert.equal(
     liveListed!
-      .replace("work-row--list work-row--ok", "work-row--list work-row--ok work-row--opens")
+      .replace('class="work-row"', 'class="work-row work-row--opens"')
       .replace('<span class="work-row__toggle work-row__toggle--empty"></span>', '<button type="button" class="work-row__toggle" aria-expanded="false" aria-label="Show the output of ."></button>'),
     listed,
   );
-  const shape = (lines: readonly string[]): readonly string[] => lines.map((line) => (line.includes("work-row--narration") ? line : (/id="([^"]+)"/.exec(line)?.[1] ?? "")));
+  const shape = (lines: readonly string[]): readonly string[] => lines.map((line) => (line.includes("work-row--narration") ? line : "step"));
   assert.deepEqual(shape(rows(fromLive!)), shape(rows(stored!)));
 });
 
@@ -231,8 +206,8 @@ test("v071 render: a plan-gate refusal is a muted waiting row, not an error", ()
   const [turn] = buildConversation({ session: loadJSON<SessionDetail>("eager-detail.json"), turnActive: false, now: AT });
   const waiting = rows(turn!).find((line) => line.includes("notes.md") && line.includes("waiting"));
   assert.ok(waiting !== undefined);
-  assert.match(waiting, /work-row--waiting/);
-  assert.match(waiting, /work-row__chip--waiting[^>]*>waiting for plan approval</);
+  assert.match(waiting, /work-row__side--waiting/);
+  assert.match(waiting, />waiting for plan approval</);
   assert.doesNotMatch(waiting, /blocked|error/);
 });
 
@@ -240,14 +215,14 @@ test("v071 render: two turns render in order, Regenerate only on the last", () =
   const html = chat(view({ session: loadJSON<SessionDetail>("two-turn-detail.json") }));
   const turns = html.split('<section class="turn"').slice(1);
   assert.equal(turns.length, 2);
-  assert.match(turns[0]!, /create a small db module[\s\S]*Worked for[\s\S]*Added a db module/);
+  assert.match(turns[0]!, /create a small db module[\s\S]*7 steps[\s\S]*Added a db module/);
   assert.match(turns[1]!, /what does it do\?[\s\S]*scripted answer/);
-  assert.equal(turns[0]!.includes(">Regenerate<"), false);
-  assert.match(turns[1]!, />Regenerate</);
+  assert.equal(turns[0]!.includes("Regenerate"), false);
+  assert.match(turns[1]!, /Regenerate/);
   assert.equal((html.match(/class="answer-footer"/g) ?? []).length, 2);
 });
 
-test("v071 render: a running turn ticks, keeps the stored turns above and has no footer", () => {
+test("v071 render: a running turn ticks, keeps the stored turns above and has no Copy", () => {
   const session = loadJSON<SessionDetail>("build-detail.json");
   let live: LiveState = setOptimisticUser(beginTurn(session.id, AT), "what does it do?");
   live = replayFrames(frames("answer-frames.json").slice(0, 1), { now: Date.parse("2026-12-05T14:57:09.100Z"), initial: live });
@@ -257,7 +232,7 @@ test("v071 render: a running turn ticks, keeps the stored turns above and has no
   assert.equal(turns.length, 2);
   assert.match(turns[1]!, /turn--live/);
   assert.match(turns[1]!, /what does it do\?/);
-  assert.match(turns[1]!, /Working for 12\.4s/);
+  assert.match(turns[1]!, />Working<\/span><span class="work__time" aria-live="off">12 s</);
   assert.equal(turns[1]!.includes('class="answer-footer"'), false);
 });
 
@@ -269,11 +244,11 @@ test("v071 render: the pending plan question is one waiting card, the answer one
   const page = view({ session: emptied(detail), live, turnActive: true, question: live.question, plan: live.plan });
   const pending = chat(page);
   assert.match(pending, /class="card card--question card--ask card--pending"/);
-  assert.match(page, /role="status">Plan ready for you</);
+  assert.match(page, /role="status">Asks about the plan</);
   const buttons = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(pending)?.[1] ?? "";
   assert.deepEqual([...buttons.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1]), ["Stop", "Reject", "Run it and ask less", "Run plan"]);
   assert.equal((pending.match(/class="button button--primary/g) ?? []).length, 1, "one primary choice");
-  assert.equal((pending.match(/<section class="plan"/g) ?? []).length, 1, "the plan stands once in the chat");
+  assert.equal((pending.match(/<ol class="plan-steps"/g) ?? []).length, 1, "the plan stands once, in the card");
   const plan = live.plan;
   assert.ok(plan !== null && plan.steps.length > 0 && plan.files.length > 0 && plan.commands.length > 0);
   for (const fact of [...plan.steps, ...plan.files, ...plan.commands]) {
@@ -291,7 +266,7 @@ test("v071 render: an empty session shows no answer footer", () => {
   assert.equal(html.includes("answer-footer"), false);
   assert.equal(html.includes("Copy answer"), false);
   assert.match(html, /chat-column--home/);
-  assert.match(html, /placeholder="What are we fixing today\?"/);
+  assert.match(html, /placeholder="Describe it"/);
   assert.equal(html.includes('role="log"'), false, "no empty chat");
 });
 
@@ -312,7 +287,7 @@ test("v071 render: a muted notice is a note inside the running Work card", () =>
   live = replayFrames(frames("build-frames.json").slice(0, 14), { now: AT, initial: live });
   const notice = { level: "muted", text: "MCP server root is outside the project" };
   const html = chat(view({ session: emptied(detail), live, turnActive: true, notices: [notice] }));
-  const work = html.indexOf('class="work ');
+  const work = html.indexOf('class="work"');
   const note = html.indexOf("MCP server root is outside the project");
   assert.ok(work >= 0 && note > work, "the note is inside the Work card");
   assert.match(html, /class="work__note"/);
@@ -428,7 +403,7 @@ test("v071 render: nothing of a finished turn renders again after its footer", (
 });
 
 test("v071 render: Retry clears the composer text it had restored, never the user's new text", async () => {
-  const { applyComposerDraft } = await import("../src/components/ChatView");
+  const { applyComposerDraft } = await import("../src/components/Composer");
   // A failed send restores the text into an empty composer.
   const restored = applyComposerDraft("", { text: "what does it do?", nonce: 1 }, null);
   assert.deepEqual(restored, { text: "what does it do?", restored: "what does it do?" });
@@ -440,52 +415,8 @@ test("v071 render: Retry clears the composer text it had restored, never the use
   assert.deepEqual(applyComposerDraft("typing", { text: "old", nonce: 3 }, null), { text: "typing", restored: null });
 });
 
-test("new session: the chooser lists the projects and offers another folder", async () => {
-  const { ProjectChooser } = await import("../src/components/ProjectChooser");
-  const html = renderToString(
-    React.createElement(ProjectChooser, {
-      choices: [
-        { path: "/work/projy", name: "projy", sessions: 1, lastAgeMs: 1879177 },
-        { path: "/work/launch", name: "launch", sessions: 0, lastAgeMs: null },
-      ],
-      onPick: () => undefined,
-      onBrowse: () => undefined,
-    }),
-  );
-  assert.match(html, /<h2[^>]*>Where should this session work\?<\/h2>/);
-  const buttons = html.match(/<button[^>]*class="project-choice"[\s\S]*?<\/button>/g) ?? [];
-  assert.equal(buttons.length, 2);
-  assert.match(buttons[0] ?? "", /projy[\s\S]*\/work\/projy[\s\S]*1 session · 31m ago/);
-  assert.match(buttons[1] ?? "", /launch[\s\S]*\/work\/launch[\s\S]*No sessions yet/);
-  assert.match(html, />Choose another folder…</);
-});
-
-test("new session: with no project yet the chooser only offers a folder", async () => {
-  const { ProjectChooser } = await import("../src/components/ProjectChooser");
-  const html = renderToString(React.createElement(ProjectChooser, { choices: [], onPick: () => undefined, onBrowse: () => undefined }));
-  assert.equal(html.includes('class="project-choice"'), false);
-  assert.match(html, /class="button button--primary"[^>]*>Choose a folder…</);
-});
-
-test("new session: an attributed draft names its folder and can change it", () => {
-  const draft = (extra: Record<string, unknown>): string => {
-    const html = view({
-      session: { ...emptied(loadJSON<SessionDetail>("build-detail.json")), id: "draft", title: "New session" },
-      draftWorkspace: { name: "projz", path: "/work/projz" },
-      ...extra,
-    });
-    return /<button[^>]*class="composer__folder"[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
-  };
-  const button = draft({ onChangeDraftWorkspace: () => undefined });
-  assert.match(button, /title="\/work\/projz"/);
-  assert.match(button, /aria-label="New session in projz, \/work\/projz\. Change the folder"/);
-  assert.match(button, /<span>projz<\/span>/);
-  assert.doesNotMatch(button, /disabled/);
-  assert.match(draft({}), /disabled=""/, "without a handler the folder cannot change");
-});
-
 test("mention: the @ menu lists folders and files, marks the active one and a sensitive file", async () => {
-  const { MentionMenu } = await import("../src/components/ChatView");
+  const { MentionMenu } = await import("../src/components/Composer");
   const html = renderToString(
     React.createElement(MentionMenu, {
       entries: [
@@ -521,7 +452,7 @@ test("mention links: the sent @file is a button that opens the file", () => {
 });
 
 test("mention links: each picked file is a chip above the composer", async () => {
-  const { Composer } = await import("../src/components/ChatView");
+  const { Composer } = await import("../src/components/Composer");
   const html = renderToString(
     React.createElement(Composer, {
       bootstrap: BOOT,
