@@ -22,8 +22,8 @@ import (
 )
 
 // Read-only scouts (v0.8) in the turn runner. Everything here is inert while
-// agents.enabled is false: no scout tool, no endpoint limiter, no shared
-// transport (decision Q5), so a turn without scouts runs the v0.7.5 path.
+// a turn offers no scouts (offerScouts): no scout tool, no endpoint limiter, no
+// shared transport (decision Q5), so such a turn runs the v0.7.5 path.
 
 // ScoutStopAttacher is implemented by a sink that can stop one running scout
 // (the web page's per-agent Stop). The runner hands it the stop function of
@@ -58,21 +58,21 @@ type agentRunTranscriptUpdater interface {
 const minScoutWindow = 16384
 
 // agentsConcurrency is the host default of the main endpoint's request limit
-// while agents are enabled, else 0 (no limiter). The configured limit
+// while the turn has agents, else 0 (no limiter). The configured limit
 // (endpointParallel) and the server's slot count take precedence inside the
 // client.
 func (r *Runner) agentsConcurrency() int {
-	if !r.Profile.AgentsOn() {
+	if !r.agentsActive {
 		return 0
 	}
 	return config.ParallelDefaultFor(r.Profile.MainEndpoint())
 }
 
-// endpointParallel is the main endpoint's configured limit while agents are
-// enabled (agents.max_parallel, else the smallest max_concurrent there); 0
+// endpointParallel is the main endpoint's configured limit while the turn has
+// agents (agents.max_parallel, else the smallest max_concurrent there); 0
 // with agents off, so the deprecation note is only logged when it applies.
 func (r *Runner) endpointParallel() int {
-	if !r.Profile.AgentsOn() {
+	if !r.agentsActive {
 		return 0
 	}
 	return r.Profile.EndpointParallel(r.Profile.MainEndpoint())
@@ -91,7 +91,10 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 			return nil, err
 		}
 		if name == strings.TrimSpace(prof.Roles.Main) {
-			return main.Child(), nil
+			// Another turn of the process can share main and have no agents.
+			c := main.Child()
+			r.limitRequests(c, prof.MainEndpoint())
+			return c, nil
 		}
 		m := prof.Models[name]
 		c := llm.New(m.Endpoint, m.Model)
@@ -103,9 +106,7 @@ func (r *Runner) scoutClientFactory(main *llm.Client) func() (*llm.Client, error
 		}
 		c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 		c.SetRuntime(r.Runtime)
-		c.SetConcurrency(config.ParallelDefaultFor(m.Endpoint))
-		c.SetMaxParallel(prof.EndpointParallel(m.Endpoint))
-		c.SetStickySlots(prof.StickySlotsMode())
+		r.limitRequests(c, m.Endpoint)
 		c.AsAgent()
 		return c, nil
 	}
@@ -143,12 +144,8 @@ func (r *Runner) scoutBase(base scout.Config, mainServing agent.Model) scout.Con
 	return base
 }
 
-// beginScouts starts the scout bookkeeping of one turn and returns the turn,
-// or nil when agents are disabled.
+// beginScouts starts the scout bookkeeping of one turn and returns the turn.
 func (r *Runner) beginScouts(ctx context.Context, main *llm.Client, base scout.Config, mem *memory.Guard, sessionID string) *scout.Turn {
-	if !r.Profile.AgentsOn() {
-		return nil
-	}
 	t := scout.NewTurn(base, r.scoutClientFactory(main), r.Profile.AgentsMaxPerTurn())
 	r.scoutMu.Lock()
 	t.SetIDBase(r.scoutNamesUsed(ctx, mem, sessionID))
@@ -372,8 +369,8 @@ func (r *Runner) ResumeStoredAgent(ctx context.Context, sessionID, cwd string, r
 		return scout.Result{}, errors.New("no runner")
 	}
 	prof := r.Profile
-	if !prof.AgentsOn() {
-		return scout.Result{}, errors.New("agents are disabled in this profile")
+	if prof.AgentsMode() == config.AgentsOff {
+		return scout.Result{}, errors.New("sub-agents are off (/set agents auto)")
 	}
 	budget := prof.AgentsTokenBudget()
 	used := run.TokensIn + run.TokensOut
@@ -451,9 +448,7 @@ func (r *Runner) storedAgentClient(name string) (*llm.Client, error) {
 	}
 	c.SetRetry(prof.LLM.Retries, time.Duration(prof.LLM.RetryWaitMS)*time.Millisecond)
 	c.SetRuntime(r.Runtime)
-	c.SetConcurrency(config.ParallelDefaultFor(m.Endpoint))
-	c.SetMaxParallel(prof.EndpointParallel(m.Endpoint))
-	c.SetStickySlots(prof.StickySlotsMode())
+	r.limitRequests(c, m.Endpoint)
 	c.AsAgent()
 	return c, nil
 }
