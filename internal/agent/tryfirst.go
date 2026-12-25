@@ -174,6 +174,18 @@ type carry struct {
 	// yes and no remember the answers about single files, by path, with the
 	// version the user saw.
 	yes, no map[string]string
+	// byUser says that the user stopped the round.
+	byUser bool
+	// held says that the work can come back, see Config.Hold.
+	held bool
+}
+
+// Held is a try-first turn whose work the user did not keep. With its Box it is
+// all that is needed to ask again, or to go on.
+type Held struct {
+	c *carry
+	// stop is why the last round ended early, or nil.
+	stop error
 }
 
 // nextRound clears what counts against one round only.
@@ -193,12 +205,26 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	c := &carry{task: task}
 	cfg.asked = &asked{}
 	defer func() { cfg.endStats(c) }()
-	err := cfg.steps(ctx, systemContext, c)
+	var err error
+	if cfg.Held != nil {
+		c, err = cfg.Held.c, cfg.Held.stop
+		// The tools of the turn before belong to its frontend.
+		c.held = false
+		c.tools, c.st = nil, Stats{Pricing: cfg.Pricing, Serving: cfg.Serving, RouterTime: cfg.RouterTime, LastPromptTokens: c.st.LastPromptTokens}
+		if !cfg.Reopen {
+			cfg.resume(ctx, c, task)
+		}
+	}
+	if !cfg.Reopen {
+		err = cfg.steps(ctx, systemContext, c)
+	}
 	for cfg.TryFirst && c.state != nil {
-		again, reviewed := cfg.review(ctx, c, err)
+		live, again, reviewed := cfg.review(ctx, c, err)
 		if !again {
 			return reviewed
 		}
+		// A stop ended the old context, and the turn goes on in a new one.
+		ctx = live
 		err = cfg.steps(ctx, systemContext, c)
 	}
 	return err
