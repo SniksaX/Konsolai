@@ -40,7 +40,7 @@ func (m *Memory) Usage(_ context.Context, profile string, days []store.UsageDay)
 			}
 			k := key{days[i].Day, c.Model}
 			if rows[k] == nil {
-				rows[k] = &store.UsageRow{Day: k.day, SessionID: id, Title: s.Title, CWD: s.CWD, SessionModel: s.Model, Model: c.Model}
+				rows[k] = &store.UsageRow{Day: k.day, SessionID: id, Title: s.Title, Kind: s.Kind, CWD: s.CWD, SessionModel: s.Model, Model: c.Model}
 				turns[k] = map[int]bool{}
 			}
 			turns[k][c.Turn] = true
