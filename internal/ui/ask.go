@@ -243,6 +243,9 @@ func (i *Interactor) askYesNo(ctx context.Context, q interaction.Question, most 
 		return interaction.Answer{}, err
 	}
 	d := drawn{frame: frame{tone: asWarn, title: sentence(q.Title), keys: []fkey{{"y", "yes", ""}, {"n", "no", ""}}}}
+	if detail := newDetail(q); detail != "" {
+		d.frame.blocks = []block{say(nil, detail)}
+	}
 	open := draw(w, d, false)
 	err = open.ask(ctx, editor, read, most, func(text string) (string, bool) {
 		switch strings.ToLower(strings.TrimSpace(text)) {
