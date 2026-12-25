@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { AgentStep } from "../src/components/AgentsSection";
+import { AgentCallStep, AgentStep } from "../src/components/AgentsSection";
 import { EndLine } from "../src/components/EndLine";
 import { TodoPanel } from "../src/components/TodoPanel";
 import { TurnView, WorkCard } from "../src/components/TurnView";
@@ -318,7 +318,7 @@ test("a stopped turn without an end says that it was not done", () => {
   hasAll(render(turnProps(EMPTY, live, T0 + 4000, { end: null })), ["Stopped before it was done."]);
 });
 
-test("an agent is a step: its name opens it, and a running one can be stopped and renamed", () => {
+test("the agents of a call are one step, and a click opens their view", () => {
   const live = feed(working(), [
     started("c6", "scout", "2 tasks", ""),
     ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c6", task: "find the loader", started_at: new Date(T0).toISOString() }],
@@ -326,17 +326,29 @@ test("an agent is a step: its name opens it, and a running one can be stopped an
     ["agent_started", { agent: "a2", name: "deps", call_id: "c6", task: "check the packages" }],
     ["agent_ended", { agent: "a2", status: "done" }],
   ], T0 + 2000);
-  const html = render(turnProps(EMPTY, live, T0 + 5000, { onOpenAgent: nothing, onStopAgent: nothing, onRenameAgent: nothing }));
-  hasAll(html, ["repo-scan\nList the files\nrunning", "deps\ncheck the packages\ndone"]);
-  for (const label of ["Open repo-scan", "Stop repo-scan", "Rename repo-scan", "Open deps"]) {
-    assert.ok(html.includes(`aria-label="${label}"`), label);
-  }
-  assert.equal(html.includes('aria-label="Stop deps"'), false);
+  const html = render(turnProps(EMPTY, live, T0 + 5000, { onOpenAgent: nothing }));
+  hasAll(html, ["2 scouts read the code\nrepo-scan, deps\n1 of 2 done"]);
   hasNone(html, ["2 tasks", "tokens"]);
   const ran: string[] = [];
+  probe(AgentCallStep, { agents: live.agents, onOpen: () => ran.push("open") }, (elements) => {
+    call(elements.find((element) => element.type === "button"), "onClick");
+  });
+  assert.deepEqual(ran, ["open"]);
+});
+
+test("in its own view an agent has its name and state, and a running one can be stopped and renamed", () => {
+  const live = feed(working(), [
+    ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c6", task: "find the loader" }],
+    ["tool_started", { agent: "a1", id: "x1", tool: "list_dir", target: ".", description: "List the files" }],
+  ], T0 + 2000);
   const agent = live.agents[0];
   assert.ok(agent !== undefined);
-  probe(AgentStep, { agent, turnRunning: true, onOpen: (id: string) => ran.push(`open ${id}`), onStop: (id: string) => ran.push(`stop ${id}`) }, (elements) => {
+  const ran: string[] = [];
+  const props = { agent, turnRunning: true, onOpen: (id: string) => ran.push(`open ${id}`), onStop: (id: string) => ran.push(`stop ${id}`), onRename: nothing };
+  const html = renderToString(<AgentStep {...props} />);
+  hasAll(html, ["repo-scan\nList the files\nrunning"]);
+  assert.ok(html.includes('aria-label="Rename repo-scan"'));
+  probe(AgentStep, props, (elements) => {
     call(elements.find((element) => element.props["aria-label"] === "Open repo-scan"), "onClick");
     call(elements.find((element) => element.props["aria-label"] === "Stop repo-scan"), "onClick");
   });
