@@ -23,6 +23,9 @@ import (
 )
 
 func UpsertProject(ctx context.Context, mem *memory.Guard, cwd string) *int64 {
+	if cwd == "" {
+		return nil // a chat
+	}
 	root := repo.Root(cwd)
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		return nil
@@ -426,7 +429,7 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 	if sessionID == "" {
 		sessionID = req.ResumeSession
 	}
-	if sessionID == "" {
+	if sessionID == "" && !req.isChat() {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(intent.Answer), req.Text)
 	}
 	if req.UpdateRouting {
@@ -448,7 +451,7 @@ func (r *Runner) answerIdentityTurn(ctx context.Context, req Request, cwd string
 			_ = st.EndSession(endCtx, sessionID, SessionStatus(0))
 		}
 	}
-	if mem.Store() == nil && !mem.InMemory() {
+	if mem.Store() == nil && !mem.InMemory() && !req.isChat() {
 		title := session.AutoTitle(req.Text)
 		_ = memory.SaveLast(memory.LastSession{
 			Profile: r.Profile.Name, CWD: cwd, Title: title,
