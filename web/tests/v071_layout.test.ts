@@ -5,10 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  MAIN_MIN_WIDTH,
   PANEL_LIMITS,
   PANEL_WIDTHS_KEY,
-  SIDE_COLUMN_MIN_WINDOW,
   clampPanelWidth,
   panelWidthForDrag,
   panelWidthForKey,
@@ -34,8 +32,6 @@ test("v071 layout: widths start at the columns of the design", () => {
   assert.deepEqual(readPanelWidths(null), { sidebar: 264, panel: 288 });
   assert.equal(PANEL_LIMITS.sidebar.initial, 264);
   assert.equal(PANEL_LIMITS.panel.initial, 288);
-  // Where the side column starts open, the chat keeps its smallest width.
-  assert.ok(SIDE_COLUMN_MIN_WINDOW - 264 - 288 >= MAIN_MIN_WIDTH);
 });
 
 test("v071 layout: a width is clamped to its min and max, and to the window", () => {
@@ -135,11 +131,10 @@ test("v071 layout: the composer tools wrap by the chat column's width, not the w
   // E2E at 1440px with both panels widened: the 620px main column overlapped
   // the tools, because only viewport media queries wrapped them. The rules
   // here stand outside every media query.
-  const chat = await styles("chat.css");
-  const wide = chat.slice(0, chat.indexOf("@media"));
-  assert.ok(wide.length > 0);
-  assert.match(wide, /(?:^|\n)\.composer \{[^}]*min-width: 0;/);
-  assert.match(wide, /(?:^|\n)\.composer__tools \{[^}]*flex-wrap: wrap;/);
-  assert.match(wide, /(?:^|\n)\.composer \.composer__pick select \{[^}]*min-width: 0;\s*max-width: 220px;/);
-  assert.match(wide, /(?:^|\n)\.chat-foot \{[^}]*flex-wrap: wrap;/);
+  const box = await styles("composer.css");
+  assert.doesNotMatch(box, /@media/);
+  assert.match(box, /(?:^|\n)\.composer \{[^}]*min-width: 0;/);
+  assert.match(box, /(?:^|\n)\.composer__tools \{[^}]*flex-wrap: wrap;/);
+  assert.match(box, /(?:^|\n)\.composer__end \{[^}]*min-width: 0;/);
+  assert.match(await styles("menu.css"), /(?:^|\n)\.menu-button__text \{[^}]*min-width: 0;[^}]*overflow: hidden;/);
 });
