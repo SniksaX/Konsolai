@@ -49,7 +49,8 @@ func PictureMentions(cwd, text string) (string, []llm.Picture, error) {
 	return text, found, failed
 }
 
-// readPicture reports false for a file that is no picture.
+// readPicture reports false for a file that is no picture. What the file says
+// besides the pixels, such as the place of a photo, is not in the result.
 func readPicture(path string) (llm.Picture, bool, error) {
 	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
 		return llm.Picture{}, false, nil
@@ -69,7 +70,7 @@ func readPicture(path string) (llm.Picture, bool, error) {
 		return llm.Picture{}, false, err
 	}
 	data := append(head[:n], rest...)
-	info, err := pictures.Check(filepath.Base(path), data)
+	info, data, err := pictures.New(filepath.Base(path), data)
 	return llm.Picture{Info: info, Data: data}, err == nil, err
 }
 
