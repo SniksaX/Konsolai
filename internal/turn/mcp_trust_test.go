@@ -84,7 +84,7 @@ func (r *toolListRecorder) turnToolLists() [][]string {
 
 func mcpTrustProfile(trust string) config.Config {
 	c := config.Builtin()
-	c.Agents.Enabled = false // not about scouts, and the server counts requests
+	c.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	c.Roles.Fast = ""
 	c.Roles.Embed = ""
 	c.Roles.Rerank = ""
