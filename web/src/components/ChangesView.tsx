@@ -41,6 +41,8 @@ export interface ChangesViewProps {
   /** Opens the undo dialog. Without it there is no undo. */
   readonly onUndo?: () => void;
   readonly onCommit?: () => void;
+  /** Asks to start the app of the last turn. */
+  readonly onStart?: () => void;
   /** Opens the question about the work of a "Keep nothing" again. */
   readonly onBringBack?: () => void;
   /** Why that work could not come back. */
@@ -462,6 +464,7 @@ function ChangesPage({
   undoNote,
   onUndo,
   onCommit,
+  onStart,
   onBringBack,
   bringError,
   onSend,
@@ -777,6 +780,7 @@ function ChangesPage({
             {...(undoNote !== undefined ? { undoNote } : {})}
             {...(onUndo !== undefined && !running ? { onUndo } : {})}
             {...(onCommit !== undefined && !running ? { onCommit } : {})}
+            {...(onStart !== undefined && !running ? { onStart } : {})}
             {...(onBringBack !== undefined && !running ? { onBringBack } : {})}
             {...(bringError !== undefined ? { bringError } : {})}
           />
