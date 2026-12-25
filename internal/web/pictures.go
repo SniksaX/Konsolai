@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,17 +178,16 @@ func roleModel(main, fast, label string) string {
 // readsPictures returns the model of a turn by the name that the user knows. An
 // unknown one passes: the turn itself checks again.
 func (s *Server) readsPictures(selected string) (name string, can bool) {
-	cfg := s.configService().Snapshot()
-	for _, m := range s.modelRows() {
-		if selected == "" || m.Name == selected || m.Model == selected {
-			name = roleModel(cfg.Roles.Main, cfg.Roles.Fast, m.Name)
-			if _, known := cfg.Models[name]; !known {
-				name = m.Model
-			}
-			return name, m.Vision
-		}
+	m, ok := s.modelRow(selected)
+	if !ok {
+		return "", true
 	}
-	return "", true
+	cfg := s.configService().Snapshot()
+	name = cmp.Or(m.Entry, roleModel(cfg.Roles.Main, cfg.Roles.Fast, m.Name))
+	if _, known := cfg.Models[name]; !known {
+		name = m.Model
+	}
+	return name, m.Vision
 }
 
 // picture serves a picture that a message of the session carries.
