@@ -56,16 +56,6 @@ export function IconChat({ size = 16, className }: IconProps): React.ReactElemen
   );
 }
 
-export function IconRoute({ size = 16, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <circle cx="6" cy="18" r="2" />
-      <circle cx="18" cy="6" r="2" />
-      <path d="M8 18h6a4 4 0 0 0 0-8H9a4 4 0 0 1 0-4h7" />
-    </svg>
-  );
-}
-
 export function IconSend({ size = 16, className }: IconProps): React.ReactElement {
   return (
     <svg {...svgProps(size, className)}>
@@ -135,16 +125,6 @@ export function IconFolderOpen({ size = 15, className }: IconProps): React.React
   );
 }
 
-/** IconFolderPlus opens another folder as a workspace. */
-export function IconFolderPlus({ size = 15, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <path d="M3 6h7l2 2h9v11H3z" />
-      <path d="M12 11v5M9.5 13.5h5" />
-    </svg>
-  );
-}
-
 /** IconSidebar shows or hides the sessions sidebar. */
 export function IconSidebar({ size = 15, className }: IconProps): React.ReactElement {
   return (
@@ -198,28 +178,11 @@ export function IconClose({ size = 16, className }: IconProps): React.ReactEleme
   );
 }
 
-export function IconMenu({ size = 16, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <path d="M4 7h16M4 12h16M4 17h16" />
-    </svg>
-  );
-}
-
 export function IconUser({ size = 15, className }: IconProps): React.ReactElement {
   return (
     <svg {...svgProps(size, className)}>
       <circle cx="12" cy="8" r="4" />
       <path d="M4 21a8 8 0 0 1 16 0" />
-    </svg>
-  );
-}
-
-export function IconAssistant({ size = 15, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <rect x="4" y="7" width="16" height="11" rx="3" />
-      <path d="M12 3v4M9 21v-3M15 21v-3M9 12h.01M15 12h.01" />
     </svg>
   );
 }
@@ -277,16 +240,6 @@ export function IconEdit({ size = 15, className }: IconProps): React.ReactElemen
   );
 }
 
-export function IconMore({ size = 16, className }: IconProps): React.ReactElement {
-  return (
-    <svg {...svgProps(size, className)}>
-      <circle cx="12" cy="5" r="1.2" fill="currentColor" />
-      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
-      <circle cx="12" cy="19" r="1.2" fill="currentColor" />
-    </svg>
-  );
-}
-
 export function IconCommand({ size = 15, className }: IconProps): React.ReactElement {
   return (
     <svg {...svgProps(size, className)}>
@@ -313,27 +266,6 @@ export function IconRegenerate({ size = 15, className }: IconProps): React.React
       <path d="M4 4v4h4" />
       <path d="M4 13a8 8 0 0 0 13.7 5.6L20 16" />
       <path d="M20 20v-4h-4" />
-    </svg>
-  );
-}
-
-export function IconGear({ size = 16, className }: { readonly size?: number; readonly className?: string }): React.ReactElement {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="12" cy="12" r="3.2" />
-      <path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4.4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4.4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z" />
     </svg>
   );
 }
