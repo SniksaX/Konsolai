@@ -50,11 +50,11 @@ function liveAgents(): LiveState {
 test("v0.9.0 the lead's chat lists the turn's agents as steps", () => {
   const state = liveAgents();
   const html = renderToString(React.createElement(ChatView, props({ live: state, turnActive: true, agents: state.agents, onOpenAgent: () => undefined, onStopAgent: () => undefined, onRenameAgent: () => undefined })));
-  assert.match(html, /<button[^>]*work-row--opens[^>]*>[\s\S]*>2 scouts read the code<[\s\S]*>repo-scan, deps-check<[\s\S]*>1 of 2 done</);
+  assert.match(html, /<button[^>]*work-row--opens[^>]*>[\s\S]*>2 sub-agents read the code<[\s\S]*>repo-scan, deps-check<[\s\S]*>1 of 2 done</);
   assert.doesNotMatch(html, /1\.5k/, "no tokens in the chat");
   assert.doesNotMatch(html, /style=/, "no inline style under the strict CSP");
   const quiet = renderToString(React.createElement(ChatView, props({ live: createLiveState(NOW) })));
-  assert.doesNotMatch(quiet, /scout/);
+  assert.doesNotMatch(quiet, /scout|sub-agent/);
 });
 
 test("v0.9.0 the Trajectory has an agent filter when events carry an agent", () => {
