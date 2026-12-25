@@ -416,27 +416,56 @@ button.work__header:hover {
 
 /* ---- Copy and Regenerate --------------------------------------------------- */
 
-.answer-footer {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
+/* They stand below the message and always take their place. Pointing at the
+   message, or the focus, only makes them visible. */
+.message-actions {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+  height: 32px;
+  margin-top: 4px;
   opacity: 0;
+  transition: opacity 120ms;
 }
 
-.answer:hover .answer-footer,
-.answer-footer:focus-within,
-.answer-footer--busy {
+.message-actions--message {
+  justify-content: flex-end;
+}
+
+/* The words of the button stand in line with the answer. */
+.message-actions--answer {
+  margin-left: -10px;
+}
+
+.message-block:hover .message-actions,
+.answer:hover .message-actions,
+.message-actions:focus-within,
+.message-actions--busy {
   opacity: 1;
 }
 
-.answer-footer .button {
+.message-action {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
   color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.answer-footer .button:hover:not(:disabled) {
+.message-action:hover:not(:disabled) {
   color: var(--text);
+  background: var(--panel-2);
+}
+
+.message-action:disabled {
+  cursor: default;
 }
 
 /* ---- the end of a turn ----------------------------------------------------- */
@@ -471,13 +500,8 @@ button.work__header:hover {
 @media (hover: none) {
   .work-row .code-copy,
   .work-row__tool,
-  .answer-footer {
+  .message-actions {
     opacity: 1;
-  }
-
-  .answer-footer {
-    position: static;
-    margin: 8px 0 0 -10px;
   }
 }
 
