@@ -1,0 +1,121 @@
+// The words of the message box: its placeholder, the line without a sandbox,
+// the context, and the short line of each choice in its menus.
+import { modelDisplayName } from "./format.ts";
+import type { MenuChoice } from "./menu.ts";
+import type { AgentFlow } from "./home.ts";
+import type { ModelInfo } from "./types.ts";
+
+/**
+ * noSandboxLine is the line above the box. badge is the text of the server for
+ * a machine without the sandbox, empty while the sandbox works.
+ */
+export function noSandboxLine(badge: string): string {
+  if (badge.trim().length === 0) {
+    return "";
+  }
+  return /container/i.test(badge)
+    ? "No sandbox inside this container. Commands reach everything in it, and every one asks."
+    : "No sandbox. Commands run on your machine, and every one asks.";
+}
+
+/** contextPercent is how full the context is, 0 to 100, or null when it is not known. */
+export function contextPercent(context: { readonly used: number; readonly window: number } | null | undefined): number | null {
+  if (context === null || context === undefined || !(context.window > 0) || !(context.used >= 0)) {
+    return null;
+  }
+  return Math.min(100, Math.round((context.used / context.window) * 100));
+}
+
+/** placeholderFor says what the box takes now; a box that cannot send says so. */
+export function placeholderFor(state: { readonly home: boolean; readonly active: boolean; readonly disabled: boolean }): string {
+  if (state.disabled) {
+    return state.active ? "You can write again when this turn ends" : "You cannot write here now";
+  }
+  if (state.active) {
+    return "Add something for the next step";
+  }
+  return state.home ? "Describe it" : "Ask a follow-up";
+}
+
+export const FLOW_NAMES: Readonly<Record<AgentFlow, string>> = { try_first: "Try first", plan_first: "Plan first" };
+
+/**
+ * flowChoices are the entries of the flow menu. Try first needs the sandbox. A
+ * plan is one of the ordinary questions, so nobody sees it when those are skipped.
+ */
+export function flowChoices(noSandbox: boolean, skipsQuestions: boolean): readonly MenuChoice<AgentFlow>[] {
+  return [
+    {
+      value: "try_first",
+      name: FLOW_NAMES.try_first,
+      note: noSandbox ? "Needs the sandbox, and there is none." : "Never stops for a plan. Asks once, at the end.",
+      disabled: noSandbox,
+    },
+    {
+      value: "plan_first",
+      name: FLOW_NAMES.plan_first,
+      note: skipsQuestions
+        ? "Makes a plan first. It does not wait for your yes."
+        : "Always shows the plan before it changes a file.",
+    },
+  ];
+}
+
+/** modelIsUp: the last check reached the model. */
+export function modelIsUp(model: ModelInfo): boolean {
+  return model.status === "up" || model.status === "online";
+}
+
+/** modelState is the state of a model that is not up, in one or two words, else "". */
+export function modelState(model: ModelInfo): string {
+  if (modelIsUp(model)) {
+    return "";
+  }
+  switch (model.status) {
+    case "checking":
+      return "checking";
+    case "degraded":
+      return "degraded";
+    case "offline":
+      return "offline";
+    default:
+      return "status not known";
+  }
+}
+
+/** modelChoices are the entries of the model menu: where a model runs, and its state when it is not up. */
+export function modelChoices(models: readonly ModelInfo[]): readonly MenuChoice<string>[] {
+  return models.map((model) => {
+    const name = modelDisplayName(model);
+    const key = typeof model.name === "string" ? model.name : "";
+    const state = modelState(model);
+    const place = model.remote === true ? "Remote." : "On this machine.";
+    return {
+      value: key,
+      // Two entries of the config can use one model; then the name tells them apart.
+      name: models.some((other) => other !== model && modelDisplayName(other) === name) ? `${name} (${key})` : name,
+      note: state.length > 0 ? `${place} ${state[0]?.toUpperCase()}${state.slice(1)}.` : place,
+    };
+  });
+}
+
+export interface FolderRef {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** The entry that opens the folder picker; no path is empty. */
+export const OTHER_FOLDER = "";
+
+/** So many folders at most; every other one is behind "Open another folder". */
+const FOLDERS_SHOWN = 8;
+
+/** folderChoices are the entries of the folder menu: the chosen one, the recent ones, then another one. */
+export function folderChoices(current: FolderRef | null, recent: readonly FolderRef[]): readonly MenuChoice<string>[] {
+  const known = recent.slice(0, FOLDERS_SHOWN);
+  const folders = current !== null && !known.some((folder) => folder.path === current.path) ? [current, ...known.slice(0, FOLDERS_SHOWN - 1)] : known;
+  return [
+    ...folders.map((folder) => ({ value: folder.path, name: folder.name, note: folder.path })),
+    { value: OTHER_FOLDER, name: "Open another folder", note: "Any folder on this machine." },
+  ];
+}
