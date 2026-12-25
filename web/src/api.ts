@@ -28,6 +28,7 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
+import type { Picture } from "./pictures";
 import { readUndoAnswer } from "./undo";
 import type { UndoAnswer, UndoRequest } from "./undo";
 import { readUsage } from "./usage";
@@ -166,6 +167,13 @@ export interface WebClient {
   undoTurn?(sessionId: string, request?: UndoRequest): Promise<UndoAnswer>;
   /** Opens the question about the work of the last "Keep nothing" again, as a turn. */
   bringBack?(sessionId: string): Promise<TurnCreated>;
+  /** The apps that Konsolai runs for the user. */
+  apps?(): Promise<unknown>;
+  /** Stops an app, or forgets one that ended. */
+  stopApp?(id: string): Promise<void>;
+  appOutput?(id: string): Promise<unknown>;
+  /** Asks to start the app that the last turn built, as a turn. */
+  startApp?(sessionId: string): Promise<TurnCreated>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -211,7 +219,7 @@ export interface WebClient {
   /** R2: an optional older-messages page (before=next_cursor). */
   session(id: string, query?: SessionQuery): Promise<SessionDetail>;
   trajectory(id: string): Promise<TrajectoryResponse>;
-  createTurn(request: TurnRequest): Promise<TurnCreated>;
+  createTurn(request: TurnRequest, pictures?: readonly Picture[]): Promise<TurnCreated>;
   cancelTurn(turnId: string): Promise<void>;
   /** v0.8: stop one read-only scout of a running turn. */
   cancelAgent?(turnId: string, agentId: string): Promise<void>;
@@ -237,6 +245,7 @@ function isErrorCode(value: unknown): value is ApiErrorCode {
     value === "not_found" ||
     value === "bad_request" ||
     value === "conflict" ||
+    value === "no_vision" ||
     value === "internal"
   );
 }
@@ -483,6 +492,22 @@ export class ApiClient implements WebClient {
 
   async bringBack(sessionId: string): Promise<TurnCreated> {
     return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/bring-back`, { method: "POST" });
+  }
+
+  async apps(): Promise<unknown> {
+    return this.request<unknown>("/api/apps");
+  }
+
+  async stopApp(id: string): Promise<void> {
+    await this.requestEmpty(`/api/apps/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  }
+
+  async appOutput(id: string): Promise<unknown> {
+    return this.request<unknown>(`/api/apps/${encodeURIComponent(id)}/output`);
+  }
+
+  async startApp(sessionId: string): Promise<TurnCreated> {
+    return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app`, { method: "POST" });
   }
 
   async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
@@ -764,11 +789,17 @@ export class ApiClient implements WebClient {
     return this.request<TrajectoryResponse>(`/api/sessions/${encodeURIComponent(id)}/trajectory`);
   }
 
-  async createTurn(request: TurnRequest): Promise<TurnCreated> {
-    return this.request<TurnCreated>("/api/turns", {
-      method: "POST",
-      body: JSON.stringify(request),
-    });
+  async createTurn(request: TurnRequest, pictures: readonly Picture[] = []): Promise<TurnCreated> {
+    const json = JSON.stringify(request);
+    if (pictures.length === 0) {
+      return this.request<TurnCreated>("/api/turns", { method: "POST", body: json });
+    }
+    const form = new FormData();
+    form.append("request", json);
+    for (const picture of pictures) {
+      form.append("picture", picture.blob, picture.name);
+    }
+    return this.request<TurnCreated>("/api/turns", { method: "POST", body: form });
   }
 
   async cancelTurn(turnId: string): Promise<void> {
@@ -949,7 +980,8 @@ export class ApiClient implements WebClient {
   private async send(path: string, init?: RequestInit): Promise<Response> {
     const method = init?.method ?? "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (init?.body !== undefined) {
+    // The browser writes the type of a form itself, with its boundary.
+    if (init?.body !== undefined && !(init.body instanceof FormData)) {
       headers["Content-Type"] = "application/json";
     }
     let response: Response;
