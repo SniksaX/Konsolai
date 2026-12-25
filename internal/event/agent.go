@@ -20,6 +20,9 @@ type AgentStarted struct {
 	CallID string `json:"call_id,omitempty"`
 	Task   string `json:"task"`
 	Model  string `json:"model,omitempty"`
+	// Why says for the user why the turn has sub-agents: "On", or "Auto: " and
+	// the size of the project.
+	Why string `json:"why,omitempty"`
 	// Effort is the agent's effort preset (low, medium or max), v0.9.0.
 	Effort    string `json:"effort,omitempty"`
 	StartedAt string `json:"started_at"`
