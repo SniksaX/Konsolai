@@ -442,6 +442,8 @@ test("R7/R8 Sidebar marks running sessions, stops them and drops duplicate foote
   };
   const html = renderToString(
     React.createElement(Sidebar, {
+      side: "code",
+      onSide: () => undefined,
       projects: [project],
       selectedId: "s1",
       search: "",
@@ -1078,6 +1080,8 @@ test("history dialogs render their confirmation content", () => {
 
 test("Sidebar shows session actions and inline rename", () => {
   const props = {
+    side: "code",
+    onSide: () => undefined,
     projects: [
       {
         id: "p1",
@@ -1993,6 +1997,8 @@ test("WEB-24 F6 a new session row appears immediately", () => {
   const projects = mergeOptimisticSession([], optimistic);
   const sidebarHtml = renderToString(
     React.createElement(Sidebar, {
+      side: "code",
+      onSide: () => undefined,
       projects,
       selectedId: null,
       search: "",
@@ -2192,6 +2198,8 @@ test("WEB-27 P6 the sidebar renders project labels, nesting, collapse and drag h
   const beta = `${home}/beta`;
   const html = renderToString(
     React.createElement(Sidebar, {
+      side: "code",
+      onSide: () => undefined,
       projects: [
         {
           id: alpha,
@@ -2614,7 +2622,7 @@ test("WEB-32 A1 a failed turn shows the reason before the answer", () => {
 
 test("WEB-32 A1 the answer has Copy and Regenerate, and no model, tokens or time", () => {
   const html = renderToString(React.createElement(ChatView, workProps()));
-  const footer = /<div class="answer-footer">.*?<\/div>/s.exec(html)?.[0] ?? "";
+  const footer = /<div class="message-actions message-actions--answer">.*?<\/div>/s.exec(html)?.[0] ?? "";
   assert.match(footer, /aria-label="Copy answer"/);
   assert.match(footer, /Regenerate/);
   assert.equal((footer.match(/<button/g) ?? []).length, 2);
@@ -2799,7 +2807,7 @@ test("WEB-33 a finished turn is the steps, the answer and its end, in that order
   const html = renderToString(
     React.createElement(ChatView, workProps({ session: { ...WORK_SESSION, turns: [{ turn: 1, user_seq: 1, started_at: NOW_ISO, duration_ms: 4200 }] } } as never)),
   );
-  const at = ['class="work"', 'class="answer"', 'class="answer-footer"', 'class="turn-end turn-end--changed"'].map((mark) => html.indexOf(mark));
+  const at = ['class="work"', 'class="answer"', 'class="message-actions message-actions--answer"', 'class="turn-end turn-end--changed"'].map((mark) => html.indexOf(mark));
   assert.ok(at.every((place) => place >= 0), String(at));
   assert.deepEqual([...at].sort((a, b) => a - b), at);
   for (const gone of ["Turn summary", "message--summary", "work-summary", "src/new.ts"]) {
@@ -2942,23 +2950,33 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
   // A stored turn: user bubble, then the answer with its buttons.
   assert.deepEqual(turnStructure(storedTurn), [
     "section.turn",
+    "div.message-block",
     "article.message.message--user",
     "div.message__body",
+    "div.message-actions.message-actions--message",
+    "button.message-action",
+    "button.message-action",
+    "svg.regenerate-icon",
     "section.answer",
     "div.answer__body",
     "div.markdown",
     "div.markdown__segment",
-    "div.answer-footer",
-    "button.button.button--ghost.button--small",
-    "button.button.button--ghost.button--small",
+    "div.message-actions.message-actions--answer",
+    "button.message-action",
+    "button.message-action",
     "svg.regenerate-icon",
   ]);
   // The same turn with recorded work adds the line of its steps, before the answer, and its end.
   const workTurn = turnSection(renderChat({ session: workSession }));
   assert.deepEqual(turnStructure(workTurn), [
     "section.turn",
+    "div.message-block",
     "article.message.message--user",
     "div.message__body",
+    "div.message-actions.message-actions--message",
+    "button.message-action",
+    "button.message-action",
+    "svg.regenerate-icon",
     "section.work",
     "button.work__header",
     "svg.chevron",
@@ -2967,9 +2985,9 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "div.answer__body",
     "div.markdown",
     "div.markdown__segment",
-    "div.answer-footer",
-    "button.button.button--ghost.button--small",
-    "button.button.button--ghost.button--small",
+    "div.message-actions.message-actions--answer",
+    "button.message-action",
+    "button.message-action",
     "svg.regenerate-icon",
     "div.turn-end.turn-end--changed",
     "svg.glyph.glyph--dot",
@@ -2977,6 +2995,8 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
   ]);
   assert.deepEqual(turnTexts(workTurn), [
     "Why does the retry fire twice?",
+    "Copy",
+    "Regenerate",
     "1 step",
     "The timer is armed before the outcome is recorded.",
     "Copy",
