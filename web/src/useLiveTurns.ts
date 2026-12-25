@@ -21,6 +21,7 @@ import {
   runningCount,
   sameTurnIds,
   sessionKey,
+  stopIsOver,
   turnById,
   upsertActiveTurn,
   withState,
@@ -64,6 +65,8 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
   const lastFrameAtRef = React.useRef(Date.now());
   const healBusyRef = React.useRef(false);
   const stoppingRef = React.useRef<ReadonlySet<string>>(stoppingIds);
+  // Turn id to the question that was open when Stop was pressed, or "".
+  const askedAtStopRef = React.useRef<Map<string, string>>(new Map());
   // F11: locally terminal turn ids survive a poll snapshot captured before the
   // terminal frame, so a finished turn is never re-attached.
   const terminalTurnIdsRef = React.useRef<Set<string>>(new Set());
@@ -483,12 +486,22 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
     };
   }, [client, activeTurns, probeTurns]);
 
+  // A stopped turn can go on: its last question ends the stopping, not the
+  // answer of the cancel route.
+  React.useEffect(() => {
+    const over = [...stoppingIds].filter((turnId) => stopIsOver(liveBySession[sessionKeyForTurn(turnId)], askedAtStopRef.current.get(turnId) ?? ""));
+    if (over.length > 0) {
+      setStoppingIds((previous) => new Set([...previous].filter((turnId) => !over.includes(turnId))));
+    }
+  }, [liveBySession, stoppingIds, sessionKeyForTurn]);
+
   // Stop one turn by id (used by the top bar, sidebar rows and the chat).
   const stopTurnById = React.useCallback(
     (turnId: string): void => {
       if (client === null || stoppingRef.current.has(turnId)) {
         return;
       }
+      askedAtStopRef.current.set(turnId, liveBySessionRef.current[sessionKeyForTurn(turnId)]?.question?.question_id ?? "");
       setStoppingIds((previous) => new Set(previous).add(turnId));
       void client
         .cancelTurn(turnId)
