@@ -45,35 +45,17 @@ func ExpandMentionsWithConfig(ctx context.Context, cwd, text string, extra []str
 		return text, nil
 	}
 	var atts []Attachment
-	var b strings.Builder
-	i := 0
-	for i < len(text) {
-		if text[i] == '\\' && i+1 < len(text) && text[i+1] == '@' {
-			b.WriteByte('@')
-			i += 2
-			continue
+	rest := replaceMentions(text, func(tok string) (string, bool) {
+		att, ok := loadAttach(ctx, g, cwd, tok, extra, svc)
+		if ok {
+			atts = append(atts, att)
 		}
-		if text[i] == '@' && (i == 0 || isWordBoundary(rune(text[i-1]))) {
-			j := i + 1
-			for j < len(text) && !isTokenEnd(rune(text[j])) {
-				j++
-			}
-			tok := text[i+1 : j]
-			if tok != "" {
-				if att, ok := loadAttach(ctx, g, cwd, tok, extra, svc); ok {
-					atts = append(atts, att)
-					i = j
-					continue
-				}
-			}
-		}
-		b.WriteByte(text[i])
-		i++
-	}
+		return "", ok
+	})
 	if len(atts) == 0 {
 		return text, nil
 	}
-	out := strings.TrimSpace(b.String())
+	out := strings.TrimSpace(strings.ReplaceAll(rest, `\@`, "@"))
 	var blocks strings.Builder
 	blocks.WriteString(out)
 	for _, a := range atts {
@@ -84,6 +66,36 @@ func ExpandMentionsWithConfig(ctx context.Context, cwd, text string, extra []str
 		blocks.WriteString("\n</attached>")
 	}
 	return blocks.String(), atts
+}
+
+// replaceMentions puts another text in the place of each @name that replace
+// takes. A \@ is no mention and stays as it is.
+func replaceMentions(text string, replace func(tok string) (string, bool)) string {
+	var b strings.Builder
+	i := 0
+	for i < len(text) {
+		if strings.HasPrefix(text[i:], `\@`) {
+			b.WriteString(`\@`)
+			i += 2
+			continue
+		}
+		if text[i] == '@' && (i == 0 || isWordBoundary(rune(text[i-1]))) {
+			j := i + 1
+			for j < len(text) && !isTokenEnd(rune(text[j])) {
+				j++
+			}
+			if tok := text[i+1 : j]; tok != "" {
+				if with, ok := replace(tok); ok {
+					b.WriteString(with)
+					i = j
+					continue
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
 }
 
 func isWordBoundary(r rune) bool {
