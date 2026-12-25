@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/SniksaX/Konsolai/internal/config"
+	"github.com/SniksaX/Konsolai/internal/pictures"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
@@ -132,6 +134,8 @@ type Message struct {
 	ToolCallID    string
 	TokenEstimate int
 	CWD           string
+	// Attachments describes the pictures of a user message.
+	Attachments []pictures.Info
 	// CreatedAt is the stored row time. It is set by the load functions and
 	// ignored by AppendMessage (the column defaults to now()).
 	CreatedAt time.Time
@@ -617,10 +621,17 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID string, seq int, m 
 	if m.ToolCallID != "" {
 		toolCallID = &m.ToolCallID
 	}
+	var attachments []byte
+	if len(m.Attachments) > 0 {
+		var err error
+		if attachments, err = json.Marshal(m.Attachments); err != nil {
+			return fmt.Errorf("store: append message: attachments: %w", err)
+		}
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, token_estimate, cwd)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
-		sessionID, seq, m.Role, m.Content, nullableJSON(m.ToolCalls), toolCallID, m.TokenEstimate, m.CWD)
+		INSERT INTO messages (session_id, seq, role, content, tool_calls, tool_call_id, token_estimate, cwd, attachments)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		sessionID, seq, m.Role, m.Content, nullableJSON(m.ToolCalls), toolCallID, m.TokenEstimate, m.CWD, attachments)
 	if err != nil {
 		storeWriteError("messages", "append", err)
 		return fmt.Errorf("store: append message: %w", err)
@@ -676,7 +687,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at, attachments
 		FROM messages WHERE session_id = $1::uuid ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages: %w", err)
@@ -685,7 +696,7 @@ func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]Message, 
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt, &m.Attachments); err != nil {
 			return nil, fmt.Errorf("store: scan message: %w", err)
 		}
 		out = append(out, m)
@@ -708,7 +719,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	ctx, cancel := s.withTimeout(ctx)
 	defer cancel()
 	rows, err := s.pool.Query(ctx, `
-		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at
+		SELECT seq, role, content, tool_calls, COALESCE(tool_call_id, ''), token_estimate, COALESCE(cwd, ''), created_at, attachments
 		FROM messages
 		WHERE session_id = $1::uuid AND ($3 = 0 OR seq < $3)
 		ORDER BY seq DESC
@@ -720,7 +731,7 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 	var desc []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.Seq, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.TokenEstimate, &m.CWD, &m.CreatedAt, &m.Attachments); err != nil {
 			return nil, false, fmt.Errorf("store: scan message: %w", err)
 		}
 		desc = append(desc, m)
@@ -1114,15 +1125,22 @@ func (s *Store) PruneIfDue(ctx context.Context, retentionDays int) error {
 	if retentionDays < 1 {
 		retentionDays = 90
 	}
+	var pruned []string
 	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)`, retentionDays); err != nil {
+		rows, err := tx.Query(ctx, `
+			DELETE FROM sessions WHERE last_activity_at < now() - make_interval(days => $1)
+			RETURNING id::text`, retentionDays)
+		if err == nil {
+			pruned, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		if err != nil {
 			return fmt.Errorf("store: prune sessions: %w", err)
 		}
 		return pruneChunks(ctx, tx, retentionDays)
 	}); err != nil {
 		return err
 	}
+	deletePictures(pruned...)
 	if _, err := s.pool.Exec(ctx, `DELETE FROM web_cache WHERE expires_at < now()`); err != nil {
 		return fmt.Errorf("store: prune web cache: %w", err)
 	}
