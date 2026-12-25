@@ -63,7 +63,7 @@ function folder(more: Partial<NonNullable<Props["folder"]>> = {}): NonNullable<P
 
 test("the box after a turn: flow, effort, context, model, Send, and no native select", () => {
   const html = render({ context: { used: 7_800, window: 128_000 } });
-  assert.deepEqual(row(html), ["How it works: Try first", "Effort: Medium effort", "6 percent of the context is used", "Model: deepseek-flash", "Send"]);
+  assert.deepEqual(row(html), ["Add a picture", "How it works: Try first", "Effort: Medium effort", "6 percent of the context is used", "Model: deepseek-flash", "Send"]);
   assert.match(html, /placeholder="Ask a follow-up"/);
   assert.match(html, />6%</);
   assert.doesNotMatch(html, /<select|composer-line|status-dot|style=/);
@@ -95,7 +95,7 @@ test("without a sandbox one line stands above the box, and the flow is Plan firs
   assert.equal(html.split(line).length, 2, "once");
   assert.ok(html.indexOf(line) < html.indexOf("<textarea"));
   assert.match(html, /<p class="composer-line" role="status">/);
-  assert.equal(row(html)[0], "How it works: Plan first");
+  assert.equal(row(html)[1], "How it works: Plan first");
   assert.match(render({ noSandbox: "container, no inner sandbox" }), /composer-line[\s\S]*inside this container/);
 });
 
@@ -119,14 +119,15 @@ function items(html: string): [string, string, boolean][] {
   ]);
 }
 
-test("the flow menu has two ways and the switch for the ordinary questions", () => {
+test("the flow menu has three ways and the switch for the ordinary questions", () => {
   assert.deepEqual(items(openMenu("How it works")), [
+    ["Auto", "Starts at once. Shows a plan first when the job is big or unclear.", false],
     ["Try first", "Never stops for a plan. Asks once, at the end.", true],
     ["Plan first", "Always shows the plan before it changes a file.", false],
     ["Skip the ordinary questions", "Network, your machine and files that run code still ask.", false],
   ]);
   const skips = openMenu("How it works", { approvalMode: "all_safe" });
-  assert.equal(items(skips)[2]?.[2], true);
+  assert.equal(items(skips)[3]?.[2], true);
   assert.match(skips, /aria-label="How it works: Try first, ordinary questions are skipped"/);
   // The questions of a running turn do not change under it.
   assert.match(openMenu("How it works", { active: true, disabled: true }), /role="menuitemcheckbox"[^>]*aria-disabled="true"/);
@@ -191,7 +192,7 @@ test("the switch stays when the server does not say the flow", () => {
 
 test("on Home the folder is the first menu: the recent ones, then another folder", () => {
   const html = render({ folder: folder({ current: FOLDERS[0]! }) });
-  assert.equal(row(html)[0], "Folder: slug-demo");
+  assert.equal(row(html)[1], "Folder: slug-demo");
   assert.match(html, /placeholder="Describe it"/);
   assert.deepEqual(items(openMenu("Folder", { folder: folder({ current: FOLDERS[0]! }) })), [
     ["slug-demo", "/work/slug-demo", true],
