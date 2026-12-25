@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/mcp"
 	"github.com/SniksaX/Konsolai/internal/memory"
+	"github.com/SniksaX/Konsolai/internal/scout"
 	"github.com/SniksaX/Konsolai/internal/testsupport"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -338,5 +340,24 @@ func TestWebStarterAsksThePageForAPrivateMCPServer(t *testing.T) {
 	}
 	if caller.lists == 0 {
 		t.Fatal("the private server was never listed after the page allowed it")
+	}
+}
+
+// The page's choice for the session wins over agents.mode.
+func TestWebStarterSubAgentsOfTheTurn(t *testing.T) {
+	t.Cleanup(func() { config.SetRuntime(nil) })
+	for choice, want := range map[string]bool{"": false, "on": true, "auto": false} {
+		client, model, endpoint := testsupport.NewProvider(t, webStarterLookupDecision, testsupport.FinishCall())
+		client.PinContext(32768)
+		prof := config.Builtin()
+		prof.SetMain(endpoint, "test", false)
+		prof.Agents.Mode = config.AgentsOff
+		_, start := newWebStarter(WebStarterOptions{Profile: prof, Client: client, Mem: memory.NewGuard(nil, nil),
+			Runtime: corestate.New(corestate.Options{}), CWD: t.TempDir()})
+		start(context.Background(), web.TurnRequest{Text: "look around", Intent: "lookup", SubAgents: choice}, &testsupport.RecordingSink{}, testsupport.NewScriptedInteractor())
+		calls := model.ChatRequests()
+		if len(calls) == 0 || strings.Contains(calls[len(calls)-1][0].Content, scout.UseRule) != want {
+			t.Errorf("choice %q: offered is not %v (%d calls)", choice, want, len(calls))
+		}
 	}
 }
