@@ -64,7 +64,10 @@ func startTwoModelServer(t *testing.T, remoteSecond bool, mainReplies, secondRep
 			return app.WebStarter(app.WebStarterOptions{
 				Profile: profile, Client: client, Mem: memory.NewGuard(nil, nil),
 				Runtime: runtime, Version: "test", CWD: projectDir,
-				ModelClient: func(name string) (*llm.Client, error) {
+				ModelClient: func(_ config.Profile, name string, _ bool) (*llm.Client, error) {
+					if name == "main" || name == "default" {
+						return client, nil
+					}
 					if name == "second" {
 						return secondClient, nil
 					}
