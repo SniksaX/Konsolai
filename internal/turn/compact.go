@@ -139,7 +139,7 @@ func CompactMessages(ctx context.Context, client *llm.Client, msgs []llm.Message
 		if m.Role == llm.RoleSystem && !llm.IsOutcome(m) {
 			continue
 		}
-		fmt.Fprintf(&b, "%s: %s\n", m.Role, m.Content)
+		fmt.Fprintf(&b, "%s: %s\n", m.Role, m.Text())
 	}
 	out, _, err := client.Complete(ctx, []llm.Message{
 		{Role: llm.RoleSystem, Content: compactPrompt},
