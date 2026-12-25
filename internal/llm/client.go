@@ -40,6 +40,8 @@ type Message struct {
 	// ReasoningContent is the provider's thinking text. DeepSeek requires it
 	// to be sent back while a request carries tools, and only then.
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// Pictures belong to a user message. A request carries them in its content.
+	Pictures []Picture `json:"pictures,omitempty"`
 }
 
 type ToolSpec struct {
@@ -127,6 +129,7 @@ type Client struct {
 	reasoningHeadroom  int
 	reasoningKnown     bool
 	reasoningEffort    string
+	vision             bool
 	// hookMu guards the optional per-turn hooks (pre-request policy, usage
 	// observer) and the last reasoning fallback note. The web frontend shares
 	// one client across concurrent turns, and each turn installs its own hooks.
@@ -360,6 +363,7 @@ func (c *Client) Child() *Client {
 	profile, traceModel := c.traceIdentity()
 	rateWait, onRateLimit := c.rateLimitHandlers()
 	child := &Client{
+		vision:             c.ReadsPictures(),
 		baseURL:            c.baseURL,
 		model:              model,
 		modelName:          c.modelName,
@@ -702,7 +706,7 @@ func ToolsSchemaChars(tools []ToolSpec) int {
 
 func (c *Client) EstimatePromptTokens(msgs []Message, tools []ToolSpec) int {
 	ratio := c.TokensPerChar()
-	return int(float64(MessageChars(msgs))*ratio + float64(ToolsSchemaChars(tools))*ratio)
+	return int(float64(MessageChars(msgs))*ratio+float64(ToolsSchemaChars(tools))*ratio) + c.pictureTokens(msgs)
 }
 
 // CallInfo is one chat completion attempt. ModelMS is the wall time of that attempt.
@@ -788,8 +792,8 @@ func (c *Client) observeCall(usage Usage, d time.Duration) {
 
 func (c *Client) observePrompt(msgs []Message, usage Usage) {
 	chars := MessageChars(msgs)
-	if usage.PromptTokens <= 0 || chars <= 0 {
-		return
+	if usage.PromptTokens <= 0 || chars <= 0 || c.pictureTokens(msgs) > 0 {
+		return // with pictures the count says nothing about the text
 	}
 	observed := float64(usage.PromptTokens) / float64(chars)
 	c.mu.Lock()
@@ -1219,7 +1223,7 @@ func payloadMessages(msgs []Message, withTools bool) []Message {
 func (c *Client) chatPayload(r chatRequest) map[string]any {
 	m := map[string]any{
 		"model":    r.Model,
-		"messages": r.Messages,
+		"messages": wireMessages(r.Messages, c.ReadsPictures()),
 		"stream":   r.Stream,
 	}
 	if c.sendTemperature {
@@ -1811,13 +1815,13 @@ func decodeJSONCompletion(r io.Reader, opts ChatOptions, ratio float64) (Message
 		return Message{}, Usage{}, fmt.Errorf("llm: decode completion: %w", err)
 	}
 	if body.Error != nil {
-		return Message{}, Usage{}, fmt.Errorf("llm: server error: %s", body.Error.Message)
+		return Message{}, Usage{}, fmt.Errorf("llm: server error: %s", withoutPictures(body.Error.Message))
 	}
 	if len(body.Choices) == 0 {
 		return Message{}, Usage{}, errors.New("llm: no choices")
 	}
 	msg := body.Choices[0].Message
-	msg.Role = RoleAssistant
+	msg.Role, msg.Pictures = RoleAssistant, nil
 	usage := usageOf(body.Usage)
 	// Reasoning is trace-only: it counts in think tokens and never becomes the
 	// answer, which keeps a DeepSeek reasoning_content reply readable.
@@ -1881,7 +1885,7 @@ func readSSE(parent, reqCtx context.Context, r io.Reader, opts ChatOptions, onDe
 			return Message{}, Usage{}, fmt.Errorf("llm: decode chunk: %w", err)
 		}
 		if chunk.Error != nil {
-			return Message{}, Usage{}, fmt.Errorf("llm: server error: %s", chunk.Error.Message)
+			return Message{}, Usage{}, fmt.Errorf("llm: server error: %s", withoutPictures(chunk.Error.Message))
 		}
 		if chunk.Usage != nil {
 			acc.usage = usageOf(chunk.Usage)
@@ -2114,7 +2118,7 @@ func httpErrorKey(resp *http.Response, key string) error {
 		body = strings.ReplaceAll(body, "Bearer "+key, "Bearer [REDACTED]")
 		body = strings.ReplaceAll(body, key, "[REDACTED]")
 	}
-	he := &HTTPError{Status: resp.StatusCode, Body: body}
+	he := &HTTPError{Status: resp.StatusCode, Body: withoutPictures(body)}
 	if v := strings.TrimSpace(resp.Header.Get("Retry-After")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			he.RetryAfter = n
