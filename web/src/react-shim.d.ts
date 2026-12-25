@@ -50,6 +50,9 @@ declare module "react" {
     readonly target: T;
     readonly currentTarget: T;
     readonly button: number;
+    readonly metaKey: boolean;
+    readonly ctrlKey: boolean;
+    readonly shiftKey: boolean;
     preventDefault(): void;
     stopPropagation(): void;
   }
