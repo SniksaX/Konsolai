@@ -440,6 +440,8 @@ export interface ModelFieldDraft {
   readonly price_in: string;
   readonly price_cached: string;
   readonly price_out: string;
+  /** undefined: not set. */
+  readonly vision: boolean | undefined;
 }
 
 /** modelFieldDraft builds the editable model draft of one card. */
@@ -451,6 +453,7 @@ export function modelFieldDraft(model: Partial<ConfigModel> | null | undefined):
     price_in: price(model?.price_in),
     price_cached: price(model?.price_cached),
     price_out: price(model?.price_out),
+    vision: model?.vision,
   };
 }
 
@@ -474,6 +477,7 @@ export function modelFromDraft(model: ConfigModel, draft: ModelFieldDraft): Conf
     price_in: price(draft.price_in, model.price_in, model.price_in === undefined ? undefined : 0),
     price_cached: price(draft.price_cached, model.price_cached, undefined),
     price_out: price(draft.price_out, model.price_out, model.price_out === undefined ? undefined : 0),
+    vision: draft.vision,
   };
 }
 
