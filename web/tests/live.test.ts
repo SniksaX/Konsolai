@@ -1029,3 +1029,41 @@ test("WEB-33 C turn_ended duration and summed tokens reach the live outcome", ()
   assert.equal(old.outcome?.durationMs, undefined);
   assert.equal(old.outcome?.promptTokens, undefined);
 });
+
+// --- a stop by the user, and work that comes back ---
+
+const STOPPED = {
+  question_id: "stop-1", kind: "keep_files", title: "You stopped it. What about the work so far?", detail: "",
+  choices: [{ label: "Go on", decision: "continue" }, { label: "Keep anyway", decision: "approve" }, { label: "No", decision: "reject" }],
+  review: { by_user: true, added: 1, removed: 0, packages: 0, files: [{ path: "a.js", kind: "changed", added: 1, removed: 0 }] },
+};
+
+test("after a stop the last question comes in the same turn, and Go on goes on in it", () => {
+  let state = beginTurn("s1", NOW);
+  const next = (type: string, data: unknown): void => {
+    state = reduceLive(state, frame(type, data), { now: NOW });
+  };
+  next("turn_started", { session: "s1" });
+  next("tool_started", { id: "c1", tool: "run_shell", target: "ls" });
+  next("tool_finished", { id: "c1", ok: true, exit_code: 0 });
+  next("question", questionA("open"));
+  next("question", STOPPED);
+  assert.equal(state.question?.question_id, "stop-1", "it takes the place of the question that was open");
+  assert.equal(state.review?.question.review?.by_user, true);
+  assert.notEqual(state.turn, null);
+  next("text_delta", { text: "I will now wri" });
+  state = recordAnswer(state, state.question as never, "go on", NOW, "continue");
+  assert.notEqual(state.turn, null);
+  assert.equal(state.question, null);
+  assert.equal(state.streamText, "", "half a sentence is not the start of the answer");
+  assert.deepEqual(state.narration, [{ text: "I will now wri", beforeRow: 1 }]);
+  assert.equal(state.activity.length, 1, "the steps stay");
+  next("text_delta", { text: "Done." });
+  assert.equal(state.streamText, "Done.");
+});
+
+test("a last question that only the snapshot has is the last question too", () => {
+  const active = { turn_id: "t1", session_id: "s1", started_at: new Date(NOW).toISOString(), pending_question: STOPPED, last_event_id: 3 };
+  const state = healPendingQuestion(attachActiveTurn({ ...active, pending_question: null } as never, NOW), active);
+  assert.equal(state.review?.question.question_id, "stop-1");
+});
