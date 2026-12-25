@@ -771,6 +771,13 @@ type actionJSON struct {
 	// Cwd is the working folder a shell call named (v0.8.3), relative to the
 	// workspace; absent for the workspace root and for other tools.
 	Cwd string `json:"cwd,omitempty"`
+	// Place is where a shell command ran: sealed, network or host; absent when
+	// it was not recorded.
+	Place string `json:"place,omitempty"`
+	// Added and Removed are the lines of exactly this edit; absent when they are
+	// not known.
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
 }
 
 type fileChangeJSON struct {
@@ -858,6 +865,11 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	}
 	if folder := sessionFolder(sess.CWD); folder != "" {
 		detail["folder"] = folder
+	}
+	if branch, known := gitBranch(sess.CWD); branch != "" {
+		detail["branch"] = branch
+	} else if known {
+		detail["branch"] = nil // no git repository
 	}
 	// Group 4: the additive agent task board is present only for a session
 	// that actually spawned agents, so old session details (and the frozen
