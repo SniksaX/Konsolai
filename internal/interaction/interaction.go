@@ -461,6 +461,34 @@ func RemoteQuestion(host string, pictures bool) Question {
 	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
+// Who of a session wants to send something to a remote model.
+const (
+	RemoteMain   = "main"
+	RemoteFast   = "fast"
+	RemoteAgents = "agents"
+)
+
+// SessionRemoteQuestion asks before something of a session that runs on this
+// machine goes to a remote model.
+func SessionRemoteQuestion(who, model, host string, pictures bool) Question {
+	what := "with the file contents and command output in it"
+	if pictures {
+		what = "with the pictures, file contents and command output in it"
+	}
+	q := Question{Kind: RemoteConfirm, Choices: yesNoChoices(), Default: ChoiceNo,
+		Title:  fmt.Sprintf("Send this session to %s at %s?", model, host),
+		Detail: "Until now it ran on this machine. The whole conversation goes there, " + what + "."}
+	switch who {
+	case RemoteFast:
+		q.Title = fmt.Sprintf("Send your messages to the fast model %s at %s?", model, host)
+		q.Detail = "This session runs on this machine. The fast model decides how to handle a message. With a no, the model of this session does that too."
+	case RemoteAgents:
+		q.Title = fmt.Sprintf("Let sub-agents send files to %s at %s?", model, host)
+		q.Detail = "This session runs on this machine, and its sub-agents use a remote model. With a no, it works without sub-agents."
+	}
+	return q
+}
+
 // SearchQuestion asks before the first web search with a provider. host is who
 // gets the words.
 func SearchQuestion(provider, host string) Question {
