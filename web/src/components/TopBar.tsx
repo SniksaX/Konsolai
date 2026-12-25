@@ -6,7 +6,7 @@ import { RunningIndicator } from "./RunningIndicator";
 import { AgentPopover } from "./AgentsSection";
 import type { AgentPopoverGroup } from "./AgentsSection";
 import type { AgentTaskRow } from "../tasks";
-import { IconChat, IconChevron, IconDiff, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconRoute, IconStop } from "../icons";
+import { IconChevron, IconGear, IconInfo, IconMenu, IconMore, IconPlus, IconStop } from "../icons";
 import { menuKeyAction, SETTINGS_MENU_LABEL } from "../layout";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
@@ -14,6 +14,10 @@ export type ViewTab = "chat" | "trajectory" | "changes";
 export type StreamState = "connecting" | "live" | "idle" | "reconnecting" | "offline";
 
 export interface TopBarProps {
+  /** The folder of the session, its full path, and how many files the Changes tab lists. */
+  readonly folder?: string;
+  readonly folderPath?: string;
+  readonly changeCount?: number;
   readonly bootstrap: Bootstrap;
   readonly session: SessionDetail | null;
   readonly tab: ViewTab;
@@ -93,6 +97,9 @@ export function TopBar({
   onStopAgent,
   onRenameAgent,
   initialAgentsOpen = false,
+  folder = "",
+  folderPath = "",
+  changeCount = 0,
 }: TopBarProps): React.ReactElement {
   const [agentsOpen, setAgentsOpen] = React.useState(initialAgentsOpen === true);
   const agentsBox = React.useRef<HTMLDivElement | null>(null);
@@ -128,12 +135,11 @@ export function TopBar({
   const tabs: readonly {
     readonly id: ViewTab;
     readonly label: string;
-    readonly icon: React.ReactElement;
     readonly disabled: boolean;
   }[] = [
-    { id: "chat", label: "Chat", icon: <IconChat />, disabled: false },
-    { id: "trajectory", label: "Trajectory", icon: <IconRoute />, disabled: !trajectoryEnabled },
-    { id: "changes", label: "Changes", icon: <IconDiff />, disabled: !changesEnabled },
+    { id: "chat", label: "Chat", disabled: false },
+    { id: "changes", label: "Changes", disabled: !changesEnabled },
+    { id: "trajectory", label: "Trajectory", disabled: !trajectoryEnabled },
   ];
   const enabledTabs = tabs.filter((item) => !item.disabled);
   const cycleTab = (direction: 1 | -1): void => {
@@ -164,6 +170,11 @@ export function TopBar({
         <div className="topbar__title">
           <div className="topbar__heading">
             <h1>{title}</h1>
+            {folder.length > 0 ? (
+              <span className="topbar__folder" title={folderPath}>
+                {folder}
+              </span>
+            ) : null}
             {status !== null ? (
               <span className={cx("badge", waitingForAnswer ? "badge--warn" : "badge--active")} data-status={status}>
                 <span className="pulse-dot" aria-hidden="true" /> {status}
@@ -249,37 +260,6 @@ export function TopBar({
           </span>
         ) : null}
 
-        <div className="tabs" role="tablist" aria-label="Session views">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              id={`tab-${item.id}`}
-              type="button"
-              role="tab"
-              className={cx("tab", tab === item.id && "tab--active")}
-              aria-selected={tab === item.id}
-              aria-controls={`panel-${item.id}`}
-              tabIndex={tab === item.id ? 0 : -1}
-              disabled={item.disabled}
-              onClick={() => {
-                onTab(item.id);
-              }}
-              onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
-                if (event.key === "ArrowRight") {
-                  event.preventDefault();
-                  cycleTab(1);
-                } else if (event.key === "ArrowLeft") {
-                  event.preventDefault();
-                  cycleTab(-1);
-                }
-              }}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-
         {runningViews.length > 0 && onTogglePanel !== undefined ? (
           <RunningIndicator views={runningViews} open={panelOpen} onToggle={onTogglePanel} />
         ) : null}
@@ -300,7 +280,7 @@ export function TopBar({
         {turnActive && onStop !== undefined ? (
           <button
             type="button"
-            className="button button--danger button--small topbar__stop"
+            className="button button--small topbar__stop"
             onClick={onStop}
             disabled={stopping}
             aria-busy={stopping}
@@ -362,6 +342,36 @@ export function TopBar({
         <button type="button" className="icon-button topbar__new" onClick={onNewSession} aria-label="New session" title="New session (⌘N)">
           <IconPlus />
         </button>
+        <div className="tabs" role="tablist" aria-label="Session views">
+          {tabs.map((item) => (
+            <button
+              key={item.id}
+              id={`tab-${item.id}`}
+              type="button"
+              role="tab"
+              className={cx("tab", tab === item.id && "tab--active")}
+              aria-selected={tab === item.id}
+              aria-controls={`panel-${item.id}`}
+              tabIndex={tab === item.id ? 0 : -1}
+              disabled={item.disabled}
+              onClick={() => {
+                onTab(item.id);
+              }}
+              onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
+                if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  cycleTab(1);
+                } else if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  cycleTab(-1);
+                }
+              }}
+            >
+              <span>{item.label}</span>
+              {item.id === "changes" && changeCount > 0 ? <span className="tab__count">{changeCount}</span> : null}
+            </button>
+          ))}
+        </div>
       </div>
     </header>
   );
