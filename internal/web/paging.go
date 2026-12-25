@@ -11,6 +11,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -304,6 +305,46 @@ type turnStatsJSON struct {
 	// (v0.8.3). Both absent when no call recorded a generation time.
 	GenerationMS     int64 `json:"generation_ms,omitempty"`
 	GenerationTokens int   `json:"generation_tokens,omitempty"`
+	// Flow says how an act or build turn ended. Absent when no row of it was
+	// loaded.
+	Flow *turnFlowJSON `json:"flow,omitempty"`
+}
+
+// turnFlowJSON is the stored row of store.FlowTool. Kept and Check are set for
+// a try-first turn only.
+type turnFlowJSON struct {
+	Flow    string `json:"flow"`
+	Outcome string `json:"outcome"`
+	Kept    *int   `json:"kept,omitempty"`
+	Check   string `json:"check,omitempty"`
+	Steps   int    `json:"steps"`
+	// Undone says that files were kept and none of the changes is left.
+	Undone bool `json:"undone,omitempty"`
+}
+
+// addTurnFlows gives each turn the flow row recorded before the next user
+// message. before is the bound of an older page: a later row may belong to a
+// turn that is not on it. cut says that rows are missing in changes, so that
+// nothing can be called undone.
+func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, changes []store.FileChangeRow, cut bool) {
+	for i := range turns {
+		from, to := turns[i].UserSeq, before
+		if i+1 < len(turns) {
+			to = turns[i+1].UserSeq
+		}
+		for _, a := range acts {
+			if a.Tool != store.FlowTool || a.Seq <= from || to > 0 && a.Seq >= to {
+				continue
+			}
+			var flow turnFlowJSON
+			if json.Unmarshal(a.Args, &flow) != nil || flow.Flow == "" {
+				continue
+			}
+			left := slices.ContainsFunc(changes, func(c store.FileChangeRow) bool { return c.Seq > from && c.Seq < a.Seq })
+			flow.Undone = flow.Outcome == "kept" && flow.Kept != nil && *flow.Kept > 0 && !left && !cut
+			turns[i].Flow = &flow
+		}
+	}
 }
 
 // turnStatsForSession builds the per-turn footer blocks of the loaded message
@@ -390,6 +431,9 @@ func turnStatsList(msgs []store.Message, firstOrdinal int, calls []store.LLMCall
 		for _, message := range msgs[b.index+1:] {
 			if b.to != 0 && message.Seq >= b.to {
 				break
+			}
+			if isUndoNote(message) {
+				continue // written later, when the turn was over
 			}
 			span(message.CreatedAt, 0)
 		}
