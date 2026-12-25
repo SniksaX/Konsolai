@@ -93,7 +93,8 @@ func (s *Store) DeleteSessionHistory(ctx context.Context, profile, id string) (H
 // ClearSessionHistory removes every session in one history scope and returns
 // the removed row counts. The scope is the same rule the session list uses:
 // all sessions of the profile when all is true; otherwise the sessions of
-// projectID when it is set, else the sessions whose cwd equals cwd.
+// projectID when it is set, else the sessions whose cwd equals cwd. A chat is
+// only in the scope of all.
 //
 // Facts are kept unless includeFacts is true:
 //   - scope "project": the project_facts rows of projectID are deleted; the
@@ -125,7 +126,7 @@ func (s *Store) ClearSessionHistory(ctx context.Context, profile string, project
 	default:
 		rows, err = tx.Query(ctx, `
 			SELECT id::text, project_id FROM sessions
-			WHERE profile = $1 AND cwd = $2
+			WHERE profile = $1 AND cwd = $2 AND kind <> 'chat'
 			FOR UPDATE`, profile, cwd)
 	}
 	if err != nil {
