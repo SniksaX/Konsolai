@@ -134,26 +134,6 @@ export function escAction(state: EscState): EscAction {
   return "none";
 }
 
-// ---- WEB-28 Q17: chat auto-scroll stickiness ------------------------------
-
-/**
- * shouldStickToBottom is true when the view is within `threshold` px of the
- * real bottom (or cannot scroll at all). ChatView only auto-scrolls on new
- * deltas when this was true before the update; sending always re-sticks.
- */
-export function shouldStickToBottom(
-  scrollTop: number,
-  clientHeight: number,
-  scrollHeight: number,
-  threshold = 80,
-): boolean {
-  if (![scrollTop, clientHeight, scrollHeight, threshold].every((value) => Number.isFinite(value))) {
-    return false;
-  }
-  const max = Math.max(0, scrollHeight - clientHeight);
-  return max - scrollTop <= threshold;
-}
-
 // ---- 0.7.1 A13: resizable sidebar and Details panel ------------------------
 
 export type PanelSide = "sidebar" | "panel";
