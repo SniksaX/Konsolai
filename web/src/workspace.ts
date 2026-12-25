@@ -3,6 +3,10 @@
 import type { FsEntry, FsListResponse, ProjectGroup, SessionSummary, WorkspaceInfo, WorkspacesResponse } from "./types.ts";
 import { isRecord, readArray, readBool, readNumber, readText, readTrimmed } from "./read.ts";
 
+function readSessions(value: unknown): readonly SessionSummary[] {
+  return readArray(value).map(readSessionSummary).filter((session): session is SessionSummary => session !== null);
+}
+
 function readSessionSummary(value: unknown): SessionSummary | null {
   const record = isRecord(value) ? value : null;
   if (record === null) {
@@ -16,6 +20,7 @@ function readSessionSummary(value: unknown): SessionSummary | null {
   const sessionStatus = status === "active" || status === "failed" ? status : "finished";
   return {
     id,
+    ...(record["kind"] === "chat" ? { kind: "chat" as const } : {}),
     title: readText(record["title"]),
     status: sessionStatus,
     age_ms: readNumber(record["age_ms"]),
@@ -38,13 +43,6 @@ export function readWorkspace(value: unknown): WorkspaceInfo | null {
   if (path.length === 0) {
     return null;
   }
-  const sessions: SessionSummary[] = [];
-  for (const raw of readArray(record["sessions"])) {
-    const session = readSessionSummary(raw);
-    if (session !== null) {
-      sessions.push(session);
-    }
-  }
   const id = readTrimmed(record["id"]);
   return {
     ...(id.length > 0 ? { id } : {}),
@@ -52,7 +50,7 @@ export function readWorkspace(value: unknown): WorkspaceInfo | null {
     name: readTrimmed(record["name"]) || basename(path),
     last_activity: readText(record["last_activity"]),
     current: readBool(record["current"]) === true,
-    sessions,
+    sessions: readSessions(record["sessions"]),
   };
 }
 
@@ -74,6 +72,7 @@ export function readWorkspaces(value: unknown): WorkspacesResponse | null {
   return {
     current: current.length > 0 ? current : (workspaces[0]?.path ?? ""),
     workspaces,
+    ...(record !== null && Array.isArray(record["chats"]) ? { chats: readSessions(record["chats"]) } : {}),
   };
 }
 
@@ -129,7 +128,29 @@ export function mergeOpenedFolders(
     .map((path) => ({ path, name: basename(path), last_activity: "", current: false, sessions: [] }));
   const current = chosen !== null && chosen.length > 0 ? chosen : (response?.current ?? opened[0] ?? "");
   const workspaces = [...added, ...listed].map((workspace) => ({ ...workspace, current: workspace.path === current }));
-  return { current, workspaces };
+  return { current, workspaces, ...(response?.chats !== undefined ? { chats: response.chats } : {}) };
+}
+
+/** chatsGroup is the one group of the chats: it has no folder, so nothing can start in it. */
+export function chatsGroup(sessions: readonly SessionSummary[]): ProjectGroup {
+  return { id: "chats", name: "Chats", chats: true, sessions };
+}
+
+/** withChats takes the chats out of the groups of GET /api/sessions and puts them first, as one group. */
+export function withChats(projects: readonly ProjectGroup[]): readonly ProjectGroup[] {
+  const isChat = (session: SessionSummary | null): boolean => session?.kind === "chat";
+  const chats = projects.flatMap((project) => (Array.isArray(project?.sessions) ? project.sessions.filter(isChat) : []));
+  if (chats.length === 0) {
+    return projects;
+  }
+  const others = projects.flatMap((project) => {
+    if (!Array.isArray(project?.sessions) || !project.sessions.some(isChat)) {
+      return [project];
+    }
+    const sessions = project.sessions.filter((session) => !isChat(session));
+    return sessions.length > 0 ? [{ ...project, sessions }] : [];
+  });
+  return [chatsGroup(chats), ...others];
 }
 
 /** workspacesToProjects reuses the sidebar project/session list grouping. */
@@ -137,13 +158,17 @@ export function workspacesToProjects(response: WorkspacesResponse | null): reado
   if (response === null) {
     return [];
   }
-  return response.workspaces.map((workspace) => ({
-    id: workspace.path,
-    name: workspace.name.length > 0 ? workspace.name : basename(workspace.path),
-    sessions: workspace.sessions,
-    workspace: workspace.path,
-    ...(workspace.id !== undefined ? { workspaceId: workspace.id } : {}),
-  }));
+  const chats = response.chats ?? [];
+  return [
+    ...(chats.length > 0 ? [chatsGroup(chats)] : []),
+    ...response.workspaces.map((workspace) => ({
+      id: workspace.path,
+      name: workspace.name.length > 0 ? workspace.name : basename(workspace.path),
+      sessions: workspace.sessions,
+      workspace: workspace.path,
+      ...(workspace.id !== undefined ? { workspaceId: workspace.id } : {}),
+    })),
+  ];
 }
 
 /**
