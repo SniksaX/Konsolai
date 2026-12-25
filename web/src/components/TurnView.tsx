@@ -10,7 +10,7 @@ import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
 import type { LiveAgent } from "../agents";
 import type { TodoView } from "../todo";
-import { AgentStep } from "./AgentsSection";
+import { AgentCallStep, AgentStep } from "./AgentsSection";
 import { TodoPanel } from "./TodoPanel";
 import { EndLine } from "./EndLine";
 import { ShownPlanLine, StoppedPlan } from "./ShownPlan";
@@ -138,6 +138,9 @@ export function AnswerFooter({
     </div>
   );
 }
+
+/** Opens the view of one agent, or with all the view of every agent of its call. */
+export type OpenAgent = (agentId: string, all?: boolean) => void;
 
 type OpenFile = (path: string, lineStart: number | null, lineEnd: number | null) => void;
 
@@ -378,17 +381,14 @@ export interface WorkCardProps {
   /** The text of the answer comes in, so nothing else runs. */
   readonly answering?: boolean;
   readonly notes?: readonly string[];
-  /** The agents of this turn, each one a step. */
+  /** The agents of this turn: those of one call are one step. */
   readonly agents?: readonly LiveAgent[];
-  readonly turnRunning?: boolean;
   /** The approved plan, while the turn works on it. */
   readonly todo?: TodoView | null | undefined;
   /** The decided plan and answered questions, over the steps. */
   readonly leading?: React.ReactNode;
   readonly onOpenFile?: OpenFile | undefined;
-  readonly onOpenAgent?: ((agentId: string) => void) | undefined;
-  readonly onStopAgent?: ((agentId: string) => void) | undefined;
-  readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
+  readonly onOpenAgent?: OpenAgent | undefined;
   readonly defaultOpen?: boolean;
 }
 
@@ -405,13 +405,10 @@ export function WorkCard({
   answering = false,
   notes = [],
   agents = [],
-  turnRunning = false,
   todo = null,
   leading,
   onOpenFile,
   onOpenAgent,
-  onStopAgent,
-  onRenameAgent,
   defaultOpen = false,
 }: WorkCardProps): React.ReactElement | null {
   const [open, setOpen] = React.useState(defaultOpen);
@@ -471,7 +468,7 @@ export function WorkCard({
             <ul className="work__row-list">
               {items.map((item) =>
                 isAgentItem(item) ? (
-                  <AgentStep key={item.id} agent={item.agent} turnRunning={turnRunning} onOpen={onOpenAgent} onStop={onStopAgent} onRename={onRenameAgent} />
+                  <AgentCallStep key={item.id} agents={item.agents} onOpen={onOpenAgent === undefined ? undefined : () => { onOpenAgent(item.agents[0]?.id ?? "", true); }} />
                 ) : isWorkGroup(item) ? (
                   <WorkGroupLine key={item.id} group={item} noSandbox={noSandbox} onOpenFile={onOpenFile} onOpened={onOpened} />
                 ) : (
@@ -567,6 +564,8 @@ export interface TurnViewProps {
   readonly turn: LeadTurn;
   readonly index: number;
   readonly agents: readonly LiveAgent[];
+  /** The agent that this turn belongs to, said over its first turn in its own view. */
+  readonly agent?: { readonly run: LiveAgent; readonly turnRunning: boolean } | undefined;
   readonly hasOlder: boolean;
   readonly approvalMode: ApprovalPolicy;
   /** This machine has no sandbox, so every command runs on it. */
@@ -581,7 +580,7 @@ export interface TurnViewProps {
   /** The approved plan, while the turn works on it. */
   readonly todo?: TodoView | null | undefined;
   readonly linkProps: LinkProps;
-  readonly onOpenAgent?: ((agentId: string) => void) | undefined;
+  readonly onOpenAgent?: OpenAgent | undefined;
   readonly onStopAgent?: ((agentId: string) => void) | undefined;
   readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
@@ -620,6 +619,11 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
   const hasAnswer = turn.answerText.trim().length > 0 || turn.answerHtml !== null;
   return (
     <section className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
+      {props.agent !== undefined ? (
+        <ul className="work__row-list">
+          <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
+        </ul>
+      ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
       <WorkCard
         view={turn.work}
@@ -629,7 +633,6 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         answering={turn.streaming}
         notes={turn.live ? [...turn.notes, ...props.workNotes] : turn.notes}
         agents={agents.filter((agent) => (turn.live ? agent.turn === 0 : !hasOlder && agent.turn === index + 1))}
-        turnRunning={turn.running}
         todo={props.todo}
         leading={
           lines.length === 0 ? (
@@ -645,8 +648,6 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         }
         onOpenFile={props.onOpenFile}
         onOpenAgent={props.onOpenAgent}
-        onStopAgent={props.onStopAgent}
-        onRenameAgent={props.onRenameAgent}
       />
       {turn.failureReason !== null ? (
         <div className="answer__failure" role="alert">
