@@ -273,7 +273,8 @@ button:disabled {
   overflow: hidden;
 }
 
-/* The handles sit on the inner edges, out of the grid. */
+/* The handles sit on the inner edges, out of the grid. The one of the file
+   panel stands in .main__body, so it starts below the header. */
 .resize-handle {
   position: absolute;
   top: 0;
@@ -290,7 +291,7 @@ button:disabled {
 }
 
 .resize-handle--panel {
-  right: calc(var(--layout-panel-w, 288px) + 4px);
+  right: calc(var(--layout-panel-w, 288px) - 4px);
 }
 
 .resize-handle::after {
