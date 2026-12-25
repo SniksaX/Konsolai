@@ -13,6 +13,7 @@ import {
   modelChoices,
   modelState,
   noSandboxLine,
+  pictureBlock,
   placeholderFor,
 } from "../composer";
 import type { FolderRef } from "../composer";
@@ -20,16 +21,20 @@ import { DEFAULT_EFFORT, EFFORT_PRESETS, effortLabel, effortNote } from "../effo
 import type { EffortPreset } from "../effort";
 import { cx, modelDisplayName } from "../format";
 import type { AgentFlow } from "../home";
-import { IconFile, IconFolder } from "../icons";
+import { IconClose, IconFile, IconFolder, IconPicture } from "../icons";
 import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
 import type { MentionEntry, MentionList, MentionToken } from "../mention";
+import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
+import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
 import { MenuButton, MenuSwitch } from "./Menu";
+import { PictureImage } from "./Pictures";
 import "../styles/composer.css";
 
 /** ComposerDraft puts text back into the composer; a new nonce applies it. */
 export interface ComposerDraft {
   readonly text: string;
+  readonly pictures?: readonly Picture[];
   readonly nonce: number;
 }
 
@@ -152,6 +157,9 @@ export function Composer({
   context = null,
   noSandbox = "",
   autoFocus = false,
+  owner = "",
+  takesPictures = true,
+  initialPictures = [],
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -163,7 +171,7 @@ export function Composer({
   readonly onApprovalChange: (mode: ApprovalPolicy) => void;
   readonly effort?: EffortPreset;
   readonly onEffortChange?: (effort: EffortPreset) => void;
-  readonly onSend: (text: string, model: string) => void;
+  readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
   readonly onStop: () => void;
   readonly onRunCommand?: (name: string, args: readonly string[]) => void;
   readonly onTerminalCommand?: (command: CommandInfo) => void;
@@ -196,6 +204,12 @@ export function Composer({
   readonly noSandbox?: string;
   /** The cursor is in the box when it appears. */
   readonly autoFocus?: boolean;
+  /** The session of the box: its pictures never go into another one. */
+  readonly owner?: string;
+  /** A message to an agent has no pictures. */
+  readonly takesPictures?: boolean;
+  /** Testable initial pictures; the page always starts without any. */
+  readonly initialPictures?: readonly Picture[];
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
@@ -203,6 +217,21 @@ export function Composer({
   );
   const firstModel: ModelInfo | null = displayModels.length > 0 ? (displayModels[0] ?? null) : null;
   const [text, setText] = React.useState(initialText ?? "");
+  const [pictures, setPictures] = React.useState<readonly Picture[]>(initialPictures);
+  /** So many files are being read. */
+  const [reading, setReading] = React.useState(0);
+  const [pictureNote, setPictureNote] = React.useState("");
+  const [dropping, setDropping] = React.useState(false);
+  const fileInput = React.useRef<HTMLInputElement | null>(null);
+  const ownerRef = React.useRef(owner);
+  React.useEffect(() => {
+    if (ownerRef.current !== owner) {
+      ownerRef.current = owner;
+      setPictures([]);
+      setPictureNote("");
+    }
+  }, [owner]);
+  const restoredPictures = React.useRef<readonly Picture[] | null>(null);
   const draftNonce = draft?.nonce ?? 0;
   const draftText = draft?.text ?? "";
   const textRef = React.useRef(text);
@@ -217,6 +246,11 @@ export function Composer({
     if (next.text !== textRef.current) {
       setText(next.text);
     }
+    // The pictures of a failed send come back in the same way as its text.
+    const back = draftText.length > 0 ? (draft?.pictures ?? []) : [];
+    const before = restoredPictures.current;
+    restoredPictures.current = back;
+    setPictures((current) => (current.length === 0 || current === before ? back : current));
   }, [draftNonce, draftText]);
   const starterRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -237,6 +271,28 @@ export function Composer({
     onChoose?.(name);
   };
   const selectedModel: ModelInfo | null = displayModels.find((option) => option.name === model) ?? firstModel;
+  const shownPictures = takesPictures ? pictures : [];
+  const blocked = shownPictures.length > 0 ? pictureBlock(displayModels, selectedModel) : null;
+  const addFiles = (files: readonly File[]): void => {
+    const taken = files.slice(0, Math.max(0, MAX_PICTURES - pictures.length - reading));
+    setPictureNote(files.length > taken.length ? TOO_MANY : "");
+    if (taken.length === 0) {
+      return;
+    }
+    setReading((count) => count + taken.length);
+    void Promise.allSettled(taken.map(readPicture)).then((results) => {
+      setReading((count) => count - taken.length);
+      if (ownerRef.current !== owner) {
+        return;
+      }
+      const read = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+      setPictures((current) => [...current, ...read].slice(0, MAX_PICTURES));
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed !== undefined) {
+        setPictureNote(failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
+      }
+    });
+  };
   const notUp = selectedModel === null ? "" : modelState(selectedModel);
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [paletteHidden, setPaletteHidden] = React.useState(false);
@@ -337,10 +393,11 @@ export function Composer({
   const sendWaits = React.useRef(false);
   const submit = (): void => {
     const trimmed = text.trim();
-    if (disabled) {
+    if (disabled || blocked !== null || reading > 0) {
       return;
     }
     if (trimmed.length === 0) {
+      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : "");
       textareaRef.current?.focus();
       return;
     }
@@ -372,7 +429,13 @@ export function Composer({
       textareaRef.current?.focus();
       return;
     }
-    onSend(trimmed, model);
+    if (shownPictures.length > 0) {
+      onSend(trimmed, model, shownPictures);
+      setPictures([]);
+    } else {
+      onSend(trimmed, model);
+    }
+    setPictureNote("");
     setText("");
     setPaletteHidden(false);
   };
@@ -403,7 +466,60 @@ export function Composer({
           {sandboxLine}
         </p>
       ) : null}
-      <div className="composer">
+      {blocked !== null ? (
+        <p className="composer-line composer-line--action" role="status">
+          <span className="composer-line__mark" aria-hidden="true">
+            !
+          </span>
+          {blocked.text}
+          {blocked.use !== null ? (
+            <button
+              type="button"
+              className="button button--small"
+              onClick={() => {
+                setModel(blocked.use?.value ?? model);
+                textareaRef.current?.focus();
+              }}
+            >
+              Use {blocked.use.name}
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+      {pictureNote.length > 0 ? (
+        <p className="composer-line" role="alert">
+          <span className="composer-line__mark" aria-hidden="true">
+            !
+          </span>
+          {pictureNote}
+        </p>
+      ) : null}
+      <div
+        className={cx("composer", dropping && "composer--drop")}
+        onDragOver={(event: React.DragEvent<HTMLDivElement>) => {
+          if (takesPictures && event.dataTransfer.types.includes("Files")) {
+            // Without this the browser would open the file in place of the page.
+            event.preventDefault();
+            event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+            setDropping(!disabled);
+          }
+        }}
+        onDragLeave={(event: React.DragEvent<HTMLDivElement>) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setDropping(false);
+          }
+        }}
+        onDrop={(event: React.DragEvent<HTMLDivElement>) => {
+          setDropping(false);
+          if (takesPictures && event.dataTransfer.types.includes("Files")) {
+            event.preventDefault();
+            if (!disabled) {
+              addFiles([...event.dataTransfer.files]);
+              textareaRef.current?.focus();
+            }
+          }
+        }}
+      >
         <label className="sr-only" htmlFor="composer-text">
           Ask Konsolai
         </label>
@@ -445,6 +561,28 @@ export function Composer({
         {mentionEntries.length > 0 ? (
           <MentionMenu entries={mentionEntries} active={activeMention} capped={mentionCapped} onPick={pickMention} />
         ) : null}
+        {shownPictures.length > 0 ? (
+          <ul className="composer__pictures" aria-label="Pictures">
+            {shownPictures.map((picture, index) => (
+              <li key={`${index}-${picture.name}`}>
+                <PictureImage picture={picture} className="picture-thumb" />
+                <button
+                  type="button"
+                  className="composer__remove"
+                  aria-label={`Remove ${picture.name}`}
+                  title="Remove"
+                  onClick={() => {
+                    setPictures(pictures.filter((other) => other !== picture));
+                    setPictureNote("");
+                    textareaRef.current?.focus();
+                  }}
+                >
+                  <IconClose size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {onOpenMention !== undefined && pickedFiles.length > 0 ? (
           <div className="composer__mentions" aria-label="Attached files" role="group">
             {pickedFiles.map((path) => (
@@ -479,6 +617,12 @@ export function Composer({
           }}
           onSelect={(event: React.FormEvent<HTMLTextAreaElement>) => {
             trackCursor(event.currentTarget);
+          }}
+          onPaste={(event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+            if (takesPictures && pastesFiles(event.clipboardData.types)) {
+              event.preventDefault();
+              addFiles([...event.clipboardData.files]);
+            }
           }}
           aria-autocomplete="list"
           onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -548,6 +692,33 @@ export function Composer({
           disabled={disabled}
         />
         <div className="composer__tools">
+          {takesPictures ? (
+            <>
+              <input
+                ref={fileInput}
+                type="file"
+                accept={PICTURE_TYPES}
+                multiple
+                className="composer__file"
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                  addFiles([...(event.target.files ?? [])]);
+                  // The same file can be chosen again.
+                  event.target.value = "";
+                  textareaRef.current?.focus();
+                }}
+              />
+              <button
+                type="button"
+                className="composer__picture"
+                aria-label="Add a picture"
+                title="Add a picture"
+                disabled={disabled}
+                onClick={() => fileInput.current?.click()}
+              >
+                <IconPicture />
+              </button>
+            </>
+          ) : null}
           {folder !== undefined ? (
             <MenuButton
               label="Folder"
@@ -632,7 +803,7 @@ export function Composer({
                 </svg>
               </button>
             ) : (
-              <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={disabled} onClick={submit}>
+              <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={disabled || blocked !== null || reading > 0} onClick={submit}>
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
                 </svg>
