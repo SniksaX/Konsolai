@@ -1,29 +1,39 @@
 // What became of a turn's files: the line under its answer.
 
+import { readAppStart } from "./apps.ts";
 import { isRecord } from "./read.ts";
 import { countOf } from "./review.ts";
-import type { Decision, KeptData, TurnFlow } from "./types.ts";
+import type { AppStart, Decision, KeptData, TurnFlow } from "./types.ts";
+
+const FLOWS: readonly unknown[] = ["auto", "try_first", "plan_first"];
+
+/** worksFirst: the turn worked in a sealed copy and asked at the end. */
+export function worksFirst(flow: TurnFlow | undefined): boolean {
+  return flow?.flow === "auto" || flow?.flow === "try_first";
+}
 
 /** storedFlow reads the stored end of a turn from its stats. */
 export function storedFlow(stats: { readonly flow?: unknown } | null | undefined): TurnFlow | undefined {
   const flow = stats?.flow;
-  if (!isRecord(flow) || (flow["flow"] !== "try_first" && flow["flow"] !== "plan_first") || typeof flow["outcome"] !== "string") {
+  if (!isRecord(flow) || !FLOWS.includes(flow["flow"]) || typeof flow["outcome"] !== "string") {
     return undefined;
   }
   const count = (value: unknown): number | undefined => (typeof value === "number" && value >= 0 ? value : undefined);
+  const start = readAppStart(flow["start"]);
   const [kept, steps] = [count(flow["kept"]), count(flow["steps"])];
   return {
-    flow: flow["flow"],
+    flow: flow["flow"] as TurnFlow["flow"],
     outcome: flow["outcome"],
     ...(kept !== undefined ? { kept } : {}),
     ...(typeof flow["check"] === "string" ? { check: flow["check"] } : {}),
     ...(steps !== undefined ? { steps } : {}),
     ...(flow["undone"] === true ? { undone: true } : {}),
+    ...(start !== null ? { start } : {}),
   };
 }
 
 export interface TurnEnd {
-  readonly kind: "kept" | "dropped" | "undone" | "changed";
+  readonly kind: "kept" | "dropped" | "undone" | "changed" | "ready";
   readonly text: string;
   /** "commit these changes" can be sent: the project is a git repository. */
   readonly commit: boolean;
@@ -31,6 +41,8 @@ export interface TurnEnd {
   readonly undo: boolean;
   /** What was not kept is still there and can come back. */
   readonly bring?: boolean;
+  /** The app that the turn built can be started with this. */
+  readonly start?: AppStart;
 }
 
 /** An undo this page asked for. After a reload only the stored end is known. */
@@ -51,6 +63,10 @@ export interface TurnEndInput {
   readonly onMachine?: boolean | undefined;
   /** The server still holds the work of the "Keep nothing" at the end of this turn. */
   readonly bringBack?: boolean | undefined;
+  /** How the app of the turn can be started now; nothing while an app of the project runs. */
+  readonly start?: AppStart | undefined;
+  /** It stopped at the plan, and the plan says so. */
+  readonly atPlan?: boolean | undefined;
 }
 
 /** What is in the project although the user kept nothing at the end. */
@@ -63,6 +79,15 @@ function rest(still: boolean, onMachine: boolean): string {
 
 /** turnEnd returns null when the turn has no end to speak of. */
 export function turnEnd(input: TurnEndInput): TurnEnd | null {
+  const end = input.atPlan === true && input.changes === 0 ? null : filesEnd(input);
+  const { start } = input;
+  if (start === undefined || end?.kind === "undone" || end?.kind === "dropped") {
+    return end;
+  }
+  return { ...(end ?? { kind: "ready", text: "The app can be started", commit: false, undo: false }), start };
+}
+
+function filesEnd(input: TurnEndInput): TurnEnd | null {
   const { flow, kept = null, decision = null, pageUndo = null, changes, onMachine = false, bringBack = false } = input;
   const still = changes > 0;
   const dropped = (text: string): TurnEnd => ({ kind: "dropped", text, commit: false, undo: still, ...(bringBack ? { bring: true } : {}) });
@@ -82,7 +107,7 @@ export function turnEnd(input: TurnEndInput): TurnEnd | null {
   if (kept !== null && kept.size.length > 0) {
     return { kind: "kept", text: "Kept in your project", commit: kept.commit, undo: still };
   }
-  if (flow?.flow === "try_first") {
+  if (flow !== undefined && worksFirst(flow)) {
     if (flow.outcome === "kept") {
       return { kind: "kept", text: "Kept in your project", commit: false, undo: still };
     }
