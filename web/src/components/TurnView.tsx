@@ -103,14 +103,19 @@ function AnswerPanel({
   );
 }
 
-/** AnswerFooter is Copy and Regenerate, shown when the answer is pointed at or in focus. */
-export function AnswerFooter({
+/**
+ * MessageActions is Copy and Regenerate below a message. The row always takes
+ * its place, so nothing moves when the buttons show; without a text it is empty.
+ */
+export function MessageActions({
+  of,
   text,
   onCopy,
   onRegenerate,
   regenerating = false,
   regenerateUnavailable = false,
 }: {
+  readonly of: "answer" | "message";
   readonly text: string;
   readonly onCopy: (value: string) => void;
   /** Only the last answer can be made again. */
@@ -119,14 +124,16 @@ export function AnswerFooter({
   readonly regenerateUnavailable?: boolean;
 }): React.ReactElement {
   return (
-    <div className={cx("answer-footer", regenerating && "answer-footer--busy")}>
-      <button type="button" className="button button--ghost button--small" aria-label="Copy answer" onClick={() => onCopy(text)}>
-        <IconCopy /> Copy
-      </button>
+    <div className={cx("message-actions", `message-actions--${of}`, regenerating && "message-actions--busy")}>
+      {text.trim().length > 0 ? (
+        <button type="button" className="message-action" aria-label={`Copy ${of}`} onClick={() => onCopy(text)}>
+          <IconCopy /> Copy
+        </button>
+      ) : null}
       {onRegenerate !== undefined ? (
         <button
           type="button"
-          className="button button--ghost button--small"
+          className="message-action"
           onClick={onRegenerate}
           disabled={regenerating || regenerateUnavailable}
           aria-busy={regenerating}
@@ -497,11 +504,14 @@ function UserBubble({
   pictures,
   onOpenPicture,
   onOpenMention,
+  children,
 }: {
   readonly text: string;
   readonly pictures: readonly ShownPicture[];
   readonly onOpenPicture: ((picture: ShownPicture) => void) | undefined;
   readonly onOpenMention?: (path: string) => void;
+  /** Its buttons, below it. */
+  readonly children?: React.ReactNode;
 }): React.ReactElement {
   // A file picked with @ opens in the right panel; without a folder to open
   // from, the message stays plain text.
@@ -528,22 +538,25 @@ function UserBubble({
             ),
           );
   return (
-    <article className="message message--user">
-      {pictures.length > 0 ? (
-        <ul className="message__pictures" aria-label="Pictures">
-          {pictures.map((picture, index) => (
-            <li key={index}>
-              <button type="button" className="message__picture" title={`Open ${picture.name}`} onClick={() => onOpenPicture?.(picture)}>
-                <PictureImage picture={picture} className="picture-thumb" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="message__body">
-        <p>{body}</p>
-      </div>
-    </article>
+    <div className="message-block">
+      <article className="message message--user">
+        {pictures.length > 0 ? (
+          <ul className="message__pictures" aria-label="Pictures">
+            {pictures.map((picture, index) => (
+              <li key={index}>
+                <button type="button" className="message__picture" title={`Open ${picture.name}`} onClick={() => onOpenPicture?.(picture)}>
+                  <PictureImage picture={picture} className="picture-thumb" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="message__body">
+          <p>{body}</p>
+        </div>
+      </article>
+      {children}
+    </div>
   );
 }
 
@@ -565,7 +578,7 @@ export interface TurnViewProps {
   readonly index: number;
   readonly agents: readonly LiveAgent[];
   /** The agent that this turn belongs to, said over its first turn in its own view. */
-  readonly agent?: { readonly run: LiveAgent; readonly turnRunning: boolean } | undefined;
+  readonly agent?: { readonly run: LiveAgent; readonly turnRunning: boolean; readonly why?: string } | undefined;
   readonly hasOlder: boolean;
   readonly approvalMode: ApprovalPolicy;
   /** This machine has no sandbox, so every command runs on it. */
@@ -617,14 +630,26 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
     ? liveTurnCards?.leading ?? null
     : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null);
   const hasAnswer = turn.answerText.trim().length > 0 || turn.answerHtml !== null;
+  const actions = {
+    onCopy: props.copyValue,
+    // The report of a sub-agent cannot be made again.
+    onRegenerate: props.agent === undefined && hasAnswer && !turn.running && turn.last && !turn.answerGenerated ? props.onRegenerate : undefined,
+    regenerating: props.regenerating,
+    regenerateUnavailable: props.regenerateUnavailable,
+  };
   return (
     <section className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
       {props.agent !== undefined ? (
         <ul className="work__row-list">
           <AgentStep agent={props.agent.run} turnRunning={props.agent.turnRunning} onOpen={props.onOpenAgent} onStop={props.onStopAgent} onRename={props.onRenameAgent} />
+          {props.agent.why !== undefined ? <li className="work__note">Why sub-agents: {props.agent.why}</li> : null}
         </ul>
       ) : null}
-      {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
+      {turn.userSeq !== null || turn.userText.length > 0 ? (
+        <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
+          <MessageActions of="message" text={turn.userText} {...actions} />
+        </UserBubble>
+      ) : null}
       <WorkCard
         view={turn.work}
         live={turn.running && turn.reviewing !== true}
@@ -676,15 +701,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
           streaming={turn.streaming}
           {...linkProps}
         >
-          {turn.running ? null : (
-            <AnswerFooter
-              text={turn.answerText}
-              onCopy={props.copyValue}
-              onRegenerate={turn.last && !turn.answerGenerated ? props.onRegenerate : undefined}
-              regenerating={props.regenerating}
-              regenerateUnavailable={props.regenerateUnavailable}
-            />
-          )}
+          <MessageActions of="answer" text={turn.running ? "" : turn.answerText} {...actions} />
         </AnswerPanel>
       ) : null}
       {turn.live ? liveTurnCards?.trailing : null}
