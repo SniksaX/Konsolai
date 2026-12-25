@@ -44,7 +44,7 @@ import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
-import { placeholderFor } from "../composer";
+import { boxModel, modelKey, placeholderFor } from "../composer";
 import type { SubAgentsMode } from "../subAgents";
 import { todoView } from "../todo";
 import type { LiveAgent } from "../agents";
@@ -107,7 +107,8 @@ export interface ChatViewProps {
   /** The badge text when shell commands run without the sandbox, or "". */
   readonly sandbox?: string;
   readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
-  /** Regenerate and Retry take the model of the box too: another one may not read the pictures. */
+  /** The model of the box; the page holds it, because every way to send uses it. */
+  readonly chosenModel?: string | null;
   readonly onChooseModel?: (model: string) => void;
   readonly onStop: () => void;
   /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
@@ -203,9 +204,6 @@ function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): R
   );
 }
 
-/** The id of a session that was not sent yet. */
-const DRAFT_ID = "draft";
-
 /**
  * storedLeading is what leads a stored turn's Work card: its plan line and
  * (v0.8.3) the answered Clarify line, the same line the live turn showed.
@@ -274,6 +272,7 @@ export function ChatView({
   history,
   sandbox = "",
   onSend,
+  chosenModel = null,
   onChooseModel,
   onStop,
   onAnswer,
@@ -359,18 +358,10 @@ export function ChatView({
     }
   }, [askedId]);
   const sessionId = session !== null ? safeText(session.id) : "";
+  const inBox = boxModel(models ?? bootstrap.models, chosenModel).model;
   // The picture of a message that is shown large.
   const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
   const { ref: logRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
-  // The chosen model stays while a new session gets its id with the first message.
-  const [chosen, setChosen] = React.useState<{ readonly model: string; readonly session: string } | null>(null);
-  const carried = chosen !== null && chosen.session === DRAFT_ID && turnActive;
-  const chosenModel = chosen !== null && (chosen.session === sessionId || carried) ? chosen.model : null;
-  React.useEffect(() => {
-    if (carried && sessionId !== DRAFT_ID) {
-      setChosen((previous) => (previous === null ? null : { ...previous, session: sessionId }));
-    }
-  }, [carried, sessionId]);
 
   if (loading) {
     return (
@@ -490,10 +481,7 @@ export function ChatView({
       noSandbox={noSandbox}
       context={contextOf(liveState)}
       chosen={chosenModel}
-      onChoose={(model: string) => {
-        setChosen({ model, session: sessionId });
-        onChooseModel?.(model);
-      }}
+      {...(onChooseModel !== undefined ? { onChoose: onChooseModel } : {})}
       starter={starter}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
       {...(onSubAgentsChange !== undefined && turnViews === undefined ? { subAgents, onSubAgentsChange } : {})}
@@ -605,7 +593,7 @@ export function ChatView({
             {...(turn.last && !turnActive
               ? {
                   onCommit: () => {
-                    onSend("commit these changes", chosenModel ?? safeText(bootstrap.models[0]?.name));
+                    onSend("commit these changes", inBox !== null ? modelKey(inBox) : (chosenModel ?? ""));
                   },
                   ...(onUndo !== undefined ? { onUndo } : {}),
                   ...(onStart !== undefined ? { onStart } : {}),
