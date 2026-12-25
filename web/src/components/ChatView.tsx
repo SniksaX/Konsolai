@@ -23,7 +23,6 @@ import { waitingText } from "../review";
 import { turnEnd } from "../turnEnd";
 import type { PageUndo } from "../turnEnd";
 import { shouldRenderAnsweredQuestion, shouldRenderPlanCard, shouldRenderQuestion } from "../approval";
-import { shouldStickToBottom } from "../layout";
 import type { LiveState } from "../live";
 import { orderLiveChat } from "../chatOrder";
 import type { FileLinkResolver } from "../markdown";
@@ -40,6 +39,7 @@ import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
 import type { TurnViewProps } from "./TurnView";
 import { contextOf } from "../status";
+import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
 import type { EffortPreset } from "../effort";
 import { todoView } from "../todo";
@@ -159,6 +159,10 @@ export interface ChatViewProps {
   readonly undoNote?: string;
   /** Asks first, then takes back what the last turn changed. */
   readonly onUndo?: () => void;
+  /** Opens the question about the work of a "Keep nothing" again. */
+  readonly onBringBack?: () => void;
+  /** Why that work could not come back. */
+  readonly bringError?: string;
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -289,13 +293,10 @@ export function ChatView({
   pageUndo = null,
   undoNote = "",
   onUndo,
+  onBringBack,
+  bringError = "",
 }: ChatViewProps): React.ReactElement {
-  const scroller = React.useRef<HTMLDivElement | null>(null);
-  // 0.7.1: follow new content while the reader is at the bottom; scrolling up
-  // stops following and shows "Jump to latest"; sending always re-sticks.
-  const stickToBottom = React.useRef(true);
   const [starter, setStarter] = React.useState<ComposerDraft>({ text: "", nonce: 0 });
-  const [atBottom, setAtBottom] = React.useState(true);
   const clock = typeof now === "number" && Number.isFinite(now) ? now : live?.nowMs ?? Date.now();
   // A running turn always has a live state (the page passes it; a bare
   // turnActive still shows the running Work header).
@@ -326,28 +327,6 @@ export function ChatView({
           liveState.planEnded === true,
         )
       : null;
-  const lastTurn = turns.length > 0 ? turns[turns.length - 1] : undefined;
-  const followKey = [
-    turns.length,
-    lastTurn?.work.rows.length ?? 0,
-    lastTurn?.answerText.length ?? 0,
-    lastTurn?.failureReason ?? "",
-    live?.question?.question_id ?? "",
-    safeArray(commandRuns).length,
-  ].join("|");
-  const lastTop = React.useRef(0);
-  const toBottom = (): void => {
-    const node = scroller.current;
-    if (node !== null) {
-      node.scrollTop = node.scrollHeight;
-      lastTop.current = node.scrollTop;
-    }
-  };
-  React.useEffect(() => {
-    if (stickToBottom.current) {
-      toBottom();
-    }
-  }, [followKey]);
   // A question takes the place of the box, and the focus that nothing else has.
   const askDock = React.useRef<HTMLDivElement>(null);
   const composerDock = React.useRef<HTMLDivElement>(null);
@@ -358,38 +337,8 @@ export function ChatView({
       askDock.current?.focus({ preventScroll: true });
     }
   }, [askedId]);
-  // Any change inside the log (a Work card collapsing at the end of a turn,
-  // the run summary appearing, a streamed line) keeps a reader who is at the
-  // bottom there; those changes do not always re-render ChatView itself.
-  const hasLog = !loading && session !== null;
-  React.useEffect(() => {
-    const node = scroller.current;
-    if (node === null || typeof MutationObserver === "undefined") {
-      return undefined;
-    }
-    const observer = new MutationObserver(() => {
-      if (stickToBottom.current) {
-        toBottom();
-      }
-    });
-    observer.observe(node, { childList: true, subtree: true, characterData: true });
-    // The log gets lower when a question opens under it.
-    const sizes =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            if (stickToBottom.current) {
-              toBottom();
-            }
-          });
-    sizes?.observe(node);
-    return () => {
-      observer.disconnect();
-      sizes?.disconnect();
-    };
-  }, [hasLog]);
-  // A newly opened session starts at its latest turn.
   const sessionId = session !== null ? safeText(session.id) : "";
+  const { ref: logRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
   // The chosen model stays while a new session gets its id with the first message.
   const [chosen, setChosen] = React.useState<{ readonly model: string; readonly session: string } | null>(null);
   const carried = chosen !== null && chosen.session === DRAFT_ID && turnActive;
@@ -399,16 +348,6 @@ export function ChatView({
       setChosen((previous) => (previous === null ? null : { ...previous, session: sessionId }));
     }
   }, [carried, sessionId]);
-  React.useEffect(() => {
-    stickToBottom.current = true;
-    setAtBottom(true);
-    toBottom();
-  }, [sessionId, loading]);
-  const jumpToLatest = (): void => {
-    stickToBottom.current = true;
-    setAtBottom(true);
-    toBottom();
-  };
 
   if (loading) {
     return (
@@ -562,23 +501,10 @@ export function ChatView({
     <div className={cx("chat-column", pendingQuestion !== null && "chat-column--asking")}>
       <div
         className="chat"
-        ref={scroller}
+        ref={logRef}
         role="log"
         aria-live="polite"
         aria-label="Conversation"
-        onScroll={(event: { readonly currentTarget: HTMLDivElement }) => {
-          const node = event.currentTarget;
-          const bottom =
-            shouldStickToBottom(node.scrollTop, node.clientHeight, node.scrollHeight) ||
-            // Not the reader: a card opened under the log before this event came.
-            (stickToBottom.current && node.scrollTop >= lastTop.current);
-          if (bottom && stickToBottom.current) {
-            toBottom();
-          }
-          lastTop.current = node.scrollTop;
-          stickToBottom.current = bottom;
-          setAtBottom(bottom);
-        }}
       >
         {turnViews === undefined && hasOlder && onLoadOlder !== undefined ? (
           <div className="chat__older">
@@ -591,7 +517,9 @@ export function ChatView({
           ? turnViews.map((props) => <TurnView key={props.turn.key} {...props} />)
           : turns.map((turn, index) => (
           <TurnView
-            key={turn.key}
+            // The rest of a turn whose start is on an older page: when that page
+            // comes, this is another turn and must not take its place.
+            key={turn.key.startsWith("turn-head") ? `${turn.key}-${session.messages[0]?.seq ?? 0}` : turn.key}
             // While a question waits the answer is complete.
             turn={asking && turn.streaming ? { ...turn, streaming: false } : turn}
             index={index}
@@ -615,7 +543,7 @@ export function ChatView({
             {...(onStopAgent !== undefined ? { onStopAgent } : {})}
             {...(onRenameAgent !== undefined ? { onRenameAgent } : {})}
             end={
-              turn.running
+              turn.running || turn.broughtBack === true
                 ? null
                 : turnEnd({
                     flow: turn.flow,
@@ -624,15 +552,18 @@ export function ChatView({
                     pageUndo: turn.last ? pageUndo : null,
                     changes: turn.files.length,
                     onMachine: turn.onMachine,
+                    bringBack: turn.last && session.bring_back === true,
                   })
             }
             {...(turn.last && undoNote.length > 0 ? { undoNote } : {})}
+            {...(turn.last && bringError.length > 0 ? { bringError } : {})}
             {...(turn.last && !turnActive
               ? {
                   onCommit: () => {
                     onSend("commit these changes", chosenModel ?? safeText(bootstrap.models[0]?.name));
                   },
                   ...(onUndo !== undefined ? { onUndo } : {}),
+                  ...(onBringBack !== undefined ? { onBringBack } : {}),
                 }
               : {})}
           />
@@ -644,7 +575,7 @@ export function ChatView({
         ) : null}
         {extras}
       </div>
-      {!atBottom ? (
+      {behind ? (
         <button type="button" className="chat__jump" onClick={jumpToLatest}>
           <IconChevron className="chevron chevron--open" /> Jump to latest
         </button>
