@@ -87,7 +87,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | sticky_slots | auto \| on \| off | llm.sticky_slots |
 | sandbox | auto \| off | safety.sandbox |
 | approve | ask \| in_plan \| all_safe | agent.approve |
-| flow | try_first \| plan_first | agent.flow |
+| flow | auto \| try_first \| plan_first | agent.flow |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -121,6 +121,8 @@ konsolai /set model discover
 konsolai /set embed off
 konsolai /set rerank off
 ```
+
+`vision: true` or `false` says whether a model can read pictures. While it is not set, only `deepseek-flash` can. `/set model vision <name> on|off|default` changes it. A message with pictures to a model that cannot read them is refused before anything is sent. Configured models that read pictures are also in the model menu of the page, without a role.
 
 `/set model id <name> <id>` changes one model's server id; like the endpoint command it writes through the YAML node writer, so comments survive. `/set model` prints name, roles, host, id, context, and status. The current main and fast rows are marked. `/set model discover` lists ids on each endpoint that are not configured yet, each with the `/set model add` line. Embed and rerank URLs are optional. The client appends `/embed` and `/rerank`. With `rag.enabled` false there is no ingestion, no recall tool, and no warning. `/status` prints `not configured` for a role that is off.
 
@@ -235,11 +237,14 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 | Value | Meaning |
 |---|---|
 | `try_first` (default) | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
+| `auto` | Like `try_first`, but for a new project, bigger work or a real choice the model first shows a short plan: build it, change something, or stop. |
 | `plan_first` | The model proposes a plan where one is required, and you approve it before anything changes. |
 
 `try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first. One line says why; with the default flow it is left out without a sandbox, with `--yes` and when nobody can answer. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).
 
-Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of a lookup has no flow:
+The plan of `auto` is about the direction only. A yes allows no file, no command and no network. There are at most 3 plans in a turn, and none after the first change. In a folder without source files an act or build turn starts with a plan. After Stop nothing has changed, and `continue` shows the same plan again; a terminal without a database forgets that plan when it is closed. `auto` needs the same things as `try_first`; without them the turn plans first.
+
+Every act and build turn, and a lookup that asked you something, stores one row named `turn_flow` in the `actions` table with the flow, the steps, the questions, the working time, your answering time, the last check and what became of the changes. `args` holds them as JSON, so the two flows can be compared. The row of an `auto` turn also has `plans`, how many were shown, and `plan`, the last answer: `approved`, `changed` or `stopped`. The row of a lookup has no flow:
 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
