@@ -475,6 +475,16 @@ test("model prices: three fields for a remote model, and an empty cached price i
   assert.equal(field("Input price", { remote: false }), "");
 });
 
+test("the model form says if a model reads pictures, also for one on this machine", () => {
+  const chosen = (vision: unknown, remote = true): string => {
+    const model = { name: "api", model: "m", endpoint: "http://127.0.0.1:9/v1", remote, key_set: true, roles: [], vision };
+    const html = render({ section: "models", models: { models: [model], roles: { main: "api", fast: null } } as never }).replaceAll("<!-- -->", "");
+    const group = /aria-label="Reads pictures of api">[\s\S]*?<\/div>/.exec(html)?.[0] ?? "";
+    return /aria-pressed="true"[^>]*>([^<]*)</.exec(group)?.[1] ?? "";
+  };
+  assert.deepEqual([chosen(undefined), chosen(true), chosen(false, false)], ["Not set", "Yes", "No"]);
+});
+
 test("P4 only the selected section renders", () => {
   const html = render({ section: "about" as SettingsSection });
   assert.equal(html.includes("ui.theme"), false);
