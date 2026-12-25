@@ -391,6 +391,8 @@ export interface TurnRequest {
   readonly approval?: ApprovalPolicy;
   /** v0.9.0: the turn's effort preset (low, medium or max). */
   readonly effort?: "low" | "medium" | "max";
+  /** When this turn may use sub-agents; omitted keeps the setting. */
+  readonly sub_agents?: "auto" | "on" | "off";
   /** v0.8 R5/R8: absolute workspace directory for a NEW session. */
   readonly workspace?: string;
   /** Only for a new session. A chat has no workspace. */
@@ -543,6 +545,8 @@ export interface ReviewBuilt {
   readonly files: number;
   readonly command: string;
   readonly names: readonly string[];
+  /** Git ignores the folder, so its files are in no diff of git. */
+  readonly ignored?: boolean;
 }
 
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
@@ -1178,6 +1182,8 @@ export interface RegenerateRequest {
   readonly undo_files: boolean;
   /** The composer's model for the replayed turn; omitted keeps the main model. */
   readonly model?: string;
+  /** When this turn may use sub-agents; omitted keeps the setting. */
+  readonly sub_agents?: "auto" | "on" | "off";
 }
 
 /** v0.8 R3: PATCH /api/sessions/{id} accepts either or both fields. */
