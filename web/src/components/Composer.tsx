@@ -1,0 +1,646 @@
+// The message box: the text, with commands (/) and files (@), and the menus
+// for the folder, the flow, the effort and the model.
+import * as React from "react";
+
+import { lookupCommand, paletteEntries, parseSlashInput, readCommandInfo } from "../commands";
+import type { PaletteEntry } from "../commands";
+import {
+  FLOW_NAMES,
+  OTHER_FOLDER,
+  contextPercent,
+  flowChoices,
+  folderChoices,
+  modelChoices,
+  modelState,
+  noSandboxLine,
+  placeholderFor,
+} from "../composer";
+import type { FolderRef } from "../composer";
+import { DEFAULT_EFFORT, EFFORT_PRESETS, effortLabel, effortNote } from "../effort";
+import type { EffortPreset } from "../effort";
+import { cx, modelDisplayName } from "../format";
+import type { AgentFlow } from "../home";
+import { IconFile, IconFolder } from "../icons";
+import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
+import type { MentionEntry, MentionList, MentionToken } from "../mention";
+import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
+import { MenuButton, MenuSwitch } from "./Menu";
+import "../styles/composer.css";
+
+/** ComposerDraft puts text back into the composer; a new nonce applies it. */
+export interface ComposerDraft {
+  readonly text: string;
+  readonly nonce: number;
+}
+
+/**
+ * applyComposerDraft applies a draft the page hands the composer (0.7.1 A11).
+ * A non-empty draft restores the text of a failed send into an empty composer
+ * and remembers it; an empty draft (Retry sent it) clears the composer only
+ * while it still holds that restored text, so words typed since then stay.
+ */
+export function applyComposerDraft(
+  current: string,
+  draft: ComposerDraft,
+  restored: string | null,
+): { readonly text: string; readonly restored: string | null } {
+  if (draft.text.length > 0) {
+    return current.trim().length === 0 ? { text: draft.text, restored: draft.text } : { text: current, restored: null };
+  }
+  return { text: restored !== null && current === restored ? "" : current, restored: null };
+}
+
+/** ComposerFolder is where a new session works; only Home asks for it. */
+export interface ComposerFolder {
+  readonly current: FolderRef | null;
+  readonly recent: readonly FolderRef[];
+  readonly onPick: (path: string) => void;
+  readonly onBrowse: () => void;
+}
+
+/** ContextRing says how full the context of the session is. */
+function ContextRing({ percent }: { readonly percent: number }): React.ReactElement {
+  return (
+    <span className="composer__context" role="img" aria-label={`${percent} percent of the context is used`}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2.4">
+        <circle cx="7" cy="7" r="5.4" opacity="0.3" />
+        <circle cx="7" cy="7" r="5.4" pathLength="100" strokeDasharray={`${percent} 100`} transform="rotate(-90 7 7)" />
+      </svg>
+      {percent}%
+    </span>
+  );
+}
+
+/** MentionMenu lists the workspace files and folders an "@" token can name. */
+export function MentionMenu({
+  entries,
+  active,
+  capped,
+  onPick,
+}: {
+  readonly entries: readonly MentionEntry[];
+  readonly active: number;
+  readonly capped: boolean;
+  readonly onPick: (entry: MentionEntry) => void;
+}): React.ReactElement {
+  return (
+    <ul className="slash-palette mention-menu" role="listbox" aria-label="Files">
+      {entries.map((entry, index) => {
+        const activeEntry = index === active;
+        return (
+          <li key={entry.path}>
+            <button
+              type="button"
+              role="option"
+              aria-selected={activeEntry}
+              className={cx("slash-palette__item", activeEntry && "slash-palette__item--active")}
+              title={entry.path}
+              onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
+                event.preventDefault();
+                onPick(entry);
+              }}
+            >
+              <span className="mention-menu__icon" aria-hidden="true">
+                {entry.dir ? <IconFolder size={13} /> : <IconFile size={13} />}
+              </span>
+              <code>{entry.path}</code>
+              {entry.dir ? <span className="slash-palette__description">folder</span> : null}
+              {entry.sensitive ? <span className="tag tag--warn">sensitive</span> : null}
+            </button>
+          </li>
+        );
+      })}
+      {capped ? <li className="mention-menu__more">More files here: keep typing to narrow the list.</li> : null}
+    </ul>
+  );
+}
+
+/** mentionKey names one completion request, so a late answer is never shown for a newer token. */
+function mentionKey(workspace: string, query: string): string {
+  return `${workspace}\n${query}`;
+}
+
+export function Composer({
+  bootstrap,
+  models,
+  disabled,
+  active,
+  stopping,
+  approvalMode,
+  commands,
+  onApprovalChange,
+  effort,
+  onEffortChange,
+  onSend,
+  onStop,
+  onRunCommand,
+  onTerminalCommand,
+  onUnknownCommand,
+  initialText = "",
+  draft,
+  mentionWorkspace = null,
+  listMentions,
+  onOpenMention,
+  placeholder,
+  chosen = null,
+  onChoose,
+  starter,
+  flow = null,
+  flowSaving = false,
+  onFlowChange,
+  folder,
+  context = null,
+  noSandbox = "",
+  autoFocus = false,
+}: {
+  readonly bootstrap: Bootstrap;
+  readonly models?: readonly ModelInfo[];
+  readonly disabled: boolean;
+  readonly active: boolean;
+  readonly stopping: boolean;
+  readonly approvalMode: ApprovalPolicy;
+  readonly commands?: readonly CommandInfo[];
+  readonly onApprovalChange: (mode: ApprovalPolicy) => void;
+  readonly effort?: EffortPreset;
+  readonly onEffortChange?: (effort: EffortPreset) => void;
+  readonly onSend: (text: string, model: string) => void;
+  readonly onStop: () => void;
+  readonly onRunCommand?: (name: string, args: readonly string[]) => void;
+  readonly onTerminalCommand?: (command: CommandInfo) => void;
+  readonly onUnknownCommand?: (name: string) => void;
+  /** Testable initial draft; the page always starts empty. */
+  readonly initialText?: string;
+  /** 0.7.1 A11: a failed send puts its text back (applied once per nonce). */
+  readonly draft?: ComposerDraft;
+  /** "@" completion: the session's folder (null before one is chosen). */
+  readonly mentionWorkspace?: string | null;
+  readonly listMentions?: (workspace: string, query: string) => Promise<unknown>;
+  /** Opens a file picked with @ in the right panel. */
+  readonly onOpenMention?: (path: string) => void;
+  /** Without it the box says what it takes now. */
+  readonly placeholder?: string;
+  /** The chosen model; the page holds it, because the box moves between two places. */
+  readonly chosen?: string | null;
+  readonly onChoose?: (model: string) => void;
+  /** A starter of the home page: it goes into the box and nothing is sent. */
+  readonly starter?: ComposerDraft;
+  /** How a turn works; null when the server does not say it. */
+  readonly flow?: AgentFlow | null;
+  readonly flowSaving?: boolean;
+  readonly onFlowChange?: (flow: AgentFlow) => void;
+  /** Only on Home. Without a current folder Send asks for one and keeps the text. */
+  readonly folder?: ComposerFolder;
+  /** What the last call used of the model's context; null when it is not known. */
+  readonly context?: { readonly used: number; readonly window: number } | null;
+  /** The badge text of the server for a machine without the sandbox, else "". */
+  readonly noSandbox?: string;
+  /** The cursor is in the box when it appears. */
+  readonly autoFocus?: boolean;
+}): React.ReactElement {
+  const listed = models ?? bootstrap.models;
+  const displayModels = (Array.isArray(listed) ? listed : []).filter(
+    (option): option is ModelInfo => option !== null && typeof option === "object",
+  );
+  const firstModel: ModelInfo | null = displayModels.length > 0 ? (displayModels[0] ?? null) : null;
+  const [text, setText] = React.useState(initialText ?? "");
+  const draftNonce = draft?.nonce ?? 0;
+  const draftText = draft?.text ?? "";
+  const textRef = React.useRef(text);
+  textRef.current = text;
+  const restoredRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (draftNonce === 0) {
+      return;
+    }
+    const next = applyComposerDraft(textRef.current, { text: draftText, nonce: draftNonce }, restoredRef.current);
+    restoredRef.current = next.restored;
+    if (next.text !== textRef.current) {
+      setText(next.text);
+    }
+  }, [draftNonce, draftText]);
+  const starterRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (starter === undefined || starter.nonce === 0) {
+      return;
+    }
+    const current = textRef.current;
+    // Words of the user stay; an untouched starter is replaced by the next one.
+    const next = current.trim().length === 0 || current === starterRef.current ? starter.text : `${current}\n${starter.text}`;
+    starterRef.current = next;
+    setText(next);
+    textareaRef.current?.focus();
+  }, [starter?.nonce]);
+  const [ownModel, setOwnModel] = React.useState<string>(firstModel?.name ?? "main");
+  const model = chosen ?? ownModel;
+  const setModel = (name: string): void => {
+    setOwnModel(name);
+    onChoose?.(name);
+  };
+  const selectedModel: ModelInfo | null = displayModels.find((option) => option.name === model) ?? firstModel;
+  const notUp = selectedModel === null ? "" : modelState(selectedModel);
+  const [paletteIndex, setPaletteIndex] = React.useState(0);
+  const [paletteHidden, setPaletteHidden] = React.useState(false);
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  // The box moves when the first message leaves Home, or a folder is picked: the keyboard goes with it.
+  React.useEffect(() => {
+    if (autoFocus || (document.activeElement === document.body && navigator.userActivation?.hasBeenActive === true)) {
+      textareaRef.current?.focus();
+    }
+  }, []);
+  const serverCommands: readonly CommandInfo[] = [];
+  for (const raw of Array.isArray(commands) ? commands : []) {
+    const command = readCommandInfo(raw);
+    if (command !== null) {
+      (serverCommands as CommandInfo[]).push(command);
+    }
+  }
+  const suggestions = paletteEntries(serverCommands, text, paletteHidden);
+  const selected = suggestions.length > 0 ? suggestions[Math.min(paletteIndex, suggestions.length - 1)] : undefined;
+  React.useEffect(() => {
+    setPaletteIndex(0);
+  }, [text]);
+  // "@" completion. The slash palette keeps priority; the menu follows the
+  // cursor, so it opens on an @ token anywhere in the text.
+  const [cursor, setCursor] = React.useState((initialText ?? "").length);
+  const [mentionHidden, setMentionHidden] = React.useState(false);
+  const [mentionIndex, setMentionIndex] = React.useState(0);
+  const [mentionList, setMentionList] = React.useState<{ readonly key: string; readonly list: MentionList } | null>(null);
+  const pendingCursorRef = React.useRef<number | null>(null);
+  const workspace = typeof mentionWorkspace === "string" && mentionWorkspace.length > 0 ? mentionWorkspace : null;
+  const token: MentionToken | null =
+    suggestions.length === 0 && workspace !== null && listMentions !== undefined && !disabled ? mentionAt(text, cursor) : null;
+  const tokenQuery = token?.query ?? null;
+  React.useEffect(() => {
+    if (tokenQuery === null || workspace === null || listMentions === undefined) {
+      return;
+    }
+    let current = true;
+    const key = mentionKey(workspace, tokenQuery);
+    listMentions(workspace, tokenQuery)
+      .then((body) => {
+        if (current) {
+          setMentionList({ key, list: readMentions(body) ?? { entries: [], capped: false } });
+        }
+      })
+      .catch(() => {
+        if (current) {
+          setMentionList({ key, list: { entries: [], capped: false } });
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [tokenQuery, workspace, listMentions]);
+  React.useEffect(() => {
+    setMentionIndex(0);
+  }, [tokenQuery]);
+  React.useEffect(() => {
+    const next = pendingCursorRef.current;
+    const area = textareaRef.current;
+    if (next !== null && area !== null) {
+      pendingCursorRef.current = null;
+      area.setSelectionRange(next, next);
+    }
+  }, [text]);
+  // While the answer for a longer prefix loads, the last list narrowed to the
+  // new prefix keeps the menu steady (the server matches the same prefix).
+  const mentionEntries: readonly MentionEntry[] =
+    token === null || mentionHidden || mentionList === null
+      ? []
+      : mentionList.key === mentionKey(workspace ?? "", token.query)
+        ? mentionList.list.entries
+        : mentionList.list.entries.filter((entry) => entry.path.startsWith(token.query));
+  const mentionCapped = mentionEntries.length > 0 && mentionList !== null && mentionList.list.capped;
+  const activeMention = mentionEntries.length > 0 ? Math.min(mentionIndex, mentionEntries.length - 1) : 0;
+  const pickMention = (entry: MentionEntry): void => {
+    if (token === null) {
+      return;
+    }
+    const next = applyMention(text, token, entry);
+    pendingCursorRef.current = next.cursor;
+    setText(next.text);
+    setCursor(next.cursor);
+    setMentionHidden(false);
+    textareaRef.current?.focus();
+  };
+  const pickedFiles = mentionFiles(text);
+  const trackCursor = (area: HTMLTextAreaElement): void => {
+    setCursor(area.selectionStart ?? area.value.length);
+  };
+  const complete = (entry: PaletteEntry): void => {
+    setText(`${entry.name} `);
+    setPaletteHidden(true);
+    textareaRef.current?.focus();
+  };
+  const [folderOpen, setFolderOpen] = React.useState(false);
+  // Send opened the folder menu: after the choice the cursor goes back to the text.
+  const sendWaits = React.useRef(false);
+  const submit = (): void => {
+    const trimmed = text.trim();
+    if (disabled) {
+      return;
+    }
+    if (trimmed.length === 0) {
+      textareaRef.current?.focus();
+      return;
+    }
+    if (folder !== undefined && folder.current === null) {
+      sendWaits.current = true;
+      setFolderOpen(true);
+      return;
+    }
+    // With the commands API present, a slash input is a command invocation,
+    // never a model prompt; without it the old send behaviour is kept.
+    if (serverCommands.length > 0 && trimmed.startsWith("/")) {
+      const parsed = parseSlashInput(trimmed);
+      if (parsed === null) {
+        setPaletteHidden(false);
+        return;
+      }
+      const command = lookupCommand(serverCommands, parsed.name);
+      setText("");
+      setPaletteHidden(false);
+      if (command === null) {
+        onUnknownCommand?.(parsed.name);
+        return;
+      }
+      if (!command.runnable || command.class === "interactive" || command.class === "terminal_only") {
+        onTerminalCommand?.(command);
+        return;
+      }
+      onRunCommand?.(command.name, parsed.args);
+      textareaRef.current?.focus();
+      return;
+    }
+    onSend(trimmed, model);
+    setText("");
+    setPaletteHidden(false);
+  };
+  // The setting is the old one until the server has answered; the button shows the choice.
+  const [askedFlow, setAskedFlow] = React.useState<AgentFlow | null>(null);
+  const flowNow = flowSaving && askedFlow !== null ? askedFlow : flow;
+  const sandboxLine = noSandboxLine(noSandbox);
+  // Without the sandbox a turn asks for a plan, also when the setting is Try first.
+  const shownFlow = flowNow !== null && onFlowChange !== undefined ? (sandboxLine.length > 0 ? "plan_first" : flowNow) : null;
+  const skips = approvalMode === "all_safe";
+  const skipSwitch = (
+    <MenuSwitch
+      name="Skip the ordinary questions"
+      note="Network, your machine and files that run code still ask."
+      on={skips}
+      disabled={disabled}
+      onChange={(on) => onApprovalChange(on ? "all_safe" : "ask")}
+    />
+  );
+  const usedContext = contextPercent(context);
+  return (
+    <>
+      {sandboxLine.length > 0 ? (
+        <p className="composer-line" role="status">
+          <span className="composer-line__mark" aria-hidden="true">
+            !
+          </span>
+          {sandboxLine}
+        </p>
+      ) : null}
+      <div className="composer">
+        <label className="sr-only" htmlFor="composer-text">
+          Ask Konsolai
+        </label>
+        {suggestions.length > 0 ? (
+          <ul className="slash-palette" role="listbox" aria-label="Slash commands">
+            {suggestions.map((entry, index) => {
+              const activeEntry = index === paletteIndex;
+              return (
+                <li key={entry.name}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={activeEntry}
+                    aria-disabled={entry.terminalOnly ? true : undefined}
+                    disabled={entry.terminalOnly}
+                    className={cx(
+                      "slash-palette__item",
+                      activeEntry && "slash-palette__item--active",
+                      entry.terminalOnly && "slash-palette__item--disabled",
+                    )}
+                    title={entry.usage.length > 0 ? `${entry.name} ${entry.usage}` : entry.name}
+                    onMouseDown={(event: React.MouseEvent<HTMLButtonElement>) => {
+                      event.preventDefault();
+                      if (!entry.terminalOnly) {
+                        complete(entry);
+                      }
+                    }}
+                  >
+                    <code>{entry.name}</code>
+                    {entry.usage.length > 0 ? <span className="slash-palette__usage">{entry.usage}</span> : null}
+                    <span className="slash-palette__description">{entry.description}</span>
+                    {entry.terminalOnly ? <span className="tag tag--warn">terminal only</span> : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {mentionEntries.length > 0 ? (
+          <MentionMenu entries={mentionEntries} active={activeMention} capped={mentionCapped} onPick={pickMention} />
+        ) : null}
+        {onOpenMention !== undefined && pickedFiles.length > 0 ? (
+          <div className="composer__mentions" aria-label="Attached files" role="group">
+            {pickedFiles.map((path) => (
+              <button
+                key={path}
+                type="button"
+                className="mention-chip"
+                title={`Open ${path}`}
+                onClick={() => {
+                  onOpenMention(path);
+                }}
+              >
+                <IconFile size={13} />
+                <span className="mention-chip__path">{path}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <textarea
+          id="composer-text"
+          ref={textareaRef}
+          className="composer__text"
+          rows={1}
+          value={text}
+          placeholder={placeholder ?? placeholderFor({ home: folder !== undefined, active, disabled })}
+          title="/ for commands, @ for files, Enter sends, Shift+Enter makes a new line"
+          onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+            setText(event.target.value);
+            setPaletteHidden(false);
+            setMentionHidden(false);
+            trackCursor(event.target);
+          }}
+          onSelect={(event: React.FormEvent<HTMLTextAreaElement>) => {
+            trackCursor(event.currentTarget);
+          }}
+          aria-autocomplete="list"
+          onKeyDown={(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+            if (mentionEntries.length > 0) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setMentionIndex((activeMention + 1) % mentionEntries.length);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setMentionIndex((activeMention - 1 + mentionEntries.length) % mentionEntries.length);
+                return;
+              }
+              if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+                event.preventDefault();
+                const entry = mentionEntries[activeMention];
+                if (entry !== undefined) {
+                  pickMention(entry);
+                }
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setMentionHidden(true);
+                return;
+              }
+            }
+            if (suggestions.length > 0) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setPaletteIndex((index) => (index + 1) % suggestions.length);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setPaletteIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
+                return;
+              }
+              if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+                event.preventDefault();
+                if (selected === undefined) {
+                  return;
+                }
+                if (selected.terminalOnly) {
+                  if (event.key === "Enter" && selected.command !== null) {
+                    onTerminalCommand?.(selected.command);
+                  }
+                  return;
+                }
+                complete(selected);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setPaletteHidden(true);
+                return;
+              }
+            }
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+          disabled={disabled}
+        />
+        <div className="composer__tools">
+          {folder !== undefined ? (
+            <MenuButton
+              label="Folder"
+              text={folder.current?.name ?? "Choose a folder"}
+              icon={<IconFolder size={16} />}
+              value={folder.current?.path ?? null}
+              choices={folderChoices(folder.current, folder.recent)}
+              accent={folder.current === null}
+              open={folderOpen}
+              onOpenChange={(open) => {
+                sendWaits.current = sendWaits.current && !open;
+                setFolderOpen(open);
+              }}
+              onPick={(path) => {
+                if (path === OTHER_FOLDER) {
+                  folder.onBrowse();
+                  return;
+                }
+                folder.onPick(path);
+                if (sendWaits.current) {
+                  textareaRef.current?.focus();
+                }
+              }}
+            />
+          ) : null}
+          {shownFlow !== null ? (
+            <MenuButton
+              label="How it works"
+              text={FLOW_NAMES[shownFlow]}
+              detail={skips ? "ordinary questions are skipped" : ""}
+              value={shownFlow}
+              choices={flowChoices(sandboxLine.length > 0, skips)}
+              onPick={(next) => {
+                if (!flowSaving) {
+                  setAskedFlow(next);
+                  onFlowChange?.(next);
+                }
+              }}
+            >
+              {skipSwitch}
+            </MenuButton>
+          ) : (
+            <MenuButton label="Ordinary questions" text={skips ? "Don't ask" : "Ask"} value={null} choices={[]} onPick={() => undefined}>
+              {skipSwitch}
+            </MenuButton>
+          )}
+          {onEffortChange !== undefined ? (
+            <MenuButton
+              label="Effort"
+              text={`${effortLabel(effort ?? DEFAULT_EFFORT)} effort`}
+              value={effort ?? DEFAULT_EFFORT}
+              choices={EFFORT_PRESETS.map((preset) => ({ value: preset, name: effortLabel(preset), note: effortNote(preset) }))}
+              onPick={onEffortChange}
+              disabled={disabled}
+            />
+          ) : null}
+          <span className="composer__end">
+            {usedContext !== null ? <ContextRing percent={usedContext} /> : null}
+            <MenuButton
+              label="Model"
+              text={selectedModel === null ? "No model" : modelDisplayName(selectedModel)}
+              detail={notUp}
+              icon={notUp.length > 0 && selectedModel !== null ? <span className={`status-dot status-dot--${selectedModel.status}`} /> : null}
+              value={selectedModel?.name ?? null}
+              choices={modelChoices(displayModels)}
+              onPick={setModel}
+              disabled={disabled || displayModels.length === 0}
+              align="right"
+            />
+            {active ? (
+              <button
+                type="button"
+                className="composer__send composer__send--stop"
+                aria-label={stopping ? "Stopping…" : "Stop"}
+                title={stopping ? "Stopping…" : "Stop"}
+                onClick={onStop}
+                disabled={stopping}
+                aria-busy={stopping}
+              >
+                <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+                  <rect width="12" height="12" rx="2" fill="currentColor" />
+                </svg>
+              </button>
+            ) : (
+              <button type="button" className="composer__send" aria-label="Send" title="Send" disabled={disabled} onClick={submit}>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
+                </svg>
+              </button>
+            )}
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
