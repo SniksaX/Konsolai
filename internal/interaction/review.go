@@ -14,7 +14,14 @@ type Review struct {
 	Check     *ReviewCheck `json:"check,omitempty"`
 	NotTested string       `json:"not_tested,omitempty"`
 	// Files are in the order of the text, without those of installed packages.
-	Files    []ReviewFile    `json:"files,omitempty"`
+	Files []ReviewFile `json:"files,omitempty"`
+	// Built are folders of build output that commands of the turn made. Their
+	// files are not in Files, and the same yes keeps them.
+	Built []ReviewBuilt `json:"built,omitempty"`
+	// BuiltDiff holds the diffs of these files, for a frontend that opens one
+	// file at a time. The text has only the line of the folder.
+	BuiltDiff string `json:"-"`
+
 	Installs []ReviewInstall `json:"installs,omitempty"`
 	// Parts are other new things in folders of packages, by reason. The user
 	// approved them.
@@ -103,6 +110,16 @@ type ReviewFile struct {
 	Scripts string `json:"scripts,omitempty"`
 	// Hidden says why its diff is not in the question, or is "".
 	Hidden string `json:"hidden,omitempty"`
+}
+
+// ReviewBuilt is one folder of build output.
+type ReviewBuilt struct {
+	Folder string `json:"folder"`
+	Files  int    `json:"files"`
+	// Command made it, on one line.
+	Command string `json:"command"`
+	// Names are the paths of the files in the project.
+	Names []string `json:"names,omitempty"`
 }
 
 // ReviewInstall is what one approved install brought. The numbers are those of
