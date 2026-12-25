@@ -1289,7 +1289,14 @@ func (c *Client) complete(ctx context.Context, msgs []Message, tools []ToolSpec,
 	deadRetries := 0
 	skipWait := false
 	// lim is nil unless agents are enabled: then every attempt holds one slot
-	// of the endpoint limiter and a 429 takes its own backoff retries.
+	// of the endpoint limiter and a 429 takes its own backoff retries. The
+	// limiter asks the server for its slots, so the policy comes first: nothing
+	// may reach a remote server before the user agreed.
+	if policy := c.preRequestPolicy(); policy != nil && c.Concurrency() > 0 {
+		if err := policy(); err != nil {
+			return Message{}, Usage{}, err
+		}
+	}
 	lim := c.limiter()
 	rateRetries := 0
 	// waits are this call's 429 waits; the trace of the answering attempt
