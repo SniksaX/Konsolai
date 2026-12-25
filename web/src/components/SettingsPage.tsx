@@ -56,6 +56,8 @@ import {
   roleSelection,
   searchConfigSections,
   secretFormsReducer,
+  EXA_KEY,
+  keyNote,
   INITIAL_SECRET_FORMS,
   type SecretFormsAction,
   type SecretFormsState,
@@ -404,6 +406,7 @@ function ConfigRow({
   readonly onReset: () => void;
 }): React.ReactElement {
   const readOnly = isReadOnly(configKey);
+  const note = keyNote(configKey.key);
   const dirty = !readOnly && isFieldDirty(configKey, draft);
   const problem = configKey.type === "number" ? numberDraftProblem(configKey, draft) : null;
   const autoSave = configKey.type === "switch" || configKey.type === "select";
@@ -415,6 +418,7 @@ function ConfigRow({
           {configKey.key}
         </code>
         <p className="sx-key-desc">{configKey.description}</p>
+        {note.length > 0 ? <p className="sx-key-desc">{note}</p> : null}
         <SourceBadges configKey={configKey} />
       </div>
       <div className="sx-key-row__control">
@@ -891,6 +895,7 @@ function SecretsView({ props }: { readonly props: SettingsPageProps }): React.Re
                 </button>
               ) : null}
             </div>
+            {secret.name === EXA_KEY ? <p className="sx-key-desc">Optional, for web searches with Exa. They work without a key up to a free limit.</p> : null}
             {revealed === secret.name ? (
               <SecretForm
                 name={secret.name}
