@@ -91,6 +91,9 @@ type Config struct {
 	// OpenBox opens the scout's own sandbox; Run closes it. The parent's box in
 	// Options is never used. nil, or a nil box, runs commands on the host.
 	OpenBox func(ctx context.Context, guard *safety.Guard) *staging.Box
+	// Waiting reports whether changes of the main agent wait in its sandbox,
+	// where no scout sees them; nil is no.
+	Waiting func(ctx context.Context) bool
 	RAG     bool
 	// MCP are the MCP tools the turn offers; only read-only ones are kept.
 	MCP []tools.Tool
@@ -126,6 +129,14 @@ type Config struct {
 	Depth int
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+}
+
+// waitingNote tells the main agent what its scouts cannot see, or is "".
+func (cfg Config) waitingNote(ctx context.Context) string {
+	if cfg.Waiting == nil || !cfg.Waiting(ctx) {
+		return ""
+	}
+	return "\nScouts see the project without your changes, which still wait in the sandbox."
 }
 
 // Result is one finished scout.
@@ -199,20 +210,35 @@ type usage struct {
 	in, out  int
 	budget   int
 	exceeded bool
+	// reporting is set for the last call, the one that writes the report, and
+	// reported when its answer came.
+	reporting, reported bool
 }
 
 func (u *usage) add(x llm.Usage) {
 	u.mu.Lock()
 	u.in += x.PromptTokens
 	u.out += x.CompletionTokens
+	u.reported = u.reporting
 	u.mu.Unlock()
 }
 
-// check stops the next call once the budget is spent.
-func (u *usage) check() error {
+// spent is asked before each step. Once the budget is spent, the scout only
+// writes its report.
+func (u *usage) spent() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.budget > 0 && u.in+u.out >= u.budget {
+		u.exceeded, u.reporting = true, true
+	}
+	return u.reporting
+}
+
+// check stops the next call once the budget is spent, except for the report.
+func (u *usage) check() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.budget > 0 && u.in+u.out >= u.budget && (!u.reporting || u.reported) {
 		u.exceeded = true
 		return ErrBudget
 	}
@@ -340,6 +366,7 @@ func Run(ctx context.Context, cfg Config) (res Result) {
 		Out:             io.Discard,
 		Err:             io.Discard,
 		MaxSteps:        steps,
+		Stop:            use.spent,
 		ThinkingPolicy:  agent.ThinkOff,
 		Prompt:          prompt,
 		Temperature:     cfg.Temperature,
