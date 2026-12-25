@@ -243,7 +243,7 @@ func FriendlyTable() string {
 		{"badge", "on | off", "ui.badge"},
 		{"language", "auto | en | fr", "language.mode"},
 		{"languages", "<list>", "language.languages"},
-		{"web", "on|off | results <n>", "tools.web.enabled, tools.web.results"},
+		{"web", "on|off | results <n> | search exa|searxng|off | searxng_url <url>|off | key", "tools.web.enabled, tools.web.results, tools.web.search, tools.web.searxng_url"},
 		{"memory", "on | off", "memory.enabled"},
 		{"rag", "on | off", "rag.enabled"},
 		{"idle", "<minutes>", "memory.session_idle_minutes"},
@@ -321,7 +321,10 @@ func CompleteSet(parts []string, partial string, haveSpace bool) []string {
 		}
 		return nil
 	case "web":
-		return filterPrefix([]string{"on", "off", "results"}, partial)
+		if len(parts) >= 2 && parts[1] == "search" && (len(parts) > 2 || haveSpace) {
+			return filterPrefix([]string{SearchExa, SearchSearxng, SearchOff}, partial)
+		}
+		return filterPrefix([]string{"on", "off", "results", "search", "searxng_url", "key"}, partial)
 	case "agents":
 		if len(parts) == 1 || (len(parts) == 2 && !haveSpace) {
 			return filterPrefix(append([]string{"on", "off", "default"}, AgentsSubNames...), partial)
