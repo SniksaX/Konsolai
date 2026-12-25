@@ -292,21 +292,6 @@ export function sessionActivityLabel(
   return null;
 }
 
-/** formatElapsed is the compact elapsed label used by the running rows. */
-export function formatElapsed(ms: number | null | undefined): string {
-  const value = typeof ms === "number" && Number.isFinite(ms) ? Math.max(0, Math.trunc(ms)) : 0;
-  if (value < 1000) {
-    return `${value}ms`;
-  }
-  const seconds = Math.floor(value / 1000);
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}m ${rest}s`;
-}
-
 /** runningCount union: server turns plus a local pending turn not yet listed. */
 export function runningCount(turns: readonly ActiveTurn[], states: SessionLiveMap): number {
   const ids = new Set(turns.map((turn) => turn.turn_id));
