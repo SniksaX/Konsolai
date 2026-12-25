@@ -36,6 +36,25 @@ var (
 // shape without importing the store.
 type HistoryCounts = store.HistoryCounts
 
+// autoTitleRunes is the length of a title made from the first message.
+const autoTitleRunes = 80
+
+// AutoTitle makes the title of a session from its first message. A long one ends
+// after a whole word, with an ellipsis. One that is a single long word is only
+// cut.
+func AutoTitle(message string) string {
+	runes := []rune(message)
+	if len(runes) <= autoTitleRunes {
+		return message
+	}
+	cut := string(runes[:autoTitleRunes])
+	at := strings.LastIndexFunc(cut, unicode.IsSpace)
+	if at <= 0 {
+		return cut
+	}
+	return strings.TrimSpace(cut[:at]) + "…"
+}
+
 // CleanSessionTitle normalizes one page rename: every Unicode control rune is
 // stripped, the result is trimmed, and it must then be 1..120 runes. Stripping
 // never fails, so a title made only of control characters reports ErrEmptyTitle.
