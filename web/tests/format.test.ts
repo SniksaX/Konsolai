@@ -52,6 +52,8 @@ test("modelDisplayName falls back to the name and then a placeholder", () => {
   assert.equal(modelDisplayName({ name: "main", model: "qwen3" }), "qwen3");
   assert.equal(modelDisplayName({ name: "main", model: "" }), "main");
   assert.equal(modelDisplayName({ name: "main" }), "main");
+  assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "", served: "/models/Qwen3-27B.gguf" }), "Qwen3-27B.gguf");
+  assert.equal(modelDisplayName({ name: "main", entry: "local-qwen", model: "" }), "local-qwen");
   assert.equal(modelDisplayName({ name: "", model: "" }), "model");
   assert.equal(modelDisplayName(null), "model");
 });
