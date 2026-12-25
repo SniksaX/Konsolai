@@ -646,7 +646,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	case a.Ask == nil:
 		why += ", and " + a.silent(nil)
 	default:
-		q := question(offered, b.planned, b.caches, b.stays)
+		q := question(offered, b.planned, b.caches, b.stays, packages.Built)
 		b.caches = ""
 		var answer interaction.Answer
 		answer, asked = a.Ask(q)
@@ -698,8 +698,9 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	return append(kept, rep.Kept...), err
 }
 
-// question builds the one question of the turn.
-func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay) interaction.Question {
+// question builds the one question of the turn. The files of a folder of build
+// output are one line, and no changed files.
+func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay, built []sandbox.Built) interaction.Question {
 	title := "Commands changed files outside the plan. Keep them?"
 	if !planned {
 		title = "Commands changed these files. Keep them?"
@@ -707,6 +708,12 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 	var labels []string
 	var detail strings.Builder
 	links := 0
+	builtBy := map[string]sandbox.Built{}
+	for _, f := range built {
+		for _, rel := range f.Files {
+			builtBy[rel] = f
+		}
+	}
 	for i, g := range groups {
 		if g.Label != "" {
 			labels = append(labels, g.Label)
@@ -714,7 +721,26 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 			fmt.Fprintf(&detail, "%d. %s\n", i+1, strings.Join(g.Lines, "\n   "))
 			continue
 		}
-		label := groupPath(g) + " · " + count(g.Files)
+		// A changed file can hurt more than a new one, so it comes first.
+		entries := append([]sandbox.Entry(nil), g.Entries...)
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
+		files := g.Files
+		var lines, made []string
+		for _, e := range entries {
+			f, ok := builtBy[e.Path]
+			if !ok {
+				lines = append(lines, fmt.Sprintf("%-8s %s", e.Kind, sandbox.VisibleName(e.Path)))
+				continue
+			}
+			files--
+			if e.Path == f.Files[0] {
+				made = append(made, f.Line())
+			}
+		}
+		label := groupPath(g)
+		if files > 0 {
+			label += " · " + count(files)
+		}
 		switch {
 		case g.Whole:
 			label += ", new and ignored by git"
@@ -727,16 +753,13 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 			label += ", " + sandbox.LinksTo(g.Links)
 			links += g.Links
 		}
-		labels = append(labels, label)
+		labels = append(labels, strings.Join(append([]string{label}, made...), " · "))
 		if g.Whole {
 			continue
 		}
 		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
-		// A changed file can hurt more than a new one, so it comes first.
-		entries := append([]sandbox.Entry(nil), g.Entries...)
-		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
-		for _, e := range entries {
-			fmt.Fprintf(&detail, "   %-8s %s\n", e.Kind, sandbox.VisibleName(e.Path))
+		for _, line := range append(lines, made...) {
+			detail.WriteString("   " + line + "\n")
 		}
 	}
 	if links > 0 {
