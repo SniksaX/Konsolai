@@ -17,7 +17,7 @@
 
 import * as React from "react";
 import { cx } from "../format";
-import { IconChevron, IconClose, IconCopy, IconDiff, IconFile, IconRefresh } from "../icons";
+import { IconClose, IconCopy, IconDiff, IconFile, IconRefresh } from "../icons";
 import { workspaceFileURL } from "../mention";
 
 
@@ -48,8 +48,6 @@ export interface FileViewProps {
   /** Bootstrap capabilities.files; false keeps the panel closed/shut. */
   readonly filesCapability?: boolean;
   readonly onClose: () => void;
-  /** Back arrow: return to the Details content without closing the panel. */
-  readonly onBack: () => void;
   /** Present only when this session changed the file (opens the diff view). */
   readonly onOpenChanges?: (path: string) => void;
   /** Injected fetch (Lead wires the api client); the default is same-origin fetch. */
@@ -676,7 +674,7 @@ function isOverlayBreakpoint(): boolean {
  * path this session changed.
  */
 export function FileView(props: FileViewProps): React.ReactElement {
-  const { sessionId, path, lineStart, lineEnd, onClose, onBack, onOpenChanges, fetchFile } = props;
+  const { sessionId, path, lineStart, lineEnd, onClose, onOpenChanges, fetchFile } = props;
   const filesCapability = props.filesCapability ?? true;
   const [state, setState] = React.useState<FileViewState>(
     filesCapability ? { status: "loading" } : { status: "error", message: "File view is not available on this server" },
@@ -798,9 +796,6 @@ export function FileView(props: FileViewProps): React.ReactElement {
   return (
     <section className="file-view" ref={panelRef} tabIndex={-1} aria-label="File">
       <header className="file-view__header">
-        <button type="button" className="icon-button file-view__back" aria-label="Back to details" onClick={onBack}>
-          <IconChevron />
-        </button>
         <span className="file-view__title">
           <span className="file-view__icon" aria-hidden="true">
             <IconFile />
@@ -830,7 +825,7 @@ export function FileView(props: FileViewProps): React.ReactElement {
             <IconCopy />
           </button>
           {copied ? <span className="file-view__copied">Copied</span> : null}
-          <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}>
+          <button type="button" className="icon-button" aria-label="Close the file" onClick={onClose}>
             <IconClose />
           </button>
         </span>
