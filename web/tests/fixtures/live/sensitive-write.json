@@ -393,11 +393,13 @@
       "event": "tool_finished",
       "data": {
         "data": {
+          "added": 2,
           "duration_ns": 0,
           "id": "w1",
           "meta": "12 B",
           "name": "write_file",
-          "ok": true
+          "ok": true,
+          "removed": 0
         },
         "type": "tool_finished",
         "version": 1
