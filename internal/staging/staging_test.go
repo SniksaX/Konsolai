@@ -462,11 +462,32 @@ func TestLinksWaitForTheLastAnswer(t *testing.T) {
 			if s := b.Summary(); !strings.Contains(s, "links to other packages that were left out:\n  node_modules/.bin/a (its target is not kept: node_modules/a/run.sh)") {
 				t.Error(s)
 			}
-			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, "", nil); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
+			if q := question([]sandbox.Group{{Name: "node_modules/.bin", Files: 3, Links: 2, Whole: true}}, true, "", nil, nil); q.Options[0] != "node_modules/.bin/ · 3 files, new and ignored by git, 2 links to other packages in node_modules" ||
 				!strings.Contains(q.Detail, "Among them: 2 links to other packages in node_modules.") {
 				t.Errorf("%+v", q)
 			}
 		})
+	}
+}
+
+// TestQuestionBuildOutput: a folder of build output is one line beside the other
+// files of its group, and its files are not counted with them.
+func TestQuestionBuildOutput(t *testing.T) {
+	built := []sandbox.Built{{Folder: "client/dist", Files: []string{"client/dist/a.js", "client/dist/b.js"}, Command: "npm run build"}}
+	group := func(paths ...string) sandbox.Group {
+		g := sandbox.Group{Name: "client", Files: len(paths)}
+		for _, p := range paths {
+			g.Entries = append(g.Entries, sandbox.Entry{Path: p, Kind: sandbox.Added})
+		}
+		return g
+	}
+	const line = "client/dist, 2 files, made by npm run build"
+	q := question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js", "client/x.js")}, true, "", nil, built)
+	if q.Options[0] != "client/ · 1 file · "+line || !strings.Contains(q.Detail, line) || !strings.Contains(q.Detail, "client/x.js") || strings.Contains(q.Detail, "a.js") {
+		t.Errorf("%q\n%s", q.Options, q.Detail)
+	}
+	if q = question([]sandbox.Group{group("client/dist/a.js", "client/dist/b.js")}, true, "", nil, built); q.Options[0] != "client/ · "+line {
+		t.Errorf("%q", q.Options)
 	}
 }
 
