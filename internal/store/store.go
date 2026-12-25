@@ -153,6 +153,8 @@ type ActionIn struct {
 	Output       string
 	FullOutput   string
 	ExitCode     *int
+	// Place is where a shell command ran: sealed, network or host, or "".
+	Place string
 }
 
 type FileChangeIn struct {
@@ -765,6 +767,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, false, fmt.Errorf("store: scan action: %w", err)
 		}
+		meta, a.Place = splitActionPlace(meta)
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if columnExit != nil {
@@ -848,7 +851,7 @@ func (s *Store) RecordAction(ctx context.Context, a ActionIn) error {
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO actions (session_id, seq, tool, args, kind, decision, reject_reason, is_error, meta, duration_ms, output, full_output, started_at, tool_call_id, exit_code)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-		a.SessionID, row.Seq, row.Tool, row.Args, row.Kind, row.Decision, reason, row.IsError, row.Meta, row.DurationMS, row.Output, full, row.StartedAt, toolCallID, row.ExitCode)
+		a.SessionID, row.Seq, row.Tool, row.Args, row.Kind, row.Decision, reason, row.IsError, joinActionPlace(row.Meta, row.Place), row.DurationMS, row.Output, full, row.StartedAt, toolCallID, row.ExitCode)
 	if err != nil {
 		storeWriteError("actions", "insert", err)
 		return fmt.Errorf("store: record action: %w", err)
@@ -1276,6 +1279,29 @@ type ActionRow struct {
 	// Meta is the stored metadata with the legacy WEB-29 start marker removed;
 	// no API payload exposes it (it exists for audits and tests).
 	Meta string
+	// Place is where a shell command ran: sealed, network or host. It is empty
+	// when that was not recorded, as in old rows.
+	Place string
+}
+
+// actionPlaceMarker carries the place at the end of the actions.meta column, so
+// that it needs no column of its own.
+const actionPlaceMarker = "\n__konsolai_place="
+
+// joinActionPlace returns the meta to store. A marker in the meta itself is
+// text of a command and says nothing.
+func joinActionPlace(meta, place string) string {
+	meta = strings.ReplaceAll(meta, actionPlaceMarker, "\n")
+	if place == "" {
+		return meta
+	}
+	return meta + actionPlaceMarker + place
+}
+
+// splitActionPlace is the reverse of joinActionPlace.
+func splitActionPlace(stored string) (meta, place string) {
+	meta, place, _ = strings.Cut(stored, actionPlaceMarker)
+	return meta, place
 }
 
 // actionExitCodeMarker carries the tool exit code in the existing free-text
@@ -1372,6 +1398,7 @@ func (s *Store) ListActions(ctx context.Context, sessionID string) ([]ActionRow,
 			&a.Output, &meta, &a.DurationMS, &started, &a.ToolCallID, &columnExit); err != nil {
 			return nil, fmt.Errorf("store: scan action: %w", err)
 		}
+		meta, a.Place = splitActionPlace(meta)
 		a.Meta, a.StartedAt = splitLegacyActionStarted(meta)
 		a.Meta, a.ExitCode = splitLegacyActionExitCode(a.Meta)
 		if columnExit != nil {
