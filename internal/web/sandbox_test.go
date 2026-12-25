@@ -155,16 +155,21 @@ func TestFolderChangeCountsItsFiles(t *testing.T) {
 	}
 }
 
-// TestSandboxBadge: bootstrap and status carry the label, and leave it out when
-// commands run in the sandbox.
+// TestSandboxBadge: bootstrap and status carry the label, or say that commands
+// run in the sandbox. Without both the check is not done yet.
 func TestSandboxBadge(t *testing.T) {
-	label := "no sandbox"
-	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask", Sandbox: func() string { return label }})
+	label, on := "no sandbox", false
+	srv, err := New(Options{CWD: t.TempDir(), Version: "test", History: "not-saved", Approval: "ask",
+		Sandbox: func() string { return label }, SandboxOn: func() bool { return on }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"no sandbox", ""} {
-		label = want
+	for _, c := range []struct {
+		label string
+		on    bool
+	}{{"no sandbox", false}, {"", false}, {"", true}} {
+		want := c.label
+		label, on = c.label, c.on
 		for name, h := range map[string]http.HandlerFunc{"bootstrap": srv.bootstrap, "status": srv.status} {
 			w := httptest.NewRecorder()
 			h(w, httptest.NewRequest(http.MethodGet, "/api/"+name, nil))
@@ -175,6 +180,9 @@ func TestSandboxBadge(t *testing.T) {
 			got, there := body["sandbox"]
 			if there != (want != "") || there && got != want {
 				t.Errorf("%s with %q: %v", name, want, got)
+			}
+			if got, there := body["sandbox_on"]; there != c.on || there && got != true {
+				t.Errorf("%s: sandbox_on %v, want %v", name, got, c.on)
 			}
 		}
 	}
