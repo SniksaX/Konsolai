@@ -5,7 +5,7 @@
 
 import type { ApprovalPolicy, QuestionKind } from "./types.ts";
 
-/** The kinds that ALWAYS reach the user, even with Don't ask selected. */
+/** The kinds that ALWAYS reach the user, even when the ordinary questions are skipped. */
 export const NEVER_AUTO_APPROVAL_KINDS: readonly QuestionKind[] = [
   "sensitive_write",
   "run_written_file",
@@ -15,10 +15,6 @@ export const NEVER_AUTO_APPROVAL_KINDS: readonly QuestionKind[] = [
   "keep_files",
   "check_running",
 ];
-
-/** Exact selector/tooltip copy required by the WEB-24 contract. */
-export const APPROVAL_TOOLTIP =
-  "Don't ask never covers code-running writes, written-file runs, commands that leave the sandbox, keeping files outside the plan, remote confirmations or private MCP server consents.";
 
 /** isNeverAutoQuestion reports the kinds that always render a card. */
 export function isNeverAutoQuestion(kind: QuestionKind | string | null | undefined): boolean {
@@ -41,11 +37,17 @@ export function shouldRenderQuestion(
   return true;
 }
 
+/** The answer to one of these shows in the step it was about, or in the line at the end. */
+const SHOWN_BY_ITS_STEP: ReadonlySet<string> = new Set(["host_command", "sensitive_write", "confirm_action", "keep_files"]);
+
 /** shouldRenderAnsweredQuestion applies the same suppression to answered cards. */
 export function shouldRenderAnsweredQuestion(
   kind: QuestionKind | string | null | undefined,
   mode: ApprovalPolicy | string | null | undefined,
 ): boolean {
+  if (typeof kind === "string" && SHOWN_BY_ITS_STEP.has(kind)) {
+    return false;
+  }
   // v0.8.2: the clarifying question is never auto-answered, in any mode.
   if (mode === "all_safe") {
     return isNeverAutoQuestion(kind) || kind === "clarify";
@@ -60,12 +62,4 @@ export function shouldRenderAnsweredQuestion(
  */
 export function shouldRenderPlanCard(mode: ApprovalPolicy | string | null | undefined): boolean {
   return mode !== "all_safe";
-}
-
-/** approvalTooltipFor returns the exact copy for the current mode. */
-export function approvalTooltipFor(mode: ApprovalPolicy | string | null | undefined): string {
-  if (mode === "all_safe") {
-    return APPROVAL_TOOLTIP;
-  }
-  return `Ask keeps every confirmation. ${APPROVAL_TOOLTIP}`;
 }
