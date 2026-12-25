@@ -104,8 +104,6 @@ type undoLines struct {
 	skipped int
 }
 
-const undoCovers = "undo covers files changed by tools and files kept from sandboxed commands; not .git, commits or commands run outside the sandbox"
-
 func (o *undoLines) file(path, text string, ok bool) {
 	if ok {
 		o.done++
@@ -121,7 +119,7 @@ func (o *undoLines) file(path, text string, ok bool) {
 
 func (o *undoLines) end() {
 	if !o.look {
-		fmt.Println(undoCovers)
+		fmt.Println(undo.Covers)
 		return
 	}
 	switch {
@@ -139,5 +137,5 @@ func (o *undoLines) end() {
 		}
 		fmt.Println(ui.ResultLine(false, text, ""))
 	}
-	fmt.Println(ui.MutedText(strings.ToUpper(undoCovers[:1]) + undoCovers[1:] + "."))
+	fmt.Println(ui.MutedText(strings.ToUpper(undo.Covers[:1]) + undo.Covers[1:] + "."))
 }
