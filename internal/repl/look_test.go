@@ -339,6 +339,13 @@ func TestFlowWord(t *testing.T) {
 	if got := word(flowEngine{hold: open}, none); got != wordTry {
 		t.Errorf("with a sandbox: %q", got)
 	}
+	auto := func(c *config.Config) { c.Agent.Flow = "auto" }
+	if got := word(flowEngine{hold: open}, auto); got != wordAuto {
+		t.Errorf("auto with a sandbox: %q", got)
+	}
+	if got := word(flowEngine{hold: open, state: sandbox.Unavailable}, auto); got != wordPlan {
+		t.Errorf("auto without a sandbox: %q", got)
+	}
 	for name, got := range map[string]string{
 		"setting":        word(flowEngine{hold: open}, func(c *config.Config) { c.Agent.Flow = "plan_first" }),
 		"sandbox off":    word(flowEngine{hold: open}, func(c *config.Config) { c.Safety.Sandbox = "off" }),
