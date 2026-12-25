@@ -695,7 +695,7 @@ func TestScoutCommandsStayInTheBox(t *testing.T) {
 		return b.model()
 	}
 	m := run(b.engine)
-	has(t, "the model's messages", m, `one\n`, "scouts run inside a sandbox and cannot see", "scouts have no network")
+	has(t, "the model's messages", m, `one\n`, "sub-agents run inside a sandbox and cannot see", "sub-agents have no network")
 	if m = run(noEngine{}); !strings.Contains(m, "unknown tool run_shell") || strings.Contains(m, `one\n`) {
 		t.Error("a scout without a sandbox still has a shell")
 	}
