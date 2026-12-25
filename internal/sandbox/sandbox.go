@@ -130,6 +130,9 @@ type Command struct {
 	Lend map[string]string
 	// Install is set for a command with network that is one plain install.
 	Install *PlainInstall
+	// NoEnvFiles puts an empty file that cannot be changed over every
+	// safety.EnvFiles of the project.
+	NoEnvFiles bool
 	// ReadOnly mounts the project read-only.
 	ReadOnly bool
 	// Out receives stdout and stderr. When a Write blocks for seconds after
