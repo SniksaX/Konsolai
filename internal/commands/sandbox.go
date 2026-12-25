@@ -68,6 +68,17 @@ func (s *SandboxInfo) Label() string {
 	return ""
 }
 
+// On says that commands run in the sandbox. Like Label it never waits: until the
+// first probe has answered it is false.
+func (s *SandboxInfo) On() bool {
+	if s == nil || s.off() {
+		return false
+	}
+	s.probe()
+	st := s.known.Load()
+	return st != nil && st.State == sandbox.Active && s.project() == nil
+}
+
 const sandboxOffLabel = "no sandbox"
 
 // Wait returns the label once the probe has answered or ctx ends.
