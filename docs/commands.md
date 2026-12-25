@@ -33,6 +33,8 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 
 **During a turn** each action is one line: what it does, the command or file, the result and the time. Reads in a row are one line. A command says where it ran when that was not the sandbox: `network` or `outside the sandbox`. A failed command shows the end of its output. The last line says what happens now and that Ctrl+C stops it.
 
+**Ctrl+C** stops the work. When a turn that works first has changes, you are asked what happens to them; a second Ctrl+C at that question keeps nothing. A second Ctrl+C before the question is there ends Konsolai. `continue`, `go on`, `vas-y` and similar short messages go on with a turn that was stopped, failed or not kept, and bring back changes that you did not keep. Leaving asks once while changes can still come back, for up to one hour.
+
 **A question** is a frame with its keys in the lower edge. After the answer one line takes its place. The frame stays, with the answer below it, when a part of it has scrolled away or the terminal got another size.
 
 | Question | Keys |
@@ -42,6 +44,7 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 | Network, or outside the sandbox | `y` allow once, `n` refuse, `q` stop the turn |
 | A file that runs code later | `y` yes, `n` no, `q` stop |
 | Keep these changes? | `y` keep all, `c` change something, `n` keep nothing, and `g` go on after a limit, each with Enter |
+| You stopped it. What about the work so far? | `g` go on, `y` keep anyway, `c` change something, `n` keep nothing, each with Enter |
 | Undo | `y` undo, `n` leave it |
 
 `a` answers the ordinary questions that follow, also for actions outside the plan. The frame names what it never answers: the network, commands outside the sandbox, files that run code later, files outside the plan or the project, running a file that was just written, a remote model, private MCP results and what to keep at the end.
@@ -87,7 +90,7 @@ Exit codes of a one-shot run:
 | 5 | Stopped: the turn was stopped before the task was completed, because the model repeated the same rejected tool call, made steps with no new result (the stall rule), answered with tool-call markup, or with `try_first` a command kept failing the same way or the sandbox was lost; the reason names the last check when there is one. Also: the approved plan names files to change, but nothing was changed |
 | 6 | Refused: a code-running write, a run of a file the turn wrote, or, with `--yes` or nobody to ask, a command that needed the network or the machine, was refused; the turn ended without it. With `agent.flow: try_first` also: you kept nothing, or left a file out |
 | 7 | Done with warnings: the turn stopped (stall rule or step limit) right after its most recent check passed; the reason names that check. A run without tests, or a command whose exit code hides the result (`go test ./... \|\| true`), is no such check |
-| 130 | Interrupted (Ctrl-C) |
+| 130 | Interrupted (Ctrl-C), also when you then kept the work so far |
 
 A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` on 3 and 130, and `failed` on every other code, including the refused code 6. The separate code-running write confirmation and the "runs a file written earlier in this turn" confirmation are never auto-answered: approve-all and a plan do not cover them, and `--yes` or a non-interactive run refuses them.
 
@@ -203,4 +206,4 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /pdf | [file] | Render the last answer to a PDF |
 | /explain | | Explain the last failed shell command (set PROMPT_COMMAND="history -a") |
 
-`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns in every profile, but not those of scouts, which the Consumption page of the web page includes. Cached tokens are known only for calls that Konsolai stored with an answer.
+`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns and of their scouts, in every profile. A scout counts in the tokens, not as a turn. Consumption on the web page covers one profile only, so the two can differ. Cached tokens are known only for calls that Konsolai stored with an answer.
