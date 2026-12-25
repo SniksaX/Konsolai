@@ -139,8 +139,10 @@ type boxTurn struct {
 	mem    *session.Memory
 	sink   *traceSink
 	events event.Sink // in place of sink, or nil
-	bodies []string
-	res    Result
+	// request changes the request, or is nil.
+	request func(*Request)
+	bodies  []string
+	res     Result
 }
 
 // setFlow sets the flow as the config file does.
@@ -228,7 +230,11 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	if cwd == "" {
 		cwd = b.dir
 	}
-	b.res = r.RunTurn(b.ctx, Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl})
+	req := Request{Text: b.text, Intent: b.intent, Cwd: cwd, New: fresh, Yes: b.yes, Attended: b.repl}
+	if b.request != nil {
+		b.request(&req)
+	}
+	b.res = r.RunTurn(b.ctx, req)
 }
 
 // model is everything the model was sent.
