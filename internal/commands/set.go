@@ -632,8 +632,14 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 			return 2
 		}
 		return setModelPrice(env, args[0], args[1], args[2], session)
+	case "vision":
+		if len(args) != 3 {
+			fmt.Fprintln(env.errw(), "usage: /set model vision <name> on|off|default")
+			return 2
+		}
+		return setModelVision(env, args[1], args[2], session)
 	default:
-		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|discover]")
+		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|vision|discover]")
 		return 2
 	}
 }
@@ -855,6 +861,41 @@ func setModelPrice(env *Env, key, name, value string, session bool) int {
 		m.PriceOut = usd
 	default:
 		m.PriceCached = &usd
+	}
+	c.Models[name] = m
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
+// setModelVision says whether a model can read pictures.
+func setModelVision(env *Env, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	switch on := true; strings.ToLower(value) {
+	case "on", "true":
+		m.Vision = &on
+	case "off", "false":
+		on = false
+		m.Vision = &on
+	case "default":
+		m.Vision = nil
+	default:
+		fmt.Fprintf(env.errw(), "vision must be on, off or default, got %q\n", value)
+		return 2
 	}
 	c.Models[name] = m
 	env.Profile = c
