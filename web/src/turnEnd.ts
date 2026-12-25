@@ -45,17 +45,25 @@ export interface TurnEndInput {
   readonly pageUndo?: PageUndo | null;
   /** The recorded changes of the turn. */
   readonly changes: number;
-  readonly project: string;
+  /** A command of the turn ran on the user's machine. */
+  readonly onMachine?: boolean | undefined;
+}
+
+/** What is in the project although the user kept nothing at the end. */
+function rest(still: boolean, onMachine: boolean): string {
+  if (still) {
+    return "Nothing else was kept. What you approved earlier stays.";
+  }
+  return onMachine ? "Nothing was kept. What ran on your machine stays." : "Nothing was kept. The project is unchanged.";
 }
 
 /** turnEnd returns null when the turn has no end to speak of. */
 export function turnEnd(input: TurnEndInput): TurnEnd | null {
-  const { flow, kept = null, decision = null, pageUndo = null, changes, project } = input;
-  const where = project.length > 0 ? project : "the project";
+  const { flow, kept = null, decision = null, pageUndo = null, changes, onMachine = false } = input;
   const still = changes > 0;
   if (pageUndo !== null) {
     return pageUndo.skipped === 0
-      ? { kind: "undone", text: `Undone. The files of ${where} are as they were before.`, commit: false, undo: false }
+      ? { kind: "undone", text: "Undone. The project is as it was before.", commit: false, undo: false }
       : {
           kind: "undone",
           text: `Undone, but ${countOf(pageUndo.skipped, "path was", "paths were")} left as ${pageUndo.skipped === 1 ? "it is" : "they are"}.`,
@@ -67,22 +75,21 @@ export function turnEnd(input: TurnEndInput): TurnEnd | null {
     return { kind: "undone", text: "Undone.", commit: false, undo: false };
   }
   if (kept !== null && kept.size.length > 0) {
-    return { kind: "kept", text: `Kept ${kept.size.join(" and ")} in ${where}`, commit: kept.commit, undo: still };
+    return { kind: "kept", text: "Kept in your project", commit: kept.commit, undo: still };
   }
   if (flow?.flow === "try_first") {
     if (flow.outcome === "kept") {
-      const size = flow.kept ?? changes;
-      return { kind: "kept", text: `Kept ${size > 0 ? countOf(size, "file", "files") : "the changes"} in ${where}`, commit: false, undo: still };
+      return { kind: "kept", text: "Kept in your project", commit: false, undo: still };
     }
     if (flow.outcome === "dropped") {
-      return { kind: "dropped", text: `Nothing was kept in ${where}.`, commit: false, undo: still };
+      return { kind: "dropped", text: rest(still, onMachine), commit: false, undo: still };
     }
     if (flow.outcome === "stopped") {
-      return { kind: "dropped", text: `The turn stopped. Nothing was kept in ${where}.`, commit: false, undo: still };
+      return { kind: "dropped", text: `The turn stopped. ${rest(still, onMachine)}`, commit: false, undo: still };
     }
   }
   if (decision === "reject") {
-    return { kind: "dropped", text: `Nothing was kept in ${where}.`, commit: false, undo: still };
+    return { kind: "dropped", text: rest(still, onMachine), commit: false, undo: still };
   }
-  return still ? { kind: "changed", text: `Changed ${countOf(changes, "file", "files")} in ${where}`, commit: false, undo: true } : null;
+  return still ? { kind: "changed", text: "Changed in your project", commit: false, undo: true } : null;
 }
