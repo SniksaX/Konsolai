@@ -1,5 +1,5 @@
 import * as React from "react";
-import { agentRowView } from "../agents";
+import { agentCallView, agentRowView } from "../agents";
 import type { LiveAgent } from "../agents";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
@@ -24,7 +24,36 @@ const MARKS: Readonly<Record<LiveAgent["status"], GlyphName>> = {
   stopped: "bad",
 };
 
-/** AgentStep is one agent of a turn as a step: its name, what it does and its state. */
+/** AgentCallStep is the agents of one call as one step. A click opens their own view. */
+export function AgentCallStep({ agents, onOpen }: { readonly agents: readonly LiveAgent[]; readonly onOpen?: (() => void) | undefined }): React.ReactElement {
+  const call = agentCallView(agents);
+  const words = (
+    <>
+      <span className="work-row__toggle work-row__toggle--empty">
+        <Glyph name={MARKS[call.status]} label={call.status} />
+      </span>
+      <span className="work-row__verb">{call.label}</span>
+      <span className="work-row__does" title={call.names}>
+        {call.names}
+      </span>
+      <span className="work-row__space" />
+      {call.side.length > 0 ? <span className={`work-row__side work-row__side--${call.status}`}>{call.side}</span> : null}
+    </>
+  );
+  return (
+    <li>
+      {onOpen === undefined ? (
+        <div className="work-row">{words}</div>
+      ) : (
+        <button type="button" className="work-row work-row--button work-row--opens" onClick={onOpen}>
+          {words}
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** AgentStep is one agent in its own view: its name, what it does and its state. */
 export function AgentStep({ agent, turnRunning, onOpen, onStop, onRename, initialEditing = false }: AgentStepProps): React.ReactElement {
   const row = agentRowView(agent, turnRunning);
   const name = row.name.length > 0 ? row.name : row.id;
