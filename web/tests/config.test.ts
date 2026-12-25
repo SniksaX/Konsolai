@@ -57,6 +57,20 @@ test("readConfigResponse normalizes sections and type metadata", () => {
   assert.equal(readConfigKey({ key: "" }), null);
 });
 
+test("readConfigResponse leaves out the keys that only the terminal reads", () => {
+  const key = (name: string) => ({ key: name, value: 1, type: "number" });
+  const config = readConfigResponse({
+    sections: [
+      { name: "ui", keys: ["ui.theme", "ui.answer_panel", "ui.font_size", "ui.json_max_lines", "ui.answer_panel_x"].map(key) },
+      { name: "agent", keys: [key("agent.flow"), key("agent.answer_panel")] },
+    ],
+  });
+  assert.deepEqual(config?.sections.map((section) => [section.name, section.keys.map((entry) => entry.key)]), [
+    ["ui", ["ui.theme", "ui.font_size", "ui.answer_panel_x"]],
+    ["agent", ["agent.flow", "agent.answer_panel"]],
+  ]);
+});
+
 test("configKeyValue and updateConfigValue maintain the local view", () => {
   const config = readConfigResponse({ sections: [{ name: "ui", keys: [{ key: "ui.theme", value: "amber", type: "select" }] }] });
   assert.equal(configKeyValue(config, "ui.theme"), "amber");
