@@ -266,6 +266,32 @@ test("the title and the buttons: keeping is the main answer only when nothing sp
   assert.equal(reviewHead(question("keep_files")).title, "Keep these changes?");
 });
 
+test("after a stop by the user: the title asks about the work, and the check did not run on it", () => {
+  const ALL: readonly Decision[] = ["approve", "change", "continue", "reject"];
+  const head = (facts: Partial<Review>, decisions = ALL) => {
+    const { title, tone, buttons } = reviewHead(question("keep_files", { review: { ...EMPTY, by_user: true, ...facts } }, decisions));
+    return [tone, title, buttons.map((button) => `${button.label}${button.main ? "*" : ""}`).join(", ")];
+  };
+  const STOPPED = ["warn", "You stopped it. What about the work so far?", "Keep nothing, Change something, Keep anyway, Go on*"];
+  assert.deepEqual(head({ check: check({ again: false }) }), STOPPED);
+  assert.deepEqual(head({ check: check() }), STOPPED, "also when the check had passed");
+  assert.deepEqual(head({ check: check({ again: false, result: "failed" }), stopped: "you stopped it" }), STOPPED);
+  // What stops a yes counts more than the stop, which then stands on the card.
+  const conflict = { conflicts: ["a.js"] };
+  assert.deepEqual(head(conflict, ["change", "continue", "reject"]).slice(0, 2), ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"]);
+  assert.deepEqual(reviewFacts({ ...EMPTY, ...conflict, by_user: true }, false).alerts, ["You stopped it."]);
+  assert.deepEqual(reviewFacts({ ...EMPTY, by_user: true }, true).alerts, []);
+
+  const facts = (more: Partial<ReviewCheck>) => reviewFacts({ ...EMPTY, by_user: true, check: check(more) }, true).check;
+  const waits = facts({ again: false, why: "you stopped it", result: "failed", text: "", folder: "web/" });
+  assert.deepEqual([waits?.tone, waits?.name, waits?.head, waits?.lines], ["warn", "npm test", "in web/ did not run on this work yet", []]);
+  assert.deepEqual(facts({ again: false, text: "in the sandbox, exit 1" })?.lines, ["Its last result, on earlier work: in the sandbox, exit 1"]);
+  assert.deepEqual([facts({})?.tone, facts({})?.head], ["ok", "passed"], "one that ran on exactly these files keeps its result");
+
+  assert.equal(readReview({ by_user: true })?.by_user, true);
+  assert.equal(readReview({ by_user: "yes" })?.by_user, undefined);
+});
+
 test("a command question: what it gets, and which notes warn", () => {
   const of = (access: Partial<Access>) => accessFacts({ command: "x", ...access });
   const network = of({ network: true, install_scripts: true, notes: ["It cannot read .env.", "The last question of this turn covers what it installs, in one line.", "It runs a.sh, which was changed in this turn."] });
