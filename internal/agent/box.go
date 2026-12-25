@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
@@ -333,15 +335,41 @@ func (cfg Config) keepNow(ctx context.Context, rec Recorder, state *runState) (k
 
 // recordStopped reports a command whose turn ends at a question about its
 // files.
-func (cfg Config) recordStopped(ctx context.Context, rec Recorder, call llm.ToolCall, args json.RawMessage, kind tools.ActionKind, decision string, r tools.Result, start time.Time, kept []sandbox.Change) {
+func (cfg Config) recordStopped(ctx context.Context, rec Recorder, call llm.ToolCall, args json.RawMessage, kind tools.ActionKind, decision string, r tools.Result, action tools.Action, start time.Time, kept []sandbox.Change) {
 	ctx = context.WithoutCancel(ctx)
-	took := time.Since(start)
+	took, place := time.Since(start), placeOf(action, r, nil)
 	_ = rec.Action(ctx, ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision, IsError: r.IsError, Meta: r.Meta,
-		Duration: took, StartedAt: start, ToolCallID: call.ID, ExitCode: r.ExitCode, Output: r.Output})
-	emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !r.IsError, Meta: r.Meta, ExitCode: r.ExitCode, Duration: took})
+		Duration: took, StartedAt: start, ToolCallID: call.ID, ExitCode: r.ExitCode, Output: r.Output, Place: place})
+	emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, OK: !r.IsError, Meta: r.Meta, ExitCode: r.ExitCode, Duration: took, Place: place})
 	for _, c := range kept {
 		cfg.emitFileChanged(changeOf(c))
 	}
+}
+
+// recordCancelled keeps a command that was running when the turn was stopped,
+// with its place: it may have changed something. Only the page shows it.
+func (cfg Config) recordCancelled(ctx context.Context, rec Recorder, call llm.ToolCall, args json.RawMessage, kind tools.ActionKind, decision string, action tools.Action, start time.Time) {
+	ran, ok := action.(interface{ Ran() tools.ShellRun })
+	if !ok {
+		return
+	}
+	took, place := time.Since(start), placeWord(ran.Ran().Place)
+	_ = rec.Action(context.WithoutCancel(ctx), ActionRecord{Tool: call.Function.Name, Args: args, Kind: kind, Decision: decision, IsError: true, Meta: store.StoppedMeta,
+		Duration: took, StartedAt: start, ToolCallID: call.ID, Output: "the turn was stopped while this command ran", Place: place})
+	if event.WantsLiveEvents(cfg.Sink) {
+		emit(cfg, event.ToolFinished{ID: call.ID, Name: call.Function.Name, Meta: store.StoppedMeta, Error: store.StoppedMeta, Duration: took, Place: place})
+	}
+}
+
+// placeOf is where a shell command ran, or "" when it is not known that it did.
+// err is what Run returned: a command that left a process behind has ended, but
+// has no exit code.
+func placeOf(action tools.Action, r tools.Result, err error) string {
+	ran, ok := action.(interface{ Ran() tools.ShellRun })
+	if !ok || r.ExitCode == nil && !strings.HasPrefix(r.Meta, "timed out") && !errors.Is(err, exec.ErrWaitDelay) {
+		return ""
+	}
+	return placeWord(ran.Ran().Place)
 }
 
 // approveBoxPlan names the planned files and copies those that earlier commands
