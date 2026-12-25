@@ -18,7 +18,6 @@
 import type { ApprovalPolicy, SessionDetail, TrajectoryResponse } from "./types.ts";
 import type { AgentLane, LiveAgent } from "./agents.ts";
 import { agentTurnViewProps } from "./agents.ts";
-import { answerFooterFacts } from "./answerView.ts";
 import { storedAgentAnswerView } from "./conversation.ts";
 import type { TurnView as LeadTurn } from "./conversation.ts";
 import { answerHtmlFromMarkdown, previewText } from "./markdown.ts";
@@ -52,8 +51,6 @@ export interface ScopeInputs {
   readonly trajectory: TrajectoryResponse | null;
   readonly agentNames: Readonly<Record<string, string>>;
   readonly copy?: (value: string) => void;
-  readonly openTrajectory?: () => void;
-  readonly openChanges?: () => void;
 }
 
 /** ChatScopeData feeds the one ChatView. `turnViews` null means the lead's
@@ -174,10 +171,6 @@ function agentFollowUpTurns(agent: LiveAgent, base: TurnViewProps, now: number, 
     }
     const synthetic: LiveAgent = { ...agent, transcript: segment, steps: [], summary: answer, status: "done" };
     const work = storedAgentAnswerView(synthetic, now, workspace);
-    const footer =
-      answer.length > 0
-        ? answerFooterFacts({ model: agent.model, stats: {}, durationMs: null, finishedAt: null, answerMarkdown: answer })
-        : null;
     const { warningReason: _warning, ...rest } = base.turn;
     const turn: LeadTurn = {
       ...rest,
@@ -193,8 +186,6 @@ function agentFollowUpTurns(agent: LiveAgent, base: TurnViewProps, now: number, 
       streaming: false,
       failureReason: null,
       files: [],
-      commands: [],
-      footer,
       plan: null,
       clarify: null,
       notes: [],
@@ -259,9 +250,7 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
             ...(inputs.workspaceRoot !== undefined ? { workspaceRoot: inputs.workspaceRoot } : {}),
             approvalMode: inputs.approvalMode,
             ...(inputs.linkProps !== undefined ? { linkProps: inputs.linkProps } : {}),
-            ...(inputs.openTrajectory !== undefined ? { onOpenTrajectory: inputs.openTrajectory } : {}),
             ...(inputs.copy !== undefined ? { onCopy: inputs.copy } : {}),
-            ...(inputs.openChanges !== undefined ? { onOpenChanges: inputs.openChanges } : {}),
             live: agentLive,
           }),
           ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
