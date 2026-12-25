@@ -18,6 +18,7 @@ type UsageRow struct {
 	Day       string
 	SessionID string
 	Title     string
+	Kind      string
 	CWD       string
 	// SessionModel is the id the config gave for the main role of the session,
 	// "" when the server chose the model.
@@ -63,7 +64,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 			WHERE session_id IN (SELECT session_id FROM used)
 			ORDER BY session_id, model, created_at DESC, id DESC
 		)
-		SELECT u.day, u.session_id::text, s.title, s.cwd, s.model, u.model, COALESCE(e.endpoint, ''),
+		SELECT u.day, u.session_id::text, s.title, s.kind, s.cwd, s.model, u.model, COALESCE(e.endpoint, ''),
 			u.turns, u.input, u.cached, u.output
 		FROM used u
 		JOIN sessions s ON s.id = u.session_id
@@ -76,7 +77,7 @@ func (s *Store) Usage(ctx context.Context, profile string, days []UsageDay) ([]U
 	var out []UsageRow
 	for rows.Next() {
 		var r UsageRow
-		if err := rows.Scan(&r.Day, &r.SessionID, &r.Title, &r.CWD, &r.SessionModel, &r.Model, &r.Endpoint,
+		if err := rows.Scan(&r.Day, &r.SessionID, &r.Title, &r.Kind, &r.CWD, &r.SessionModel, &r.Model, &r.Endpoint,
 			&r.Turns, &r.InputTokens, &r.CachedTokens, &r.OutputTokens); err != nil {
 			return nil, fmt.Errorf("store: scan usage: %w", err)
 		}
