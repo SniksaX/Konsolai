@@ -31,7 +31,7 @@ type effortPlan struct {
 	think ThinkMode
 	// mainOnly keeps every answer on the main model (no fast model).
 	mainOnly bool
-	// agents tells whether the scout tool may be offered (agents.enabled
+	// agents tells whether the scout tool may be offered (agents.mode
 	// still decides).
 	agents      bool
 	agentBudget int
