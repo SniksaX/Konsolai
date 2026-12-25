@@ -14,13 +14,18 @@ import {
   narrationEntriesFromMessages,
 } from "./answerView.ts";
 import { clarifyAnswerFromOutput } from "./clarify.ts";
-import { storedFlow } from "./turnEnd.ts";
+import { storedFlow, worksFirst } from "./turnEnd.ts";
+import { START_APP_TOOL } from "./apps.ts";
+import { SHOW_PLAN_TOOL, livePlans, storedPlans } from "./shownPlan.ts";
+import type { ShownPlan } from "./shownPlan.ts";
 import type { FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
 import { TOOL_OUTPUT_LIMIT, waitsForUser } from "./live.ts";
 import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnFlow, TurnOutcome, TurnStatsDetail } from "./types.ts";
 import { previewText } from "./markdown.ts";
+import { storedPictures } from "./pictures.ts";
+import type { ShownPicture } from "./pictures.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
 import { changedPaths } from "./workSummary.ts";
 
@@ -50,6 +55,8 @@ export interface TurnView {
   /** Seq of the turn's user message; null for the head of a paged session. */
   readonly userSeq: number | null;
   readonly userText: string;
+  /** The pictures of the user message. */
+  readonly pictures?: readonly ShownPicture[];
   /** Built from the live state (running, or finished and not yet stored). */
   readonly live: boolean;
   readonly running: boolean;
@@ -82,11 +89,14 @@ export interface TurnView {
   readonly onMachine?: boolean;
   /** Its question is open again in the turn after it, so its stored end does not count now. */
   readonly broughtBack?: boolean;
+  /** The plans that Auto has asked about, the oldest first. */
+  readonly shownPlans?: readonly ShownPlan[];
 }
 
 interface StoredTurn {
   readonly userSeq: number | null;
   readonly userText: string;
+  readonly pictures?: readonly ShownPicture[];
   readonly messages: readonly Message[];
   readonly actions: readonly SessionAction[];
   readonly changes: readonly FileChange[];
@@ -102,12 +112,22 @@ function isOutcome(message: Message): boolean {
   return message.role === "system" && text(message.content).startsWith(OUTCOME_PREFIX);
 }
 
+/** How the stored line about an app that Konsolai started, or did not start, begins. */
+const APP_PREFIX = "App of this project: ";
+
 /** An internal reminder is never the user's words: it is one muted note. */
 function reminderNote(message: Message): string {
+  const content = text(message.content);
   if (isOutcome(message)) {
-    return text(message.content);
+    return content;
   }
-  return text(message.content).includes("propose_plan")
+  if (content.startsWith(APP_PREFIX)) {
+    return content.slice(APP_PREFIX.length).replace(/^It was not started/, "The app was not started");
+  }
+  if (content.includes(SHOW_PLAN_TOOL)) {
+    return "the agent was reminded to show a plan";
+  }
+  return content.includes("propose_plan")
     ? "the agent was reminded to propose a plan"
     : "an internal reminder was sent to the agent";
 }
@@ -115,8 +135,10 @@ function reminderNote(message: Message): string {
 /** The ends that the line under the answer says. */
 const SAID_ENDS: ReadonlySet<string> = new Set(["kept", "dropped", "stopped"]);
 
-function notesIn(reminders: readonly Message[], from: number | null, to: number | null): readonly string[] {
-  const own = reminders.filter((message) => inRange(seqOf(message), from, to));
+function notesIn(reminders: readonly Message[], actions: readonly SessionAction[], from: number | null, to: number | null): readonly string[] {
+  // The step of an app says how its start went.
+  const started = actions.some((action) => action.tool === START_APP_TOOL && inRange(seqOf(action), from, to));
+  const own = reminders.filter((message) => inRange(seqOf(message), from, to) && !(started && text(message.content).startsWith(APP_PREFIX)));
   // Only the last outcome counts. "proposed" is over once the user answered,
   // and the agent is told so in a later line.
   let outcome = own.filter(isOutcome).at(-1);
@@ -171,7 +193,7 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
       actions: actions.filter((action) => inRange(seqOf(action), null, firstUserSeq)),
       changes: changes.filter((change) => inRange(seqOf(change), null, firstUserSeq)),
       stats: null,
-      notes: notesIn(reminders, null, firstUserSeq),
+      notes: notesIn(reminders, actions, null, firstUserSeq),
     });
   }
   userIndexes.forEach((index, position) => {
@@ -190,11 +212,12 @@ function splitStoredTurns(session: SessionDetail): readonly StoredTurn[] {
     turns.push({
       userSeq: from,
       userText: text(user.content),
+      pictures: storedPictures(session.id, user.attachments),
       messages: messages.slice(index + 1, nextIndex ?? messages.length),
       actions: actions.filter((action) => inRange(seqOf(action), from, to)),
       changes: ownChanges,
       stats: turnStats,
-      notes: notesIn(reminders, from, to),
+      notes: notesIn(reminders, actions, from, to),
     });
   });
   return turns;
@@ -276,7 +299,9 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   const failureReason = last && unfinished && session.status === "failed" ? sanitize(session.last_reason) || null : null;
   // The server's summary repeats the steps and the reason, so it is only for a
   // turn that does not say how it ended.
-  const fallback = answer === null && last && failureReason === null ? text(session.answer_fallback?.text).trim() : "";
+  const plans = storedPlans(turn.actions, turn.messages);
+  const atPlan = plans.at(-1)?.answer === "stopped";
+  const fallback = answer === null && last && failureReason === null && !atPlan ? text(session.answer_fallback?.text).trim() : "";
   const answerText = answer !== null ? text(answer.content) : fallback;
   const answerGenerated = fallback.length > 0;
   // A finished session keeps a reason only when the turn ended done with
@@ -308,6 +333,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
     userText: turn.userText,
+    pictures: turn.pictures ?? [],
     live: false,
     running: false,
     work,
@@ -319,11 +345,12 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     warningReason,
     files: changedPaths(fileChanges),
     plan: storedPlan(turn.actions),
+    shownPlans: plans,
     clarify: storedClarify(turn.actions),
     notes: flow !== undefined && SAID_ENDS.has(flow.outcome) ? turn.notes.filter((note) => !note.startsWith(OUTCOME_PREFIX)) : turn.notes,
     last,
     onMachine: ranOnMachine(work),
-    ...(flow !== undefined ? { tryFirst: flow.flow === "try_first", flow } : {}),
+    ...(flow !== undefined ? { tryFirst: worksFirst(flow), flow } : {}),
   };
 }
 
@@ -399,7 +426,9 @@ export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
 
 function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean): TurnView {
   const running = turnActive || live.turn !== null;
-  const reviewing = running && live.question !== null && live.review?.question.question_id === live.question.question_id;
+  // "Start it" asks before it does anything, so there is no work yet.
+  const asksToStart = live.question?.kind === "start_app" && live.activity.every((item) => item.tool === START_APP_TOOL);
+  const reviewing = running && live.question !== null && (asksToStart || live.review?.question.question_id === live.question.question_id);
   const outcome = running ? null : live.outcome;
   const fileChanges: FileChangeLike[] = live.liveFileChanges.map((change) => ({
     path: change.path,
@@ -415,13 +444,16 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
   const streamText = text(live.streamText);
   const failed = outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
   const failureReason = failed ? failureText(outcome) : null;
-  const fallback = failureReason === null ? text(live.fallbackSummary).trim() : "";
+  const shownPlans = livePlans(live.shownPlans, live.question?.question_id ?? null, running);
+  const atPlan = shownPlans.at(-1)?.answer === "stopped";
+  const fallback = failureReason === null && !atPlan ? text(live.fallbackSummary).trim() : "";
   const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
   return {
     key: base?.userSeq !== null && base?.userSeq !== undefined ? `turn-${base.userSeq}` : "turn-live",
     userSeq: base?.userSeq ?? null,
     userText: live.optimisticUser ?? base?.userText ?? "",
+    pictures: live.optimisticPictures ?? base?.pictures ?? [],
     live: true,
     running,
     reviewing,
@@ -435,6 +467,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     files: changedPaths(fileChanges),
     plan: null,
     clarify: null,
+    shownPlans,
     notes: [],
     last,
     onMachine: ranOnMachine(work),
@@ -528,9 +561,14 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
     return views;
   }
   if (running && bringsBack(session, live, lastStored)) {
-    // The steps and the answer of the turn before stay above the question.
+    // The steps and the answer of the turn before stay above the question, and
+    // its end too when this turn only starts its app. Work that comes back has
+    // its own question first.
+    const startsApp =
+      live.startsApp === true ||
+      (live.review === null && live.kept === null && (live.question?.kind === "start_app" || live.activity.some((item) => item.tool === START_APP_TOOL)));
     const views = stored.map((turn, index) => storedTurnView(session, turn, index, false));
-    views[views.length - 1] = { ...(views[views.length - 1] as TurnView), broughtBack: true };
+    views[views.length - 1] = { ...(views[views.length - 1] as TurnView), broughtBack: !startsApp };
     return [...views, liveTurnView(live, null, input.turnActive, input.now, true)];
   }
   const isPrompt = (turn: StoredTurn): boolean => live.optimisticUser === null || live.optimisticUser.trim() === turn.userText.trim();
@@ -703,7 +741,7 @@ function storedToolView(tool: string, args: Record<string, unknown>, workspace: 
   }
 }
 
-const STORED_SKIP_TOOLS: ReadonlySet<string> = new Set(["finish", "final", "scout", "propose_plan", "plan_progress", "summary"]);
+const STORED_SKIP_TOOLS: ReadonlySet<string> = new Set(["finish", "final", "scout", "propose_plan", SHOW_PLAN_TOOL, "plan_progress", "summary"]);
 
 /** storedShellOutcome reads a shell result preview: its exit code, error line
  *  and timeout marker (the page shows the same chips as a stored lead row). */
