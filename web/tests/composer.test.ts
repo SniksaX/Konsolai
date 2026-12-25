@@ -1,0 +1,84 @@
+// The words of the message box.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { OTHER_FOLDER, contextPercent, flowChoices, folderChoices, modelChoices, noSandboxLine, placeholderFor } from "../src/composer.ts";
+import type { ModelInfo } from "../src/types.ts";
+
+function model(name: string, more: Partial<ModelInfo> = {}): ModelInfo {
+  return { name, model: `${name}-model`, remote: false, status: "up", ...more };
+}
+
+test("no sandbox: one line for the machine, a true one for a container, none while it works", () => {
+  assert.equal(noSandboxLine("no sandbox"), "No sandbox. Commands run on your machine, and every one asks.");
+  const container = noSandboxLine("container, no inner sandbox");
+  assert.match(container, /inside this container.*every one asks\.$/);
+  assert.doesNotMatch(container, /your machine/);
+  assert.equal(noSandboxLine(""), "");
+  assert.equal(noSandboxLine("  "), "");
+});
+
+test("the context is a whole percent, and nothing when it is not known", () => {
+  assert.equal(contextPercent({ used: 7_800, window: 128_000 }), 6);
+  assert.equal(contextPercent({ used: 200_000, window: 128_000 }), 100);
+  assert.equal(contextPercent({ used: 10, window: 0 }), null);
+  assert.equal(contextPercent({ used: Number.NaN, window: 10 }), null);
+  assert.equal(contextPercent(null), null);
+  assert.equal(contextPercent(undefined), null);
+});
+
+test("the placeholder says what the box can do now", () => {
+  assert.equal(placeholderFor({ home: true, active: false, disabled: false }), "Describe it");
+  assert.equal(placeholderFor({ home: false, active: false, disabled: false }), "Ask a follow-up");
+  assert.equal(placeholderFor({ home: false, active: true, disabled: false }), "Add something for the next step");
+  // A turn runs and the box cannot send: it does not promise the next step.
+  assert.equal(placeholderFor({ home: false, active: true, disabled: true }), "You can write again when this turn ends");
+  assert.equal(placeholderFor({ home: false, active: false, disabled: true }), "You cannot write here now");
+});
+
+test("the flow menu: Try first needs the sandbox; a skipped plan waits for nobody", () => {
+  assert.deepEqual(
+    flowChoices(false, false).map((choice) => [choice.name, choice.note, choice.disabled ?? false]),
+    [
+      ["Try first", "Never stops for a plan. Asks once, at the end.", false],
+      ["Plan first", "Always shows the plan before it changes a file.", false],
+    ],
+  );
+  const [tryFirst] = flowChoices(true, false);
+  assert.equal(tryFirst?.disabled, true);
+  assert.match(tryFirst?.note ?? "", /^Needs the sandbox/);
+  assert.match(flowChoices(false, true)[1]?.note ?? "", /does not wait for your yes/);
+});
+
+test("the model menu: where a model runs, and its state only when it is not up", () => {
+  const choices = modelChoices([
+    model("a"),
+    model("b", { status: "online", remote: true }),
+    model("c", { status: "offline" }),
+    model("d", { status: "checking", remote: true }),
+    model("e", { status: "unknown" }),
+  ]);
+  assert.deepEqual(choices.map((choice) => choice.note), [
+    "On this machine.",
+    "Remote.",
+    "On this machine. Offline.",
+    "Remote. Checking.",
+    "On this machine. Status not known.",
+  ]);
+  assert.deepEqual(choices.map((choice) => choice.value), ["a", "b", "c", "d", "e"]);
+  // One model with two entries in the config.
+  assert.deepEqual(modelChoices([model("a", { model: "m" }), model("b", { model: "m" })]).map((choice) => choice.name), ["m (a)", "m (b)"]);
+});
+
+test("the folder menu: the recent ones, the chosen one always, then another folder", () => {
+  const recent = Array.from({ length: 12 }, (_, index) => ({ name: `p${index}`, path: `/work/p${index}` }));
+  const none = folderChoices(null, recent);
+  assert.deepEqual(none.map((choice) => choice.name), ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "Open another folder"]);
+  assert.equal(none.at(-1)?.value, OTHER_FOLDER);
+  assert.equal(none[0]?.note, "/work/p0");
+  const far = folderChoices({ name: "p11", path: "/work/p11" }, recent);
+  assert.equal(far.length, 9);
+  assert.equal(far[0]?.name, "p11");
+  assert.deepEqual(folderChoices({ name: "p1", path: "/work/p1" }, recent), none);
+  assert.deepEqual(folderChoices(null, []).map((choice) => choice.name), ["Open another folder"]);
+});
