@@ -26,8 +26,6 @@ var (
 	// ErrSessionNotFound is the history not-found sentinel: an unknown id, a
 	// malformed id or another profile's session. The page answers 404 on it.
 	ErrSessionNotFound = store.ErrSessionNotFound
-	// ErrNotChat is a session that has a folder already.
-	ErrNotChat = store.ErrNotChat
 	// ErrEmptyTitle and ErrTitleTooLong map to the page's 400 messages.
 	ErrEmptyTitle   = errors.New("session: title is required (1-120 characters)")
 	ErrTitleTooLong = errors.New("session: title is too long (max 120 characters)")
@@ -169,33 +167,6 @@ func (m *Memory) DeleteSession(_ context.Context, profile, id string) (HistoryCo
 		}
 	}
 	return counts, nil
-}
-
-// OpenInFolder makes a chat a code session in cwd, see store.OpenInFolder.
-func (p *Postgres) OpenInFolder(ctx context.Context, profile, id, cwd string, projectID *int64) error {
-	st, err := p.store()
-	if err != nil {
-		return err
-	}
-	return st.OpenInFolder(ctx, profile, id, cwd, projectID)
-}
-
-// OpenInFolder is the in-memory counterpart.
-func (m *Memory) OpenInFolder(_ context.Context, profile, id, cwd string, projectID *int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.check(); err != nil {
-		return err
-	}
-	s, ok := m.sessions[id]
-	switch {
-	case !ok || s.Profile != profile:
-		return ErrSessionNotFound
-	case s.Kind != store.KindChat:
-		return ErrNotChat
-	}
-	s.Kind, s.CWD, s.ProjectID = store.KindCode, cwd, projectID
-	return nil
 }
 
 // ClearSessions is the in-memory counterpart of Postgres.ClearSessions. The
