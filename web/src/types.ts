@@ -444,6 +444,8 @@ export interface ReviewCheck {
   readonly result: "passed" | "failed" | "unclear";
   readonly text: string;
   readonly exit: number;
+  /** The same command failed earlier in this turn; only on a check that passed. */
+  readonly failed_before?: boolean;
   readonly millis?: number;
   readonly output?: string;
   readonly notes?: readonly string[];
