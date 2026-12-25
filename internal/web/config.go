@@ -585,6 +585,7 @@ type modelRow struct {
 	PriceCached    *float64 `json:"price_cached"` // null: not set
 	ThinkingKwargs bool     `json:"thinking_kwargs"`
 	Context        int      `json:"context"`
+	Vision         *bool    `json:"vision,omitempty"` // missing: not set
 }
 
 // modelRowFor builds the page row for one model.
@@ -609,6 +610,7 @@ func modelRowFor(cfg config.Config, name string) modelRow {
 		PriceCached:    m.PriceCached,
 		ThinkingKwargs: m.ThinkingKwargs,
 		Context:        m.Context,
+		Vision:         m.Vision,
 	}
 }
 
@@ -660,35 +662,36 @@ func (s *Server) getConfigModels(w http.ResponseWriter, r *http.Request) {
 // modelWriteBody is the shared add/edit body. Pointer fields mark a PATCH field
 // as present; POST requires name and endpoint.
 type modelWriteBody struct {
-	Name            string    `json:"name"`
-	Model           string    `json:"model"`
-	Endpoint        string    `json:"endpoint"`
-	APIKeyEnv       string    `json:"api_key_env"`
-	MaxTokensField  string    `json:"max_tokens_field"`
-	SendTemperature *bool     `json:"send_temperature"`
-	PriceIn         *float64  `json:"price_in"`
-	PriceOut        *float64  `json:"price_out"`
-	PriceCached     optPrice  `json:"price_cached"`
-	ThinkingKwargs  *bool     `json:"thinking_kwargs"`
-	Context         *int      `json:"context"`
-	ToolChoiceMode  string    `json:"tool_choice_mode"`
-	ThinkingMode    string    `json:"thinking_mode"`
-	ReasoningEffort string    `json:"reasoning_effort"`
-	Provider        string    `json:"provider"`
-	Roles           *[]string `json:"roles"`
+	Name            string       `json:"name"`
+	Model           string       `json:"model"`
+	Endpoint        string       `json:"endpoint"`
+	APIKeyEnv       string       `json:"api_key_env"`
+	MaxTokensField  string       `json:"max_tokens_field"`
+	SendTemperature *bool        `json:"send_temperature"`
+	PriceIn         *float64     `json:"price_in"`
+	PriceOut        *float64     `json:"price_out"`
+	PriceCached     opt[float64] `json:"price_cached"`
+	Vision          opt[bool]    `json:"vision"`
+	ThinkingKwargs  *bool        `json:"thinking_kwargs"`
+	Context         *int         `json:"context"`
+	ToolChoiceMode  string       `json:"tool_choice_mode"`
+	ThinkingMode    string       `json:"thinking_mode"`
+	ReasoningEffort string       `json:"reasoning_effort"`
+	Provider        string       `json:"provider"`
+	Roles           *[]string    `json:"roles"`
 	// Setup marks the first-run setup screen's save (add only): it creates the
 	// config file with this model as the main one and makes it live at once.
 	Setup bool `json:"setup"`
 }
 
-// optPrice tells a price that the body leaves out from an explicit null, which
+// opt tells a value that the body leaves out from an explicit null, which
 // unsets it.
-type optPrice struct {
+type opt[T any] struct {
 	sent  bool
-	value *float64
+	value *T
 }
 
-func (p *optPrice) UnmarshalJSON(raw []byte) error {
+func (p *opt[T]) UnmarshalJSON(raw []byte) error {
 	p.sent = true
 	return json.Unmarshal(raw, &p.value)
 }
@@ -719,6 +722,9 @@ func applyModelBody(m *config.Model, b modelWriteBody) {
 	}
 	if b.PriceCached.sent {
 		m.PriceCached = b.PriceCached.value
+	}
+	if b.Vision.sent {
+		m.Vision = b.Vision.value
 	}
 	if b.ThinkingKwargs != nil {
 		m.ThinkingKwargs = *b.ThinkingKwargs
