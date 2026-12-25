@@ -1,20 +1,19 @@
 import * as React from "react";
-import type { Bootstrap, ModelInfo, ProjectGroup, SessionSummary } from "../types";
+import type { ProjectGroup, SessionSummary } from "../types";
 import type { RunningTurnView } from "../turns";
-import { cx, formatAge, modelDisplayName, modelStatusLabel, statusLabel } from "../format";
+import { cx, formatAge, statusLabel } from "../format";
 import { nowRows, projectName, sessionMark, sessionsOf, sessionTitle } from "../sessionRows";
 import type { NowRow } from "../sessionRows";
 import { Glyph } from "../glyphs";
-import type { GlyphName } from "../glyphs";
 import "../styles/sidebar.css";
 import { BrandMark } from "../brand";
+import { TitleText } from "./TitleText";
 import {
   IconCheck,
   IconClose,
   IconEdit,
   IconFolder,
   IconFolderOpen,
-  IconFolderPlus,
   IconPlus,
   IconSearch,
   IconSidebar,
@@ -23,7 +22,6 @@ import {
 } from "../icons";
 
 export interface SidebarProps {
-  readonly bootstrap: Bootstrap;
   readonly projects: readonly ProjectGroup[];
   readonly selectedId: string | null;
   readonly search: string;
@@ -31,10 +29,14 @@ export interface SidebarProps {
   readonly onSelect: (id: string) => void;
   readonly onNewSession: () => void;
   readonly onClose: () => void;
+  readonly onOpenHome: () => void;
+  readonly onOpenUsage: () => void;
+  readonly onOpenSettings: () => void;
+  /** The page that is open instead of a session; its entry is marked. */
+  readonly page: "usage" | "settings" | "home" | null;
   /** History management (WEB-18). */
   readonly onRenameSession?: (session: SessionSummary) => void;
   readonly onDeleteSession?: (session: SessionSummary) => void;
-  readonly onClearHistory?: () => void;
   readonly renameId?: string | null;
   readonly renameValue?: string;
   readonly onRenameValueChange?: (value: string) => void;
@@ -45,14 +47,6 @@ export interface SidebarProps {
   readonly runningSessions?: ReadonlySet<string>;
   readonly runningViews?: readonly RunningTurnView[];
   readonly onStopTurn?: (turnId: string) => void;
-  /** R5/R9 entry points (shown only when wired). */
-  readonly onOpenFolder?: () => void;
-  readonly onOpenSettings?: () => void;
-  /** WEB-24 F1: the sidebar Running action toggles the same right Details panel. */
-  readonly runningPanelOpen?: boolean;
-  readonly onToggleRunningPanel?: () => void;
-  /** WEB-24 F11: the logo reflects the page attention state. */
-  readonly attentionTone?: "question" | "error" | "working" | "idle";
   /** WEB-24 F4: project display preferences (display-only label/order/nest). */
   readonly onRenameProject?: (path: string, label: string) => void;
   readonly onMoveProject?: (fromPath: string, toPath: string, nest: boolean) => void;
@@ -64,19 +58,11 @@ export interface SidebarProps {
   /** The search field opens from the Search row (or Ctrl+K). */
   readonly searchOpen?: boolean;
   readonly onSearchOpenChange?: (open: boolean) => void;
-  /** The configured models with their state; the first one is the main model. */
-  readonly models?: readonly ModelInfo[];
-  /** The badge text when commands run without the sandbox, else "". */
-  readonly sandboxText?: string;
-  /** The server says that the sandbox works. */
-  readonly sandboxOn?: boolean;
-  /** Session id to the end of its turn ("Kept, 3 files"), for turns that ended in this page. */
-  readonly keptSessions?: Readonly<Record<string, string>>;
   /** The first message of a running session that is not stored, by session id. */
   readonly liveTitles?: Readonly<Record<string, string>>;
 }
 
-const NO_KEPT: Readonly<Record<string, string>> = {};
+const NO_TITLES: Readonly<Record<string, string>> = {};
 const NO_RUNNING: ReadonlySet<string> = new Set<string>();
 
 /** Both keys work everywhere; the row names the one of this system. */
@@ -85,43 +71,22 @@ function shortcut(key: string): string {
   return mac ? `\u2318${key}` : `Ctrl ${key}`;
 }
 
-const NOW_STATUS = { waiting: "waiting for you", running: "running", kept: "finished" } as const;
-
-const MODEL_DOT: Readonly<Record<string, string>> = {
-  up: "sb-foot__dot--online",
-  online: "sb-foot__dot--online",
-  checking: "sb-foot__dot--checking",
-  degraded: "sb-foot__dot--degraded",
-  offline: "sb-foot__dot--offline",
-};
+function IconBars(): React.ReactElement {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
+      <path d="M3 13V9M8 13V3M13 13V6.5" />
+    </svg>
+  );
+}
 
 function IconSliders(): React.ReactElement {
   return (
-    <svg width={17} height={17} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" focusable="false">
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
       <path d="M2 5h6M12 5h2M2 11h2M8 11h6" />
       <circle cx="10" cy="5" r="1.8" />
       <circle cx="6" cy="11" r="1.8" />
     </svg>
   );
-}
-
-interface SandboxState {
-  readonly mark: GlyphName;
-  readonly title: string;
-  readonly text: string;
-}
-
-/** Without a word from the server nothing is promised, and a warning wins over "on". */
-function sandboxState(label: string, on: boolean): SandboxState {
-  if (label === "container, no inner sandbox") {
-    return { mark: "warn", title: "Container, no inner sandbox", text: "The container is the only wall" };
-  }
-  if (label.length > 0) {
-    return { mark: "warn", title: label[0]!.toUpperCase() + label.slice(1), text: "Commands run on your machine" };
-  }
-  return on
-    ? { mark: "sealed", title: "Sandbox on", text: "Commands run in a sealed copy" }
-    : { mark: "dot", title: "Checking the sandbox", text: "" };
 }
 
 /** What a session row can do, the same under "Now" and in a project. */
@@ -201,16 +166,12 @@ function SessionRow({
     );
   }
   const failReason = session?.status === "failed" && typeof session.last_reason === "string" ? session.last_reason.trim() : "";
-  const age = formatAge(session?.age_ms);
-  const status = now !== undefined ? NOW_STATUS[now.kind] : statusLabel(session?.status ?? "finished");
-  const hint =
-    now !== undefined
-      ? [now.text, now.folder, failReason.length > 0 ? `failed · ${failReason}` : "", session !== null ? age : ""].filter((part) => part.length > 0).join(" · ")
-      : failReason.length > 0
-        ? `failed · ${failReason}`
-        : `${status} · ${age}`;
+  const status = statusLabel(session?.status ?? "finished");
+  // What the row does not say: the project of a row under "Now", else how and when it ended.
+  const hint = now !== undefined ? now.folder : failReason.length > 0 ? `failed · ${failReason}` : `${status} · ${formatAge(session?.age_ms)}`;
   const turnId = now?.turnId ?? null;
-  const canStop = turnId !== null && onStopTurn !== undefined;
+  // The open session has its Stop in the message box.
+  const canStop = turnId !== null && onStopTurn !== undefined && !selected;
   const canRename = session !== null && onRenameSession !== undefined;
   const canDelete = session !== null && onDeleteSession !== undefined;
   return (
@@ -224,24 +185,17 @@ function SessionRow({
         aria-current={selected ? "page" : undefined}
         title={hint}
       >
-        <Glyph
-          name={now?.mark ?? sessionMark(status)}
-          size={12}
-          className={cx("sb-row__mark", now === undefined && status === "active" && "sb-row__mark--active")}
-        />
+        {now !== undefined ? (
+          <Glyph name={now.mark} size={12} className="sb-row__mark" />
+        ) : (
+          <Glyph name={sessionMark(status)} label={status} size={12} className="sb-row__mark" />
+        )}
         <span className="sb-row__body">
-          <span className="sb-row__title">{title}</span>
-          <span className="sr-only">{status}</span>
-          {now !== undefined ? (
-            <span className="sb-row__line">
-              <span className={cx("sb-row__text", now.kind === "waiting" && "sb-row__text--waiting", now.kind === "kept" && now.mark === "ok" && "sb-row__text--kept")}>
-                {now.text}
-              </span>
-              {now.folder.length > 0 ? <span className="sb-row__folder">{now.folder}</span> : null}
-            </span>
-          ) : null}
+          <span className="sb-row__title">
+            <TitleText text={title} room=".sb-row" />
+          </span>
+          {now !== undefined ? <span className={cx("sb-row__text", now.kind === "waiting" && "sb-row__text--waiting")}>{now.text}</span> : null}
         </span>
-        {now === undefined ? <span className="session-item__age">{age.replace(/ ago$/, "")}</span> : null}
       </button>
       {canStop || canRename || canDelete ? (
         <span className="sb-row__actions">
@@ -251,6 +205,7 @@ function SessionRow({
               className="icon-button sb-action sb-action--danger session-row__stop"
               aria-label={`Stop the turn in ${title}`}
               title="Stop this session's turn"
+              disabled={now?.stopping === true}
               onClick={() => {
                 onStopTurn(turnId);
               }}
@@ -291,9 +246,9 @@ function SessionRow({
 }
 
 /**
- * Sidebar: New session, Search and Open folder, then "Now" (sessions that wait,
- * run, or ended a turn in this page), then each project with its other
- * sessions, and at the bottom the sandbox, the main model and Settings.
+ * Sidebar: the way to Home, New session and Search, then "Now" (the sessions
+ * that wait or run), then each project with its other sessions, and at the
+ * bottom Consumption and Settings.
  */
 export function Sidebar({
   projects,
@@ -303,9 +258,12 @@ export function Sidebar({
   onSelect,
   onNewSession,
   onClose,
+  onOpenHome,
+  onOpenUsage,
+  onOpenSettings,
+  page = null,
   onRenameSession,
   onDeleteSession,
-  onClearHistory,
   renameId = null,
   renameValue = "",
   onRenameValueChange,
@@ -315,11 +273,6 @@ export function Sidebar({
   runningSessions = NO_RUNNING,
   runningViews = [],
   onStopTurn,
-  onOpenFolder,
-  onOpenSettings,
-  runningPanelOpen = false,
-  onToggleRunningPanel,
-  attentionTone = "idle",
   onRenameProject,
   onMoveProject,
   initialProjectRenamePath,
@@ -327,15 +280,11 @@ export function Sidebar({
   onToggleProject,
   searchOpen,
   onSearchOpenChange,
-  models,
-  sandboxText = "",
-  sandboxOn = false,
-  keptSessions = NO_KEPT,
-  liveTitles = NO_KEPT,
+  liveTitles = NO_TITLES,
 }: SidebarProps): React.ReactElement {
   const projectList = Array.isArray(projects) ? projects.filter((project) => project !== null && typeof project === "object") : [];
   const filtered = projectList.filter((project) => sessionsOf(project).length > 0 || search.length === 0);
-  const now = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, kept: keptSessions, titles: liveTitles, search });
+  const now = nowRows({ projects: projectList, views: runningViews, runningIds: runningSessions, titles: liveTitles, search });
   const nowIds = new Set(now.map((row) => row.sessionId));
   const [projectRenamePath, setProjectRenamePath] = React.useState<string | null>(initialProjectRenamePath ?? null);
   const [projectRenameValue, setProjectRenameValue] = React.useState("");
@@ -361,35 +310,43 @@ export function Sidebar({
     onRenameCancel,
     actionsBusy,
   };
-  const sandbox = sandboxState(sandboxText.trim(), sandboxOn);
-  // The composer starts with the first model too.
-  const mainModel = (Array.isArray(models) ? models : []).find((model) => model !== null && typeof model === "object");
+  // One entry is the current one: a page, or the session.
+  const isOpen = (id: string): boolean => page === null && id === selectedId;
   return (
     <aside className="sidebar" aria-label="Sessions">
       <div className="sb-brand">
-        <span
-          className={cx("brand-mark", attentionTone !== "idle" && `brand-mark--${attentionTone}`)}
-          data-attention={attentionTone}
-          title={attentionTone === "idle" ? "Konsolai" : attentionTone === "question" ? "waiting for your answer" : attentionTone === "error" ? "attention needed" : "working"}
-          aria-hidden="true"
+        <a
+          className="sb-brand__home"
+          href="/"
+          aria-label="Konsolai, go to Home"
+          onClick={(event: React.MouseEvent<HTMLAnchorElement>) => {
+            // A click that opens another tab stays the browser's.
+            if (event.ctrlKey || event.metaKey || event.shiftKey) {
+              return;
+            }
+            event.preventDefault();
+            onOpenHome();
+          }}
         >
-          <BrandMark size={26} />
-        </span>
-        <span className="sb-brand__name">Konsolai</span>
-        <button type="button" className="icon-button sb-brand__close" onClick={onClose} aria-label="Close sessions" title="Hide the sidebar">
-          <IconSidebar size={17} />
+          <span className="brand-mark" aria-hidden="true">
+            <BrandMark size={26} />
+          </span>
+          <span className="sb-brand__name">Konsolai</span>
+        </a>
+        <button type="button" className="icon-button sb-brand__close" onClick={onClose} aria-label="Close the sidebar" title="Close the sidebar">
+          <IconSidebar size={18} />
         </button>
       </div>
 
       <div className="sb-menu">
-        <button type="button" className="sb-item" onClick={onNewSession}>
+        <button type="button" className="sb-item" aria-current={page === "home" ? "page" : undefined} onClick={onNewSession}>
           <IconPlus />
           <span className="sb-item__name">New session</span>
           <kbd className="sb-item__key">{shortcut("N")}</kbd>
         </button>
         <button
           type="button"
-          className={cx("sb-item", searching && "sb-item--on")}
+          className="sb-item"
           aria-label="Search sessions"
           aria-expanded={searching}
           title={`Search sessions (${shortcut("K")})`}
@@ -426,41 +383,19 @@ export function Sidebar({
             aria-label="Search sessions"
           />
         ) : null}
-        {onOpenFolder !== undefined ? (
-          <button type="button" className="sb-item" aria-label="Open folder" title="Open another folder" onClick={onOpenFolder}>
-            <IconFolderPlus size={16} />
-            <span className="sb-item__name">Open folder</span>
-          </button>
-        ) : null}
       </div>
 
       <nav className="sb-list" aria-label="Projects and sessions">
-        {now.length > 0 || runningViews.length > 0 ? (
+        {now.length > 0 ? (
           <section className="sb-now" aria-label="Now">
-            <div className="sb-now__head">
-              <h2 className="sb-now__title">Now</h2>
-              {runningViews.length > 0 ? (
-                <button
-                  type="button"
-                  className="sb-now__details"
-                  aria-expanded={runningPanelOpen}
-                  aria-controls="details-panel"
-                  title="Show the running turns in the Details panel"
-                  onClick={onToggleRunningPanel ?? (() => undefined)}
-                >
-                  <span className="sb-now__count">Running {runningViews.length}</span> Details
-                </button>
-              ) : null}
-            </div>
-            {now.length > 0 ? (
-              <ul className="sb-rows">
-                {now.map((row) => (
-                  <li key={row.sessionId}>
-                    <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={row.session} selected={row.sessionId === selectedId} now={row} />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <h2 className="sb-now__title">Now</h2>
+            <ul className="sb-rows">
+              {now.map((row) => (
+                <li key={row.sessionId}>
+                  <SessionRow {...rowProps} sessionId={row.sessionId} title={row.title} session={row.session} selected={isOpen(row.sessionId)} now={row} />
+                </li>
+              ))}
+            </ul>
           </section>
         ) : null}
         {filtered.length === 0 && now.length > 0 ? null : projectList.length === 0 && totalSessions === 0 && search.trim().length === 0 ? (
@@ -468,11 +403,17 @@ export function Sidebar({
         ) : filtered.length === 0 ? (
           <p className="sb-empty">No sessions match {search}</p>
         ) : (
-          filtered.map((project) => {
+          filtered.map((project, index) => {
             const projectPath = project.workspace ?? project.id;
             const projectDisplay = projectName(project);
             const all = sessionsOf(project);
             const rest = all.filter((session) => !nowIds.has(session.id));
+            const isEmpty = all.length === 0 && !runningViews.some((view) => view.workspace === projectPath);
+            // All its sessions stand under "Now": its name comes back with the
+            // first one that ends. A project with others inside it stays.
+            if (rest.length === 0 && !isEmpty && filtered[index + 1]?.depth !== 1) {
+              return null;
+            }
             return (
             <section
               key={projectPath}
@@ -566,7 +507,7 @@ export function Sidebar({
                     )}
                   </button>
                   {collapsedProjects.has(projectPath) &&
-                  all.some((session) => session.id === selectedId) ? (
+                  rest.some((session) => isOpen(session.id)) ? (
                     <span
                       className="project__selected-marker"
                       role="img"
@@ -592,14 +533,16 @@ export function Sidebar({
                 </h2>
               )}
               {collapsedProjects.has(projectPath) ? null : rest.length === 0 ? (
-                <p className="sb-note" id={`project-sessions-${projectPath}`}>
-                  {all.length === 0 && !runningViews.some((view) => view.workspace === projectPath) ? "No sessions in this project yet." : all.length <= 1 ? "Its session is under Now." : "Its sessions are under Now."}
-                </p>
+                isEmpty ? (
+                  <p className="sb-note" id={`project-sessions-${projectPath}`}>
+                    No sessions in this project yet.
+                  </p>
+                ) : null
               ) : (
                 <ul className="sb-rows" id={`project-sessions-${projectPath}`}>
                   {rest.map((session) => (
                     <li key={session.id}>
-                      <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={session.id === selectedId} />
+                      <SessionRow {...rowProps} sessionId={session.id} title={sessionTitle(session)} session={session} selected={isOpen(session.id)} />
                     </li>
                   ))}
                 </ul>
@@ -611,40 +554,14 @@ export function Sidebar({
       </nav>
 
       <footer className="sb-foot">
-        {onClearHistory !== undefined ? (
-          <button type="button" className="sb-foot__clear" onClick={onClearHistory}>
-            <IconTrash size={14} /> Clear history…
-          </button>
-        ) : null}
-        <div className="sb-foot__line">
-          <Glyph name={sandbox.mark} size={12} />
-          <span className="sb-foot__body">
-            <span className="sb-foot__name">{sandbox.title}</span>
-            {sandbox.text.length > 0 ? <span className="sb-foot__text">{sandbox.text}</span> : null}
-          </span>
-        </div>
-        {mainModel !== undefined || models !== undefined || onOpenSettings !== undefined ? (
-          <div className="sb-foot__line">
-            {mainModel !== undefined ? (
-              <>
-                <span className={cx("sb-foot__dot", MODEL_DOT[mainModel.status])} aria-hidden="true" />
-                <span className="sb-foot__body" title={`Main model: ${modelDisplayName(mainModel)}`}>
-                  <span className="sb-foot__name sb-foot__name--model">{modelDisplayName(mainModel)}</span>
-                  <span className="sb-foot__text sb-foot__text--mono">
-                    {`${mainModel.remote === true ? "remote" : "local"}, ${modelStatusLabel(mainModel.status)}`}
-                  </span>
-                </span>
-              </>
-            ) : (
-              <span className="sb-foot__body sb-foot__text">{models !== undefined ? "No model configured" : ""}</span>
-            )}
-            {onOpenSettings !== undefined ? (
-              <button type="button" className="icon-button sidebar__settings" aria-label="Settings" title="Settings" onClick={onOpenSettings}>
-                <IconSliders />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        <button type="button" className="sb-item" aria-current={page === "usage" ? "page" : undefined} onClick={onOpenUsage}>
+          <IconBars />
+          <span className="sb-item__name">Consumption</span>
+        </button>
+        <button type="button" className="sb-item" aria-current={page === "settings" ? "page" : undefined} onClick={onOpenSettings}>
+          <IconSliders />
+          <span className="sb-item__name">Settings</span>
+        </button>
       </footer>
     </aside>
   );
