@@ -18,13 +18,14 @@ import {
   sameTurnIds,
   sessionActivityLabel,
   sessionKey,
+  stopIsOver,
   turnById,
   turnForSession,
   upsertActiveTurn,
   withState,
   workspaceHasRunningTurn,
 } from "../src/turns.ts";
-import type { ActiveTurn } from "../src/types.ts";
+import type { ActiveTurn, Question } from "../src/types.ts";
 
 function activeTurn(overrides: Partial<ActiveTurn> = {}): ActiveTurn {
   return {
@@ -220,4 +221,18 @@ test("F11 rememberTerminalTurn keeps finished ids bounded and queryable", () => 
   assert.equal(finished.size, 5);
   assert.equal(isTerminalTurn(finished, "turn-1"), false);
   assert.equal(isTerminalTurn(finished, "t-204"), true);
+});
+
+test("a stop is over with the last question, not with the question that was open", () => {
+  const ask = (id: string, kind: string): Question => ({ question_id: id, kind, title: "", detail: "", choices: [] }) as Question;
+  assert.equal(stopIsOver(undefined, ""), false);
+  assert.equal(stopIsOver(liveStateWith(), ""), false, "the turn still stops");
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q1", "host_command") }), "q1"), false);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q2", "keep_files") }), "q1"), true);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q2", "keep_files") }), ""), true);
+  // Stop at the last question: it comes back under a new id, or its answer was faster.
+  const open = ask("q2", "keep_files");
+  assert.equal(stopIsOver(liveStateWith({ question: open, review: { question: open, decision: null } }), "q2"), false);
+  assert.equal(stopIsOver(liveStateWith({ question: ask("q3", "keep_files") }), "q2"), true);
+  assert.equal(stopIsOver(liveStateWith({ review: { question: open, decision: "continue" } }), "q2"), true);
 });
