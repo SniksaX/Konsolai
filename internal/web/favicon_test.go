@@ -37,7 +37,7 @@ func TestFavicon(t *testing.T) {
 	}
 	// The CSP img-src keeps exactly 'self' and data: — the same-origin SVG needs
 	// no wider source.
-	wantCSP := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	wantCSP := "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	if csp := resp.Header.Get("Content-Security-Policy"); csp != wantCSP {
 		t.Fatalf("favicon CSP %q, want %q", csp, wantCSP)
 	}
