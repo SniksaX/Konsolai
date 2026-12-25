@@ -391,7 +391,7 @@ func (a *shellAction) AccessKey() string {
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Shown: a.cmd, Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
