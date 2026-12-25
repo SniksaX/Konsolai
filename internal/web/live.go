@@ -17,11 +17,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/session"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/trace"
 	"github.com/SniksaX/Konsolai/internal/turn"
@@ -68,8 +68,12 @@ type liveTurn struct {
 	done      bool
 	exit      int
 	cancelled bool
-	pending   map[string]*pendingQuestion
-	cancelC   chan struct{}
+	// closed says that nothing may be asked anymore: the server stops.
+	closed  bool
+	pending map[string]*pendingQuestion
+	// waited is how long the answered questions stood open.
+	waited  time.Duration
+	cancelC chan struct{}
 	// scoutStop stops one running scout of the turn (v0.8); nil while the
 	// turn offers no scouts.
 	scoutStop func(agent string) bool
@@ -109,6 +113,9 @@ type activeTurnJSON struct {
 	PlanProgress []planStepJSON  `json:"plan_progress,omitempty"`
 	// TryFirst is the data of the last turn_flow frame. Absent until known.
 	TryFirst *bool `json:"try_first,omitempty"`
+	// WaitedMS is how long the turn has waited for the user, an open question
+	// included. It is no part of the turn's time.
+	WaitedMS int64 `json:"waited_ms,omitempty"`
 }
 
 // newTurn builds the turn state. The caller registers it as the active turn
@@ -160,7 +167,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	policy := NewInteractor(initialAllSafe, &webTransport{turn: lt})
 	lt.policy = policy
 	lt.mu.Unlock()
+	req.AfterStop = lt.afterStop
 	res, recovered := s.callStartTurn(tctx, req, sink, policy)
+	tctx = context.WithoutCancel(tctx) // a stop is no reason to lose the end
 	cancelled := lt.wasCancelled()
 	end := sink.takeEnded()
 	switch {
@@ -192,10 +201,12 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	} else if end.status == "aborted" || end.status == "refused" || end.status == event.StatusDoneWithWarnings {
 		endLevel = trace.LevelWarn
 	}
-	// WEB-33 footer: the wall time of the turn (start of the turn to now), never
-	// the model+tool sum; the token sums come from the core's stats_ready
-	// payload (summed over every provider call of the turn).
-	end.durationMS = time.Since(lt.startedAt).Milliseconds()
+	// WEB-33 footer: the wall time of the turn (start of the turn to now) without
+	// the time it waited for the user, never the model+tool sum; the token sums
+	// come from the core's stats_ready payload (summed over every provider call
+	// of the turn).
+	// A finished turn never lasts 0 ms, which would mean that nothing measured it.
+	end.durationMS = max(1, (time.Since(lt.startedAt) - lt.waitedFor()).Milliseconds())
 	// The token footer sums the recorded llm_calls of this turn (the same source
 	// the reloaded session detail uses). The stats_ready payload is a fallback
 	// for a turn whose calls are not readable from the store.
@@ -208,6 +219,9 @@ func (s *Server) runTurn(tctx context.Context, req TurnRequest, lt *liveTurn) {
 	}
 	trace.Log(endLevel, "turn", "end", "turn", lt.id, "session", lt.session, "status", end.status, "exit_code", end.exitCode, "reason", end.reason, "ms", end.durationMS)
 	fallback := s.turnEndedFallback(tctx, lt, end, sink.sawAnswerText())
+	if req.BringBack {
+		fallback = nil // the turn before has the answer
+	}
 	lt.publishEnded(end, fallback)
 	// Free the session's active slot before the final frame is published: once a
 	// client has seen stream_closed, a session stream request must already
@@ -442,8 +456,9 @@ type turnEnd struct {
 	status   string
 	exitCode int
 	reason   string
-	// WEB-33 footer facts: the turn's WALL duration (not model+tool) and the
-	// token sums over every provider call, filled in right before publishing.
+	// WEB-33 footer facts: the turn's WALL duration without the user's answers
+	// (not model+tool) and the token sums over every provider call, filled in
+	// right before publishing.
 	durationMS       int64
 	promptTokens     int
 	completionTokens int
@@ -489,8 +504,11 @@ type turnEndedData struct {
 	Reason          string `json:"reason,omitempty"`
 	FallbackSummary string `json:"fallback_summary,omitempty"`
 	Generated       bool   `json:"generated,omitempty"`
-	// WEB-33: the footer values. duration_ms is the turn WALL time; the token
-	// fields are sums over the turn's provider calls.
+	// BringBack says that the changes the user did not keep can come back.
+	BringBack bool `json:"bring_back,omitempty"`
+	// WEB-33: the footer values. duration_ms is the turn WALL time without the
+	// time it waited for the user; the token fields are sums over the turn's
+	// provider calls.
 	DurationMS       int64 `json:"duration_ms,omitempty"`
 	PromptTokens     int   `json:"prompt_tokens,omitempty"`
 	CompletionTokens int   `json:"completion_tokens,omitempty"`
@@ -502,7 +520,7 @@ type turnEndedData struct {
 func (lt *liveTurn) publishEnded(end *turnEnd, fallback *answerFallbackJSON) {
 	data := turnEndedData{Status: end.status, ExitCode: end.exitCode, Reason: end.reason,
 		DurationMS: end.durationMS, PromptTokens: end.promptTokens, CompletionTokens: end.completionTokens,
-		StartedAt: frameTime()}
+		StartedAt: frameTime(), BringBack: turn.HasHeld(lt.session)}
 	if fallback != nil {
 		data.FallbackSummary = fallback.Text
 		data.Generated = fallback.Generated
@@ -533,16 +551,38 @@ func (lt *liveTurn) finish(code int) {
 	lt.mu.Unlock()
 	notifySubs(subs)
 	close(lt.cancelC)
-	lt.cancel()
+	lt.stop(false)
 }
 
 // markCancelled records the user's stop request so the end frame reports the
 // cancellation even when the core exits with its generic abort code.
-func (lt *liveTurn) markCancelled() {
+func (lt *liveTurn) markCancelled() { lt.stop(true) }
+
+// stop ends the running round. After a stop by the user the turn can still ask
+// about the work so far; any other stop ends it for good.
+func (lt *liveTurn) stop(byUser bool) {
 	lt.mu.Lock()
-	lt.cancelled = true
+	if byUser {
+		lt.cancelled = true
+	} else {
+		lt.closed = true
+	}
+	cancel := lt.cancel
 	lt.mu.Unlock()
-	lt.cancel()
+	cancel()
+}
+
+// afterStop gives the turn a new context after a stop by the user. The question
+// stays on the page until he answers it.
+func (lt *liveTurn) afterStop(bool) (context.Context, bool) {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	if !lt.cancelled || lt.closed {
+		return nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	lt.cancel = cancel
+	return ctx, true
 }
 
 func (lt *liveTurn) wasCancelled() bool {
@@ -668,7 +708,21 @@ func (lt *liveTurn) view() activeTurnJSON {
 		ModelState:      state,
 		RunningTools:    tools,
 		TryFirst:        tryFirst,
+		WaitedMS:        lt.waitedFor().Milliseconds(),
 	}
+}
+
+// waitedFor is how long the turn has waited for the user's answers until now.
+func (lt *liveTurn) waitedFor() time.Duration {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	waited := lt.waited
+	for _, p := range lt.pending {
+		if p.waits() {
+			return waited + time.Since(p.since) // at most one is open
+		}
+	}
+	return waited
 }
 
 func (lt *liveTurn) pendingQuestionJSONLocked() json.RawMessage {
@@ -1318,10 +1372,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req TurnR
 		}
 		return req.SessionID, sess.CWD, 0, "", ""
 	}
-	title := req.Text
-	if utf8.RuneCountInString(title) > 80 {
-		title = string([]rune(title)[:80])
-	}
+	title := session.AutoTitle(req.Text)
 	// The intent and serving model are only known after the turn's router runs,
 	// so the pre-created row carries schema-valid placeholders; the turn writes
 	// the routed values back (turn.Request.UpdateRouting).
