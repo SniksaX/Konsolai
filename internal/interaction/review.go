@@ -173,6 +173,10 @@ type ReviewCommand struct {
 	Partly bool `json:"partly,omitempty"`
 }
 
+// NoEnvFiles starts the note about the files with keys that a plain install does
+// not see.
+const NoEnvFiles = "It cannot read "
+
 // InstallWaits is the note of an install whose result is one line of the last
 // question.
 const InstallWaits = "The last question of this turn covers what it installs, in one line."
