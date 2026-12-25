@@ -68,6 +68,28 @@ func TestNamesOfLentFiles(t *testing.T) {
 	d.has("written over", d.ask("curl -o srcnot.txt x.test", []string{}), "error: ", "srcnot.txt")
 }
 
+// TestEnvFilesInTheQuestion: the user reads what the command finds where the
+// project keeps its keys.
+func TestEnvFilesInTheQuestion(t *testing.T) {
+	d := newDrafts(t, false, map[string]string{"package.json": "{}\n", ".env": "K=FAKE\n", ".env.example": "K=\n", ".npmrc": "registry=x\n"})
+	const reads, none = "It can read .env.", "It cannot read .env: it finds an empty file there."
+	for _, cmd := range []string{"npm install left", "npm ci 2>&1 | tail -5", "python3 -m pip install -r r.txt"} {
+		d.has(cmd, d.ask(cmd, []string{}), none, "!can read")
+	}
+	for _, cmd := range []string{"node build.js", "npm install left && node x.js", "npx vite build", "curl x.test"} {
+		d.has(cmd, d.ask(cmd, []string{}), reads, "!cannot read")
+	}
+	// The turn's own version is not given to an install either.
+	d.sh("echo K=NEW > .env; mkdir a b c d; for x in a b c d; do echo K=NEW > $x/.env; done; echo '{ }' > package.json")
+	d.has("named for an install", d.ask("npm install left", []string{"package.json", ".env"}), none, "get package.json", "!get .env", "unseen .env a/.env")
+	d.has("named for a script", d.ask("node build.js", []string{".env", "a", "b", "c", "d"}), "get .env", "It can read .env, a/.env, b/.env, c/.env and 1 more.")
+
+	d = newDrafts(t, false, map[string]string{".env": "K=FAKE\n", "web/.env.local": "K=FAKE\n"})
+	d.has("two", d.ask("npm install left", []string{}), "It cannot read .env, web/.env.local: it finds empty files there.")
+	d = newDrafts(t, false, map[string]string{".env.example": "K=\n"})
+	d.has("without one", d.ask("npm install left", []string{})+d.ask("node x.js", []string{}), "! read ")
+}
+
 // TestLentFilesOneQuestionCanShow: more than the user can read is refused, and
 // what a command with network wrote is only named when it is long.
 func TestLentFilesOneQuestionCanShow(t *testing.T) {
