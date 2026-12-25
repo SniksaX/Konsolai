@@ -3,6 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
@@ -91,4 +92,13 @@ test("header: Home has no title and no tabs, only the way to a closed sidebar", 
 
 test("header: a title that is no text", () => {
   assert.match(topBar({ session: { title: 7, status: "active" } }), /Untitled session/);
+});
+
+test("header: the title is cut after a word again when its room or its font changes", () => {
+  const source = readFileSync("src/components/TitleText.tsx", "utf8");
+  // The page draws with another font until its own has arrived. Cut with that
+  // one only, the title can end in the middle of a word.
+  assert.match(source, /document\.fonts\.addEventListener\("loadingdone", cut\)/);
+  assert.match(source, /document\.fonts\.removeEventListener\("loadingdone", cut\)/);
+  assert.match(source, /observer\.observe\(around\)/);
 });
