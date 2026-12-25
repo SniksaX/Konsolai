@@ -36,18 +36,22 @@ test("the placeholder says what the box can do now", () => {
   assert.equal(placeholderFor({ home: false, active: false, disabled: true }), "You cannot write here now");
 });
 
-test("the flow menu: Try first needs the sandbox; a skipped plan waits for nobody", () => {
+test("the flow menu: Auto and Try first need the sandbox; a skipped plan waits for nobody", () => {
   assert.deepEqual(
     flowChoices(false, false).map((choice) => [choice.name, choice.note, choice.disabled ?? false]),
     [
+      ["Auto", "Starts at once. Shows a plan first when the job is big or unclear.", false],
       ["Try first", "Never stops for a plan. Asks once, at the end.", false],
       ["Plan first", "Always shows the plan before it changes a file.", false],
     ],
   );
-  const [tryFirst] = flowChoices(true, false);
-  assert.equal(tryFirst?.disabled, true);
-  assert.match(tryFirst?.note ?? "", /^Needs the sandbox/);
-  assert.match(flowChoices(false, true)[1]?.note ?? "", /does not wait for your yes/);
+  const [auto, tryFirst, planFirst] = flowChoices(true, false);
+  for (const choice of [auto, tryFirst]) {
+    assert.equal(choice?.disabled, true);
+    assert.match(choice?.note ?? "", /^Needs the sandbox/);
+  }
+  assert.equal(planFirst?.disabled ?? false, false);
+  assert.match(flowChoices(false, true)[2]?.note ?? "", /does not wait for your yes/);
 });
 
 test("the model menu: where a model runs, and its state only when it is not up", () => {
