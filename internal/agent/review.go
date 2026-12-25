@@ -217,6 +217,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 		if err == nil && len(p.Offers)+len(p.Folders)+len(p.Conflicts) == 0 {
 			cfg.sayNever(p)
 			c.st.Outcome = "no changes"
+			c.whole = len(p.Refused)+len(p.Stays) == 0
 			if left := p.LeftOut(); left != "" {
 				cfg.say(left)
 			}
@@ -294,6 +295,7 @@ func (cfg Config) review(ctx context.Context, c *carry, stop error) (live contex
 				continue // nothing was copied; the user sees why
 			}
 			cfg.sayNever(p)
+			c.whole = len(pr.out)+len(pr.p.Stays)+len(pr.noLinks)+len(p.Refused) == 0
 			switch {
 			case c.byUser:
 				stop = context.Canceled
@@ -412,9 +414,12 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 		rec = NopRecorder{}
 	}
 	c.task += "\n\nThe user did not keep the result at first, and now says: " + task
-	c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Content: c.task})
+	if len(cfg.Pictures) > 0 {
+		c.msgs = append(c.msgs, llm.Message{Role: llm.RoleSystem, Content: PictureRule})
+	}
+	c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Content: c.task, Pictures: cfg.Pictures})
 	c.userIdx = len(c.msgs) - 1
-	_ = rec.Message(ctx, llm.Message{Role: llm.RoleUser, Content: cmp.Or(strings.TrimSpace(cfg.StoredTask), task)})
+	_ = rec.Message(ctx, llm.Message{Role: llm.RoleUser, Content: cmp.Or(strings.TrimSpace(cfg.StoredTask), task), Pictures: cfg.Pictures})
 	_ = rec.Message(ctx, llm.Outcome("brought back. The changes that the user did not keep wait in the sandbox again."))
 	cfg.goOn(ctx, rec, c, nil, "")
 }
