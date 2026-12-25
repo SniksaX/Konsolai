@@ -167,8 +167,8 @@ func firstLine(text string) string {
 // refusalOutcome classifies a refused call from its stored decision and the
 // recorded reason (0.7.1 A15/A16): "waiting" for the plan gate (the call runs
 // once a plan is approved), "blocked" for a safety rule, an outside-project
-// write, a cwd rule or a repeated command, "denied" when the user said no, ""
-// for an argument or schema error.
+// write or a cwd rule, "denied" when the user said no, "" for a try that the
+// model corrects by itself: wrong arguments, or a command that already passed.
 func refusalOutcome(decision, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {
@@ -182,8 +182,7 @@ func refusalOutcome(decision, reason string) string {
 		strings.Contains(lower, "write outside the project"),
 		strings.Contains(lower, "is refused"),
 		strings.Contains(lower, "privileged"),
-		strings.Contains(lower, "cwd outside the project"),
-		strings.Contains(lower, "this command already succeeded at step"):
+		strings.Contains(lower, "cwd outside the project"):
 		return "blocked"
 	}
 	return ""
