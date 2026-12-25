@@ -1,4 +1,4 @@
-// Package pictures checks the pictures of user messages and keeps their files,
+// Package pictures checks and cleans the pictures of user messages and keeps their files,
 // one folder for each session.
 package pictures
 
