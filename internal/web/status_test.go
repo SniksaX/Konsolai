@@ -492,3 +492,52 @@ func TestStatusLabelMapping(t *testing.T) {
 		t.Fatalf("slow ok = %q, want online", got)
 	}
 }
+
+// The label "main" can mean another model after a change in Settings. What is
+// known about the old one never shows for the new one, also not when its check
+// answers late.
+func TestStatusOfAnotherModelBehindALabel(t *testing.T) {
+	late := make(chan struct{})
+	src := newStatusSource(func(_ context.Context, _, model string) llm.ProbeResult {
+		if model == "old" {
+			<-late
+			return llm.ProbeResult{Kind: llm.ProbeOK, IDs: []string{"old"}}
+		}
+		return llm.ProbeResult{Kind: llm.ProbeOK, IDs: []string{"qwen-file"}}
+	}, 0)
+	src.view(Model{Name: "main", Entry: "a", Model: "old", Remote: true})
+	now := Model{Name: "main", Entry: "b"}
+	if row := src.view(now); row.Status != "checking" || row.Entry != "b" || row.Remote {
+		t.Fatalf("after the change: %+v", row)
+	}
+	close(late)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		row := src.view(now)
+		if row.Served == "old" {
+			t.Fatalf("the late answer of the old model shows: %+v", row)
+		}
+		if row.Status == "online" {
+			if row.Served != "qwen-file" {
+				t.Fatalf("row %+v", row)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the new model was never checked")
+}
+
+// A no to a remote model is not an error of the session store.
+func TestReasonOfASessionThatStaysHere(t *testing.T) {
+	line := "konsolai: config: nothing was sent to api.example.test; this session ran on this machine. Choose a model on this machine to go on"
+	if got := classifyTurnError(line); got != "nothing was sent to the remote model, as you chose" {
+		t.Errorf("reason %q", got)
+	}
+	if got := turnReason(6, false, line); got != reasonStayedHere {
+		t.Errorf("the refused turn says %q", got)
+	}
+	if got := turnReason(6, false, "konsolai: refused: this file can run code later"); got != "" {
+		t.Errorf("a refused action has its own step, and says %q", got)
+	}
+}
