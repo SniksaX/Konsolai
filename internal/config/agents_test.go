@@ -21,14 +21,43 @@ func agentsProfile() Config {
 
 func TestAgentsDefaults(t *testing.T) {
 	c := Builtin()
-	if c.AgentsOn() {
-		t.Fatal("agents are on by default")
+	if !c.AgentsOn() {
+		t.Fatal("agents are off by default")
 	}
-	if c.AgentsMaxPerTurn() != 3 || c.AgentsDepth() != 1 || c.AgentsTokenBudget() != 20000 {
+	if c.AgentsMaxPerTurn() != 4 || c.AgentsDepth() != 1 || c.AgentsTokenBudget() != 100000 {
 		t.Fatalf("defaults: %d %d %d", c.AgentsMaxPerTurn(), c.AgentsDepth(), c.AgentsTokenBudget())
 	}
 	if c.AgentsModel() != c.Roles.Main {
 		t.Fatalf("agents.model default %q, want the main role %q", c.AgentsModel(), c.Roles.Main)
+	}
+}
+
+// A value in the user's file wins over the default.
+func TestAgentsEnabledInTheFile(t *testing.T) {
+	t.Setenv("KONSOLAI_PROFILE", "")
+	const model = "defaults:\n  models:\n    default:\n      endpoint: http://localhost:8000/v1\n"
+	for name, c := range map[string]struct {
+		file string
+		want bool
+	}{
+		"nothing set":     {model, true},
+		"off":             {model + "  agents:\n    enabled: false\n", false},
+		"another setting": {model + "  agents:\n    max_per_turn: 2\n", true},
+		"in the profile":  {model + "default_profile: work\nprofiles:\n  work:\n    agents:\n      enabled: false\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := Parse([]byte(c.file), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.Resolve("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.AgentsOn() != c.want {
+				t.Errorf("agents on: %v, want %v", got.AgentsOn(), c.want)
+			}
+		})
 	}
 }
 
