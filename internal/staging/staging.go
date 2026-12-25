@@ -724,8 +724,26 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 		// A changed file can hurt more than a new one, so it comes first.
 		entries := append([]sandbox.Entry(nil), g.Entries...)
 		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
-		files := g.Files
+		files, asks := g.Files, 0
 		var lines, made []string
+		if len(entries) == 1 && entries[0].Built != nil {
+			// git ignores the folder, so it is an entry of its own.
+			f := entries[0].Built
+			files, entries = len(f.Odd), nil
+			for _, h := range f.Odd {
+				kind := sandbox.Added
+				if h.Link != "" {
+					kind = sandbox.Linked
+				}
+				lines = append(lines, fmt.Sprintf("%-8s %s", kind, sandbox.VisibleName(h.Path)))
+				if h.Reason != "" {
+					asks++
+				}
+			}
+			if len(f.Files) > 0 {
+				made = append(made, f.Line())
+			}
+		}
 		for _, e := range entries {
 			f, ok := builtBy[e.Path]
 			if !ok {
@@ -742,6 +760,11 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 			label += " · " + count(files)
 		}
 		switch {
+		case asks == 1:
+			label += ", 1 asks again"
+		case asks > 1:
+			label += fmt.Sprintf(", %d ask again", asks)
+		case len(made) > 0 && g.Whole:
 		case g.Whole:
 			label += ", new and ignored by git"
 		case g.RunsCode == 1:
@@ -754,7 +777,7 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 			links += g.Links
 		}
 		labels = append(labels, strings.Join(append([]string{label}, made...), " · "))
-		if g.Whole {
+		if g.Whole && len(lines)+len(made) == 0 {
 			continue
 		}
 		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
