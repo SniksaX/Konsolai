@@ -10,13 +10,17 @@ export interface EndLineProps {
   readonly undoNote?: string | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onCommit?: (() => void) | undefined;
+  /** Opens the question about the work that was not kept again. */
+  readonly onBringBack?: (() => void) | undefined;
+  /** Why the work could not come back, in the words of the server. */
+  readonly bringError?: string | undefined;
 }
 
 /**
  * EndLine says what became of the files of a turn, with what can be done now.
  * The chat shows it under the answer and Changes in the place of the question.
  */
-export function EndLine({ end, undoNote = "", onUndo, onCommit }: EndLineProps): React.ReactElement {
+export function EndLine({ end, undoNote = "", onUndo, onCommit, onBringBack, bringError = "" }: EndLineProps): React.ReactElement {
   return (
     <div className={cx("turn-end", `turn-end--${end.kind}`)}>
       <Glyph name={end.kind === "kept" ? "ok" : end.kind === "changed" ? "dot" : "bad"} />
@@ -32,6 +36,16 @@ export function EndLine({ end, undoNote = "", onUndo, onCommit }: EndLineProps):
         <button type="button" className="button" onClick={onCommit}>
           Commit
         </button>
+      ) : null}
+      {end.bring === true && onBringBack !== undefined ? (
+        <button type="button" className="button button--ghost" onClick={onBringBack}>
+          Bring it back
+        </button>
+      ) : null}
+      {bringError.length > 0 ? (
+        <p className="turn-end__note" role="alert">
+          {bringError}
+        </p>
       ) : null}
       {undoNote.length > 0 ? <p className="turn-end__note">{undoNote}</p> : null}
     </div>
