@@ -9,6 +9,7 @@ import type {
   PlanData,
   Question,
   SessionDetail,
+  SessionKind,
   TurnOutcome,
   TurnStats,
 } from "../types";
@@ -39,7 +40,7 @@ import type { Picture, ShownPicture } from "../pictures";
 import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questionUsesPlan } from "./QuestionCards";
 import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
-import type { TurnViewProps } from "./TurnView";
+import type { OpenAgent, TurnViewProps } from "./TurnView";
 import { contextOf } from "../status";
 import { useFollow } from "../useFollow";
 import { DEFAULT_EFFORT } from "../effort";
@@ -145,8 +146,8 @@ export interface ChatViewProps {
   readonly onOpenMention?: (path: string) => void;
   /** v0.9.0: the session's agents (stored runs carry their turn, live ones 0), for the lead's compact row. */
   readonly agents?: readonly LiveAgent[];
-  /** v0.9.0: open one agent's own view. */
-  readonly onOpenAgent?: (agentId: string) => void;
+  /** v0.9.0: open the own view of one agent, or of every agent of a call. */
+  readonly onOpenAgent?: OpenAgent;
   readonly onStopAgent?: (agentId: string) => void;
   readonly onRenameAgent?: (agentId: string, name: string) => void;
   /** WEB-33 group 3e: a scope-fed turn list (agent scope) replaces the lead's
@@ -171,6 +172,10 @@ export interface ChatViewProps {
   readonly onBringBack?: () => void;
   /** Why that work could not come back. */
   readonly bringError?: string;
+  /** A chat without a folder. */
+  readonly chat?: boolean;
+  /** Only on Home: the switch between a code session and a chat. */
+  readonly onKind?: ((kind: SessionKind) => void) | undefined;
 }
 
 function NoticeList({ notices }: { readonly notices: readonly NoticeData[] }): React.ReactElement | null {
@@ -306,6 +311,8 @@ export function ChatView({
   appBar = null,
   onBringBack,
   bringError = "",
+  chat = false,
+  onKind,
 }: ChatViewProps): React.ReactElement {
   const [starter, setStarter] = React.useState<ComposerDraft>({ text: "", nonce: 0 });
   const clock = typeof now === "number" && Number.isFinite(now) ? now : live?.nowMs ?? Date.now();
@@ -446,7 +453,11 @@ export function ChatView({
   const liveTurnCards = turns.some((turn) => turn.live) ? liveCards() : null;
   // While a turn waits for an answer the box cannot send, so the question takes its place.
   const asking = pendingQuestion !== null && pendingQuestion.kind !== "check_running";
+  // A chat runs no commands.
+  const noSandbox = chat ? "" : sandbox;
   const isHome = turnViews === undefined && turns.length === 0 && !hasOlder && !turnActive && pendingQuestion === null;
+  // The view of a call with several agents. A message goes to one of them.
+  const several = (turnViews ?? []).filter((view) => view.agent !== undefined).length > 1;
   const extras = (
     <>
       <CommandResults runs={safeArray(commandRuns)} {...(onDismissCommandRun !== undefined ? { onDismiss: onDismissCommandRun } : {})} />
@@ -470,8 +481,10 @@ export function ChatView({
       owner={sessionId}
       takesPictures={turnViews === undefined}
       onStop={onStop}
-      {...(isHome ? { placeholder: "Describe it", autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
-      noSandbox={sandbox}
+      chat={chat}
+      {...(isHome ? { placeholder: chat ? "Ask anything. No folder needed." : "Describe it", autoFocus: true, ...(folder !== undefined && !chat ? { folder } : {}) } : {})}
+      {...(several ? { placeholder: "Open one scout to write to it" } : {})}
+      noSandbox={noSandbox}
       context={contextOf(liveState)}
       chosen={chosenModel}
       onChoose={(model: string) => {
@@ -481,7 +494,7 @@ export function ChatView({
       starter={starter}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
       {...(draft !== undefined ? { draft } : {})}
-      {...(mentionWorkspace !== undefined ? { mentionWorkspace } : {})}
+      {...(mentionWorkspace !== undefined && !chat ? { mentionWorkspace } : {})}
       {...(listMentions !== undefined ? { listMentions } : {})}
       {...(onOpenMention !== undefined ? { onOpenMention } : {})}
       {...(commands !== undefined ? { commands } : {})}
@@ -503,7 +516,9 @@ export function ChatView({
               {composer}
             </>
           }
-          starters={starters}
+          kind={chat ? "chat" : "code"}
+          onKind={onKind}
+          starters={starters && !chat}
           onStarter={(text: string) => {
             setStarter((previous) => ({ text, nonce: previous.nonce + 1 }));
           }}
@@ -530,16 +545,24 @@ export function ChatView({
           </div>
         ) : null}
         {turnViews !== undefined
-          ? turnViews.map((props) => <TurnView key={props.turn.key} {...props} />)
+          ? turnViews.map((props) => (
+              <TurnView
+                key={props.turn.key}
+                {...props}
+                {...(several && onOpenAgent !== undefined ? { onOpenAgent } : {})}
+                {...(onStopAgent !== undefined ? { onStopAgent } : {})}
+                {...(onRenameAgent !== undefined ? { onRenameAgent } : {})}
+              />
+            ))
           : turns.map((turn, index) => (
           <TurnView
             // The rest of a turn whose start is on an older page: when that page
             // comes, this is another turn and must not take its place.
             key={turn.key.startsWith("turn-head") ? `${turn.key}-${session.messages[0]?.seq ?? 0}` : turn.key}
-            // While a question waits the answer is complete.
-            turn={asking && turn.streaming ? { ...turn, streaming: false } : turn}
+            // While a question waits the answer is complete. A chat works in no project and no copy of one.
+            turn={{ ...turn, streaming: turn.streaming && !asking, ...(chat ? { tryFirst: null } : {}) }}
             index={index}
-            noSandbox={sandbox.trim().length > 0}
+            noSandbox={noSandbox.trim().length > 0}
             todo={turn.live ? todo : null}
             agents={agents}
             hasOlder={hasOlder}
@@ -608,7 +631,7 @@ export function ChatView({
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
         {historyLine}
-        {appBar}
+        {chat ? null : appBar}
         {composer}
       </div>
       {opened !== null && opened.session === sessionId ? <PictureDialog picture={opened.picture} onClose={() => setOpened(null)} /> : null}
