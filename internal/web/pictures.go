@@ -134,7 +134,7 @@ func (s *Server) turnFolder(ctx context.Context, req TurnRequest) string {
 			return sess.CWD
 		}
 	}
-	if req.Workspace != "" {
+	if req.Workspace != "" || req.Kind == store.KindChat {
 		return req.Workspace
 	}
 	return s.opts.CWD
