@@ -176,6 +176,11 @@ func UpsertModel(path, name string, m Model, remove bool) error {
 		setScalar(body, "tool_choice_mode", m.ToolChoiceMode)
 		setScalar(body, "thinking_mode", m.ThinkingMode)
 		setScalar(body, "reasoning_effort", m.ReasoningEffort)
+		if m.Vision != nil {
+			setScalar(body, "vision", boolText(*m.Vision))
+		} else {
+			deleteKey(body, "vision")
+		}
 		setScalar(body, "context", fmt.Sprintf("%d", m.Context))
 		setScalar(body, "notes", m.Notes)
 		if m.MaxConcurrent > 0 {
