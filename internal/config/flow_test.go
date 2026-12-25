@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// The default flow tries first. A value in the file wins, and only that one
+// The default flow is auto. A value in the file wins, and only that one
 // counts as chosen by the user.
 func TestFlowDefault(t *testing.T) {
 	t.Setenv("KONSOLAI_PROFILE", "")
@@ -12,13 +12,13 @@ func TestFlowDefault(t *testing.T) {
 		flow     string
 		try, set bool
 	}{
-		"no file":         {"", "try_first", true, false},
-		"new config":      {model, "try_first", true, false},
+		"no file":         {"", "auto", true, false},
+		"new config":      {model, "auto", true, false},
 		"plan first":      {model + "  agent:\n    flow: plan_first\n", "plan_first", false, true},
 		"try first":       {model + "  agent:\n    flow: try_first\n", "try_first", true, true},
 		"auto":            {model + "  agent:\n    flow: auto\n", "auto", true, true},
 		"in the profile":  {model + "default_profile: work\nprofiles:\n  work:\n    agent:\n      flow: plan_first\n", "plan_first", false, true},
-		"another setting": {model + "  agent:\n    approve: ask\n", "try_first", true, false},
+		"another setting": {model + "  agent:\n    approve: ask\n", "auto", true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, err := Parse([]byte(c.file), "test")

@@ -232,12 +232,12 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 ## Work first or plan first
 
-`agent.flow` decides when you are asked. The default is `try_first`; `/set flow plan_first` goes back to a plan before every change.
+`agent.flow` decides when you are asked. The default is `auto`; `/set flow try_first` never stops for a plan, and `/set flow plan_first` goes back to a plan before every change.
 
 | Value | Meaning |
 |---|---|
-| `try_first` (default) | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
-| `auto` | Like `try_first`, but for a new project, bigger work or a real choice the model first shows a short plan: build it, change something, or stop. |
+| `try_first` | The model works in the sandbox at once and you decide at the end, with the diffs and a fresh run of its check. |
+| `auto` (default) | Like `try_first`, but for a new project, bigger work or a real choice the model first shows a short plan: build it, change something, or stop. |
 | `plan_first` | The model proposes a plan where one is required, and you approve it before anything changes. |
 
 `try_first` needs the shell sandbox and somebody to answer. With `--yes`, for documents, with `approve: in_plan` or without a sandbox the turn plans first. One line says why; with the default flow it is left out without a sandbox, with `--yes` and when nobody can answer. In an act turn the step limit is doubled, because trying, reading the error and trying again takes more steps. The key applies from the next turn. What each answer does is in [safety.md](safety.md#work-first-ask-at-the-end).

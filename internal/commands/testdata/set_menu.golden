@@ -57,7 +57,7 @@ agent
   agent.think_lookup           auto
   agent.think_act              plan_step
   agent.approve                ask
-  agent.flow                   try_first
+  agent.flow                   auto
   agent.plan.act_low           false
   agent.plan.act_high          true
   agent.plan.build             true

@@ -89,9 +89,9 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 
 ## Work first, ask at the end
 
-With `agent.flow: try_first`, the default, an act or build turn has no plan to approve. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. `/set flow plan_first` goes back to the plan gate, which is everything above.
+With `agent.flow: auto`, the default, or `try_first`, an act or build turn has no plan that gives permission. The model edits, runs commands and fixes what fails in the sandbox at once. Nothing reaches your project until you answer one question at the end. `/set flow plan_first` goes back to the plan gate, which is everything above.
 
-**A plan first, with `agent.flow: auto`.** The question "Build it like this?" can come before the first change. It never answers itself, also not with `--yes`, and a yes gives no permission: the network, the machine and the changes at the end are asked about as always. After Stop nothing was started and nothing has changed.
+**A plan first, with `auto`.** `try_first` never does this. The question "Build it like this?" can come before the first change. It never answers itself, also not with `--yes`, and a yes gives no permission: the network, the machine and the changes at the end are asked about as always. After Stop nothing was started and nothing has changed.
 
 **During the turn**
 

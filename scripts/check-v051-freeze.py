@@ -38,7 +38,7 @@ STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: aut
 # The shell sandbox adds one safety key, safety.sandbox, pinned the same way.
 SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
-FLOW_LINE = "  flow: try_first   # work in the sandbox and ask at the end, or ask for a plan first: try_first | plan_first"
+FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
 # The price of cached tokens adds one optional model key. Only a written config
 # lists it while it is not set, so /config show stays the same.
 PRICE_CACHED_LINE = "      price_cached: null   # USD per million cached input tokens; null: they cost price_in"
@@ -70,7 +70,7 @@ ADDED_ONLY = {
         "  agents.max_parallel          0",
         "  llm.sticky_slots             auto",
         "  safety.sandbox               auto",
-        "  agent.flow                   try_first",
+        "  agent.flow                   auto",
     ],
 }
 PAIR_ONLY = {
@@ -94,7 +94,7 @@ AGENTS_INSERT = re.compile(
 )
 SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
 FLOW_INSERT = re.compile(
-    r" *flow: try_first   # work in the sandbox and ask at the end, or ask for a plan first: try_first \| plan_first\\n"
+    r" *flow: auto   # show a plan for bigger work and ask at the end: auto \| try_first \| plan_first\\n"
 )
 STICKY_INSERT = re.compile(
     r" *sticky_slots: auto   # give each agent its own server slot: auto \(when /slots answers\), on or off\\n"

@@ -128,7 +128,7 @@ Konsolai requires one OpenAI-compatible chat endpoint. Everything else is option
 
 - A welcome screen with the current model, memory state, and recent sessions for the project.
 - On Linux, work in a sandbox first: the model edits and tests in a sealed copy, and you decide once at the end with the diffs. With `/set flow plan_first`, or without a sandbox, a plan before every build turn, one approval, then visible steps.
-- With `/set flow auto`, a short plan first when the work is new, big or has a real choice: build it, change something, or stop.
+- A short plan first when the work is new, big or has a real choice: build it, change something, or stop. `/set flow try_first` leaves it out.
 - Pictures in a message, on the page or as `@shot.png`, for models that can read them.
 - Start the app that was built: one question, then it runs on your machine until you stop it or Konsolai ends (`/apps`).
 - Local models by default; cloud models with API keys behind one confirmation per host and process.

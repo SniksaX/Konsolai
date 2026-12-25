@@ -253,7 +253,7 @@ var keyTable = []Key{
 		func(c *Config, v string) { c.Agent.ThinkAct = v }, func(c Config) string { return c.Agent.ThinkAct }).allowed("on", "off", "plan_step", "until_plan").when(ApplyNext),
 	ks("agent.approve", "ask | in_plan | all_safe", "", "ask",
 		func(c *Config, v string) { c.Agent.Approve = v }, func(c Config) string { return c.Agent.Approve }).allowed("ask", "in_plan", "all_safe").named("approve").when(ApplyNow),
-	ks("agent.flow", "work in the sandbox and ask at the end, or ask for a plan first: try_first | plan_first", "", "try_first",
+	ks("agent.flow", "show a plan for bigger work and ask at the end: auto | try_first | plan_first", "", "auto",
 		func(c *Config, v string) { c.Agent.Flow, c.Agent.flowSet = v, true }, func(c Config) string { return c.Agent.Flow }).
 		chk(CheckEnum).allowed("auto", "try_first", "plan_first").named("flow").when(ApplyNext),
 	kb("agent.plan.act_low", "require a plan for a low-effort act turn", false,

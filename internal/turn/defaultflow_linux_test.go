@@ -45,7 +45,7 @@ func TestDefaultFlow(t *testing.T) {
 			if planned := strings.Contains(b.bodies[0], `"propose_plan"`); planned == c.try {
 				t.Errorf("the model is offered a plan: %v", planned)
 			}
-			want := map[bool]string{true: "try_first", false: "plan_first"}[c.try]
+			want := map[bool]string{true: "auto", false: "plan_first"}[c.try]
 			if row := b.flowRow(); row["flow"] != want {
 				t.Errorf("flow row: %v", row)
 			}
