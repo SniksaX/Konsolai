@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,9 +94,11 @@ type layer struct {
 	// restored says that this layer began with a saved copy.
 	installs []installRun
 	restored bool
-	// tracked are the folders of packages that git was asked about, and whether
-	// it tracks a file in them.
-	tracked map[string]bool
+	// tracked are the folders of askTracked, and whether git tracks a file in
+	// them. reports are those that hold a report about test coverage.
+	tracked, reports map[string]bool
+	// ran are the commands that could write, for Built.Command.
+	ran []ranCommand
 	// settled are the staged paths and folders after the last command, see
 	// settleNew.
 	settled map[string]bool
@@ -293,6 +296,13 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("%w: %s", ErrDiskLimit, why)
 		}
 	}
+	started, err := l.clock()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !c.ReadOnly {
+		l.ran = append(l.ran, ranCommand{line: cmp.Or(c.Shown, c.Line), started: started})
+	}
 	if c.Network && !l.network {
 		return l.runNetwork(ctx, c)
 	}
@@ -302,10 +312,6 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 			return Outcome{}, err
 		}
 		l.index = index
-	}
-	started, err := l.clock()
-	if err != nil {
-		return Outcome{}, err
 	}
 	type result struct {
 		out Outcome
