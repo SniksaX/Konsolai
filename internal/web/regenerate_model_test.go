@@ -21,10 +21,13 @@ func TestRegenerateCarriesTheComposerModel(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("unknown model: status %d body %s", status, raw)
 	}
+	if status, _, _, raw = server.postRegenerate(id, `{"sub_agents":"many"}`); status != http.StatusBadRequest {
+		t.Fatalf("unknown sub_agents: status %d body %s", status, raw)
+	}
 	if info := func() bool { _, i, _ := server.getRegenerateInfo(id); return i.CanRegenerate }(); !info {
 		t.Fatal("the refused request changed the session")
 	}
-	status, turnID, _, raw := server.postRegenerate(id, `{"model":"main"}`)
+	status, turnID, _, raw := server.postRegenerate(id, `{"model":"main","sub_agents":"on"}`)
 	if status != http.StatusCreated || turnID == "" {
 		t.Fatalf("configured model: status %d body %s", status, raw)
 	}
