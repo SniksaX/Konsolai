@@ -79,6 +79,7 @@ var securityCSPDirectives = []string{
 	"script-src 'self'",
 	"style-src 'self'",
 	"img-src 'self' data:",
+	"font-src 'self'",
 	"connect-src 'self'",
 	"base-uri 'none'",
 	"form-action 'none'",
@@ -357,6 +358,7 @@ func securityRoutes() []securityRoute {
 		{http.MethodDelete, "/api/sessions/missing"},
 		{http.MethodGet, "/api/sessions/clear"},
 		{http.MethodPost, "/api/sessions/clear"},
+		{http.MethodPost, "/api/sessions/missing/undo"},
 		// First-run setup.
 		{http.MethodGet, "/api/setup/servers"},
 		{http.MethodPost, "/api/setup/test"},
