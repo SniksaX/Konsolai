@@ -148,6 +148,8 @@ export interface LiveState {
   /** WEB-32b: generated fallback summary from turn_ended (null when none). */
   readonly fallbackSummary: string | null;
   readonly optimisticUser: string | null;
+  /** The turn has no message of its own: it goes on with the work of the turn before. */
+  readonly broughtBack?: boolean;
   /**
    * Set while a reattached replay is running: the only question frame the ring
    * may contain is the pending one from the active-turn snapshot. A frame with
@@ -165,6 +167,8 @@ export interface LiveState {
   readonly nowMs: number;
   /** v0.8 R13: wall-clock start of the followed turn (for elapsing labels). */
   readonly turnStartedAt: number | null;
+  /** How long the turn waited for the user until nowMs. It is not the turn's time. */
+  readonly waitedMs: number;
   /** The id of the question that ended last. */
   readonly endedQuestion: string | null;
   /** v0.8 R13: coalesced model-call phase, updated by model_status frames. */
@@ -303,6 +307,7 @@ export function createLiveState(now = Date.now()): LiveState {
     reattachLastEventId: null,
     nowMs: now,
     turnStartedAt: null,
+    waitedMs: 0,
     endedQuestion: null,
     modelState: null,
     liveStep: 0,
@@ -695,6 +700,7 @@ export function readActiveTurn(value: unknown): ActiveTurn | null {
       : {}),
     ...readActivePlan(value),
     ...(typeof value["try_first"] === "boolean" ? { try_first: value["try_first"] } : {}),
+    ...(num(value["waited_ms"]) !== null ? { waited_ms: Math.max(0, num(value["waited_ms"]) as number) } : {}),
   };
 }
 
@@ -1132,6 +1138,11 @@ export function beginTurn(sessionId: string, now = Date.now()): LiveState {
   return { ...fresh, turn: { id: "pending", sessionId, pending: true } };
 }
 
+/** beginBringBack starts the turn that opens the last question again. No message of the user leads it. */
+export function beginBringBack(sessionId: string, now = Date.now()): LiveState {
+  return { ...beginTurn(sessionId, now), broughtBack: true };
+}
+
 export function setOptimisticUser(state: LiveState, text: string | null): LiveState {
   return { ...state, optimisticUser: text };
 }
@@ -1162,6 +1173,7 @@ export function attachActiveTurn(active: ActiveTurn, now = Date.now()): LiveStat
     review: reviewed(active.pending_question, null),
     tryFirst: active.try_first ?? null,
     turnStartedAt: Number.isFinite(Date.parse(active.started_at)) ? Date.parse(active.started_at) : null,
+    waitedMs: active.waited_ms ?? 0,
     ...(active.plan !== undefined && active.plan_progress !== undefined && active.plan_progress.length > 0
       ? {
           plan: { summary: active.plan.summary, ...(active.plan.steps.length > 0 ? { steps: active.plan.steps } : {}) },
@@ -1260,15 +1272,26 @@ export function healPendingQuestion(state: LiveState, active: unknown): LiveStat
     ...state,
     turn,
     question: pending,
+    review: reviewed(pending, state.review),
     reattachedPendingId: pending.question_id,
     reattachLastEventId: parseEventId(snapshot.last_event_id),
     notices: state.notices,
   };
 }
 
-/** tickLive advances the running-duration clock without touching anything else. */
+/** waitsForUser says whether a question is open. The card of a running check is none. */
+export function waitsForUser(state: LiveState): boolean {
+  return state.question !== null && state.question.kind !== "check_running";
+}
+
+/** waitedUntil is how long the turn has waited for the user at that time. */
+function waitedUntil(state: LiveState, now: number): number {
+  return state.waitedMs + (waitsForUser(state) ? Math.max(0, now - state.nowMs) : 0);
+}
+
+/** tickLive advances the clock of the running turn, and the time a question waits. */
 export function tickLive(state: LiveState, now: number): LiveState {
-  return { ...state, nowMs: now };
+  return { ...state, waitedMs: waitedUntil(state, now), nowMs: now };
 }
 
 /**
@@ -1316,9 +1339,14 @@ export function recordAnswer(
   const activity = state.activity.map((item) =>
     waitingId.includes(item.id) ? { ...item, status: "running" as const } : item,
   );
+  // The user stopped it, so the text so far is no answer when the work goes on.
+  const goesOn = question.review?.by_user === true && (decision === "continue" || decision === "change");
   return {
     ...state,
+    ...(goesOn ? narrated(state) : {}),
     question: nextQuestion,
+    waitedMs: waitedUntil(state, now),
+    nowMs: now,
     ...(state.review?.question.question_id === question.question_id ? { review: { question, decision } } : {}),
     activity,
     reattachedPendingId: null,
@@ -1338,8 +1366,14 @@ function flushNarration(state: LiveState, tool: string): LiveState {
   if (text.length === 0 || !isWorkRowTool(tool)) {
     return text.length === 0 ? state : { ...state, streamText: "" };
   }
+  return { ...state, ...narrated(state) };
+}
+
+/** narrated is the text streamed so far as a line between the steps. */
+function narrated(state: LiveState): Pick<LiveState, "streamText" | "narration"> {
+  const text = state.streamText.trim();
   const beforeRow = state.activity.filter((item) => isWorkRowTool(item.tool)).length;
-  return { ...state, streamText: "", narration: [...state.narration, { text: text.slice(0, 400), beforeRow }] };
+  return { streamText: "", narration: text.length === 0 ? state.narration : [...state.narration, { text: text.slice(0, 400), beforeRow }] };
 }
 
 function markWaiting(state: LiveState): LiveState {
@@ -1544,7 +1578,7 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
     if (agents === base.agents && agentLive === base.agentLive && base === state) {
       return state;
     }
-    return { ...base, agents, agentLive, reconnecting: false, nowMs: at };
+    return { ...base, agents, agentLive, reconnecting: false, waitedMs: waitedUntil(state, at), nowMs: at };
   }
   const applied = applyFrame(base, type as StreamEventType, data, at, frameId);
   if (applied === state) {
@@ -1555,7 +1589,8 @@ export function reduceLive(state: LiveState, frame: unknown, options: ReduceOpti
     next.reattachLastEventId !== null && frameId !== null && frameId > next.reattachLastEventId
       ? null
       : next.reattachLastEventId;
-  return { ...next, reconnecting: false, reattachLastEventId: replayMarker, nowMs: at };
+  const waitedMs = next.waitedMs + waitedUntil(state, at) - state.waitedMs;
+  return { ...next, reconnecting: false, reattachLastEventId: replayMarker, waitedMs, nowMs: at };
 }
 
 function applyFrame(
@@ -1593,6 +1628,8 @@ function applyFrame(
         stopping: false,
         busyLabel: null,
         turnStartedAt: serverStart ?? now,
+        // A turn that the page attached to brought its own time.
+        waitedMs: state.turn === null ? 0 : state.waitedMs,
         modelState: null,
         toolOutputs: {},
         liveFileChanges: [],
@@ -2060,7 +2097,7 @@ function applyFrame(
           end.reason.length > 0 ? end.reason : null,
           iso(now),
         ),
-        duration_ms: start === null ? 0 : Math.max(0, now - start),
+        duration_ms: end.durationMs ?? (start === null ? 0 : Math.max(0, now - start - waitedUntil(state, now))),
         result: end.reason.length > 0 ? `${end.status}: ${end.reason}` : end.status,
       };
       // The turn itself says how it ended, so there is no notice for it.
