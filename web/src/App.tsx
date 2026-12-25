@@ -47,6 +47,7 @@ import {
   readCommandList,
   readCommandResult,
 } from "./commands";
+import { agentModels, boxModel, entryKey, modelKey } from "./composer";
 import type { CommandRun } from "./commands";
 import type { OptimisticSession } from "./history";
 import { selectScopeData } from "./scope";
@@ -203,6 +204,7 @@ import type {
   ModelInfo,
   ProjectGroup,
   SessionDetail,
+  SessionPatch,
   SessionKind,
   SessionSummary,
   StatusModel,
@@ -406,7 +408,8 @@ export function App(): React.ReactElement {
   // 0.7.1 A11: a failed send puts its text back in the composer.
   // It belongs to the session it was sent in.
   const [composerDraft, setComposerDraft] = React.useState<(ComposerDraft & { readonly session: string }) | undefined>(undefined);
-  const lastModelRef = React.useRef<string>("main");
+  // The model of the box, as modelKey names it: every way to send uses it.
+  const boxModelRef = React.useRef<string>("");
   const sendTurnRef = React.useRef<(text: string, model: string, pictures?: readonly Picture[]) => void>(() => undefined);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   // WEB-18 P1: slash commands and their rendered result cards.
@@ -454,7 +457,9 @@ export function App(): React.ReactElement {
   const lastOpenRef = React.useRef<Record<SessionKind, string | null>>({ chat: null, code: null });
   const sideRef = React.useRef<SessionKind>(homeSide);
   // The choice of the user for each session; without one the setting counts.
+  // It is saved with the session; here it is until the page reads it again.
   const [subAgentChoices, setSubAgentChoices] = React.useState<Readonly<Record<string, SubAgentsMode>>>({});
+  const [modelPicks, setModelPicks] = React.useState<Readonly<Record<string, string>>>({});
   // 0.7.1 A13: the sidebar and Details panel widths (resize handles), shared
   // by both handles and remembered in localStorage.
   const [panelWidths, setPanelWidths] = React.useState<PanelWidths>(() => readPanelWidths(sidebarStorage()));
@@ -1623,6 +1628,8 @@ export function App(): React.ReactElement {
           });
           if (createdKey !== currentKey) {
             setSubAgentChoices(({ [currentKey]: chosen, ...others }) => (chosen === undefined ? others : { ...others, [createdKey]: chosen }));
+            // The session keeps the model that it started with.
+            setModelPicks(({ [currentKey]: _chosen, ...others }) => (model.length === 0 ? others : { ...others, [createdKey]: model }));
           }
           if (created.session_id.length > 0 && selectedIdRef.current === continueSession) {
             const known = selectedIdRef.current;
@@ -1662,7 +1669,7 @@ export function App(): React.ReactElement {
                 onClick: () => {
                   setBanner(null);
                   setComposerDraft((previous) => ({ text: "", session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
-                  sendTurnRef.current(text, model, pictures);
+                  sendTurnRef.current(text, boxModelRef.current, pictures);
                 },
               },
             ],
@@ -1672,7 +1679,6 @@ export function App(): React.ReactElement {
     [client, session, approvalMode, effort, boot, homeSide, subAgentChoices],
   );
   sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[]): void => {
-    lastModelRef.current = model;
     sendTurn(text, model, pictures);
   };
   // Retry of a message as a new turn: its pictures go along, from this page or
@@ -1683,13 +1689,13 @@ export function App(): React.ReactElement {
     const last = session !== null && session.id === id ? session.messages.filter((message) => message.role === "user").at(-1) : undefined;
     const stored = sent.length === 0 && id !== null && last?.content.trim() === text.trim() ? storedPictures(id, last.attachments) : [];
     if (stored.length === 0) {
-      sendTurnRef.current(text, lastModelRef.current, sent);
+      sendTurnRef.current(text, boxModelRef.current, sent);
       return;
     }
     void loadPictures(stored)
       .then((pictures) => {
         if (selectedIdRef.current === id) {
-          sendTurnRef.current(text, lastModelRef.current, pictures);
+          sendTurnRef.current(text, boxModelRef.current, pictures);
         }
       })
       .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
@@ -1873,6 +1879,7 @@ export function App(): React.ReactElement {
     setAnswering(false);
     setTab("chat");
     setSubAgentChoices(({ [DRAFT_SESSION_KEY]: _chosen, ...others }) => others);
+    setModelPicks(({ [DRAFT_SESSION_KEY]: _chosen, ...others }) => others);
     setLiveBySession((previous) => withState(previous, DRAFT_SESSION_KEY, () => createLiveState(), () => createLiveState()));
   }, []);
   const newSession = React.useCallback((): void => {
@@ -2392,7 +2399,7 @@ export function App(): React.ReactElement {
       void regenApi
         .call(client, sessionId, {
           undo_files: undoFiles,
-          model: lastModelRef.current,
+          model: boxModelRef.current,
           ...(subAgentChoices[sessionKey(sessionId)] !== undefined ? { sub_agents: subAgentChoices[sessionKey(sessionId)] } : {}),
         })
         .then((created) => {
@@ -2706,14 +2713,34 @@ export function App(): React.ReactElement {
             (model): model is StatusModel =>
               model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
           )
-          .map(({ name, model, remote, status, vision }) => ({
+          .map(({ name, model, remote, status, vision, entry, served }) => ({
             name,
             model,
             remote,
             status,
+            ...(entry !== undefined ? { entry } : {}),
+            ...(served !== undefined ? { served } : {}),
             vision: vision ?? configuredModels.find((configured) => configured.name === name)?.vision === true,
           }))
       : configuredModels;
+  const storedSession = session !== null && session.id === selectedId ? session : null;
+  const chosenModel = modelPicks[selectedKey] ?? entryKey(storedSession?.model);
+  const chosenSubAgents = subAgentChoices[selectedKey] ?? readSubAgents(storedSession?.sub_agents);
+  const inBox = boxModel(displayModels, chosenModel).model;
+  boxModelRef.current = inBox !== null ? modelKey(inBox) : (chosenModel ?? "");
+  // A new session takes the choices along with its first message.
+  const saveChoice = (patch: SessionPatch): void => {
+    if (selectedId === null || bootstrap.history !== "saved") {
+      return;
+    }
+    client?.patchSession?.(selectedId, patch).catch((error: unknown) => {
+      setBanner({ message: `Your choice counts, but it could not be saved with the session: ${describeError(error)}`, actions: [] });
+    });
+  };
+  const chooseModel = (model: string): void => {
+    setModelPicks((previous) => ({ ...previous, [selectedKey]: model }));
+    saveChoice({ model });
+  };
   const noticeMemory: NoticeMemory = noticeMemoryRef.current.get(selectedKey) ?? new Map();
   noticeMemoryRef.current.set(selectedKey, noticeMemory);
   const visibleNotices = noticesOncePerSession(
@@ -2808,7 +2835,7 @@ export function App(): React.ReactElement {
     },
     agentTurnId: selectedTurnId,
     sendLead: (text: string, model?: string) => {
-      sendTurnRef.current(text, model ?? lastModelRef.current);
+      sendTurnRef.current(text, model ?? boxModelRef.current);
     },
     ...(client?.sendAgentMessage !== undefined
       ? { sendAgentMessage: (turnId: string, agentId: string, text: string) => client.sendAgentMessage!(turnId, agentId, text) }
@@ -3039,7 +3066,7 @@ export function App(): React.ReactElement {
                       }
                     : {})}
                   bootstrap={bootstrap}
-                  models={displayModels}
+                  models={agentScope && scopeData.agent !== null && scopeData.agent.model.length > 0 ? agentModels(displayModels, scopeData.agent.model) : displayModels}
                   session={session}
                   loading={sessionLoading}
                   activity={agentScope ? [] : live.activity}
@@ -3055,8 +3082,11 @@ export function App(): React.ReactElement {
                   flow={flow}
                   flowSaving={savingKey === "agent.flow"}
                   onFlowChange={changeFlow}
-                  subAgents={subAgentChoices[selectedKey] ?? readSubAgents(configKeyValue(configData, "agents.mode"))}
-                  onSubAgentsChange={(mode) => setSubAgentChoices((previous) => ({ ...previous, [selectedKey]: mode }))}
+                  subAgents={chosenSubAgents ?? readSubAgents(configKeyValue(configData, "agents.mode"))}
+                  onSubAgentsChange={(mode) => {
+                    setSubAgentChoices((previous) => ({ ...previous, [selectedKey]: mode }));
+                    saveChoice({ sub_agents: mode });
+                  }}
                   pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
                   {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
                   {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
@@ -3084,9 +3114,8 @@ export function App(): React.ReactElement {
                   effort={effort}
                   onEffortChange={setEffort}
                   onApprovalChange={changeApproval}
-                  onChooseModel={(model) => {
-                    lastModelRef.current = model;
-                  }}
+                  chosenModel={agentScope ? null : chosenModel}
+                  onChooseModel={chooseModel}
                   onSend={(text, model, pictures) => {
                     if (agentScope) {
                       scopeData.composer.send(text);
@@ -3178,7 +3207,7 @@ export function App(): React.ReactElement {
                       kept: live.kept,
                       turnActive,
                       onSend: (text: string) => {
-                        sendTurnRef.current(text, lastModelRef.current);
+                        sendTurnRef.current(text, boxModelRef.current);
                       },
                       ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
                       ...(pageUndo !== undefined ? { undoNote: pageUndo.note } : {}),
@@ -3187,7 +3216,7 @@ export function App(): React.ReactElement {
                       ...(bringError !== undefined ? { bringError } : {}),
                       onCommit: () => {
                         setTab("chat");
-                        sendTurnRef.current("commit these changes", lastModelRef.current);
+                        sendTurnRef.current("commit these changes", boxModelRef.current);
                       },
                     })}
               />
