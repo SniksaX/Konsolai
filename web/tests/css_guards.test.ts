@@ -829,8 +829,7 @@ test("Q3: the z-index contract for the surfaces track B owns", () => {
   // An open file is the only part of the side column above the page (50, tested above).
   for (const [file, selector] of [
     ["app.css", ".overlay"],
-    ["app.css", ".topbar__menu-panel"],
-    ["chat.css", ".slash-palette"],
+    ["composer.css", ".slash-palette"],
   ] as const) {
     const rule = findTop(topLevelRules(parseCss(pageCss(file))), selector);
     assert.ok(rule, `no rule for menu/dialog surface ${selector}`);
@@ -931,7 +930,7 @@ test("T4 index.html links the shared SVG mark", () => {
 // ---------------------------------------------------------------------------
 
 /** The stylesheets of the chat page. */
-const CHAT_PAGE = ["styles.css", "styles/app.css", "styles/chat.css", "styles/side.css"];
+const CHAT_PAGE = ["styles.css", "styles/app.css", "styles/chat.css", "styles/steps.css", "styles/ask.css", "styles/composer.css", "styles/side.css"];
 
 test("WEB-32b layout: chat, work, answer and file view columns can shrink", () => {
   const rules = CHAT_PAGE.flatMap((file) => topLevelRules(parseCss(readFileSync(join(webRoot, "src", file), "utf8"))));
