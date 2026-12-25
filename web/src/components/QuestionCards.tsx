@@ -11,8 +11,10 @@ import "../styles/ask.css";
 import { WithCode } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
+import { PlanOutline } from "./ShownPlan";
 import { Glyph } from "../glyphs";
 import type { GlyphName } from "../glyphs";
+import { askReason } from "../shownPlan";
 import { IconInfo, IconWarning } from "../icons";
 
 type OnAnswer = (decision: Decision, text?: string) => void;
@@ -48,6 +50,8 @@ export const QUESTION_TAG: Record<string, string> = {
   host_command: "Needs more access",
   keep_files: "Keep files",
   check_running: "Last check",
+  show_plan: "Plan",
+  start_app: "Start the app",
 };
 
 // ---- parts of a card -------------------------------------------------------
@@ -324,12 +328,20 @@ export function ChangeForm({ change, answering, onAnswer, className, children }:
   );
 }
 
-export function ChangeField({ change, answering }: { readonly change: ChangeText; readonly answering: boolean }): React.ReactElement {
+export function ChangeField({
+  change,
+  answering,
+  placeholder = "What should change? It goes on in the same sealed copy.",
+}: {
+  readonly change: ChangeText;
+  readonly answering: boolean;
+  readonly placeholder?: string;
+}): React.ReactElement {
   return (
     <textarea
       className="change-field"
       aria-label="What should change"
-      placeholder="What should change? It goes on in the same sealed copy."
+      placeholder={placeholder}
       rows={2}
       maxLength={CHANGE_TEXT_MAX}
       value={change.draft}
@@ -588,6 +600,72 @@ function AccessCard({ question, answering, onAnswer }: { readonly question: Ques
           {note}
         </p>
       ))}
+    </AskCard>
+  );
+}
+
+// ---- the plan of Auto, and its app -----------------------------------------
+
+const BUILD_LABEL: Partial<Record<Decision, string>> = { reject: "Stop", change: "Change something", approve: "Build it" };
+
+/** BuildCard asks before the first change of a big or unclear job. Without a readable plan the text is the plan. */
+function BuildCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const { plan } = question;
+  const change = useChangeText(question.question_id);
+  const reason = askReason(plan?.because ?? "");
+  const offered = safeArray(question.choices).map((choice) => choice?.decision);
+  const buttons = (["reject", "change", "approve"] as const)
+    .filter((decision) => offered.includes(decision))
+    .map((decision) => ({ decision, label: BUILD_LABEL[decision] ?? decision, main: decision === "approve" }));
+  const title = "Build it like this?";
+  return (
+    <AskCard
+      label="Plan"
+      title={title}
+      busy={answering}
+      {...(reason.length > 0 ? { side: <span className="card__side">{reason}</span> } : {})}
+      actions={
+        <ChangeForm className="card__answers" change={change} answering={answering} onAnswer={onAnswer}>
+          {change.typing ? <ChangeField change={change} answering={answering} placeholder="What should change? You get a new plan." /> : null}
+          <ReviewAnswers head={{ title, tone: "ask", buttons }} change={change} answering={answering} onAnswer={onAnswer} />
+        </ChangeForm>
+      }
+    >
+      {plan !== undefined ? (
+        <PlanOutline plan={plan} />
+      ) : (
+        <CollapsibleText text={safeText(question.detail)} label="plan" bodyClassName="card__detail" maxLines={40} maxChars={16000} defaultOpen />
+      )}
+    </AskCard>
+  );
+}
+
+/** StartAppCard asks before an app starts that goes on running on this machine. */
+function StartAppCard({ question, answering, onAnswer }: { readonly question: Question; readonly answering: boolean; readonly onAnswer: OnAnswer }): React.ReactElement {
+  const { app } = question;
+  if (app === undefined) {
+    return <GenericCard question={question} answering={answering} onAnswer={onAnswer} />;
+  }
+  const root = app.folder.length === 0 || app.folder === ".";
+  return (
+    <AskCard
+      label="Start the app"
+      title="Start this app on your machine?"
+      tone="warn"
+      busy={answering}
+      actions={<AnswerButtons answering={answering} buttons={choiceButtons(question, onAnswer, { reject: "Do not start", approve: "Start it" })} />}
+    >
+      <pre className="card__command">{app.command}</pre>
+      <p>
+        It runs in {root ? "the folder of the project" : <code>{app.folder}</code>}
+        {app.port > 0 ? `, on port ${app.port}` : ""}, outside the sandbox and with your access to files and the network. It keeps running until you stop it or Konsolai ends.
+      </p>
+      {app.replaces.length > 0 ? (
+        <div className="fact-list">
+          <p className="fact-list__title">It takes the place of the app that runs now:</p>
+          <pre className="card__command">{app.replaces}</pre>
+        </div>
+      ) : null}
     </AskCard>
   );
 }
@@ -958,7 +1036,7 @@ function splitCommand(detail: string): { readonly lists: string; readonly comman
 function whatLeaves(kind: Question["kind"], subject: string): readonly string[] {
   if (kind === "remote_confirm") {
     return [
-      `Your prompts, project context and file contents go to ${subject}.`,
+      `Your prompts, project context, file contents and pictures go to ${subject}.`,
       "The model's answer comes back from that host.",
       "Nothing is sent until you approve this question.",
     ];
@@ -1091,6 +1169,12 @@ export function QuestionCard({
   }
   if (question.kind === "host_command") {
     return <AccessCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (question.kind === "show_plan") {
+    return <BuildCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
+  }
+  if (question.kind === "start_app") {
+    return <StartAppCard question={readQuestionLoose(question)} answering={answering} onAnswer={onAnswer} />;
   }
   const safePlan = readPlan(plan);
   if (safePlan !== null && questionUsesPlan(question, safePlan)) {
