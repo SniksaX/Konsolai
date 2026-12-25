@@ -514,6 +514,13 @@ func TestConfigSecretsAreWriteOnly(t *testing.T) {
 			t.Errorf("%s: status %d, want 400", body, resp.StatusCode)
 		}
 	}
+	// The key of the web search is no model, and is listed too.
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/secrets", `{"name":"exa_search","value":"`+secret+`"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("search key: %d %s", resp.StatusCode, raw)
+	}
+	if _, raw := ss.do(t, http.MethodGet, "/api/config/secrets", ""); !strings.Contains(string(raw), `{"name":"exa_search","set":true}`) || strings.Contains(string(raw), secret) {
+		t.Errorf("listing %s", raw)
+	}
 }
 
 // TestConfigProfilesListsWritesAndRefuses checks the conservative profile
