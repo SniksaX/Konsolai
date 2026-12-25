@@ -17,6 +17,8 @@ type RemoteDecision struct {
 	mu     sync.Mutex
 	hosts  map[string]bool // host -> agreed; absent means not asked
 	tokens int
+	// pictures counts the running turns that send pictures to a host.
+	pictures map[string]int
 
 	prompt      func(host string) (bool, error)
 	interactive func() bool
@@ -117,6 +119,35 @@ func (d *RemoteDecision) Remember(host string, agreed bool) {
 	}
 	d.hosts[strings.ToLower(host)] = agreed
 	d.mu.Unlock()
+}
+
+// SendsPictures marks a turn whose requests to the host carry pictures. The
+// returned func ends it.
+func (d *RemoteDecision) SendsPictures(host string) (done func()) {
+	if d == nil {
+		return func() {}
+	}
+	host = strings.ToLower(host)
+	add := func(n int) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.pictures == nil {
+			d.pictures = map[string]int{}
+		}
+		d.pictures[host] += n
+	}
+	add(1)
+	return func() { add(-1) }
+}
+
+// Pictures reports whether the question about this host must name pictures.
+func (d *RemoteDecision) Pictures(host string) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pictures[strings.ToLower(host)] > 0
 }
 
 // NoteTokens adds tokens spent on remote calls to this runtime's total.
