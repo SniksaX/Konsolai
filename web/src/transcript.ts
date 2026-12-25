@@ -1,7 +1,8 @@
-// v0.8.3: the clean transcript helpers. Pure functions behind the Work card:
-// grouping of consecutive same-kind rows, the search filter, keyboard steps,
-// the Thinking headline, the 429 summary and MCP JSON tables.
+// v0.8.3: the clean transcript helpers. Pure functions behind the steps of a
+// turn: the list of steps with its groups and agents, the Thinking headline, the
+// 429 summary and MCP JSON tables.
 
+import type { LiveAgent } from "./agents.ts";
 import type { ActionKind, WorkRow } from "./answerView.ts";
 
 /** A run of consecutive same-kind rows shown as one line ("Read 4 files"). */
@@ -13,10 +14,21 @@ export interface WorkRowGroup {
   readonly rows: readonly WorkRow[];
 }
 
-export type WorkItem = WorkRow | WorkRowGroup;
+/** An agent that the turn started, in the place of the call that started it. */
+export interface AgentItem {
+  readonly id: string;
+  readonly agent: LiveAgent;
+}
 
-export function isWorkGroup(item: WorkItem): item is WorkRowGroup {
+export type WorkItem = WorkRow | WorkRowGroup;
+export type StepItem = WorkItem | AgentItem;
+
+export function isWorkGroup(item: StepItem): item is WorkRowGroup {
   return (item as WorkRowGroup).group === true;
+}
+
+export function isAgentItem(item: StepItem): item is AgentItem {
+  return (item as AgentItem).agent !== undefined;
 }
 
 const NOUNS: Readonly<Record<ActionKind, readonly [string, string]>> = {
@@ -97,52 +109,34 @@ export function rowKey(row: WorkRow): string {
   return row.callId !== undefined && row.callId.length > 0 ? row.callId : row.id;
 }
 
-/** rowSearchText is everything a search inside the turn matches. */
-function rowSearchText(row: WorkRow): string {
-  return [row.description ?? "", row.verb, row.target, row.command, row.detail, row.cwd ?? ""].join("\n").toLowerCase();
-}
-
-/** filterWorkRows keeps the rows whose text contains the query (any case). */
-export function filterWorkRows(rows: readonly WorkRow[], query: string): readonly WorkRow[] {
-  const needle = query.trim().toLowerCase();
-  if (needle.length === 0) {
-    return rows;
-  }
-  return rows.filter((row) => rowSearchText(row).includes(needle));
-}
-
-const FAILED: ReadonlySet<string> = new Set(["error", "timeout"]);
-
-/** firstFailedRow is the first step that failed, or null. */
-export function firstFailedRow(rows: readonly WorkRow[]): WorkRow | null {
-  return rows.find((row) => row.narration !== true && FAILED.has(row.status)) ?? null;
-}
-
-/** rowFailed reports a row that opens by itself (an error or a timeout). */
-export function rowFailed(row: WorkRow): boolean {
-  return FAILED.has(row.status);
-}
-
-/** rowDomId is the element id of a row, for jump-to-error and the to-do panel. */
-export function rowDomId(id: string): string {
-  return `work-row-${id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
-}
-
 /**
- * nextNavIndex moves the keyboard focus: j goes down, k goes up, both stop at
- * the ends. From no focus (-1) j starts at the first row and k at the last.
+ * stepItems is the list of steps as it is shown. The call that started agents
+ * is replaced by them. A step that waits for the user's answer is left out: the
+ * open question shows it.
  */
-export function nextNavIndex(current: number, count: number, key: string): number {
-  if (count <= 0) {
-    return -1;
+export function stepItems(rows: readonly WorkRow[], agents: readonly LiveAgent[] = []): readonly StepItem[] {
+  const shown = rows.filter((row) => !(row.status === "waiting" && row.reason === undefined));
+  const placed = new Set<LiveAgent>();
+  const out: StepItem[] = [];
+  const add = (agent: LiveAgent): void => {
+    placed.add(agent);
+    out.push({ id: `agent-${agent.callId}-${agent.id}`, agent });
+  };
+  for (const item of groupWorkRows(shown)) {
+    const started = isWorkGroup(item) || item.callId === undefined ? [] : agents.filter((agent) => agent.callId === item.callId);
+    if (started.length > 0) {
+      started.forEach(add);
+    } else {
+      out.push(item);
+    }
   }
-  if (key === "j") {
-    return current < 0 ? 0 : Math.min(count - 1, current + 1);
-  }
-  if (key === "k") {
-    return current < 0 ? count - 1 : Math.max(0, current - 1);
-  }
-  return current;
+  agents.filter((agent) => !placed.has(agent)).forEach(add);
+  return out;
+}
+
+/** stepCount counts the steps of that list; what the model said is none. */
+export function stepCount(items: readonly StepItem[]): number {
+  return items.filter((item) => isAgentItem(item) || isWorkGroup(item) || item.narration !== true).length;
 }
 
 const HEADLINE_MAX = 120;
