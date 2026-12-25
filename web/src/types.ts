@@ -274,6 +274,8 @@ export interface SessionDetail {
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
   readonly last_reason?: string;
+  /** The work of the last "Keep nothing" is still there and can come back. */
+  readonly bring_back?: boolean;
 }
 
 /** WEB-25 G3: request timing for one model call / tool call. */
@@ -504,6 +506,8 @@ export interface ReviewCommand {
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
 export interface Review {
   readonly stopped?: string;
+  /** The user stopped the turn, and this asks about the work so far. */
+  readonly by_user?: boolean;
   readonly problem?: string;
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
@@ -783,6 +787,8 @@ export interface ActiveTurn {
   readonly plan_progress?: readonly ActivePlanStep[];
   /** The turn works in a sealed copy and asks at the end. Absent until known. */
   readonly try_first?: boolean;
+  /** How long the user's questions waited so far, the open one too. */
+  readonly waited_ms?: number;
 }
 
 /** v0.8 R13: the model call phase of one running turn. */
