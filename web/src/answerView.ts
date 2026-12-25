@@ -8,7 +8,7 @@
 import { previewText } from "./markdown.ts";
 import { isMCPTool } from "./transcript.ts";
 import type { RateLimitSpanLike } from "./transcript.ts";
-import type { SessionAction, TurnOutcome, TurnStats } from "./types.ts";
+import type { CommandPlace, SessionAction, TurnOutcome, TurnStats } from "./types.ts";
 import { isRecord } from "./read.ts";
 
 /** ActionKind is the colour/verb family of one work row. */
@@ -203,6 +203,8 @@ export interface WorkRow {
   readonly mcp?: boolean;
   /** v0.8.3: wall-clock start of a running row, for its live timer. */
   readonly startedAtMs?: number;
+  /** Where the command ran. A stored row does not know it. */
+  readonly place?: CommandPlace;
 }
 
 function outcomeOf(action: SessionAction): {
@@ -378,16 +380,22 @@ export function commandOutput(text: unknown): string {
   if (typeof text !== "string") {
     return "";
   }
-  return text
+  return withoutColors(text)
     .split("\n")
     .filter((line) => !/^exit_code: -?\d+$/.test(line.trim()) && !/^timed out after \S+$/.test(line.trim()))
     .join("\n")
     .trimEnd();
 }
 
+/** withoutColors takes out the color codes a program writes for a terminal. */
+export function withoutColors(text: string): string {
+  return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
 /**
  * rowDetail is the expandable text of a row, built the same way for a live and
- * a stored row: a command's output, or the error of a failed non-command call.
+ * a stored row: the output, or the error of a failed non-command call. The page
+ * gets the output of a live read or search only with the stored row.
  * A refused call has none (its reason is the chip's title).
  */
 function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, error: string, mcp = false): string {
@@ -401,7 +409,7 @@ function rowDetail(kind: ActionKind, status: WorkRowStatus, output: string, erro
     // v0.8.3: an MCP result is the row's detail, shown as text or a table.
     return output.trimEnd();
   }
-  return status === "error" ? error.trim() : "";
+  return status === "error" ? error.trim() : output.trimEnd();
 }
 
 function rowFromAction(action: SessionAction, index: number): WorkRow | null {
@@ -466,6 +474,7 @@ export interface LiveActivityLike {
   /** v0.8.3: the folder a command named and the call's start time. */
   readonly cwd?: string;
   readonly startedAtMs?: number | null;
+  readonly place?: CommandPlace;
 }
 
 const LIVE_STATUSES: ReadonlySet<string> = new Set(["ok", "running", "error", "waiting", "blocked", "denied", "timeout"]);
@@ -516,6 +525,7 @@ function rowFromActivity(item: LiveActivityLike, index: number): WorkRow | null 
     ...descriptionOf(item.description),
     ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
+    ...(kind === "run" && item.place !== undefined ? { place: item.place } : {}),
     ...(status === "running" && typeof item.startedAtMs === "number" && Number.isFinite(item.startedAtMs) ? { startedAtMs: item.startedAtMs } : {}),
   };
 }
