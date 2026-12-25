@@ -111,7 +111,7 @@ A session is recorded as `finished` on 0 and 7 (7 keeps its reason), `aborted` o
 
 Memory is off when `database.url` is empty. A store error that no retry can fix (wrong schema, refused login) disables it for the process and prints one line. Any other error, such as a database restart, prints that the history is paused; the store is tried again after 1 to 30 seconds, and what happened during the pause is not stored.
 
-- `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n.
+- `/history` lists sessions of the current project first, then every other project, newest first. `/history --here` stays in the current project. The same numbers are `/resume`, `/show`, `/diff`, and the welcome RECENT panel. `/resume <n> "<request>"` continues session n. A chat from the web page shows `chat` instead of a folder, and `/resume` goes on with it as a chat. No command starts one.
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
 - `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
@@ -125,7 +125,7 @@ From the shell the same commands are `konsolai /history` and so on. The bare wor
 
 - `/agents` lists the read-only scouts (`agents.enabled`) of the current or last turn of this process: id, status (`running`, `done`, `partial`, `failed` or `stopped`), tokens, wall time and task. Without any, it lists the scouts of the latest turn of the most recent session. It only reads, so the web palette runs it too. Since v0.9.0 a NAME column shows when a scout has a name, also for stored runs, and a running scout's tokens are its tokens so far. On a color terminal the REPL also shows the turn's agents as a compact block under the transcript while the turn runs (one line per agent: name, status, current step, tokens, time), printed once in its final state at the end; a piped run, `--plain` and `NO_COLOR` show only the main agent's scout row.
 - `/agents rename <id> <name>` (v0.9.0) renames one scout of the current session, for example `/agents rename a2 route map`. The name is lowercased into a slug (`route-map`, at most 32 bytes), must be unique in the session and must not look like another scout's id. A finished scout's name is stored with its run; the id stays the key in frames, storage and the stop route.
-- Stop one running scout from the web page's Details panel; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
+- Stop one running scout from the view of the scouts on the web page; the main agent and the other scouts go on. In the terminal, Ctrl+C stops the whole turn, scouts included.
 
 ## Effort
 
@@ -133,9 +133,9 @@ v0.9.0 effort presets: how hard a turn works.
 
 | preset | model | thinking | step limit | scout token budget | scouts |
 | --- | --- | --- | --- | --- | --- |
-| `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (10000) | not offered |
-| `medium` | as before presets | as configured | as configured | `agents.token_budget` (20000) | with `agents.enabled` |
-| `max` | as configured | on | doubled | double `agents.token_budget` (40000) | with `agents.enabled` |
+| `low` | main model only (no fast model) | off | the lookup limit, for every intent | half of `agents.token_budget` (50000) | not offered |
+| `medium` | as before presets | as configured | as configured | `agents.token_budget` (100000) | with `agents.enabled` |
+| `max` | as configured | on | doubled | double `agents.token_budget` (200000) | with `agents.enabled` |
 
 - `/set effort low|medium|max` sets the preset for this REPL session, in memory (not written to the config). `/set effort` alone shows it.
 - `/effort low|medium|max` sets the preset of the next turn only; `/effort` alone shows the session preset and the waiting one.
