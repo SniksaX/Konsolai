@@ -77,7 +77,9 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 			cost, local := usageCost(cfg, u)
 			path := filepath.Clean(u.CWD)
 			project := labels[path]
-			if project == "" {
+			if u.Kind == store.KindChat {
+				project = chatsProject
+			} else if project == "" {
 				project = filepath.Base(path)
 			}
 			rows = append(rows, usageRowJSON{Day: u.Day, SessionID: u.SessionID, Title: u.Title, Project: project,
