@@ -1,5 +1,6 @@
 import * as React from "react";
 import { formatDurationShort } from "../answerView";
+import { WithCode } from "./CodeBlock";
 import { cx } from "../format";
 import { IconCheck, IconChevron, IconWarning } from "../icons";
 import type { ActivityLineView, TodoItem, TodoView } from "../todo";
@@ -50,7 +51,9 @@ function TodoLine({ item }: { readonly item: TodoItem }): React.ReactElement {
         }}
       >
         <TodoIcon status={item.status} />
-        <span className="todo__text">{item.text}</span>
+        <span className="todo__text">
+          <WithCode text={item.text} />
+        </span>
         {item.task !== undefined || item.agent !== undefined ? (
           <span className="todo__status" title="The agent and task that worked this step">
             {[item.agent, item.task].filter((part): part is string => part !== undefined && part.length > 0).join(" · ")}
