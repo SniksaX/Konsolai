@@ -177,3 +177,8 @@ test("usage: the words for tokens and money", () => {
   assert.deepEqual([null, 0, 0.0012, 0.005, 1.126, 12].map(costText), ["no price", "$0.00", "<$0.01", "$0.01", "$1.13", "$12.00"]);
   assert.equal(cachedText(sumRows([])), "0%");
 });
+
+test("usage: the chats are one group with their own name", () => {
+  const groups = groupRows([row({ project: "Chats", session_id: "c1" }), row({ project: "Chats", session_id: "c2" }), row({ project: "p" })], "project");
+  assert.deepEqual(groups.map((group) => [group.name, group.sum.turns]), [["Chats", 2], ["p", 1]]);
+});
