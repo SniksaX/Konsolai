@@ -75,8 +75,13 @@ export interface Bootstrap {
   readonly setup_needed?: boolean;
 }
 
+/** A code session works in a folder; a chat has none. */
+export type SessionKind = "code" | "chat";
+
 export interface SessionSummary {
   readonly id: string;
+  /** Absent on an older server: a code session. */
+  readonly kind?: SessionKind;
   readonly title: string;
   readonly status: SessionStatus;
   readonly age_ms: number | null;
@@ -103,6 +108,8 @@ export interface ProjectGroup {
   readonly hidden?: boolean;
   /** WEB-24 F4: 1 when nested under another project (one level only). */
   readonly depth?: number;
+  /** The group of the chats. It is no project. */
+  readonly chats?: boolean;
 }
 
 export interface SessionsResponse {
@@ -258,6 +265,7 @@ export interface FileChange {
 
 export interface SessionDetail {
   readonly id: string;
+  readonly kind?: SessionKind;
   readonly title: string;
   readonly status: SessionStatus;
   readonly created_at: string;
@@ -385,6 +393,8 @@ export interface TurnRequest {
   readonly effort?: "low" | "medium" | "max";
   /** v0.8 R5/R8: absolute workspace directory for a NEW session. */
   readonly workspace?: string;
+  /** Only for a new session. A chat has no workspace. */
+  readonly kind?: SessionKind;
 }
 
 export interface TurnCreated {
@@ -527,6 +537,14 @@ export interface ReviewCommand {
   readonly partly?: boolean;
 }
 
+/** One folder of build output, such as "client/dist". Its files are not in the files of the review. */
+export interface ReviewBuilt {
+  readonly folder: string;
+  readonly files: number;
+  readonly command: string;
+  readonly names: readonly string[];
+}
+
 /** The facts of the question at the end of a try-first turn. `detail` says the same as text. */
 export interface Review {
   readonly stopped?: string;
@@ -536,6 +554,7 @@ export interface Review {
   readonly check?: ReviewCheck;
   readonly not_tested?: string;
   readonly files?: readonly ReviewFile[];
+  readonly built?: readonly ReviewBuilt[];
   readonly installs?: readonly ReviewInstall[];
   readonly parts?: readonly ReviewParts[];
   readonly locks?: readonly ReviewItem[];
@@ -1181,6 +1200,8 @@ export interface WorkspaceInfo {
 export interface WorkspacesResponse {
   readonly current: string;
   readonly workspaces: readonly WorkspaceInfo[];
+  /** The chats, newest first. */
+  readonly chats?: readonly SessionSummary[];
 }
 
 /** v0.8 R5: GET /api/fs/list and POST /api/fs/mkdir. */
