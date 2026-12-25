@@ -33,6 +33,7 @@ func TestV071ToolCallView(t *testing.T) {
 		{"search", `{"pattern":"TODO","path":"src"}`, "TODO in src", ""},
 		{"find_files", `{"glob":"**/*.ts"}`, "**/*.ts", ""},
 		{"web_fetch", `{"url":"https://example.com/a"}`, "https://example.com/a", ""},
+		{"web_search", `{"query":"go release notes","count":3}`, "go release notes", ""},
 		{"outline", `{"path":"src/a.go"}`, "src/a.go", "src/a.go"},
 		{"fs__write_file", `{"path":"` + filepath.Join(ws, "notes.txt") + `","content":"x"}`, "notes.txt", "notes.txt"},
 	}
