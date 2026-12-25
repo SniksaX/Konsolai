@@ -51,6 +51,8 @@ func keyQuestion(q interaction.Question, all bool) drawn {
 		return accessQuestion(q)
 	case len(q.Undo) > 0:
 		return undoQuestion(q)
+	case q.App != nil:
+		return appQuestion(q)
 	}
 	if p := shownPlan.Load(); p != nil && p.Summary == q.Title && p.Preview == q.Detail {
 		return planQuestion(p)
@@ -201,6 +203,7 @@ var stillAsks = []struct {
 	{interaction.RunWrittenFile, "running a file that was just written"},
 	{interaction.RemoteConfirm, "a remote model"},
 	{interaction.MCPPrivate, "private MCP results"},
+	{interaction.StartApp, "starting an app"},
 	{interaction.KeepFiles, "what to keep at the end"},
 }
 
@@ -293,6 +296,51 @@ func planQuestion(p *event.Plan) drawn {
 		return verdict(d, yes, "Plan rejected", "")
 	}
 	return out
+}
+
+// cardFrame draws the plan of an Auto turn.
+func cardFrame(q interaction.Question) drawn {
+	p := q.Plan
+	f := frame{tone: asAccent, title: q.Title, keys: []fkey{{"y", "build it", ""}, {"c", "change something", "change"}, {"q", "stop", ""}}}
+	if why := strings.TrimSuffix(p.Reason(), "."); why != "" {
+		f.counts = []seg{muted(why)}
+	}
+	f.blocks = []block{say(theme.Bold, p.Title), func(width int) (out []string) {
+		for i, s := range p.Steps {
+			first := []seg{muted(fmt.Sprintf("%d  ", i+1))}
+			if s.How != "" && 3+theme.DisplayWidth(reveal(s.What)+reveal(s.How))+2 <= width {
+				out = append(out, cutSegs(width, append(first, plain(reveal(s.What)+"  "), muted(reveal(s.How)))...))
+				continue
+			}
+			out = append(out, hang("   ", first, s.What, nil, width)...)
+			if s.How != "" {
+				out = append(out, hang("   ", []seg{plain("   ")}, s.How, asMuted, width)...)
+			}
+		}
+		return out
+	}, say(nil, p.Why), say(asMuted, p.NetworkNote())}
+	return drawn{frame: f}
+}
+
+// --- an app that keeps running ----------------------------------------------
+
+func appQuestion(q interaction.Question) drawn {
+	a := q.App
+	command := say(asAccent, a.Command)
+	if a.Folder != "." {
+		command = join(command, say(nil, "It runs in "+a.Folder+"."))
+	}
+	f := frame{tone: asWarn, title: q.Title, keys: []fkey{{"y", "start it", ""}, {"n", "do not start", ""}},
+		blocks: []block{command, say(nil, "It runs outside the sandbox, with your access to files and network, until you stop it or Konsolai ends.")}}
+	if a.Port > 0 {
+		f.counts = []seg{muted(fmt.Sprintf("port %d", a.Port))}
+	}
+	if a.Replaces != "" {
+		f.blocks = append(f.blocks, join(say(asWarn, "It stops the app that runs now:"), say(asAccent, a.Replaces)))
+	}
+	return drawn{frame: f, after: func(d Decision) []seg {
+		return verdict(d, "Start the app", "Not started", a.Command)
+	}}
 }
 
 // --- undo -------------------------------------------------------------------
