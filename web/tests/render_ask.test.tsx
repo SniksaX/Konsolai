@@ -50,6 +50,7 @@ const REVIEW = {
     file("run.sh", { kind: "new", approved: true, runs_later: true, hidden: "you approved its diff" }),
     file("build/", { kind: "new", added: 0, removed: 0, files: 77, approved: true, runs_later: true }),
   ],
+  built: [{ folder: "client/dist", files: 14, command: "npm run build", names: ["client/dist/index.html", "client/dist/a.js"] }],
   installs: [{
     command: "npm install --save-dev vitest", packages: 35, files: 601, programs: 5, replaced: 8, deleted: 3,
     folders: [{ path: "node_modules", packages: 35, files: 601, programs: 5, old: 2, replaced: 8, deleted: 3 }],
@@ -135,6 +136,23 @@ test("what decides is on the card alone", () => {
   for (const want of ["node_modules 35 packages, 1 runs code when it is installed", "web/package-lock.json lock file, left by a command with network"]) {
     assert.ok(card.includes(want), want);
   }
+});
+
+test("build output is one line on the card", () => {
+  const card = cardOf(keep(REVIEW));
+  assert.ok(card.includes("client/dist 14 files, made by npm run build"), card);
+  assert.equal(card.includes("index.html"), false);
+});
+
+test("the question before a web search says that only its words leave this machine", () => {
+  const card = cardOf({
+    question_id: "q", kind: "remote_confirm", title: "Search the web with Exa?", detail: "The words of each search go to exa.ai. Your files do not.",
+    choices: [{ label: "yes", decision: "yes" }, { label: "no", decision: "no" }], default: "no",
+  } as unknown as Question);
+  assert.match(card, /Web search Search the web with Exa\?/);
+  assert.equal(card.split("The words of each search go to exa.ai. Your files do not.").length, 2);
+  assert.match(card, /What leaves this machine/);
+  assert.doesNotMatch(card, /prompts|pictures|Remote model/);
 });
 
 test("a check that passed, no check and a conflict lose nothing", () => {
