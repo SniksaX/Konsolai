@@ -472,6 +472,9 @@ test("a sensitive write with a diff shows the diff, and one with a content shows
 test("a remote model and private MCP results: the card says what leaves", () => {
   const asked = cardOf(question("remote_confirm", { title: "Allow remote model host api.example.test?", detail: "The request leaves this machine for this host." }, ["yes", "no"]));
   hasAll(asked, ["pictures go to api.example.test."]);
+  const session = cardOf(question("remote_confirm", { title: "Send this session to big-one at api.example.test?", detail: "Until now it ran on this machine. The whole conversation goes there." }, ["yes", "no"]));
+  assert.match(session, /<li>Until now it ran on this machine\. The whole conversation goes there\.<\/li>/);
+  assert.equal(session.split("Until now it ran").length, 2, "once");
   const remote = cardOf(question("remote_confirm", { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, ["yes", "no"]));
   hasAll(remote, ["Remote model", "What leaves this machine", "Your prompts, project context, file contents and pictures go to api.example.test.", "Nothing is sent until you approve this question."]);
   const mcp = cardOf(question("mcp_private", { title: "this sends MCP results from notes to the remote model", detail: "notes" }, ["yes", "no"]));
