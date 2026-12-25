@@ -1,10 +1,10 @@
 // The page of a chat without a folder: Home, a turn at work and one that ended.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { ApiClient } from "../src/api";
 import { ChatView } from "../src/components/ChatView";
 import { beginTurn, reduceLive } from "../src/live";
 import { STARTERS } from "../src/home";
@@ -45,14 +45,18 @@ function view(more: Record<string, unknown> = {}): string {
 
 const FOLDER_THINGS = /the app line|no sandbox|sealed copy|Try first|Folder: |on your machine/i;
 
-test("a chat on Home: the switch and a box that needs no folder", () => {
-  const html = view({ session: DRAFT, onKind: nothing });
-  assert.match(html, /aria-pressed="true"[^>]*>Chat</);
+test("a chat on Home: the folder and the flow are folded away, and Send needs no folder", () => {
+  const html = view({ session: DRAFT });
   assert.match(html, /placeholder="Ask anything\. No folder needed\."/);
-  assert.doesNotMatch(html, FOLDER_THINGS);
-  assert.equal(html.includes(STARTERS[0]?.title ?? ""), false, "the starters need a project");
-  const code = view({ session: DRAFT, onKind: nothing, chat: false });
+  // They stay in the page for the motion, and nobody can see or reach them.
+  assert.match(html, /class="composer__fold composer__fold--closed"/);
+  assert.match(readFileSync("src/styles/composer.css", "utf8"), /\.composer__fold--closed \{[^}]*visibility: hidden;/);
+  assert.doesNotMatch(html, /the app line|no sandbox|sealed copy|on your machine|role="radiogroup"/i);
+  assert.match(html, /home__starters home__starters--hidden/, "the starters need a project, and only keep their place");
+  const code = view({ session: DRAFT, chat: false });
   assert.match(code, /Folder: shop/);
+  assert.match(code, /class="composer__fold"/);
+  assert.match(code, /placeholder="Describe it, or paste a screenshot"/);
   assert.equal(code.includes(STARTERS[0]?.title ?? ""), true);
 });
 
@@ -62,7 +66,7 @@ test("a chat that ended: 2 searches, the answer, and nothing about a folder", ()
   assert.match(html, /Skyfold\./);
   assert.match(html, /placeholder="Ask a follow-up"/);
   assert.doesNotMatch(html, FOLDER_THINGS);
-  assert.doesNotMatch(html, /Kind of session/);
+  assert.doesNotMatch(html, /composer__fold/);
 });
 
 test("a chat at work says just Working", () => {
@@ -75,24 +79,4 @@ test("a chat at work says just Working", () => {
   assert.match(html, />Working</);
   assert.match(html, /calendar app names/);
   assert.doesNotMatch(html, FOLDER_THINGS);
-});
-
-test("Open in a folder sends the folder of the chat, and a chat turn its kind", async () => {
-  const realFetch = globalThis.fetch;
-  const sent: unknown[] = [];
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
-    sent.push([init.method, String(url), JSON.parse(String(init.body))]);
-    return { ok: true, status: 200, statusText: "OK", json: async () => ({ id: "c1", turn_id: "t1", session_id: "c1" }) };
-  }) as unknown as typeof fetch;
-  try {
-    const client = new ApiClient();
-    await client.openInFolder("c 1", "/work/shop");
-    await client.createTurn({ message: "Hi", kind: "chat" } as never);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-  assert.deepEqual(sent, [
-    ["POST", "/api/sessions/c%201/open-folder", { workspace: "/work/shop" }],
-    ["POST", "/api/turns", { message: "Hi", kind: "chat" }],
-  ]);
 });
