@@ -15,11 +15,12 @@ import {
   narrationEntriesFromMessages,
 } from "./answerView.ts";
 import { clarifyAnswerFromOutput } from "./clarify.ts";
+import { storedFlow } from "./turnEnd.ts";
 import type { AnswerFooterFacts, FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
 import { TOOL_OUTPUT_LIMIT } from "./live.ts";
 import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
-import type { FileChange, Message, SessionAction, SessionDetail, TurnOutcome, TurnStatsDetail } from "./types.ts";
+import type { FileChange, Message, SessionAction, SessionDetail, TurnFlow, TurnOutcome, TurnStatsDetail } from "./types.ts";
 import { previewText } from "./markdown.ts";
 import { isSuppressedFinishReplyText } from "./turnSummary.ts";
 import { mergeSummaryFiles, summaryCommands } from "./workSummary.ts";
@@ -75,6 +76,10 @@ export interface TurnView {
   readonly notes: readonly string[];
   /** The last turn of the conversation (Regenerate lives there). */
   readonly last: boolean;
+  /** It works, or worked, in a sealed copy and asks at the end; null: not known. */
+  readonly tryFirst?: boolean | null;
+  /** The stored end of the turn. */
+  readonly flow?: TurnFlow;
 }
 
 interface StoredTurn {
@@ -305,6 +310,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   const started = timeMs(turn.stats?.started_at);
   const finishedAt = started !== null && durationMs !== null ? started + durationMs : last ? timeMs(session.updated_at) : null;
   const hasAnswer = answerText.trim().length > 0 || answerHtml !== null;
+  const flow = storedFlow(turn.stats);
   return {
     key: turn.userSeq !== null ? `turn-${turn.userSeq}` : `turn-head-${index}`,
     userSeq: turn.userSeq,
@@ -336,6 +342,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     clarify: storedClarify(turn.actions),
     notes: turn.notes,
     last,
+    ...(flow !== undefined ? { tryFirst: flow.flow === "try_first", flow } : {}),
   };
 }
 
@@ -363,6 +370,7 @@ function liveWorkView(
       ...(live.toolOutputs[item.id] !== undefined ? { output: live.toolOutputs[item.id]?.text ?? "" } : {}),
       ...(item.description !== undefined ? { description: item.description } : {}),
       ...(item.cwd !== undefined ? { cwd: item.cwd } : {}),
+      ...(item.place !== undefined ? { place: item.place } : {}),
       ...(typeof item.startedAtMs === "number" ? { startedAtMs: item.startedAtMs } : {}),
     })),
     turnActive: running,
@@ -465,6 +473,7 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     clarify: null,
     notes: [],
     last,
+    tryFirst: live.tryFirst,
   };
 }
 
