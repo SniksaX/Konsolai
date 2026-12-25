@@ -1,6 +1,5 @@
-// WEB-24 layout state helpers (F1 right panel single toggle, F7 sidebar
-// collapse, F10 top-bar menu keyboard). Pure functions so the states can be
-// unit tested without a browser.
+// WEB-24 layout state helpers (F7 sidebar collapse). Pure functions so the
+// states can be unit tested without a browser.
 
 /**
  * shellClass is the one shell state both close paths set. Q3 adds the
@@ -10,36 +9,6 @@ export function shellClass(sidebarOpen: boolean, panelOpen = false): string {
   const base = sidebarOpen ? "shell shell--sidebar-open" : "shell shell--sidebar-collapsed";
   return panelOpen ? `${base} shell--panel-open` : base;
 }
-
-/**
- * Both the top-bar "N running" control and the sidebar Running action drive
- * the SAME single right-hand Details panel: there is never a second panel.
- */
-export type DetailsRequest = "toggle" | "open" | "close";
-
-export function nextDetailsPanelOpen(current: boolean, request: DetailsRequest): boolean {
-  if (request === "open") {
-    return true;
-  }
-  if (request === "close") {
-    return false;
-  }
-  return !current;
-}
-
-/** menuKeyAction maps the menu button's keydown to its state action. */
-export function menuKeyAction(key: string): "close" | "toggle" | "none" {
-  if (key === "Escape") {
-    return "close";
-  }
-  if (key === "Enter" || key === " " || key === "Spacebar") {
-    return "toggle";
-  }
-  return "none";
-}
-
-/** The discoverable settings label in the top-bar menu. */
-export const SETTINGS_MENU_LABEL = "Settings";
 
 // ---- WEB-27 P1: sidebar starts collapsed bug -----------------------------
 
@@ -131,7 +100,6 @@ export function sidebarTogglePersists(windowWidth: number): boolean {
 // ---- WEB-28 Q9a: Escape key policy ---------------------------------------
 
 export interface EscState {
-  readonly menuOpen: boolean;
   readonly settingsOpen: boolean;
   readonly pickerOpen: boolean;
   readonly shortcutsOpen: boolean;
@@ -143,17 +111,14 @@ export interface EscState {
   readonly turnActive: boolean;
 }
 
-export type EscAction = "close-menu" | "close-shortcuts" | "stop-turn" | "none";
+export type EscAction = "close-shortcuts" | "stop-turn" | "none";
 
 /**
- * WEB-28 Q9a: Esc never stops a running turn while a menu/dialog/panel is open
- * or another field is focused. The menu closes first, then shortcuts, then any
- * open modal/field swallows Esc, and only the composer/body can stop the turn.
+ * WEB-28 Q9a: Esc never stops a running turn while a dialog/panel is open
+ * or another field is focused. The shortcuts close first, then any open
+ * modal/field swallows Esc, and only the composer/body can stop the turn.
  */
 export function escAction(state: EscState): EscAction {
-  if (state.menuOpen) {
-    return "close-menu";
-  }
   if (state.shortcutsOpen) {
     return "close-shortcuts";
   }
@@ -204,9 +169,6 @@ export const PANEL_LIMITS: Readonly<Record<PanelSide, PanelLimit>> = {
   sidebar: { min: 220, max: 440, initial: 264 },
   panel: { min: 260, max: 640, initial: 288 },
 };
-
-/** From this width on, the side column of the chat starts open. */
-export const SIDE_COLUMN_MIN_WINDOW = 1100;
 
 /** The conversation column never gets narrower than this while resizing. */
 export const MAIN_MIN_WIDTH = 480;
