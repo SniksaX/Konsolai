@@ -287,6 +287,24 @@ test("packages come after the files, and a folder that the facts describe is one
   assert.match(kept, /35 packages/);
 });
 
+test("build output has one name at the side, and a closed row with the diff of each file", () => {
+  const made = { folder: "dist", files: 3, command: "npm run build", names: ["dist/index.html", "dist/a.js"] };
+  const page_ = "diff --git a/dist/index.html b/dist/index.html\nnew file mode 100644\n--- /dev/null\n+++ b/dist/index.html\n@@ -0,0 +1 @@\n+<p>made</p>\n";
+  const question = ask({ files: REVIEW.files, built: [made] }, { diff: DIFF + page_ });
+  const html = page({ question });
+  assert.match(side(html), /logo\.png dist 3 files/);
+  assert.equal(side(html).includes("index.html"), false);
+  assert.match(html, /<code>dist<\/code><span>3 files, made by npm run build<\/span>/);
+  assert.match(html, /aria-expanded="false"[^>]*><span class="chg-file__path">dist\/index\.html/);
+  assert.match(html, /and 1 more/);
+  assert.equal(html.includes("made&lt;"), false, "it opens on a click");
+  // The rows of the session after the yes do not say it twice.
+  const change = (seq: number, path: string): object => ({ seq, path, existed: false, diff: "@@ -0,0 +1 @@\n+x\n" });
+  const kept = page({ session: { ...SESSION, file_changes: [change(2, "parse.go"), change(3, "dist/index.html"), change(4, "dist/a.js")] } as unknown as SessionDetail, reviewed: { question, decision: "approve" }, end: KEPT });
+  assert.equal(kept.split(">dist/index.html<").length, 2);
+  assert.match(side(kept), /parse\.go .*dist 3 files/);
+});
+
 test("after a no the diffs stay under their heading, and nothing claims to be installed", () => {
   const html = page({ reviewed: { question: ask(), decision: "reject" }, end: { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false } });
   assert.match(dock(html), /Nothing was kept\. The project is unchanged\./);
