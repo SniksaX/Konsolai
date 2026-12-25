@@ -16,7 +16,7 @@ import {
 import { clarifyAnswerFromOutput } from "./clarify.ts";
 import { storedFlow } from "./turnEnd.ts";
 import type { FileChangeLike, LiveActivityLike, NarrationEntry, TurnAnswerView } from "./answerView.ts";
-import { TOOL_OUTPUT_LIMIT } from "./live.ts";
+import { TOOL_OUTPUT_LIMIT, waitsForUser } from "./live.ts";
 import type { LiveState } from "./live.ts";
 import type { AgentStep, AgentTranscriptMessage, LiveAgent } from "./agents.ts";
 import type { FileChange, Message, SessionAction, SessionDetail, TurnFlow, TurnOutcome, TurnStatsDetail } from "./types.ts";
@@ -80,6 +80,8 @@ export interface TurnView {
   readonly flow?: TurnFlow;
   /** A command of the turn ran on the user's machine. */
   readonly onMachine?: boolean;
+  /** Its question is open again in the turn after it, so its stored end does not count now. */
+  readonly broughtBack?: boolean;
 }
 
 interface StoredTurn {
@@ -265,15 +267,6 @@ function ranOnMachine(work: TurnAnswerView): boolean {
 function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number, last: boolean): TurnView {
   const answer = finalAnswer(turn.messages);
   const answerHtml = answer !== null && text(answer.html).length > 0 ? text(answer.html) : null;
-  let answerText = answer !== null ? text(answer.content) : "";
-  let answerGenerated = false;
-  if (answer === null && last) {
-    const fallback = text(session.answer_fallback?.text).trim();
-    if (fallback.length > 0) {
-      answerText = fallback;
-      answerGenerated = true;
-    }
-  }
   // A turn from before the stored end still has the line that nothing was kept.
   const dropped = turn.notes.some((note) => note.startsWith(`${OUTCOME_PREFIX}dropped`));
   const flow = storedFlow(turn.stats) ?? (dropped ? { flow: "try_first" as const, outcome: "dropped" } : undefined);
@@ -281,6 +274,11 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
   // session can have failed in a later turn that is not on the page.
   const unfinished = answer === null || flow?.outcome === "not finished";
   const failureReason = last && unfinished && session.status === "failed" ? sanitize(session.last_reason) || null : null;
+  // The server's summary repeats the steps and the reason, so it is only for a
+  // turn that does not say how it ended.
+  const fallback = answer === null && last && failureReason === null ? text(session.answer_fallback?.text).trim() : "";
+  const answerText = answer !== null ? text(answer.content) : fallback;
+  const answerGenerated = fallback.length > 0;
   // A finished session keeps a reason only when the turn ended done with
   // warnings (stopped after its last check passed).
   const warningReason = last && session.status === "finished" ? sanitize(session.last_reason) || null : null;
@@ -300,6 +298,7 @@ function storedTurnView(session: SessionDetail, turn: StoredTurn, index: number,
     actions: turn.actions,
     turnActive: false,
     outcome,
+    unfinished,
     narration: narrationEntriesFromMessages(messagesForNarration, turn.actions),
     fileChanges,
     durationMs,
@@ -374,40 +373,34 @@ function liveWorkView(
 }
 
 /**
+ * liveDuration is the time of a turn without the time that it waited for the
+ * user. It stands still while a question is open.
+ */
+function liveDuration(live: LiveState, running: boolean, now: number): number | null {
+  if (!running && typeof live.outcome?.durationMs === "number") {
+    return live.outcome.durationMs;
+  }
+  if (live.turnStartedAt === null) {
+    return null;
+  }
+  const clock = running && !waitsForUser(live) ? Math.max(now, live.nowMs) : live.nowMs;
+  return Math.max(0, clock - live.turnStartedAt - live.waitedMs);
+}
+
+/**
  * agentAnswerView is one agent's own Work view (v0.9.0): its tool rows,
  * command blocks, Thinking and errors from the agent's live state only.
  */
 export function agentAnswerView(live: LiveState, now: number): TurnAnswerView {
   const running = live.turn !== null;
   const outcome = running ? null : live.outcome;
-  const started = live.turnStartedAt;
-  const durationMs = running
-    ? started !== null
-      ? Math.max(0, Math.max(now, live.nowMs) - started)
-      : null
-    : typeof outcome?.durationMs === "number"
-      ? outcome.durationMs
-      : started !== null
-        ? Math.max(0, live.nowMs - started)
-        : null;
-  return liveWorkView(live, running, outcome, [], durationMs);
+  return liveWorkView(live, running, outcome, [], liveDuration(live, running, now));
 }
 
 function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: boolean, now: number, last: boolean): TurnView {
   const running = turnActive || live.turn !== null;
   const reviewing = running && live.question !== null && live.review?.question.question_id === live.question.question_id;
   const outcome = running ? null : live.outcome;
-  const started = live.turnStartedAt;
-  const durationMs = running
-    ? started !== null
-      ? // The time stands still while the question at the end waits.
-        Math.max(0, (reviewing ? live.nowMs : Math.max(now, live.nowMs)) - started)
-      : null
-    : typeof outcome?.durationMs === "number"
-      ? outcome.durationMs
-      : started !== null
-        ? Math.max(0, live.nowMs - started)
-        : null;
   const fileChanges: FileChangeLike[] = live.liveFileChanges.map((change) => ({
     path: change.path,
     added: change.linesAdded,
@@ -418,12 +411,12 @@ function liveTurnView(live: LiveState, base: StoredTurn | null, turnActive: bool
     ...(change.diff.length > 0 ? { diff: change.diff } : {}),
     ...(change.truncated ? { diffTruncated: true } : {}),
   }));
-  const work = liveWorkView(live, running, outcome, fileChanges, durationMs);
+  const work = liveWorkView(live, running, outcome, fileChanges, liveDuration(live, running, now));
   const streamText = text(live.streamText);
-  const fallback = text(live.fallbackSummary).trim();
-  const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const failed = outcome !== null && (outcome.status === "failed" || outcome.status === "refused");
   const failureReason = failed ? failureText(outcome) : null;
+  const fallback = failureReason === null ? text(live.fallbackSummary).trim() : "";
+  const answerText = streamText.length > 0 ? streamText : !running ? fallback : "";
   const warningReason = outcome !== null && outcome.status === "done_with_warnings" ? sanitize(outcome.reason) || null : null;
   return {
     key: base?.userSeq !== null && base?.userSeq !== undefined ? `turn-${base.userSeq}` : "turn-live",
@@ -478,6 +471,16 @@ function runningFrom(stored: readonly StoredTurn[], session: SessionDetail, live
 }
 
 /**
+ * bringsBack says that the running turn has no message of its own: it opened the
+ * last question of the stored turn again. After a reload only the end that this
+ * turn already has says so.
+ */
+function bringsBack(session: SessionDetail, live: LiveState, last: StoredTurn | null): boolean {
+  const known = live.turn !== null && session.active_turn?.turn_id === live.turn.id;
+  return last !== null && live.optimisticUser === null && (live.broughtBack === true || (known && storedFlow(last.stats) !== undefined));
+}
+
+/**
  * buildConversation returns the turns in chronological order. The live turn
  * replaces the last stored turn when that stored turn is the same turn (a
  * reattach after a reload, or a page refreshed while the turn ran); otherwise
@@ -523,6 +526,12 @@ export function buildConversation(input: ConversationInput): readonly TurnView[]
       };
     }
     return views;
+  }
+  if (running && bringsBack(session, live, lastStored)) {
+    // The steps and the answer of the turn before stay above the question.
+    const views = stored.map((turn, index) => storedTurnView(session, turn, index, false));
+    views[views.length - 1] = { ...(views[views.length - 1] as TurnView), broughtBack: true };
+    return [...views, liveTurnView(live, null, input.turnActive, input.now, true)];
   }
   const isPrompt = (turn: StoredTurn): boolean => live.optimisticUser === null || live.optimisticUser.trim() === turn.userText.trim();
   let own = running ? runningFrom(stored, session, live) : -1;
