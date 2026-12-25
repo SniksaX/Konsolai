@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/result"
 	"github.com/SniksaX/Konsolai/internal/scout"
@@ -33,13 +34,17 @@ func agentsData(ctx context.Context, env *Env, args []string) (result.Result, er
 		rows = storedAgentRows(ctx, env)
 	}
 	if len(rows) == 0 {
-		text := "no scouts yet"
-		if env == nil || !env.Profile.AgentsOn() {
-			text = "no scouts yet; scouts are off (/set agents on)"
+		text := "no sub-agents yet"
+		if env == nil || env.Profile.AgentsMode() == config.AgentsOff {
+			text = "no sub-agents yet; they are off (/set agents auto)"
 		}
 		return result.Result{Items: []result.Item{result.Notice{Level: result.LevelInfo, Text: text}}}, nil
 	}
-	return result.Result{Items: []result.Item{agentsTable(rows)}}, nil
+	items := []result.Item{agentsTable(rows)}
+	if why := rows[0].why; why != "" { // the same for the whole turn
+		items = append(items, result.Notice{Level: result.LevelMuted, Text: "why: " + why})
+	}
+	return result.Result{Items: items}, nil
 }
 
 // agentsRename serves /agents rename <id> <name>; the name may be several
@@ -93,8 +98,8 @@ func agentsTable(rows []agentRow) result.Table {
 }
 
 type agentRow struct {
-	id, name, status, task, elapsed string
-	tokens                          int
+	id, name, status, task, elapsed, why string
+	tokens                               int
 }
 
 // runnerAgentRows are the running scouts, then the finished ones, of this
@@ -106,7 +111,7 @@ func runnerAgentRows(env *Env) []agentRow {
 	running, finished := env.Runner.Scouts()
 	out := make([]agentRow, 0, len(running)+len(finished))
 	for _, r := range running {
-		out = append(out, agentRow{id: r.ID, name: r.Name, status: "running", task: r.Task, elapsed: since(r.StartedAt, time.Time{}), tokens: r.TokensIn + r.TokensOut})
+		out = append(out, agentRow{id: r.ID, name: r.Name, status: "running", task: r.Task, elapsed: since(r.StartedAt, time.Time{}), why: r.Why, tokens: r.TokensIn + r.TokensOut})
 	}
 	for _, r := range finished {
 		out = append(out, resultRow(r))
@@ -115,7 +120,7 @@ func runnerAgentRows(env *Env) []agentRow {
 }
 
 func resultRow(r scout.Result) agentRow {
-	return agentRow{id: r.ID, name: r.Name, status: r.Status, task: r.Task, elapsed: since(r.StartedAt, r.EndedAt), tokens: r.TokensIn + r.TokensOut}
+	return agentRow{id: r.ID, name: r.Name, status: r.Status, task: r.Task, elapsed: since(r.StartedAt, r.EndedAt), why: r.Why, tokens: r.TokensIn + r.TokensOut}
 }
 
 // storedAgentRows are the scouts of the latest turn of the most recent session
@@ -133,11 +138,15 @@ func storedAgentRows(ctx context.Context, env *Env) []agentRow {
 	if err != nil || len(runs) == 0 {
 		return nil
 	}
+	acts, _ := svc.ListActions(ctx, sessions[0].ID)
+	whys := turn.AgentWhys(runs, acts)
 	last := runs[len(runs)-1].Turn
 	out := make([]agentRow, 0, len(runs))
-	for _, run := range runs {
+	for i, run := range runs {
 		if run.Turn == last {
-			out = append(out, storedRow(run))
+			row := storedRow(run)
+			row.why = whys[i]
+			out = append(out, row)
 		}
 	}
 	return out
