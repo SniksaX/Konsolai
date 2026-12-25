@@ -622,8 +622,18 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 			return 2
 		}
 		return setModelConcurrency(env, args[1], args[2], session)
+	case "price_in", "price_out", "price_cached":
+		if len(args) != 3 {
+			usage := "usage: /set model " + args[0] + " <name> <usd per million tokens>"
+			if args[0] == "price_cached" {
+				usage += "|off"
+			}
+			fmt.Fprintln(env.errw(), usage)
+			return 2
+		}
+		return setModelPrice(env, args[0], args[1], args[2], session)
 	default:
-		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|discover]")
+		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|discover]")
 		return 2
 	}
 }
@@ -812,6 +822,44 @@ func setModelConcurrency(env *Env, name, value string, session bool) int {
 	if env.Runner != nil {
 		env.Runner.Profile = c
 		env.Runner.RebindNext = true
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
+// setModelPrice stores one price of a model, in USD per million tokens.
+// "price_cached off" unsets it: cached input tokens then cost price_in.
+func setModelPrice(env *Env, key, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	usd, err := strconv.ParseFloat(value, 64)
+	switch {
+	case key == "price_cached" && value == "off":
+		m.PriceCached = nil
+	case err != nil || !config.ValidPrice(usd):
+		fmt.Fprintf(env.errw(), "%s must be a number >= 0, got %q\n", key, value)
+		return 2
+	case key == "price_in":
+		m.PriceIn = usd
+	case key == "price_out":
+		m.PriceOut = usd
+	default:
+		m.PriceCached = &usd
+	}
+	c.Models[name] = m
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
 	}
 	if !session {
 		if err := writeModel(env, name, m, false); err != nil {
