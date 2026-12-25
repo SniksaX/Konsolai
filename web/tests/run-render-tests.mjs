@@ -15,6 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const entries = [
   ["render.test.tsx", "tests/render.test.tsx", "render.test.mjs"],
   ["render_sidebar.test.tsx", "tests/render_sidebar.test.tsx", "render_sidebar.test.mjs"],
+  ["render_topbar.test.tsx", "tests/render_topbar.test.tsx", "render_topbar.test.mjs"],
   ["render_theme.test.tsx", "tests/render_theme.test.tsx", "render_theme.test.mjs"],
   ["render_settings.test.tsx", "tests/render_settings.test.tsx", "render_settings.test.mjs"],
   ["render_picker.test.tsx", "tests/render_picker.test.tsx", "render_picker.test.mjs"],
@@ -30,8 +31,14 @@ const entries = [
   ["render_setup.test.tsx", "tests/render_setup.test.tsx", "render_setup.test.mjs"],
   ["render_sandbox.test.tsx", "tests/render_sandbox.test.tsx", "render_sandbox.test.mjs"],
   ["render_chat.test.tsx", "tests/render_chat.test.tsx", "render_chat.test.mjs"],
+  ["render_steps.test.tsx", "tests/render_steps.test.tsx", "render_steps.test.mjs"],
+  ["render_ask.test.tsx", "tests/render_ask.test.tsx", "render_ask.test.mjs"],
   ["render_changes.test.tsx", "tests/render_changes.test.tsx", "render_changes.test.mjs"],
   ["render_home.test.tsx", "tests/render_home.test.tsx", "render_home.test.mjs"],
+  ["render_menu.test.tsx", "tests/render_menu.test.tsx", "render_menu.test.mjs"],
+  ["render_composer.test.tsx", "tests/render_composer.test.tsx", "render_composer.test.mjs"],
+  ["render_usage.test.tsx", "tests/render_usage.test.tsx", "render_usage.test.mjs"],
+  ["render_one_place.test.tsx", "tests/render_one_place.test.tsx", "render_one_place.test.mjs"],
 ];
 
 let exitCode = 0;
