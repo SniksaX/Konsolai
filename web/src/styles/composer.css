@@ -1,0 +1,235 @@
+/* The message box (components/Composer.tsx). Its menus are in menu.css. */
+
+/* Above the box, only without a sandbox. */
+.composer-line {
+  display: flex;
+  gap: 12px;
+  margin: 0 0 8px;
+  padding: 9px 14px;
+  background: var(--warn-soft);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.composer-line__mark {
+  color: var(--warn);
+}
+
+.composer {
+  position: relative;
+  min-width: 0;
+  background: var(--panel-3);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--border-soft), 0 16px 40px -20px var(--shadow-strong);
+}
+
+.composer__text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 54px;
+  max-height: 220px;
+  padding: 15px 18px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 16px;
+  outline-offset: -4px;
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+}
+
+.composer__text::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.composer__mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+
+.composer__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px 8px;
+}
+
+/* The context, the model and Send stay together when the row wraps. */
+.composer__end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.composer__end .status-dot {
+  margin-top: 0;
+}
+
+.composer__context {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.composer__send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-left: 4px;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.composer__send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.composer__send:disabled {
+  color: var(--muted);
+  background: var(--panel-2);
+  cursor: default;
+}
+
+.composer__send--stop,
+.composer__send--stop:hover:not(:disabled) {
+  color: var(--bg);
+  background: var(--text);
+}
+
+.slash-palette {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 60;
+  max-height: 280px;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  background: var(--panel-2);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--border-soft), 0 16px 40px -16px var(--shadow-strong);
+  list-style: none;
+}
+
+.slash-palette__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  text-align: left;
+}
+
+.slash-palette__item:hover,
+.slash-palette__item--active {
+  background: var(--panel-3);
+}
+
+.slash-palette__item code {
+  flex: none;
+  min-width: 108px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.slash-palette__usage,
+.slash-palette__description {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-palette__description {
+  flex: 1;
+}
+
+.slash-palette__item--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mention-menu .slash-palette__item {
+  align-items: center;
+}
+
+.mention-menu .slash-palette__item code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-menu .slash-palette__description {
+  flex: none;
+}
+
+.mention-menu__icon {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+}
+
+.mention-menu__more {
+  padding: 6px 10px 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--text-soft);
+  background: var(--panel-2);
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mention-chip:hover {
+  color: var(--text);
+}
+
+.mention-chip__path {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
