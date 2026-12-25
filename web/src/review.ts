@@ -104,7 +104,7 @@ function readParts(item: Record<string, unknown>): ReviewParts | null {
 function readBuilt(item: Record<string, unknown>): ReviewBuilt | null {
   const folder = text(item["folder"]);
   const names = texts(item["names"]);
-  return folder.length === 0 ? null : { folder, files: Math.max(count(item["files"]), names.length), command: text(item["command"]), names };
+  return folder.length === 0 ? null : { folder, files: Math.max(count(item["files"]), names.length), command: text(item["command"]), names, ...filled({ ignored: item["ignored"] === true }) };
 }
 
 function readFolder(item: Record<string, unknown>): ReviewFolder | null {
@@ -328,7 +328,7 @@ export interface BuiltFacts {
 export function builtFacts(built: readonly ReviewBuilt[] | undefined): readonly BuiltFacts[] {
   return (built ?? []).map((item) => ({
     name: item.folder,
-    text: words(countOf(item.files, "file", "files"), item.command.length > 0 ? `made by ${item.command}` : ""),
+    text: words(countOf(item.files, "file", "files"), item.command.length > 0 ? `made by ${item.command}` : "", item.ignored === true ? "git ignores it" : ""),
     paths: item.names,
     more: item.files - item.names.length,
   }));
