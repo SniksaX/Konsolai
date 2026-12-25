@@ -1,13 +1,16 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/store"
+	"github.com/SniksaX/Konsolai/internal/turn"
 )
 
 func flowRow(seq int, args string) store.ActionRow {
@@ -123,4 +126,92 @@ func TestKeptNoticeOnTheWire(t *testing.T) {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	}
+}
+
+// TestTurnTimeWithoutAnswers: the time of a stored turn goes to its flow row and
+// leaves out the user's answers. A row of an older version changes nothing.
+func TestTurnTimeWithoutAnswers(t *testing.T) {
+	t0 := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
+	row := func(after time.Duration, args string) store.ActionRow {
+		r := flowRow(5, args)
+		if after > 0 {
+			at := t0.Add(after)
+			r.StartedAt = &at
+		}
+		r.DurationMS = 3_600_000 // the row's own time is not on the clock
+		return r
+	}
+	for name, c := range map[string]struct {
+		rows []store.ActionRow
+		want int64
+	}{
+		"no row":           {nil, 20_000},
+		"old row":          {[]store.ActionRow{row(0, `{"flow":"try_first","answer_ms":15000,"outcome":"kept"}`)}, 20_000},
+		"asked":            {[]store.ActionRow{row(time.Minute, `{"flow":"try_first","answer_ms":45000,"outcome":"kept"}`)}, 15_000},
+		"another turn":     {[]store.ActionRow{row(time.Minute, `{"answer_ms":45000}`)}, 15_000},
+		"lookup, then act": {[]store.ActionRow{row(30*time.Second, `{"answer_ms":5000}`), row(time.Minute, `{"flow":"plan_first","answer_ms":45000}`)}, 10_000},
+		"a wrong clock":    {[]store.ActionRow{row(time.Second, `{"answer_ms":45000}`)}, 0},
+	} {
+		turns := turnStatsList([]store.Message{
+			{Seq: 1, Role: "user", CreatedAt: t0}, {Seq: 2, Role: "assistant", Content: "x", CreatedAt: t0.Add(20 * time.Second)},
+		}, 1, nil, nil, nil)
+		addTurnFlows(turns, 0, c.rows, nil, false)
+		if turns[0].DurationMS != c.want {
+			t.Errorf("%s: %d ms, want %d", name, turns[0].DurationMS, c.want)
+		}
+	}
+}
+
+// TestLiveTurnTimeWithoutAnswers: an open question stops the clock of the running
+// turn, the card of the last check does not, and turn_ended says the same.
+func TestLiveTurnTimeWithoutAnswers(t *testing.T) {
+	var lt *liveTurn // set before the turn runs
+	near := func(what string, ms int64, want time.Duration) {
+		t.Helper()
+		if diff := time.Duration(ms)*time.Millisecond - want; diff < 0 || diff > time.Minute {
+			t.Errorf("%s: %d ms, want %s", what, ms, want)
+		}
+	}
+	// answered puts a question that has been open for an hour, and answers it.
+	answered := func(ask interaction.Interactor, q interaction.Question, waiting time.Duration) {
+		done := make(chan struct{})
+		go func() { defer close(done); _, _ = ask.Ask(context.Background(), q) }()
+		id := ""
+		for id == "" {
+			time.Sleep(time.Millisecond)
+			lt.mu.Lock()
+			for _, p := range lt.pending {
+				id, p.since = p.id, p.since.Add(-time.Hour)
+			}
+			lt.mu.Unlock()
+		}
+		near("open "+q.Kind.String(), lt.view().WaitedMS, waiting)
+		if code, why := lt.answer(id, interaction.Answer{Choice: q.Choices[0]}); code != 204 {
+			t.Errorf("%d %s", code, why)
+		}
+		<-done
+	}
+	s := &Server{opts: Options{StartTurn: func(_ context.Context, _ TurnRequest, _ event.Sink, ask interaction.Interactor) turn.Result {
+		answered(ask, interaction.HostCommandQuestion("x", "make"), time.Hour)
+		answered(ask, interaction.CheckRunningQuestion("make"), time.Hour)
+		answered(ask, interaction.HostCommandQuestion("x", "make"), 2*time.Hour)
+		return turn.Result{}
+	}}}
+	lt, ctx := s.newTurn(context.Background(), "s", "", TurnRequest{})
+	lt.startedAt = lt.startedAt.Add(-3 * time.Hour)
+	s.runTurn(ctx, TurnRequest{}, lt)
+	for _, f := range lt.frames {
+		if f.typ != "turn_ended" {
+			continue
+		}
+		var env struct {
+			Data turnEndedData `json:"data"`
+		}
+		if err := json.Unmarshal(f.data, &env); err != nil {
+			t.Fatal(err)
+		}
+		near("the end", env.Data.DurationMS, time.Hour)
+		return
+	}
+	t.Error("the turn did not end")
 }
