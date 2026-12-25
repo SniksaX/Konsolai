@@ -58,6 +58,8 @@ export interface LiveAgent {
   readonly effort: string;
   /** v0.9.0: what the agent is doing now: its latest step's description. */
   readonly step: string;
+  /** Why the turn had sub-agents, such as "On"; "" when the server does not say it. */
+  readonly why: string;
   /** v0.9.0: the stored turn of a reloaded run (0 for a live one). */
   readonly turn: number;
   readonly status: AgentStatus;
@@ -156,6 +158,7 @@ function newAgent(id: string): LiveAgent {
     model: "",
     effort: "",
     step: "",
+    why: "",
     turn: 0,
     status: "running",
     startedAtMs: null,
@@ -213,6 +216,7 @@ export function reduceAgents(agents: readonly LiveAgent[], type: string, data: u
         task: clip(readTrimmed(data["task"])),
         model: readTrimmed(data["model"]),
         effort: readEffort(data["effort"]),
+        why: clip(readTrimmed(data["why"])),
         status: "running",
         startedAtMs: timeMs(data["started_at"]) ?? now,
       }));
@@ -371,6 +375,7 @@ export function readAgentRuns(value: unknown): readonly LiveAgent[] {
       task: clip(readTrimmed(raw["task"])),
       model: readTrimmed(raw["model"]),
       effort: readEffort(raw["effort"]),
+      why: clip(readTrimmed(raw["why"])),
       step: steps.length > 0 ? `${steps[steps.length - 1]?.tool ?? ""} ${steps[steps.length - 1]?.target ?? ""}`.trim() : "",
       turn: turn === null || turn < 0 ? 0 : Math.trunc(turn),
       status: readStatus(raw["status"]),
@@ -509,9 +514,9 @@ export interface AgentCallView {
   readonly side: string;
 }
 
-/** scoutsText is "2 scouts". */
-export function scoutsText(count: number): string {
-  return `${count} ${count === 1 ? "scout" : "scouts"}`;
+/** subAgentsText is "2 sub-agents". */
+export function subAgentsText(count: number): string {
+  return `${count} ${count === 1 ? "sub-agent" : "sub-agents"}`;
 }
 
 export function agentCallView(agents: readonly LiveAgent[]): AgentCallView {
@@ -521,7 +526,7 @@ export function agentCallView(agents: readonly LiveAgent[]): AgentCallView {
   const bad = (["partial", "failed", "stopped"] as const).filter((status) => count(status) > 0);
   const status = running > 0 ? "running" : bad.length === 0 ? "done" : bad.length === 1 && count(bad[0]!) === all ? bad[0]! : "partial";
   return {
-    label: `${scoutsText(all)} read the code`,
+    label: `${subAgentsText(all)} read the code`,
     names: agents.map((agent) => agent.name || agent.id).join(", "),
     status,
     side:
