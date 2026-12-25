@@ -757,6 +757,7 @@ test("Q3: the shell has two columns, and the side column stands inside main", ()
   const body = findTop(side, ".main__body");
   assert.ok(body, "side.css has no .main__body rule");
   assert.equal(body.declarations["display"], "grid");
+  assert.equal(body.declarations["position"], "relative", "the line of the file panel starts below the header");
   assert.equal(body.declarations["min-height"], "0");
   assert.equal(gridTemplate(body, "grid-template-columns"), "minmax(0, 1fr)");
   assert.equal(gridTemplate(body, "grid-template-rows"), "minmax(0, 1fr)");
@@ -784,9 +785,11 @@ test("Q3: at the narrow breakpoint the side column stands under the page, and a 
   assert.equal(panel["overflow"], "visible", "no scroller inside the scroller");
   assert.equal(panel["position"], undefined, "the side column is no overlay");
   const file = at(".right-panel--file");
-  assert.equal(file["position"], "fixed");
-  assert.equal(file["z-index"], "50");
-  assert.equal(file["width"], "min(420px, 100vw)");
+  // It stands in .main__body, so the header above it can still be used, and the
+  // sidebar (30) with its backdrop (20) opens over it.
+  assert.equal(file["position"], "absolute");
+  assert.equal(file["z-index"], "15");
+  assert.equal(file["width"], "min(420px, 100%)");
   assert.equal(file["background"], "var(--panel)", "an open file is not see-through");
   // The narrow shell itself is one column.
   const shells = parseCss(appCss()).filter(
