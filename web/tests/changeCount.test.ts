@@ -24,6 +24,16 @@ test("package folders, their files and lock files do not count", () => {
   assert.equal(changedFileCount(session(rows, [1])), 1);
 });
 
+test("build output does not count, and a file that the agent wrote does", () => {
+  const made = { existed: false };
+  const rows = [change("a.js", 5), change("client/dist/index.html", 6, made), change(".next/x.js", 7, made), change("build/hand.js", 8, made), change("dist/old.js", 9), change("dist", 10, made)];
+  const own = { ...session(rows, [1]), actions: [{ tool: "write_file", path: "build/hand.js" }, { tool: "read_file", path: ".next/x.js" }] } as unknown as SessionDetail;
+  assert.equal(changedFileCount(own), 4);
+  assert.equal(changedFileCount(null, undefined, [{ path: "dist/a.js", isNew: true }, { path: "b.js", isNew: true }] as never), 1);
+  const review = { added: 0, removed: 0, packages: 0, files: [{ path: "slug.js", kind: "changed", added: 1, removed: 0 }], built: [{ folder: "dist", files: 1, command: "make", names: ["dist/a.js"] }] } as Review;
+  assert.equal(changedFileCount(null, review), 1);
+});
+
 test("while the question waits its files count", () => {
   const review = { added: 1, removed: 0, packages: 35, files: [{ path: "slug.js", kind: "changed", added: 1, removed: 0 }, { path: "node_modules", kind: "packages", added: 0, removed: 0 }] } as Review;
   assert.equal(changedFileCount(session([change("a.js", 3), change("b.js", 4)], [1]), review), 1);
