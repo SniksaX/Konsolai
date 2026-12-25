@@ -53,6 +53,10 @@ type agentRunTranscriptUpdater interface {
 	UpdateAgentRunTranscript(ctx context.Context, sessionID string, turn int, agent string, run store.AgentRun) error
 }
 
+// minScoutWindow is the smallest context window, in tokens, of a model that is
+// offered scouts: in a smaller one their tools leave no room for the work.
+const minScoutWindow = 16384
+
 // agentsConcurrency is the host default of the main endpoint's request limit
 // while agents are enabled, else 0 (no limiter). The configured limit
 // (endpointParallel) and the server's slot count take precedence inside the
