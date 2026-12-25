@@ -20,6 +20,12 @@ func (t *finishTool) setView(v fileView) { t.tryFirst = !v.box.Off() && v.box.Tr
 
 func newFinish() *finishTool { return &finishTool{} }
 
+// AnswerShape says how long the final answer is. The files, the commands and
+// their results are on the screen already, so the answer does not repeat them.
+const AnswerShape = "When something changed, write at most six short lines: what works now, how to start it, and what was not checked. " +
+	"No list of files, no list of the commands that ran, no headings: the user sees those anyway. " +
+	"An answer to a question is as long as it needs to be. Plain Markdown, no emojis, no em dashes."
+
 // tryFirstFinish names the command that Konsolai runs again before it asks the
 // user.
 const tryFirstFinish = `,"check":{"type":"string","description":"The one command that shows best that the result works, exactly as you ran it with run_shell in this turn. One plain command or a chain with && only, so that its exit code shows whether it passed; 2>&1 | tail -20 at the end is fine. It runs once more on the final files, without network, before the user decides. Leave it out when nothing can be checked."}`
@@ -33,8 +39,8 @@ func (t *finishTool) Spec() llm.ToolSpec {
 		Type: "function",
 		Function: llm.FunctionSpec{
 			Name:        "finish",
-			Description: "End the task. Call exactly once, after all work is done, with the final answer the user reads: a short report with a one-line result, Changes bullets, Verification bullets and Notes (plain Markdown, no emojis, no em dashes). Do not start servers; put the command to run in the summary.",
-			Parameters:  WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user: a short Markdown report with a one-line result, Changes, Verification and Notes."}` + check + `},"required":["summary"]}`),
+			Description: "End the task. Call exactly once, after all work is done, with the final answer the user reads. " + AnswerShape,
+			Parameters:  WithDescription(`{"type":"object","properties":{"summary":{"type":"string","description":"Final answer for the user."}` + check + `},"required":["summary"]}`),
 		},
 	}
 }
