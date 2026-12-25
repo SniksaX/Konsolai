@@ -60,7 +60,7 @@ func (c confinedFile) Prepare(raw string) (tools.Action, error) {
 	if p := strings.TrimSpace(args.Path); p != "" && c.guard != nil {
 		abs, err := c.guard.ResolveReadDir(p)
 		if err == nil && !c.guard.InsideAllowed(abs) {
-			return nil, fmt.Errorf("%s: scouts read inside the project only; %s is outside", c.Spec().Function.Name, p)
+			return nil, fmt.Errorf("%s: sub-agents read inside the project only; %s is outside", c.Spec().Function.Name, p)
 		}
 	}
 	return c.Tool.Prepare(raw)
@@ -78,7 +78,7 @@ type readOnlyShell struct {
 func (r readOnlyShell) Prepare(raw string) (tools.Action, error) {
 	a, err := r.Tool.Prepare(raw)
 	if errors.Is(err, tools.ErrLookupMutating) {
-		return nil, fmt.Errorf("run_shell: scouts run read-only commands only; this command is refused")
+		return nil, fmt.Errorf("run_shell: sub-agents run read-only commands only; this command is refused")
 	}
 	if err != nil {
 		return a, err
@@ -89,7 +89,7 @@ func (r readOnlyShell) Prepare(raw string) (tools.Action, error) {
 			dir = c.EffectiveCwd()
 		}
 		if cerr := r.guard.CheckReadInside(cmd.PlanCommand(), dir); cerr != nil {
-			return nil, fmt.Errorf("run_shell: scouts read inside the project only: %v", cerr)
+			return nil, fmt.Errorf("run_shell: sub-agents read inside the project only: %v", cerr)
 		}
 	}
 	return a, nil
