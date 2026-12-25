@@ -138,7 +138,7 @@ func setGroupUsesData(name string, a []string) bool {
 			return true
 		}
 	case "web":
-		return len(a) >= 1
+		return len(a) >= 1 && a[0] != "key"
 	case "embed", "rerank", "database", "emoji":
 		return true
 	}
@@ -229,8 +229,11 @@ func runSetData(_ context.Context, env *Env, args []string) (result.Result, erro
 		path := map[string]string{"shell": "tools.shell.default_timeout_sec", "model": "llm.idle_timeout_seconds"}[a[0]]
 		return setOneResult(env, path, a[1:], session)
 	case "web":
-		if a[0] == "results" {
-			return setOneResult(env, "tools.web.results", a[1:], session)
+		switch a[0] {
+		case "results", "search":
+			return setOneResult(env, "tools.web."+a[0], a[1:], session)
+		case "searxng_url":
+			return setURLRoleData(env, "tools.web.searxng_url", a[1:], session)
 		}
 		return setOneResult(env, "tools.web.enabled", a, session)
 	case "embed":
