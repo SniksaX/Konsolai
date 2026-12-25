@@ -557,7 +557,11 @@ func filesBlock(r *interaction.Review) block {
 		list = append(list, fileRow(f))
 	}
 	for _, b := range r.Built {
-		list = append(list, frow{name: b.Folder, text: count(b.Files, "file", "files") + ", made by " + b.Command})
+		text := count(b.Files, "file", "files") + ", made by " + b.Command
+		if b.Ignored {
+			text += ", git ignores it"
+		}
+		list = append(list, frow{name: b.Folder, text: text})
 	}
 	for _, in := range r.Installs {
 		var folders []frow
