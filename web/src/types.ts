@@ -17,6 +17,8 @@ export interface ModelInfo {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  /** It can read pictures. */
+  readonly vision?: boolean;
 }
 
 export interface StatusModel {
@@ -24,6 +26,7 @@ export interface StatusModel {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  readonly vision?: boolean;
   readonly checked_at: string;
 }
 
@@ -119,6 +122,15 @@ export interface ToolCall {
   readonly function: ToolCallFunction;
 }
 
+/** One stored picture of a message. */
+export interface Attachment {
+  readonly hash: string;
+  readonly type: string;
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface Message {
   readonly seq: number;
   readonly role: Role;
@@ -131,6 +143,8 @@ export interface Message {
   readonly content_truncated?: boolean;
   /** Original byte size, present with content_truncated. */
   readonly content_bytes?: number;
+  /** The pictures of a user message; absent without any. */
+  readonly attachments?: readonly Attachment[];
 }
 
 export interface TurnStatsDetail {
@@ -161,7 +175,7 @@ export interface TurnStatsDetail {
 
 /** The stored end of a turn: which flow it used and what became of its files. */
 export interface TurnFlow {
-  readonly flow: "try_first" | "plan_first";
+  readonly flow: "auto" | "try_first" | "plan_first";
   /** kept, dropped, stopped, no changes, finished, not finished. */
   readonly outcome: string;
   /** The files that were kept; only a try-first turn has it. */
@@ -170,6 +184,14 @@ export interface TurnFlow {
   readonly steps?: number;
   /** Files were kept and all of them were taken back since. */
   readonly undone?: boolean;
+  /** How the app that the turn built can be started. */
+  readonly start?: AppStart;
+}
+
+/** The command that keeps an app running, and its port, 0 when it is not known. */
+export interface AppStart {
+  readonly command: string;
+  readonly port: number;
 }
 
 export interface SessionAction {
@@ -384,6 +406,8 @@ export type QuestionKind =
   | "clarify"
   | "host_command"
   | "keep_files"
+  | "show_plan"
+  | "start_app"
   // The last check of a turn runs. The question goes away when it ends.
   | "check_running";
 
@@ -543,6 +567,28 @@ export interface Access {
   readonly downloads?: readonly string[];
 }
 
+/** The plan of a show_plan question. */
+export interface ShowPlan {
+  readonly title: string;
+  readonly steps: readonly { readonly what: string; readonly how: string }[];
+  /** One sentence why it is done like this. */
+  readonly why: string;
+  readonly needs_network: boolean;
+  /** Why it is asked, "" when the model chose to. */
+  readonly because: string;
+}
+
+/** What a start_app question asks about. */
+export interface StartApp {
+  readonly command: string;
+  /** Relative to the project, "." for its root. */
+  readonly folder: string;
+  /** 0 when it is not known. */
+  readonly port: number;
+  /** The command of the app that is stopped first, or "". */
+  readonly replaces: string;
+}
+
 export interface Question {
   readonly question_id: string;
   readonly kind: QuestionKind;
@@ -559,6 +605,8 @@ export interface Question {
   /** A keep_files question of a try-first turn has review, a host_command question access. */
   readonly review?: Review;
   readonly access?: Access;
+  readonly plan?: ShowPlan;
+  readonly app?: StartApp;
 }
 
 export interface AnswerRequest {
@@ -743,6 +791,8 @@ export interface TurnEndedData {
   readonly duration_ms?: number;
   readonly prompt_tokens?: number;
   readonly completion_tokens?: number;
+  /** How the app that the turn built can be started. */
+  readonly start?: AppStart;
 }
 
 /** The final frame of a turn, kept for the footer after the stream ends. */
@@ -755,6 +805,7 @@ export interface TurnOutcome {
   readonly durationMs?: number;
   readonly promptTokens?: number;
   readonly completionTokens?: number;
+  readonly start?: AppStart;
 }
 
 /**
@@ -824,6 +875,8 @@ export interface QuestionData {
   readonly options?: readonly string[];
   readonly review?: Review;
   readonly access?: Access;
+  readonly plan?: ShowPlan;
+  readonly app?: StartApp;
 }
 
 export interface ContextResetData {
@@ -1011,7 +1064,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision";
 
 export interface ApiErrorBody {
   readonly error: {
@@ -1272,6 +1325,8 @@ export interface ConfigModel {
   readonly price_out?: number;
   /** Missing when it is not set: cached tokens then cost price_in. 0 is a price. */
   readonly price_cached?: number;
+  /** It reads pictures. Missing when it is not set: the server decides by the model. */
+  readonly vision?: boolean;
   readonly thinking_kwargs?: boolean;
   readonly context?: number;
 }
