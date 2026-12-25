@@ -146,3 +146,9 @@ export function MarkdownBlock({ html, className, workspaceRoot = "", onOpenFile,
     </div>
   );
 }
+
+/** WithCode shows a line of plain text with its `code` parts as code. */
+export function WithCode({ text }: { readonly text: string }): React.ReactElement {
+  const parts = text.split(/`([^`]+)`/);
+  return <>{parts.map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}</>;
+}
