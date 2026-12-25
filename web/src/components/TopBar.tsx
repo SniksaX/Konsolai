@@ -1,10 +1,7 @@
 import * as React from "react";
 import type { SessionDetail } from "../types";
-import { OTHER_FOLDER, folderChoices } from "../composer";
-import type { FolderRef } from "../composer";
 import { cx } from "../format";
 import { IconChevron, IconSidebar } from "../icons";
-import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
@@ -31,10 +28,8 @@ export interface TopBarProps {
   readonly onBackToLead?: () => void;
   /** A chat changes no files, so it has no Changes tab. */
   readonly chat?: boolean;
-  /** Makes the chat a code session in a folder, with the folder menu of Home. */
-  readonly openIn?:
-    | { readonly recent: readonly FolderRef[]; readonly disabled: boolean; readonly onPick: (path: string) => void; readonly onBrowse: () => void }
-    | undefined;
+  /** What waits on the hidden side of the sidebar, such as "Code: 1 session waits for you". */
+  readonly waiting?: string;
 }
 
 const TABS: readonly { readonly id: ViewTab; readonly label: string }[] = [
@@ -72,12 +67,13 @@ export function TopBar({
   agentName = null,
   onBackToLead,
   chat = false,
-  openIn,
+  waiting = "",
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
   if (title.length === 0 && sidebarOpen && connection === null) {
     return null;
   }
+  const openLabel = waiting.length > 0 ? `Open the sidebar. ${waiting}` : "Open the sidebar";
   const place = folder.length === 0 || branch === undefined ? folder : `${folder} / ${branch ?? "no git"}`;
   const tabs = chat ? TABS.filter((item) => item.id !== "changes") : TABS;
   const cycleTab = (direction: 1 | -1): void => {
@@ -92,8 +88,9 @@ export function TopBar({
     <header className="topbar">
       <div className="topbar__leading">
         {sidebarOpen ? null : (
-          <button type="button" className="icon-button topbar__sidebar" onClick={onOpenSidebar} aria-label="Open the sidebar" title="Open the sidebar">
+          <button type="button" className="icon-button topbar__sidebar" onClick={onOpenSidebar} aria-label={openLabel} title={openLabel}>
             <IconSidebar size={18} />
+            {waiting.length > 0 ? <span className="topbar__wait" /> : null}
           </button>
         )}
         {agentName !== null && onBackToLead !== undefined ? (
@@ -151,25 +148,6 @@ export function TopBar({
                 {item.id === "changes" && changeCount > 0 ? <span className="tab__count">{changeCount}</span> : null}
               </button>
             ))}
-          </div>
-        ) : null}
-        {title.length > 0 && openIn !== undefined ? (
-          <div className="topbar__open">
-            <MenuButton
-              label="Folder"
-              text="Open in a folder"
-              value={null}
-              choices={folderChoices(null, openIn.recent)}
-              disabled={openIn.disabled}
-              align="right"
-              onPick={(path) => {
-                if (path === OTHER_FOLDER) {
-                  openIn.onBrowse();
-                } else {
-                  openIn.onPick(path);
-                }
-              }}
-            />
           </div>
         ) : null}
       </div>
