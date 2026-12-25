@@ -50,16 +50,11 @@ function liveAgents(): LiveState {
 test("v0.9.0 the lead's chat lists the turn's agents as steps", () => {
   const state = liveAgents();
   const html = renderToString(React.createElement(ChatView, props({ live: state, turnActive: true, agents: state.agents, onOpenAgent: () => undefined, onStopAgent: () => undefined, onRenameAgent: () => undefined })));
-  assert.match(html, /data-agent-id="a1"[\s\S]*>repo-scan<[\s\S]*>List the packages<[\s\S]*>running</);
-  assert.match(html, /data-agent-id="a2"[\s\S]*>deps-check<[\s\S]*>check deps<[\s\S]*>done</);
-  for (const label of ["Open repo-scan", "Stop repo-scan", "Rename repo-scan"]) {
-    assert.ok(html.includes(`aria-label="${label}"`), label);
-  }
-  assert.doesNotMatch(html, /aria-label="Stop deps-check"/, "a finished agent has no Stop");
+  assert.match(html, /<button[^>]*work-row--opens[^>]*>[\s\S]*>2 scouts read the code<[\s\S]*>repo-scan, deps-check<[\s\S]*>1 of 2 done</);
   assert.doesNotMatch(html, /1\.5k/, "no tokens in the chat");
   assert.doesNotMatch(html, /style=/, "no inline style under the strict CSP");
   const quiet = renderToString(React.createElement(ChatView, props({ live: createLiveState(NOW) })));
-  assert.doesNotMatch(quiet, /data-agent-id/);
+  assert.doesNotMatch(quiet, /scout/);
 });
 
 test("v0.9.0 the Trajectory has an agent filter when events carry an agent", () => {
