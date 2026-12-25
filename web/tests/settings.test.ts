@@ -532,7 +532,7 @@ test("Z the settings z-index ladder sits above the right panel and below menus/d
   // One guard reads every stylesheet: B owns the app.css values for the sidebar,
   // right panel and menus/dialogs; C owns .sx-settings in settings.css.
   const rules: { selector: string; value: number }[] = [];
-  for (const name of ["app.css", "sidebar.css", "picker.css", "settings.css"]) {
+  for (const name of ["app.css", "sidebar.css", "side.css", "picker.css", "settings.css"]) {
     try {
       rules.push(...zIndexRules(readStyle(name)));
     } catch {
@@ -540,12 +540,12 @@ test("Z the settings z-index ladder sits above the right panel and below menus/d
     }
   }
   const sidebar = zIndexOf(rules, ".sidebar");
-  const rightPanel = zIndexOf(rules, ".right-panel");
+  const rightPanel = zIndexOf(rules, ".right-panel--file");
   const settings = zIndexOf(rules, ".sx-settings");
   const dialogOverlay = zIndexOf(rules, ".overlay");
   const menuPanel = zIndexOf(rules, ".topbar__menu-panel");
   assert.equal(sidebar, 30, "sidebar overlay must sit at 30");
-  assert.equal(rightPanel, 50, "the right panel must sit at 50");
+  assert.equal(rightPanel, 50, "an open file must sit at 50");
   assert.equal(settings, 55, "settings must sit at 55");
   assert.equal(dialogOverlay, 60, "dialogs must sit at 60");
   assert.equal(menuPanel, 60, "menus must sit at 60");
