@@ -136,6 +136,10 @@ type Options struct {
 	ShellMaxTimeout     time.Duration
 	ShellWaitDelay      time.Duration
 	DisableWeb          bool
+	// Search is the web search of the turn, see NewSearch; nil offers none.
+	Search *Search
+	// Chat makes recall the one of a chat, see ChatRegistry.
+	Chat bool
 	// Busy draws a live spinner while one call runs; nil draws nothing.
 	Busy Busy
 	// Quiet draws a spinner only after the shell child stays silent; nil
@@ -212,9 +216,12 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 		web := newWebFetch(cache, o.OnWebFetch)
 		web.busy = o.Busy
 		list = append(list, web)
+		if o.Search != nil && !o.Search.off.Load() {
+			list = append(list, &webSearchTool{search: o.Search, busy: o.Busy})
+		}
 	}
 	list = append(list,
-		newRecall(o.Recall),
+		newRecall(o.Recall, o.Chat),
 		export,
 		newOutline(g, files),
 		&finishTool{startApps: o.StartApps},
