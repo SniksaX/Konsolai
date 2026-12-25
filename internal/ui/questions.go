@@ -438,6 +438,9 @@ func checkBlock(c *interaction.ReviewCheck) block {
 		head, result = name+" was not run again: "+c.Why, c.Text
 	case c.Result == interaction.CheckOK, how == "FAILED":
 		head = name + " " + strings.ToLower(how) + " on exactly these files"
+		if c.FailedBefore {
+			head += "; " + interaction.CheckFailedBefore
+		}
 	default:
 		head = name + " ran on exactly these files: " + strings.TrimSuffix(how, ";")
 	}
