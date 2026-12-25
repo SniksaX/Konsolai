@@ -80,6 +80,11 @@ type TurnRequest struct {
 	// turn can slip in between. A non-zero status aborts the start without
 	// registering the turn. json:"-".
 	BeforeStart func(ctx context.Context) (status int, code, message string) `json:"-"`
+	// AfterStop is turn.Request.AfterStop. The server sets it for every turn.
+	AfterStop func(atQuestion bool) (context.Context, bool) `json:"-"`
+	// BringBack opens the question about the changes that were not kept again.
+	// Only its route sets it.
+	BringBack bool `json:"-"`
 }
 
 // StartTurn runs one turn through the shared core runner. The server supplies
@@ -863,6 +868,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
+	if turn.HasHeld(sess.ID) {
+		detail["bring_back"] = true
+	}
 	if folder := sessionFolder(sess.CWD); folder != "" {
 		detail["folder"] = folder
 	}
@@ -959,8 +967,9 @@ func (s *Server) trajectory(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
-// Shutdown cancels every active turn and releases their pending questions.
-// The server stops listening; a second signal is the caller's decision.
+// Shutdown cancels every active turn and releases their pending questions, and
+// ends the changes that could still come back. The server stops listening; a
+// second signal is the caller's decision.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return
@@ -969,6 +978,22 @@ func (s *Server) Shutdown() {
 	turns := s.activeTurnsLocked()
 	s.turnMu.Unlock()
 	for _, lt := range turns {
-		lt.cancel()
+		lt.stop(false)
 	}
+	turn.DropAllHeld()
+}
+
+// waitingChanges counts the sessions whose changes wait for an answer or can
+// still come back. They end with the process.
+func (s *Server) waitingChanges() int {
+	s.turnMu.Lock()
+	turns := s.activeTurnsLocked()
+	s.turnMu.Unlock()
+	n := len(turn.HeldSessions())
+	for _, lt := range turns {
+		if lt.asksToKeep() {
+			n++
+		}
+	}
+	return n
 }
