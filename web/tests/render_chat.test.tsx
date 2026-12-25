@@ -471,7 +471,7 @@ test("a sensitive write with a diff shows the diff, and one with a content shows
 
 test("a remote model and private MCP results: the card says what leaves", () => {
   const remote = cardOf(question("remote_confirm", { title: "this sends your prompts and file contents to api.example.test", detail: "api.example.test" }, ["yes", "no"]));
-  hasAll(remote, ["Remote model", "What leaves this machine", "Your prompts, project context and file contents go to api.example.test.", "Nothing is sent until you approve this question."]);
+  hasAll(remote, ["Remote model", "What leaves this machine", "Your prompts, project context, file contents and pictures go to api.example.test.", "Nothing is sent until you approve this question."]);
   const mcp = cardOf(question("mcp_private", { title: "this sends MCP results from notes to the remote model", detail: "notes" }, ["yes", "no"]));
   hasAll(mcp, ["Private MCP server", "What leaves this machine", "Tool results from the private MCP server notes go to the remote model."]);
 });
