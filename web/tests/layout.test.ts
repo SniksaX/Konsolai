@@ -8,7 +8,6 @@ import {
   isOverlayLayout,
   shellClass,
   sidebarNavigatesClose,
-  shouldStickToBottom,
   sidebarTogglePersists,
 } from "../src/layout.ts";
 import { readdirSync, readFileSync } from "node:fs";
@@ -57,9 +56,8 @@ test("Q3 the shell div only has the documented direct children", () => {
   const region = source.slice(start, end);
   const allowedTags = new Set(["a", "Sidebar", "button", "main"]);
   const allowedConditionals = new Set([
-    // 0.7.1 A13: the resize handles, positioned out of the grid.
+    // 0.7.1 A13: the resize handle of the sidebar, positioned out of the grid.
     "sidebarOpen",
-    "fileOpen",
     "settingsOpen",
     "pickerOpen",
     "regenFilesChanged",
@@ -81,12 +79,17 @@ test("Q3 the shell div only has the documented direct children", () => {
     assert.notEqual(condition, null, `unparsed direct shell child: ${line.trim()}`);
     assert.equal(allowedConditionals.has(condition?.[1] as string), true, `undeclared conditional shell child ${condition?.[1]}`);
   }
-  // The side column stands inside main, beside the page.
-  const order = ['<main className="main"', 'cx("main__body", fileOpen && "main__body--side")', '<div className="main__page">', "<RightPanel", "</main>"];
+  // The header goes over the whole width. The line and the file panel stand
+  // below it, beside the page.
+  const order = [
+    '<main className="main"', "<TopBar", 'cx("main__body", fileOpen && "main__body--side")', '<div className="main__page">',
+    'side="panel"', "<RightPanel", "</main>",
+  ];
   const places = order.map((part) => region.indexOf(part));
   assert.equal(places.includes(-1), false, `missing in the shell: ${order.filter((_, index) => places[index] === -1).join(", ")}`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b));
   assert.equal(region.split("<RightPanel").length, 2, "there is one side column");
+  assert.equal(region.split('side="panel"').length, 2, "and one line");
 });
 
 test("Q6 navigation closes the sidebar only in overlay layout", () => {
@@ -125,21 +128,6 @@ test("Q9a Esc ignores modals/fields, and stops a running turn only at body/compo
   assert.equal(escAction({ ...base, turnActive: false }), "none");
   // Settings/picker/dialog win over a focused composer.
   assert.equal(escAction({ ...base, settingsOpen: true, focusInField: true, focusIsComposer: true }), "none");
-});
-
-test("Q17 shouldStickToBottom only when the view is within the threshold of the bottom", () => {
-  // scrollHeight 1000, clientHeight 400 -> max scrollTop 600.
-  assert.equal(shouldStickToBottom(600, 400, 1000), true);
-  assert.equal(shouldStickToBottom(520, 400, 1000), true); // exactly 80 above
-  assert.equal(shouldStickToBottom(519, 400, 1000), false);
-  assert.equal(shouldStickToBottom(0, 400, 1000), false);
-  assert.equal(shouldStickToBottom(0, 400, 300), true, "shorter content cannot scroll");
-  assert.equal(shouldStickToBottom(0, 400, 400), true);
-  assert.equal(shouldStickToBottom(100, 400, 1000, 20), false);
-  assert.equal(shouldStickToBottom(590, 400, 1000, 20), true);
-  // Defensive non-finite input never traps the page at the bottom.
-  assert.equal(shouldStickToBottom(Number.NaN, 400, 1000), false);
-  assert.equal(shouldStickToBottom(0, Number.NaN, 1000), false);
 });
 
 test("Q14 the App attention palette uses B's canvas colour resolver", () => {
