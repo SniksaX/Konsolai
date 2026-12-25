@@ -98,7 +98,7 @@ function agent(id: string, callId: string): LiveAgent {
   return { id, callId, name: id, task: "look", status: "done" } as LiveAgent;
 }
 
-test("the list: reads are one step, agents take the place of their call, an open question is no step", () => {
+test("the list: reads are one step, so are the agents of a call, an open question is no step", () => {
   const list = rows([
     action(1, "read_file", "a.ts"), action(2, "read_file", "b.ts"),
     action(3, "scout", "two tasks"), action(4, "run_shell", "make"),
@@ -106,10 +106,16 @@ test("the list: reads are one step, agents take the place of their call, an open
   const waiting: WorkRow = { ...(list[3] as WorkRow), id: "w", callId: "w", status: "waiting" };
   const said: WorkRow = { ...(list[3] as WorkRow), id: "n", narration: true };
   const items = stepItems([...list, waiting, said], [agent("a1", "c3"), agent("a2", "c3"), agent("a3", "gone")]);
-  assert.deepEqual(items.map((item) => (isAgentItem(item) ? item.agent.id : isWorkGroup(item) ? item.label : item.id)), ["Read 2 files", "a1", "a2", "action-4", "n", "a3"]);
-  assert.equal(stepCount(items), 5, "what the model said is no step");
+  assert.deepEqual(items.map((item) => (isAgentItem(item) ? item.agents.map((one) => one.id).join("+") : isWorkGroup(item) ? item.label : item.id)), ["Read 2 files", "a1+a2", "action-4", "n", "a3"]);
+  assert.equal(stepCount(items), 4, "what the model said is no step");
   // A step that the plan gate refused stays, with its reason.
   assert.equal(stepItems([{ ...waiting, reason: "no plan yet" }]).length, 1);
+});
+
+test("a web search shows its words on a line of its own, live and stored", () => {
+  const stored = rows([action(1, "web_search", "go slices"), action(2, "web_search", "go maps")]);
+  assert.deepEqual(stepItems(stored).map((item) => (isWorkGroup(item) || isAgentItem(item) ? "" : `${item.verb} ${item.target}`)), ["Searched the web go slices", "Searched the web go maps"]);
+  assert.equal(actionVerb("web", true), "Searching the web");
 });
 
 test("a stored turn: its paths once, and that something ran on the machine", () => {
@@ -118,4 +124,18 @@ test("a stored turn: its paths once, and that something ran on the machine", () 
   const [turn] = buildConversation({ session: { ...session, actions: [command("host", { seq: 3 })] }, turnActive: false, now: 0 });
   assert.equal(turn?.onMachine, true);
   assert.equal(turn?.tryFirst, undefined);
+});
+
+test("a turn that only searched the web says how often", () => {
+  const line = (list: readonly WorkRow[]): string => stepsLine({ steps: list.length, rows: list, tryFirst: null }).text;
+  const search = (seq: number): SessionAction => action(seq, "web_search", `words ${seq}`);
+  assert.equal(line(rows([search(1), search(2)])), "2 searches");
+  assert.equal(line(rows([search(1)])), "1 search");
+  const refused = rows([{ ...search(2), decision: "denied", is_error: true }]);
+  assert.equal(refused[0]?.verb, "Tried to search the web");
+  assert.equal(line([...rows([search(1)]), ...refused]), "1 search", "a refused search does not count");
+  assert.equal(line(refused), "1 step");
+  const said: WorkRow = { ...(rows([search(1)])[0] as WorkRow), kind: "other", narration: true };
+  assert.equal(line([...rows([search(1)]), said]), "1 search", "what the model said does not count");
+  assert.match(line(rows([search(1), action(2, "read_file", "a.ts")])), /^2 steps/);
 });
