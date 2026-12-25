@@ -17,6 +17,10 @@ export interface ModelInfo {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  /** Its name in the settings; name is only a label, such as "main". */
+  readonly entry?: string;
+  /** What its server offers, when the settings have no model id. */
+  readonly served?: string;
   /** It can read pictures. */
   readonly vision?: boolean;
 }
@@ -26,6 +30,8 @@ export interface StatusModel {
   readonly model: string;
   readonly remote: boolean;
   readonly status: ModelStatus;
+  readonly entry?: string;
+  readonly served?: string;
   readonly vision?: boolean;
   readonly checked_at: string;
 }
@@ -88,6 +94,10 @@ export interface SessionSummary {
   readonly updated_at: string | null;
   /** v0.8 R3: the session's approval mode; absent on older adapters. */
   readonly approval_mode?: ApprovalPolicy;
+  /** The model of this session, by its name in the settings; absent before the first turn. */
+  readonly model?: string;
+  /** When its turns may use sub-agents, when the user chose it here. */
+  readonly sub_agents?: string;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
@@ -300,6 +310,10 @@ export interface SessionDetail {
   readonly answer_fallback?: { readonly text: string; readonly generated: boolean } | null;
   /** v0.8 R3: the session's approval mode, used by the composer selector. */
   readonly approval_mode?: ApprovalPolicy;
+  /** The model of this session, by its name in the settings; absent before the first turn. */
+  readonly model?: string;
+  /** When its turns may use sub-agents, when the user chose it here. */
+  readonly sub_agents?: string;
   /** v0.8 R5: the session workspace (cwd). */
   readonly cwd?: string;
   /** WEB-30 T2: sanitized reason of the session's last failed turn. */
@@ -1087,7 +1101,7 @@ export interface StreamEnvelope {
 }
 
 /** "network": the request never reached the server (0.7.1 A11). */
-export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision";
+export type ApiErrorCode = "unauthorized" | "forbidden" | "busy" | "not_found" | "bad_request" | "conflict" | "internal" | "network" | "no_vision" | "model_gone";
 
 export interface ApiErrorBody {
   readonly error: {
@@ -1186,10 +1200,13 @@ export interface RegenerateRequest {
   readonly sub_agents?: "auto" | "on" | "off";
 }
 
-/** v0.8 R3: PATCH /api/sessions/{id} accepts either or both fields. */
+/** v0.8 R3: PATCH /api/sessions/{id} accepts one or more of the fields. */
 export interface SessionPatch {
   readonly title?: string;
   readonly approval_mode?: ApprovalPolicy;
+  /** A model of the menu, as modelKey names it. */
+  readonly model?: string;
+  readonly sub_agents?: "auto" | "on" | "off";
 }
 
 /** v0.8 R5: GET /api/workspaces. */
