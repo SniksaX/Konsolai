@@ -210,8 +210,21 @@ test("v071 render: live rows render exactly like the stored rows", () => {
   live = replayFrames(frames("build-frames.json"), { now: AT, initial: live });
   const [fromLive] = buildConversation({ session: emptied(detail), live, turnActive: false, now: AT });
   assert.equal(fromLive?.live, true);
-  // Rows and any narration between them, in the same order.
-  assert.deepEqual(rows(fromLive!), rows(stored!));
+  // Rows and any narration between them, in the same order. Only the listing
+  // differs: its output comes with the stored row, so only that one opens.
+  const [listed, ...others] = rows(stored!).filter((line) => !line.includes("work-row--narration"));
+  const [liveListed, ...liveOthers] = rows(fromLive!).filter((line) => !line.includes("work-row--narration"));
+  assert.deepEqual(liveOthers, others);
+  assert.equal(liveOthers.length, 6);
+  assert.match(liveListed!, /work-row--list/);
+  assert.equal(
+    liveListed!
+      .replace("work-row--list work-row--ok", "work-row--list work-row--ok work-row--opens")
+      .replace('<span class="work-row__toggle work-row__toggle--empty"></span>', '<button type="button" class="work-row__toggle" aria-expanded="false" aria-label="Show the output of ."></button>'),
+    listed,
+  );
+  const shape = (lines: readonly string[]): readonly string[] => lines.map((line) => (line.includes("work-row--narration") ? line : (/id="([^"]+)"/.exec(line)?.[1] ?? "")));
+  assert.deepEqual(shape(rows(fromLive!)), shape(rows(stored!)));
 });
 
 test("v071 render: a plan-gate refusal is a muted waiting row, not an error", () => {
@@ -253,11 +266,19 @@ test("v071 render: the pending plan question is one waiting card, the answer one
   let live: LiveState = setOptimisticUser(beginTurn(detail.id, AT - 5_000), "create a small db module");
   live = replayFrames(frames("build-frames.json").slice(0, 24), { now: AT, initial: live });
   assert.ok(live.question !== null);
-  const pending = chat(view({ session: emptied(detail), live, turnActive: true, question: live.question, plan: live.plan }));
-  assert.match(pending, /class="card card--question card--pending"/);
-  assert.match(pending, /Waiting for your answer/);
+  const page = view({ session: emptied(detail), live, turnActive: true, question: live.question, plan: live.plan });
+  const pending = chat(page);
+  assert.match(pending, /class="card card--question card--ask card--pending"/);
+  assert.match(page, /role="status">Plan ready for you</);
+  const buttons = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(pending)?.[1] ?? "";
+  assert.deepEqual([...buttons.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1]), ["Stop", "Reject", "Run it and ask less", "Run plan"]);
   assert.equal((pending.match(/class="button button--primary/g) ?? []).length, 1, "one primary choice");
-  assert.equal((pending.match(/plan-grid/g) ?? []).length <= 1, true, "the plan is not painted twice");
+  assert.equal((pending.match(/<section class="plan"/g) ?? []).length, 1, "the plan stands once in the chat");
+  const plan = live.plan;
+  assert.ok(plan !== null && plan.steps.length > 0 && plan.files.length > 0 && plan.commands.length > 0);
+  for (const fact of [...plan.steps, ...plan.files, ...plan.commands]) {
+    assert.ok(pending.includes(fact), `the plan shows ${fact}`);
+  }
   const answered = recordAnswer(live, live.question as Question, "Yes", AT);
   const after = chat(view({ session: emptied(detail), live: answered, turnActive: true }));
   assert.equal(after.includes("card--pending"), false);
@@ -266,10 +287,12 @@ test("v071 render: the pending plan question is one waiting card, the answer one
 });
 
 test("v071 render: an empty session shows no answer footer", () => {
-  const html = chat(view({ session: emptied(loadJSON<SessionDetail>("build-detail.json")) }));
+  const html = view({ session: emptied(loadJSON<SessionDetail>("build-detail.json")) });
   assert.equal(html.includes("answer-footer"), false);
   assert.equal(html.includes("Copy answer"), false);
-  assert.match(html, /This session is empty/);
+  assert.match(html, /chat-column--home/);
+  assert.match(html, /placeholder="What are we fixing today\?"/);
+  assert.equal(html.includes('role="log"'), false, "no empty chat");
 });
 
 test("v071 render: a failed turn shows its reason with Retry", () => {
@@ -376,7 +399,7 @@ test("v071 render: a decided plan leads the running Work card, before the rows i
   live = replayFrames(frames("build-frames.json").slice(24, 64), { now: AT, initial: live });
   const answeredQuestion = live.answered[live.answered.length - 1] ?? null;
   const html = chat(view({ session: emptied(detail), live, turnActive: true, planApproved: true, plan: live.plan, answeredQuestion }));
-  const approved = html.indexOf('class="card card--plan-approved"');
+  const approved = html.indexOf('class="card--plan-approved"');
   const firstRow = html.indexOf('class="work-row ');
   assert.ok(approved >= 0 && firstRow >= 0, "both the approved plan and rows render");
   assert.ok(approved < firstRow, "the approved plan comes before the rows");
@@ -445,17 +468,20 @@ test("new session: with no project yet the chooser only offers a folder", async 
 });
 
 test("new session: an attributed draft names its folder and can change it", () => {
-  const html = chat(
-    view({
+  const draft = (extra: Record<string, unknown>): string => {
+    const html = view({
       session: { ...emptied(loadJSON<SessionDetail>("build-detail.json")), id: "draft", title: "New session" },
       draftWorkspace: { name: "projz", path: "/work/projz" },
-      onChangeDraftWorkspace: () => undefined,
-    }),
-  );
-  assert.match(html, /class="session-intro__workspace"/);
-  assert.match(html, /New session in <strong>projz<\/strong>/);
-  assert.match(html, /\/work\/projz/);
-  assert.match(html, />Change</);
+      ...extra,
+    });
+    return /<button[^>]*class="composer__folder"[\s\S]*?<\/button>/.exec(html)?.[0] ?? "";
+  };
+  const button = draft({ onChangeDraftWorkspace: () => undefined });
+  assert.match(button, /title="\/work\/projz"/);
+  assert.match(button, /aria-label="New session in projz, \/work\/projz\. Change the folder"/);
+  assert.match(button, /<span>projz<\/span>/);
+  assert.doesNotMatch(button, /disabled/);
+  assert.match(draft({}), /disabled=""/, "without a handler the folder cannot change");
 });
 
 test("mention: the @ menu lists folders and files, marks the active one and a sensitive file", async () => {
