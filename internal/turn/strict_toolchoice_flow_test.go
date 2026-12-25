@@ -142,7 +142,7 @@ func strictActRunner(t *testing.T, endpoint string) *Runner {
 	}
 	prof.Roles.Main = "deepseek-flash"
 	prof.LLM.ToolChoiceMode = "named"
-	prof.Agents.Enabled = false // not about scouts, and the server counts requests
+	prof.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	return &Runner{
 		Profile: prof, Mem: memory.NewGuard(nil, nil), Out: io.Discard, Err: io.Discard,
