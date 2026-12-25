@@ -121,32 +121,10 @@ func FormatSummary(intent string, s Stats) string {
 			parts = append(parts, fmt.Sprintf("%d tok/s", rate))
 		}
 	}
-	if cost, ok := turnCost(s); ok {
-		parts = append(parts, formatUSD(cost))
+	if cost, ok := s.cost(); ok {
+		parts = append(parts, event.FormatUSD(cost))
 	}
 	return strings.Join(parts, " · ")
-}
-
-// turnCost prices the turn's recorded tokens. It reports false for a local
-// model and for a remote model whose two prices are unset.
-func turnCost(s Stats) (float64, bool) {
-	p := s.Pricing
-	if !p.Remote || (p.PriceIn <= 0 && p.PriceOut <= 0) {
-		return 0, false
-	}
-	return float64(s.PromptTokens)*p.PriceIn/1e6 + float64(s.CompletionTokens)*p.PriceOut/1e6, true
-}
-
-// formatUSD keeps six decimals and trims the tail to at least two, so a
-// sub-cent turn still reads as a dollar figure.
-func formatUSD(v float64) string {
-	s := strconv.FormatFloat(v, 'f', 6, 64)
-	if dot := strings.IndexByte(s, '.'); dot >= 0 {
-		for len(s)-dot > 3 && strings.HasSuffix(s, "0") {
-			s = s[:len(s)-1]
-		}
-	}
-	return "$" + s
 }
 
 func formatArgSize(n int) string {
@@ -232,6 +210,11 @@ func dumpTrace(session string, step int, msg llm.Message) {
 	_ = os.WriteFile(path, b, 0600)
 }
 
+// cost prices the turn's recorded tokens.
+func (s Stats) cost() (float64, bool) {
+	return s.Pricing.Cost(s.PromptTokens, s.CachedTokens, s.CompletionTokens)
+}
+
 func FormatStatsLine(s Stats) string {
 	line := fmt.Sprintf("stats: steps=%d rejects=%d outside_plan=%d", s.Steps, s.Rejects, s.OutsidePlan)
 	if s.MCPCalls > 0 {
@@ -242,8 +225,8 @@ func FormatStatsLine(s Stats) string {
 	if s.Serving.Valid() {
 		line += " model=" + s.Serving.Label()
 	}
-	if cost, ok := turnCost(s); ok {
-		line += fmt.Sprintf(" cost=%s in=%s out=%s", formatUSD(cost), formatTok(s.PromptTokens), formatTok(s.CompletionTokens))
+	if cost, ok := s.cost(); ok {
+		line += fmt.Sprintf(" cost=%s in=%s out=%s", event.FormatUSD(cost), formatTok(s.PromptTokens), formatTok(s.CompletionTokens))
 	}
 	return line
 }
@@ -369,17 +352,13 @@ func EventStats(st Stats, intentName string) event.Stats {
 	return event.Stats{
 		Steps: st.Steps, Rejects: st.Rejects, OutsidePlan: st.OutsidePlan,
 		MCPCalls: st.MCPCalls, ReasoningTokens: st.ReasoningTokens,
-		MaxStep: st.MaxStep, PromptTokens: st.PromptTokens,
+		MaxStep: st.MaxStep, PromptTokens: st.PromptTokens, CachedTokens: st.CachedTokens,
 		CompletionTokens: st.CompletionTokens, ModelTime: st.ModelTime,
 		ToolTime: st.ToolTime, Intent: intentName,
-		Serving: eventModel(st.Serving), Pricing: eventPricing(st.Pricing),
+		Serving: eventModel(st.Serving), Pricing: st.Pricing,
 	}
 }
 
 func eventModel(m Model) event.Model {
 	return event.Model{Name: m.Name, ID: m.ID, Role: m.Role, Remote: m.Remote}
-}
-
-func eventPricing(p Pricing) event.Pricing {
-	return event.Pricing{Remote: p.Remote, PriceIn: p.PriceIn, PriceOut: p.PriceOut}
 }
