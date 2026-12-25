@@ -149,6 +149,9 @@ function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: stri
   if (row.running) {
     return { name: "run", label: "running" };
   }
+  if (row.status === "not_run") {
+    return { name: "dot", label: "not run" };
+  }
   return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
 }
 
@@ -212,7 +215,7 @@ function WorkRowLine({
   return (
     <li>
       <div
-        className={cx("work-row", expandable && "work-row--opens")}
+        className={cx("work-row", expandable && "work-row--opens", row.status === "not_run" && "work-row--not-run")}
         onClick={(event: React.MouseEvent<HTMLDivElement>) => {
           if (clickOpens(event)) {
             toggle();
@@ -563,6 +566,9 @@ export interface TurnViewProps {
   readonly undoNote?: string | undefined;
   readonly onCommit?: (() => void) | undefined;
   readonly onUndo?: (() => void) | undefined;
+  readonly onBringBack?: (() => void) | undefined;
+  /** Why the work of this turn could not come back. */
+  readonly bringError?: string | undefined;
 }
 
 /**
@@ -637,7 +643,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       ) : null}
       {turn.live ? liveTurnCards?.trailing : null}
       {turn.running ? null : end !== null ? (
-        <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} />
+        <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} onBringBack={props.onBringBack} bringError={props.bringError} />
       ) : turn.work.header.chip === "cancelled" ? (
         <p className="work__note">Stopped before it was done.</p>
       ) : null}
