@@ -211,6 +211,32 @@
   padding: 0 8px 8px;
 }
 
+/* The folder and the flow. In Chat they fold away to the left. */
+.composer__fold {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-width: 0;
+}
+
+.composer__fold-in {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.composer__fold-in .menu-button {
+  min-width: 0;
+}
+
+.composer__fold--closed {
+  grid-template-columns: 0fr;
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* The context, the model and Send stay together when the row wraps. */
 .composer__end {
   display: flex;
