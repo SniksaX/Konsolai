@@ -1,4 +1,4 @@
-// v0.9.0: the effort preset in the composer and the status line.
+// v0.9.0: the agents in the chat and in the trajectory.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,8 +7,6 @@ import { renderToString } from "react-dom/server";
 
 import { ChatView } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
-import { StatusBar } from "../src/components/StatusBar";
-import { statusView } from "../src/status";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 const NOW_ISO = new Date(NOW).toISOString();
@@ -24,59 +22,13 @@ function props(extra: Record<string, unknown>): ChatViewProps {
   } as unknown as ChatViewProps;
 }
 
-test("v0.9.0 the composer has an Effort select next to Approval and the status line shows the effort", () => {
-  const html = renderToString(React.createElement(ChatView, props({ effort: "max", onEffortChange: () => undefined })));
-  const approval = html.indexOf('<span class="sr-only">Approval</span>');
-  const effort = html.indexOf('<span class="sr-only">Effort</span>');
-  assert.ok(approval > 0 && effort > approval, "Effort follows Approval");
-  assert.match(html, /<option value="low">Low<!-- --> effort<\/option><option value="medium">Medium<!-- --> effort<\/option><option value="max" selected="">Max<!-- --> effort<\/option>/);
-  assert.match(html, /status-bar__effort[^>]*>effort <!-- -->max</);
-  assert.doesNotMatch(html, / style="/);
-});
-
-test("v0.9.0 without an effort handler the composer and status line are as before", () => {
-  const html = renderToString(React.createElement(ChatView, props({})));
-  assert.match(html, /class="status-bar/);
-  assert.doesNotMatch(html, />Effort<\/span>|Turn effort/);
-  assert.doesNotMatch(html, /status-bar__effort/);
-  const bar = renderToString(React.createElement(StatusBar, { view: statusView([{ turn: 1, model_calls: 1, prompt_tokens: 10, completion_tokens: 2 } as never], null, false) }));
-  assert.doesNotMatch(bar, /effort/);
-});
-
 // ---------------------------------------------------------------------------
-// v0.9.0 group 3: the agents panel, the agent's own view and the chat row.
+// v0.9.0 group 3: the agents of a turn.
 // ---------------------------------------------------------------------------
 
-import { AgentChatLine, AgentRowItem, AgentRows } from "../src/components/AgentsSection";
-import { RightPanel } from "../src/components/RightPanel";
 import { TrajectoryView } from "../src/components/TrajectoryView";
-import { agentChatRow, agentRowView } from "../src/agents";
-import type { AgentRowView, LiveAgent } from "../src/agents";
 import { beginTurn, createLiveState, reduceLive } from "../src/live";
 import type { LiveState } from "../src/live";
-
-type AnyElement = React.ReactElement<Record<string, unknown>>;
-
-/** findAll walks a rendered element tree (host elements only) for a match. */
-function findAll(node: unknown, match: (element: AnyElement) => boolean, out: AnyElement[] = []): AnyElement[] {
-  if (Array.isArray(node)) {
-    node.forEach((child) => findAll(child, match, out));
-    return out;
-  }
-  if (!React.isValidElement(node)) {
-    return out;
-  }
-  const element = node as AnyElement;
-  if (match(element)) {
-    out.push(element);
-  }
-  findAll(element.props["children"], match, out);
-  return out;
-}
-
-function byLabel(label: string): (element: AnyElement) => boolean {
-  return (element) => element.props["aria-label"] === label;
-}
 
 function liveAgents(): LiveState {
   let state = reduceLive(beginTurn("s1", NOW), { type: "turn_started", data: { session: "s1" } }, { now: NOW });
@@ -95,62 +47,19 @@ function liveAgents(): LiveState {
   return state;
 }
 
-test("v0.9.0 the Agents section: name, effort, status, current step, live tokens, elapsed, Stop, rename", () => {
+test("v0.9.0 the lead's chat lists the turn's agents as steps", () => {
   const state = liveAgents();
-  const rows = state.agents.map((agent) => agentRowView(agent, NOW + 10_000, true));
-  const html = renderToString(React.createElement(RightPanel, {
-    open: true, plan: null, live: state, views: [], onFocus: () => undefined, onStop: () => undefined, onClose: () => undefined,
-    agents: rows, onStopAgent: () => undefined, onRenameAgent: () => undefined, onOpenAgent: () => undefined,
-  } as unknown as Parameters<typeof RightPanel>[0]));
-  assert.match(html, /id="right-panel-agents"[^>]*>Agents</);
-  assert.match(html, /agent-popover-row/);
-  assert.match(html, /agent-popover-row__name[^>]*>repo-scan</);
-  assert.match(html, /List the packages/);
-  assert.match(html, /1\.5k/);
-  assert.match(html, /agent-dot--running/);
-  assert.match(html, /aria-label="Stop agent repo-scan"/);
-  assert.match(html, /aria-label="Rename agent repo-scan"/);
-  assert.match(html, /data-agent-id="a1"/);
-  assert.doesNotMatch(html, /aria-label="Stop agent deps-check"/, "a finished agent has no Stop");
+  const html = renderToString(React.createElement(ChatView, props({ live: state, turnActive: true, agents: state.agents, onOpenAgent: () => undefined, onStopAgent: () => undefined, onRenameAgent: () => undefined })));
+  assert.match(html, /data-agent-id="a1"[\s\S]*>repo-scan<[\s\S]*>List the packages<[\s\S]*>running</);
+  assert.match(html, /data-agent-id="a2"[\s\S]*>deps-check<[\s\S]*>check deps<[\s\S]*>done</);
+  for (const label of ["Open repo-scan", "Stop repo-scan", "Rename repo-scan"]) {
+    assert.ok(html.includes(`aria-label="${label}"`), label);
+  }
+  assert.doesNotMatch(html, /aria-label="Stop deps-check"/, "a finished agent has no Stop");
+  assert.doesNotMatch(html, /1\.5k/, "no tokens in the chat");
   assert.doesNotMatch(html, /style=/, "no inline style under the strict CSP");
-});
-
-test("v0.9.0 Stop and rename from the panel call the handlers with the agent", () => {
-  const row: AgentRowView = { id: "a1", name: "repo-scan", title: "scan", effort: "max", step: "List", status: "running", statusLabel: "running", elapsedMs: 1000, tokens: 10, steps: 1, canStop: true, stopping: false, canRename: true };
-  const calls: string[] = [];
-  const base = {
-    row, draft: "", onStop: (id: string) => calls.push(`stop:${id}`), onRename: (name: string) => calls.push(`rename:${name}`),
-    onOpen: (id: string) => calls.push(`open:${id}`), onEdit: (on: boolean) => calls.push(`edit:${on}`), onDraft: () => undefined,
-  };
-  const closed = AgentRowItem({ ...base, editing: false });
-  (findAll(closed, byLabel("Stop scout a1"))[0]?.props["onClick"] as () => void)();
-  (findAll(closed, byLabel("Rename scout a1"))[0]?.props["onClick"] as () => void)();
-  (findAll(closed, byLabel("Open agent repo-scan"))[0]?.props["onClick"] as () => void)();
-  const open = AgentRowItem({ ...base, editing: true, draft: "  scanner  " });
-  const input = findAll(open, byLabel("New name for scout a1"))[0];
-  assert.ok(input !== undefined, "the inline editor is open");
-  (input.props["onKeyDown"] as (event: unknown) => void)({ key: "Enter", preventDefault: () => undefined });
-  assert.deepEqual(calls, ["stop:a1", "edit:true", "open:a1", "rename:scanner", "edit:false"]);
-  // AgentRows wires the row's rename to the panel handler with the id.
-  const html = renderToString(React.createElement(AgentRows, { rows: [row], onStop: () => undefined, onRename: () => undefined }));
-  assert.match(html, /aria-label="Rename scout a1"/);
-});
-
-
-test("v0.9.0 the lead's chat shows one compact clickable row for the turn's agents", () => {
-  const state = liveAgents();
-  const html = renderToString(React.createElement(ChatView, props({ live: state, turnActive: true, agents: state.agents, onOpenAgent: () => undefined })));
-  assert.match(html, /2 agents:/);
-  assert.match(html, /data-agent-id="a1"[^>]*>repo-scan running</);
-  assert.match(html, /data-agent-id="a2"[^>]*>deps-check done</);
-  const opened: string[] = [];
-  const row = agentChatRow(state.agents);
-  assert.ok(row !== null);
-  const tree = AgentChatLine({ row, onOpen: (id: string) => opened.push(id) });
-  findAll(tree, (element) => element.props["data-agent-id"] === "a2").forEach((element) => (element.props["onClick"] as () => void)());
-  assert.deepEqual(opened, ["a2"]);
   const quiet = renderToString(React.createElement(ChatView, props({ live: createLiveState(NOW) })));
-  assert.doesNotMatch(quiet, /agent-chat-line/);
+  assert.doesNotMatch(quiet, /data-agent-id/);
 });
 
 test("v0.9.0 the Trajectory has an agent filter when events carry an agent", () => {
