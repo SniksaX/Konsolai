@@ -159,6 +159,7 @@ import type { NoticeMemory } from "./notices";
 import { retryRoute } from "./retry";
 import { readSetupSkipped, writeSetupSkipped } from "./setup";
 import {
+  beginBringBack,
   beginTurn,
   clearQuestion,
   createLiveState,
@@ -376,6 +377,8 @@ export function App(): React.ReactElement {
   // An undo asked for in this page: it belongs to the turn that was the last one then.
   const [undoOpen, setUndoOpen] = React.useState(false);
   const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string }>>>({});
+  // Why the work of a "Keep nothing" could not come back, for the turn that was the last one then.
+  const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
   // v0.9.0: the composer's effort preset, sent with every turn (in memory).
@@ -1550,7 +1553,7 @@ export function App(): React.ReactElement {
                 ...draftSession(),
                 ...(session.approval_mode !== undefined ? { approval_mode: session.approval_mode } : {}),
                 id: created.session_id,
-                title: Array.from(text).slice(0, 80).join(""),
+                title: optimisticSessionTitle(text),
                 status: "active",
               });
               setTab("chat");
@@ -1591,6 +1594,38 @@ export function App(): React.ReactElement {
     lastModelRef.current = model;
     sendTurn(text, model);
   };
+
+  // "Bring it back" starts a turn without a message: the last question of the
+  // session opens again, and the turn it belongs to stays above it.
+  const bringBack = React.useCallback((): void => {
+    const id = selectedIdRef.current;
+    if (client?.bringBack === undefined || id === null || turnActiveRef.current) {
+      return;
+    }
+    const before = liveBySessionRef.current[id];
+    const turns = Array.isArray(session?.turns) ? session.turns.length : 0;
+    // The line that an undo or an error left is about the old end.
+    setPageUndos(({ [id]: _old, ...rest }) => rest);
+    setBringErrors(({ [id]: _old, ...rest }) => rest);
+    setLiveBySession((previous) => withState(previous, id, () => beginBringBack(id, Date.now()), () => createLiveState()));
+    void client
+      .bringBack(id)
+      .then((created) => {
+        setLiveBySession((previous) => withState(previous, id, (state) => markTurnId(state, created.turn_id, id), () => createLiveState()));
+        setSession((previous) => (previous !== null && previous.id === id ? { ...previous, status: "active", bring_back: false } : previous));
+        refreshSessionsRef.current();
+      })
+      .catch((error: unknown) => {
+        setLiveBySession((previous) =>
+          withState(previous, id, (state) => (state.turn?.pending === true ? (before ?? createLiveState()) : state), () => createLiveState()),
+        );
+        setBringErrors((previous) => ({ ...previous, [id]: { turns, text: sentence(error instanceof ApiError ? error.message : describeError(error)) } }));
+        // The work is gone, or another turn has it. After any other error a second try can help.
+        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+          setSession((previous) => (previous !== null && previous.id === id ? { ...previous, bring_back: false } : previous));
+        }
+      });
+  }, [client, session]);
 
   // v0.8: stop one read-only scout of the selected session's running turn;
   // the main agent and the other scouts go on.
@@ -2534,6 +2569,7 @@ export function App(): React.ReactElement {
 
   const turnCount = Array.isArray(session?.turns) ? session.turns.length : 0;
   const pageUndo = selectedId !== null && !turnActive && pageUndos[selectedId]?.turns === turnCount ? pageUndos[selectedId] : undefined;
+  const bringError = selectedId !== null && !turnActive && bringErrors[selectedId]?.turns === turnCount ? bringErrors[selectedId]?.text : undefined;
   const liveTitles: Record<string, string> = {};
   for (const [id, state] of Object.entries(liveBySession)) {
     if (id === DRAFT_SESSION_KEY) {
@@ -2630,6 +2666,7 @@ export function App(): React.ReactElement {
           kept: live.kept,
           decision: live.review?.decision ?? null,
           pageUndo: pageUndo?.undo ?? null,
+          bringBack: lead.bring_back === true,
           changes: ofLastTurn(readFileChanges(lead.file_changes), lastTurnSeq(lead)).length,
           onMachine: (lead.actions ?? []).some((action) => action.place === "host" && action.seq > (lastTurnSeq(lead) ?? Number.POSITIVE_INFINITY)),
         });
@@ -2647,15 +2684,6 @@ export function App(): React.ReactElement {
           room={{ windowWidth, other: fileOpen ? panelWidths.panel : 0 }}
           onResize={(width) => resizePanel("sidebar", width)}
           onCommit={(width) => commitPanel("sidebar", width)}
-        />
-      ) : null}
-      {fileOpen && !isOverlayLayout(windowWidth) ? (
-        <ResizeHandle
-          side="panel"
-          width={panelWidths.panel}
-          room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
-          onResize={(width) => resizePanel("panel", width)}
-          onCommit={(width) => commitPanel("panel", width)}
         />
       ) : null}
       <Sidebar
@@ -2711,6 +2739,10 @@ export function App(): React.ReactElement {
             branch={selectedId === null ? undefined : session?.branch}
             tab={tab}
             onTab={(next) => {
+              if (isOverlayLayout(windowWidth)) {
+                // On a narrow window the file covers the page of the tab.
+                closeFile();
+              }
               setFocusPath(null);
               setTab(next);
             }}
@@ -2837,6 +2869,8 @@ export function App(): React.ReactElement {
                   pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
                   {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
                   {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
+                  {...(client?.bringBack !== undefined && !agentScope ? { onBringBack: bringBack } : {})}
+                  {...(bringError !== undefined && !agentScope ? { bringError } : {})}
                   answering={agentScope ? false : answering}
                   stopping={agentScope ? false : selectedStopping || live.stopping}
                   regenerateUnavailable={agentScope ? true : regenerateUnavailable}
@@ -2941,6 +2975,8 @@ export function App(): React.ReactElement {
                       },
                       ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
                       ...(pageUndo !== undefined ? { undoNote: pageUndo.note } : {}),
+                      ...(client?.bringBack !== undefined ? { onBringBack: bringBack } : {}),
+                      ...(bringError !== undefined ? { bringError } : {}),
                       onCommit: () => {
                         setTab("chat");
                         sendTurnRef.current("commit these changes", lastModelRef.current);
@@ -2950,6 +2986,15 @@ export function App(): React.ReactElement {
             )}
           </ErrorBoundary>
           </div>
+          {fileOpen && !isOverlayLayout(windowWidth) ? (
+            <ResizeHandle
+              side="panel"
+              width={panelWidths.panel}
+              room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
+              onResize={(width) => resizePanel("panel", width)}
+              onCommit={(width) => commitPanel("panel", width)}
+            />
+          ) : null}
           {shownFile !== null ? (
             <RightPanel
               sessionId={session?.id ?? ""}
@@ -2958,14 +3003,6 @@ export function App(): React.ReactElement {
               lineEnd={shownFile.lineEnd ?? undefined}
               filesCapability={bootstrap.capabilities.files}
               {...(openFileFetch !== undefined ? { fetchFile: openFileFetch } : {})}
-              {...(session?.file_changes.some((change) => change.path === shownFile.path || change.path.endsWith("/" + shownFile.path)) === true
-                ? {
-                    onOpenChanges: () => {
-                      setOpenFile(null);
-                      setTab("changes");
-                    },
-                  }
-                : {})}
               onClose={closeFile}
             />
           ) : null}
