@@ -486,6 +486,7 @@ function rowFromAction(action: SessionAction, index: number, broke: boolean): Wo
     ...(callId.length > 0 ? { callId } : {}),
     ...(kind === "web" ? {} : descriptionOf(action.description)),
     ...startsApp(tool, false),
+    ...agentWords(tool, target, status),
     ...(typeof action.cwd === "string" && action.cwd.trim().length > 0 ? { cwd: action.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
     ...(kind === "run" && action.place !== undefined ? { place: action.place } : {}),
@@ -512,6 +513,18 @@ function ownLines(kind: ActionKind, from: { readonly added?: number; readonly re
 /** startsApp gives the step of start_app its words. */
 function startsApp(tool: string, running: boolean): Pick<WorkRow, "description" | "app"> {
   return tool === START_APP_TOOL ? { description: running ? "Starting the app" : "Start the app", app: true } : {};
+}
+
+/** agentWords gives the steps that start sub-agents and wait for them their words. */
+function agentWords(tool: string, target: string, status: WorkRowStatus): Partial<Pick<WorkRow, "description" | "target">> {
+  if (status !== "ok" && status !== "running") {
+    return {};
+  }
+  const running = status === "running";
+  if (tool === "agent_spawn") {
+    return { description: running ? "Starting a sub-agent" : "Started a sub-agent", target: target.replace(/^agent_spawn\s*/, "") };
+  }
+  return tool === "agent_wait" ? { description: running ? "Waiting for the sub-agents" : "Waited for the sub-agents", target: "" } : {};
 }
 
 /** descriptionOf keeps a non-empty description string, else nothing. */
@@ -586,6 +599,7 @@ function rowFromActivity(item: LiveActivityLike, index: number, broke: boolean):
     // The verb of a web search says that its words left the machine.
     ...(kind === "web" ? {} : descriptionOf(item.description)),
     ...startsApp(tool, status === "running"),
+    ...agentWords(tool, target, status),
     ...(typeof item.cwd === "string" && item.cwd.trim().length > 0 ? { cwd: item.cwd.trim() } : {}),
     ...(isMCPTool(tool) ? { mcp: true } : {}),
     ...(kind === "run" && item.place !== undefined ? { place: item.place } : {}),
