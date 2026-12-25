@@ -125,7 +125,7 @@ func runRun(ctx context.Context, env *Env, args []string) int {
 			_ = s.RecordAction(ctx, store.ActionIn{
 				SessionID: sid, Seq: seq, Tool: "run_shell", Args: raw,
 				Kind: act.Kind().String(), Decision: "auto", IsError: res.IsError,
-				Meta: res.Meta, Duration: elapsed, Output: res.Output,
+				Meta: res.Meta, Duration: elapsed, Output: res.Output, Place: interaction.PlaceHost,
 			})
 			_ = s.TouchSession(ctx, sid)
 		}
