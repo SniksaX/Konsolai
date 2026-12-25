@@ -354,10 +354,12 @@ test("WEB-33 3f the agent Chat answer renders markdown and the brief is preview-
 
 // ---- the scouts of one call --------------------------------------------------
 
-test("the view of a call has every scout with its name, steps and report, and asks nothing", () => {
+const WHY = "Auto: this project has about 380,000 tokens of code";
+
+test("the view of a call has every sub-agent with its name, steps and report, and asks nothing", () => {
   const frames: readonly (readonly [string, Record<string, unknown>])[] = [
-    ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c1", task: "scan the repo" }],
-    ["agent_started", { agent: "a2", name: "deps", call_id: "c1", task: "check the packages" }],
+    ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c1", task: "scan the repo", why: WHY }],
+    ["agent_started", { agent: "a2", name: "deps", call_id: "c1", task: "check the packages", why: WHY }],
     ["agent_started", { agent: "a3", name: "other-call", call_id: "c2", task: "something else" }],
     ["agent_ended", { agent: "a1", status: "done", summary: "found it" }],
     ["confirm_required", { question: { question_id: "q1", kind: "run_confirm", title: "Run it?", detail: "ls", choices: [{ label: "Yes", decision: "approve" }] } }],
@@ -374,14 +376,18 @@ test("the view of a call has every scout with its name, steps and report, and as
     return { html, data };
   };
   const both = show("a1", true);
-  assert.equal(both.data.title, "2 scouts");
+  assert.equal(both.data.title, "2 sub-agents");
   assert.equal(both.data.agent?.id, "a2", "one of them still runs");
   assert.match(both.html, /aria-label="Turn 1"[\s\S]*repo-scan[\s\S]*scan the repo[\s\S]*found it[\s\S]*aria-label="Turn 2"[\s\S]*deps[\s\S]*check the packages/);
+  assert.equal(both.html.split(WHY).length - 1, 1, "why they were there, once");
+  assert.equal(both.html.includes("Regenerate"), false, "a report cannot be made again");
+  assert.ok(show("a2", false).html.includes(WHY));
+  assert.equal(show("a3", false).html.includes("Auto: "), false, "an older server says nothing");
   for (const label of ["Open repo-scan", "Open deps", "Stop deps", "Rename deps"]) {
     assert.ok(both.html.includes(`aria-label="${label}"`), label);
   }
   assert.doesNotMatch(both.html, /aria-label="Stop repo-scan"|other-call/);
-  assert.match(both.html, /<textarea[^>]*placeholder="Open one scout to write to it"[^>]*disabled=""/);
+  assert.match(both.html, /<textarea[^>]*placeholder="Open one sub-agent to write to it"[^>]*disabled=""/);
   assert.doesNotMatch(both.html, /Run it\?/, "the open question is answered in the chat of the lead");
 
   const single = show("a2", false);
