@@ -266,7 +266,7 @@ func TestLookPlanQuestion(t *testing.T) {
 		14: {bar(""),
 			bar("With a, Konsolai still asks about the network, commands outside the sandbox, files that"),
 			bar("run code later, files outside the plan or the project, running a file that was just"),
-			bar("written, a remote model, private MCP results and what to keep at the end."), bar("")},
+			bar("written, a remote model, private MCP results, starting an app and what to keep at the end."), bar("")},
 		15: {"╰─ y run it · a run it and ask less · n reject · q stop ───────────────────────────────────────╯"},
 	})
 	sameLines(t, scr.All(), []string{" ✓ Read 6 files", "", " " + p.Summary, "", " ✓ Plan approved"}, nil)
