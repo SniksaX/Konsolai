@@ -130,6 +130,22 @@ test("v071 conversation: a failed turn shows its reason and no answer footer", (
   assert.equal(turn?.footer, null);
 });
 
+test("a stored turn that did not finish shows its reason although it has an answer", () => {
+  const reason = "The plan was approved, but nothing was changed";
+  const session = loadJSON<SessionDetail>("build-detail.json");
+  const view = (outcome: string, status = "failed") => {
+    const turns = session.turns?.map((turn) => ({ ...turn, flow: { flow: "plan_first", outcome } }));
+    return buildConversation({ session: { ...session, status, last_reason: reason, turns } as SessionDetail, turnActive: false, now: NOW })[0];
+  };
+  const turn = view("not finished");
+  assert.ok((turn?.answerText.length ?? 0) > 0);
+  assert.equal(turn?.failureReason, reason);
+  assert.equal(turn?.work.header.chip, "failed");
+  // The session failed, but not in this turn.
+  assert.equal(view("finished")?.failureReason, null);
+  assert.equal(view("not finished", "aborted")?.failureReason, null);
+});
+
 test("v071 conversation: an empty session has no turn and no footer", () => {
   const session = loadJSON<SessionDetail>("build-detail.json");
   assert.deepEqual(buildConversation({ session: { ...session, messages: [], actions: [], file_changes: [], turns: [] }, turnActive: false, now: NOW }), []);
