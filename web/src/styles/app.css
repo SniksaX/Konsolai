@@ -391,9 +391,21 @@ kbd.kbd {
 }
 
 .topbar__sidebar {
+  position: relative;
   flex: none;
   margin-left: -10px;
   color: var(--muted);
+}
+
+/* Something waits on the hidden side of the closed sidebar. */
+.topbar__wait {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  background: var(--warn);
+  border-radius: 1.5px;
 }
 
 .topbar__back {
@@ -445,15 +457,6 @@ kbd.kbd {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-}
-
-/* "Open in a folder" looks like a button of the header, not like a choice. */
-.topbar__open .menu-button__button:not(:disabled) {
-  color: var(--text);
-}
-
-.topbar__open .menu-button__arrow {
-  display: none;
 }
 
 .tabs {
