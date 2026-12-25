@@ -34,6 +34,7 @@ Inside the sandbox a command has no network, not even localhost, a private home 
 - A planned file that can run code later, or whose diff cannot show everything (hidden characters, code behind long spaces, binary content), is held: you see why and the diff, and answer for that file alone.
 - At the end of the turn, one question lists the other changed files by top folder. Files in `.git` are never offered. A new folder that git ignores, and a new one of installed packages, is kept as one record whatever its size, and `/undo` removes it. More than 500 changed files in any other folder are refused (for folders of installed packages see "More than 500 changed files" below), and so is a link that leaves its folder, except one to another package in `node_modules` (see below). `python -m venv` therefore loses its `bin/python` link; `python -m venv --copies` works.
 - **Caches of Python.** `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` are never offered, wherever they are in the project and whatever command wrote or deleted them. The line "Left out" names them. One in which git tracks a file is like any other folder: each changed file is offered. Inside a folder of installed packages, what a command with network left in such a cache is a part of the packages.
+- **Build output.** A new folder named `dist`, `build`, `out`, `.next`, `.nuxt`, `.svelte-kit` or `coverage` that a command made, and in which git tracks nothing, is one line in the last question, with the number of files and the command. The same yes keeps it. Long files in it get no question of their own. Links, hidden characters, programs and files that run code later are still named one by one. A folder that git ignores has its own question. A `coverage` folder with a report is left out like a cache.
 - **Installed packages.** What waits in a folder of installed packages (`node_modules`, `vendor`, `.venv` and similar) is never asked about folder by folder. This also holds without git, and when git does not ignore the folder. Both flows sort it like this:
   - **Not a folder that git tracks.** When git tracks at least one file in such a folder, often `vendor`, it works like any other folder of the project: each changed file is offered with its diff, the limit of 500 files applies to it, and only the caches of Python are left out as tool caches. The question about the network says so. When there is a repository and git cannot answer, the folder counts as tracked.
   - **One install, one line.** What one plain install that you approved left there needs no question of its own, while no later command changed it. The last question has one line for it: the command, and how many packages, files and programs it brought. When it replaced or deleted files of packages that were there before, a second line says how many. The question about the network says that the last question covers this.
@@ -156,6 +157,10 @@ If a file you would get has changed in your project meanwhile, nothing is copied
 
 The question shows the real text of the files, also what looks like a secret. That text is only shown: it is not stored, not logged and not sent to a model. The history keeps the names of the files and what became of them, so the next turn knows.
 
+## Chats without a folder
+
+A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
+
 ## Shell process groups
 
 A `run_shell` call runs in its own process group. When the call returns (a normal exit, a nonzero exit or `timeout_sec`) and when the turn ends, is cancelled or is stopped, the whole group is terminated: SIGTERM first, then SIGKILL for anything still alive after a short bounded grace. A child started with `&` (a dev server, a watcher, a background job that redirected its output) therefore does not survive the call that started it. A child that detaches itself into a new session or process group with `setsid`/`daemon()` is outside the group and is not covered. The tool runs `bash`, so this is the Unix behaviour; on a platform without Unix process groups the fallback terminates only the direct process and background children may survive.
@@ -192,6 +197,7 @@ These run without asking:
 - Read-only shell commands (the read-only check in `internal/safety/readonly.go`). With the sandbox they run inside it and keep nothing. On Linux without a sandbox they ask too.
 - Read-only MCP tools.
 - `web_fetch` to hosts on the allow-list. Fetched text reaches the model inside a fence that marks it as data. A redirect may not leave the allow-list, a page you approved may not redirect to a private address, and the address is checked again when the connection opens (not through an HTTP proxy, which resolves the name itself).
+- `web_search`, after you allowed it once for this provider and process. The words of a search leave the machine, masked and cut at 300 characters; your files do not. A no turns the tool off for the turn. A SearXNG server on this machine or in the private network does not ask, and its address is checked again when the connection opens. Results reach the model inside the same fence as a web page.
 - The automatic history and RAG stores, when a database is configured. Recall finds only what was stored in the same project. Deleting or clearing sessions, and the retention, also delete the recall copies of their turns and summaries; indexed web pages belong to no session and go with the retention.
 - Slash commands you type yourself that write (`/config init`, `/save`, `/set`, `/undo`), because typing them is the request.
 
@@ -203,6 +209,7 @@ These are never approved automatically, not even with `--yes`, `approve: all_saf
 - Keeping what a turn changed in the sandbox, at the end of the turn.
 - The plan of an `auto` turn, and starting an app.
 - The confirmation before a request goes to a remote model.
+- The first web search with a provider. `--yes` and `--allow-remote` do not answer it, and `privacy.allow_remote: false` refuses it.
 - The consent for a private MCP server.
 
 ## Code-running paths
@@ -223,13 +230,15 @@ An approved root stops at the file's parent on purpose. A path above it, such as
 
 ## Scouts (v0.8.0)
 
-Scouts are read-only child agents the main agent may start with the `scout` tool when `agents.enabled` is true (off by default). Each one runs under the parent's `safety.Guard`: the same project root and extra roots, the same sensitive denylist, the same masked view of the config file and the same refusal of the secrets file.
+Scouts are read-only child agents the main agent may start with the tools `agent_spawn` and `agent_wait` when `agents.enabled` is true (on by default). Each one runs under the parent's `safety.Guard`: the same project root and extra roots, the same sensitive denylist, the same masked view of the config file and the same refusal of the secrets file.
 
-- Tools: exactly `read_file`, `list_dir`, `find_files`, `search`, `outline`, `run_shell`, `web_fetch` and `finish`, plus `recall` when RAG is on and the MCP tools of the turn that declare every call read-only. A call to any other tool, such as `write_file` asked for by a prompt injection, fails as an unknown tool. A scout has no `scout` tool, so a scout cannot start scouts (`agents.depth` is fixed at 1).
+- Tools: exactly `read_file`, `list_dir`, `find_files`, `search`, `outline`, `run_shell`, `web_fetch`, `web_search` and `finish`, plus `recall` when RAG is on and the MCP tools of the turn that declare every call read-only. A call to any other tool, such as `write_file` asked for by a prompt injection, fails as an unknown tool. A scout has no `scout` tool, so a scout cannot start scouts (`agents.depth` is fixed at 1).
 - `run_shell` is forced read-only: a mutating command is refused as a tool error the scout sees, and it never escalates the turn. It runs in the scout's own sandbox, never outside; without a sandbox on Linux the tool is not offered.
 - The file tools and the shell read inside the project root and the turn's extra roots only, a narrower rule than the parent's `read_file`, which may read any user-readable path outside the denylist.
 - A scout never asks a question. Every confirmation it would need (an ordinary action, a forced one, a code-running write, a run of a written file) is refused, and the page shows no question frame. Changing the approval mode while a scout runs does not change it.
 - Remote models: the scout model must share the main model's host or be a loopback or private host, checked at `/set` and again at run time. A scout never asks the remote question; on a remote model it runs only when this process already agreed to that host, under the same `privacy.*` rules, and its tokens count toward `privacy.session_token_cap`.
-- Each scout has a token budget (`agents.token_budget`) checked before every model call, and a step limit. A scout over either stops and returns a summary marked partial.
+- Each scout has a token budget (`agents.token_budget`), checked before every step, and a step limit. A scout over either gets one last call without tools for its report, which is marked partial. No other call goes out over the budget.
+- A scout searches the web only after you allowed it in this process, or with a private SearXNG server.
+- Nothing is sent to a remote server, not even the question for its slots, before you agreed to use it.
 - The scout's summary is capped and masked before the main agent sees it, and its stored transcript and its trace lines go through the same redaction as the main agent's. Its live web frames (tool arguments, command output, `model_call` tool calls and reasoning) are masked like the main agent's. Scout runs are stored apart from the session history (the `agent_runs` table) and are never resumed or undone.
 - Ctrl+C or Stop cancels the turn and every scout. On the web page one scout can be stopped alone; the main agent receives that scout's partial summary.
