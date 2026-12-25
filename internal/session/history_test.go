@@ -460,3 +460,18 @@ func TestHistoryRenameOnlyChangesTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoTitleEndsAfterAWord(t *testing.T) {
+	word := strings.Repeat("a", 100)
+	for _, tc := range []struct{ message, want string }{
+		{"Fix the slug", "Fix the slug"},
+		{strings.Repeat("a", 80), strings.Repeat("a", 80)},
+		{"Quick one please, and give this session a rather long title about hyphens everywhere", "Quick one please, and give this session a rather long title about hyphens…"},
+		{strings.Repeat("abcd ", 20), strings.TrimSpace(strings.Repeat("abcd ", 16)) + "…"},
+		{word, word[:80]}, // no word to end after
+	} {
+		if got := AutoTitle(tc.message); got != tc.want {
+			t.Errorf("AutoTitle(%q) = %q, want %q", tc.message, got, tc.want)
+		}
+	}
+}
