@@ -66,6 +66,8 @@ test("Q3 the shell div only has the documented direct children", () => {
     "showShortcuts",
     // The question before "Undo all of it": a Dialog, so a fixed .overlay.
     "undoOpen",
+    // What the running app printed: a Dialog too.
+    "outputOf",
   ]);
   const childLines = region.split("\n").filter((line) => /^      (<[A-Za-z]|\{)/.test(line));
   assert.equal(childLines.length >= 4, true, "no direct shell children found");
