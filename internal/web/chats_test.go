@@ -122,48 +122,6 @@ func TestChatOnThePage(t *testing.T) {
 	}
 }
 
-func TestOpenChatInFolder(t *testing.T) {
-	p := startPictureServer(t, true)
-	_, made := p.post("/api/turns", `{"text":"hello there","kind":"chat"}`)
-	p.waitEnd()
-	id := made["session_id"].(string)
-	open := func(id, workspace string) (int, map[string]any) {
-		body, _ := json.Marshal(map[string]string{"workspace": workspace})
-		return p.post("/api/sessions/"+id+"/open-folder", string(body))
-	}
-	if status, _ := open("unknown", p.projectDir); status != http.StatusNotFound {
-		t.Errorf("unknown session: %d", status)
-	}
-	for folder, want := range map[string]int{"": 400, "relative": 400, filepath.Join(p.projectDir, "none"): 400, "/etc": 403} {
-		if status, _ := open(id, folder); status != want {
-			t.Errorf("%q: %d, want %d", folder, status, want)
-		}
-	}
-	status, row := open(id, p.projectDir)
-	if status != http.StatusOK || row["id"] != id || row["kind"] != store.KindCode {
-		t.Fatalf("%d %v", status, row)
-	}
-	sess, err := p.sessions.SessionByID(context.Background(), id)
-	if err != nil || !sameDir(t, sess.CWD, p.projectDir) {
-		t.Errorf("%+v %v", sess, err)
-	}
-	if msgs, _ := p.sessions.LoadMessages(context.Background(), id); len(msgs) != 2 {
-		t.Errorf("%d messages are left", len(msgs))
-	}
-	if status, _ := open(id, p.projectDir); status != http.StatusConflict {
-		t.Errorf("a second time: %d", status)
-	}
-	// Now it has the folder and its tools.
-	p.take()
-	if status, out := p.post("/api/turns", `{"text":"list the files","intent":"lookup","session_id":"`+id+`"}`); status != http.StatusCreated {
-		t.Fatalf("%d %v", status, out)
-	}
-	p.waitEnd()
-	if sent := p.take(); !strings.Contains(sent, `"read_file"`) || !strings.Contains(sent, "hello there") {
-		t.Errorf("the model got %.2000s", sent)
-	}
-}
-
 // A picture that the user added goes to the model of a chat too.
 func TestChatWithAPicture(t *testing.T) {
 	p := startPictureServer(t, true)
@@ -176,7 +134,9 @@ func TestChatWithAPicture(t *testing.T) {
 	}
 }
 
-func TestOpenChatInFolderWaitsForItsTurn(t *testing.T) {
+// A session stays where it was created: the turn of a chat has no folder, and
+// nothing gives it one.
+func TestChatNeverGetsAFolder(t *testing.T) {
 	svc := session.NewMemory(session.MemoryOptions{})
 	started, end := make(chan web.TurnRequest, 1), make(chan struct{})
 	srv, err := web.New(web.Options{Sessions: svc, CWD: t.TempDir(), Profile: "p", Version: "test", History: "not-saved", Approval: "ask",
@@ -198,14 +158,7 @@ func TestOpenChatInFolderWaitsForItsTurn(t *testing.T) {
 		t.Errorf("the turn got kind %q and folder %q", req.Kind, req.CWD)
 	}
 	id := made["session_id"].(string)
-	if status, _ := p.post("/api/sessions/"+id+"/open-folder", `{"workspace":"`+t.TempDir()+`"}`); status != http.StatusConflict {
-		t.Errorf("while a turn runs: %d", status)
+	if status, _ := p.post("/api/sessions/"+id+"/open-folder", `{"workspace":"`+t.TempDir()+`"}`); status != http.StatusNotFound {
+		t.Errorf("opening the chat in a folder: %d", status)
 	}
-}
-
-func sameDir(t *testing.T, a, b string) bool {
-	t.Helper()
-	x, err1 := os.Stat(a)
-	y, err2 := os.Stat(b)
-	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
