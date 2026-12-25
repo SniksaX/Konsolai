@@ -88,6 +88,9 @@ type Model struct {
 	// ReasoningEffort is the OpenAI reasoning_effort value: default, none,
 	// minimal, low, medium or high. Empty/default omits the field.
 	ReasoningEffort string `yaml:"reasoning_effort"`
+	// Vision says whether the model can read pictures. nil is not set, see
+	// Config.ReadsPictures.
+	Vision *bool `yaml:"vision"`
 }
 
 // Roles selects named models and optional embed/rerank URLs.
@@ -170,9 +173,15 @@ type Agent struct {
 }
 
 // TryFirst reports whether an act or build turn may work in the sandbox before
-// the user agrees. Anything but try_first asks for a plan first.
+// the user agrees. Anything but auto and try_first asks for a plan first.
 func (c Config) TryFirst() bool {
-	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
+	return c.Auto() || strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
+}
+
+// Auto reports the flow that tries first and may show the user a plan before
+// the first change.
+func (c Config) Auto() bool {
+	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "auto")
 }
 
 // FlowSet reports whether the user chose the flow. Otherwise it is the default.
