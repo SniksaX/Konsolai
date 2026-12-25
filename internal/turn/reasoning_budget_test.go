@@ -125,7 +125,7 @@ func reasoningRunner(t *testing.T, s *reasoningServer, effort string) (*Runner, 
 	r := testRunner(t, client, autoConfirm{})
 	r.Profile = config.Builtin()
 	r.Profile.LLM.ReasoningEffort = effort
-	r.Profile.Agents.Enabled = false // not about scouts, and the server counts requests
+	r.Profile.Agents.Mode = config.AgentsOff // not about scouts, and the server counts requests
 	applyModelOptions(client, r.Profile, r.Profile.Roles.Main)
 	errb, sink := &bytes.Buffer{}, &noticeSink{}
 	r.Out, r.Err, r.Sink = io.Discard, errb, sink
