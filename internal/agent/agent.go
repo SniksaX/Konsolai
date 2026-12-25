@@ -301,6 +301,8 @@ type Config struct {
 	// Box is the turn's sandbox, the one run_shell uses. nil means commands run
 	// on the host.
 	Box *staging.Box
+	// Plan finds out whether an approved plan changed anything, or is nil.
+	Plan *PlanWatch
 	// TryFirst lets the model work in the sandbox without a plan. The user
 	// decides at the end, see review.
 	TryFirst bool
@@ -517,6 +519,9 @@ type runState struct {
 	runs  []commandRun
 	check string
 	acted bool
+	// failedRuns are the commands that failed at least once in this turn, by
+	// proofKey.
+	failedRuns map[string]bool
 	// before is the state of the waiting files before the last command with
 	// network.
 	before string
@@ -1385,6 +1390,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.Plan.approved(cfg.Guard, state.planFiles)
 							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
 								return err
 							}
@@ -1408,6 +1414,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if cfg.Guard != nil {
 								cfg.Guard.AllowPlanFiles(state.planFiles)
 							}
+							cfg.Plan.approved(cfg.Guard, state.planFiles)
 							if planNote, err = cfg.approveBoxPlan(ctx, rec, state); err != nil {
 								return err
 							}
@@ -1676,6 +1683,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				change := *result.Change
 				change.Path = projectPath(cfg.Guard, change.Path)
 				_ = rec.FileChange(ctx, change)
+				cfg.noteChange(change)
 				liveChange = &change
 				cfg.syncBox(change.Path)
 				if !result.IsError {
