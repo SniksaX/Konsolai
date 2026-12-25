@@ -215,7 +215,8 @@ func TestTurnUpgradeWithoutALockFile(t *testing.T) {
 }
 
 // A folder of packages in which git tracks a file works like any other folder:
-// a new file and a changed one show their diff, with a plan and without.
+// a new file and a changed one show their diff, with a plan and without. Only the
+// cache in there, of which git tracks nothing, is left out.
 func TestTurnTrackedVendor(t *testing.T) {
 	newVendor := func(t *testing.T, flow string) *boxTurn {
 		b := newBoxTurn(t, boxEngine(t))
@@ -233,8 +234,8 @@ func TestTurnTrackedVendor(t *testing.T) {
 		if got := b.user.kinds(); got != "keep_files" {
 			t.Fatalf("asked %s\n%s", got, b.titles())
 		}
-		has(t, "the last question", b.question(0), "Keep these changes? 3 files (+3 -0)\n", "  changed  vendor/lib/a/a.go  +1 -0\n", "  new      vendor/lib/b/b.go  +1 -0\n", "\n+const X = 1\n", "\n+package b // new\n", "vendor/lib/a/__pycache__/c")
-		lacks(t, "the last question", b.question(0), "installed packages", "Left out")
+		has(t, "the last question", b.question(0), "Keep these changes? 2 files (+2 -0)\n", "  changed  vendor/lib/a/a.go  +1 -0\n", "  new      vendor/lib/b/b.go  +1 -0\n", "\n+const X = 1\n", "\n+package b // new\n", "Left out: 1 tool cache in vendor (lib/a/__pycache__)")
+		lacks(t, "the last question", b.question(0), "installed packages")
 		b.want("vendor/lib/b/b.go", "package b // new\n")
 		b.undoAll()
 		for p, text := range tree(t, b.dir) {
@@ -250,7 +251,7 @@ func TestTurnTrackedVendor(t *testing.T) {
 		if len(qs) != 1 || len(qs[0].Options) != 1 {
 			t.Fatalf("%d questions at the end\n%s", len(qs), b.titles())
 		}
-		has(t, "the question", qs[0].Options[0]+"\n"+qs[0].Detail, "vendor/ · 3 files", "changed  vendor/lib/a/a.go", "new      vendor/lib/b/b.go")
+		has(t, "the question", qs[0].Options[0]+"\n"+qs[0].Detail, "vendor/ · 2 files", "changed  vendor/lib/a/a.go", "new      vendor/lib/b/b.go")
 		b.want("vendor/lib/b/b.go", "package b // new\n")
 	})
 }
