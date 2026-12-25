@@ -44,7 +44,7 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 	defer r.runMu.Unlock()
 	// One immutable profile per turn: the service snapshot is copied and the
 	// turn never re-reads the file, so a live change applies from the next turn.
-	if r.Config != nil {
+	if r.Config != nil && !r.ProfileSet {
 		if snap := r.Config.Snapshot(); snap.Name != "" {
 			r.Profile = snap
 		}
@@ -153,8 +153,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// The remote gate runs on the client that is actually about to call, so a
 	// turn served only by local models never prompts. Refusals still happen
 	// before that client's request (llm.Client calls the policy first).
-	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, req.Yes, r.AllowRemote, r.Runtime)
-	applyRemotePolicyConsent(r.FastClient, r.Profile, "fast", r.Profile.Roles.Fast, req.Yes, r.AllowRemote, r.Runtime)
+	r.session = remoteSession{ctx: ctx, id: cmp.Or(req.SessionID, req.ResumeSession)}
+	if r.session.id == "" && req.New {
+		r.ranLocal = false
+	}
+	r.applyRemote(r.Client, "main", r.Profile.Roles.Main)
+	r.applyRemote(r.FastClient, "fast", r.Profile.Roles.Fast)
 	if r.RebindNext {
 		r.Client = nil
 		r.FastClient = nil
@@ -400,6 +404,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		req.plan.agreed = agent.AgreedPlan(history)
 	}
 	r.setStatSession(sessionID)
+	r.setRemoteSession(sessionID)
 	if req.UpdateRouting {
 		if err := UpdateSessionRoute(ctx, mem, sessionID, string(dec.Intent), r.Profile.MainModelID(), projectID); err != nil {
 			fmt.Fprintln(r.errw(), "konsolai: update session route:", err)
@@ -452,6 +457,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		sessionID = CreateSession(ctx, mem, r.Profile, projectID, cwd, string(dec.Intent), req.Text)
 	}
 	r.setStatSession(sessionID)
+	r.setRemoteSession(sessionID)
 	if !req.ReuseUserMessage {
 		r.savePictures(sessionID, req.Pictures)
 	}
@@ -486,6 +492,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		answer = tap.answer
 	}
 	r.LastWindow = client.ContextWindow()
+	r.ranLocal = r.ranLocal || !r.Profile.ModelRemote(r.Profile.Roles.Main)
 	r.stoppedPlan, _ = agent.StoppedPlan(tap.msgs)
 	if req.plan.stopped == "" || r.stoppedRequest == "" {
 		r.stoppedRequest = spoken // else the request is that of the turn before
@@ -653,7 +660,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		answerClient := client
 		answerRole := "main"
 		// The low preset keeps answers on the main model.
-		if !plan.mainOnly && !needsMain(req, history) {
+		if !plan.mainOnly && !r.MainAnswers && !needsMain(req, history) {
 			if fc := r.fastAnswer(ctx, *dec, snap, history, req.Text, prompt, req.Trace); fc != nil {
 				answerClient = fc
 				answerRole = "fast"
@@ -740,6 +747,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		}
 	}
 	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
+	offer = offer && r.agentsMayGoRemote()
 	for attempt := 0; attempt < 2; attempt++ {
 		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
