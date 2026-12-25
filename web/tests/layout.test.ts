@@ -1,4 +1,4 @@
-// WEB-24 F1/F7/F10 layout state helpers.
+// WEB-24 F7 layout state helpers.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -6,9 +6,6 @@ import assert from "node:assert/strict";
 import {
   escAction,
   isOverlayLayout,
-  menuKeyAction,
-  nextDetailsPanelOpen,
-  SETTINGS_MENU_LABEL,
   shellClass,
   sidebarNavigatesClose,
   shouldStickToBottom,
@@ -17,28 +14,9 @@ import {
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-test("F1 one Details panel is shared by the top-bar and sidebar Running controls", () => {
-  let open = false;
-  open = nextDetailsPanelOpen(open, "toggle");
-  assert.equal(open, true);
-  assert.equal(nextDetailsPanelOpen(open, "toggle"), false);
-  assert.equal(nextDetailsPanelOpen(false, "open"), true);
-  assert.equal(nextDetailsPanelOpen(true, "close"), false);
-  assert.equal(nextDetailsPanelOpen(true, "open"), true);
-});
-
 test("F7 the shell class reflects the one sidebar open/closed state", () => {
   assert.equal(shellClass(true), "shell shell--sidebar-open");
   assert.equal(shellClass(false), "shell shell--sidebar-collapsed");
-});
-
-test("F10 the top-bar menu is keyboard operable and labels Settings", () => {
-  assert.equal(SETTINGS_MENU_LABEL, "Settings");
-  assert.equal(menuKeyAction("Escape"), "close");
-  assert.equal(menuKeyAction("Enter"), "toggle");
-  assert.equal(menuKeyAction(" "), "toggle");
-  assert.equal(menuKeyAction("Spacebar"), "toggle");
-  assert.equal(menuKeyAction("ArrowDown"), "none");
 });
 
 test("Q2 no CSS opacity rule may hide the project rename form; only the pencil fades", () => {
@@ -81,7 +59,7 @@ test("Q3 the shell div only has the documented direct children", () => {
   const allowedConditionals = new Set([
     // 0.7.1 A13: the resize handles, positioned out of the grid.
     "sidebarOpen",
-    "panelOpen",
+    "fileOpen",
     "settingsOpen",
     "pickerOpen",
     "regenFilesChanged",
@@ -104,7 +82,7 @@ test("Q3 the shell div only has the documented direct children", () => {
     assert.equal(allowedConditionals.has(condition?.[1] as string), true, `undeclared conditional shell child ${condition?.[1]}`);
   }
   // The side column stands inside main, beside the page.
-  const order = ['<main className="main"', 'cx("main__body", panelOpen && "main__body--side")', '<div className="main__page">', "<RightPanel", "</main>"];
+  const order = ['<main className="main"', 'cx("main__body", fileOpen && "main__body--side")', '<div className="main__page">', "<RightPanel", "</main>"];
   const places = order.map((part) => region.indexOf(part));
   assert.equal(places.includes(-1), false, `missing in the shell: ${order.filter((_, index) => places[index] === -1).join(", ")}`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b));
@@ -127,9 +105,8 @@ test("Q6 navigation closes the sidebar only in overlay layout", () => {
   assert.equal(sidebarNavigatesClose(Number.NaN), true);
 });
 
-test("Q9a Esc closes the menu, ignores modals/fields, and stops a running turn only at body/composer", () => {
+test("Q9a Esc ignores modals/fields, and stops a running turn only at body/composer", () => {
   const base = {
-    menuOpen: false,
     settingsOpen: false,
     pickerOpen: false,
     shortcutsOpen: false,
@@ -138,7 +115,6 @@ test("Q9a Esc closes the menu, ignores modals/fields, and stops a running turn o
     focusIsComposer: false,
     turnActive: true,
   };
-  assert.equal(escAction({ ...base, menuOpen: true }), "close-menu");
   assert.equal(escAction({ ...base, settingsOpen: true }), "none");
   assert.equal(escAction({ ...base, pickerOpen: true }), "none");
   assert.equal(escAction({ ...base, dialogOpen: true }), "none");
@@ -147,8 +123,6 @@ test("Q9a Esc closes the menu, ignores modals/fields, and stops a running turn o
   assert.equal(escAction({ ...base, focusInField: true, focusIsComposer: true }), "stop-turn");
   assert.equal(escAction(base), "stop-turn");
   assert.equal(escAction({ ...base, turnActive: false }), "none");
-  // The menu wins even when a modal-looking state is also set.
-  assert.equal(escAction({ ...base, menuOpen: true, settingsOpen: true }), "close-menu");
   // Settings/picker/dialog win over a focused composer.
   assert.equal(escAction({ ...base, settingsOpen: true, focusInField: true, focusIsComposer: true }), "none");
 });
