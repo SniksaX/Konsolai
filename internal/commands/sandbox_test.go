@@ -64,6 +64,9 @@ func TestSandboxInfo(t *testing.T) {
 			if got := s.Wait(context.Background()); got != c.label || s.Label() != c.label {
 				t.Errorf("label %q, then %q, want %q", got, s.Label(), c.label)
 			}
+			if on := s.On(); on != (c.label == "") {
+				t.Errorf("on is %v with the label %q", on, c.label)
+			}
 			if got := s.Notice(context.Background()); got != c.notice {
 				t.Errorf("notice %q, want %q", got, c.notice)
 			}
@@ -76,7 +79,7 @@ func TestSandboxInfo(t *testing.T) {
 		})
 	}
 	var none *SandboxInfo
-	if none.Label() != "" || none.Wait(context.Background()) != "" || none.Notice(context.Background()) != "" {
+	if none.On() || none.Label() != "" || none.Wait(context.Background()) != "" || none.Notice(context.Background()) != "" {
 		t.Error("a missing sandbox shows something")
 	}
 }
@@ -86,7 +89,12 @@ func TestSandboxLabelNeverWaits(t *testing.T) {
 	e := &fakeEngine{st: sandbox.Status{State: sandbox.Unsupported}, ready: make(chan struct{})}
 	s := NewSandboxInfo(e, "", func() bool { return false })
 	got := make(chan string, 1)
-	go func() { got <- s.Label() }()
+	go func() {
+		if s.On() {
+			got <- "on"
+		}
+		got <- s.Label()
+	}()
 	select {
 	case l := <-got:
 		if l != "" {
