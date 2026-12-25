@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/apps"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/configsvc"
 	"github.com/SniksaX/Konsolai/internal/corestate"
@@ -35,6 +37,8 @@ type WebStarterOptions struct {
 	Runtime    *corestate.Runtime
 	// Sandbox is the process's sandbox engine, shared by every turn.
 	Sandbox sandbox.Engine
+	// Apps keeps the apps of the process, shared by every turn.
+	Apps *apps.Manager
 	// MCPRuntime is the process MCP runtime built with turn.NewMCPRuntime. A
 	// nil runtime leaves MCP tools off this web process entirely.
 	MCPRuntime *turn.MCPRuntime
@@ -71,7 +75,7 @@ func newWebRunner(o WebStarterOptions) *turn.Runner {
 	runner := NewRunner(RunnerOptions{
 		Profile: o.Profile, Config: o.Config, Client: o.Client, FastClient: o.FastClient,
 		Mem: o.Mem, Runtime: o.Runtime, Out: io.Discard, Err: io.Discard, Version: o.Version,
-		MCPRuntime: o.MCPRuntime, Sandbox: o.Sandbox,
+		MCPRuntime: o.MCPRuntime, Sandbox: o.Sandbox, Apps: o.Apps,
 	})
 	if o.MCPRuntime != nil {
 		// No page interactor exists before a turn starts, so a private server is
@@ -145,6 +149,13 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			profile := runner.Profile
 			profile.Roles.Main = req.Model
 			profile.Roles.Fast = ""
+			// The page shows and checks the vision setting as it is now.
+			if now, ok := o.Config.Snapshot().Models[selected]; ok {
+				m := profile.Models[selected]
+				m.Vision = now.Vision
+				profile.Models = maps.Clone(profile.Models)
+				profile.Models[selected] = m
+			}
 			runner.Profile, runner.Client, runner.FastClient, runner.Config = profile, modelClient, nil, nil
 		}
 		// The workspace is the session cwd for a new session and the stored
@@ -168,6 +179,8 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			// append a second one.
 			ReuseUserMessage: req.ReuseUserMessage,
 			BringBack:        req.BringBack,
+			StartApp:         req.StartApp,
+			Pictures:         req.Pictures,
 		}
 		if req.AfterStop != nil {
 			req2.AfterStop = func(atQuestion bool) (context.Context, bool) {
