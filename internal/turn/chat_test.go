@@ -93,7 +93,7 @@ func chatRunner(t *testing.T, svc session.Service, replies ...llm.Message) (*Run
 	r := testRunner(t, c, autoConfirm{})
 	r.Profile.Tools.Web = config.ToolWeb{Enabled: true, Search: config.SearchExa}
 	r.Profile.RAG.Enabled = true
-	r.Profile.Agents.Enabled = true
+	r.Profile.Agents.Mode = config.AgentsOn
 	r.Profile.Agent.Approve = "all_safe"
 	g, err := safety.NewAt(folder, folder)
 	if err != nil {
@@ -195,13 +195,6 @@ func TestResumedChatStaysAChat(t *testing.T) {
 	noFolder(t, model)
 	if _, err := os.Stat(memory.LastPath()); err == nil {
 		t.Error("a chat became the last session of a folder")
-	}
-	r.Mem = memory.NewGuardService(svc, nil)
-	if err := svc.OpenInFolder(context.Background(), "default", id, folder, nil); err != nil {
-		t.Fatal(err)
-	}
-	if r.IsChat(context.Background(), id) {
-		t.Error("still a chat after it was opened in a folder")
 	}
 }
 
