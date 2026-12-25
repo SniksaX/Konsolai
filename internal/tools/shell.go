@@ -146,6 +146,8 @@ type shellAction struct {
 	lent    map[string]string
 	// install is set when the command is one plain install.
 	install *sandbox.PlainInstall
+	// noEnv says that the command does not see the files with keys.
+	noEnv bool
 	// unseen counts the waiting files that the command does not see.
 	unseen int
 	// replaced are files in the sandbox that this command did not see and
