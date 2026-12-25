@@ -139,3 +139,10 @@ test("a turn that only searched the web says how often", () => {
   assert.equal(line([...rows([search(1)]), said]), "1 search", "what the model said does not count");
   assert.match(line(rows([search(1), action(2, "read_file", "a.ts")])), /^2 steps/);
 });
+
+test("the steps that start sub-agents and wait for them have words, not tool names", () => {
+  const spawn = action(1, "agent_spawn", "slugs", { path: "" });
+  const wait = action(2, "agent_wait", "", { path: "" });
+  assert.deepEqual(rows([spawn, wait]).map((row) => [row.description, row.target]), [["Started a sub-agent", "slugs"], ["Waited for the sub-agents", ""]]);
+  assert.equal(rows([{ ...spawn, is_error: true }])[0]?.description, undefined, "one that did not start is not called started");
+});
