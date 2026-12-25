@@ -19,6 +19,8 @@ type RemoteDecision struct {
 	tokens int
 	// pictures counts the running turns that send pictures to a host.
 	pictures map[string]int
+	// sessions holds the answers for one session that runs on this machine.
+	sessions map[sessionHost]bool
 
 	prompt      func(host string) (bool, error)
 	interactive func() bool
@@ -91,7 +93,7 @@ func (d *RemoteDecision) Reset() {
 		return
 	}
 	d.mu.Lock()
-	d.hosts, d.tokens = nil, 0
+	d.hosts, d.sessions, d.tokens = nil, nil, 0
 	d.mu.Unlock()
 }
 
@@ -119,6 +121,52 @@ func (d *RemoteDecision) Remember(host string, agreed bool) {
 	}
 	d.hosts[strings.ToLower(host)] = agreed
 	d.mu.Unlock()
+}
+
+type sessionHost struct{ session, host string }
+
+// maxSessionAnswers bounds the answers for sessions. Beyond it a session is
+// asked again.
+const maxSessionAnswers = 10000
+
+// Session returns what the user said about sending a session that runs on this
+// machine to a host.
+func (d *RemoteDecision) Session(session, host string) (asked, agreed bool) {
+	if d == nil {
+		return false, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	agreed, asked = d.sessions[sessionHost{session, strings.ToLower(host)}]
+	return asked, agreed
+}
+
+// RememberSession records the answer for one session and host.
+func (d *RemoteDecision) RememberSession(session, host string, agreed bool) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sessions == nil || len(d.sessions) >= maxSessionAnswers {
+		d.sessions = map[sessionHost]bool{}
+	}
+	d.sessions[sessionHost{session, strings.ToLower(host)}] = agreed
+}
+
+// MoveSession gives the answers of one session name to another one.
+func (d *RemoteDecision) MoveSession(from, to string) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for key, agreed := range d.sessions {
+		if key.session == from {
+			delete(d.sessions, key)
+			d.sessions[sessionHost{to, key.host}] = agreed
+		}
+	}
 }
 
 // SendsPictures marks a turn whose requests to the host carry pictures. The
