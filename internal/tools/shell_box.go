@@ -114,6 +114,8 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	case network && b.BoxOnly:
 		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
 	case network:
+		// Also when something of the turn's own work could run in it.
+		_, a.noEnv = safety.PlainInstall(a.cmd)
 		if err := t.lend(a, files); err != nil {
 			return err
 		}
@@ -127,6 +129,9 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		if a.install = t.plainInstall(a); a.install != nil {
 			more(t.coversInstall(a))
 		}
+		if text := t.envFiles(a); text != "" {
+			more(text)
+		}
 		if b.Desktop {
 			more("This kernel cannot close your desktop to it, so it could also type into your other windows.")
 		}
@@ -139,6 +144,37 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		}
 	}
 	return nil
+}
+
+// envFiles says what a command with network finds where the project keeps its
+// keys, or "".
+func (t *shellTool) envFiles(a *shellAction) string {
+	const most = 4
+	names := safety.EnvFiles(t.guard.Root())
+	for p := range a.lent {
+		if safety.IsEnvFile(path.Base(p)) && !slices.Contains(names, p) {
+			names = append(names, p)
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return ""
+	}
+	n := len(names)
+	for i, name := range names {
+		names[i] = sandbox.ShownName(name)
+	}
+	list := strings.Join(names, ", ")
+	if n > most {
+		list = strings.Join(names[:most], ", ") + fmt.Sprintf(" and %d more", n-most)
+	}
+	switch {
+	case !a.noEnv:
+		return "It can read " + list + "."
+	case n == 1:
+		return interaction.NoEnvFiles + list + ": it finds an empty file there."
+	}
+	return interaction.NoEnvFiles + list + ": it finds empty files there."
 }
 
 // plainInstall says what the command installs when it is one plain install, or
@@ -348,7 +384,7 @@ func (a *shellAction) AccessKey() string {
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, ReadOnly: a.kind == ReadOnly, Out: out})
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
