@@ -110,8 +110,8 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 	if !ok {
 		return 400, "choice is not offered"
 	}
-	// Text is accepted only for a clarifying question's option_4 (typed) and a
-	// keep_files question's keep_some (group numbers).
+	// Text is accepted only for a clarifying question's option_4 (typed), a
+	// keep_files question's keep_some (group numbers) and change.
 	text, err := p.q.ValidateText(ans.Choice, ans.Text)
 	if err != nil {
 		return 400, err.Error()
@@ -129,7 +129,7 @@ func (lt *liveTurn) answer(questionID string, ans interaction.Answer) (int, stri
 // goesOn reports a question after which the same turn can work for a long time.
 // Every open page then hears that it ended.
 func goesOn(q interaction.Question) bool {
-	return q.Kind == interaction.CheckRunning || q.Kind == interaction.KeepFiles && len(q.Options) == 0
+	return q.Kind == interaction.CheckRunning || q.Kind == interaction.ShowPlan || q.Kind == interaction.KeepFiles && len(q.Options) == 0
 }
 
 // dropQuestion ends a question. It shows the real text of files and commands,
@@ -158,7 +158,7 @@ func (lt *liveTurn) dropQuestion(id string) {
 		if lt.frames[i].id == p.frame {
 			gone := *p
 			gone.q.Title, gone.q.Detail, gone.q.Diff, gone.q.Options = redact.String(p.q.Title), "", "", nil
-			gone.q.Review, gone.q.Access = nil, nil
+			gone.q.Review, gone.q.Access, gone.q.Plan, gone.q.App = nil, nil, nil, nil
 			payload, _ := json.Marshal(questionFields(&gone))
 			lt.frames[i].data = questionFrame(payload)
 		}
