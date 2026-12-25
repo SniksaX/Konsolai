@@ -461,6 +461,13 @@ func RemoteQuestion(host string, pictures bool) Question {
 	return Question{Kind: RemoteConfirm, Title: remoteTitle(host, pictures), Detail: host, Choices: yesNoChoices(), Default: ChoiceNo}
 }
 
+// SearchQuestion asks before the first web search with a provider. host is who
+// gets the words.
+func SearchQuestion(provider, host string) Question {
+	return Question{Kind: RemoteConfirm, Title: "Search the web with " + provider + "?",
+		Detail: "The words of each search go to " + host + ". Your files do not.", Choices: yesNoChoices(), Default: ChoiceNo}
+}
+
 // MCPPrivateQuestion asks to send a private MCP server's results to a remote model.
 func MCPPrivateQuestion(server string) Question {
 	return Question{Kind: MCPPrivate, Title: mcpTitle(server), Detail: server, Choices: yesNoChoices(), Default: ChoiceNo}
