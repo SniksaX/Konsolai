@@ -74,6 +74,9 @@ type Box struct {
 	saved sandbox.Saved
 	old   bool
 	lost  string
+	// stopped says that a stop took the layer with it. Recover brings back what
+	// is saved.
+	stopped bool
 }
 
 // New opens the first layer at once, so a project that cannot be sandboxed is
@@ -237,17 +240,17 @@ func (b *Box) after(err error) error {
 	case errors.Is(err, context.Canceled), errors.Is(err, sandbox.ErrKilled), errors.Is(err, sandbox.ErrLayerGone), errors.Is(err, sandbox.ErrDiskLimit):
 		// The layer says itself whether it survived.
 		if _, _, gone := b.layer.Leftovers(context.Background()); errors.Is(gone, sandbox.ErrLayerGone) {
-			why := "the command was stopped"
-			if !errors.Is(err, context.Canceled) {
-				why = strings.TrimPrefix(err.Error(), "sandbox: ")
+			if errors.Is(err, context.Canceled) {
+				b.drop(commandStopped)
+				b.stopped = true
+				return err
 			}
+			why := strings.TrimPrefix(err.Error(), "sandbox: ")
 			b.drop(why)
-			if b.TryFirst && !errors.Is(err, context.Canceled) {
+			if b.TryFirst {
 				return b.restore(why)
 			}
-			if !errors.Is(err, context.Canceled) {
-				return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
-			}
+			return fmt.Errorf("%w; the files that earlier commands left in the sandbox are gone too", err)
 		}
 	}
 	return err
@@ -326,6 +329,8 @@ var ErrNobody = errors.New("staging: nobody can answer")
 const nobody = "nobody could be asked"
 
 const stopped = "the turn was stopped"
+
+const commandStopped = "the command was stopped"
 
 // silent is why a held file was not asked about, after keeping ended with err.
 func (a Asker) silent(err error) string {
