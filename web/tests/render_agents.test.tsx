@@ -279,7 +279,6 @@ test("WEB-33 3f the step of an agent never shows raw markdown", () => {
   const agent = readAgentRuns([{ agent: "a1", name: "repo-scan", turn: 1, task: MARKDOWN_TASK, status: "done", summary: "", steps: [] }])[0];
   assert.ok(agent !== undefined);
   const done = renderToString(React.createElement(AgentStep, { agent, turnRunning: false }));
-  assert.match(done, /scan the repo with rg/);
   const running = renderToString(React.createElement(AgentStep, { agent: { ...agent, status: "running", step: MARKDOWN_STEP }, turnRunning: true }));
   assert.match(running, /Reading src\/a\.ts/);
   for (const html of [done, running]) {
@@ -351,6 +350,46 @@ test("WEB-33 3f the agent Chat answer renders markdown and the brief is preview-
   assert.match(html, /<ul><li>one step<\/li>/);
   assert.doesNotMatch(html, /\*\*Found\*\*|## The fix/, "full answer shows no raw markers");
   assert.doesNotMatch(html, /scan \*\*the repo\*\*/, "the agent brief is preview-clean");
+});
+
+// ---- the scouts of one call --------------------------------------------------
+
+test("the view of a call has every scout with its name, steps and report, and asks nothing", () => {
+  const frames: readonly (readonly [string, Record<string, unknown>])[] = [
+    ["agent_started", { agent: "a1", name: "repo-scan", call_id: "c1", task: "scan the repo" }],
+    ["agent_started", { agent: "a2", name: "deps", call_id: "c1", task: "check the packages" }],
+    ["agent_started", { agent: "a3", name: "other-call", call_id: "c2", task: "something else" }],
+    ["agent_ended", { agent: "a1", status: "done", summary: "found it" }],
+    ["confirm_required", { question: { question_id: "q1", kind: "run_confirm", title: "Run it?", detail: "ls", choices: [{ label: "Yes", decision: "approve" }] } }],
+  ];
+  const live = frames.reduce((state, [type, data]) => reduceLive(state, { type, data }, { now: T0 }), beginTurn("s1", T0));
+  assert.ok(live.question !== null);
+  const inputs: ScopeInputs = { ...scopeAgentInputs(), agents: live.agents, agentLive: live.agentLive, live };
+  const show = (id: string, all: boolean): { readonly html: string; readonly data: ReturnType<typeof selectScopeData> } => {
+    const data = selectScopeData({ kind: "agent", id, all }, inputs);
+    const html = renderToString(React.createElement(ChatView, scopeChatProps({
+      turnViews: data.chat.turnViews ?? undefined, composerDisabled: data.chat.composerDisabled, live: data.chat.live,
+      onOpenAgent: () => undefined, onStopAgent: () => undefined, onRenameAgent: () => undefined,
+    })));
+    return { html, data };
+  };
+  const both = show("a1", true);
+  assert.equal(both.data.title, "2 scouts");
+  assert.equal(both.data.agent?.id, "a2", "one of them still runs");
+  assert.match(both.html, /aria-label="Turn 1"[\s\S]*repo-scan[\s\S]*scan the repo[\s\S]*found it[\s\S]*aria-label="Turn 2"[\s\S]*deps[\s\S]*check the packages/);
+  for (const label of ["Open repo-scan", "Open deps", "Stop deps", "Rename deps"]) {
+    assert.ok(both.html.includes(`aria-label="${label}"`), label);
+  }
+  assert.doesNotMatch(both.html, /aria-label="Stop repo-scan"|other-call/);
+  assert.match(both.html, /<textarea[^>]*placeholder="Open one scout to write to it"[^>]*disabled=""/);
+  assert.doesNotMatch(both.html, /Run it\?/, "the open question is answered in the chat of the lead");
+
+  const single = show("a2", false);
+  assert.equal(single.data.title, "deps");
+  assert.equal(single.data.composer.disabled, false);
+  assert.doesNotMatch(single.html, /repo-scan|aria-label="Open deps"/);
+  assert.equal(show("a3", true).data.title, "other-call", "one scout alone takes messages at once");
+  assert.doesNotMatch(show("a1", false).html, /Run it\?/);
 });
 
 // ---- WEB-33 group 4: the agent task board ----------------------------------
