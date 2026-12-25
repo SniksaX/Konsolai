@@ -36,12 +36,11 @@ Production runs use the contract in `../docs/web-api.md`:
 - the stream is read with `fetch`, keeps the last SSE id and reconnects with the
   `Last-Event-ID` header; `context_reset` resynchronises the session; real
   failures appear in a banner with the HTTP method, path and status;
-- question cards render from the `question` frame per kind (plan approval with
-  steps/files/commands/MCP tools and a monospace preview, the code-running write
-  with a heading and numbered preview, the run-written-file command, the remote
-  host and what leaves the machine, the private MCP server, outside-plan,
-  index/undo/run/set) with exactly the offered choices; the card collapses to a
-  one-line answered summary after `POST /api/turns/{id}/answer` succeeds;
+- question cards render from the `question` frame per kind
+  (`src/components/QuestionCards.tsx`) with exactly the offered choices. The
+  command question and the last question draw the facts of `access` and `review`
+  (`src/review.ts`); without them, and for every other kind, the card shows the
+  text of the question;
 - Stop calls `POST /api/turns/{id}/cancel` and shows a stopping state;
 - `GET /api/status` is polled every 30 s while the page is visible (and on
   return to the tab) for the model chip states checking/online/degraded/offline;
@@ -57,15 +56,24 @@ usable without the Go server.
 
 ## Build output
 
-The build writes exactly three committed files:
+The build writes these committed files:
 
 - `internal/web/dist/index.html` (no inline script or style; CSP-safe)
 - `internal/web/dist/assets/app.js`
 - `internal/web/dist/assets/app.css`
+- `internal/web/dist/assets/*.woff2`, the fonts Geist and Geist Mono, and their
+  license `OFL.txt`
 
 The Vite config pins those names. The server sets the CSP, `nosniff` and
 `no-referrer` headers; the app adds no remote assets, fonts, icons or CSS
 frameworks.
+
+## Styles
+
+`src/styles/app.css` holds the colors and what the whole page shares; every other
+file in `src/styles/` belongs to one part of the page. No rule outside `:root`
+has a color of its own: `src/theme.ts` derives all of them from the palette, and
+`tests/theme_contrast.test.ts` checks them in all six themes, dark and light.
 
 ## Fixtures and types
 
