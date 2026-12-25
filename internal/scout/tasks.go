@@ -28,7 +28,8 @@ const (
 	// acceptance and the relevant lead findings): 3000 bytes, never the whole
 	// lead transcript.
 	DigestCap = 3000
-	// ShortResultCap bounds the short result one task hands back.
+	// ShortResultCap bounds the short result in the note of finished tasks. A
+	// longer report goes whole to agent_wait, at most SummaryTokens long.
 	ShortResultCap = 500
 	// finalizeWait bounds the auto-wait a finish call may spend on running
 	// tasks before they are cancelled.
@@ -70,9 +71,11 @@ type Task struct {
 	ContinueAgent string
 	Status        string
 	Result        string
-	Err           string
-	TokensIn      int
-	TokensOut     int
+	// Report is the fenced report when it is longer than Result.
+	Report    string
+	Err       string
+	TokensIn  int
+	TokensOut int
 	// AgentRunID is the stored agent_runs row that worked the task (0 until).
 	AgentRunID int64
 	CreatedAt  time.Time
@@ -312,7 +315,9 @@ func (b *Board) scheduleLockedTask(task *Task) {
 		b.running--
 		task.EndedAt = cfg.Now()
 		task.TokensIn, task.TokensOut = res.TokensIn+usedIn, res.TokensOut+usedOut
-		task.Result = capResult(res.Summary)
+		if task.Result = capResult(res.Summary); task.Result != strings.TrimSpace(res.Summary) {
+			task.Report = Fence(res)
+		}
 		switch res.Status {
 		case event.AgentDone:
 			task.Status = TaskDone
@@ -397,7 +402,7 @@ func capDigest(s string) string {
 	if len(s) <= DigestCap {
 		return s
 	}
-	return strings.TrimSpace(s[:DigestCap]) + "…"
+	return strings.TrimSpace(strings.ToValidUTF8(s[:DigestCap], "")) + "…"
 }
 
 func capResult(s string) string {
@@ -405,7 +410,7 @@ func capResult(s string) string {
 	if len(s) <= ShortResultCap {
 		return s
 	}
-	return strings.TrimSpace(s[:ShortResultCap]) + "…"
+	return strings.TrimSpace(strings.ToValidUTF8(s[:ShortResultCap], "")) + "…"
 }
 
 // recordHandoffLocked keeps one bounded line per finished task for the next
@@ -441,13 +446,13 @@ func (b *Board) Handoff() string {
 	b.handoff = nil
 	note := "Agent tasks finished: " + strings.Join(lines, "; ")
 	if len(note) > DigestCap {
-		note = strings.TrimSpace(note[:DigestCap]) + "…"
+		note = strings.TrimSpace(strings.ToValidUTF8(note[:DigestCap], "")) + "…"
 	}
 	return note
 }
 
 // Wait blocks until the listed tasks (all tasks when empty) reach a terminal
-// status or the timeout expires. It always returns a readable result, partial
+// status, the timeout expires or the user stops the turn. It always returns a readable result, partial
 // on timeout, and never an error.
 func (b *Board) Wait(ctx context.Context, keys []string, timeout time.Duration) string {
 	if b == nil {
@@ -467,13 +472,12 @@ func (b *Board) Wait(ctx context.Context, keys []string, timeout time.Duration) 
 			b.mu.Unlock()
 			return report
 		}
-		if timeout <= 0 || time.Now().After(deadline) {
+		if timeout <= 0 || time.Now().After(deadline) || ctx.Err() != nil {
 			b.mu.Lock()
 			report := b.waitReportLocked(keys, true)
 			b.mu.Unlock()
 			return report
 		}
-		_ = ctx
 		wait := time.Until(deadline)
 		if wait > 25*time.Millisecond {
 			wait = 25 * time.Millisecond
@@ -514,19 +518,28 @@ func (b *Board) selectedLocked(keys []string) []*Task {
 	return out
 }
 
-// waitReportLocked renders one line per selected task.
+// waitReportLocked renders one line per selected task, and a long report below it.
 func (b *Board) waitReportLocked(keys []string, partial bool) string {
 	tasks := b.selectedLocked(keys)
 	var lines []string
+	fenced := false
 	for _, task := range tasks {
+		used := fmt.Sprintf(" [%d tokens]", task.TokensIn+task.TokensOut)
+		if task.Report != "" {
+			fenced = true
+			lines = append(lines, task.Key+" "+task.Agent+used+"\n"+task.Report)
+			continue
+		}
 		line := task.Key + " " + task.Agent + " " + task.Status
 		if task.Result != "" {
 			line += ": " + task.Result
 		} else if task.Err != "" {
 			line += ": " + task.Err
 		}
-		line += fmt.Sprintf(" [%d tokens]", task.TokensIn+task.TokensOut)
-		lines = append(lines, line)
+		lines = append(lines, line+used)
+	}
+	if fenced {
+		lines = append(lines, FenceRule)
 	}
 	head := ""
 	if partial {
@@ -584,6 +597,26 @@ func (b *Board) Close() {
 	}
 	b.mu.Lock()
 	b.closed = true
+	b.mu.Unlock()
+	b.Stop()
+}
+
+// Stop ends the tasks of the board, also those that did not start yet. The lead
+// may go on and start new ones.
+func (b *Board) Stop() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	for _, task := range b.tasks {
+		if task.Status != TaskPending {
+			continue
+		}
+		task.Status, task.Err, task.EndedAt = TaskCancelled, "stopped", b.cfg.Now()
+		if b.cfg.Update != nil {
+			b.cfg.Update(*task)
+		}
+	}
 	cancels := make([]context.CancelFunc, 0, len(b.cancels))
 	for _, cancel := range b.cancels {
 		cancels = append(cancels, cancel)
