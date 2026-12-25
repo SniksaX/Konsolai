@@ -19,6 +19,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
+	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"github.com/SniksaX/Konsolai/internal/turn"
 	"github.com/SniksaX/Konsolai/internal/web"
@@ -161,15 +162,16 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 		// The workspace is the session cwd for a new session and the stored
 		// session cwd for a continued one; the server resolved it and the guard
 		// root follows that directory exactly like the terminal started there.
+		// A chat has no folder, and must not get the one of the server.
 		cwd := o.CWD
-		if req.CWD != "" {
+		if req.CWD != "" || req.Kind == store.KindChat {
 			cwd = req.CWD
 		}
 		// The web server always starts a new session or pins the one the page
 		// selected; it never lets the core resume an older session by cwd or
 		// idle time.
 		req2 := turn.Request{
-			Text: req.Text, Intent: req.Intent, Model: req.Model, Effort: req.Effort, Cwd: cwd,
+			Text: req.Text, Intent: req.Intent, Model: req.Model, Effort: req.Effort, Cwd: cwd, Kind: req.Kind,
 			Plain: true, New: true, UpdateRouting: req.UpdateRouting,
 			// The page supplies the whole conversation: no pasted previous
 			// exchange, no previous-turn routing context and no local-file
