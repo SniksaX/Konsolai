@@ -24,14 +24,30 @@ func sourceClause(scope string) string {
 		return " AND source = 'code'"
 	case "web":
 		return " AND source = 'web'"
+	case ScopeChats:
+		return " AND source IN ('turn','summary') AND " + ofChat
 	default:
 		return ""
 	}
 }
 
-// searchFilter keeps recall inside one project. Outside any project it finds
+// ScopeChats finds what was said in chats, and nothing else. Any other scope
+// leaves chats out: like a session without a project they have no project id.
+const ScopeChats = "chats"
+
+const ofChat = `COALESCE(ref->>'session_id', '') IN (SELECT id::text FROM sessions WHERE kind = 'chat')`
+
+func searchFilter(projectID *int64, scope string) string {
+	filter := projectFilter + sourceClause(scope)
+	if projectID == nil && scope != ScopeChats {
+		filter += " AND NOT " + ofChat
+	}
+	return filter
+}
+
+// projectFilter keeps recall inside one project. Outside any project it finds
 // only what was stored outside any project.
-const searchFilter = `
+const projectFilter = `
 		profile = $1
 		AND project_id IS NOT DISTINCT FROM $2::bigint`
 
@@ -44,7 +60,7 @@ func (s *Store) SearchVector(ctx context.Context, profile string, projectID *int
 	q := `
 		SELECT id, source, ref, content
 		FROM memory_chunks
-		WHERE ` + searchFilter + sourceClause(scope) + `
+		WHERE ` + searchFilter(projectID, scope) + `
 		ORDER BY embedding <=> $3::vector
 		LIMIT $4`
 	rows, err := s.pool.Query(ctx, q, profile, projectID, VectorLiteral(vec), limit)
@@ -68,7 +84,7 @@ func (s *Store) SearchText(ctx context.Context, profile string, projectID *int64
 	q := `
 		SELECT id, source, ref, content
 		FROM memory_chunks
-		WHERE ` + searchFilter + sourceClause(scope) + `
+		WHERE ` + searchFilter(projectID, scope) + `
 		  AND tsv @@ websearch_to_tsquery('simple', unaccent($3))
 		ORDER BY ts_rank(tsv, websearch_to_tsquery('simple', unaccent($3))) DESC
 		LIMIT $4`
