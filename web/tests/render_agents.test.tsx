@@ -444,7 +444,7 @@ test("WEB-33 3e lead and agent scopes render the same page shell (turns aside)",
     } as never));
   assert.deepEqual(classStructure(tabBar(null)), classStructure(tabBar("a1")));
   const tabs = tabBar("a1");
-  assert.ok(tabs.indexOf(">Chat<") < tabs.indexOf(">Trajectory<") && tabs.indexOf(">Trajectory<") < tabs.indexOf(">Changes<"));
+  assert.ok(tabs.indexOf(">Chat<") >= 0 && tabs.indexOf(">Chat<") < tabs.indexOf(">Changes<") && tabs.indexOf(">Changes<") < tabs.indexOf(">Trajectory<"));
 });
 
 test("WEB-33 3e a stored agent scope renders a disabled composer and no agent page", () => {
