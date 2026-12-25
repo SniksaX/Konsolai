@@ -88,14 +88,14 @@ test("agents: the step stops only a running scout of a running turn, once", () =
   assert.equal(ended[1]?.stopping, false);
 });
 
-test("agents: the scouts of one call are one step that says how far they are", () => {
+test("agents: the sub-agents of one call are one step that says how far they are", () => {
   const one = (status: string, name = "x"): LiveAgent => ({ id: "a1", name, status }) as LiveAgent;
   const view = (...agents: LiveAgent[]): readonly string[] => {
     const call = agentCallView(agents);
     return [call.label, call.names, call.status, call.side];
   };
-  assert.deepEqual(view(one("done", "loader"), one("running", "")), ["2 scouts read the code", "loader, a1", "running", "1 of 2 done"]);
-  assert.deepEqual(view(one("running")), ["1 scout read the code", "x", "running", "running"]);
+  assert.deepEqual(view(one("done", "loader"), one("running", "")), ["2 sub-agents read the code", "loader, a1", "running", "1 of 2 done"]);
+  assert.deepEqual(view(one("running")), ["1 sub-agent read the code", "x", "running", "running"]);
   assert.deepEqual(view(one("done"), one("done")).slice(2), ["done", ""]);
   assert.deepEqual(view(one("failed"), one("done"), one("stopped")).slice(2), ["partial", "1 failed, 1 stopped"]);
   assert.deepEqual(view(one("failed"), one("failed")).slice(2), ["failed", "2 failed"]);
