@@ -1,4 +1,5 @@
 import * as React from "react";
+import { withoutColors } from "../answerView";
 import type { RunningTurnView } from "../turns";
 import { formatElapsed } from "../turns";
 import { cx } from "../format";
@@ -66,7 +67,7 @@ export function RunningTurnRow({ view, onFocus, onStop, compact = false }: Runni
                 <span className="running-tool__summary">{tool.summary}</span>
                 <span className="muted">{formatElapsed(tool.elapsedMs)}</span>
                 {tool.output.length > 0 ? (
-                  <pre className="running-tool__output">{tool.output.slice(-2000)}</pre>
+                  <pre className="running-tool__output">{withoutColors(tool.output.slice(-2000))}</pre>
                 ) : null}
                 {tool.truncated ? <span className="badge badge--warn">output truncated</span> : null}
               </li>
