@@ -151,7 +151,7 @@ privacy
   privacy.remote_roles         ["main", "fast"]
   privacy.session_token_cap    0
 agents
-  agents.enabled               true
+  agents.mode                  auto
   agents.max_per_turn          4
   agents.depth                 1
   agents.model                 ""
