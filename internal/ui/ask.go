@@ -402,10 +402,14 @@ func (i *Interactor) lookGroups(ctx context.Context, q interaction.Question, w i
 	}
 }
 
-// lookReview asks the last question of a try-first turn, with the answers of
-// askReview.
+// lookReview asks the last question of a try-first turn, or the one about the
+// plan of an Auto turn, with the answers of askReview.
 func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w io.Writer, read func(string) (string, error), retry func(error) bool, rest func() string) (ans interaction.Answer, err error) {
-	d := reviewFrame(q)
+	frameOf := reviewFrame
+	if q.Plan != nil {
+		frameOf = cardFrame
+	}
+	d := frameOf(q)
 	open := draw(w, d, false)
 	editor := i.lineReader() != nil
 	open.retry = retry
@@ -427,18 +431,8 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			lines := hang("  ", []seg{{"›", asAccent}, plain(" ")}, valid, nil, LookWidth())
 			return strings.Join(lines, "\n"), true
 		}
-		choice := interaction.Choice("")
-		switch strings.ToLower(strings.TrimSpace(text)) {
-		case "y", "yes":
-			choice = interaction.ChoiceApprove
-		case "c", "change":
-			choice = interaction.ChoiceChange
-		case "g", "go", "go on", "continue":
-			choice = interaction.ChoiceContinue
-		case "n", "no":
-			choice = interaction.ChoiceReject
-		}
-		if choice == "" || !q.ChoiceAllowed(choice) {
+		choice := reviewChoice(q, text)
+		if choice == "" {
 			open.hint(d.frame.keyNames()...)
 			return "", false
 		}
@@ -450,6 +444,11 @@ func (i *Interactor) lookReview(ctx context.Context, q interaction.Question, w i
 			return "", false
 		case interaction.ChoiceContinue:
 			return line(verdict(Approve, "Go on", "", "")), true
+		}
+		if q.Plan != nil && choice == interaction.ChoiceApprove {
+			return line(verdict(Approve, "Build it", "", q.Plan.Title)), true
+		} else if q.Plan != nil {
+			return line(verdict(Quit, "", "", `"continue" shows the plan again`)), true
 		}
 		return "", true // what follows says it
 	})
