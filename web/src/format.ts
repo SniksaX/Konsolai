@@ -195,3 +195,16 @@ export function humanKind(kind: string): string {
     .map((word) => (word.length === 0 ? word : word[0]?.toUpperCase() + word.slice(1)))
     .join(" ");
 }
+
+/**
+ * reveal makes text of a question safe to show. It hides nothing: a character
+ * that a page would not draw is named, in the form the server and the terminal
+ * use. Line breaks and tabs stay.
+ */
+export function reveal(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/[\p{Cc}\p{Cf}]/gu, (char) =>
+      char === "\n" || char === "\t" || char === "\u200d" ? char : `<U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+    );
+}
