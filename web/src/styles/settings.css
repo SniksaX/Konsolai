@@ -570,10 +570,6 @@
   margin-top: 8px;
 }
 
-.sx-view__action {
-  align-self: flex-start;
-}
-
 .sx-model-cards,
 .sx-secret-rows,
 .sx-profile-cards {
@@ -620,6 +616,16 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+.sx-model-card__prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.sx-model-card__prices > p {
+  grid-column: 1 / -1;
 }
 
 .sx-model-card__role,
@@ -959,6 +965,7 @@
 
   .sx-key-row,
   .sx-model-card__grid,
+  .sx-model-card__prices,
   .sx-about-row {
     grid-template-columns: minmax(0, 1fr);
   }
