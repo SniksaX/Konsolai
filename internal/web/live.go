@@ -128,7 +128,7 @@ type activeTurnJSON struct {
 // never leave a stale active pointer behind.
 func (s *Server) newTurn(ctx context.Context, sessionID, workspace string, req TurnRequest) (*liveTurn, context.Context) {
 	tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	model := req.Model
+	model := strings.TrimPrefix(req.Model, EntryPrefix)
 	if model == "" {
 		model = s.mainModelID()
 	}
@@ -365,6 +365,11 @@ func (s *Server) activeTurnCount() int {
 // endpoint, a connection string or a credential.
 var reasonURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
 
+const (
+	reasonRemoteDeclined = "the remote model was declined"
+	reasonStayedHere     = "nothing was sent to the remote model, as you chose"
+)
+
 // turnReason is the short, sanitized reason carried by a failed or aborted
 // turn_ended. A finished turn carries none.
 func turnReason(exitCode int, cancelled bool, captured string) string {
@@ -382,7 +387,11 @@ func turnReason(exitCode int, cancelled bool, captured string) string {
 		}
 		return "aborted"
 	case 6:
-		// A refusal has its own status; no extra reason is needed.
+		// A refusal has its own status. Only a no to a remote model needs words:
+		// the turn did nothing, and no step says why.
+		if said := classifyTurnError(captured); said == reasonStayedHere || said == reasonRemoteDeclined {
+			return said
+		}
 		return ""
 	}
 	return classifyTurnError(captured)
@@ -402,9 +411,11 @@ func classifyTurnError(captured string) string {
 	}
 	lower := strings.ToLower(line)
 	switch {
+	case strings.Contains(lower, "nothing was sent to"):
+		return reasonStayedHere
 	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
 		strings.Contains(lower, "remote use refused"), strings.Contains(lower, "allow_remote is false"):
-		return "the remote model was declined"
+		return reasonRemoteDeclined
 	case strings.Contains(lower, "stopped responding"), strings.Contains(lower, "idle timeout"):
 		return "the model server stopped responding"
 	case strings.Contains(lower, "cannot reach the model server"), strings.Contains(lower, "connection refused"),
@@ -1271,8 +1282,12 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 		writeError(w, http.StatusRequestEntityTooLarge, "bad_request", "turn too large")
 		return
 	}
-	if req.Model != "" && !s.modelAllowed(req.Model) {
-		writeError(w, http.StatusBadRequest, "bad_request", "unknown model")
+	status, message := s.takeChoice(r.Context(), &req)
+	if status == http.StatusConflict {
+		writeError(w, status, "model_gone", message)
+		return
+	} else if status != 0 {
+		writeError(w, status, "bad_request", message)
 		return
 	}
 	switch req.Approval {
@@ -1330,6 +1345,7 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	if req.SessionID == "" {
 		req.UpdateRouting = true
 	}
+	newSession := req.SessionID == ""
 	sessionID, sessionCWD, status, code, message := s.turnSessionID(w, r, &req)
 	if status != 0 {
 		s.turnMu.Unlock()
@@ -1337,6 +1353,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 			writeError(w, status, code, message)
 		}
 		return
+	}
+	if newSession {
+		s.keepChoice(r.Context(), sessionID, req)
 	}
 	// The regenerate route's destructive pre-step runs here, under the same lock
 	// as the per-session and cap checks: a busy session or a full cap answered
@@ -1385,6 +1404,9 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 			return
 		}
 	}
+	if !newSession {
+		s.keepChoice(r.Context(), sessionID, req)
+	}
 	lt, tctx := s.newTurn(r.Context(), sessionID, sessionCWD, req)
 	trace.Info("turn", "create", "turn", lt.id, "session", sessionID, "workspace", sessionCWD,
 		"profile", s.opts.Profile, "model", s.turnTraceModelID(req.Model))
@@ -1432,7 +1454,7 @@ func (s *Server) turnSessionID(w http.ResponseWriter, r *http.Request, req *Turn
 	}
 	id, err := s.opts.Sessions.CreateSession(ctx, store.NewSession{
 		Kind: req.Kind, Profile: s.opts.Profile, ProjectID: projectID, CWD: cwd, Mode: turn.SessionMode(req.Intent),
-		Model: s.mainModelID(), Title: title,
+		Model: s.turnTraceModelID(req.Model), Title: title,
 		// A new session starts with the process default; the page can change it
 		// per session and later turns read the row.
 		ApprovalMode: s.opts.Approval,
@@ -1466,13 +1488,8 @@ func sameWorkspace(a, b string) bool {
 // for the provider lines (B3): the page-selected model's configured id, or the
 // main role's model id when no model was picked.
 func (s *Server) turnTraceModelID(requested string) string {
-	requested = strings.TrimSpace(requested)
-	if requested != "" {
-		for _, m := range s.modelRows() {
-			if m.Name == requested || m.Model == requested {
-				return m.Model
-			}
-		}
+	if m, ok := s.modelRow(requested); ok {
+		return m.Model
 	}
 	return s.mainModelID()
 }
@@ -1487,15 +1504,6 @@ func (s *Server) mainModelID() string {
 		return rows[0].Model
 	}
 	return ""
-}
-
-func (s *Server) modelAllowed(name string) bool {
-	for _, m := range s.modelRows() {
-		if m.Name == name || m.Model == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) turnActionHTTP(w http.ResponseWriter, r *http.Request) {
@@ -1694,7 +1702,8 @@ type sessionReasonWriter interface {
 }
 
 // persistTurnReason stores the sanitized failure reason on the session (also the
-// warning of a turn done with warnings, stored as finished), or clears it when
+// warning of a turn done with warnings, stored as finished, and the reason of a
+// refusal that has one), or clears it when
 // the turn finished cleanly. A write failure is traced but never
 // turns a finished turn into a failure.
 func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reason string) {
@@ -1706,7 +1715,7 @@ func (s *Server) persistTurnReason(ctx context.Context, sessionID, status, reaso
 		return
 	}
 	value := ""
-	if status == event.StatusFailed || status == event.StatusDoneWithWarnings {
+	if status == event.StatusFailed || status == event.StatusDoneWithWarnings || status == "refused" && reason != "" {
 		value = sanitizeReason(reason)
 	}
 	if err := writer.SetSessionLastReason(ctx, sessionID, value); err != nil {
