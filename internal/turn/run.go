@@ -642,7 +642,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if s, ok := r.Sink.(interface{ TryFirst(on bool) }); ok {
 			s.TryFirst(tryFirst)
 		}
-		if planWhy != "" && r.Sink != nil {
+		if planWhy != "" && r.Sink != nil && r.sayPlanFirst(req, confirmer, box) {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: "plan first: " + planWhy})
 		}
 		if attempt == 0 && box != nil && box.Reason != "" && r.Sandbox.Status(ctx).State == sandbox.Active {
@@ -768,6 +768,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			CallTrace:         r.callTrace(),
 			Box:               box,
 			Yes:               req.Yes && !req.Attended,
+			Plan:              &agent.PlanWatch{},
 		}
 		if files, cmds, text, ok := agent.RestoreApprovedPlan(history); ok && strings.Contains(req.Text, continueNote) {
 			cfg.ResumePlan = true
@@ -869,6 +870,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if serr := agent.SettleBox(ctx, cfg, stopped); serr != nil && err == nil {
 			err = serr
 		}
+		if err == nil && cfg.Plan.Nothing() {
+			err = agent.ErrNothingChanged
+		}
 		recordFlow(ctx, cfg, err)
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
@@ -920,6 +924,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			checks := checkRows(lastCheck, stored)
 			r.lastReason = failureReasonFor(err, cfg.MaxSteps, checks, cwd, false)
 			fmt.Fprintf(r.errw(), "konsolai: stopped: %s; the task was not completed\n", strings.TrimPrefix(err.Error(), "agent: "))
+			return 5, "", tok, true
+		}
+		if errors.Is(err, agent.ErrNothingChanged) {
+			r.lastReason = err.Error()
+			fmt.Fprintln(r.errw(), "konsolai:", r.lastReason)
 			return 5, "", tok, true
 		}
 		if errors.Is(err, agent.ErrNoAnswer) {
