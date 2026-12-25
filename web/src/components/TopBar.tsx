@@ -1,7 +1,10 @@
 import * as React from "react";
 import type { SessionDetail } from "../types";
+import { OTHER_FOLDER, folderChoices } from "../composer";
+import type { FolderRef } from "../composer";
 import { cx } from "../format";
 import { IconChevron, IconSidebar } from "../icons";
+import { MenuButton } from "./Menu";
 import { TitleText } from "./TitleText";
 
 export type ViewTab = "chat" | "trajectory" | "changes";
@@ -26,6 +29,12 @@ export interface TopBarProps {
   /** The agent whose own view is open, and the way back from it. */
   readonly agentName?: string | null;
   readonly onBackToLead?: () => void;
+  /** A chat changes no files, so it has no Changes tab. */
+  readonly chat?: boolean;
+  /** Makes the chat a code session in a folder, with the folder menu of Home. */
+  readonly openIn?:
+    | { readonly recent: readonly FolderRef[]; readonly disabled: boolean; readonly onPick: (path: string) => void; readonly onBrowse: () => void }
+    | undefined;
 }
 
 const TABS: readonly { readonly id: ViewTab; readonly label: string }[] = [
@@ -62,15 +71,18 @@ export function TopBar({
   connection = null,
   agentName = null,
   onBackToLead,
+  chat = false,
+  openIn,
 }: TopBarProps): React.ReactElement | null {
   const title = barTitle(session, titleOverride);
   if (title.length === 0 && sidebarOpen && connection === null) {
     return null;
   }
   const place = folder.length === 0 || branch === undefined ? folder : `${folder} / ${branch ?? "no git"}`;
+  const tabs = chat ? TABS.filter((item) => item.id !== "changes") : TABS;
   const cycleTab = (direction: 1 | -1): void => {
-    const index = TABS.findIndex((item) => item.id === tab);
-    const next = TABS[(index + direction + TABS.length) % TABS.length];
+    const index = tabs.findIndex((item) => item.id === tab);
+    const next = tabs[(index + direction + tabs.length) % tabs.length];
     if (next !== undefined) {
       onTab(next.id);
       document.getElementById(`tab-${next.id}`)?.focus();
@@ -87,7 +99,7 @@ export function TopBar({
         {agentName !== null && onBackToLead !== undefined ? (
           <button type="button" className="button button--ghost button--small topbar__back" onClick={onBackToLead}>
             <IconChevron className="topbar__back-icon" />
-            Back to the chat
+            Back to chat
           </button>
         ) : null}
         {title.length > 0 ? (
@@ -112,7 +124,7 @@ export function TopBar({
         ) : null}
         {title.length > 0 ? (
           <div className="tabs" role="tablist" aria-label="Session views">
-            {TABS.map((item) => (
+            {tabs.map((item) => (
               <button
                 key={item.id}
                 id={`tab-${item.id}`}
@@ -139,6 +151,25 @@ export function TopBar({
                 {item.id === "changes" && changeCount > 0 ? <span className="tab__count">{changeCount}</span> : null}
               </button>
             ))}
+          </div>
+        ) : null}
+        {title.length > 0 && openIn !== undefined ? (
+          <div className="topbar__open">
+            <MenuButton
+              label="Folder"
+              text="Open in a folder"
+              value={null}
+              choices={folderChoices(null, openIn.recent)}
+              disabled={openIn.disabled}
+              align="right"
+              onPick={(path) => {
+                if (path === OTHER_FOLDER) {
+                  openIn.onBrowse();
+                } else {
+                  openIn.onPick(path);
+                }
+              }}
+            />
           </div>
         ) : null}
       </div>
