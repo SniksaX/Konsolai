@@ -141,6 +141,13 @@ test("flow button: says what it is and what a click does, and tells the new stat
   assert.match(plan, /role="status">Flow: Plan first</);
 });
 
+test("flow button: without a sandbox the default Try first is a plan, and there is nothing to switch", () => {
+  const html = renderToString(<FlowButton {...flow({ noSandbox: true })} />);
+  assert.match(html, /<button[^>]*aria-label="Flow: Plan first\. Try first needs the sandbox"[^>]*disabled=""[^>]*>Plan first</);
+  const set = renderToString(<FlowButton {...flow({ flow: "plan_first", noSandbox: true })} />);
+  assert.match(set, /Click to switch to Try first/);
+});
+
 test("flow button: not there when the flow is unknown", () => {
   assert.equal(renderToString(<FlowButton {...flow({ flow: null })} />), "");
 });
