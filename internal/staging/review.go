@@ -102,6 +102,27 @@ func (b *Box) save(ctx context.Context) {
 	}
 }
 
+// Rest frees the copy in memory while nothing runs. The next command makes a new
+// one.
+func (b *Box) Rest() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.layer != nil {
+		b.saved = nil
+	}
+}
+
+// Recover brings back the files from before the command that a stop ended, when
+// the sandbox did not survive it. The user can then still decide about them.
+func (b *Box) Recover() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.TryFirst && b.stopped && b.layer == nil {
+		_ = b.restore(commandStopped) // Lost says how it went
+	}
+	b.stopped = false
+}
+
 func tooLarge(left []string) string {
 	return fmt.Sprintf("%d that were too large, such as %s", len(left), sandbox.VisibleName(left[0]))
 }
