@@ -202,3 +202,5 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /save | [file] | Write the last answer to a Markdown file |
 | /pdf | [file] | Render the last answer to a PDF |
 | /explain | | Explain the last failed shell command (set PROMPT_COMMAND="history -a") |
+
+`/stats` shows a cost for each model on another machine that has a price, with today's prices. It prices the calls it lists: all calls of your turns in every profile, but not those of scouts, which the Consumption page of the web page includes. Cached tokens are known only for calls that Konsolai stored with an answer.
