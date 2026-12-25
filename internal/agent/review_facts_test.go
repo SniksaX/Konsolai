@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +28,8 @@ func fullProposal() (*carry, proposal) {
 	gone.Deleted = true
 	lock, other := held("package-lock.json", "@@ -1 +1,4 @@\n-a\n+b\n+c\n+d\n+e\n"), held("web/package-lock.json", "@@ -1 +1 @@\n-a\n+b\n")
 	lock.Install, other.Other = true, true
+	page, script := held("client/dist/index.html", "@@ -0,0 +1 @@\n+page\n"), held("client/dist/app.js", "@@ -0,0 +1 @@\n+script\n")
+	page.Existed, script.Existed = false, false
 	pr := proposal{
 		p: sandbox.Preview{
 			Refused: []sandbox.Refusal{{Path: "sock", Reason: "it is a socket"}},
@@ -37,7 +40,8 @@ func fullProposal() (*carry, proposal) {
 			},
 			Mark: "now",
 		},
-		offers:  []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other},
+		offers:  []sandbox.Held{held("slug.js", diff), held("slug.test.mjs", diff), held("long.txt", diff), seen, open, made, link, gone, lock, other, page, script},
+		built:   []sandbox.Built{{Folder: "client/dist", Files: []string{page.Path, script.Path}, Command: "npm run build"}},
 		folders: []sandbox.Entry{{Path: "build", Files: 77}},
 		out:     []sandbox.Refusal{{Path: ".npmrc", Reason: "you did not approve it"}},
 		noOthers: []sandbox.Package{
@@ -96,7 +100,7 @@ func TestReviewHasEveryFact(t *testing.T) {
 		}
 	}
 	// The other way round, the parts of the text did not get lost.
-	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
+	for _, want := range []string{"Nothing was copied: ", "Files:\n", "Build output:\n  client/dist, 2 files, made by npm run build", "Installed by ", "Other parts of", "Left by another", "Not copied: ", "To get the new packages", "Left out: ",
 		"Among them: ", "Not kept in any case:", "Links to other packages", "Commands of this turn", "With network or outside", "and 6 more"} {
 		if !strings.Contains(full.Detail, want) {
 			t.Errorf("no %q in\n%s", want, full.Detail)
@@ -111,6 +115,11 @@ func TestReviewHasEveryFact(t *testing.T) {
 		if wantYes != (f.Approved || f.Hidden != "") && f.Path != ".envrc" {
 			t.Errorf("%+v", f)
 		}
+	}
+	// The files of build output are no changed files, and each one can be opened.
+	if len(r.Built) != 1 || r.Built[0].Files != 2 || !slices.Contains(r.Built[0].Names, "client/dist/app.js") || !strings.Contains(r.BuiltDiff, "+script") ||
+		strings.Contains(full.Diff+full.Title, "client/dist") || slices.ContainsFunc(r.Files, func(f interaction.ReviewFile) bool { return strings.HasPrefix(f.Path, "client/") }) {
+		t.Errorf("built %+v, files %+v\n%s", r.Built, r.Files, full.Diff)
 	}
 	if r.Installs[0].Packages != 35 || r.Installs[0].Lock[0].Added != 4 || !r.Installs[0].Lock[0].Approved || r.Links == "" {
 		t.Errorf("%+v", r.Installs)
