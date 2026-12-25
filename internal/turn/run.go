@@ -2,6 +2,7 @@ package turn
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -26,6 +26,8 @@ import (
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/scout"
+	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/sysctx"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -93,7 +95,20 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
-	r.lastReason = ""
+	r.lastReason, r.lastOutcome = "", ""
+	// The next turn of a session decides about the work that waits to come back.
+	waits := takeHeld(heldKey(cmp.Or(req.SessionID, req.ResumeSession), cwd))
+	wanted := waits != nil && waits.cwd == cwd && (req.BringBack || req.Intent == "" && IsContinue(req.Text))
+	defer func() { waits.release(wanted) }()
+	if req.BringBack {
+		if !wanted {
+			return Result{SessionID: req.SessionID, ExitCode: 1, Reason: "there is nothing to bring back"}
+		}
+		req.Text = waits.text
+	}
+	if wanted {
+		req.held = waits
+	}
 	// WEB-33: say once, at turn start, which configured MCP servers are rooted
 	// outside this session's workspace.
 	r.warnMCPRootsOutside(cwd)
@@ -146,10 +161,12 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if strings.TrimSpace(text) == "" {
 		return Result{ExitCode: 2}
 	}
-	expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
-	if len(atts) > 0 {
-		r.printAttachments(atts)
-		text = expanded
+	if !req.BringBack {
+		expanded, atts := ExpandMentionsWithConfig(ctx, cwd, text, r.Profile.Safety.ExtraSensitivePaths, r.Config)
+		if len(atts) > 0 {
+			r.printAttachments(atts)
+			text = expanded
+		}
 	}
 	req.Text = text
 
@@ -168,7 +185,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// A remote main is resolved by its first real call, after the gate, so a
 	// turn served by local models never probes (or prompts for) the remote
 	// host. Local mains keep the early check.
-	if !r.Profile.ModelRemote(r.Profile.Roles.Main) {
+	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack {
 		if _, err := client.ResolveModel(ctx); err != nil {
 			fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
 			code := 1
@@ -229,8 +246,15 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	routeClient := r.routerClient(ctx)
 	dec, continued := intent.Decision{}, false
-	if !req.FullHistory {
+	switch {
+	case req.held != nil:
+		dec, continued = req.held.dec, true
+		dec.Reason = "held"
+	case !req.FullHistory:
 		dec, continued = r.continueDecision(req.Text)
+	}
+	if !continued && req.Intent == "" && r.lastIntent == "" && IsContinue(req.Text) {
+		dec, continued = storedContinue(ctx, mem, cmp.Or(req.SessionID, req.ResumeSession), req.ReuseUserMessage)
 	}
 	if !(continued && dec.Reason == "continue-cut") {
 		r.answerCut = false
@@ -276,6 +300,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		if req.Intent == "" {
 			dec = r.mcpRouteFloor(ctx, dec, req.Text)
 		}
+	} else if dec.Reason == "held" {
+		// The agent has the messages of that turn, and adds this one to them.
 	} else if dec.Reason == "continue-promise" && r.lastUser != "" {
 		req.Text = r.lastUser
 		r.lastPromise = false
@@ -299,7 +325,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	r.RouterModel = routeClient.ModelID()
-	if r.RouterModel == "" {
+	if r.RouterModel == "" && !req.BringBack {
 		if id, err := routeClient.ResolveModel(ctx); err == nil {
 			r.RouterModel = id
 		}
@@ -339,7 +365,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	win := client.ContextWindow()
 	r.LastWindow = win
-	if ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
+	if req.held == nil && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
 		before := client.EstimatePromptTokens(history, nil)
 		sum, upto, cerr := CompactMessages(ctx, client, history)
 		if cerr != nil && ctx.Err() == nil && r.Sink != nil {
@@ -367,7 +393,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if intent.LooksLikeMemory(req.Text) {
 		dec.NeedsMemory = true
 	}
-	if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory); len(hits) > 0 {
+	if req.held != nil {
+		// Its messages have what was recalled then.
+	} else if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
 		if r.Sink != nil {
 			r.Sink.Emit(event.Notice{Level: event.LevelMuted, Text: fmt.Sprintf("recalled %d memories", len(hits))})
@@ -381,7 +409,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// process that works on a session records its identity on the row, and a
 	// running turn keeps its activity fresh for the startup cleanup.
 	RecordSessionOwner(ctx, mem, sessionID)
-	stopHeartbeat := startSessionHeartbeat(ctx, mem, sessionID)
+	// A stopped turn can still wait for an answer.
+	stopHeartbeat := startSessionHeartbeat(context.WithoutCancel(ctx), mem, sessionID)
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
 	trace := r.beginTrajectory(sessionID)
@@ -396,7 +425,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		tap.msgs = tap.msgs[len(tap.msgs)-20:]
 	}
 	var store agent.Recorder = tap
-	if req.ReuseUserMessage {
+	if req.ReuseUserMessage && !req.BringBack {
 		store = newReuseUserRecorder(tap)
 	}
 	code, answer, ptok, usedMain := r.runProfile(ctx, client, snap, facts, history, store, mem, sessionID, projectID, req, cwd, conf, &dec, routerTime, thinkMode, typed)
@@ -424,17 +453,11 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	if code == 0 && answer != "" && r.Ingest != nil && (dec.Intent == intent.Answer || dec.Intent == intent.Lookup || dec.Intent == intent.Act || dec.Intent == intent.Build) {
-		title := req.Text
-		if utf8.RuneCountInString(title) > 80 {
-			title = string([]rune(title)[:80])
-		}
+		title := session.AutoTitle(req.Text)
 		r.Ingest.EnqueueTurn(projectID, req.Text, answer, sessionID, title, 0)
 	}
 	if mem.Service() == nil && !mem.InMemory() {
-		title := req.Text
-		if utf8.RuneCountInString(title) > 80 {
-			title = string([]rune(title)[:80])
-		}
+		title := session.AutoTitle(req.Text)
 		prev, ok := memory.LoadLast(r.Profile.Name, cwd, 0)
 		if !req.New && ok && prev.Title != "" {
 			title = prev.Title
@@ -450,7 +473,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		})
 	}
 	return Result{
-		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Answer: answer,
+		SessionID: sessionID, Intent: string(dec.Intent), ExitCode: code, Reason: r.lastReason, Outcome: r.lastOutcome, Answer: answer,
 		PromptTokens: ptok, Window: r.LastWindow,
 	}
 }
@@ -605,7 +628,11 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	sg.SetExtraDeny(r.Profile.Safety.ExtraReadDeny, r.Profile.Safety.ExtraCommandDeny)
 	home, _ := os.UserHomeDir()
-	extras := safety.NamedRoots(req.Text, home)
+	request := req.Text
+	if req.held != nil {
+		request = req.held.text
+	}
+	extras := safety.NamedRoots(request, home)
 	if len(extras) > 0 {
 		sg.AllowRoots(extras)
 	}
@@ -631,11 +658,34 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	// use under the OS temp dir, removed when the turn ends.
 	scratch := tools.NewScratch()
 	defer func() { _ = scratch.Remove() }()
+	var afterStop func(bool) (context.Context, bool)
+	if req.AfterStop != nil {
+		afterStop = func(atQuestion bool) (context.Context, bool) {
+			next, ok := req.AfterStop(atQuestion)
+			if ok {
+				ctx = next // for the rest of this function too
+				scouts.SetContext(next)
+			}
+			return next, ok
+		}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
+		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
-		// A lookup keeps nothing, so its box starts empty and ends with it.
-		box := r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
-		defer box.Close()
+		if req.held != nil {
+			box, tryFirst, planWhy = req.held.box, true, ""
+			req.held.used = true
+		} else {
+			// A lookup keeps nothing, so its box starts empty and ends with it.
+			box = r.openBox(ctx, sg, dec.Intent == intent.Lookup, tryFirst)
+		}
+		var work *agent.Held
+		boxHeld := false
+		defer func() {
+			if !boxHeld {
+				box.Close()
+			}
+		}()
 		if tryFirst && box.Off() {
 			tryFirst, planWhy = false, "there is no sandbox"
 		}
@@ -653,7 +703,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		opts := tools.Options{
 			ReadOnlyShell:       dec.Intent == intent.Lookup,
 			DocsTask:            dec.Task == intent.TaskDocs,
-			Request:             req.Text,
+			Request:             request,
 			OnWebFetch:          onWeb,
 			Recall:              onRecall,
 			DisplayLines:        r.Profile.DisplayLines(),
@@ -793,7 +843,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			if board != nil {
 				names = append(names, scout.ToolName)
 			}
-			cfg.Tools = reg.Named(names...)
+			cfg.Tools, cfg.AllTools = reg.Named(names...), reg
 			if board != nil {
 				cfg.Tools = cfg.Tools.Hide(scout.ToolName)
 			}
@@ -834,6 +884,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if tryFirst {
 			tryFirstConfig(&cfg, isGit(root))
 			cfg.CanUndo = mem.Store() != nil
+			// On a page without a history nothing says whose work it is.
+			if cfg.AfterStop = afterStop; afterStop != nil && (sessionID != "" || !req.FullHistory) {
+				cfg.Hold = func(h *agent.Held) { work = h }
+			}
+			if req.held != nil {
+				cfg.Held, cfg.Reopen = req.held.work, req.BringBack
+			}
 		}
 		cfg.Temperature = r.Profile.TemperatureFor(string(dec.Intent))
 		cfg.ToolChoiceMode = r.Profile.ChatToolChoiceFor(r.Profile.Roles.Main)
@@ -852,13 +909,13 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		cfg.Serving = r.servingModel(ctx, client, "main")
 		r.Serving = cfg.Serving
 		cfg.OnToolsOffered = offeredToolsTracer(dec.Intent, cfg.RequirePlan)
-		// A lookup escalates to act once; after that (an answer turn already
-		// escalated to lookup) a mutating command is refused in place.
-		cfg.LookupRefuseInPlace = r.escalated || attempt > 0
 		err = agent.Run(ctx, cfg, sys, req.Text)
-		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) && !r.escalated && attempt == 0 {
+		if dec.Intent == intent.Lookup && errors.Is(err, tools.ErrLookupMutating) {
+			// Once at most, also after a step up from answer: it is no lookup then.
 			r.escalated = true
 			dec.Intent = intent.Act
+			// What the user answered so far.
+			recordFlow(ctx, cfg, *dec, err)
 			r.emitBadge(req, "act", true)
 			// The lookup run already stored the user message; the act rerun
 			// replays the same request without a second row.
@@ -873,7 +930,16 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 		if err == nil && cfg.Plan.Nothing() {
 			err = agent.ErrNothingChanged
 		}
-		recordFlow(ctx, cfg, err)
+		recordFlow(ctx, cfg, *dec, err)
+		if tryFirst {
+			r.lastOutcome = cfg.Stats.Outcome
+		}
+		if work != nil {
+			box.Rest()
+			h := &heldTurn{key: heldKey(sessionID, cwd), box: box, work: work, dec: *dec, text: request, cwd: cwd, until: time.Now().Add(HeldFor)}
+			h.hold()
+			boxHeld = true
+		}
 		if dec.Intent == intent.Build {
 			if lines := diffStatLines(root); len(lines) > 0 && r.Sink != nil {
 				r.Sink.Emit(event.DiffStat{Files: lines})
