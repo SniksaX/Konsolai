@@ -207,6 +207,11 @@ export interface SessionAction {
   readonly description?: string;
   /** v0.8.3: the folder a shell call named; absent for the workspace root. */
   readonly cwd?: string;
+  /** Where a shell command ran; absent when it was not recorded. */
+  readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 export interface FileChange {
@@ -242,6 +247,8 @@ export interface SessionDetail {
   readonly file_changes_more?: boolean;
   /** The session's folder below the project root, when it is not the root. */
   readonly folder?: string;
+  /** The branch or short commit there; null without git, absent when unknown. */
+  readonly branch?: string | null;
   /** R2: more (older) messages exist before this page. */
   readonly has_more?: boolean;
   /** R2: opaque cursor for the next older page (null on the oldest page). */
@@ -605,6 +612,9 @@ export interface ToolFinishedData {
   readonly duration_ns: number;
   /** Where a shell command ran. */
   readonly place?: CommandPlace;
+  /** The lines of exactly this edit; absent when they are not known. */
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 export interface ToolRejectedData {
@@ -1254,6 +1264,8 @@ export interface ConfigModel {
   readonly roles: readonly string[];
   readonly price_in?: number;
   readonly price_out?: number;
+  /** Missing when it is not set: cached tokens then cost price_in. 0 is a price. */
+  readonly price_cached?: number;
   readonly thinking_kwargs?: boolean;
   readonly context?: number;
 }
