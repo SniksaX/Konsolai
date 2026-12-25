@@ -14,20 +14,31 @@ import { UndoDialog } from "../src/components/UndoDialog";
 import { readReview } from "../src/review";
 import type { Decision, Question, SessionDetail } from "../src/types";
 import { UNDO_START, readUndoAnswer } from "../src/undo";
+import type { TurnEnd } from "../src/turnEnd";
 import type { UndoState } from "../src/undo";
 
 const nothing = (): void => undefined;
 
 function page(props: Partial<ChangesViewProps>): string {
   return renderToString(
-    React.createElement(ChangesView, { session: SESSION, onRefresh: nothing, onBackToChat: nothing, onAnswer: nothing, onSend: nothing, onUndo: nothing, ...props } as never),
+    React.createElement(ChangesView, { session: SESSION, onRefresh: nothing, onAnswer: nothing, onSend: nothing, onUndo: nothing, ...props } as never),
   ).replace(/<!--.*?-->/g, "");
 }
 
-/** The labels of the buttons in the bar at the top, with a star at the main one. */
+/** The question or the end of the turn at the bottom. */
+function dock(html: string): string {
+  const at = html.indexOf('<div class="chg-dock">');
+  return at < 0 ? "" : html.slice(at);
+}
+
+/** The labels of the buttons at the bottom, with a star at the main one. */
 function answers(html: string): string[] {
-  const bar = /<section class="chg-bar.*?<\/section>/s.exec(html)?.[0] ?? "";
-  return [...bar.matchAll(/<button type="button" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((match) => `${match[2]}${match[1]!.includes("--primary") ? "*" : ""}`);
+  return [...dock(html).matchAll(/<button type="(?:button|submit)" class="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((match) => `${match[2]}${match[1]!.includes("--primary") ? "*" : ""}`);
+}
+
+/** The left column: the names and what stands beside them. */
+function side(html: string): string {
+  return (/<aside.*?<\/aside>/s.exec(html)?.[0] ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 const SESSION = {
@@ -56,7 +67,7 @@ const REVIEW = {
     {
       command: "npm install left-pad", packages: 7, files: 90, programs: 2,
       folders: [{ path: "node_modules", packages: 7, files: 90, programs: 2, old: 3, replaced: 4, deleted: 5 }],
-      lock: [{ path: "package-lock.json", text: "12 packages are listed", added: 40, removed: 2, approved: true }],
+      lock: [{ path: "package-lock.json", text: "12 packages listed, 2 with an install script", added: 40, removed: 2, approved: true }],
     },
   ],
   parts: [{ why: "it is no package", what: "1 file", names: ["node_modules/.odd"] }],
@@ -104,52 +115,71 @@ function stored(flow: Record<string, unknown> | null, changes: readonly unknown[
   } as unknown as SessionDetail;
 }
 
-test("a waiting question shows the bar, its diffs and every fact", () => {
+test("a waiting question stands at the bottom, and the page above it has every other fact", () => {
   const html = page({ question: ask(), turnActive: true });
-  assert.match(html, /Waiting for your yes/);
-  assert.match(html, /These changes are only in the sealed copy\./);
+  assert.match(dock(html), /<h2>Keep these changes\?<\/h2>.*glyph--ok.*<code>go test \.\/\.\.\.<\/code> passed/s);
   assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Keep all*"]);
-  assert.match(html, /4 changed files · \+2 −2/);
+  assert.equal(/parse\.go|left-pad/.test(dock(html)), false, "the page is the list");
+  assert.equal(side(html), "parse.go +1 −1 parse_test.go +1 &quot;a b.txt&quot; −1 logo.png node_modules 7 packages Left out: a, b and 1 link");
   for (const want of [
     "new, test file", "&quot;a b.txt&quot;", "logo.png", "not shown: it is not text", "The question has no diff of this path.",
-    "npm install left-pad", "which you approved", "Files in node_modules", "Packages there before", "Files replaced", "Files deleted", "package-lock.json", "12 packages are listed, you approved it", "+40",
-    "Among them: 2 links to other packages.", "node_modules/.odd, 1 file (it is no package)", "yarn.lock", "another command left it",
-    "go test ./...", "passed on exactly these files", "0.7 s", "It ran without network.",
-    "2 in the sealed copy, 1 with network that you allowed", "go vet ./...", "exit 1", "after the last change", "make lint", "without these changes",
-    "Tool caches", ".cache/a, .cache/b", "node_modules/gone (its target is missing)", ".env (it can hold secrets)", "1 thing (a socket)", "vendor stays as it is.", "go mod vendor", "Copy the command to get the new packages",
+    "npm install left-pad", "which you approved", "7 packages with 90 files and 2 programs.", "3 packages were there before: 4 files replaced, 5 deleted.",
+    "2 packages run code when they are installed.", "package-lock.json", "12 packages listed, you approved it", "+40",
+    "Among them: 2 links to other packages.", "node_modules/.odd, 1 file (it is no package)", "Left by another command with network, without the diff:", "yarn.lock", "another command left it",
+    "It ran again on exactly these files, 0.7 s.", "It ran without network.", "ok parse",
+    "Left out: 2 tool caches in .cache (a, b).", "node_modules/gone (its target is missing)", ".env (it can hold secrets)", "1 thing (a socket)", "vendor stays as it is.", "go mod vendor", "Copy the command to get the new packages",
   ]) {
     assert.ok(html.includes(want), want);
   }
-  assert.equal(html.includes("ok parse"), false, "the output shows only after a failed check");
-  assert.equal(html.includes("Undo all of it"), false);
-  // The quoted name of the facts and the plain name of the diff are one file.
-  assert.equal((html.match(/data-file=/g) ?? []).length, 4);
+  for (const gone of ["go vet", "make lint", "Refresh", "Open chat", "Fix the parser", "Undo"]) {
+    assert.equal(html.includes(gone), false, gone);
+  }
+  // The quoted name of the facts and the plain name of the diff are one file; the last one is the folder of packages.
+  assert.equal((html.match(/data-file=/g) ?? []).length, 5);
   assert.match(html, />gone<\/span>/);
 });
 
-test("the first five files of a question are open and the rest closed", () => {
-  const diff = Array.from({ length: 7 }, (_, index) => `diff --git a/f${index}.go b/f${index}.go\n--- a/f${index}.go\n+++ b/f${index}.go\n@@ -1 +1 @@\n-a\n+line of ${index}\n`).join("");
+test("files are open until many lines are drawn, and the rest is closed", () => {
+  const rows = Array.from({ length: 390 }, (_, index) => `+row ${index}`).join("\n");
+  const diff = Array.from({ length: 7 }, (_, index) => `diff --git a/f${index}.go b/f${index}.go\n--- a/f${index}.go\n+++ b/f${index}.go\n@@ -0,0 +1,391 @@\n${rows}\n+last of ${index}\n`).join("");
   const html = page({ question: ask(null, { diff }) });
-  assert.equal((html.match(/aria-expanded="true"/g) ?? []).length, 5);
-  assert.equal((html.match(/aria-expanded="false"/g) ?? []).length, 2);
-  assert.match(html, /line of 4/);
-  assert.equal(html.includes("line of 5"), false);
+  assert.equal((html.match(/aria-expanded="true"/g) ?? []).length, 6);
+  assert.equal((html.match(/aria-expanded="false"/g) ?? []).length, 1);
+  assert.match(html, /last of 5/);
+  assert.equal(html.includes("last of 6"), false);
+});
+
+test("packages alone are a list too", () => {
+  const html = page({ question: ask({ ...REVIEW, files: [] }, { diff: undefined }) });
+  assert.match(side(html), /^node_modules 7 packages/);
+  assert.match(html, /7 packages with 90 files/);
 });
 
 test("a failed check is red, shows its last lines and never makes keeping the main answer", () => {
   const review = { ...REVIEW, check: { ...REVIEW.check, result: "failed", text: "FAILED in the sandbox", exit: 1, output: "--- FAIL: TestParse\nexit status 1" } };
   const html = page({ question: ask(review, { choices: [...ask().choices, { label: "Continue", decision: "continue" }] }) });
   assert.match(html, /The check failed\. Keep the changes so far\?/);
-  assert.match(html, /chg-bar--bad/);
+  assert.match(html, /keep-bar--bad/);
   assert.deepEqual(answers(html), ["Keep nothing", "Change something", "Keep anyway", "Go on*"]);
   assert.match(html, /<pre[^>]*aria-label="The last lines it printed">--- FAIL: TestParse\nexit status 1<\/pre>/);
-  assert.match(html, /exit 1, 0\.7 s/);
+  assert.match(html, /on exactly these files, 0\.7 s\. It ended with exit 1\./);
 });
 
 test("a check that did not run says so", () => {
   const { check: _check, ...review } = REVIEW;
   const html = page({ question: ask({ ...review, not_tested: "Nothing was tested: there is no test." }) });
-  assert.match(html, /glyph--warn.*Nothing was tested: there is no test\./s);
+  assert.match(dock(html), /glyph--warn.*Nothing was tested: there is no test\./s);
+  assert.match(dock(page({ question: ask(review) })), /glyph--warn.*Not tested\./s, "also when the server says nothing");
+  // What can look like a check and is none.
+  assert.match(html, /none of them is a check:.*make lint.*exit 0/s);
+});
+
+test("what weakens the check stands beside it, also when the command needs a line of its own", () => {
+  const check = { ...REVIEW.check, again: false, why: "you skipped it", result: "unclear", text: "in the sandbox, during the work, exit 0", command: "npm test # passed: ok" };
+  const html = page({ question: ask({ ...REVIEW, check }) });
+  assert.match(dock(html), /The check was not run again: you skipped it.*Result: in the sandbox, during the work, exit 0.*It ran without network\./s);
+  assert.equal(dock(html).includes("passed: ok"), false);
+  assert.match(html, /<pre class="chg-output">npm test # passed: ok<\/pre>/);
 });
 
 test("a conflict names the files and offers no keep", () => {
@@ -157,7 +187,7 @@ test("a conflict names the files and offers no keep", () => {
   assert.match(html, /Your project changed too, so nothing can be copied/);
   assert.match(html, /These also changed in your project:/);
   assert.match(html, /parse\.go: it changed/);
-  assert.match(html, /Nothing was copied: the disk is full/);
+  assert.match(dock(html), /Nothing was copied: the disk is full/);
   assert.deepEqual(answers(html), ["Keep nothing", "Change something*"]);
 });
 
@@ -177,12 +207,12 @@ test("a question about groups names them and points to the chat for a part of th
   assert.match(html, /Keep 2 groups\?/);
   assert.match(html, /dist \(4 files\)/);
   assert.match(html, /To keep only some of them, answer in the chat\./);
-  assert.deepEqual(answers(html), ["Open chat", "Keep nothing", "Keep all*"]);
+  assert.deepEqual(answers(html), ["Keep nothing", "Keep all*"]);
 });
 
 test("nothing can be pressed twice while an answer is on its way", () => {
   const html = page({ question: ask(), answering: true });
-  const bar = /<section class="chg-bar.*?<\/section>/s.exec(html)?.[0] ?? "";
+  const bar = dock(html);
   assert.match(bar, /aria-busy="true"/);
   assert.equal((bar.match(/<button/g) ?? []).length, 3);
   assert.equal((bar.match(/disabled=""/g) ?? []).length, 3);
@@ -192,90 +222,92 @@ test("the text for Change something is the draft of the card in the chat", () =>
   keepReviewDraft("q-draft", { typing: true, text: "use a map" });
   const html = page({ question: ask(REVIEW, { question_id: "q-draft" }) });
   assert.match(html, /<textarea[^>]*maxLength="4000"[^>]*>use a map<\/textarea>/);
-  assert.match(html, />Send</);
-  assert.match(html, />Back</);
+  assert.match(html, /placeholder="What should change\? It goes on in the same sealed copy\."/);
+  assert.deepEqual(answers(html), ["Back", "Send*"]);
   keepReviewDraft("q-draft", { typing: false, text: "" });
 });
 
 test("a question of another kind, or no way to answer, does not pretend", () => {
-  assert.equal(page({ question: ask(REVIEW, { kind: "host_command" }) }).includes("Waiting for your yes"), false);
+  assert.equal(page({ question: ask(REVIEW, { kind: "host_command" }) }).includes("chg-dock"), false);
   const html = page({ question: ask(), onAnswer: undefined });
   assert.match(html, /Answer this question in the chat\./);
-  assert.deepEqual(answers(html), ["Open chat"]);
+  assert.deepEqual(answers(html), []);
 });
 
 test("earlier changes stay reachable while a question waits, also when they cannot be loaded", () => {
   const html = page({ question: ask(), session: stored(null) });
   assert.match(html, /recorded in this session/);
   assert.match(html, /earlier\.go/);
-  assert.match(page({ question: ask(), loading: true }), /Waiting for your yes.*Loading changes/s);
+  assert.match(page({ question: ask(), loading: true }), /Loading changes.*Keep these changes\?/s);
   const failed = page({ question: ask(), error: "load failed" });
-  assert.match(failed, /Waiting for your yes.*load failed.*Retry/s);
+  assert.match(failed, /load failed.*Retry.*Keep these changes\?/s);
 });
 
-test("kept changes can be undone, and older ones stand apart", () => {
-  const html = page({ session: stored({ flow: "try_first", outcome: "kept", kept: 1 }) });
-  assert.match(html, /Kept in your project/);
-  assert.deepEqual(answers(html), ["Undo all of it"]);
+const KEPT: TurnEnd = { kind: "kept", text: "Kept in your project", commit: true, undo: true };
+
+test("after the answer the same place has one line, and older changes stand apart", () => {
+  const flow = { flow: "try_first", outcome: "kept", kept: 1 };
+  const html = page({ session: stored(flow), end: KEPT, onCommit: nothing });
+  assert.match(dock(html), /Kept in your project/);
+  assert.deepEqual(answers(html), ["Undo", "Commit"]);
   assert.match(html, /Files, last turn.*last\.go.*Files, earlier turns.*earlier\.go/s);
-  assert.match(html, /2 changed files · \+2 −2/);
   assert.match(html, /secret of the diff/, "the changes of the last turn start open");
   assert.match(html, /aria-expanded="false"[^>]*>(?:(?!aria-expanded).)*earlier\.go/s, "older changes start closed");
-  for (const block of ["Installed", "Last check", "Stayed out of your project"]) {
-    assert.equal(html.includes(block), false, `${block} is not known after a reload`);
-  }
-  assert.deepEqual(answers(page({ session: stored({ flow: "plan_first", outcome: "finished" }) })), ["Undo all of it"]);
-  assert.deepEqual(answers(page({ session: stored({ flow: "try_first", outcome: "kept", kept: 1 }), onUndo: undefined })), []);
+  assert.deepEqual(answers(page({ session: stored(flow), end: KEPT, onUndo: undefined })), []);
+  assert.deepEqual(answers(page({ session: stored(flow), end: KEPT, onCommit: nothing, turnActive: true })), [], "nothing is undone while a turn runs");
+  assert.match(dock(page({ session: stored(flow), end: { ...KEPT, kind: "undone", text: "Undone.", undo: false, commit: false }, undoNote: "b.go stays" })), /Undone\..*b\.go stays/s);
+  assert.equal(dock(page({ question: ask(), end: KEPT })).includes("Kept in your project"), false, "a question comes first");
 });
 
-test("a yes in this page shows what was kept, with the facts of the question", () => {
+test("the last turn that changed files comes first, also when a later one changed none", () => {
+  const html = page({ session: stored(null, STORED.slice(0, 1)) });
+  assert.match(html, /aria-expanded="true"[^>]*>(?:(?!aria-expanded).)*earlier\.go/s);
+  assert.equal(html.includes("last turn"), false);
+  assert.equal(html.includes("chg-dock"), false);
+});
+
+test("a yes in this page shows what was kept, with the facts about the packages", () => {
   const reviewed = { question: ask(), decision: "approve" as const };
-  const html = page({ reviewed, kept: { size: ["4 files", "7 packages"], commit: true, undo: true } });
-  assert.match(html, /Kept in your project/);
-  assert.match(html, /4 files and 7 packages\./);
-  for (const block of ["Installed", "Last check", "Stayed out of your project", "parse.go"]) {
-    assert.ok(html.includes(block), block);
+  const html = page({ reviewed, end: KEPT, kept: { size: ["4 files", "7 packages"], commit: true, undo: true } });
+  for (const want of ["parse.go", "7 packages with 90 files", "go mod vendor", ".env (it can hold secrets)"]) {
+    assert.ok(html.includes(want), want);
   }
-  assert.match(page({ reviewed, turnActive: true }), /<button[^>]*disabled=""[^>]*>Undo all of it</);
-  assert.match(page({ reviewed, turnActive: true }), /Undo is possible when the turn has ended/);
+  assert.equal(html.includes("The check"), false, "the check was about the yes");
+});
+
+test("packages come after the files, and a folder that the facts describe is one row", () => {
+  const change = (seq: number, path: string, more: object = {}): object => ({ seq, path, existed: false, before_hash: "", after_hash: "a", diff: "@@ -0,0 +1 @@\n+x\n", added: 1, removed: 0, is_new: true, is_deleted: false, ...more });
+  const session = { ...SESSION, file_changes: [change(2, "package-lock.json"), change(3, "node_modules", { diff: "", file_count: 246 }), change(4, "slug.js")] } as unknown as SessionDetail;
+  const names = (html: string): string[] => ["slug.js", "package-lock.json", "node_modules"].filter((name) => html.includes(name)).sort((a, b) => html.indexOf(a) - html.indexOf(b));
+  assert.deepEqual(names(side(page({ session }))), ["slug.js", "package-lock.json", "node_modules"]);
+  const review = readReview({ ...REVIEW, installs: [{ command: "npm install", packages: 35, files: 246, programs: 0, folders: [{ path: "node_modules", packages: 35, files: 246, programs: 0 }], lock: [] }] });
+  const question = { question_id: "q", kind: "keep_files", title: "Keep?", detail: "", choices: [{ label: "Yes", decision: "approve" }], review } as unknown as Question;
+  const kept = side(page({ session, reviewed: { question, decision: "approve" }, kept: { files: ["slug.js"] } } as never));
+  assert.equal(kept.split("node_modules").length - 1, 1, kept);
+  assert.match(kept, /35 packages/);
 });
 
 test("after a no the diffs stay under their heading, and nothing claims to be installed", () => {
-  const html = page({ reviewed: { question: ask(), decision: "reject" } });
-  assert.match(html, /Not in your project/);
+  const html = page({ reviewed: { question: ask(), decision: "reject" }, end: { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false } });
+  assert.match(dock(html), /Nothing was kept\. The project is unchanged\./);
   assert.match(html, /last turn, not in your project/);
   assert.match(html, /parse_test\.go/);
-  assert.match(html, /Last check/);
-  assert.equal(html.includes("Undo all of it") || html.includes(">Installed<"), false);
-});
-
-test("after a reload a no, a stop and an undo are one sentence", () => {
-  const before = STORED.slice(0, 1);
-  for (const [flow, want] of [
-    [{ flow: "try_first", outcome: "dropped", kept: 0 }, /None of the changes of the last turn was kept/],
-    [{ flow: "try_first", outcome: "stopped", kept: 0 }, /The last turn stopped/],
-    [{ flow: "try_first", outcome: "kept", kept: 2, undone: true }, /were taken back/],
-  ] as const) {
-    const html = page({ session: stored(flow, before) });
-    assert.match(html, /Not in your project/);
-    assert.match(html, want);
-    assert.match(html, /earlier\.go/);
-    assert.equal(html.includes("Undo all of it"), false);
-  }
+  assert.equal(/Undo|node_modules|Left out/.test(html), false);
 });
 
 test("live changes show at once, without a word about an earlier turn", () => {
   const live = [{ path: "now.go", isNew: true, isDeleted: false, linesAdded: 3, linesRemoved: 0, diff: "+x", truncated: false, originalBytes: null }];
   const html = page({ session: stored({ flow: "try_first", outcome: "kept", kept: 1 }), liveChanges: live, streaming: true, turnActive: true });
   assert.match(html, /now\.go/);
-  assert.equal((html.match(/tag--live/g) ?? []).length, 2);
-  assert.equal(html.includes("chg-bar"), false);
+  assert.match(html, /Files, this turn.*now\.go.*Files, earlier turns.*last\.go/s);
+  assert.equal((html.match(/tag--live/g) ?? []).length, 1);
+  assert.equal(html.includes("chg-dock"), false);
 });
 
 test("an empty session says so", () => {
   const html = page({});
   assert.match(html, /No file changes recorded for this session/);
-  assert.equal(html.includes("chg-bar"), false);
+  assert.equal(html.includes("chg-dock") || html.includes("<button"), false);
 });
 
 test("a diff has two columns of numbers and the sign once", () => {
