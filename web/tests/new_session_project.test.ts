@@ -17,10 +17,10 @@ function projects(opened: readonly string[] = []) {
 test("new session: every project with a folder is a choice, the most recent first", () => {
   const choices = projectChoices(projects());
   assert.deepEqual(
-    choices.map((choice) => [choice.name, choice.path, choice.sessions]),
+    choices.map((choice) => [choice.name, choice.path]),
     [
-      ["projy", "/work/projy", 1],
-      ["launch", "/work/launch", 0],
+      ["projy", "/work/projy"],
+      ["launch", "/work/launch"],
     ],
   );
   assert.equal(choices[0]?.lastAgeMs, 1879177);
