@@ -32,6 +32,7 @@ type statusRow struct {
 	Remote    bool   `json:"remote"`
 	Status    string `json:"status"`
 	CheckedAt string `json:"checked_at"`
+	Vision    bool   `json:"vision"`
 }
 
 // statusSource is the server-owned cache behind GET /api/status: one entry per
@@ -76,7 +77,9 @@ func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, model
 	}
 	rows := make([]statusRow, 0, len(models))
 	for _, m := range models {
-		rows = append(rows, src.view(m.Name, m.Model, m.Remote))
+		row := src.view(m.Name, m.Model, m.Remote)
+		row.Vision = m.Vision
+		rows = append(rows, row)
 	}
 	body := map[string]any{"models": rows}
 	add(body)
