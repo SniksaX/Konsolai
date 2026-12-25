@@ -115,7 +115,7 @@ func (i *Interactor) Ask(ctx context.Context, q interaction.Question) (interacti
 // and lets the policy map cancellation.
 func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	switch q.Kind {
-	case interaction.SensitiveWrite, interaction.RunWrittenFile, interaction.HostCommand:
+	case interaction.SensitiveWrite, interaction.RunWrittenFile, interaction.HostCommand, interaction.StartApp:
 		i.forgetTyped() // no setting answers these, and no old key either
 	}
 	if p := i.prompter(); Look() {
@@ -165,7 +165,13 @@ func (i *Interactor) askRaw(ctx context.Context, q interaction.Question) (intera
 			return interaction.Answer{}, err
 		}
 		return planAnswer(d), nil
-	case interaction.KeepFiles:
+	case interaction.StartApp:
+		d, _, err := i.prompter().promptWith(q.Kind, q.Title, q.Detail, false)
+		if err != nil {
+			return interaction.Answer{}, err
+		}
+		return planAnswer(d), nil
+	case interaction.KeepFiles, interaction.ShowPlan:
 		return i.askKeepFiles(ctx, q)
 	default:
 		return interaction.Answer{}, fmt.Errorf("ui: interactor: unknown question kind %v", q.Kind)
@@ -386,7 +392,7 @@ const (
 )
 
 // askKeepFiles reads y, n or group numbers. Three unreadable answers keep
-// nothing.
+// nothing. A question without groups goes to askReview.
 func (i *Interactor) askKeepFiles(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
 	out := i.opts.Err
 	if Look() {
@@ -538,9 +544,10 @@ func (i *Interactor) askPlan(summary, preview string, forced bool) (Decision, st
 
 // AskRemote answers the remote-model question as a bool for the config hook.
 // A cancelled prompt reports context.Canceled so the gate keeps its "got no
-// answer" behaviour; a plain no is (false, nil).
-func (i *Interactor) AskRemote(ctx context.Context, host string) (bool, error) {
-	ans, err := i.Ask(ctx, interaction.RemoteConfirmQuestion(host))
+// answer" behaviour; a plain no is (false, nil). pictures says that the turn may
+// send some.
+func (i *Interactor) AskRemote(ctx context.Context, host string, pictures bool) (bool, error) {
+	ans, err := i.Ask(ctx, interaction.RemoteQuestion(host, pictures))
 	if err != nil {
 		return false, err
 	}
