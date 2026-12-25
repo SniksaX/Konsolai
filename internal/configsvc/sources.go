@@ -35,10 +35,14 @@ func (s *Service) Sources() (map[string]string, error) {
 		return nil, err
 	}
 	for _, k := range config.Keys() {
+		path := k.Path
+		if path == "agents.mode" && !hasLeaf(profileNode, path) && !hasLeaf(defaults, path) {
+			path = "agents.enabled" // the old key decides then
+		}
 		switch {
-		case profileNode != nil && hasLeaf(profileNode, k.Path):
+		case profileNode != nil && hasLeaf(profileNode, path):
 			out[k.Path] = "profile"
-		case defaults != nil && hasLeaf(defaults, k.Path):
+		case defaults != nil && hasLeaf(defaults, path):
 			out[k.Path] = "file"
 		default:
 			out[k.Path] = "default"
