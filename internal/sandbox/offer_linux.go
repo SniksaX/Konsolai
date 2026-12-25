@@ -59,6 +59,9 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 	if err := sorted.place(ctx, files, all, count); err != nil {
 		return p, err
 	}
+	if err := l.builtFolders(ctx, all, sorted.without(nil)); err != nil {
+		return p, err
+	}
 	p.Packages = sorted.Packages
 	git := map[string]bool{}
 	used := 0
