@@ -117,13 +117,13 @@ test("v0.8.3 a failed step opens itself and the turn header offers Jump to error
   assert.doesNotMatch(clean, /Jump to error/);
 });
 
-test("v0.8.3 a command row has the status dot, folder chip, command with Copy, exit code and duration", () => {
+test("v0.8.3 a command row has the status mark, folder chip, command with Copy, exit code and duration", () => {
   const html = workHTML(
     session([
       action(4, "run_shell", { target: "npm test", command: "npm test", exit_code: 0, duration_ms: 1500, args: { command: "npm test", cwd: "web" }, cwd: "web" }),
     ]),
   );
-  assert.match(html, /class="work-row__dot work-row__dot--ok"/);
+  assert.match(html, /<svg class="glyph glyph--ok"[^>]*role="img" aria-label="done"/);
   assert.match(html, /class="work-row__cwd" title="Ran in web">.*web<\/span>/);
   assert.match(html, /<code class="work-row__command"><span class="work-row__target">npm test<\/span><\/code>/);
   assert.match(html, /aria-label="Copy command"/);
