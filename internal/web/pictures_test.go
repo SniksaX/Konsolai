@@ -148,7 +148,8 @@ func TestTurnWithPictures(t *testing.T) {
 	data := testPicture(t, 4, 3)
 	encoded := base64.StdEncoding.EncodeToString(data)
 
-	status, raw := p.postPictures(`{"text":"what is this"}`, upload{"shot.png", data}, upload{"again.png", data})
+	// Without what the second file says besides the pixels, both are the same.
+	status, raw := p.postPictures(`{"text":"what is this"}`, upload{"shot.png", data}, upload{"again.png", append(bytes.Clone(data), "taken at home"...)})
 	if status != http.StatusCreated {
 		t.Fatalf("%d %s", status, raw)
 	}
