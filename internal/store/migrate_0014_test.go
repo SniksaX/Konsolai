@@ -19,10 +19,7 @@ func TestMigration0014AddsTrajectoryDetail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := s.CreateSession(ctx, NewSession{Profile: "p", ProjectID: &pid, CWD: "/work/app", Mode: "answer", Title: "keep me"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := oldSession(t, s, NewSession{Profile: "p", ProjectID: &pid, CWD: "/work/app", Mode: "answer", Title: "keep me"})
 	seq, err := s.NextSeq(ctx, id)
 	if err != nil {
 		t.Fatal(err)
