@@ -8,6 +8,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/tools"
+	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
 func hasProposePlan(msg llm.Message) bool {
@@ -62,6 +63,30 @@ func mutatingSpecs(specs []llm.ToolSpec, reg *tools.Registry) []llm.ToolSpec {
 		}
 	}
 	return out
+}
+
+// writesElsewhere reports a tool that changes something and that all has, for a
+// mode that does not offer it.
+func writesElsewhere(all *tools.Registry, name string) bool {
+	if all == nil {
+		return false
+	}
+	t, ok := all.Get(name)
+	switch name {
+	case "write_file", "edit_file", "export_doc", "remember":
+		return ok
+	}
+	return mcpBackedSpec(all, name) && !tools.IsReadOnlyTool(t)
+}
+
+// lookupStepsUp ends a lookup at an attempt to change something. The caller
+// reruns the turn as act. The page shows no refused row for it; the trace still
+// names the call and the reason.
+func lookupStepsUp(state *runState, call llm.ToolCall) error {
+	trace.Log(trace.LevelWarn, "tool", "rejected", "name", call.Function.Name, "call_id", call.ID,
+		"reason", tools.ErrLookupMutating.Error()+"; the turn continues as act")
+	state.skipSummary = true
+	return tools.ErrLookupMutating
 }
 
 // mcpBackedSpec reports whether the named tool calls an MCP server.
