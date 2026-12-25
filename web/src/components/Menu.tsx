@@ -219,3 +219,48 @@ export function MenuSwitch({
     </button>
   );
 }
+
+/** MenuOptions is one entry with a few short choices next to each other; the menu stays open. */
+export function MenuOptions<T extends string>({
+  name,
+  note,
+  value,
+  choices,
+  disabled = false,
+  onPick,
+}: {
+  readonly name: string;
+  readonly note: string;
+  readonly value: T;
+  readonly choices: readonly MenuChoice<T>[];
+  readonly disabled?: boolean;
+  readonly onPick: (value: T) => void;
+}): React.ReactElement {
+  return (
+    <div className="menu__options" role="group" aria-label={name}>
+      <span className="menu__words">
+        <span className="menu__name">{name}</span> <span className="menu__note">{note}</span>
+      </span>
+      <span className="menu__row">
+        {choices.map((choice) => (
+          <button
+            key={choice.value}
+            type="button"
+            role="menuitemradio"
+            tabIndex={-1}
+            className="menu__option"
+            aria-checked={choice.value === value}
+            aria-disabled={disabled ? true : undefined}
+            onClick={() => {
+              if (!disabled && choice.value !== value) {
+                onPick(choice.value);
+              }
+            }}
+          >
+            {choice.name}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
+}
