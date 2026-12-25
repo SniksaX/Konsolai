@@ -169,6 +169,24 @@
   list-style: none;
 }
 
+/* "Show all" under the chats, in line with their titles. */
+.sb-more {
+  height: 28px;
+  margin-top: 2px;
+  padding: 0 8px 0 30px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sb-more:hover {
+  color: var(--text);
+}
+
 .sb-empty,
 .sb-note {
   margin: 0;
