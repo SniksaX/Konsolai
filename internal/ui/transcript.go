@@ -896,8 +896,8 @@ func (s *EventSink) trStats(ev event.StatsReady) {
 	if n := st.PromptTokens + st.CompletionTokens; n > 0 {
 		parts = append(parts, shortCount(n)+" tokens")
 	}
-	if cost, ok := eventTurnCost(st); ok {
-		parts = append(parts, eventUSD(cost))
+	if cost, ok := st.Cost(); ok {
+		parts = append(parts, event.FormatUSD(cost))
 	}
 	if len(parts) == 0 {
 		return
