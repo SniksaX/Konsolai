@@ -383,6 +383,9 @@ func run() int {
 	runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
 		return withServiceHint(interactor, isRepl), func() {}, nil
 	}
+	if !isRepl {
+		runner.AskRemote = interactor.Ask
+	}
 	runner.ToolBusy = ui.ToolBusy
 	runner.ToolQuiet = func(label string, silence time.Duration) tools.QuietSink { return ui.ToolQuiet(label, silence) }
 	// One corestate runtime per process: the remote decision, the MCP private
