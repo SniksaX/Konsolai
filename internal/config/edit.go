@@ -33,11 +33,19 @@ func SetFileKey(path, keyPath, value string, remove bool) error {
 	if err := putDotted(defaults, keyPath, value, remove); err != nil {
 		return err
 	}
+	// Without agents.mode the old key would decide, so it goes too.
+	both := remove && keyPath == "agents.mode"
+	if both {
+		_ = putDotted(defaults, oldAgentsEnabled.Path, "", true)
+	}
 	if profiles := mapValue(root, "profiles"); profiles != nil && profiles.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(profiles.Content); i += 2 {
 			node := profiles.Content[i+1]
 			if node == nil || node.Kind != yaml.MappingNode {
 				continue
+			}
+			if both {
+				_ = putDotted(node, oldAgentsEnabled.Path, "", true)
 			}
 			if !hasDotted(node, keyPath) {
 				continue
