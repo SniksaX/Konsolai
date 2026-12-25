@@ -124,6 +124,7 @@ func TestSetTreeEnumsMatchAllowed(t *testing.T) {
 		"llm.reasoning_effort": {"reasoning"},
 		"llm.sticky_slots":     {"sticky_slots"},
 		"safety.sandbox":       {"sandbox"},
+		"tools.web.search":     {"web", "search"},
 	}
 	for _, k := range config.Keys() {
 		if len(k.Allowed) == 0 {
