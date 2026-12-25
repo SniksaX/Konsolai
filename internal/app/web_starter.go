@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -94,6 +95,9 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 	base := newWebRunner(o)
 	start := func(ctx context.Context, req web.TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result {
 		runner := newWebRunner(o)
+		// The turn gets a new context when it goes on after a stop.
+		var live atomic.Pointer[context.Context]
+		live.Store(&ctx)
 		if o.SetAsk != nil {
 			recordAsk(o.SetAsk, req.TurnID, ask)
 			defer recordAsk(o.SetAsk, req.TurnID, nil)
@@ -106,7 +110,7 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			runner.Err = capture
 		}
 		runner.OpenConfirm = func(bool) (agent.Confirmer, func(), error) {
-			return webConfirmer{ctx: ctx, ask: ask}, func() {}, nil
+			return webConfirmer{ctx: func() context.Context { return *live.Load() }, ask: ask}, func() {}, nil
 		}
 		if o.MCPRuntime != nil {
 			// A private MCP server's results must reach the remote main model
@@ -163,6 +167,16 @@ func newWebStarter(o WebStarterOptions) (*turn.Runner, web.StartTurn) {
 			// The regenerate route replays the stored user row; the core must not
 			// append a second one.
 			ReuseUserMessage: req.ReuseUserMessage,
+			BringBack:        req.BringBack,
+		}
+		if req.AfterStop != nil {
+			req2.AfterStop = func(atQuestion bool) (context.Context, bool) {
+				next, ok := req.AfterStop(atQuestion)
+				if ok {
+					live.Store(&next)
+				}
+				return next, ok
+			}
 		}
 		if req.SessionID != "" {
 			req2.SessionID = req.SessionID
@@ -235,7 +249,7 @@ func MCPPrivatePrompt(ask interaction.Interactor) func(server string) (bool, err
 // webConfirmer adapts the neutral question seam to agent.Confirmer; the
 // interaction.Policy already applied approve-all and the never-auto rules.
 type webConfirmer struct {
-	ctx context.Context
+	ctx func() context.Context
 	ask interaction.Interactor
 }
 
@@ -288,7 +302,7 @@ func (w webConfirmer) WatchCheck(ctx context.Context, command string) bool {
 // AskClarification asks the model's clarifying question on the page. The page
 // policy never auto-answers it; Stop (or the widget's cancel) ends the turn.
 func (w webConfirmer) AskClarification(question string, options []string) (agent.ClarifyAnswer, error) {
-	return agent.AskClarificationVia(w.ctx, w.ask, question, options)
+	return agent.AskClarificationVia(w.ctx(), w.ask, question, options)
 }
 
 // ConfirmServiceHint asks the page's ONE local-service question for a failed
@@ -299,7 +313,7 @@ func (w webConfirmer) ConfirmServiceHint(cmd, hostPort string) (agent.ServiceHin
 	if w.ask == nil {
 		return agent.ServiceHintContinue, nil
 	}
-	ans, err := w.ask.Ask(w.ctx, ServiceHintQuestion(cmd, hostPort))
+	ans, err := w.ask.Ask(w.ctx(), ServiceHintQuestion(cmd, hostPort))
 	if err != nil {
 		return agent.ServiceHintContinue, err
 	}
@@ -317,7 +331,7 @@ func (w webConfirmer) askQuestion(q interaction.Question) (interaction.Decision,
 	if w.ask == nil {
 		return interaction.Reject, "", nil
 	}
-	ans, err := w.ask.Ask(w.ctx, q)
+	ans, err := w.ask.Ask(w.ctx(), q)
 	if err != nil {
 		return interaction.Cancelled, "", err
 	}
