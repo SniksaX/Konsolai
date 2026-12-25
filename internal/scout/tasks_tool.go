@@ -19,9 +19,13 @@ const (
 	WaitToolName  = "agent_wait"
 )
 
-const spawnDescription = "Hand one task to a read-only agent and return at once with its task and agent id. " +
-	"Use it for broad independent lookups (three or more unrelated areas) so the agents work while you continue. " +
-	"A single narrow lookup stays one agent or your own read. Give a short name, the effort preset, a brief " +
+// UseRule says when scouts are worth it. It is in the descriptions of the tools
+// that start scouts and in the prompt of a turn that offers them.
+const UseRule = "Use scouts when you need to find something in several places of a project you do not know yet: 2 to 4 narrow questions at once. " +
+	"Do not use them for a file you can name or for one search."
+
+const spawnDescription = "Start one scout, a read-only agent that answers one question while you go on. The call returns at once with its task and agent id. " +
+	UseRule + " Call this once for each question. Give a short name, the effort preset, a brief " +
 	"(what to find and why), optional targets (paths/areas), optional depends_on task ids, optional acceptance " +
 	"criteria, and continue with an existing agent id to send it a follow-up. Agents cannot change files or run " +
 	"changing commands."
@@ -102,7 +106,7 @@ func (a *spawnAction) Run(ctx context.Context) (tools.Result, error) {
 	if err != nil {
 		return tools.Result{Output: "error: " + err.Error(), IsError: true}, nil
 	}
-	return tools.Result{Output: fmt.Sprintf("spawned %s agent %s (pending in the task board); continue your own work, then call agent_wait", task.Key, task.Agent)}, nil
+	return tools.Result{Output: fmt.Sprintf("spawned %s agent %s (pending in the task board); continue your own work, then call agent_wait", task.Key, task.Agent) + a.tool.Board.cfg.Base.waitingNote(ctx)}, nil
 }
 
 // WaitTool is the lead's agent_wait tool.
@@ -150,7 +154,7 @@ func (a *waitAction) Run(ctx context.Context) (tools.Result, error) {
 		timeout = 120
 	}
 	output := a.tool.Board.Wait(ctx, a.args.Tasks, time.Duration(timeout)*time.Second)
-	return tools.Result{Output: output}, nil
+	return tools.Result{Output: output + a.tool.Board.cfg.Base.waitingNote(ctx)}, nil
 }
 
 // FinishTool wraps the finish action: a lead may not finish while spawned
