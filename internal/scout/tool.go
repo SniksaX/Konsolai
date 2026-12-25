@@ -219,7 +219,7 @@ func (s *scoutTool) Prepare(raw string) (tools.Action, error) {
 		Tasks []string `json:"tasks"`
 	}
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
-		return nil, fmt.Errorf("scout: decode arguments: %w", err)
+		return nil, fmt.Errorf("sub-agents: decode arguments: %w", err)
 	}
 	var tasks []string
 	for _, task := range args.Tasks {
@@ -228,7 +228,7 @@ func (s *scoutTool) Prepare(raw string) (tools.Action, error) {
 		}
 	}
 	if len(tasks) == 0 {
-		return nil, fmt.Errorf("scout: give at least one task")
+		return nil, fmt.Errorf("sub-agents: give at least one task")
 	}
 	return &scoutAction{turn: s.turn, tasks: tasks}, nil
 }
@@ -240,9 +240,9 @@ type scoutAction struct {
 
 func (a *scoutAction) Summary() string {
 	if len(a.tasks) == 1 {
-		return "scout: " + a.tasks[0]
+		return "sub-agent: " + a.tasks[0]
 	}
-	return fmt.Sprintf("scout: %d tasks", len(a.tasks))
+	return fmt.Sprintf("sub-agents: %d tasks", len(a.tasks))
 }
 
 func (a *scoutAction) Preview() string        { return strings.Join(a.tasks, "\n") }
@@ -257,7 +257,7 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 	}
 	ids := a.turn.reserve(len(a.tasks))
 	if len(ids) == 0 {
-		return tools.Result{Output: fmt.Sprintf("error: scout limit reached (%d scouts per turn); continue without scouts", a.turn.max), IsError: true}, nil
+		return tools.Result{Output: fmt.Sprintf("error: sub-agent limit reached (%d sub-agents per turn); continue without them", a.turn.max), IsError: true}, nil
 	}
 	callID := tools.CallIDFrom(ctx)
 	results := make([]Result, len(ids))
@@ -298,28 +298,31 @@ func (a *scoutAction) Run(ctx context.Context) (tools.Result, error) {
 		b.WriteString("\n")
 	}
 	if skipped := len(a.tasks) - len(ids); skipped > 0 {
-		fmt.Fprintf(&b, "not started: %d task(s) over the limit of %d scouts per turn\n", skipped, a.turn.max)
+		fmt.Fprintf(&b, "not started: %d task(s) over the limit of %d sub-agents per turn\n", skipped, a.turn.max)
 	}
 	b.WriteString(FenceRule)
 	b.WriteString(a.turn.base.waitingNote(ctx))
-	return tools.Result{Output: b.String(), IsError: failed == len(results), Meta: resultLine(results, len(a.tasks)-len(ids))}, nil
+	return tools.Result{Output: b.String(), IsError: failed == len(results), Meta: resultLine(results, len(a.tasks)-len(ids), a.turn.base.Why)}, nil
 }
 
 // resultLine is the display line of one scout call (the terminal row, the
 // stored action meta): each scout and its status. The model reads Output,
 // with the fence, and never this line.
-func resultLine(results []Result, skipped int) string {
+func resultLine(results []Result, skipped int, why string) string {
 	parts := make([]string, 0, len(results))
 	for _, r := range results {
 		parts = append(parts, r.ID+" "+r.Status)
 	}
-	noun := "scouts"
+	noun := "sub-agents"
 	if len(results) == 1 {
-		noun = "scout"
+		noun = "sub-agent"
 	}
 	line := fmt.Sprintf("%d %s: %s", len(results), noun, strings.Join(parts, ", "))
 	if skipped > 0 {
 		line += fmt.Sprintf("; %d not started", skipped)
+	}
+	if why != "" {
+		line += " (" + why + ")"
 	}
 	return line
 }
@@ -328,9 +331,9 @@ func resultLine(results []Result, skipped int) string {
 func (a *scoutAction) runOne(ctx context.Context, cfg Config) Result {
 	client, err := a.turn.newClient()
 	if err != nil || client == nil {
-		msg := "scout: no model client"
+		msg := "sub-agent: no model client"
 		if err != nil {
-			msg = "scout: " + redact.String(err.Error())
+			msg = "sub-agent: " + redact.String(err.Error())
 		}
 		r := Run(ctx, Config{ID: cfg.ID, Names: cfg.Names, Effort: cfg.Effort, CallID: cfg.CallID, Task: cfg.Task, Model: cfg.Model, Sink: cfg.Sink, Depth: cfg.Depth, Now: cfg.Now})
 		r.Err = msg
