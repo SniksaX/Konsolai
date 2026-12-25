@@ -192,6 +192,7 @@ export function readReview(value: unknown): Review | null {
     ...(check !== null ? { check } : {}),
     ...filled({
       stopped: text(value["stopped"]),
+      by_user: value["by_user"] === true,
       problem: text(value["problem"]),
       not_tested: text(value["not_tested"]),
       files: list(value["files"], readFile),
@@ -562,24 +563,28 @@ export interface CheckFacts {
   readonly run: string;
 }
 
-export function checkFacts(check: ReviewCheck): CheckFacts {
+/** checkFacts: after a stop by the user the check did not run on the work, and the title says why. */
+export function checkFacts(check: ReviewCheck, byUser = false): CheckFacts {
   const odd = /[#"'\n]/.test(check.command) || check.command.includes(": ") || check.command.length > 120;
   const folder = (check.folder ?? "").length > 0 ? ` in ${check.folder}` : "";
   const how = check.text.split(" in the sandbox")[0] ?? "";
   const plain = check.result === "passed" || how === "FAILED";
-  const said = !check.again
-    ? `was not run again: ${check.why ?? ""}`
-    : plain
-      ? how.toLowerCase()
-      : `ran on exactly these files: ${how.replace(/;$/, "")}`;
+  const waits = byUser && !check.again;
+  const said = waits
+    ? "did not run on this work yet"
+    : !check.again
+      ? `was not run again: ${check.why ?? ""}`
+      : plain
+        ? how.toLowerCase()
+        : `ran on exactly these files: ${how.replace(/;$/, "")}`;
   const time = (check.millis ?? 0) > 0 ? shortTime(check.millis ?? 0) : "";
   return {
-    tone: check.result === "failed" ? "bad" : check.result === "passed" && check.again ? "ok" : "warn",
+    tone: waits ? "warn" : check.result === "failed" ? "bad" : check.result === "passed" && check.again ? "ok" : "warn",
     name: odd ? "" : check.command,
     head: `${odd ? "The check" : ""}${folder} ${said}`.trim(),
     command: odd ? check.command : "",
     side: !check.again ? "" : check.failed_before === true ? "failed earlier in this turn" : check.exit !== 0 ? `exit ${check.exit}` : "",
-    lines: !check.again && check.text.length > 0 ? [`Result: ${check.text}`] : [],
+    lines: !check.again && check.text.length > 0 ? [`${waits ? "Its last result, on earlier work" : "Result"}: ${check.text}`] : [],
     output: withoutColors(check.output ?? "").replace(/\n+$/, ""),
     notes: check.notes ?? [],
     run: check.again ? `It ran again on exactly these files${time.length > 0 ? `, ${time}` : ""}.` : "",
@@ -653,8 +658,8 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
   if ((review.problem ?? "").length > 0) {
     alerts.push(`Nothing was copied: ${review.problem}`);
   }
-  if (stopped.length > 0 && (conflicts.length > 0 || !canKeep)) {
-    alerts.push(`Stopped: ${stopped}.`);
+  if ((stopped.length > 0 || review.by_user === true) && (conflicts.length > 0 || !canKeep)) {
+    alerts.push(review.by_user === true ? "You stopped it." : `Stopped: ${stopped}.`);
   }
   const caches = (review.left_out ?? []).filter((item) => item.text === TOOL_CACHE);
   const links = (review.left_out ?? []).filter((item) => item.text !== TOOL_CACHE);
@@ -662,7 +667,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
   const filledLists = (lists: readonly FactList[]): readonly FactList[] => lists.filter((entry) => entry.lines.length > 0);
   return {
     alerts,
-    check: review.check === undefined ? null : checkFacts(review.check),
+    check: review.check === undefined ? null : checkFacts(review.check, review.by_user === true),
     notTested: review.check === undefined ? (review.not_tested ?? "").trim() || (canKeep ? "Not tested." : "") : "",
     packages: packageRows(review),
     lists: filledLists([
@@ -710,6 +715,7 @@ export function reviewHead(question: Question): ReviewHead {
   const canKeep = offers("approve");
   const failed = review?.check?.result === "failed";
   const stopped = review?.stopped ?? "";
+  const byUser = review?.by_user === true;
   let title = question.title.length > 0 ? question.title : "Keep these changes?";
   let tone: Tone = "ask";
   if (review !== undefined) {
@@ -718,6 +724,8 @@ export function reviewHead(question: Question): ReviewHead {
       [tone, title] = ["bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?"];
     } else if (!canKeep) {
       [tone, title] = ["warn", "No file is left to keep. Change something, or drop the changes?"];
+    } else if (byUser) {
+      [tone, title] = ["warn", "You stopped it. What about the work so far?"];
     } else if (stopped.length > 0) {
       [tone, title] = ["bad", `Stopped: ${stopped}. Keep the changes so far?`];
     } else if (failed) {
@@ -726,7 +734,7 @@ export function reviewHead(question: Question): ReviewHead {
       tone = "warn";
     }
   }
-  const anyway = failed || stopped.length > 0;
+  const anyway = failed || byUser || stopped.length > 0;
   const main: Decision = canKeep && !anyway ? "approve" : offers("continue") ? "continue" : "change";
   const order: readonly (readonly [Decision, string])[] = [
     ["reject", "Keep nothing"],
