@@ -106,9 +106,16 @@ type TurnRequest struct {
 // the per-turn event sink; the runner is built by the entry with app.NewRunner.
 type StartTurn func(ctx context.Context, req TurnRequest, sink event.Sink, ask interaction.Interactor) turn.Result
 
+// EntryPrefix in front of a model name says that it is the name of an entry of
+// the settings, and not a label such as "main".
+const EntryPrefix = "entry:"
+
 // Model is one bootstrap model row. It carries no endpoint URL or key.
 type Model struct {
-	Name   string `json:"name"`
+	Name string `json:"name"`
+	// Entry is the name in the settings. The page sends it with EntryPrefix, so
+	// a turn gets the model that was shown also when the roles change.
+	Entry  string `json:"entry,omitempty"`
 	Model  string `json:"model"`
 	Remote bool   `json:"remote"`
 	Status string `json:"status"`
@@ -119,17 +126,19 @@ type Model struct {
 // Options configures the local server. Sessions is the session service; a nil
 // service serves the bootstrap with history not-saved.
 type Options struct {
-	Sessions  session.Service
-	CWD       string
-	Profile   string
-	Version   string
-	History   string // "saved" or "not-saved"
-	Approval  string
-	Models    []Model
-	Port      int
-	Token     string    // tests; empty generates one
-	Dist      fs.FS     // tests; nil uses the embedded build
-	StartTurn StartTurn // nil keeps the turn endpoints at 501
+	Sessions session.Service
+	CWD      string
+	Profile  string
+	Version  string
+	History  string // "saved" or "not-saved"
+	Approval string
+	Models   []Model
+	// LiveModels, when set, reads the list from the settings of this moment.
+	LiveModels func() []Model
+	Port       int
+	Token      string    // tests; empty generates one
+	Dist       fs.FS     // tests; nil uses the embedded build
+	StartTurn  StartTurn // nil keeps the turn endpoints at 501
 	// StartAgentTurn runs one stored agent's follow-up on a new turn of its
 	// session (group 3f). Nil keeps POST
 	// /api/sessions/{session}/agents/{agent}/messages at 501.
@@ -631,6 +640,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 
 // modelRows is the current model list. The slice is replaced, never edited.
 func (s *Server) modelRows() []Model {
+	if s.opts.LiveModels != nil {
+		return s.opts.LiveModels()
+	}
 	s.mu.Lock()
 	models := s.models
 	s.mu.Unlock()
@@ -895,6 +907,7 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 		// A session detail names the running turn when this session owns it, so
 		// a reloaded page can show Stop again instead of Send.
 		"active_turn": s.activeTurnForSession(sess.ID)}
+	s.addChoice(r.Context(), sess.ID, detail)
 	if moreChanges {
 		detail["file_changes_more"] = true
 	}
