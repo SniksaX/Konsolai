@@ -28,6 +28,8 @@ import { createDeduper, decideActiveReconnect, decideReconnect, isTerminalType, 
 import type { ActiveProbe, StreamEnd } from "./stream";
 import { logUnknownFrameType, readActiveTurn } from "./live";
 import { mentionsURL } from "./mention";
+import { readUndoAnswer } from "./undo";
+import type { UndoAnswer, UndoRequest } from "./undo";
 import { agentMessageURL, agentRenameURL, agentResumeURL, agentStopURL } from "./agents";
 
 export class ApiError extends Error {
@@ -158,6 +160,8 @@ export interface WebClient {
   /** v0.8 R2: regenerate contract. */
   regenerateInfo?(sessionId: string): Promise<unknown>;
   regenerate?(sessionId: string, request: RegenerateRequest): Promise<TurnCreated>;
+  /** Takes the file changes of a turn back; the answer names what changed since. */
+  undoTurn?(sessionId: string, request?: UndoRequest): Promise<UndoAnswer>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -256,6 +260,7 @@ async function errorFrom(response: Response, method = "", path = ""): Promise<Ap
 
 export const STREAM_EVENT_TYPES: readonly StreamEventType[] = [
   "turn_started",
+  "turn_flow",
   "busy",
   "text_delta",
   "answer_ended",
@@ -468,6 +473,23 @@ export class ApiClient implements WebClient {
         ...(request.model !== undefined && request.model !== "" ? { model: request.model } : {}),
       }),
     });
+  }
+
+  async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
+    const path = `/api/sessions/${encodeURIComponent(sessionId)}/undo`;
+    const answer = readUndoAnswer(
+      await this.request<unknown>(path, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(request.seq !== undefined ? { seq: request.seq } : {}),
+          ...(request.restore_changed !== undefined ? { restore_changed: request.restore_changed } : {}),
+        }),
+      }),
+    );
+    if (answer === null) {
+      throw new ApiError("internal", "the server sent an unknown answer", 0, "POST", path);
+    }
+    return answer;
   }
 
   async patchSession(id: string, patch: SessionPatch): Promise<unknown> {
