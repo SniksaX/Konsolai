@@ -93,7 +93,11 @@ func TestToolCache(t *testing.T) {
 		"node_modules/.cache/pack/0.pack": "node_modules/.cache", "web/node_modules/.vite/deps/a.js": "web/node_modules/.vite",
 		".venv/lib/site-packages/a/__pycache__/b.pyc": ".venv/lib/site-packages/a/__pycache__",
 		"node_modules/.vitest-cache/x":                "node_modules/.vitest-cache",
-		"node_modules/.cache":                         "", "node_modules/a/i.js": "", ".cache/x": "", "src/__pycache__/a.pyc": "", "node_modules/.bin/tsc": "",
+		"node_modules/.cache":                         "", "node_modules/a/i.js": "", ".cache/x": "", "node_modules/.bin/tsc": "",
+		// The caches of Python count anywhere, those of the other tools do not.
+		"src/__pycache__/a.pyc": "src/__pycache__", "__pycache__/a.pyc": "__pycache__", ".pytest_cache/v/x": ".pytest_cache",
+		"a/.mypy_cache/3.12/x.json": "a/.mypy_cache", ".ruff_cache/0/x": ".ruff_cache", ".venv/.ruff_cache/x": ".venv/.ruff_cache",
+		"__pycache__": "", "src/pycache/a.pyc": "", "my__pycache__/a": "", "src/.vite/x": "", ".pytest_cache_old/x": "",
 	} {
 		if got := ToolCache(rel); got != want {
 			t.Errorf("%s: %q, want %q", rel, got, want)
