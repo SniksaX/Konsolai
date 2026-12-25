@@ -75,16 +75,35 @@ func isGit(root string) bool {
 	return err == nil
 }
 
+// flowRow is what storedContinue reads of the row that recordFlow stores.
+type flowRow struct {
+	Flow    string        `json:"flow"`
+	Outcome string        `json:"outcome"`
+	Intent  intent.Intent `json:"intent"`
+	Task    intent.Task   `json:"task"`
+	Effort  intent.Effort `json:"effort"`
+	// Done says that the turn came to its normal end.
+	Done bool `json:"done"`
+}
+
 // recordFlow stores how an act or build turn went, so that the two flows can be
-// compared: the questions, the time and what became of the changes.
-func recordFlow(ctx context.Context, cfg agent.Config, runErr error) {
-	if cfg.Recorder == nil || cfg.Stats == nil || cfg.Intent != string(intent.Act) && cfg.Intent != string(intent.Build) {
+// compared: the questions, the time and what became of the changes. Another turn
+// gets a row without a flow when it asked the user, for the time that took. The
+// row starts when the turn ends, so that the page knows both.
+func recordFlow(ctx context.Context, cfg agent.Config, dec intent.Decision, runErr error) {
+	if cfg.Recorder == nil || cfg.Stats == nil {
 		return
 	}
 	st := cfg.Stats
 	row := map[string]any{
-		"flow": "plan_first", "steps": st.Steps, "questions": st.Questions,
+		"steps": st.Steps, "questions": st.Questions,
 		"work_ms": (st.ModelTime + st.ToolTime).Milliseconds(), "answer_ms": st.AnswerTime.Milliseconds(),
+		"intent": dec.Intent, "task": dec.Task, "effort": dec.Effort, "done": runErr == nil,
+	}
+	if cfg.Intent == string(intent.Act) || cfg.Intent == string(intent.Build) {
+		row["flow"] = "plan_first"
+	} else if st.AnswerTime.Milliseconds() == 0 {
+		return
 	}
 	outcome, decision := "finished", "auto"
 	if runErr != nil {
@@ -98,11 +117,14 @@ func recordFlow(ctx context.Context, cfg agent.Config, runErr error) {
 			decision = "rejected"
 		}
 	}
+	if cfg.Reopen {
+		row["brought_back"] = true // the time since the turn before is not work
+	}
 	row["outcome"] = outcome
 	args, _ := json.Marshal(row)
 	_ = cfg.Recorder.Action(context.WithoutCancel(ctx), agent.ActionRecord{
 		Tool: store.FlowTool, Args: args, Kind: tools.ReadOnly, Decision: decision, Meta: outcome,
-		Duration: st.ModelTime + st.ToolTime,
+		Duration: st.ModelTime + st.ToolTime, StartedAt: time.Now(),
 	})
 }
 
