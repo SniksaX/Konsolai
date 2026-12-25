@@ -27,6 +27,10 @@
   color: var(--accent);
 }
 
+.menu-button__button--warn {
+  color: var(--warn);
+}
+
 .menu-button__button:hover:not(:disabled),
 .menu-button__button[aria-expanded="true"] {
   background: var(--panel-2);
@@ -46,6 +50,12 @@
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.menu-button__tail {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .menu-button__arrow {
