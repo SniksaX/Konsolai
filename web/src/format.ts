@@ -1,6 +1,6 @@
 // Small, dependency-free formatters shared by the chat and trajectory views.
 
-import type { Decision, Lane, ModelStatus, SessionStatus, TurnStats } from "./types";
+import type { Decision, Lane, SessionStatus } from "./types";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -75,13 +75,6 @@ export function formatVersion(app: string | null | undefined): string {
     return "dev";
   }
   return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
-}
-
-export function modelStatusLabel(status: ModelStatus): string {
-  if (status === "up" || status === "online") {
-    return "online";
-  }
-  return status;
 }
 
 /**
@@ -166,23 +159,6 @@ export function decisionTone(decision: Decision): "ok" | "warn" | "bad" | "muted
     return "warn";
   }
   return "muted";
-}
-
-export function statsSummary(stats: TurnStats): string {
-  const steps = typeof stats.steps === "number" && Number.isFinite(stats.steps) ? Math.max(0, Math.trunc(stats.steps)) : 0;
-  const parts: string[] = [`${steps} step${steps === 1 ? "" : "s"}`];
-  const tokens = (stats.prompt_tokens ?? 0) + (stats.completion_tokens ?? 0);
-  if (tokens > 0) {
-    parts.push(`${formatTokens(tokens)} tokens`);
-  }
-  const model = formatNs(stats.model_time_ns ?? 0);
-  if (model !== "0 ms") {
-    parts.push(`model ${model}`);
-  }
-  if ((stats.tool_time_ns ?? 0) > 0) {
-    parts.push(`tools ${formatNs(stats.tool_time_ns)}`);
-  }
-  return parts.join(" · ");
 }
 
 export function humanKind(kind: string): string {
