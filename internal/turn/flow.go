@@ -10,6 +10,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/repo"
 	"github.com/SniksaX/Konsolai/internal/staging"
 	"github.com/SniksaX/Konsolai/internal/store"
 	"github.com/SniksaX/Konsolai/internal/tools"
@@ -70,6 +71,25 @@ func tryFirstConfig(cfg *agent.Config, git bool) {
 	}
 }
 
+// planBefore is what a message that says to go on takes over of the turn before,
+// see agent.StoppedPlan and agent.AgreedPlan.
+type planBefore struct {
+	stopped string
+	agreed  bool
+}
+
+// autoConfig lets a try-first turn show a plan before its first change. A build
+// in a folder without source files starts with it, unless the user said yes to
+// the plan of the turn that goes on.
+func autoConfig(ctx context.Context, cfg *agent.Config, root string, before planBefore) {
+	cfg.Auto, cfg.PlanAgain = true, before.stopped
+	cfg.Prompt = agent.AutoPrompt(cfg.Prompt)
+	if cfg.Intent == string(intent.Build) && !before.agreed {
+		files, err := repo.Files(ctx, root)
+		cfg.NewProject = err == nil && !repo.HasSource(files)
+	}
+}
+
 func isGit(root string) bool {
 	_, err := os.Stat(filepath.Join(root, ".git"))
 	return err == nil
@@ -111,6 +131,12 @@ func recordFlow(ctx context.Context, cfg agent.Config, dec intent.Decision, runE
 	}
 	if cfg.TryFirst {
 		row["flow"], row["check"], row["kept"] = "try_first", st.Check, st.Kept
+		if cfg.Auto {
+			row["flow"] = "auto"
+		}
+		if st.Plans > 0 {
+			row["plans"], row["plan"] = st.Plans, st.Plan
+		}
 		if outcome = st.Outcome; outcome == "kept" {
 			decision = "approved"
 		} else if outcome == "dropped" {
@@ -119,6 +145,9 @@ func recordFlow(ctx context.Context, cfg agent.Config, dec intent.Decision, runE
 	}
 	if cfg.Reopen {
 		row["brought_back"] = true // the time since the turn before is not work
+	}
+	if start := startOf(cfg, runErr); start != nil {
+		row["start"] = start
 	}
 	row["outcome"] = outcome
 	args, _ := json.Marshal(row)
