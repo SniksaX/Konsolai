@@ -271,6 +271,11 @@ func TestWebWithoutDatabaseKeepsTheSession(t *testing.T) {
 	})
 	t.Run("tool call", func(t *testing.T) {
 		web.t = t
+		// The default flow would end with a question where there is a sandbox and
+		// without one where there is none. This test is about the stored session.
+		if code, reply := web.call(http.MethodPost, "/api/config", `{"key":"agent.flow","value":"plan_first"}`); code != http.StatusOK {
+			t.Fatalf("flow: %d %s", code, reply)
+		}
 		id, session := web.startTurn("", "act", "please write a note")
 		stream := web.finish(id)
 		s := web.reload(session)
