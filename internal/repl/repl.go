@@ -931,7 +931,11 @@ func runCompact(ctx context.Context, r *turn.Runner, env *commands.Env, st *sess
 		fmt.Fprintln(env.Err, "konsolai: no model client")
 		return 1
 	}
-	hist := turn.LoadCompacted(ctx, env.Mem, st.id, env.Profile.Name, st.cwd)
+	cwd := st.cwd
+	if r.IsChat(ctx, st.id) {
+		cwd = "" // nothing of it goes to the project
+	}
+	hist := turn.LoadCompacted(ctx, env.Mem, st.id, env.Profile.Name, cwd)
 	if len(hist) == 0 {
 		fmt.Fprintln(env.Out, "nothing to compact")
 		return 0
@@ -947,9 +951,9 @@ func runCompact(ctx context.Context, r *turn.Runner, env *commands.Env, st *sess
 		fmt.Fprintln(env.Out, "nothing to compact")
 		return 0
 	}
-	turn.PersistCompact(ctx, env.Mem, st.id, env.Profile.Name, st.cwd, sum, upto, hist)
+	turn.PersistCompact(ctx, env.Mem, st.id, env.Profile.Name, cwd, sum, upto, hist)
 	if r.Ingest != nil {
-		r.Ingest.EnqueueSummary(turn.UpsertProject(ctx, env.Mem, st.cwd), st.id, sum, upto)
+		r.Ingest.EnqueueSummary(turn.UpsertProject(ctx, env.Mem, cwd), st.id, sum, upto)
 	}
 	after := r.Client.EstimatePromptTokens(turn.HistoryWithSummary(hist, sum, upto), nil)
 	fmt.Fprintln(env.Out, ui.CompactedLine(upto, before, after, win))
