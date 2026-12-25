@@ -45,8 +45,6 @@ test("A3 FileView loading shell shows the path and the actions", () => {
   assert.match(html, /aria-label="Copy path"/);
   assert.match(html, /aria-label="Close the file"/);
   assert.match(html, /Loading file/);
-  // The Changes action exists only when the session changed this file.
-  assert.doesNotMatch(html, /aria-label="Open changes"/);
   assert.doesNotMatch(html, / style="/);
 });
 
@@ -56,7 +54,6 @@ test("v071 the file view header names the path beside its icon; the language sho
       sessionId: "s-1",
       path: "src/main.go",
       onClose: () => {},
-      onOpenChanges: () => {},
     }),
   );
   const header = html.slice(html.indexOf('class="file-view__header"'), html.indexOf("</header>"));
@@ -66,17 +63,13 @@ test("v071 the file view header names the path beside its icon; the language sho
   assert.equal(header.includes("file-view__kind"), false, "no language badge in the header");
 });
 
-test("A3 FileView shows the Changes action when the session changed the file", () => {
+test("the head of the file has no button for Changes: the tab stands right above it", () => {
   const html = renderToString(
-    React.createElement(FileView, {
-      sessionId: "s-1",
-      path: "src/main.go",
-      onClose: () => {},
-      onOpenChanges: () => {},
-    }),
+    React.createElement(RightPanel, { sessionId: "s-1", path: "src/main.go", onClose: () => {}, onOpenChanges: () => {} } as never),
   );
-  assert.match(html, /aria-label="Open changes"/);
-  assert.match(html, /Changes/);
+  const header = html.slice(html.indexOf('class="file-view__header"'), html.indexOf("</header>"));
+  assert.doesNotMatch(header, /Changes/i);
+  assert.deepEqual([...header.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map((match) => match[1]), ["Refresh file", "Copy path", "Close the file"]);
 });
 
 test("A3 the text body numbers every line and highlights the linked range", () => {
