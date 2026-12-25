@@ -1,0 +1,242 @@
+// The facts of the last question and of a command question: the readers, the
+// words, the titles and the buttons. The words are those of internal/ui/questions.go.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  accessFacts,
+  checkFacts,
+  commandFacts,
+  fileWords,
+  installRows,
+  itemLines,
+  partLines,
+  readAccess,
+  readPlace,
+  readReview,
+  reviewFacts,
+  reviewHead,
+  shortTime,
+  waitingText,
+} from "../src/review.ts";
+import type { Access, Decision, Question, Review, ReviewCheck, ReviewCommand, ReviewFile } from "../src/types.ts";
+
+const EMPTY: Review = { added: 0, removed: 0, packages: 0 };
+
+function file(more: Partial<ReviewFile> = {}): ReviewFile {
+  return { path: "a.js", kind: "changed", added: 0, removed: 0, ...more };
+}
+
+function check(more: Partial<ReviewCheck> = {}): ReviewCheck {
+  return { command: "npm test", again: true, result: "passed", text: "passed in the sandbox", exit: 0, ...more };
+}
+
+function command(more: Partial<ReviewCommand> = {}): ReviewCommand {
+  return { command: "ls", place: "sealed", exit: 0, ...more };
+}
+
+function question(kind: string, more: Partial<Question> = {}, decisions: readonly Decision[] = []): Question {
+  return { question_id: "q", kind, title: "", detail: "", choices: decisions.map((decision) => ({ label: decision, decision })), ...more } as Question;
+}
+
+test("readReview: every fact of the server gets through", () => {
+  const full = {
+    stopped: "time", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
+    check: { command: "npm test", folder: "web/", again: false, why: "network", result: "failed", text: "FAILED", exit: 2, millis: 5, output: "no", notes: ["n"] },
+    files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, why: "w", scripts: "s", hidden: "h" }],
+    installs: [{ command: "npm i", packages: 2, files: 3, programs: 1, replaced: 4, deleted: 5, folders: [{ path: "node_modules/", packages: 2, files: 3, programs: 1, old: 1, replaced: 4, deleted: 5 }], lock: [{ path: "lock", text: "t", added: 1, removed: 2, approved: true }] }],
+    parts: [{ why: "w", what: "1 file", names: ["x"] }], locks: [{ path: "yarn.lock" }], stays: [{ path: "v", why: "w", text: "t", command: "c" }],
+    left_out: [{ path: ".cache", text: "tool cache" }], refused: [{ path: ".env", text: "secret" }], refused_parts: [{ why: "w", what: "2 things" }],
+    commands: [{ command: "ls", place: "network", exit: 1, note: "n", partly: true }],
+  };
+  assert.deepEqual(readReview(full), full);
+});
+
+test("readReview: a broken part goes away and the rest stays", () => {
+  for (const bad of [null, undefined, "x", 3]) {
+    assert.equal(readReview(bad), null);
+  }
+  assert.deepEqual(readReview({}), EMPTY);
+  const read = readReview({
+    added: -4, removed: "3", packages: 1.9, check: { again: true }, files: [null, { kind: "new" }, { path: "a.js", kind: "odd", added: 1 }], installs: "x", conflicts: ["", 4, "b.js"],
+    commands: [{ place: "sealed" }, { command: "odd", place: "moon", exit: 0 }, { command: "lost", place: "sealed" }],
+  });
+  assert.deepEqual(read, {
+    ...EMPTY, packages: 1,
+    files: [{ path: "a.js", kind: "changed", added: 1, removed: 0 }],
+    conflicts: ["b.js"],
+    // An unknown place must not read like a safe one, and a missing code not like a pass.
+    commands: [{ command: "odd", place: "host", exit: 0 }, { command: "lost", place: "sealed", exit: 0, no_exit: true }],
+  });
+  assert.equal(readReview({ check: { command: "npm test", result: "great" } })?.check?.result, "unclear");
+  assert.equal(readReview({ check: { command: "npm test", result: "passed", again: "yes" } })?.check?.again, false);
+});
+
+test("readAccess: every fact, and null without a command", () => {
+  const full = {
+    command: "npm i", folder: "web/", network: true, host: true, no_sandbox: true, install_scripts: true, why: "w", notes: ["n"],
+    lent: [{ path: "a.js", kind: "changed", added: 1, removed: 0, scripts: "s" }], unseen: ["b"], downloads: ["c"],
+  };
+  assert.deepEqual(readAccess(full), full);
+  assert.deepEqual(readAccess({ command: "ls", network: 1, host: "true", notes: null }), { command: "ls" });
+  for (const bad of [null, {}, { command: "" }, { command: 3, network: true }]) {
+    assert.equal(readAccess(bad), null);
+  }
+  assert.deepEqual(["sealed", "network", "host", "moon", 3, undefined].map(readPlace), ["sealed", "network", "host", null, null, null]);
+});
+
+test("the words of a file", () => {
+  const cases: readonly (readonly [Partial<ReviewFile>, string])[] = [
+    [{}, "changed"],
+    [{ kind: "new", test: true }, "new, test file"],
+    [{ kind: "link" }, "link"],
+    [{ hidden: "it is long" }, "changed, not shown: it is long"],
+    [{ hidden: "you saw it", approved: true }, "changed, you saw it"],
+    [{ approved: true, why: "make runs it" }, "changed, you approved it"],
+    [{ why: "make runs it", runs_later: true }, "changed, make runs it, it needs a yes of its own"],
+    [{ runs_later: true }, "changed, runs or steers something later"],
+    [{ kind: "new", files: 9, approved: true, runs_later: true }, "new folder, not shown, you approved it"],
+    [{ kind: "packages", files: 9, deleted: 2, hidden: "h" }, "packages, not shown: h, 2 deleted"],
+  ];
+  for (const [facts, want] of cases) {
+    assert.equal(fileWords(file(facts)), want);
+  }
+});
+
+test("the check: passed, failed, unclear and not run again", () => {
+  assert.deepEqual(checkFacts(check({ millis: 700, notes: ["n"] })), {
+    tone: "ok", name: "npm test", head: "passed on exactly these files", command: "", exit: "", time: "0.7 s", lines: [], output: "", notes: ["n"],
+  });
+  const failed = checkFacts(check({ result: "failed", text: "FAILED in the sandbox, exit 1", exit: 1, folder: "web/", output: "\u001b[1;31mno\u001b[0m\n<b>\n\n" }));
+  assert.deepEqual([failed.tone, failed.head, failed.exit, failed.output], ["bad", "in web/ failed on exactly these files", "exit 1", "no\n<b>"]);
+  const unclear = checkFacts(check({ result: "unclear", text: "exit 0; in the sandbox, no tests ran" }));
+  assert.deepEqual([unclear.tone, unclear.head], ["warn", "ran on exactly these files: exit 0"]);
+  const old = checkFacts(check({ again: false, result: "failed", why: "it ran once with network", text: "ran once with network, exit 1", exit: 1, millis: 900 }));
+  assert.deepEqual([old.tone, old.head, old.lines, old.exit, old.time], ["bad", "was not run again: it ran once with network", ["Result: ran once with network, exit 1"], "", ""]);
+});
+
+test("the check: a command that can look like a result gets a line of its own, whole", () => {
+  for (const text of ["npm test # passed", "echo 'ok'", 'echo "ok"', "x: passed", "a\nb", "y".repeat(121)]) {
+    const facts = checkFacts(check({ command: text }));
+    assert.deepEqual([facts.name, facts.head, facts.command], ["", "The check passed on exactly these files", text]);
+  }
+  assert.equal(checkFacts(check({ command: "y".repeat(120) })).command, "");
+});
+
+test("a time", () => {
+  assert.deepEqual([0, 700, 59_949, 59_950, 65_000, -5].map(shortTime), ["0.0 s", "0.7 s", "59.9 s", "1 min 0 s", "1 min 5 s", "0.0 s"]);
+});
+
+test("installs: folders, old packages, the command once, and always the lock file", () => {
+  const install = { command: "npm i", packages: 3, files: 9, programs: 1 };
+  const folder = { path: "node_modules/", packages: 1, files: 9, programs: 1 };
+  const [one, two, lock] = installRows([
+    { ...install, folders: [{ ...folder, old: 1 }, { ...folder, path: "web/node_modules/", packages: 2, programs: 0, old: 2, replaced: 1, deleted: 3 }], lock: [{ path: "lock", text: "3 packages are listed", approved: true }] },
+  ]);
+  assert.deepEqual([one?.name, one?.text, one?.files, one?.below], ["node_modules/", "1 package, 1 program", 9, ["1 package was there before"]]);
+  assert.deepEqual([two?.text, two?.below], ["2 packages", ["2 packages were there before: 1 file replaced, 3 deleted", "npm i, which you approved"]]);
+  assert.deepEqual([lock?.name, lock?.text, lock?.below], ["lock", "3 packages are listed, you approved it", []]);
+  assert.deepEqual(installRows([{ ...install, lock: [{ path: "lock", added: 4, removed: 0 }] }]).map((row) => [row.name, row.added, row.below]), [["lock", 4, ["npm i, which you approved"]]]);
+  assert.deepEqual(installRows([install]).map((row) => [row.name, row.text, row.files, row.below]), [["installed", "3 packages", 9, ["npm i, which you approved"]]]);
+});
+
+test("long lists of names end with a number", () => {
+  const names = Array.from({ length: 32 }, (_, index) => `n${index}`);
+  assert.deepEqual(partLines([{ why: "w", what: "1 file", names: ["x"] }, { why: "w", what: "2 things" }]), ["x, 1 file (w)", "2 things (w)"]);
+  assert.match(partLines([{ why: "w", what: "32 files", names }])[0] ?? "", /^32 files \(w\): n0, .*n29, and 2 more$/);
+  const items = itemLines(names.map((path) => ({ path, text: "t" })));
+  assert.deepEqual([items.length, items[29], items[30]], [31, "n29 (t)", "and 2 more"]);
+});
+
+test("commands: only what the user must look at is named, and all are counted", () => {
+  assert.equal(commandFacts(undefined), null);
+  assert.equal(commandFacts([]), null);
+  const quiet = commandFacts([command(), command()]);
+  assert.deepEqual([quiet?.counts, quiet?.named, quiet?.partly], ["2 in the sealed copy", [], []]);
+  const facts = commandFacts([
+    command({ command: "bad", exit: 3 }), command({ command: "said", note: " no\n tests " }), command({ command: "lost", no_exit: true }),
+    command({ command: "net", place: "network" }), command({ command: "out", place: "host", exit: 1 }), command({ command: "part", place: "host", partly: true }),
+  ]);
+  assert.equal(facts?.counts, "3 in the sealed copy, 1 with network that you allowed, 2 outside the sandbox");
+  assert.deepEqual(facts?.named, [
+    { command: "bad", exit: "exit 3", tone: "bad", place: "", note: "" },
+    { command: "said", exit: "exit 0", tone: "ok", place: "", note: "no tests" },
+    { command: "lost", exit: "exit ?", tone: "warn", place: "", note: "" },
+    { command: "net", exit: "exit 0", tone: "ok", place: "network", note: "" },
+    { command: "out", exit: "exit 1", tone: "bad", place: "outside the sandbox", note: "" },
+  ]);
+  assert.deepEqual(facts?.partly.map((item) => item.command), ["part"]);
+  const many = commandFacts([...Array.from({ length: 14 }, () => command({ exit: 1 })), ...Array.from({ length: 13 }, () => command({ partly: true }))]);
+  assert.deepEqual([many?.named.length, many?.more, many?.partly.length, many?.morePartly], [12, 2, 12, 1]);
+});
+
+test("the facts of the last question", () => {
+  const facts = reviewFacts({ ...EMPTY, not_tested: " Not tested. ", left_out: [{ path: "a/.x/", text: "tool cache" }, { path: "a/.y", text: "tool cache" }, { path: ".z", text: "tool cache" }, { path: "l", text: "gone" }] }, true);
+  assert.equal(facts.notTested, "Not tested.");
+  assert.equal(facts.caches, "2 tool caches in a (.x, .y), 1 tool cache (.z)");
+  assert.deepEqual(facts.lists, [{ title: "Links to other packages in node_modules that are left out:", tone: null, lines: ["l (gone)"] }]);
+  assert.equal(reviewFacts({ ...EMPTY, check: check(), not_tested: "Not tested." }, true).notTested, "", "a check was run");
+  // The title already says why it stopped, unless nothing can be kept.
+  const stopped = { ...EMPTY, stopped: "time is up" };
+  assert.deepEqual(reviewFacts(stopped, true).alerts, []);
+  assert.deepEqual(reviewFacts(stopped, false).alerts, ["Stopped: time is up."]);
+  assert.deepEqual(reviewFacts({ ...stopped, conflicts: ["a.js"], problem: "a.js changed" }, true).alerts, ["Nothing was copied: a.js changed", "Stopped: time is up."]);
+  const stay = { path: "v", why: "w", command: "npm ci" };
+  assert.deepEqual(reviewFacts({ ...EMPTY, stays: [{ ...stay, text: "one" }, { ...stay, text: "two" }, { ...stay, text: "three", command: "go mod vendor" }] }, true).stays, {
+    texts: ["one", "two", "three"], command: "npm ci && go mod vendor",
+  });
+});
+
+test("the title and the buttons: keeping is the main answer only when nothing speaks against it", () => {
+  const ALL: readonly Decision[] = ["approve", "change", "continue", "reject"];
+  const NO_GO: readonly Decision[] = ["approve", "change", "reject"];
+  const NO_KEEP: readonly Decision[] = ["change", "reject"];
+  const failed = check({ result: "failed" });
+  const cases: readonly (readonly [Partial<Review> | null, readonly Decision[], string, string, string])[] = [
+    [{ check: check() }, NO_GO, "ask", "Keep these changes?", "Keep nothing, Change something, Keep all*"],
+    [{ check: check({ result: "unclear" }) }, NO_GO, "warn", "Keep these changes?", "Keep nothing, Change something, Keep all*"],
+    [{}, NO_GO, "warn", "Keep these changes?", "Keep nothing, Change something, Keep all*"],
+    [{ check: failed }, NO_GO, "bad", "The check failed. Keep the changes so far?", "Keep nothing, Keep anyway, Change something*"],
+    [{ check: failed }, ALL, "bad", "The check failed. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
+    [{ check: check(), stopped: "time is up" }, ALL, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Change something, Keep anyway, Go on*"],
+    [{ check: failed, stopped: "time is up" }, NO_GO, "bad", "Stopped: time is up. Keep the changes so far?", "Keep nothing, Keep anyway, Change something*"],
+    [{ conflicts: ["a.js"] }, NO_KEEP, "bad", "Your project changed too, so nothing can be copied. Change something, or drop the changes?", "Keep nothing, Change something*"],
+    [{}, NO_KEEP, "warn", "No file is left to keep. Change something, or drop the changes?", "Keep nothing, Change something*"],
+    [null, NO_GO, "ask", "The title of the server", "Keep nothing, Change something, Keep all*"],
+    // An older server that offers no no: dropping always works.
+    [null, ["approve"], "ask", "The title of the server", "Keep nothing, Keep all*"],
+  ];
+  for (const [facts, decisions, tone, title, buttons] of cases) {
+    const head = reviewHead(question("keep_files", { title: "The title of the server", ...(facts !== null ? { review: { ...EMPTY, ...facts } } : {}) }, decisions));
+    assert.deepEqual([head.tone, head.title, head.buttons.map((button) => `${button.label}${button.main ? "*" : ""}`).join(", ")], [tone, title, buttons]);
+  }
+  assert.equal(reviewHead(question("keep_files")).title, "Keep these changes?");
+});
+
+test("a command question: what it gets, and which notes warn", () => {
+  const of = (access: Partial<Access>) => accessFacts({ command: "x", ...access });
+  const network = of({ network: true, install_scripts: true, notes: ["It cannot read .env.", "The last question of this turn covers what it installs, in one line.", "It runs a.sh, which was changed in this turn."] });
+  assert.deepEqual([network.title, network.tone], ["Allow the network for one command?", "warn"]);
+  assert.deepEqual(network.facts, ["It gets the whole network, including this machine, and can send project files out.", "It can run install scripts of the packages."]);
+  assert.deepEqual(network.warnings, ["It runs a.sh, which was changed in this turn."]);
+  assert.deepEqual(network.notes, ["It cannot read .env.", "What it installs waits in the sealed copy. It is part of the question at the end."]);
+  const host = of({ host: true, network: true, why: "it needs docker" });
+  assert.deepEqual([host.title, host.tone, host.facts], ["Run this command outside the sandbox?", "bad", ["It needs docker.", "It has your full access to files and network."]]);
+  const none = of({ no_sandbox: true, network: true, host: true, why: "bwrap is missing" });
+  assert.deepEqual([none.title, none.tone, none.facts], ["Run this command without a sandbox?", "bad", ["No sandbox on this machine: bwrap is missing.", "It has your full access to files and network."]]);
+  const files = of({ network: true, lent: [file({ scripts: "npm runs it" }), file({ path: "b.js" })], unseen: ["c.js"], downloads: ["d.js"] });
+  assert.deepEqual(files.lists.map((list) => list.lines), [["a.js: npm runs it"], ["c.js"], ["d.js"]]);
+  assert.equal(files.lent.length, 2);
+});
+
+test("what a session waits for", () => {
+  const files = [file(), file({ path: "b.js" })];
+  assert.equal(waitingText(question("keep_files", { review: { ...EMPTY, files } })), "2 files wait for your yes");
+  assert.equal(waitingText(question("keep_files", { review: { ...EMPTY, packages: 1 } })), "1 package waits for your yes");
+  assert.equal(waitingText(question("keep_files")), "Changes wait for your yes");
+  assert.equal(waitingText(question("host_command", { access: { command: "x", network: true } })), "Asks for the network");
+  assert.equal(waitingText(question("host_command", { access: { command: "x", network: true, no_sandbox: true } })), "Asks to run a command outside the sandbox");
+  assert.equal(waitingText(question("plan_approval")), "Plan ready for you");
+  assert.equal(waitingText(question("run_confirm", { title: "Run it?" })), "Run it?");
+});
