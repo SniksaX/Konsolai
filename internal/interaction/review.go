@@ -6,6 +6,8 @@ package interaction
 type Review struct {
 	// Stopped says why the turn stopped early, or is "".
 	Stopped string `json:"stopped,omitempty"`
+	// ByUser says that the user stopped it, and is asked about the work so far.
+	ByUser bool `json:"by_user,omitempty"`
 	// Problem says why the last yes copied nothing, or is "".
 	Problem string `json:"problem,omitempty"`
 	// Check is nil when nothing was tested. NotTested then says why.
