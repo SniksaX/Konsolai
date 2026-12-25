@@ -7,7 +7,7 @@
 // data: URI, shows a size-only note for other binaries and a "first 1 MB" note
 // for truncated files, and highlights/scrolls to a linked line range.
 //
-// CSP: no inline styles, no remote URLs, no raw HTML — every node is React
+// CSP: no inline styles, no remote URLs, no raw HTML; every node is React
 // (text is escaped), images are data: URIs from the same-origin API only, and
 // the panel classes live in styles.css (Lead wires the CSS; this file never
 // writes a style attribute).
@@ -322,7 +322,7 @@ function renderTable(lines: string[], key: string): React.ReactElement {
   const head = tableCells(lines[0] as string);
   const rows = lines.slice(2).map((line) => tableCells(line));
   return (
-    <div key={key} className="file-view__md-table">
+    <div key={key} className="table-scroll">
       <table>
         <thead>
           <tr>
@@ -534,10 +534,10 @@ function MarkdownModeToggle({
   readonly onChange?: (mode: MarkdownMode) => void;
 }): React.ReactElement {
   return (
-    <div className="file-view__modes" role="group" aria-label="Markdown view">
+    <div className="tabs tabs--small" role="group" aria-label="Markdown view">
       <button
         type="button"
-        className={cx("file-view__mode", mode === "rendered" && "file-view__mode--active")}
+        className={cx("tab", mode === "rendered" && "tab--active")}
         aria-label="Rendered"
         aria-pressed={mode === "rendered"}
         onClick={() => onChange?.("rendered")}
@@ -546,7 +546,7 @@ function MarkdownModeToggle({
       </button>
       <button
         type="button"
-        className={cx("file-view__mode", mode === "raw" && "file-view__mode--active")}
+        className={cx("tab", mode === "raw" && "tab--active")}
         aria-label="Raw"
         aria-pressed={mode === "raw"}
         onClick={() => onChange?.("raw")}
@@ -608,7 +608,7 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
       ) : (
         <div className="file-view__code" data-markdown-mode={isMarkdown ? mode : undefined}>
           {language.length > 0 ? <p className="file-view__language">{language}</p> : null}
-          {highlightedLines(file, lineStart, lineEnd)}
+          <div className="file-view__lines">{highlightedLines(file, lineStart, lineEnd)}</div>
         </div>
       )}
     </div>
