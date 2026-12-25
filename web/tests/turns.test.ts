@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { createLiveState } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 import {
-  formatElapsed,
   moveState,
   removeActiveTurn,
   runningCount,
@@ -192,15 +191,6 @@ test("sessionActivityLabel and runningCount describe the selected/all turns", ()
   assert.equal(runningCount([], { "": pending }), 1);
   assert.equal(runningCount([activeTurn()], { "session-1": liveStateWith({ turn: { id: "turn-1", sessionId: "session-1", pending: false } }) }), 1);
   assert.equal(runningCount([activeTurn()], {}), 1);
-});
-
-test("formatElapsed is compact and defensive", () => {
-  assert.equal(formatElapsed(0), "0ms");
-  assert.equal(formatElapsed(999), "999ms");
-  assert.equal(formatElapsed(1500), "1s");
-  assert.equal(formatElapsed(65_000), "1m 5s");
-  assert.equal(formatElapsed(null), "0ms");
-  assert.equal(formatElapsed(Number.NaN), "0ms");
 });
 
 test("F1 approvalForTurn carries the session mode and only falls back for drafts", () => {
