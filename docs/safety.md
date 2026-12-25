@@ -103,6 +103,7 @@ With `agent.flow: try_first`, the default, an act or build turn has no plan to a
 - the command, and the folder it runs in,
 - the diff of every file it gets, as it is. This text is only shown, never stored, logged or sent to a model. A diff above 400 lines that an earlier command with network wrote, such as a lock file, is only named, and the question says so,
 - each folder of installed packages it gets, such as `node_modules` or `vendor`, with the number of files. These files are not shown one by one: earlier commands with network that you allowed left them like this. Such a folder is given whole or not at all, without the caches that a build or Python left in it (`.cache`, `.vite`, `.vitest-cache`, `__pycache__` and the others named above): those are listed as not seen,
+- a lock file that does not exist yet, when it is the one that the package manager of this command writes, such as `package-lock.json` for the first `npm install`. The question says that the command will write it,
 - the waiting files it does not see. What an earlier download brought is listed apart: the command can replace it,
 - each of the given files that can run code or scripts with network, such as the install scripts of `package.json` and the scripts the command starts, the packages it lets run theirs, `.npmrc`, `setup.py`, a build file, or any file that the command names and can run, also when the shell puts its name together from a variable or `{a,b}`. A `package.json` that did not change is not a waiting file, so the question does not look into it. What the scripts inside an installed package do is not shown either.
 
@@ -133,8 +134,17 @@ In a terminal with colors the choices are the lower edge of the frame, above the
 | Keep all | Every offered file, each recorded for `/undo` first | Gone when the turn ends |
 | Change something | Nothing | Stays. The model goes on with what you typed, and you are asked again |
 | Continue, only after a limit | Nothing | Stays. The limits start again |
-| Keep nothing | Nothing, exit code 6 | Gone when the turn ends |
-| Ctrl+C or Stop | Nothing, exit code 130 | Gone |
+| Keep nothing | Nothing, exit code 6 | Held for one hour, until the next message of the session or the end of Konsolai |
+| Ctrl+C or Stop while it works | Nothing yet: you are asked about the work so far, see below | Stays |
+| Ctrl+C or Stop with nobody to ask, before anything changed, or in a turn that plans first | Nothing, exit code 130 | Gone |
+
+**After a stop.** Ctrl+C or Stop ends the running step, not the work. When there are changes, the question is "You stopped it. What about the work so far?":
+
+- **Go on** lets the model continue where it was. **Change something** does that with what you type.
+- **Keep anyway** copies what is there. The last check does not run by itself after a stop, and the question says that it did not run on this work. A file that needs a yes of its own is asked about after Keep anyway. The turn ends with exit code 130.
+- **Keep nothing** changes nothing. A second Ctrl+C at this question is the same.
+
+What you did not keep is held in memory and in a folder of the sandbox for one hour, for one turn of each session. "Bring it back" on the page, or a short message such as `continue`, opens the question again with the same changes. Any other message, deleting the session, or the end of Konsolai drops it. Your project is compared again before anything is copied, as with every yes.
 
 If a file you would get has changed in your project meanwhile, nothing is copied, not even the other files, and the question names it. "Change something" then gives the model your version to work on. If another project file changed during the last check, the question says so. The copy itself is all or nothing for anything Konsolai can see before it starts. If the machine stops in the middle, what is already copied has its undo record.
 
