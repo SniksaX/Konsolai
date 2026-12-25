@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"time"
+
+	"github.com/SniksaX/Konsolai/internal/apps"
 )
 
 // RunOptions configures Serve. NoOpen disables the browser launch.
@@ -29,6 +31,8 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 		return "", fmt.Errorf("web: not a TCP listener")
 	}
 	ro.Options.Port = tcp.Port
+	// Nothing that the user started here outlives the server.
+	defer ro.Apps.Close(apps.StopGrace)
 	srv, err := New(ro.Options)
 	if err != nil {
 		return "", err
