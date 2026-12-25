@@ -210,6 +210,30 @@ func TestLookStoppedQuestion(t *testing.T) {
 	})
 }
 
+// The question after a stop by the user: going on comes first, and a check that
+// ran on earlier work is no proof.
+func TestLookStoppedByUser(t *testing.T) {
+	scr := lookAt(t, 96, 60)
+	q := vitestQuestion()
+	q.Choices = []interaction.Choice{interaction.ChoiceContinue, interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceReject}
+	q.Review.ByUser = true
+	q.Review.Check = &interaction.ReviewCheck{Command: "npm run test", Why: "you stopped the turn", Result: interaction.CheckOK, Text: "passed in the sandbox, 0.7 s"}
+	open, answer, _ := asks(t, scr, q, "g")
+	for _, want := range []string{
+		"You stopped it. What about the work so far?",
+		"! npm run test did not run on this work yet",
+		"Its last result, on earlier work: passed in the sandbox, 0.7 s",
+		"g go on · y keep anyway · c change something · n keep nothing",
+	} {
+		if !strings.Contains(open, want) {
+			t.Errorf("no %q in\n%s", want, open)
+		}
+	}
+	if strings.Contains(open, "✓") {
+		t.Errorf("a check that did not run looks passed:\n%s\n%v", open, answer)
+	}
+}
+
 func TestLookPlanQuestion(t *testing.T) {
 	scr := lookAt(t, 96, 60)
 	s, _ := lookSink(scr)
