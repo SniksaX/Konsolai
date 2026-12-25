@@ -150,9 +150,9 @@ func (t *Turn) resume(ctx context.Context, prev Result, text string) {
 func (t *Turn) runContinuation(ctx context.Context, cfg Config) Result {
 	client, err := t.newClient()
 	if err != nil || client == nil {
-		msg := "scout: no model client"
+		msg := "sub-agent: no model client"
 		if err != nil {
-			msg = "scout: " + err.Error()
+			msg = "sub-agent: " + err.Error()
 		}
 		return Result{ID: cfg.ID, CallID: cfg.CallID, Task: redactTask(cfg.Task), Model: cfg.Model, Effort: cfg.Effort,
 			Status: event.AgentFailed, Err: msg}
