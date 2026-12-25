@@ -174,8 +174,6 @@ export interface WebClient {
   appOutput?(id: string): Promise<unknown>;
   /** Asks to start the app that the last turn built, as a turn. */
   startApp?(sessionId: string): Promise<TurnCreated>;
-  /** Makes a chat a code session in this folder; answers the session row. */
-  openInFolder?(sessionId: string, workspace: string): Promise<unknown>;
   /** v0.8 R3: partial session update (title and/or approval mode). */
   patchSession?(id: string, patch: SessionPatch): Promise<unknown>;
   /** v0.8 R5: workspace picker routes. */
@@ -510,10 +508,6 @@ export class ApiClient implements WebClient {
 
   async startApp(sessionId: string): Promise<TurnCreated> {
     return this.request<TurnCreated>(`/api/sessions/${encodeURIComponent(sessionId)}/start-app`, { method: "POST" });
-  }
-
-  async openInFolder(sessionId: string, workspace: string): Promise<unknown> {
-    return this.request<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/open-folder`, { method: "POST", body: JSON.stringify({ workspace }) });
   }
 
   async undoTurn(sessionId: string, request: UndoRequest = {}): Promise<UndoAnswer> {
