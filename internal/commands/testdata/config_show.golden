@@ -162,6 +162,8 @@ tools:
   web:
     enabled: true   # offer the web_fetch tool
     results: 0   # web result cap; 0 means no cap
+    search: exa   # who searches the web: exa | searxng | off
+    searxng_url: ""   # address of a SearXNG server for searxng
 store:
   query_timeout_ms: 2000   # database query limit
   migrate_timeout_ms: 15000   # schema migration limit
@@ -187,11 +189,11 @@ privacy:
   remote_roles: ["main", "fast"]   # roles that may point at a remote model
   session_token_cap: 0   # stop remote calls after this many tokens; 0 = off
 agents:
-  enabled: false   # offer read-only scout agents to the main agent
-  max_per_turn: 3   # scouts one turn may start
+  enabled: true   # offer read-only scout agents to the main agent
+  max_per_turn: 4   # scouts one turn may start
   depth: 1   # scout depth; fixed at 1 (a scout cannot start scouts)
   model: ""   # model name scouts use; empty uses the main model
-  token_budget: 20000   # tokens one scout may spend before it must summarize
+  token_budget: 100000   # tokens one scout may spend before it must summarize
   max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default
 mcp:
   max_inline_tools: 15   # inline MCP tool cap; larger catalogs are listed on demand
