@@ -509,6 +509,8 @@ func (r *Runner) beginTaskBoard(ctx context.Context, base scout.Config, mem *mem
 		parallel = maxPerTurn
 	}
 	turnNo := r.trace.Load().turnNumber(ctx)
+	// The rest only stores what the agents did, also after a stop.
+	ctx = context.WithoutCancel(ctx)
 	var tasks agentTaskStore
 	if svc := mem.Service(); svc != nil {
 		tasks, _ = svc.(agentTaskStore)
