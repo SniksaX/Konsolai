@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SniksaX/Konsolai/internal/pictures"
 )
 
 // ErrNoLastUserMessage is the regenerate not-found sentinel: the session exists
@@ -20,7 +22,9 @@ var ErrNoLastUserMessage = errors.New("store: session has no user message")
 type RegeneratePoint struct {
 	LastUserSeq  int
 	LastUserText string
-	FilesChanged int
+	// LastUserAttachments describes the pictures of that message.
+	LastUserAttachments []pictures.Info
+	FilesChanged        int
 }
 
 // RegenerateCounts is how many tail rows one regenerate deleted.
@@ -43,9 +47,9 @@ func (s *Store) RegeneratePoint(ctx context.Context, profile, id string) (Regene
 	}
 	var point RegeneratePoint
 	err := s.pool.QueryRow(ctx, `
-		SELECT seq, content FROM messages
+		SELECT seq, content, attachments FROM messages
 		WHERE session_id = $1::uuid AND role = 'user'
-		ORDER BY seq DESC LIMIT 1`, id).Scan(&point.LastUserSeq, &point.LastUserText)
+		ORDER BY seq DESC LIMIT 1`, id).Scan(&point.LastUserSeq, &point.LastUserText, &point.LastUserAttachments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RegeneratePoint{}, ErrNoLastUserMessage
 	}
