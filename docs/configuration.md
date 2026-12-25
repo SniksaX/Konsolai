@@ -170,6 +170,8 @@ A non-interactive run (cron, CI, a script) cannot answer that question, so it re
 konsolai --allow-remote "review this diff"
 ```
 
+A session that ran on a model on this machine has a question of its own before something of it goes to a remote model, also when the host was agreed to for another session. The same holds for a remote `roles.fast` and a remote `agents.model` while the main model runs on this machine. It is asked once for a session and host. With a no to the fast model the main one does its work, and with a no to the sub-agents the session works without them. A run that cannot ask keeps the rules above.
+
 The flag is the user's explicit consent for that process only, remembered like a yes. It answers no other question (plans and the never-auto write questions keep their own rules), a run that can read an answer (a terminal on stdin) still asks the explicit question even with the flag, `privacy.allow_remote: false` still refuses before anything is sent, and an explicit decline already given in the same process is not overridden. `konsolai web` always asks in the page, so the flag is not needed there.
 
 A refused remote model stops the run before any provider request with the documented refusal exit code **6** (the same code a refused code-running write uses). In a pipeline the shell reports the exit code of the last command; ask for Konsolai's own code with `${PIPESTATUS[0]}` in bash:
@@ -213,7 +215,7 @@ The trace line, the end-of-turn stats line (`ui.stats`) and the footer name the 
 
 ### Fast answers
 
-The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `merci`) and answer turns at effort `none` whose estimated full answer prompt is under `router.answer_main_above_tokens` (default `200`; `0` disables the token gate). The estimate counts the system context, the history and the question, not only the question, so a long history sends even a short question to main. Every other answer streams on main. The fast client is still the first router when it is reachable, and `fast.context_guard_ratio` still skips it when the answer prompt fills its window.
+The fast role answers only short greetings (such as `hi`, `hello`, `bonjour`, `merci`) and answer turns at effort `none` whose estimated full answer prompt is under `router.answer_main_above_tokens` (default `200`; `0` disables the token gate). The estimate counts the system context, the history and the question, not only the question, so a long history sends even a short question to main. Every other answer streams on main. The fast client is still the first router when it is reachable, and `fast.context_guard_ratio` still skips it when the answer prompt fills its window. On the web page every answer comes from the model in the message box, also a short greeting; the fast role only helps to read the request.
 
 Embedding endpoints must be loopback or private; a remote embed service is rejected, so RAG stays local.
 
@@ -253,7 +255,7 @@ FROM actions WHERE tool = 'turn_flow' AND args ? 'flow' GROUP BY 1;
 
 ## Sub-agents
 
-Sub-agents are read-only child agents the main agent may start with the tools `agent_spawn` and `agent_wait` during a turn, including the read-only steps before a plan. By default only a turn in a big project gets them; `/set agents auto|on|off` changes that. A turn with low effort, or a model with a context window below 16384 tokens, gets none. In a turn without sub-agents the tools are not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
+Sub-agents are read-only child agents the main agent may start with the tools `agent_spawn` and `agent_wait` during a turn. When a plan has to come first (`agent.flow: plan_first`, or no sandbox), it can start them only after you approved the plan. By default only a turn in a big project gets them; `/set agents auto|on|off` changes that. A turn with low effort, or a model with a context window below 16384 tokens, gets none. In a turn without sub-agents the tools are not offered, the endpoint limiter is off and a turn runs exactly as in v0.7.5.
 
 | Key | Default | Meaning |
 |---|---|---|
