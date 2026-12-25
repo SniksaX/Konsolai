@@ -564,7 +564,12 @@ func (r *Runner) turnPricing(mainServed bool) agent.Pricing {
 	if !ok || !m.Remote() {
 		return agent.Pricing{}
 	}
-	return agent.Pricing{Remote: true, PriceIn: m.PriceIn, PriceOut: m.PriceOut}
+	return ModelPricing(m)
+}
+
+// ModelPricing is the location and the prices of one configured model.
+func ModelPricing(m config.Model) event.Pricing {
+	return event.Pricing{Remote: m.Remote(), PriceIn: m.PriceIn, PriceOut: m.PriceOut, PriceCached: m.PriceCached}
 }
 
 // modelFacts describes the configured models and the role answering this call.
