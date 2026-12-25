@@ -75,6 +75,17 @@ declare module "react" {
     readonly target: T & { value: string };
     readonly currentTarget: T & { value: string };
   }
+  export interface ClipboardEvent<T = Element> {
+    readonly currentTarget: T;
+    readonly clipboardData: DataTransfer;
+    preventDefault(): void;
+  }
+  export interface DragEvent<T = Element> {
+    readonly currentTarget: T;
+    readonly relatedTarget: EventTarget | null;
+    readonly dataTransfer: DataTransfer;
+    preventDefault(): void;
+  }
   export interface FormEvent<T = Element> {
     readonly target: T;
     readonly currentTarget: T;
