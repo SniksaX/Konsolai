@@ -18,6 +18,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/embed"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -63,7 +64,17 @@ type Runner struct {
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
-	Config           *configsvc.Service
+	Config *configsvc.Service
+	// ProfileSet says that the entry took Profile from Config for this turn and
+	// built the clients from it, so the turn keeps it.
+	ProfileSet bool
+	// MainAnswers lets only the main model write answers. The fast one still
+	// decides how to handle a message. The page sets it: its message box names
+	// the model that answers.
+	MainAnswers bool
+	// AskRemote asks before something of a session that runs on this machine
+	// goes to a remote model. Nil uses the question about the host.
+	AskRemote        func(ctx context.Context, q interaction.Question) (interaction.Answer, error)
 	Client           *llm.Client
 	FastClient       *llm.Client
 	ThinkMode        ThinkMode
@@ -141,10 +152,14 @@ type Runner struct {
 	escalated      bool
 	RebindNext     bool
 	remoteYes      bool
-	statMu         sync.Mutex
-	statOn         bool
-	statIntent     string
-	statSession    string
+	// session is the running turn's session as far as the remote gate knows it.
+	session remoteSession
+	// ranLocal says that a turn without a stored session ran on a local model.
+	ranLocal    bool
+	statMu      sync.Mutex
+	statOn      bool
+	statIntent  string
+	statSession string
 	// trace is the deeper-trajectory recorder of the running turn (F9). Nil
 	// records nothing; it is created after the session id is known. It is
 	// read from the store hooks and client callbacks, hence atomic.
@@ -310,12 +325,15 @@ func (r *Runner) client() *llm.Client {
 	r.Client.SetConcurrency(r.agentsConcurrency())
 	r.Client.SetMaxParallel(r.endpointParallel())
 	r.Client.SetStickySlots(r.Profile.StickySlotsMode())
-	applyRemotePolicyConsent(r.Client, r.Profile, "main", r.Profile.Roles.Main, r.remoteYes, r.AllowRemote, r.Runtime)
+	r.applyRemote(r.Client, "main", r.Profile.Roles.Main)
 	r.attachStats(r.Client)
 	return r.Client
 }
 
 func (r *Runner) fastClient() *llm.Client {
+	if r.declinedFast() {
+		return nil
+	}
 	if r.FastClient != nil {
 		r.attachStats(r.FastClient)
 		return r.FastClient
@@ -338,7 +356,7 @@ func (r *Runner) fastClient() *llm.Client {
 	r.setRateLimitNotice(c)
 	r.FastClient = c
 	c.SetRuntime(r.Runtime)
-	applyRemotePolicyConsent(c, r.Profile, "fast", r.Profile.Roles.Fast, r.remoteYes, r.AllowRemote, r.Runtime)
+	r.applyRemote(c, "fast", r.Profile.Roles.Fast)
 	r.attachStats(c)
 	return c
 }
