@@ -223,6 +223,15 @@ func lineCancelled(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, io.EOF)
 }
 
+// newDetail is the detail of a question whose title does not hold it already,
+// as the one about a model host does.
+func newDetail(q interaction.Question) string {
+	if strings.Contains(q.Title, q.Detail) {
+		return ""
+	}
+	return q.Detail
+}
+
 func remoteLinePrompt(title string) string {
 	return title + " [y/N]: "
 }
@@ -243,7 +252,7 @@ func (i *Interactor) askRemote(ctx context.Context, q interaction.Question) (int
 		defer ResumeLive()
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		line, err := i.promptLine(ctx, remoteLinePrompt(q.Title))
+		line, err := i.promptLine(ctx, remoteLinePrompt(strings.TrimSpace(q.Title+" "+newDetail(q))))
 		if err != nil {
 			return interaction.Answer{}, err
 		}
