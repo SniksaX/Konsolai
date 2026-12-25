@@ -120,6 +120,8 @@ type ReviewBuilt struct {
 	Command string `json:"command"`
 	// Names are the paths of the files in the project.
 	Names []string `json:"names,omitempty"`
+	// Ignored says that git ignores the folder.
+	Ignored bool `json:"ignored,omitempty"`
 }
 
 // ReviewInstall is what one approved install brought. The numbers are those of
