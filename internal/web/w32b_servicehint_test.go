@@ -24,7 +24,7 @@ const serviceHintShell = `printf 'run\n' >> attempts.txt; echo "dial tcp 127.0.0
 // that declares the command, run it, then finish once the question is resolved.
 func serviceHintReplies() []llm.Message {
 	return []llm.Message{
-		approvalPlan("run the local check", []string{"notes.md"}, nil),
+		approvalPlan("run the local check", nil, []string{"go vet ./..."}),
 		approvalToolCall("s1", "run_shell", map[string]any{"command": serviceHintShell}),
 		testsupport.FinishCall(),
 	}
@@ -42,7 +42,7 @@ func startServiceHintTurn(t *testing.T, server *approvalServer) (turnID string, 
 		t.Fatalf("first question kind %q, want plan_approval", plan.Kind)
 	}
 	server.answerQuestion(turnID, plan.QuestionID, "approve")
-	// The plan declares no commands, so the check is an outside-plan action: the
+	// The plan declares another command, so the check is an outside-plan action: the
 	// page approves it once, then the failed local-service check asks the hint.
 	_, outsideFrame := stream.collectUntilQuestion()
 	outside := outsideFrame.question(t)
