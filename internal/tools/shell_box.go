@@ -81,7 +81,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	why := ""
 	if programs, ok := safety.HostCheck(a.cmd); ok && needs == "" {
 		if b.BoxOnly {
-			return errors.New("run_shell: scouts run inside a sandbox and cannot see the machine's processes, ports or services; leave this to the lead")
+			return errors.New("run_shell: sub-agents run inside a sandbox and cannot see the machine's processes, ports or services; leave this to the lead")
 		}
 		if missing := notSystem(programs); missing == "" {
 			a.place = asCheck
@@ -95,7 +95,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 	}
 	switch network := needs == "network" || safety.NeedsNetwork(a.cmd); {
 	case why != "" && b.BoxOnly:
-		return fmt.Errorf("run_shell: scouts cannot run outside the sandbox: %s", why)
+		return fmt.Errorf("run_shell: sub-agents cannot run outside the sandbox: %s", why)
 	case why != "":
 		if err := noFiles(files); err != nil {
 			return err
@@ -116,7 +116,7 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 			a.cwd = dir
 		}
 	case network && b.BoxOnly:
-		return errors.New("run_shell: scouts have no network in the shell; use web_fetch or leave this to the lead")
+		return errors.New("run_shell: sub-agents have no network in the shell; use web_fetch or leave this to the lead")
 	case network:
 		// Also when something of the turn's own work could run in it.
 		_, a.noEnv = safety.PlainInstall(a.cmd)
