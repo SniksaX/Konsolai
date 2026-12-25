@@ -1,0 +1,830 @@
+/* The Changes page, the diffs of the whole page, and the undo dialog. */
+
+/* ---- diffs -------------------------------------------------------------- */
+
+.df {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.df__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+.df__bar .diff__path {
+  flex: 1;
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-family: var(--mono);
+}
+
+.df__body {
+  max-height: 460px;
+  padding: 6px 0;
+  overflow: auto;
+  background: var(--well);
+  border-radius: 10px;
+  color: var(--text);
+  font: 13px/23px var(--mono);
+  scrollbar-width: thin;
+}
+
+/* As wide as the longest line, so that a color reaches to its end. */
+.df__lines {
+  width: max-content;
+  min-width: 100%;
+}
+
+.df-line {
+  display: grid;
+  grid-template-columns: 80px 24px minmax(max-content, 1fr);
+}
+
+/* A little closer to the text color, because a green or red line lies below. */
+.df-num {
+  display: grid;
+  grid-template-columns: 40px 40px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: color-mix(in srgb, var(--muted) 86%, var(--text));
+  font: inherit;
+  text-align: right;
+  user-select: none;
+}
+
+.df-num--target {
+  cursor: pointer;
+  outline-offset: -2px;
+}
+
+.df-line--target {
+  cursor: pointer;
+}
+
+.df-line--target:hover .df-num {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.df-sign {
+  color: var(--muted);
+  text-align: center;
+  user-select: none;
+}
+
+.df-text {
+  padding-right: 24px;
+  white-space: pre;
+}
+
+.df-line.diff-line--add,
+.df-line.diff-line--del,
+.df-line.diff-line--context,
+.df-line.diff-line--hunk,
+.df-line.diff-line--meta {
+  padding: 0;
+  color: var(--text);
+}
+
+.df-line.diff-line--add {
+  background: var(--ok-soft);
+}
+
+.df-line.diff-line--del {
+  background: var(--bad-soft);
+}
+
+.diff-line--add .df-sign {
+  color: color-mix(in srgb, var(--ok) 86%, var(--text));
+}
+
+.diff-line--del .df-sign {
+  color: color-mix(in srgb, var(--bad) 86%, var(--text));
+}
+
+.df-line.diff-line--hunk .df-text,
+.df-line.diff-line--meta .df-text {
+  color: var(--muted);
+}
+
+.df__more {
+  align-self: flex-start;
+}
+
+.df__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+/* In a file card the page scrolls, and the note is as wide as what is seen. */
+.df--bare .df__body {
+  container-type: inline-size;
+  max-height: none;
+  padding: 6px 0 10px;
+  border-radius: 0;
+}
+
+.df--bare .df__more,
+.df--bare .df__note {
+  margin: 0 18px 12px;
+}
+
+.df__under {
+  position: sticky;
+  left: 0;
+  width: 100cqw;
+  padding: 6px 12px 8px 104px;
+  font: 14px/22px var(--sans);
+}
+
+/* ---- the page ----------------------------------------------------------- */
+
+/* No padding at the top: the lines would show above the bar that sticks there. */
+.chg {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 0 16px 24px;
+  overflow: auto;
+  container-type: inline-size;
+}
+
+.chg > * {
+  flex: none;
+}
+
+.chg p,
+.chg h2,
+.chg h3,
+.chg ul,
+.chg dl,
+.chg dd,
+.chg pre {
+  margin: 0;
+}
+
+.chg ul {
+  padding: 0;
+  list-style: none;
+}
+
+.chg code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.chg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 10px 10px 16px;
+  background: var(--panel-2);
+  border-radius: 12px;
+}
+
+.chg-bar--wait {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.chg-bar--bad {
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+
+.chg-bar__text {
+  flex: 1 1 320px;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chg-bar__text strong {
+  margin-right: 6px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.chg-bar__title {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.chg-bar__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chg-bar .button--ghost:hover:not(:disabled),
+.chg-bar__undo {
+  background: var(--panel-3);
+}
+
+.chg-bar__form {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chg-bar__input {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 14px;
+  resize: vertical;
+}
+
+.chg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 0 0 0 12px;
+}
+
+.chg-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.chg-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.chg-head p {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.chg-head__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.chg-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--bad-soft);
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.chg-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--well);
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chg-detail pre {
+  font: 13px/20px var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 560px;
+  margin: 8vh auto 0;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.chg-empty h3 {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.chg-empty .button {
+  margin-left: -10px;
+}
+
+.chg-error .error-line {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+.chg-cols {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+/* ---- the left column ---------------------------------------------------- */
+
+.chg-side {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chg-side h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.chg-names-list h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px 6px;
+}
+
+.chg-names-list__of {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.chg-side h3 .lines {
+  font-weight: 400;
+}
+
+.chg-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chg-name:hover {
+  background: var(--panel-2);
+}
+
+.chg-name__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
+.chg-name__text code {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.chg-name > .lines {
+  color: var(--muted);
+}
+
+.chg-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 12px;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.chg-block h3 {
+  color: var(--text);
+}
+
+.chg-block p {
+  color: var(--muted);
+}
+
+.chg-block code {
+  font-size: 12.5px;
+}
+
+.chg-install {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chg-install + .chg-install {
+  margin-top: 8px;
+}
+
+.chg-fact {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.chg-fact dt {
+  min-width: 0;
+}
+
+.chg-fact dd {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.chg-facts + .chg-facts {
+  margin-top: 6px;
+}
+
+.chg-lock {
+  padding: 3px 0;
+}
+
+.chg-lock__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chg-names {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.chg-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.chg-check .glyph {
+  margin-top: 4px;
+}
+
+.chg-check__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.chg-check__side {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+.chg-block .chg-place {
+  color: var(--warn);
+}
+
+.chg-output {
+  max-height: 280px;
+  padding: 8px 12px;
+  overflow: auto;
+  background: var(--well);
+  border-radius: 10px;
+  color: var(--text-soft);
+  font: 12.5px/19px var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chg-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.chg-list .chg-output {
+  align-self: stretch;
+}
+
+.chg-list li {
+  overflow-wrap: anywhere;
+}
+
+.chg-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chg-commands p {
+  padding-left: 23px;
+}
+
+/* ---- the files ---------------------------------------------------------- */
+
+.chg-main {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.chg-section__title {
+  padding: 0 0 8px 2px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.chg-section__title::first-letter {
+  text-transform: uppercase;
+}
+
+.chg-files {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chg-file {
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 12px;
+}
+
+.chg-file__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+}
+
+.chg-file__toggle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 10px 10px 14px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+
+.chg-file__toggle:hover .chg-file__path {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chg-file__path {
+  min-width: 0;
+  font-family: var(--mono);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.chg-file__words.change-file__summary {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.chg .chg-file__none {
+  padding: 0 18px 14px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+/* ---- a note on a line --------------------------------------------------- */
+
+.chg-note {
+  max-width: 560px;
+  background: var(--panel-3);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.chg-note__input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  resize: vertical;
+}
+
+.chg-note__input::placeholder {
+  color: var(--text-soft);
+}
+
+.chg-note .chg-note__why {
+  padding: 4px 14px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.chg-note__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 8px 8px 14px;
+}
+
+.chg-note__name {
+  flex: 1 1 140px;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.chg-note--sent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 8px 8px 14px;
+}
+
+.chg-note--sent > span {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ---- the undo dialog ---------------------------------------------------- */
+
+.undo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 22px;
+  outline: none;
+}
+
+.undo p,
+.undo h3,
+.undo ul {
+  margin: 0;
+}
+
+.undo ul {
+  padding: 0;
+  list-style: none;
+}
+
+.undo code {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.undo-lead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--text);
+}
+
+.undo .undo-note {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.undo-list h3 {
+  padding-bottom: 2px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.undo-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 2px 0;
+}
+
+.undo-list li > span,
+.undo-changed label > span > span {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.undo-changed label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.undo-changed label:hover {
+  background: var(--panel-2);
+}
+
+.undo-changed input {
+  flex: none;
+  margin-top: 4px;
+}
+
+.undo-changed label > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---- narrow ------------------------------------------------------------- */
+
+@container (max-width: 560px) {
+  .df__under {
+    padding-left: 12px;
+  }
+
+  .chg-note__name {
+    flex-basis: 100%;
+  }
+
+  .chg-bar__text {
+    flex-basis: 220px;
+  }
+}
+
+@container (max-width: 720px) {
+  .chg-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .chg {
+    padding: 0 12px 20px;
+  }
+
+  .chg-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
