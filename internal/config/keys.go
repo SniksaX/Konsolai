@@ -434,15 +434,16 @@ var keyTable = []Key{
 		func(c *Config, v []string) { c.Privacy.RemoteRoles = v }, func(c Config) []string { return c.Privacy.RemoteRoles }).when(ApplyNext),
 	knn("privacy.session_token_cap", "stop remote calls after this many tokens; 0 = off", 0,
 		func(c *Config, v int) { c.Privacy.SessionTokenCap = v }, func(c Config) int { return c.Privacy.SessionTokenCap }).when(ApplyNext),
-	kb("agents.enabled", "offer read-only scout agents to the main agent", true,
-		func(c *Config, v bool) { c.Agents.Enabled = v }, func(c Config) bool { return c.Agents.Enabled }).named("agents").when(ApplyNext),
-	ki("agents.max_per_turn", "scouts one turn may start", DefaultAgentsMaxPerTurn,
+	ks("agents.mode", "read-only sub-agents search at the same time: auto (only in a big project) | on | off", "", AgentsAuto,
+		func(c *Config, v string) { c.Agents.Mode, c.Agents.modeSet = v, true }, func(c Config) string { return c.Agents.Mode }).
+		chk(CheckEnum).allowed(AgentsAuto, AgentsOn, AgentsOff).named("agents").when(ApplyNext),
+	ki("agents.max_per_turn", "sub-agents one turn may start", DefaultAgentsMaxPerTurn,
 		func(c *Config, v int) { c.Agents.MaxPerTurn = v }, func(c Config) int { return c.Agents.MaxPerTurn }).when(ApplyNext),
-	ki("agents.depth", "scout depth; fixed at 1 (a scout cannot start scouts)", DefaultAgentsDepth,
+	ki("agents.depth", "fixed at 1: a sub-agent cannot start sub-agents", DefaultAgentsDepth,
 		func(c *Config, v int) { c.Agents.Depth = v }, func(c Config) int { return c.Agents.Depth }).when(ApplyNext),
-	ks("agents.model", "model name scouts use; empty uses the main model", "", "",
+	ks("agents.model", "model name sub-agents use; empty uses the main model", "", "",
 		func(c *Config, v string) { c.Agents.Model = v }, func(c Config) string { return c.Agents.Model }).when(ApplyNext),
-	ki("agents.token_budget", "tokens one scout may spend before it must summarize", DefaultAgentsTokenBudget,
+	ki("agents.token_budget", "tokens one sub-agent may spend before it must summarize", DefaultAgentsTokenBudget,
 		func(c *Config, v int) { c.Agents.TokenBudget = v }, func(c Config) int { return c.Agents.TokenBudget }).when(ApplyNext),
 	knn("agents.max_parallel", "concurrent model requests per endpoint; 0 uses the server slots or the host default", 0,
 		func(c *Config, v int) { c.Agents.MaxParallel = v }, func(c Config) int { return c.Agents.MaxParallel }).when(ApplyNext),
@@ -481,6 +482,7 @@ func init() {
 			insertTrie(a, k)
 		}
 	}
+	insertTrie(oldAgentsEnabled.Path, &oldAgentsEnabled)
 }
 
 func insertTrie(path string, k *Key) {
@@ -822,7 +824,7 @@ func validateConfig(c Config) error {
 // a named scout model must be configured and follow the host rule (Q3).
 func validateAgents(c Config) error {
 	if c.Agents.Depth > MaxAgentsDepth || c.Agents.Depth < 0 {
-		return fmt.Errorf("config: agents.depth must be %d (a scout cannot start scouts), got %d", MaxAgentsDepth, c.Agents.Depth)
+		return fmt.Errorf("config: agents.depth must be %d (a sub-agent cannot start sub-agents), got %d", MaxAgentsDepth, c.Agents.Depth)
 	}
 	if strings.TrimSpace(c.Agents.Model) == "" {
 		return nil
