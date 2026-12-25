@@ -234,6 +234,13 @@
             "summary": "List the read-only scouts of the last turn"
           },
           {
+            "args_usage": "apps [stop [id]]",
+            "class": "data",
+            "name": "apps",
+            "runnable": true,
+            "summary": "List the apps that Konsolai started, or stop one"
+          },
+          {
             "args_usage": "forget user|project \u003cid\u003e",
             "class": "data",
             "name": "forget",
