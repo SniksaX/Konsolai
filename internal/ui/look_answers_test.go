@@ -144,6 +144,7 @@ func TestLookOtherQuestions(t *testing.T) {
 		{interaction.MCPPrivateQuestion("srv"), []string{""}, interaction.Answer{Choice: interaction.ChoiceNo}, []string{"srv", "y yes · n no"}},
 		{interaction.MCPPrivateQuestion("srv"), []string{"yes"}, interaction.Answer{Choice: interaction.ChoiceYes}, nil},
 		{interaction.RemoteConfirmQuestion("api.example.test"), []string{"", "y"}, interaction.Answer{Choice: interaction.ChoiceYes}, []string{"api.example.test"}},
+		{interaction.SearchQuestion("Exa", "exa.ai"), []string{"y"}, interaction.Answer{Choice: interaction.ChoiceYes}, []string{"Search the web with Exa?", "go to exa.ai. Your files do not."}},
 	} {
 		t.Run(c.q.Kind.String()+strings.Join(c.lines, "/"), func(t *testing.T) {
 			scr := lookAt(t, 80, 40)
