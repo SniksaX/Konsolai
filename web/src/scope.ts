@@ -17,15 +17,19 @@
 
 import type { ApprovalPolicy, SessionDetail, TrajectoryResponse } from "./types.ts";
 import type { AgentLane, LiveAgent } from "./agents.ts";
-import { agentTurnViewProps } from "./agents.ts";
+import { agentTurnViewProps, scoutsText } from "./agents.ts";
 import { storedAgentAnswerView } from "./conversation.ts";
 import type { TurnView as LeadTurn } from "./conversation.ts";
 import { answerHtmlFromMarkdown, previewText } from "./markdown.ts";
 import type { LinkProps, TurnViewProps } from "./components/TurnView.tsx";
+import { createLiveState } from "./live.ts";
 import type { LiveFileChange, LiveState } from "./live.ts";
 
 /** Scope is the page's whole navigation state: the lead chat or one agent. */
-export type Scope = { readonly kind: "lead" } | { readonly kind: "agent"; readonly id: string };
+export type Scope =
+  | { readonly kind: "lead" }
+  /** all: with the other agents that the same call started. */
+  | { readonly kind: "agent"; readonly id: string; readonly all?: boolean };
 
 /** ScopeInputs is everything the App already has; no widget state is added. */
 export interface ScopeInputs {
@@ -95,6 +99,8 @@ export interface ScopeStatusData {
 export interface ScopeData {
   readonly scope: Scope;
   readonly agent: LiveAgent | null;
+  /** The name over the view of the agents, or null. */
+  readonly title: string | null;
   readonly chat: ScopeChatData;
   readonly trajectory: ScopeTrajectoryData;
   readonly changes: ScopeChangesData;
@@ -121,15 +127,15 @@ function scopeAgentLive(inputs: ScopeInputs, id: string, agent: LiveAgent | null
   return inputs.agentLive[id] ?? null;
 }
 
-/** filterAgentTrajectory keeps the events the server attributed to the agent. */
+/** filterAgentTrajectory keeps the events the server attributed to these agents. */
 export function filterAgentTrajectory(
   trajectory: TrajectoryResponse | null,
-  agentId: string,
+  ...agentIds: readonly string[]
 ): TrajectoryResponse | null {
   if (trajectory === null) {
     return null;
   }
-  const events = trajectory.events.filter((event) => event.agent === agentId);
+  const events = trajectory.events.filter((event) => event.agent !== undefined && agentIds.includes(event.agent));
   return { events, total_count: events.length };
 }
 
@@ -195,6 +201,24 @@ function agentFollowUpTurns(agent: LiveAgent, base: TurnViewProps, now: number, 
   });
 }
 
+/** agentViews are the turns of one agent: its task, and what it was told after that. */
+function agentViews(agent: LiveAgent, live: LiveState | null, inputs: ScopeInputs): readonly TurnViewProps[] {
+  const base: TurnViewProps = {
+    ...agentTurnViewProps(agent, {
+      now: inputs.now,
+      ...(inputs.workspaceRoot !== undefined ? { workspaceRoot: inputs.workspaceRoot } : {}),
+      approvalMode: inputs.approvalMode,
+      ...(inputs.linkProps !== undefined ? { linkProps: inputs.linkProps } : {}),
+      ...(inputs.copy !== undefined ? { onCopy: inputs.copy } : {}),
+      live,
+    }),
+    ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
+  };
+  const followUps = agentFollowUpTurns(agent, base, inputs.now, inputs.workspaceRoot ?? "");
+  const head = { run: agent, turnRunning: inputs.turnActive && agent.turn === 0 };
+  return [{ ...base, agent: head, turn: { ...base.turn, last: followUps.length === 0 } }, ...followUps];
+}
+
 /**
  * selectScopeData returns the exact shapes the page widgets need for one scope.
  * Pure: it only reads ScopeInputs and calls the existing pure adapters.
@@ -204,6 +228,7 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
     return {
       scope,
       agent: null,
+      title: null,
       chat: {
         turnViews: null,
         live: inputs.live,
@@ -226,8 +251,10 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
     };
   }
 
-  const agent = agentByName(inputs.agents, scope.id);
-  const agentLive = agent === null ? null : scopeAgentLive(inputs, scope.id, agent);
+  const named = agentByName(inputs.agents, scope.id);
+  const group = named === null ? [] : scope.all === true ? inputs.agents.filter((one) => one.callId === named.callId && one.turn === named.turn) : [named];
+  const agent = group.find((one) => one.status === "running") ?? named;
+  const agentLive = agent === null ? null : scopeAgentLive(inputs, agent.id, agent);
   const running = agent !== null && agent.status === "running";
   const liveTurnId = agentLive?.turn?.id !== undefined && agentLive.turn.id.length > 0 && agentLive.turn.id !== "pending" ? agentLive.turn.id : null;
   // The App's selected turn id is the parent turn the agent belongs to; the
@@ -240,37 +267,23 @@ export function selectScopeData(scope: Scope, inputs: ScopeInputs): ScopeData {
   const canSendRunning = running && messageTurnId !== null && inputs.sendAgentMessage !== undefined;
   const canResume = !running && sessionId !== null && inputs.resumeAgentMessage !== undefined;
   const otherTurnRunning = inputs.turnActive && !running;
-  const canSend = agent !== null && !otherTurnRunning && (canSendRunning || canResume);
-  const baseTurnView =
-    agent === null
-      ? null
-      : {
-          ...agentTurnViewProps(agent, {
-            now: inputs.now,
-            ...(inputs.workspaceRoot !== undefined ? { workspaceRoot: inputs.workspaceRoot } : {}),
-            approvalMode: inputs.approvalMode,
-            ...(inputs.linkProps !== undefined ? { linkProps: inputs.linkProps } : {}),
-            ...(inputs.copy !== undefined ? { onCopy: inputs.copy } : {}),
-            live: agentLive,
-          }),
-          ...(inputs.linkProps?.onOpenFile !== undefined ? { onOpenFile: inputs.linkProps.onOpenFile } : {}),
-        };
-  const followUps = agent !== null && baseTurnView !== null ? agentFollowUpTurns(agent, baseTurnView, inputs.now, inputs.workspaceRoot ?? "") : [];
-  const base = baseTurnView === null ? null : { ...baseTurnView, turn: { ...baseTurnView.turn, last: followUps.length === 0 } };
-  const turnViews: readonly TurnViewProps[] = base === null ? [] : [base, ...followUps];
+  const canSend = agent !== null && group.length === 1 && !otherTurnRunning && (canSendRunning || canResume);
+  const turnViews = group.flatMap((one) => agentViews(one, scopeAgentLive(inputs, one.id, one), inputs)).map((view, index) => ({ ...view, index }));
   return {
     scope,
     agent,
+    title: agent === null ? null : group.length > 1 ? scoutsText(group.length) : agent.name || agent.id,
     chat: {
       turnViews,
-      live: agentLive ?? inputs.live,
+      // Not the turn of the lead: its open question is answered in its own chat.
+      live: agentLive ?? createLiveState(inputs.now),
       agents: [],
       composerDisabled: !canSend,
     },
     trajectory: {
-      trajectory: filterAgentTrajectory(inputs.trajectory, scope.id),
+      trajectory: filterAgentTrajectory(inputs.trajectory, ...(group.length > 0 ? group.map((one) => one.id) : [scope.id])),
       live: running && agentLive !== null,
-      agentNames: agent === null ? {} : { [scope.id]: agent.name.length > 0 ? agent.name : agent.id },
+      agentNames: Object.fromEntries(group.map((one) => [one.id, one.name || one.id])),
       agentLanes: [],
     },
     changes: agentScopeChanges(inputs),
