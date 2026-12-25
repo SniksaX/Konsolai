@@ -79,13 +79,24 @@ export function formatVersion(app: string | null | undefined): string {
 
 /**
  * modelDisplayName is the most specific label a model row has: the configured
- * model id, else its configured name, else a readable placeholder. It never
- * renders an empty label, so a model with no id cannot show as a bare status.
+ * model id, else what its server offers, else its name in the settings, else its
+ * label, else a readable placeholder. It never renders an empty label, so a
+ * model with no id cannot show as a bare status.
  */
-export function modelDisplayName(model: { readonly model?: string; readonly name?: string } | null | undefined): string {
+export function modelDisplayName(
+  model: { readonly model?: string; readonly served?: string; readonly entry?: string; readonly name?: string } | null | undefined,
+): string {
   const id = typeof model?.model === "string" ? model.model.trim() : "";
   if (id.length > 0) {
     return id;
+  }
+  const served = typeof model?.served === "string" ? (model.served.trim().split("/").at(-1) ?? "") : "";
+  if (served.length > 0) {
+    return served;
+  }
+  const entry = typeof model?.entry === "string" ? model.entry.trim() : "";
+  if (entry.length > 0) {
+    return entry;
   }
   const name = typeof model?.name === "string" ? model.name.trim() : "";
   if (name.length > 0) {
