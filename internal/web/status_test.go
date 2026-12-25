@@ -412,7 +412,7 @@ func TestStatusRowsShapeAndNoSecrets(t *testing.T) {
 	if err := json.Unmarshal(top["models"], &rawRows); err != nil {
 		t.Fatalf("models json %s: %v", raw, err)
 	}
-	wantKeys := []string{"checked_at", "model", "name", "remote", "status"}
+	wantKeys := []string{"checked_at", "model", "name", "remote", "status", "vision"}
 	for i, row := range rawRows {
 		keys := make([]string, 0, len(row))
 		for k := range row {
