@@ -530,6 +530,10 @@ func (s *Server) getConfigSecrets(w http.ResponseWriter, r *http.Request) {
 	for _, name := range names {
 		rows = append(rows, map[string]any{"name": name, "set": modelKeySet(cfg, name)})
 	}
+	if cfg.WebSearch() == config.SearchExa {
+		_, set := config.ReadSecret(config.SearchKeyName)
+		rows = append(rows, map[string]any{"name": config.SearchKeyName, "set": set})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"secrets": rows})
 }
 
@@ -560,7 +564,7 @@ func (s *Server) postConfigSecrets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load the configuration")
 		return
 	}
-	if _, ok := cfg.Models[name]; !ok {
+	if _, ok := cfg.Models[name]; !ok && name != config.SearchKeyName {
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown model")
 		return
 	}
