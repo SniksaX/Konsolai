@@ -1,5 +1,5 @@
 import * as React from "react";
-import { readFlow } from "./home";
+import { readFlow, readHomeKind, writeHomeKind } from "./home";
 import type { AgentFlow } from "./home";
 import { storedFlow, turnEnd } from "./turnEnd";
 import type { PageUndo } from "./turnEnd";
@@ -100,6 +100,7 @@ import { canLoadOlder, prependOlderPage, truncateAfterLastUserPrompt } from "./s
 import { DEFAULT_THEME_NAME, effectiveThemeName, readAppearance, readThemePreference, readThemes, resolveTheme, isLightAppearance, themeVariables } from "./theme";
 import {
   basename,
+  chatsGroup,
   mergeOpenedFolders,
   newSessionWorkspace,
   projectIdFor,
@@ -196,6 +197,7 @@ import type {
   ModelInfo,
   ProjectGroup,
   SessionDetail,
+  SessionKind,
   SessionSummary,
   StatusModel,
   AboutResponse,
@@ -437,6 +439,12 @@ export function App(): React.ReactElement {
   const [draftWorkspace, setDraftWorkspace] = React.useState<string | null>(null);
   const draftWorkspaceRef = React.useRef<string | null>(null);
   draftWorkspaceRef.current = draftWorkspace;
+  // What Home starts: a code session or a chat without a folder.
+  const [homeKind, setHomeKind] = React.useState<SessionKind>(() => readHomeKind(safeLocalStorage()));
+  const changeHomeKind = React.useCallback((kind: SessionKind): void => {
+    setHomeKind(kind);
+    writeHomeKind(safeLocalStorage(), kind);
+  }, []);
   // 0.7.1 A13: the sidebar and Details panel widths (resize handles), shared
   // by both handles and remembered in localStorage.
   const [panelWidths, setPanelWidths] = React.useState<PanelWidths>(() => readPanelWidths(sidebarStorage()));
@@ -454,6 +462,9 @@ export function App(): React.ReactElement {
     });
   }, []);
   const [pickerOpen, setPickerOpen] = React.useState(false);
+  // The chat that the picker chooses a folder for; null on Home.
+  const [pickerChat, setPickerChat] = React.useState<string | null>(null);
+  const [openingFolder, setOpeningFolder] = React.useState(false);
   const [focusPath, setFocusPath] = React.useState<{ readonly path: string; readonly nonce: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [usageOpen, setUsageOpen] = React.useState(false);
@@ -624,6 +635,7 @@ export function App(): React.ReactElement {
   const live: LiveState = liveBySession[selectedKey] ?? EMPTY_LIVE;
   const turnActive = live.turn !== null || turnForSession(activeTurns, selectedId) !== null;
   turnActiveRef.current = turnActive;
+  const isChat = session !== null && (session.id === DRAFT_ID ? homeKind : session.kind) === "chat";
   const pendingQuestion = live.question ?? turnForSession(activeTurns, selectedId)?.pending_question ?? null;
   const waitingForAnswer = needsAnswer(pendingQuestion);
   const runningViews = runningTurnViews(activeTurns, liveBySession, clock, stoppingIds);
@@ -639,8 +651,8 @@ export function App(): React.ReactElement {
     // Another session has other agents: its chat opens on the lead.
     setScope({ kind: "lead" });
   }, [selectedId]);
-  const openAgent = React.useCallback((agentId: string) => {
-    setScope({ kind: "agent", id: agentId });
+  const openAgent = React.useCallback((agentId: string, all = false) => {
+    setScope({ kind: "agent", id: agentId, all });
     setTab("chat");
   }, []);
   const selectedStreamState: StreamState = streamStates[selectedTurnId ?? ""] ?? "idle";
@@ -803,6 +815,7 @@ export function App(): React.ReactElement {
         }
         return {
           ...previous,
+          chats: transform([chatsGroup(previous.chats ?? [])])[0]?.sessions ?? [],
           workspaces: previous.workspaces.map((workspace) => {
             const project: ProjectGroup = {
               id: workspace.path,
@@ -1498,9 +1511,10 @@ export function App(): React.ReactElement {
         return;
       }
       const continueSession = selectedIdRef.current;
+      const chatting = (continueSession === null ? homeKind : session.kind) === "chat";
       // A new session goes only to the folder the user chose; a stored one
-      // keeps its own folder.
-      const chosen = newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
+      // keeps its own folder, and a chat has none.
+      const chosen = chatting ? "" : newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
       if (continueSession === null && chosen === null) {
         putBack();
         setBanner({ message: "Choose where this session works before sending.", actions: [] });
@@ -1518,7 +1532,7 @@ export function App(): React.ReactElement {
       // before POST /api/turns returns the real session id.
       const newTitle = optimisticSessionTitle(text);
       if (continueSession === null) {
-        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace });
+        setOptimisticSession({ id: OPTIMISTIC_SESSION_ID, title: newTitle, workspace, chat: chatting });
         setSession((previous) => ({
           ...(previous ?? draftSession()),
           title: newTitle,
@@ -1539,7 +1553,7 @@ export function App(): React.ReactElement {
           model,
           approval: approvalForTurn(session?.approval_mode, approvalMode),
           effort,
-          ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
+          ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
         }, pictures)
         .then((created) => {
           setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
@@ -1572,6 +1586,7 @@ export function App(): React.ReactElement {
               setSession({
                 ...draftSession(),
                 ...(session.approval_mode !== undefined ? { approval_mode: session.approval_mode } : {}),
+                kind: chatting ? "chat" : "code",
                 id: created.session_id,
                 title: optimisticSessionTitle(text),
                 status: "active",
@@ -1608,7 +1623,7 @@ export function App(): React.ReactElement {
           });
         });
     },
-    [client, session, approvalMode, effort, boot],
+    [client, session, approvalMode, effort, boot, homeKind],
   );
   sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[]): void => {
     lastModelRef.current = model;
@@ -1834,6 +1849,41 @@ export function App(): React.ReactElement {
     setDraftWorkspace(path);
     setBanner(null);
   }, []);
+
+  // "Open in a folder" makes a chat a code session. Its messages stay.
+  const openInFolder = React.useCallback(
+    (id: string, path: string): void => {
+      setPickerOpen(false);
+      if (client?.openInFolder === undefined || path.length === 0) {
+        return;
+      }
+      setOpeningFolder(true);
+      void client
+        .openInFolder(id, path)
+        .then(() => {
+          setBanner(null);
+          applyToProjectSources((projects) =>
+            projects.map((project) => ({
+              ...project,
+              sessions: project.sessions.map((row) => (row.id === id ? { ...row, kind: "code" as const, cwd: path } : row)),
+            })),
+          );
+          setSession((previous) => (previous !== null && previous.id === id ? { ...previous, kind: "code", cwd: path } : previous));
+          if (selectedIdRef.current === id) {
+            refreshSession();
+            // The button is gone.
+            document.getElementById("composer-text")?.focus();
+          }
+        })
+        .catch((error: unknown) => {
+          setBanner({ message: `Could not open the chat in this folder: ${error instanceof ApiError ? sentence(error.message) : describeError(error)}`, actions: [] });
+        })
+        .finally(() => {
+          setOpeningFolder(false);
+        });
+    },
+    [client, applyToProjectSources, refreshSession],
+  );
 
   const openSettings = React.useCallback((): void => {
     setSettingsOpen(true);
@@ -2479,7 +2529,7 @@ export function App(): React.ReactElement {
   const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
   const { app, refresh: refreshApps, stop: stopApp } = useApps(
     client,
-    session === null || session.id === DRAFT_ID || session.id !== selectedId ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
+    session === null || session.id === DRAFT_ID || session.id !== selectedId || isChat ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
   );
   refreshAppsRef.current = refreshApps;
   // Its question can be answered in another tab.
@@ -2491,7 +2541,7 @@ export function App(): React.ReactElement {
   }, [appSteps, refreshApps]);
   // A session that was started here is not read from the server until its turn
   // ends, so its branch is asked for once.
-  const branchMissing = client !== null && selectedId !== null && session !== null && session.id !== DRAFT_ID && session.branch === undefined;
+  const branchMissing = !isChat && client !== null && selectedId !== null && session !== null && session.id !== DRAFT_ID && session.branch === undefined;
   React.useEffect(() => {
     if (!branchMissing || client === null || selectedId === null || askedBranchRef.current === selectedId) {
       return;
@@ -2507,9 +2557,9 @@ export function App(): React.ReactElement {
       () => undefined,
     );
   }, [branchMissing, client, selectedId]);
-  const linkWorkspaceRoot = storedSessionFolder ?? (boot.phase === "ready" ? boot.bootstrap.cwd : "");
+  const linkWorkspaceRoot = isChat ? "" : (storedSessionFolder ?? (boot.phase === "ready" ? boot.bootstrap.cwd : ""));
   React.useEffect(() => {
-    if (session === null || !filesEnabled) {
+    if (session === null || !filesEnabled || isChat) {
       setResolvedLinks(new Map<string, ResolvedFileLink>());
       return;
     }
@@ -2561,7 +2611,7 @@ export function App(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [filesEnabled, session, linkWorkspaceRoot]);
+  }, [filesEnabled, session, linkWorkspaceRoot, isChat]);
   if (boot.phase === "loading") {
     // WEB-28 Q15: the boot brand lives inside StateViews now.
     return <LoadingApp />;
@@ -2666,11 +2716,13 @@ export function App(): React.ReactElement {
   const draftChoice = draftWorkspace === null ? null : (choices.find((choice) => choice.path === draftWorkspace) ?? null);
   // "@" in the composer completes files of the folder this session works in:
   // the stored session's own folder, or the one chosen for a new session.
-  const mentionWorkspace = newSessionWorkspace(
-    selectedId,
-    draftWorkspace,
-    session !== null && session.id === selectedId ? storedSessionFolder : sessionWorkspace(sidebarProjects, selectedId),
-  );
+  const mentionWorkspace = isChat
+    ? null
+    : newSessionWorkspace(
+        selectedId,
+        draftWorkspace,
+        session !== null && session.id === selectedId ? storedSessionFolder : sessionWorkspace(sidebarProjects, selectedId),
+      );
   const answeredQuestion = live.answered.length > 0 ? live.answered[live.answered.length - 1] ?? null : null;
   const storedEvents = trajectory !== null && Array.isArray(trajectory.events) ? trajectory.events : [];
   const trajectoryForView: TrajectoryResponse = {
@@ -2748,6 +2800,7 @@ export function App(): React.ReactElement {
           changes: ofLastTurn(readFileChanges(lead.file_changes), lastTurnSeq(lead)).length,
           onMachine: (lead.actions ?? []).some((action) => action.place === "host" && action.seq > (lastTurnSeq(lead) ?? Number.POSITIVE_INFINITY)),
         });
+  const shownTab: ViewTab = isChat && tab === "changes" ? "chat" : tab;
   const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
 
   return (
@@ -2815,7 +2868,21 @@ export function App(): React.ReactElement {
             folder={folderPath.length > 0 ? basename(folderPath) : ""}
             folderPath={folderPath}
             branch={selectedId === null ? undefined : session?.branch}
-            tab={tab}
+            tab={shownTab}
+            chat={isChat}
+            openIn={
+              isChat && selectedId !== null && client?.openInFolder !== undefined
+                ? {
+                    recent: choices,
+                    disabled: turnActive || openingFolder || sessionLoading,
+                    onPick: (path) => openInFolder(selectedId, path),
+                    onBrowse: () => {
+                      setPickerChat(selectedId);
+                      setPickerOpen(true);
+                    },
+                  }
+                : undefined
+            }
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
                 // On a narrow window the file covers the page of the tab.
@@ -2828,7 +2895,7 @@ export function App(): React.ReactElement {
             sidebarOpen={sidebarOpen}
             onOpenSidebar={openSidebar}
             connection={selectedStreamState === "reconnecting" ? "reconnecting" : selectedStreamState === "offline" ? "offline" : null}
-            agentName={scopeData.agent?.name ?? null}
+            agentName={scopeData.title}
             onBackToLead={() => {
               setScope({ kind: "lead" });
               setTab("chat");
@@ -2871,8 +2938,8 @@ export function App(): React.ReactElement {
         <div className={cx("main__body", fileOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
-            key={usageOpen ? "usage" : tab}
-            label={usageOpen ? "Consumption" : tab === "chat" ? "The conversation view" : tab === "trajectory" ? "The trajectory view" : "The changes view"}
+            key={usageOpen ? "usage" : shownTab}
+            label={usageOpen ? "Consumption" : shownTab === "chat" ? "The conversation view" : shownTab === "trajectory" ? "The trajectory view" : "The changes view"}
           >
             {usageOpen ? (
               <UsagePage
@@ -2882,7 +2949,7 @@ export function App(): React.ReactElement {
                 onOpenSession={selectSession}
                 onClose={closeUsage}
               />
-            ) : tab === "chat" ? (
+            ) : shownTab === "chat" ? (
               sessionError !== null ? (
                 <div className="error-state" role="alert">
                   <h2>Could not load the session</h2>
@@ -2912,11 +2979,14 @@ export function App(): React.ReactElement {
                           recent: choices,
                           onPick: pickDraftProject,
                           onBrowse: () => {
+                            setPickerChat(null);
                             setPickerOpen(true);
                           },
                         },
+                        onKind: changeHomeKind,
                       }
                     : {})}
+                  chat={isChat}
                   starters={noSessions}
                   mentionWorkspace={mentionWorkspace}
                   listMentions={listMentions}
@@ -3029,7 +3099,7 @@ export function App(): React.ReactElement {
                   {...(agentScope ? {} : { onLoadOlder: loadOlderMessages })}
                 />
               )
-            ) : tab === "trajectory" ? (
+            ) : shownTab === "trajectory" ? (
               <TrajectoryView
                 trajectory={scopeData.trajectory.trajectory}
                 session={session}
@@ -3160,7 +3230,7 @@ export function App(): React.ReactElement {
               }
             : {})}
           onCancel={closePicker}
-          onOpen={chooseWorkspace}
+          onOpen={pickerChat === null ? chooseWorkspace : (path) => openInFolder(pickerChat, path)}
         />
       ) : null}
       {outputOf !== null ? (
