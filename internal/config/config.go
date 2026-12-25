@@ -318,8 +318,10 @@ type Tools struct {
 }
 
 type ToolWeb struct {
-	Enabled bool `yaml:"enabled"`
-	Results int  `yaml:"results"`
+	Enabled    bool   `yaml:"enabled"`
+	Results    int    `yaml:"results"`
+	Search     string `yaml:"search"`
+	SearxngURL string `yaml:"searxng_url"`
 }
 
 type ToolShell struct {
@@ -575,6 +577,21 @@ func (c Config) WebOn() bool {
 		return true
 	}
 	return c.Tools.Shell.DefaultTimeoutSec == 0 && c.Tools.Web.Results == 0
+}
+
+// The values of tools.web.search.
+const (
+	SearchExa     = "exa"
+	SearchSearxng = "searxng"
+	SearchOff     = "off"
+)
+
+// WebSearch is who searches the web. An unset value means exa.
+func (c Config) WebSearch() string {
+	if s := strings.ToLower(strings.TrimSpace(c.Tools.Web.Search)); s != "" {
+		return s
+	}
+	return SearchExa
 }
 
 // ActThinking is the act-intent thinking policy.
