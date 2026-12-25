@@ -73,6 +73,11 @@ func TestUsagePrices(t *testing.T) {
 		usageCall(t, svc, id, call(model))
 	}
 	usageCall(t, svc, named, call("gone-id"))
+	chat, err := svc.CreateSession(context.Background(), store.NewSession{Kind: store.KindChat, Profile: "default", Mode: "answer", Title: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usageCall(t, svc, chat, call("cloud-id"))
 	usageCall(t, svc, foreign, call("cloud-id"))
 	if _, err := svc.(session.ProjectPrefsService).UpsertProjectPref(context.Background(), "default", session.ProjectPrefUpdate{Path: "/work/app", Label: ptr("My app")}); err != nil {
 		t.Fatal(err)
@@ -91,15 +96,18 @@ func TestUsagePrices(t *testing.T) {
 		cost  *float64
 		local bool
 	}{"cloud-id": {&cloud, false}, "unpriced-id": {nil, false}, "offered-by-the-server": {&free, true}, "gone-id": {nil, false}}
-	if len(got.Rows) != len(want) {
+	if len(got.Rows) != len(want)+1 {
 		t.Fatalf("rows %s", raw)
 	}
 	for _, r := range got.Rows {
-		w := want[r.Model]
+		w, project := want[r.Model], "My app"
+		if r.SessionID == chat {
+			project = "Chats"
+		}
 		if r.Local != w.local || (r.Cost == nil) != (w.cost == nil) || r.Cost != nil && math.Abs(*r.Cost-*w.cost) > 1e-12 {
 			t.Errorf("%s: %+v", r.Model, r)
 		}
-		if r.Project != "My app" || r.Turns != 1 || r.InputTokens != 1000 || r.CachedTokens != 900 || r.OutputTokens != 100 {
+		if r.Project != project || r.Turns != 1 || r.InputTokens != 1000 || r.CachedTokens != 900 || r.OutputTokens != 100 {
 			t.Errorf("%s: %+v", r.Model, r)
 		}
 	}
