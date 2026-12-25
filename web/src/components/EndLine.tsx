@@ -10,6 +10,8 @@ export interface EndLineProps {
   readonly undoNote?: string | undefined;
   readonly onUndo?: (() => void) | undefined;
   readonly onCommit?: (() => void) | undefined;
+  /** Asks to start the app that the turn built. */
+  readonly onStart?: (() => void) | undefined;
   /** Opens the question about the work that was not kept again. */
   readonly onBringBack?: (() => void) | undefined;
   /** Why the work could not come back, in the words of the server. */
@@ -20,16 +22,21 @@ export interface EndLineProps {
  * EndLine says what became of the files of a turn, with what can be done now.
  * The chat shows it under the answer and Changes in the place of the question.
  */
-export function EndLine({ end, undoNote = "", onUndo, onCommit, onBringBack, bringError = "" }: EndLineProps): React.ReactElement {
+export function EndLine({ end, undoNote = "", onUndo, onCommit, onStart, onBringBack, bringError = "" }: EndLineProps): React.ReactElement {
   return (
     <div className={cx("turn-end", `turn-end--${end.kind}`)}>
-      <Glyph name={end.kind === "kept" ? "ok" : end.kind === "changed" ? "dot" : "bad"} />
+      <Glyph name={end.kind === "kept" ? "ok" : end.kind === "changed" || end.kind === "ready" ? "dot" : "bad"} />
       <p className="turn-end__text" role="status">
         {end.text}
       </p>
       {end.undo && onUndo !== undefined ? (
         <button type="button" className="button button--ghost" onClick={onUndo}>
           Undo
+        </button>
+      ) : null}
+      {end.start !== undefined && onStart !== undefined ? (
+        <button type="button" className="button button--ghost" title={end.start.command} onClick={onStart}>
+          Start it
         </button>
       ) : null}
       {end.commit && onCommit !== undefined ? (
