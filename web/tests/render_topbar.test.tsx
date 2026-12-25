@@ -7,7 +7,10 @@ import { readFileSync } from "node:fs";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
+import { MenuButton } from "../src/components/Menu";
 import { TopBar } from "../src/components/TopBar";
+import { OTHER_FOLDER } from "../src/composer";
+import { call, elementsOf } from "./probe";
 
 const SESSION = { id: "s1", title: "Add vitest and fix slug.js", status: "active", messages: [], actions: [], file_changes: [] };
 
@@ -74,8 +77,8 @@ test("header: the connection is shown only when there is trouble", () => {
 
 test("header: the view of an agent has its name and a way back", () => {
   const html = topBar({ agentName: "repo-scan", onBackToLead: () => undefined });
-  assert.equal(words(html), "|Back to the chat|repo-scan|slug-demo / main|Chat|Changes|Trajectory|");
-  assert.equal(topBar({ agentName: null, onBackToLead: () => undefined }).includes("Back to the chat"), false);
+  assert.equal(words(html), "|Back to chat|repo-scan|slug-demo / main|Chat|Changes|Trajectory|");
+  assert.equal(topBar({ agentName: null, onBackToLead: () => undefined }).includes("Back to chat"), false);
 });
 
 test("header: Home has no title and no tabs, only the way to a closed sidebar", () => {
@@ -101,4 +104,18 @@ test("header: the title is cut after a word again when its room or its font chan
   assert.match(source, /document\.fonts\.addEventListener\("loadingdone", cut\)/);
   assert.match(source, /document\.fonts\.removeEventListener\("loadingdone", cut\)/);
   assert.match(source, /observer\.observe\(around\)/);
+});
+
+test("header: a chat has no folder and no Changes, but Open in a folder", () => {
+  const picked: string[] = [];
+  const openIn = { recent: [{ name: "shop", path: "/work/shop" }], disabled: false, onPick: (path: string) => picked.push(path), onBrowse: () => picked.push("browse") };
+  const chat = { chat: true, folder: "", branch: undefined, openIn };
+  assert.equal(words(topBar(chat)), "|Add vitest and fix slug.js|Chat|Trajectory|Open in a folder|");
+  const menu = elementsOf(TopBar({ session: SESSION, tab: "chat", onTab: () => undefined, sidebarOpen: true, onOpenSidebar: () => undefined, ...chat } as never)).find((element) => element.type === MenuButton);
+  assert.deepEqual((menu?.props["choices"] as { value: string }[]).map((choice) => choice.value), ["/work/shop", OTHER_FOLDER]);
+  call(menu, "onPick", "/work/shop");
+  call(menu, "onPick", OTHER_FOLDER);
+  assert.deepEqual(picked, ["/work/shop", "browse"]);
+  assert.match(topBar({ ...chat, openIn: { ...openIn, disabled: true } }), /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Open in a folder/);
+  assert.equal(topBar().includes("Open in a folder"), false);
 });
