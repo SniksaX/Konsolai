@@ -68,3 +68,14 @@ test("a turn that wrote at once, and one without changes", () => {
   assert.equal(end({}), null);
   assert.equal(end({ flow: flow("no changes") }), null);
 });
+
+test("nothing was kept and it is still there: the same line, and it can come back", () => {
+  const LINE = { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false, bring: true };
+  assert.deepEqual(end({ flow: flow("dropped"), bringBack: true }), LINE);
+  assert.deepEqual(end({ decision: "reject", bringBack: true }), LINE);
+  assert.deepEqual(end({ bringBack: true }), LINE, "also when no end is stored");
+  assert.equal(end({ flow: flow("dropped"), changes: 1, bringBack: true })?.undo, true);
+  assert.equal(end({ flow: flow("dropped"), bringBack: false })?.bring, undefined);
+  // The last end of a turn counts: it was kept after it came back.
+  assert.equal(end({ flow: flow("kept", { kept: 2 }), bringBack: true })?.bring, undefined);
+});
