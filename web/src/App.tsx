@@ -9,6 +9,8 @@ import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isEx
 import type { WebClient } from "./api";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
+import type { ComposerDraft } from "./components/Composer";
+import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
@@ -134,6 +136,8 @@ import {
   workspaceHasRunningTurn,
 } from "./turns";
 import type { SessionLiveMap } from "./turns";
+import { START_APP_TOOL, isAlive } from "./apps";
+import { useApps } from "./useApps";
 import { useLiveTurns } from "./useLiveTurns";
 import type { StreamState } from "./useLiveTurns";
 import { answerLabel, answerRequest } from "./answer";
@@ -156,10 +160,13 @@ import type { ProjectPrefsResponse } from "./types";
 import { isNoiseNotice } from "./stream";
 import { noticesOncePerSession } from "./notices";
 import type { NoticeMemory } from "./notices";
+import { loadPictures, storedPictures } from "./pictures";
+import type { Picture } from "./pictures";
 import { retryRoute } from "./retry";
 import { readSetupSkipped, writeSetupSkipped } from "./setup";
 import {
   beginBringBack,
+  beginStartApp,
   beginTurn,
   clearQuestion,
   createLiveState,
@@ -196,6 +203,7 @@ import type {
   SecretsResponse,
   StatusResponse,
   TrajectoryResponse,
+  TurnCreated,
 } from "./types";
 
 type BootState =
@@ -377,7 +385,9 @@ export function App(): React.ReactElement {
   // An undo asked for in this page: it belongs to the turn that was the last one then.
   const [undoOpen, setUndoOpen] = React.useState(false);
   const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string }>>>({});
-  // Why the work of a "Keep nothing" could not come back, for the turn that was the last one then.
+  // The app whose output is open.
+  const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
+  // Why the work of a "Keep nothing" could not come back, or its app not start, for the turn that was the last one then.
   const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [approvalMode, setApprovalMode] = React.useState<ApprovalPolicy>("ask");
@@ -386,9 +396,10 @@ export function App(): React.ReactElement {
   const [answering, setAnswering] = React.useState(false);
   const [banner, setBanner] = React.useState<Banner | null>(null);
   // 0.7.1 A11: a failed send puts its text back in the composer.
-  const [composerDraft, setComposerDraft] = React.useState<{ readonly text: string; readonly nonce: number } | undefined>(undefined);
+  // It belongs to the session it was sent in.
+  const [composerDraft, setComposerDraft] = React.useState<(ComposerDraft & { readonly session: string }) | undefined>(undefined);
   const lastModelRef = React.useRef<string>("main");
-  const sendTurnRef = React.useRef<(text: string, model: string) => void>(() => undefined);
+  const sendTurnRef = React.useRef<(text: string, model: string, pictures?: readonly Picture[]) => void>(() => undefined);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   // WEB-18 P1: slash commands and their rendered result cards.
   const [commands, setCommands] = React.useState<readonly CommandInfo[]>([]);
@@ -489,6 +500,7 @@ export function App(): React.ReactElement {
   } = useLiveTurns(client, {
     onTurnSettled: (key) => {
       refreshRef.current(key);
+      refreshAppsRef.current();
     },
     onSessionsChanged: () => {
       refreshSessionsRef.current();
@@ -521,6 +533,7 @@ export function App(): React.ReactElement {
     },
   });
   const projectsRef = React.useRef<readonly ProjectGroup[]>([]);
+  const refreshAppsRef = React.useRef<() => void>(() => undefined);
   const dialogOpenRef = React.useRef(false);
   const settingsOpenRef = React.useRef(false);
   const pickerOpenRef = React.useRef(false);
@@ -596,7 +609,7 @@ export function App(): React.ReactElement {
     }
   }, [selectedId]);
   projectsRef.current = boot.phase === "ready" ? boot.projects : projectsRef.current;
-  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null || undoOpen;
+  dialogOpenRef.current = deleteTarget !== null || clearOpen || regenFilesChanged !== null || undoOpen || outputOf !== null;
   settingsOpenRef.current = settingsOpen;
   pickerOpenRef.current = pickerOpen;
   shortcutsOpenRef.current = showShortcuts;
@@ -1073,6 +1086,8 @@ export function App(): React.ReactElement {
       void saveModelAndReload(client, model)
         .then((fresh) => {
           setModelsData(fresh);
+          // The message box takes the change at once, not with the next poll.
+          return client.status?.().then((status) => setStatusModels(status.models)).catch(() => undefined);
         })
         .catch((error: unknown) => {
           setConfigError(describeError(error));
@@ -1465,14 +1480,17 @@ export function App(): React.ReactElement {
   // Send one turn in the selected session. Other sessions may keep running:
   // one turn per session is the server rule, not a page-wide lock.
   const sendTurn = React.useCallback(
-    (text: string, model: string): void => {
+    (text: string, model: string, pictures: readonly Picture[] = []): void => {
       if (client === null || session === null) {
         return;
       }
       const currentKey = sessionKey(selectedIdRef.current);
+      const putBack = (): void =>
+        setComposerDraft((previous) => ({ text, pictures, session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
       const currentLive = liveBySessionRef.current[currentKey];
       const serverTurns = activeTurnsRef.current;
       if ((currentLive?.turn ?? null) !== null || turnForSession(serverTurns, selectedIdRef.current) !== null) {
+        putBack();
         setBanner({
           message: "A turn is already running in this session; stop it before starting another one.",
           actions: [],
@@ -1484,6 +1502,7 @@ export function App(): React.ReactElement {
       // keeps its own folder.
       const chosen = newSessionWorkspace(continueSession, draftWorkspaceRef.current, session.cwd);
       if (continueSession === null && chosen === null) {
+        putBack();
         setBanner({ message: "Choose where this session works before sending.", actions: [] });
         return;
       }
@@ -1510,7 +1529,7 @@ export function App(): React.ReactElement {
         withState(
           previous,
           currentKey,
-          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text),
+          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text, pictures),
           () => createLiveState(),
         ),
       );
@@ -1521,8 +1540,9 @@ export function App(): React.ReactElement {
           approval: approvalForTurn(session?.approval_mode, approvalMode),
           effort,
           ...(continueSession !== null ? { session_id: continueSession } : workspace.length > 0 ? { workspace } : {}),
-        })
+        }, pictures)
         .then((created) => {
+          setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
           const createdKey = sessionKey(created.session_id.length > 0 ? created.session_id : continueSession);
           if (created.session_id.length > 0) {
             pendingSessionRef.current = created.session_id;
@@ -1572,7 +1592,7 @@ export function App(): React.ReactElement {
           );
           // 0.7.1 A11: the request is named, the draft comes back and Retry
           // sends the same text again.
-          setComposerDraft((previous) => ({ text, nonce: (previous?.nonce ?? 0) + 1 }));
+          putBack();
           setBanner({
             message: describeError(error),
             actions: [
@@ -1580,8 +1600,8 @@ export function App(): React.ReactElement {
                 label: "Retry",
                 onClick: () => {
                   setBanner(null);
-                  setComposerDraft((previous) => ({ text: "", nonce: (previous?.nonce ?? 0) + 1 }));
-                  sendTurnRef.current(text, model);
+                  setComposerDraft((previous) => ({ text: "", session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
+                  sendTurnRef.current(text, model, pictures);
                 },
               },
             ],
@@ -1590,16 +1610,35 @@ export function App(): React.ReactElement {
     },
     [client, session, approvalMode, effort, boot],
   );
-  sendTurnRef.current = (text: string, model: string): void => {
+  sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[]): void => {
     lastModelRef.current = model;
-    sendTurn(text, model);
+    sendTurn(text, model, pictures);
+  };
+  // Retry of a message as a new turn: its pictures go along, from this page or
+  // from the stored message.
+  const sendAgain = (text: string): void => {
+    const id = selectedIdRef.current;
+    const sent = liveBySessionRef.current[sessionKey(id)]?.optimisticPictures ?? [];
+    const last = session !== null && session.id === id ? session.messages.filter((message) => message.role === "user").at(-1) : undefined;
+    const stored = sent.length === 0 && id !== null && last?.content.trim() === text.trim() ? storedPictures(id, last.attachments) : [];
+    if (stored.length === 0) {
+      sendTurnRef.current(text, lastModelRef.current, sent);
+      return;
+    }
+    void loadPictures(stored)
+      .then((pictures) => {
+        if (selectedIdRef.current === id) {
+          sendTurnRef.current(text, lastModelRef.current, pictures);
+        }
+      })
+      .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
   };
 
-  // "Bring it back" starts a turn without a message: the last question of the
-  // session opens again, and the turn it belongs to stays above it.
-  const bringBack = React.useCallback((): void => {
+  // followOwnTurn starts a turn without a message. The turn it belongs to stays
+  // above its question.
+  const followOwnTurn = React.useCallback((call: (id: string) => Promise<TurnCreated>, begin: (id: string, before: LiveState) => LiveState, brings: boolean): void => {
     const id = selectedIdRef.current;
-    if (client?.bringBack === undefined || id === null || turnActiveRef.current) {
+    if (id === null || turnActiveRef.current) {
       return;
     }
     const before = liveBySessionRef.current[id];
@@ -1607,9 +1646,8 @@ export function App(): React.ReactElement {
     // The line that an undo or an error left is about the old end.
     setPageUndos(({ [id]: _old, ...rest }) => rest);
     setBringErrors(({ [id]: _old, ...rest }) => rest);
-    setLiveBySession((previous) => withState(previous, id, () => beginBringBack(id, Date.now()), () => createLiveState()));
-    void client
-      .bringBack(id)
+    setLiveBySession((previous) => withState(previous, id, (state) => begin(id, state), () => createLiveState()));
+    void call(id)
       .then((created) => {
         setLiveBySession((previous) => withState(previous, id, (state) => markTurnId(state, created.turn_id, id), () => createLiveState()));
         setSession((previous) => (previous !== null && previous.id === id ? { ...previous, status: "active", bring_back: false } : previous));
@@ -1621,11 +1659,26 @@ export function App(): React.ReactElement {
         );
         setBringErrors((previous) => ({ ...previous, [id]: { turns, text: sentence(error instanceof ApiError ? error.message : describeError(error)) } }));
         // The work is gone, or another turn has it. After any other error a second try can help.
-        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+        if (brings && error instanceof ApiError && (error.status === 404 || error.status === 409)) {
           setSession((previous) => (previous !== null && previous.id === id ? { ...previous, bring_back: false } : previous));
         }
       });
-  }, [client, session]);
+  }, [session]);
+
+  // "Bring it back" opens the last question of the session again.
+  const bringBack = React.useCallback((): void => {
+    if (client?.bringBack !== undefined) {
+      followOwnTurn((id) => client.bringBack!(id), (id) => beginBringBack(id), true);
+    }
+  }, [client, followOwnTurn]);
+
+  // "Start it" asks to start the app that the last turn built.
+  const startApp = React.useCallback((): void => {
+    if (client?.startApp !== undefined) {
+      setTab("chat");
+      followOwnTurn((id) => client.startApp!(id), (id, before) => beginStartApp(id, before), false);
+    }
+  }, [client, followOwnTurn]);
 
   // v0.8: stop one read-only scout of the selected session's running turn;
   // the main agent and the other scouts go on.
@@ -1706,8 +1759,12 @@ export function App(): React.ReactElement {
         .then(() => {
           setAnswering(false);
           setLiveBySession((previous) =>
-            withState(previous, key, (state) => recordAnswer(state, target, label, undefined, decision), () => createLiveState()),
+            withState(previous, key, (state) => recordAnswer(state, target, label, undefined, decision, text), () => createLiveState()),
           );
+          if (target.kind === "start_app") {
+            // The server starts it just after the answer.
+            window.setTimeout(() => refreshAppsRef.current(), 1000);
+          }
           // R3: answering approve_all optimistically switches this session's
           // selector to Don't ask (never-auto questions never offer it).
           if (decision === "approve_all" && target.choices.some((choice) => choice.decision === "approve_all")) {
@@ -2420,6 +2477,18 @@ export function App(): React.ReactElement {
   // The session detail carries no cwd: a stored session's folder comes from
   // the workspaces list that groups it.
   const storedSessionFolder = session === null ? null : (session.cwd ?? sessionWorkspace(sidebarProjects, session.id));
+  const { app, refresh: refreshApps, stop: stopApp } = useApps(
+    client,
+    session === null || session.id === DRAFT_ID || session.id !== selectedId ? null : { id: session.id, folder: storedSessionFolder ?? "", below: session.folder ?? "" },
+  );
+  refreshAppsRef.current = refreshApps;
+  // Its question can be answered in another tab.
+  const appSteps = live.activity.filter((item) => item.tool === START_APP_TOOL && item.status !== "running").length;
+  React.useEffect(() => {
+    if (appSteps > 0) {
+      refreshApps();
+    }
+  }, [appSteps, refreshApps]);
   // A session that was started here is not read from the server until its turn
   // ends, so its branch is asked for once.
   const branchMissing = client !== null && selectedId !== null && session !== null && session.id !== DRAFT_ID && session.branch === undefined;
@@ -2539,7 +2608,13 @@ export function App(): React.ReactElement {
             (model): model is StatusModel =>
               model !== null && typeof model === "object" && typeof model.name === "string" && typeof model.model === "string",
           )
-          .map(({ name, model, remote, status }) => ({ name, model, remote, status }))
+          .map(({ name, model, remote, status, vision }) => ({
+            name,
+            model,
+            remote,
+            status,
+            vision: vision ?? configuredModels.find((configured) => configured.name === name)?.vision === true,
+          }))
       : configuredModels;
   const noticeMemory: NoticeMemory = noticeMemoryRef.current.get(selectedKey) ?? new Map();
   noticeMemoryRef.current.set(selectedKey, noticeMemory);
@@ -2658,11 +2733,14 @@ export function App(): React.ReactElement {
   const changeCount = agentScope ? 0 : changedFileCount(session, waitingReview, turnActive ? live.liveFileChanges : []);
   const lead = agentScope ? null : session;
   const hasTurn = turnCount > 0 || live.turn !== null;
+  const lastFlow = storedFlow(lead?.turns?.at(-1));
+  const canStart = client?.startApp !== undefined && !agentScope && !isAlive(app);
   const end =
     lead === null || turnActive
       ? null
       : turnEnd({
-          flow: storedFlow(lead.turns?.at(-1)),
+          flow: lastFlow,
+          start: canStart ? (live.outcome?.start ?? lastFlow?.start) : undefined,
           kept: live.kept,
           decision: live.review?.decision ?? null,
           pageUndo: pageUndo?.undo ?? null,
@@ -2869,6 +2947,19 @@ export function App(): React.ReactElement {
                   pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
                   {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
                   {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
+                  {...(canStart ? { onStart: startApp } : {})}
+                  {...(app !== null && !agentScope
+                    ? {
+                        appBar: (
+                          <AppBar
+                            key={app.id}
+                            app={app}
+                            onOutput={() => setOutputOf({ id: app.id, command: app.command })}
+                            onStop={() => stopApp(app.id).catch((error: unknown) => setBanner({ message: `Could not stop the app: ${describeError(error)}`, actions: [] }))}
+                          />
+                        ),
+                      }
+                    : {})}
                   {...(client?.bringBack !== undefined && !agentScope ? { onBringBack: bringBack } : {})}
                   {...(bringError !== undefined && !agentScope ? { bringError } : {})}
                   answering={agentScope ? false : answering}
@@ -2880,15 +2971,18 @@ export function App(): React.ReactElement {
                   effort={effort}
                   onEffortChange={setEffort}
                   onApprovalChange={changeApproval}
-                  onSend={(text, model) => {
+                  onChooseModel={(model) => {
+                    lastModelRef.current = model;
+                  }}
+                  onSend={(text, model, pictures) => {
                     if (agentScope) {
                       scopeData.composer.send(text);
                       return;
                     }
-                    sendTurnRef.current(text, model);
+                    sendTurnRef.current(text, model, pictures);
                   }}
                   now={clock}
-                  {...(composerDraft !== undefined ? { draft: composerDraft } : {})}
+                  {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
                   {...(agentScope
                     ? {}
                     : {
@@ -2900,7 +2994,7 @@ export function App(): React.ReactElement {
                             regenerate();
                             return;
                           }
-                          sendTurnRef.current(text, lastModelRef.current);
+                          sendAgain(text);
                         },
                       })}
                   onStop={stopTurn}
@@ -2975,6 +3069,7 @@ export function App(): React.ReactElement {
                       },
                       ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
                       ...(pageUndo !== undefined ? { undoNote: pageUndo.note } : {}),
+                      ...(canStart ? { onStart: startApp } : {}),
                       ...(client?.bringBack !== undefined ? { onBringBack: bringBack } : {}),
                       ...(bringError !== undefined ? { bringError } : {}),
                       onCommit: () => {
@@ -3066,6 +3161,14 @@ export function App(): React.ReactElement {
             : {})}
           onCancel={closePicker}
           onOpen={chooseWorkspace}
+        />
+      ) : null}
+      {outputOf !== null ? (
+        <AppOutputDialog
+          command={outputOf.command}
+          alive={app?.id === outputOf.id && isAlive(app)}
+          load={() => client?.appOutput?.(outputOf.id) ?? Promise.resolve(null)}
+          onClose={() => setOutputOf(null)}
         />
       ) : null}
       {undoOpen && selectedId !== null ? (
