@@ -12,6 +12,7 @@ import type {
   Decision,
   Question,
   Review,
+  ReviewBuilt,
   ReviewCheck,
   ReviewCommand,
   ReviewFile,
@@ -98,6 +99,12 @@ function readParts(item: Record<string, unknown>): ReviewParts | null {
   const [why, what] = [text(item["why"]), text(item["what"])];
   const names = texts(item["names"]);
   return why.length + what.length === 0 ? null : { why, what, ...(names.length > 0 ? { names } : {}) };
+}
+
+function readBuilt(item: Record<string, unknown>): ReviewBuilt | null {
+  const folder = text(item["folder"]);
+  const names = texts(item["names"]);
+  return folder.length === 0 ? null : { folder, files: Math.max(count(item["files"]), names.length), command: text(item["command"]), names };
 }
 
 function readFolder(item: Record<string, unknown>): ReviewFolder | null {
@@ -196,6 +203,7 @@ export function readReview(value: unknown): Review | null {
       problem: text(value["problem"]),
       not_tested: text(value["not_tested"]),
       files: list(value["files"], readFile),
+      built: list(value["built"], readBuilt),
       installs: list(value["installs"], readInstall),
       parts: list(value["parts"], readParts),
       locks: list(value["locks"], readItem),
@@ -308,10 +316,30 @@ function fileRow(file: ReviewFile): FactRow {
   return row(file.path, fileWords(file), { added: file.added, removed: file.removed, files: file.files ?? 0, kind: file.kind, own });
 }
 
+/** One folder of build output: a line of the question, and its files on the Changes page. */
+export interface BuiltFacts {
+  readonly name: string;
+  readonly text: string;
+  /** Such as "client/dist/index.html". */
+  readonly paths: readonly string[];
+  readonly more: number;
+}
+
+export function builtFacts(built: readonly ReviewBuilt[] | undefined): readonly BuiltFacts[] {
+  return (built ?? []).map((item) => ({
+    name: item.folder,
+    text: words(countOf(item.files, "file", "files"), item.command.length > 0 ? `made by ${item.command}` : ""),
+    paths: item.names,
+    more: item.files - item.names.length,
+  }));
+}
+
 /** fileRows are the files of a question. A diff that no fact names gets a row too, so nothing is lost. */
 export function fileRows(question: Pick<Question, "review" | "diff">): readonly FactRow[] {
   const rows = (question.review?.files ?? []).map(fileRow);
-  const names = new Set(rows.map((item) => plainName(item.name)));
+  // The files of build output have one line for their folder.
+  const built = builtFacts(question.review?.built).flatMap((item) => item.paths);
+  const names = new Set([...rows.map((item) => item.name), ...built].map(plainName));
   const others = splitDiffs(question.diff ?? "").filter((entry) => !names.has(entry.path));
   return [
     ...rows,
@@ -637,6 +665,7 @@ export interface ReviewFacts {
   readonly alerts: readonly string[];
   readonly check: CheckFacts | null;
   readonly notTested: string;
+  readonly built: readonly BuiltFacts[];
   readonly packages: readonly FactRow[];
   /** What stops or limits the yes: conflicts, and what is never kept. */
   readonly lists: readonly FactList[];
@@ -669,6 +698,7 @@ export function reviewFacts(review: Review, canKeep: boolean): ReviewFacts {
     alerts,
     check: review.check === undefined ? null : checkFacts(review.check, review.by_user === true),
     notTested: review.check === undefined ? (review.not_tested ?? "").trim() || (canKeep ? "Not tested." : "") : "",
+    built: builtFacts(review.built),
     packages: packageRows(review),
     lists: filledLists([
       { title: "These also changed in your project:", tone: "bad", lines: conflicts },
@@ -821,6 +851,11 @@ export function isLocalServiceQuestion(question: Pick<Question, "kind" | "choice
   );
 }
 
+/** A search asks with the kind of a remote model, but only its words leave this machine. */
+export function isWebSearchQuestion(question: Pick<Question, "kind" | "title">): boolean {
+  return question.kind === "remote_confirm" && question.title.startsWith("Search the web with ");
+}
+
 const WAITS: Readonly<Record<string, string>> = {
   keep_files: "Waits for your yes",
   plan_approval: "Asks about the plan",
@@ -848,6 +883,9 @@ export function waitingText(question: Question): string {
       return "Asks about a command";
     }
     return access.network === true && access.host !== true && access.no_sandbox !== true ? "Asks for the network" : "Asks for your machine";
+  }
+  if (isWebSearchQuestion(question)) {
+    return "Asks to search the web";
   }
   return isLocalServiceQuestion(question) ? "Asks about a service" : (WAITS[question.kind] ?? "Waits for your answer");
 }
