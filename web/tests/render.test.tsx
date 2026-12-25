@@ -140,6 +140,12 @@ function renderChat(overrides: Partial<ChatViewProps> = {}): string {
   return renderToString(React.createElement(ChatView, chatProps(overrides)));
 }
 
+/** answerLabels lists the texts of the answer buttons of a card, in order. */
+function answerLabels(html: string): string[] {
+  const row = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+  return [...row.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((match) => (match[1] ?? "").replace(/<!--.*?-->/g, ""));
+}
+
 // 0.7.1: a decided plan or an answered question belongs to the running turn;
 // once the turn ends its stored Work card shows the decision, and nothing of
 // it renders again below the footer. These render inside a running turn.
@@ -221,9 +227,10 @@ test("ChatView renders every question kind and every offered choice", () => {
     const html = renderChat({
       question: { ...QUESTION, kind, title: `Question ${kind}` } as never,
     });
-    assert.match(html, new RegExp(`Question ${kind}`), kind);
-    assert.match(html, /Approve/, kind);
-    assert.match(html, /Reject/, kind);
+    assert.match(html, new RegExp(`<h2>Question ${kind}</h2>`), kind);
+    assert.ok(html.includes("write internal/upload/worker.go"), `${kind}: the detail`);
+    // The main yes stands last. A command that needs more access has its own words.
+    assert.deepEqual(answerLabels(html), kind === "host_command" ? ["Refuse", "Allow once"] : ["Reject", "Approve"], kind);
   }
 });
 
@@ -274,7 +281,9 @@ test("ChatView shows Stop instead of Send while a turn is active", () => {
   const html = renderChat({ turnActive: true, busyLabel: "working", stopping: true });
   assert.match(html, /Stopping/);
   assert.match(html, /Working for/);
-  assert.equal(html.includes(">Send<"), false);
+  assert.match(html, /composer__send--stop/);
+  assert.equal(html.includes('aria-label="Send"'), false);
+  assert.match(renderChat(), /class="composer__send" aria-label="Send"/);
 });
 
 test("ChatView renders every frame type's live view without throwing", () => {
@@ -1531,7 +1540,9 @@ test("ChatView hides the plan preview when the grid already shows everything", (
     ],
   } as unknown as Question;
   const html = renderChat({ plan, question });
-  assert.doesNotMatch(html, /question-preview/);
+  assert.match(html, /<section class="plan" aria-label="Proposed plan">/);
+  assert.doesNotMatch(html, /card__detail/);
+  assert.deepEqual(answerLabels(html), ["Reject", "Run plan"]);
 });
 
 test("ChatView keeps a plan preview that carries free text beyond the grid", () => {
@@ -1552,7 +1563,8 @@ test("ChatView keeps a plan preview that carries free text beyond the grid", () 
     choices: [{ label: "Yes", decision: "approve" }],
   } as unknown as Question;
   const html = renderChat({ plan, question });
-  assert.match(html, /question-preview/);
+  assert.match(html, /<pre class="collapsible__body card__detail">1\. add main\.go\nthe test is optional<\/pre>/);
+  assert.deepEqual(answerLabels(html), ["Run plan"]);
 });
 
 // --- WEB-19 B3: the header of the running turn shows its session title ------
@@ -1654,6 +1666,7 @@ test("ChatView tags a per-action confirmation as Confirm action, not Plan approv
   assert.doesNotMatch(html, />Plan approval</);
   assert.match(html, /write_file package\.json/);
   assert.match(html, /new file \(208 B\)/);
+  assert.deepEqual(answerLabels(html), ["Quit", "No", "Yes for all", "Yes"]);
 });
 
 test("ChatView shows a plan once: numbered preview covered by the grid is hidden", () => {
@@ -1674,8 +1687,10 @@ test("ChatView shows a plan once: numbered preview covered by the grid is hidden
     choices: [{ label: "Yes", decision: "approve" }],
   } as unknown as Question;
   const html = renderChat({ plan, question });
-  assert.doesNotMatch(html, /card__preview/);
+  assert.doesNotMatch(html, /card__detail/);
   assert.equal((html.match(/write package\.json/g) ?? []).length, 1);
+  assert.equal((html.match(/write src\/index\.ts/g) ?? []).length, 1);
+  assert.equal((html.match(/bun install/g) ?? []).length, 1);
 });
 
 test("ChatView says 1 message and 1 action in the singular", () => {
@@ -1845,15 +1860,19 @@ test("R3 the composer approval selector is per session and explains never-auto",
 
 test("R4 an approved plan collapses in place and expands on Show", () => {
   const collapsed = renderRunningChat({ plan: PLAN_DATA as never, planApproved: true, question: null });
-  assert.match(collapsed, /plan approved/);
+  assert.match(collapsed, /Plan approved/);
   assert.match(collapsed, /2 files/);
   assert.match(collapsed, /1 command/);
   assert.match(collapsed, /2 steps/);
   assert.match(collapsed, /aria-expanded="false"/);
-  assert.equal(collapsed.includes("plan-grid"), false, "the full plan grid is collapsed away");
+  assert.equal(collapsed.includes('class="plan"'), false, "the full plan is collapsed away");
   assert.equal(collapsed.includes(">Show<"), true);
   const unapproved = renderChat({ plan: PLAN_DATA as never, planApproved: false, question: null });
-  assert.match(unapproved, /plan-grid/);
+  assert.match(unapproved, /<section class="plan" aria-label="Proposed plan">/);
+  for (const heading of ["Files", "Commands"]) {
+    assert.ok(unapproved.includes(`<h3>${heading}</h3>`), heading);
+  }
+  assert.equal((unapproved.match(/<ol class="plan-steps"[\s\S]*?<\/ol>/)?.[0].match(/<li>/g) ?? []).length, 2, "two numbered steps");
   assert.equal(unapproved.includes("Plan approved"), false);
 });
 
@@ -2079,11 +2098,10 @@ test("F6a the chat footer only warns when history is not saved", () => {
 
 test("F7 the composer Stop shows the stopping state", () => {
   const html = renderChat({ turnActive: true, stopping: true });
-  assert.match(html, /Stopping…/);
-  assert.match(html, /aria-busy="true"/);
+  assert.match(html, /<button[^>]*aria-label="Stopping…"[^>]*disabled=""[^>]*aria-busy="true"/);
   const idle = renderChat({ turnActive: true, stopping: false });
   assert.equal(idle.includes("Stopping…"), false);
-  assert.match(idle, /Stop<\/button>/);
+  assert.match(idle, /<button[^>]*composer__send--stop" aria-label="Stop"[^>]*aria-busy="false"/);
 });
 
 test("F3 regenerate is disabled and explained when the server has no such routes", () => {
@@ -2346,10 +2364,11 @@ test("WEB-24 F8 Don't ask hides auto-answered cards and the plan, never-auto kin
   // The plan card/approved line is not painted under all_safe (core auto-answers).
   const plan = { summary: "Plan marker", steps: [], files: [], commands: [] } as never;
   const askPlan = renderChat({ approvalMode: "ask", plan });
-  assert.match(askPlan, /plan-grid/);
+  assert.match(askPlan, /<section class="plan"[\s\S]*Plan marker/);
   const safePlan = renderChat({ approvalMode: "all_safe", plan });
-  assert.equal(safePlan.includes("plan-grid"), false);
-  assert.equal(safePlan.includes("card--plan-approved"), false);
+  assert.equal(safePlan.includes('class="plan"') || safePlan.includes("Plan marker"), false);
+  assert.match(renderRunningChat({ approvalMode: "ask", plan, planApproved: true }), /card--plan-approved/);
+  assert.equal(renderRunningChat({ approvalMode: "all_safe", plan, planApproved: true }).includes("card--plan-approved"), false);
   // And the answered card for an auto-answered kind is suppressed too.
   const answeredOutside = { question: outside, label: "Approve" } as never;
   const safeAnswered = renderRunningChat({ approvalMode: "all_safe", answeredQuestion: answeredOutside });
@@ -2406,7 +2425,7 @@ test("WEB-24 F1 both running controls drive one Details panel", () => {
       onToggleRunningPanel: () => undefined,
     } as never),
   );
-  assert.match(sidebarHtml, /sidebar__running-title/);
+  assert.match(sidebarHtml, /class="sb-now__details"/);
   assert.match(sidebarHtml, /aria-expanded="false"/);
   assert.match(sidebarHtml, /aria-controls="details-panel"/);
   assert.equal(sidebarHtml.includes("running-list"), false, "no second bottom-left running panel");
@@ -2502,7 +2521,7 @@ test("WEB-24 F10 Settings is discoverable in the sidebar and the top-bar menu", 
       onOpenSettings: () => undefined,
     } as never),
   );
-  assert.match(sidebarHtml, /Settings<\/button>/);
+  assert.match(sidebarHtml, /<button type="button"[^>]*aria-label="Settings" title="Settings"/);
   const closed = renderToString(
     React.createElement(TopBar, {
       bootstrap: BOOTSTRAP,
@@ -3154,7 +3173,7 @@ test("WEB-32 B5 a raw JSON command on an action is shown as its display command"
   assert.doesNotMatch(html, /timeout_ms/);
 });
 
-test("WEB-32 A1 the running work card is expanded with the last four actions", () => {
+test("WEB-32 A1 the running work card is expanded with one line per action", () => {
   const activity = Array.from({ length: 6 }, (_, index) => ({
     id: `a${index}`,
     tool: index % 2 === 0 ? "run_shell" : "read_file",
@@ -3173,16 +3192,15 @@ test("WEB-32 A1 the running work card is expanded with the last four actions", (
   );
   assert.match(html, /Working for/);
   assert.match(html, /go build \.\/\.\.\./);
-  assert.match(html, /work__spinner/);
+  assert.match(html, /<section class="work work--running"/);
+  assert.match(html, /work-chip work-chip--running">running</);
   assert.match(html, /6 actions/);
-  // Only the last four rows are visible while running (inside the work list).
+  // Every action keeps its line while the turn runs, in the order of the calls.
   const start = html.indexOf("work__row-list");
   const end = html.indexOf("</ul>", start);
   const rowsHtml = html.slice(start, end < 0 ? html.length : end);
-  assert.doesNotMatch(rowsHtml, />cmd 0</);
-  assert.doesNotMatch(rowsHtml, />cmd 1</);
-  assert.match(rowsHtml, />cmd 4</);
-  assert.match(rowsHtml, />go build \.\/\.\.\.</);
+  assert.deepEqual([...rowsHtml.matchAll(/work-row__target">([^<]*)</g)].map((match) => match[1]), ["cmd 0", "cmd 1", "cmd 2", "cmd 3", "cmd 4", "go build ./..."]);
+  assert.equal((rowsHtml.match(/<li>/g) ?? []).length, 6);
 });
 
 test("WEB-32 A1 a failed turn shows the reason first in the answer and the failed chip", () => {
@@ -3824,7 +3842,6 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
   assert.deepEqual(turnStructure(storedTurn), [
     "section.turn",
     "article.message.message--user",
-    "div.message__avatar",
     "div.message__body",
     "section.answer",
     "div.answer__body",
@@ -3842,16 +3859,28 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
   assert.deepEqual(turnStructure(workTurn), [
     "section.turn",
     "article.message.message--user",
-    "div.message__avatar",
     "div.message__body",
     "section.work.work--ok",
     "div.work__head",
     "button.work__header",
-    "svg.chevron",
+    "svg.chevron.chevron--open",
     "span.work__title",
     "span.work-chip.work-chip--ok",
     "div.work__body",
-    "div.work-summary",
+    // The last turn keeps its steps open: one line per action.
+    "ul.work__row-list",
+    "div.work-row.work-row--run.work-row--ok.work-row--opens",
+    "button.work-row__toggle",
+    "svg.glyph.glyph--ok",
+    "span.work-row__verb",
+    "code.work-row__command",
+    "span.work-row__target",
+    "span.work-row__space",
+    "button.button.button--ghost.button--small.code-copy",
+    "span.work-row__side.work-row__side--ok",
+    "span.work-row__chip.work-row__chip--ok",
+    "span.work-row__meta",
+    "details.work-summary",
     "div.work-summary__section",
     "h3.work-summary__title",
     "table.work-files",
@@ -3871,6 +3900,9 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "div.answer__body",
     "div.markdown",
     "div.markdown__segment",
+    "div.turn-end.turn-end--changed",
+    "p.turn-end__text",
+    "svg.glyph.glyph--dot",
     "footer.answer-footer",
     "button.button.button--ghost.button--small",
     "button.button.button--ghost.button--small",
@@ -3882,6 +3914,12 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "Why does the retry fire twice?",
     "1 action · 1 file · 1 command",
     "done",
+    "Ran",
+    "go test ./...",
+    "Copy",
+    "exit 0",
+    "120ms",
+    "1 file and 1 command",
     "Files",
     "src/a.ts",
     "Commands",
@@ -3889,6 +3927,7 @@ test("WEB-33 3d: the lead turn DOM structure is pinned across the TurnView extra
     "120ms",
     "exit 0",
     "The timer is armed before the outcome is recorded.",
+    "Changed 1 file in the project",
     "Copy answer",
     "Regenerate",
     "View trajectory",
