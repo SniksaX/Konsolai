@@ -277,6 +277,14 @@ func (p *Postgres) NumberedSessions(ctx context.Context, profile string, project
 	return s.NumberedSessions(ctx, profile, projectID, cwd, limit, hereOnly)
 }
 
+func (p *Postgres) SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]store.ListedSession, error) {
+	s, err := p.store()
+	if err != nil {
+		return nil, err
+	}
+	return s.SessionsOfKind(ctx, profile, kind, cwd, limit)
+}
+
 func (p *Postgres) ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error) {
 	s, err := p.store()
 	if err != nil {
