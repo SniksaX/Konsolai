@@ -191,6 +191,15 @@ func applyModelFields(m *Model, n *yaml.Node, full string) error {
 				return fmt.Errorf("config: %s.reasoning_effort must be a string (line %d)", full, vn.Line)
 			}
 			m.ReasoningEffort = vn.Value
+		case "vision":
+			if isNull(vn) {
+				continue
+			}
+			b, err := parseBool(vn, full+".vision")
+			if err != nil {
+				return err
+			}
+			m.Vision = &b
 		default:
 			return fmt.Errorf("unknown key %q at line %d", full+"."+kn.Value, kn.Line)
 		}
@@ -521,6 +530,11 @@ func writeModels(b *strings.Builder, c Config, indent int, mask bool) {
 		fmt.Fprintf(b, "%s    tool_choice_mode: %s   # named, required or auto when a tool is forced\n", pad, yamlScalar(m.ToolChoiceMode))
 		fmt.Fprintf(b, "%s    thinking_mode: %s   # enabled or disabled (DeepSeek thinking toggle)\n", pad, yamlScalar(m.ThinkingMode))
 		fmt.Fprintf(b, "%s    reasoning_effort: %s   # default, none, minimal, low, medium or high\n", pad, yamlScalar(m.ReasoningEffort))
+		if m.Vision != nil {
+			fmt.Fprintf(b, "%s    vision: %s   # the model can read pictures\n", pad, strconv.FormatBool(*m.Vision))
+		} else if !mask {
+			fmt.Fprintf(b, "%s    vision: null   # true when the model can read pictures; null: only deepseek-flash can\n", pad)
+		}
 		fmt.Fprintf(b, "%s    context: %d   # 0 uses the server context window\n", pad, m.Context)
 		fmt.Fprintf(b, "%s    notes: %s   # optional note\n", pad, yamlScalar(m.Notes))
 		if m.MaxConcurrent > 0 {
