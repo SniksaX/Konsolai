@@ -3,6 +3,7 @@ package safety
 import (
 	"path"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -109,6 +110,26 @@ func TestToolCache(t *testing.T) {
 	}
 	if got := NeededDraft("tar c node_modules", "/w", "/w", drafts, false); got == "" {
 		t.Error("a command that names the folder reads the cache too")
+	}
+}
+
+func TestBuildFolders(t *testing.T) {
+	for rel, want := range map[string]string{
+		"client/dist/assets/a.js": "client/dist", "dist/a.js": "dist", "build/out/a.js": "build build/out",
+		".next/x": ".next", "web/.nuxt/x": "web/.nuxt", ".svelte-kit/x": ".svelte-kit", "coverage/lcov.info": "coverage",
+		"dist": "", "src/a.js": "", "distance/a.js": "", "node_modules/a/dist/i.js": "", "builds/a": "",
+	} {
+		if got := strings.Join(BuildFolders(rel), " "); got != want {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
+	}
+	for rel, want := range map[string]bool{
+		"coverage/lcov.info": true, "coverage/clover.xml": true, "coverage/coverage-final.json": true, "coverage/index.html": true, "coverage/.last_run.json": true,
+		"coverage/coverage.go": false, "coverage/main.py": false, "coverage/data.json": false,
+	} {
+		if got := CoverageReport(rel); got != want {
+			t.Errorf("%s is a report: %v, want %v", rel, got, want)
+		}
 	}
 }
 
