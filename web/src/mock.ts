@@ -476,19 +476,6 @@ export function createMockClient(): WebClient {
       void (detailFor(turn.session_id).kind === "chat" ? runChat : runTurn)(turn.turn_id, turn.session_id, request.text, model);
       return turn;
     },
-    openInFolder: async (id: string, workspace: string): Promise<unknown> => {
-      const summary = summaryFor(id);
-      if (summary?.kind !== "chat" || activeTurn?.sessionId === id) {
-        throw new ApiError("conflict", "a turn is running in this session", 409);
-      }
-      const row: SessionSummary = { ...summary, kind: "code", cwd: workspace };
-      projects = projects.map((project) => ({
-        ...project,
-        sessions: [...(project.workspace === workspace ? [row] : []), ...project.sessions.filter((session) => session.id !== id)],
-      }));
-      details.set(id, { ...detailFor(id), kind: "code" });
-      return row;
-    },
     activeTurn: async (): Promise<ActiveTurn | null> => {
       if (activeTurn === null) {
         return null;
