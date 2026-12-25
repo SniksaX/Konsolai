@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -11,22 +12,12 @@ import (
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
-func hasProposePlan(msg llm.Message) bool {
-	for _, c := range msg.ToolCalls {
-		if c.Function.Name == "propose_plan" {
-			return true
-		}
-	}
-	return false
-}
+func hasProposePlan(msg llm.Message) bool { return hasCall(msg, "propose_plan") }
 
-func hasFinishCall(msg llm.Message) bool {
-	for _, c := range msg.ToolCalls {
-		if c.Function.Name == "finish" {
-			return true
-		}
-	}
-	return false
+func hasFinishCall(msg llm.Message) bool { return hasCall(msg, "finish") }
+
+func hasCall(msg llm.Message, tool string) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(c llm.ToolCall) bool { return c.Function.Name == tool })
 }
 
 func proposePlanValid(reg *tools.Registry, msg llm.Message) bool {
@@ -54,7 +45,7 @@ func proposePlanValid(reg *tools.Registry, msg llm.Message) bool {
 func mutatingSpecs(specs []llm.ToolSpec, reg *tools.Registry) []llm.ToolSpec {
 	keep := map[string]bool{
 		"write_file": true, "edit_file": true, "run_shell": true,
-		"export_doc": true, "remember": true, "finish": true,
+		"export_doc": true, "remember": true, "finish": true, tools.StartAppName: true,
 	}
 	out := make([]llm.ToolSpec, 0, 6)
 	for _, s := range specs {
@@ -73,7 +64,7 @@ func writesElsewhere(all *tools.Registry, name string) bool {
 	}
 	t, ok := all.Get(name)
 	switch name {
-	case "write_file", "edit_file", "export_doc", "remember":
+	case "write_file", "edit_file", "export_doc", "remember", tools.StartAppName:
 		return ok
 	}
 	return mcpBackedSpec(all, name) && !tools.IsReadOnlyTool(t)
