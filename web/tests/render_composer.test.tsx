@@ -175,11 +175,28 @@ test("the menus change the flow, the questions, the effort and the model", () =>
   assert.equal(asked.length, 3, "one save at a time");
   for (const mode of ["ask", "all_safe"] as const) {
     probe(Composer, props({ approvalMode: mode, onApprovalChange: (next) => asked.push(next) }), (all) => {
-      const more = menuOf(all, "How it works")?.props["children"] as AnyElement;
-      call(more, "onChange", mode === "ask");
+      const more = menuOf(all, "How it works")?.props["children"] as readonly AnyElement[];
+      call(more.at(-1), "onChange", mode === "ask");
     });
   }
   assert.deepEqual(asked.slice(3), ["all_safe", "ask"]);
+});
+
+test("Sub-agents: one row below the flows, with Auto, On and Off", () => {
+  const picked: string[] = [];
+  const more = { subAgents: "auto", onSubAgentsChange: (mode: string) => picked.push(mode) } as Partial<Props>;
+  const html = openMenu("How it works", more);
+  assert.ok(html.indexOf("Plan first") < html.indexOf(">Sub-agents<") && html.indexOf(">Sub-agents<") < html.indexOf("Skip the ordinary questions"));
+  assert.match(html, /role="group" aria-label="Sub-agents"/);
+  assert.match(html, /aria-checked="true"[^>]*>Auto<.*aria-checked="false"[^>]*>On<.*aria-checked="false"[^>]*>Off</);
+  probe(Composer, props(more), (all) => {
+    const row = (menuOf(all, "How it works")?.props["children"] as readonly AnyElement[])[0];
+    call(row, "onPick", "off");
+  });
+  assert.deepEqual(picked, ["off"]);
+  assert.match(openMenu("How it works", { ...more, effort: "low" }), /None with low effort\./);
+  assert.doesNotMatch(openMenu("How it works"), /Sub-agents/, "an older server does not say the setting");
+  assert.doesNotMatch(render({ ...more, chat: true }), /How it works|Sub-agents/);
 });
 
 test("the switch stays when the server does not say the flow", () => {
@@ -193,7 +210,7 @@ test("the switch stays when the server does not say the flow", () => {
 test("on Home the folder is the first menu: the recent ones, then another folder", () => {
   const html = render({ folder: folder({ current: FOLDERS[0]! }) });
   assert.equal(row(html)[1], "Folder: slug-demo");
-  assert.match(html, /placeholder="Describe it"/);
+  assert.match(html, /placeholder="Describe it, or paste a screenshot"/);
   assert.deepEqual(items(openMenu("Folder", { folder: folder({ current: FOLDERS[0]! }) })), [
     ["slug-demo", "/work/slug-demo", true],
     ["todo-app", "/work/todo-app", false],
