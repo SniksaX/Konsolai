@@ -9,9 +9,9 @@ import { renderToString } from "react-dom/server";
 import { ChatView, WorkCard } from "../src/components/ChatView";
 import type { ChatViewProps } from "../src/components/ChatView";
 import { buildConversation } from "../src/conversation";
-import { beginTurn, reduceLive } from "../src/live";
+import { attachActiveTurn, beginTurn, recordAnswer, reduceLive, tickLive } from "../src/live";
 import type { LiveState } from "../src/live";
-import type { SessionDetail } from "../src/types";
+import type { ActiveTurn, SessionDetail } from "../src/types";
 
 const NOW = Date.parse("2026-12-08T12:00:00Z");
 const NOW_ISO = new Date(NOW).toISOString();
@@ -122,7 +122,8 @@ test("v0.8.3 fixes: live rejected rows show their reason in the chat and the Tra
     [
       ["blocked", "denied by rule escape: /tmp/x"],
       ["denied", "approval refused: not that file"],
-      ["error", "invalid arguments for run_shell; check the tool schema"],
+      // The turn goes on, so this try is only a note: its text opens on a click.
+      ["not_run", undefined],
       ["denied", "approval refused: running run.sh written earlier in this turn"],
     ],
   );
@@ -132,4 +133,103 @@ test("v0.8.3 fixes: live rejected rows show their reason in the chat and the Tra
   const decisions = live.trajectory.map((event) => event.decision).filter((d) => d !== undefined);
   assert.ok(decisions.includes("denied: denied by rule escape: /tmp/x"));
   assert.ok(decisions.includes("denied: approval refused: not that file"));
+});
+
+// --- a refused try that the model solved by itself -----------------------------
+
+const BAD_ARGS = "invalid arguments for run_shell; check the tool schema";
+const TRIED = { seq: 3, call_id: "c3", tool: "run_shell", kind: "mutating", decision: "invalid", is_error: true, output: `error: ${BAD_ARGS}`, reason: BAD_ARGS, started_at: NOW_ISO, command: "npm test" };
+
+/** liveTry is a turn with a refused try, and with the call that then worked. */
+function liveTry(solved: boolean, end: Record<string, unknown> | null): LiveState {
+  let live = beginTurn("s1", NOW);
+  const frame = (type: string, data: Record<string, unknown>): void => {
+    live = reduceLive(live, { type, data }, { now: NOW });
+  };
+  frame("turn_started", { session: "s1", intent: "act", model: "m" });
+  frame("tool_rejected", { id: "c3", tool: "run_shell", reason: BAD_ARGS, args: "npm test", target: "npm test" });
+  if (solved) {
+    frame("tool_started", { id: "c4", tool: "run_shell", summary: "npm test", target: "npm test" });
+    frame("tool_finished", { id: "c4", name: "run_shell", ok: true, exit_code: 0, duration_ns: 1 });
+  }
+  if (end !== null) {
+    frame("turn_ended", end);
+  }
+  return live;
+}
+
+test("a try that did not run is muted and opens its text, live and after a reload", () => {
+  const empty = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
+  const views = [
+    buildConversation({ session: empty, live: liveTry(true, null), turnActive: true, now: NOW }),
+    buildConversation({ session: empty, live: liveTry(true, { status: "finished", exit_code: 0 }), turnActive: false, now: NOW }),
+    buildConversation({ session: session([TRIED, { ...PASSED, seq: 5, call_id: "c4" }]), turnActive: false, now: NOW }),
+  ];
+  for (const turns of views) {
+    const work = turns[turns.length - 1]?.work;
+    assert.ok(work);
+    const row = work.rows[0];
+    assert.deepEqual([row?.status, row?.verb, row?.chip, row?.detail, row?.reason, row?.exitCode], ["not_run", "Tried", "not run", BAD_ARGS, undefined, undefined]);
+    const html = renderToString(React.createElement(WorkCard, { view: work, live: false, defaultOpen: true }));
+    assert.match(html, /work-row--not-run/);
+    assert.match(html, /glyph--dot[^>]*aria-label="not run"/);
+    assert.match(html, /work-row__side--not_run"><span>not run</);
+    assert.match(html, /aria-label="Show the output of npm test"/);
+    assert.doesNotMatch(html, /glyph--bad|work-row__reason|invalid arguments/);
+  }
+});
+
+test("the refused call that ended the turn stays an error with its reason, live and after a reload", () => {
+  const empty = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
+  const first = { ...TRIED, seq: 2, call_id: "c2" };
+  const views = [
+    buildConversation({ session: empty, live: liveTry(false, { status: "failed", exit_code: 5, reason: "3 rejected calls" }), turnActive: false, now: NOW }),
+    buildConversation({ session: session([first, TRIED], { status: "failed", last_reason: "3 rejected calls" }), turnActive: false, now: NOW }),
+  ];
+  for (const turns of views) {
+    const work = turns[turns.length - 1]?.work;
+    assert.ok(work);
+    const row = work.rows[work.rows.length - 1];
+    assert.deepEqual([row?.status, row?.reason], ["error", BAD_ARGS]);
+    const html = renderToString(React.createElement(WorkCard, { view: work, live: false, defaultOpen: true }));
+    assert.match(html, new RegExp(`class="work-row__reason">${BAD_ARGS}<`));
+  }
+  assert.equal(views[1]?.[0]?.work.rows[0]?.status, "not_run", "the try before it is a note");
+});
+
+// --- the turn's time -----------------------------------------------------------
+
+test("the time of a turn stands still while a question waits, and leaves the wait out", () => {
+  const detail = { ...session([]), messages: [], turns: [] } as unknown as SessionDetail;
+  const time = (live: LiveState, now: number): number | null | undefined => {
+    const turns = buildConversation({ session: detail, live, turnActive: live.turn !== null, now });
+    return turns[turns.length - 1]?.work.header.durationMs;
+  };
+  const question = { question_id: "q1", kind: "host_command", title: "Use the network?", detail: "npm ci", choices: [{ label: "Yes", decision: "approve" }] };
+  let live = beginTurn("s1", NOW);
+  live = reduceLive(live, { type: "turn_started", data: { session: "s1", started_at: NOW_ISO } }, { now: NOW });
+  live = reduceLive(live, { type: "question", data: question }, { now: NOW + 5000 });
+  assert.equal(time(live, NOW + 9000), 5000);
+  live = tickLive(live, NOW + 60_000);
+  assert.equal(time(live, NOW + 61_000), 5000);
+  // A page that is opened now takes the wait from the server.
+  const attached = attachActiveTurn({ turn_id: "t1", session_id: "s1", status: "active", started_at: NOW_ISO, intent: "act", model: "m", pending_question: question, last_event_id: "4", waited_ms: 55_000 } as unknown as ActiveTurn, NOW + 60_000);
+  const replayed = reduceLive(attached, { id: "1", type: "turn_started", data: { session: "s1", started_at: NOW_ISO } }, { now: NOW + 61_000 });
+  assert.equal(time(replayed, NOW + 62_000), 5000);
+
+  const asked = live.question;
+  assert.ok(asked);
+  live = recordAnswer(live, asked, "Yes", NOW + 65_000, "approve");
+  assert.equal(time(live, NOW + 68_000), 8000);
+  const ended = reduceLive(live, { type: "turn_ended", data: { status: "finished", exit_code: 0 } }, { now: NOW + 70_000 });
+  assert.equal(time(ended, NOW + 90_000), 10_000);
+  assert.equal(ended.trajectory.find((event) => event.id === "live-turn-end")?.duration_ms, 10_000);
+  const told = reduceLive(live, { type: "turn_ended", data: { status: "finished", exit_code: 0, duration_ms: 9900 } }, { now: NOW + 70_000 });
+  assert.equal(time(told, NOW + 90_000), 9900);
+
+  // Nobody has to answer the card of a running check, so its time counts.
+  let check = beginTurn("s1", NOW);
+  check = reduceLive(check, { type: "turn_started", data: { session: "s1", started_at: NOW_ISO } }, { now: NOW });
+  check = reduceLive(check, { type: "question", data: { ...question, kind: "check_running" } }, { now: NOW + 1000 });
+  assert.equal(time(tickLive(check, NOW + 4000), NOW + 4000), 4000);
 });
