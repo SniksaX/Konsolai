@@ -19,7 +19,7 @@ export interface DialogFocusTarget {
 /** The modal container: the two DOM queries the focus trap needs. */
 export interface DialogContainer {
   querySelector(selector: string): DialogFocusTarget | null;
-  querySelectorAll(selector: string): readonly DialogFocusTarget[];
+  querySelectorAll(selector: string): ArrayLike<DialogFocusTarget>;
 }
 
 /** One keydown input; a DOM KeyboardEvent satisfies this shape. */
@@ -63,7 +63,8 @@ export function createDialogController(deps: DialogControllerDeps): DialogContro
     target?.focus?.();
   };
   const focusables = (): readonly DialogFocusTarget[] =>
-    deps.getContainer()?.querySelectorAll(FOCUSABLE_SELECTOR) ?? [];
+    // The page returns a NodeList, which has no indexOf.
+    Array.from(deps.getContainer()?.querySelectorAll(FOCUSABLE_SELECTOR) ?? []);
   return {
     mount: (): void => {
       if (mounted) {
