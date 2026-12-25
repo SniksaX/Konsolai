@@ -24,6 +24,10 @@
 - `price_cached` for a model: USD for a million cached input tokens, in the config, `/set model price_cached` and the settings page. Not set means cached tokens cost `price_in`, as before; 0 means they cost nothing. The terminal, `/stats` and Consumption use the same calculation.
 - Stop and Ctrl+C no longer throw work away. A turn that works first asks "You stopped it. What about the work so far?": go on, keep anyway, change something or keep nothing. Exit code 130 also when the work is kept.
 - Changes that you did not keep can come back for one hour, until the next message of the session: "Bring it back" on the page (`POST /api/sessions/{id}/bring-back`), or a short message such as `continue` there and in the terminal. Konsolai asks once before it exits with such changes.
+- `agent.flow: auto`, also `/set flow auto`: the model works in the sandbox as with `try_first`, but for a new project, bigger work or a real choice it first shows a short plan. You say build it, change something, or stop. A yes allows nothing else: the network and the changes at the end are still asked about. Stop ends the turn with nothing changed, and `continue` shows the same plan again.
+- Pictures in a message: up to 6 PNG, JPEG, GIF or WebP files of at most 8 MB, on the page (button, paste or drop) or as `@shot.png`. The page scales them down and removes the place and camera data of photos. Retry sends them again, and they are deleted with the session. Database migration 0023 adds `messages.attachments`.
+- `vision` for a model, in the config, `/set model vision` and the settings page. A model that cannot read pictures refuses them before anything is sent; the page offers one that can, and the terminal names one.
+- Start the app that a turn built. The model can ask for it, and the page has the button Start it. You are asked every time, with the command, the folder and the port. A line above the message box has the address, the output and Stop; `/apps` and `/apps stop` do it in the terminal. The app ends with Konsolai.
 
 ### Changed
 - Web page: each fact and each button has one place. The side column "Details" is gone, with its stages, plan list and places; so are the "More actions" menu, the running list, Stop and the agents in the header, the lists of files and commands under a turn, and the footer with tokens and speed. New session, Consumption and Settings are in the sidebar; Stop is in the message box, or in the row of another session. A file opened from a link still stands at the right side.
@@ -41,6 +45,8 @@
 - The time of a turn no longer includes the time its questions waited, on the page, in the terminal and in the history.
 - `/stats` includes the tokens of scouts.
 - A title made from the first message ends after a whole word.
+- Web page: Regenerate and Retry use the model that is chosen in the message box.
+- Web page: the text of a failed send no longer appears in the box of another session.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
