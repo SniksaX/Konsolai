@@ -34,6 +34,8 @@ import { CommandResults } from "./CommandResultView";
 import { Composer } from "./Composer";
 import type { ComposerDraft, ComposerFolder } from "./Composer";
 import { Home } from "./Home";
+import { PictureDialog } from "./Pictures";
+import type { Picture, ShownPicture } from "../pictures";
 import { AnsweredQuestionCard, PlanApprovedCard, PlanCard, QuestionCard, questionUsesPlan } from "./QuestionCards";
 import type { AnsweredQuestionView } from "./QuestionCards";
 import { TurnView } from "./TurnView";
@@ -102,7 +104,9 @@ export interface ChatViewProps {
   readonly history: HistoryMode;
   /** The badge text when shell commands run without the sandbox, or "". */
   readonly sandbox?: string;
-  readonly onSend: (text: string, model: string) => void;
+  readonly onSend: (text: string, model: string, pictures?: readonly Picture[]) => void;
+  /** Regenerate and Retry take the model of the box too: another one may not read the pictures. */
+  readonly onChooseModel?: (model: string) => void;
   readonly onStop: () => void;
   /** text is the typed answer of a clarifying question's option_4 (v0.8.2). */
   readonly onAnswer: (decision: Decision, text?: string) => void;
@@ -159,6 +163,10 @@ export interface ChatViewProps {
   readonly undoNote?: string;
   /** Asks first, then takes back what the last turn changed. */
   readonly onUndo?: () => void;
+  /** Asks to start the app of the last turn; absent while an app of the project runs. */
+  readonly onStart?: () => void;
+  /** The app of the project, over the message box. */
+  readonly appBar?: React.ReactNode;
   /** Opens the question about the work of a "Keep nothing" again. */
   readonly onBringBack?: () => void;
   /** Why that work could not come back. */
@@ -259,6 +267,7 @@ export function ChatView({
   history,
   sandbox = "",
   onSend,
+  onChooseModel,
   onStop,
   onAnswer,
   onRegenerate,
@@ -293,6 +302,8 @@ export function ChatView({
   pageUndo = null,
   undoNote = "",
   onUndo,
+  onStart,
+  appBar = null,
   onBringBack,
   bringError = "",
 }: ChatViewProps): React.ReactElement {
@@ -338,6 +349,8 @@ export function ChatView({
     }
   }, [askedId]);
   const sessionId = session !== null ? safeText(session.id) : "";
+  // The picture of a message that is shown large.
+  const [opened, setOpened] = React.useState<{ readonly picture: ShownPicture; readonly session: string } | null>(null);
   const { ref: logRef, behind, follow: jumpToLatest } = useFollow(turnViews === undefined ? sessionId : `${sessionId} agent`);
   // The chosen model stays while a new session gets its id with the first message.
   const [chosen, setChosen] = React.useState<{ readonly model: string; readonly session: string } | null>(null);
@@ -450,10 +463,12 @@ export function ChatView({
       approvalMode={approvalMode}
       onApprovalChange={onApprovalChange ?? (() => undefined)}
       {...(onEffortChange !== undefined ? { onEffortChange, effort: effort ?? DEFAULT_EFFORT } : {})}
-      onSend={(text: string, model: string) => {
+      onSend={(text: string, model: string, ...pictures: [(readonly Picture[])?]) => {
         jumpToLatest();
-        onSend(text, model);
+        onSend(text, model, ...pictures);
       }}
+      owner={sessionId}
+      takesPictures={turnViews === undefined}
       onStop={onStop}
       {...(isHome ? { placeholder: "Describe it", autoFocus: true, ...(folder !== undefined ? { folder } : {}) } : {})}
       noSandbox={sandbox}
@@ -461,6 +476,7 @@ export function ChatView({
       chosen={chosenModel}
       onChoose={(model: string) => {
         setChosen({ model, session: sessionId });
+        onChooseModel?.(model);
       }}
       starter={starter}
       {...(onFlowChange !== undefined && turnViews === undefined ? { flow, flowSaving, onFlowChange } : {})}
@@ -539,6 +555,7 @@ export function ChatView({
             {...(onOpenAgent !== undefined ? { onOpenAgent } : {})}
             {...(onRetry !== undefined ? { onRetry } : {})}
             {...(onOpenMention !== undefined ? { onOpenMention } : {})}
+            onOpenPicture={(picture: ShownPicture) => setOpened({ picture, session: sessionId })}
             {...(onOpenFile !== undefined ? { onOpenFile } : {})}
             {...(onStopAgent !== undefined ? { onStopAgent } : {})}
             {...(onRenameAgent !== undefined ? { onRenameAgent } : {})}
@@ -553,6 +570,8 @@ export function ChatView({
                     changes: turn.files.length,
                     onMachine: turn.onMachine,
                     bringBack: turn.last && session.bring_back === true,
+                    start: turn.last && !turnActive && onStart !== undefined ? (live?.outcome?.start ?? turn.flow?.start) : undefined,
+                    atPlan: turn.shownPlans?.at(-1)?.answer === "stopped",
                   })
             }
             {...(turn.last && undoNote.length > 0 ? { undoNote } : {})}
@@ -563,6 +582,7 @@ export function ChatView({
                     onSend("commit these changes", chosenModel ?? safeText(bootstrap.models[0]?.name));
                   },
                   ...(onUndo !== undefined ? { onUndo } : {}),
+                  ...(onStart !== undefined ? { onStart } : {}),
                   ...(onBringBack !== undefined ? { onBringBack } : {}),
                 }
               : {})}
@@ -588,8 +608,10 @@ export function ChatView({
       {/* The box stays mounted, so a draft in it is not lost. */}
       <div className="composer-dock" ref={composerDock} hidden={asking && turnActive}>
         {historyLine}
+        {appBar}
         {composer}
       </div>
+      {opened !== null && opened.session === sessionId ? <PictureDialog picture={opened.picture} onClose={() => setOpened(null)} /> : null}
       <p className="sr-only" role="status">
         {pendingQuestion !== null ? waitingText(pendingQuestion) : ""}
       </p>
