@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
@@ -270,5 +271,91 @@ func TestScoutOfferedForLookup(t *testing.T) {
 	want := sortedJoin(matrixLook + " agent_spawn agent_wait")
 	if got := strings.Join(model.mainTools[0], " "); got != want {
 		t.Fatalf("lookup tools\n got %q\nwant %q", got, want)
+	}
+}
+
+// A new config offers scouts and says in the prompt when to use them. A model
+// with a small context window gets neither: they would leave no room.
+func TestScoutsByDefault(t *testing.T) {
+	if !config.Builtin().AgentsOn() {
+		t.Fatal("off by default")
+	}
+	for window, want := range map[int]bool{32768: true, 8192: false} {
+		var bodies []string
+		client := scriptModelBodies(t, []llm.Message{matrixCall("end", "finish", `{"summary":"done"}`)}, &bodies)
+		client.PinContext(window)
+		r := testRunner(t, client, &countConfirm{})
+		r.Profile.Agents = config.Builtin().Agents
+		r.Profile.LLM.StickySlots = "off" // no request besides the chat
+		if res := r.RunTurn(context.Background(), Request{Text: "look around", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true}); res.ExitCode != 0 {
+			t.Fatalf("window %d: exit %d", window, res.ExitCode)
+		}
+		var req struct{ Messages []llm.Message }
+		if err := json.Unmarshal([]byte(bodies[0]), &req); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(req.Messages[0].Content, scout.UseRule); got != want {
+			t.Errorf("window %d: in the prompt %v", window, got)
+		}
+		if got := strings.Contains(strings.Join(toolNamesOf([]byte(bodies[0])), " "), scout.SpawnToolName); got != want {
+			t.Errorf("window %d: offered %v", window, got)
+		}
+	}
+}
+
+// A lookup that needs to change something goes on as an act turn, with scouts.
+func TestScoutsAfterTheStepUp(t *testing.T) {
+	var bodies []string
+	client := scriptModelBodies(t, []llm.Message{
+		shellCall("m", "touch new.txt", ""), matrixCall("end", "finish", `{"summary":"done"}`),
+	}, &bodies)
+	r := testRunner(t, client, &countConfirm{})
+	r.Profile.Agents = config.Builtin().Agents
+	r.Profile.LLM.StickySlots = "off" // no request besides the chat
+	r.RunTurn(context.Background(), Request{Text: "look around", Intent: "lookup", Cwd: t.TempDir(), New: true, Yes: true})
+	last := strings.Join(toolNamesOf([]byte(bodies[len(bodies)-1])), " ")
+	if len(bodies) < 2 || !strings.Contains(last, "write_file") || !strings.Contains(last, scout.SpawnToolName) || !strings.Contains(last, scout.WaitToolName) {
+		t.Fatalf("%d calls, the last with %s", len(bodies), last)
+	}
+}
+
+// When the user stops the turn, its scouts stop too.
+func TestStopEndsTheScouts(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ended := make(chan struct{})
+	step := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "You are a Konsolai scout") {
+			stop()
+			<-r.Context().Done()
+			close(ended)
+			return
+		}
+		step++
+		reply := matrixCall("spawn", "agent_spawn", `{"name":"one","brief":"find main"}`)
+		if step > 1 {
+			reply = matrixCall("wait", "agent_wait", `{"timeout_s":600}`)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": reply}}})
+	}))
+	t.Cleanup(srv.Close)
+	client := llm.New(srv.URL+"/v1", "test")
+	client.PinContext(32768)
+	client.SetRetry(0, 0)
+	r := testRunner(t, client, &countConfirm{})
+	r.Profile.Roles.Main = "main"
+	r.Profile.Models = map[string]config.Model{"main": {Endpoint: srv.URL + "/v1", Model: "test"}}
+	r.Profile.Agents = config.Builtin().Agents
+	r.Profile.LLM.StickySlots = "off" // no request besides the chat
+	res := r.RunTurn(ctx, Request{Text: "look around", Intent: "act", Cwd: t.TempDir(), New: true, Yes: true})
+	if res.ExitCode != 130 {
+		t.Errorf("exit %d", res.ExitCode)
+	}
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the scout goes on after the stop")
 	}
 }
