@@ -39,6 +39,8 @@ type Packages struct {
 	Version string
 	// Caches are the folders of tools that are left out, see safety.ToolCache.
 	Caches []string
+	// Built are folders of build output. Their files are in the lists too.
+	Built []Built
 	// Left is what cannot be copied from new folders there.
 	Left []Refusal
 	// Stays are the folders that a plain install changed too much to be copied.
