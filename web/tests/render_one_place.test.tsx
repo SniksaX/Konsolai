@@ -134,14 +134,14 @@ function parts({ session = ENDED, live, views = [], question = null, tab = "chat
     changeCount: changedFileCount(session, question?.kind === "keep_files" ? question.review : undefined, active ? live.liveFileChanges : []),
   } as never));
   const page = tab === "changes"
-    ? plain(React.createElement(ChangesView, { session, onRefresh: nothing, onAnswer: nothing, question, end } as never))
+    ? plain(React.createElement(ChangesView, { session, onRefresh: nothing, onAnswer: nothing, question, end, onBringBack: nothing } as never))
     : plain(React.createElement(ChatView, {
         bootstrap: BOOTSTRAP, models: BOOTSTRAP.models, session, loading: false, activity: live?.activity ?? [], plan: null, question, streamText: "", busyLabel: null,
         stats: null, notices: [], turnActive: active, history: "saved", sandbox, approvalMode: "ask", effort: "medium", flow: "try_first", now: T0 + 3000,
         ...(live !== undefined ? { live, agents: live.agents } : {}),
         ...(session === DRAFT ? { folder: { current: { name: "shop", path: "/w/shop" }, recent: [], onPick: nothing, onBrowse: nothing } } : {}),
         onSend: nothing, onStop: nothing, onAnswer: nothing, onRegenerate: nothing, onEffortChange: nothing, onApprovalChange: nothing, onFlowChange: nothing,
-        onOpenAgent: nothing, onStopAgent: nothing, onRenameAgent: nothing, onUndo: nothing,
+        onOpenAgent: nothing, onStopAgent: nothing, onRenameAgent: nothing, onUndo: nothing, onBringBack: nothing,
       } as never));
   return { side, head, page, all: side + head + page };
 }
@@ -270,5 +270,17 @@ test("no sandbox is one line above the message box, only when there is none", ()
     assert.equal(/sandbox/i.test(words(all).replace("No sandbox. Commands run on your machine, and every one asks.", "")), false);
     assert.ok(page.indexOf("No sandbox.") < page.indexOf("<textarea"));
     assert.equal(/no sandbox/i.test(parts({ session }).all), false);
+  }
+});
+
+test("Bring it back is in the line about the end, on the page that is open", () => {
+  const dropped = { ...ENDED, bring_back: true, file_changes: [], actions: [], turns: [{ user_seq: 1, flow: { flow: "try_first", outcome: "dropped" } }] } as unknown as SessionDetail;
+  const line = { kind: "dropped", text: "Nothing was kept. The project is unchanged.", commit: false, undo: false, bring: true };
+  for (const tab of ["chat", "changes"] as const) {
+    const { all, page } = parts({ session: dropped, tab, end: line });
+    for (const text of ["Bring it back", "Nothing was kept. The project is unchanged."]) {
+      assert.equal(seen(page, text), 1, `${tab}: ${text}`);
+      assert.equal(seen(all, text), 1, `${tab}: ${text}`);
+    }
   }
 });
