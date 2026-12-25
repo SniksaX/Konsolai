@@ -161,6 +161,7 @@ type Agent struct {
 	ThinkAct         string        `yaml:"think_act"`
 	Approve          string        `yaml:"approve"`
 	Flow             string        `yaml:"flow"`
+	flowSet          bool          // Flow is from the user, not the default
 	Plan             PlanGate      `yaml:"plan"`
 	IdenticalRejects int           `yaml:"identical_rejects"`
 }
@@ -170,6 +171,9 @@ type Agent struct {
 func (c Config) TryFirst() bool {
 	return strings.EqualFold(strings.TrimSpace(c.Agent.Flow), "try_first")
 }
+
+// FlowSet reports whether the user chose the flow. Otherwise it is the default.
+func (c Config) FlowSet() bool { return c.Agent.flowSet }
 
 // PlanGate says when a turn must propose a plan before it writes.
 type PlanGate struct {
@@ -328,6 +332,7 @@ type Stats struct {
 func Builtin() Config {
 	c := Config{Name: builtinProfile}
 	ApplyKeyDefaults(&c)
+	c.Agent.flowSet = false
 	c.Models = map[string]Model{
 		"default": {
 			Endpoint: "http://localhost:8000/v1",
