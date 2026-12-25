@@ -1,0 +1,243 @@
+// The message box in each state of the pictures, and what its parts do.
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as React from "react";
+import { renderToString } from "react-dom/server";
+
+import { Composer } from "../src/components/Composer";
+import { MenuButton } from "../src/components/Menu";
+import type { Bootstrap, ModelInfo } from "../src/types";
+import { call, probe } from "./probe";
+import type { AnyElement } from "./probe";
+
+type Props = Parameters<typeof Composer>[0];
+
+const nothing = (): void => undefined;
+
+const MODELS: readonly ModelInfo[] = [
+  { name: "main", model: "deepseek-flash", remote: true, status: "up" },
+  { name: "local", model: "qwen3-coder-30b", remote: false, status: "offline" },
+];
+
+function props(more: Partial<Props> = {}): Props {
+  return {
+    bootstrap: { models: MODELS } as unknown as Bootstrap,
+    disabled: false,
+    active: false,
+    stopping: false,
+    approvalMode: "ask",
+    onApprovalChange: nothing,
+    effort: "medium",
+    onEffortChange: nothing,
+    flow: "try_first",
+    onFlowChange: nothing,
+    onSend: nothing,
+    onStop: nothing,
+    ...more,
+  };
+}
+
+function render(more: Partial<Props> = {}): string {
+  return renderToString(<Composer {...props(more)} />).replaceAll("<!-- -->", "");
+}
+
+/** The buttons of the row in their order, by what a screen reader says. */
+function row(html: string): string[] {
+  const tools = html.slice(html.indexOf('class="composer__tools"'));
+  return [...tools.matchAll(/<(?:button|span)[^>]*aria-label="([^"]*)"/g)].map((match) => match[1] ?? "");
+}
+
+const menuOf = (elements: AnyElement[], label: string): AnyElement | undefined =>
+  elements.find((element) => element.type === MenuButton && element.props["label"] === label);
+const boxOf = (elements: AnyElement[]): AnyElement | undefined => elements.find((element) => element.type === "textarea");
+const sendOf = (elements: AnyElement[]): AnyElement | undefined => elements.find((element) => element.props["aria-label"] === "Send");
+
+const FOLDERS = [
+  { name: "slug-demo", path: "/work/slug-demo" },
+  { name: "todo-app", path: "/work/todo-app" },
+];
+
+function folder(more: Partial<NonNullable<Props["folder"]>> = {}): NonNullable<Props["folder"]> {
+  return { current: null, recent: FOLDERS, onPick: nothing, onBrowse: nothing, ...more };
+}
+
+test("the box after a turn: flow, effort, context, model, Send, and no native select", () => {
+  const html = render({ context: { used: 7_800, window: 128_000 } });
+  assert.deepEqual(row(html), ["How it works: Try first", "Effort: Medium effort", "6 percent of the context is used", "Model: deepseek-flash", "Send"]);
+  assert.match(html, /placeholder="Ask a follow-up"/);
+  assert.match(html, />6%</);
+  assert.doesNotMatch(html, /<select|composer-line|status-dot|style=/);
+});
+
+test("the context is only there when it is known", () => {
+  assert.doesNotMatch(render(), /of the context|composer__context/);
+  assert.doesNotMatch(render({ context: null }), /composer__context/);
+});
+
+test("the box while a turn runs: Stop, and a text that is true", () => {
+  const html = render({ active: true, disabled: true });
+  assert.equal(row(html).at(-1), "Stop");
+  assert.doesNotMatch(html, /aria-label="Send"/);
+  assert.match(html, /placeholder="You can write again when this turn ends"/);
+  assert.match(html, /<textarea[^>]*disabled=""/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Medium effort/);
+  // The flow counts from the next turn, so it can be changed now.
+  assert.doesNotMatch(/<button[^>]*aria-label="How it works[^>]*>/.exec(html)?.[0] ?? "", /disabled/);
+  // A box that can send while a turn runs says what the text is for.
+  assert.match(render({ active: true }), /placeholder="Add something for the next step"/);
+  const stopping = render({ active: true, disabled: true, stopping: true });
+  assert.match(stopping, /<button[^>]*aria-label="Stopping…"[^>]*disabled=""[^>]*aria-busy="true"/);
+});
+
+test("without a sandbox one line stands above the box, and the flow is Plan first", () => {
+  const html = render({ noSandbox: "no sandbox" });
+  const line = "No sandbox. Commands run on your machine, and every one asks.";
+  assert.equal(html.split(line).length, 2, "once");
+  assert.ok(html.indexOf(line) < html.indexOf("<textarea"));
+  assert.match(html, /<p class="composer-line" role="status">/);
+  assert.equal(row(html)[0], "How it works: Plan first");
+  assert.match(render({ noSandbox: "container, no inner sandbox" }), /composer-line[\s\S]*inside this container/);
+});
+
+/** openMenu renders the content of one menu of the box. */
+function openMenu(label: string, more: Partial<Props> = {}): string {
+  let html = "";
+  probe(Composer, props(more), (all) => {
+    const menu = menuOf(all, label);
+    assert.ok(menu !== undefined, `the menu ${label} is there`);
+    html = renderToString(React.cloneElement(menu, { open: true })).replaceAll("<!-- -->", "");
+  });
+  return html;
+}
+
+/** items are the entries of an open menu: name, line, on. */
+function items(html: string): [string, string, boolean][] {
+  return (html.match(/<button[^>]*role="menuitem[\s\S]*?<\/button>/g) ?? []).map((item) => [
+    /menu__name">([^<]*)</.exec(item)?.[1] ?? "",
+    /menu__note">([^<]*)</.exec(item)?.[1] ?? "",
+    item.includes('aria-checked="true"'),
+  ]);
+}
+
+test("the flow menu has two ways and the switch for the ordinary questions", () => {
+  assert.deepEqual(items(openMenu("How it works")), [
+    ["Try first", "Never stops for a plan. Asks once, at the end.", true],
+    ["Plan first", "Always shows the plan before it changes a file.", false],
+    ["Skip the ordinary questions", "Network, your machine and files that run code still ask.", false],
+  ]);
+  const skips = openMenu("How it works", { approvalMode: "all_safe" });
+  assert.equal(items(skips)[2]?.[2], true);
+  assert.match(skips, /aria-label="How it works: Try first, ordinary questions are skipped"/);
+  // The questions of a running turn do not change under it.
+  assert.match(openMenu("How it works", { active: true, disabled: true }), /role="menuitemcheckbox"[^>]*aria-disabled="true"/);
+});
+
+test("the effort menu and the model menu say what each choice means", () => {
+  assert.deepEqual(items(openMenu("Effort")), [
+    ["Low", "No thinking, fewer steps.", false],
+    ["Medium", "The normal way.", true],
+    ["Max", "Thinks longer, twice the steps.", false],
+  ]);
+  assert.deepEqual(items(openMenu("Model")), [
+    ["deepseek-flash", "Remote.", true],
+    ["qwen3-coder-30b", "On this machine. Offline.", false],
+  ]);
+  assert.doesNotMatch(render({ onEffortChange: undefined } as never), /Effort/);
+});
+
+test("a model that is not up has a dot in the button, and its name says so", () => {
+  const html = render({ chosen: "local" });
+  assert.match(html, /aria-label="Model: qwen3-coder-30b, offline"/);
+  assert.match(html, /status-dot status-dot--offline/);
+  assert.doesNotMatch(render(), /status-dot/);
+  assert.match(render({ models: [] }), /aria-label="Model: No model"[^>]*disabled=""/);
+});
+
+test("the menus change the flow, the questions, the effort and the model", () => {
+  const asked: unknown[] = [];
+  const pick = (label: string, value: string, more: Partial<Props> = {}): string =>
+    probe(
+      Composer,
+      props({
+        onFlowChange: (flow) => asked.push(flow),
+        onEffortChange: (effort) => asked.push(effort),
+        onChoose: (model) => asked.push(model),
+        ...more,
+      }),
+      (all) => call(menuOf(all, label), "onPick", value),
+    );
+  pick("How it works", "plan_first");
+  pick("Effort", "max");
+  assert.match(pick("Model", "local"), /aria-label="Model: qwen3-coder-30b, offline"/);
+  assert.deepEqual(asked, ["plan_first", "max", "local"]);
+  pick("How it works", "plan_first", { flowSaving: true });
+  assert.equal(asked.length, 3, "one save at a time");
+  for (const mode of ["ask", "all_safe"] as const) {
+    probe(Composer, props({ approvalMode: mode, onApprovalChange: (next) => asked.push(next) }), (all) => {
+      const more = menuOf(all, "How it works")?.props["children"] as AnyElement;
+      call(more, "onChange", mode === "ask");
+    });
+  }
+  assert.deepEqual(asked.slice(3), ["all_safe", "ask"]);
+});
+
+test("the switch stays when the server does not say the flow", () => {
+  for (const html of [render({ flow: null }), render({ onFlowChange: undefined } as never)]) {
+    assert.match(html, /aria-label="Ordinary questions: Ask"/);
+    assert.doesNotMatch(html, /How it works/);
+  }
+  assert.deepEqual(items(openMenu("Ordinary questions", { flow: null, approvalMode: "all_safe" })).map((item) => [item[0], item[2]]), [["Skip the ordinary questions", true]]);
+});
+
+test("on Home the folder is the first menu: the recent ones, then another folder", () => {
+  const html = render({ folder: folder({ current: FOLDERS[0]! }) });
+  assert.equal(row(html)[0], "Folder: slug-demo");
+  assert.match(html, /placeholder="Describe it"/);
+  assert.deepEqual(items(openMenu("Folder", { folder: folder({ current: FOLDERS[0]! }) })), [
+    ["slug-demo", "/work/slug-demo", true],
+    ["todo-app", "/work/todo-app", false],
+    ["Open another folder", "Any folder on this machine.", false],
+  ]);
+  assert.doesNotMatch(render(), /Folder:/, "a session has its folder in the header");
+});
+
+test("without a folder the button asks for one, in the accent color, and one can type", () => {
+  const html = render({ folder: folder() });
+  assert.match(html, /<button[^>]*menu-button__button--accent[^>]*aria-label="Folder: Choose a folder"/);
+  assert.doesNotMatch(/<textarea[^>]*>/.exec(html)?.[0] ?? "", /disabled/);
+});
+
+test("Send without a folder opens the folder menu and keeps the text", () => {
+  const sent: string[] = [];
+  const steps: ((all: AnyElement[]) => void)[] = [
+    (all) => call(sendOf(all), "onClick"),
+    (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: false, preventDefault: nothing }),
+  ];
+  for (const step of steps) {
+    const html = probe(Composer, props({ folder: folder(), initialText: "Fix the test", onSend: (text) => sent.push(text) }), step);
+    assert.match(html, /role="menu" aria-label="Folder"/);
+    assert.match(html, /<textarea[^>]*>Fix the test<\/textarea>/);
+  }
+  assert.deepEqual(sent, []);
+});
+
+test("the folder menu gives the path, or opens the picker", () => {
+  const picked: string[] = [];
+  let browsed = 0;
+  const own = folder({ onPick: (path) => picked.push(path), onBrowse: () => (browsed += 1) });
+  probe(Composer, props({ folder: own }), (all) => call(menuOf(all, "Folder"), "onPick", "/work/todo-app"));
+  assert.deepEqual([picked, browsed], [["/work/todo-app"], 0]);
+  probe(Composer, props({ folder: own }), (all) => call(menuOf(all, "Folder"), "onPick", ""));
+  assert.deepEqual([picked, browsed], [["/work/todo-app"], 1]);
+});
+
+test("Send gives the text and the model, and empties the box; an empty box sends nothing", () => {
+  const sent: string[][] = [];
+  const onSend = (text: string, model: string): void => void sent.push([text, model]);
+  const html = probe(Composer, props({ initialText: " go on ", onSend, folder: folder({ current: FOLDERS[0]! }) }), (all) => call(sendOf(all), "onClick"));
+  assert.deepEqual(sent, [["go on", "main"]]);
+  assert.match(html, /<textarea[^>]*><\/textarea>/);
+  probe(Composer, props({ initialText: "  ", onSend }), (all) => call(sendOf(all), "onClick"));
+  probe(Composer, props({ initialText: "two", onSend }), (all) => call(boxOf(all), "onKeyDown", { key: "Enter", shiftKey: true, preventDefault: nothing }));
+  assert.equal(sent.length, 1);
+});
