@@ -28,6 +28,7 @@ func (r *Runner) resetContinuity() {
 	r.lastCode = 0
 	r.lastPromise = false
 	r.answerCut = false
+	r.stoppedPlan, r.stoppedRequest = "", ""
 }
 
 // goOnWords start a message that lets the last turn go on, in the form of
