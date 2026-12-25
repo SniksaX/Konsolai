@@ -54,6 +54,7 @@ var w22DocumentedPaths = []string{
 	"/api/fs/workspace",
 	"/api/fs/mkdir",
 	"/api/workspaces",
+	"/api/usage",
 	"/api/config",
 	"/api/config/secrets",
 	"/api/config/models",
