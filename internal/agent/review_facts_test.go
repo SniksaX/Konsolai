@@ -76,14 +76,21 @@ var fullCheck = checked{
 		Text: "in the sandbox, during the work, exit 1", Exit: 1, Output: "one line", Notes: []string{"It also saw files that are not kept."}},
 }
 
+var provenCheck = checked{
+	text: "Check, run again on exactly these files:\n  npm run test: passed in the sandbox, 0.7 s; it failed earlier in this turn",
+	facts: &interaction.ReviewCheck{Command: "npm run test", Again: true, Result: interaction.CheckOK, FailedBefore: true, Millis: 700,
+		Text: "passed in the sandbox, 0.7 s; it failed earlier in this turn"},
+}
+
 // Each fact of the text is in Review too, so that a card hides nothing.
 func TestReviewHasEveryFact(t *testing.T) {
 	c, pr := fullProposal()
 	full := Config{}.lastQuestion(c, pr, fullCheck, "the step limit was reached (40 steps)", "slug.js (it changed meanwhile)", true)
+	proven := Config{}.lastQuestion(c, pr, provenCheck, "", "", false)
 	untested := Config{}.lastQuestion(c, pr, checked{text: "Not tested since the last edit: no test, build or script ran in this turn."}, "", "", false)
 	pr.p.Conflicts = []string{"slug.js", "a b.txt"}
 	conflict := Config{}.lastQuestion(c, pr, checked{}, "", "", false)
-	for name, q := range map[string]interaction.Question{"full": full, "untested": untested, "conflict": conflict, "empty": Config{}.lastQuestion(c, proposal{}, checked{}, "", "", false)} {
+	for name, q := range map[string]interaction.Question{"full": full, "proven": proven, "untested": untested, "conflict": conflict, "empty": Config{}.lastQuestion(c, proposal{}, checked{}, "", "", false)} {
 		if missing := facts.Question(q); len(missing) > 0 {
 			t.Errorf("%s: the facts do not say %q\n%s\n%s", name, missing, q.Title, q.Detail)
 		}
