@@ -7,13 +7,15 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
+import type { AppInfo } from "../src/apps";
+import { AppBar } from "../src/components/AppBar";
 import { ChangesView } from "../src/components/ChangesView";
 import { ChatView } from "../src/components/ChatView";
 import { Sidebar } from "../src/components/Sidebar";
 import { TopBar } from "../src/components/TopBar";
 import { UsagePage } from "../src/components/UsagePage";
 import { changedFileCount } from "../src/changeCount";
-import { beginTurn, reduceLive } from "../src/live";
+import { beginTurn, recordAnswer, reduceLive } from "../src/live";
 import type { LiveState } from "../src/live";
 import { readReview } from "../src/review";
 import type { Question, SessionDetail } from "../src/types";
@@ -117,10 +119,11 @@ interface Page {
   readonly sidebarOpen?: boolean;
   readonly sandbox?: string;
   readonly end?: unknown;
+  readonly app?: AppInfo;
 }
 
 /** The parts of the window, as App puts them together. */
-function parts({ session = ENDED, live, views = [], question = null, tab = "chat", sidebarOpen = true, sandbox = "", end = null }: Page = {}): { readonly side: string; readonly head: string; readonly page: string; readonly all: string } {
+function parts({ session = ENDED, live, views = [], question = null, tab = "chat", sidebarOpen = true, sandbox = "", end = null, app }: Page = {}): { readonly side: string; readonly head: string; readonly page: string; readonly all: string } {
   const active = live !== undefined && live.turn !== null;
   const plain = (element: React.ReactElement): string => renderToString(element).replaceAll("<!-- -->", "");
   const side = plain(React.createElement(Sidebar, {
@@ -134,14 +137,15 @@ function parts({ session = ENDED, live, views = [], question = null, tab = "chat
     changeCount: changedFileCount(session, question?.kind === "keep_files" ? question.review : undefined, active ? live.liveFileChanges : []),
   } as never));
   const page = tab === "changes"
-    ? plain(React.createElement(ChangesView, { session, onRefresh: nothing, onAnswer: nothing, question, end, onBringBack: nothing } as never))
+    ? plain(React.createElement(ChangesView, { session, onRefresh: nothing, onAnswer: nothing, question, end, onBringBack: nothing, onStart: nothing } as never))
     : plain(React.createElement(ChatView, {
         bootstrap: BOOTSTRAP, models: BOOTSTRAP.models, session, loading: false, activity: live?.activity ?? [], plan: null, question, streamText: "", busyLabel: null,
         stats: null, notices: [], turnActive: active, history: "saved", sandbox, approvalMode: "ask", effort: "medium", flow: "try_first", now: T0 + 3000,
         ...(live !== undefined ? { live, agents: live.agents } : {}),
         ...(session === DRAFT ? { folder: { current: { name: "shop", path: "/w/shop" }, recent: [], onPick: nothing, onBrowse: nothing } } : {}),
         onSend: nothing, onStop: nothing, onAnswer: nothing, onRegenerate: nothing, onEffortChange: nothing, onApprovalChange: nothing, onFlowChange: nothing,
-        onOpenAgent: nothing, onStopAgent: nothing, onRenameAgent: nothing, onUndo: nothing, onBringBack: nothing,
+        onOpenAgent: nothing, onStopAgent: nothing, onRenameAgent: nothing, onUndo: nothing, onBringBack: nothing, onStart: nothing,
+        ...(app !== undefined ? { onStart: undefined, appBar: React.createElement(AppBar, { app, onOutput: nothing, onStop: () => Promise.resolve() }) } : {}),
       } as never));
   return { side, head, page, all: side + head + page };
 }
@@ -271,6 +275,53 @@ test("no sandbox is one line above the message box, only when there is none", ()
     assert.ok(page.indexOf("No sandbox.") < page.indexOf("<textarea"));
     assert.equal(/no sandbox/i.test(parts({ session }).all), false);
   }
+});
+
+test("add a picture is one button of the message box, and a sent picture stands in its message", () => {
+  const picture = { hash: "ab12", type: "image/png", name: "header.png", width: 1200, height: 800 };
+  const messages = ENDED.messages.map((message) => (message.role === "user" ? { ...message, attachments: [picture] } : message));
+  for (const session of [{ ...ENDED, messages }, DRAFT] as SessionDetail[]) {
+    const { all, page } = parts({ session });
+    assert.equal(count(all, 'aria-label="Add a picture"'), 1);
+    assert.equal(count(page, 'src="/api/sessions/s1/pictures/ab12"'), session === DRAFT ? 0 : 1);
+    assert.equal(count(all, "<img"), session === DRAFT ? 0 : 1);
+  }
+});
+
+const PLAN = {
+  title: "To-do app", steps: [{ what: "Server with login", how: "passwords hashed" }, { what: "Tests for login", how: "" }],
+  why: "One server is enough", needs_network: true, because: "this is a new project",
+};
+
+test("the plan of Auto is in its question, and after a stop in the chat", () => {
+  const question = {
+    question_id: "q", kind: "show_plan", title: "Build it like this?", detail: "Server with login", plan: PLAN,
+    choices: [{ label: "Build it", decision: "approve" }, { label: "Change something", decision: "change" }, { label: "Stop", decision: "reject" }],
+  } as unknown as Question;
+  const live = feed({ ...beginTurn("s1", T0), optimisticUser: "Build it" }, [["question", question as unknown as Fields]]);
+  const waiting = parts({ session: EMPTY, live, question, views: [running("s1", { waitingForAnswer: true, pendingQuestion: question })] });
+  for (const text of ["Build it like this?", "Server with login", "Auto asks because this is a new project"]) {
+    assert.equal(seen(waiting.all, text), 1, text);
+  }
+  assert.equal(seen(waiting.side, "Asks about the plan"), 1);
+  const stopped = parts({ session: EMPTY, live: { ...recordAnswer(live, question, "Stop", T0, "reject"), turn: null } });
+  for (const text of ["Server with login", 'Not built. Write "continue" to see this plan again.']) {
+    assert.equal(seen(stopped.all, text), 1, text);
+  }
+  assert.equal(seen(stopped.all, "Build it like this?"), 0);
+});
+
+test("the running app is one line above the message box, and Start it is in the line about the end", () => {
+  const built = { ...ENDED, turns: [{ user_seq: 1, flow: { flow: "auto", outcome: "kept", kept: 2, start: { command: "npm run dev", port: 3000 } } }] } as unknown as SessionDetail;
+  const before = parts({ session: built });
+  assert.equal(seen(before.all, "Start it"), 1);
+  assert.equal(seen(before.all, "Your app"), 0);
+  const app: AppInfo = { id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exitCode: null };
+  const after = parts({ session: built, app });
+  assert.equal(seen(after.all, "Start it"), 0);
+  assert.equal(seen(after.all, "Your app runs at"), 1);
+  assert.equal(seen(after.all, "localhost:3000"), 1);
+  assert.ok(after.page.indexOf("Your app runs at") < after.page.indexOf("<textarea"));
 });
 
 test("Bring it back is in the line about the end, on the page that is open", () => {
