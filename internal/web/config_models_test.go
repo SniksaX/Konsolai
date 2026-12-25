@@ -307,3 +307,20 @@ func TestConfigModelsPriceCached(t *testing.T) {
 		t.Fatalf("after refused bodies: %+v %v", cfg.Models["work"], err)
 	}
 }
+
+func TestConfigModelsVision(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", `{"name":"work","endpoint":"http://127.0.0.1:9000/v1","vision":true}`); resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"vision":true`) {
+		t.Fatalf("add: %d %s", resp.StatusCode, raw)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"price_in":1}`, `"vision":true`},
+		{`{"vision":false}`, `"vision":false`},
+		{`{"vision":null}`, ""},
+	} {
+		resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/work", step.body)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), step.want) || step.want == "" && strings.Contains(string(raw), "vision") {
+			t.Fatalf("%s: %d %s", step.body, resp.StatusCode, raw)
+		}
+	}
+}
