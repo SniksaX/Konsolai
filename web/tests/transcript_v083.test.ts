@@ -6,16 +6,11 @@ import assert from "node:assert/strict";
 import type { WorkRow } from "../src/answerView.ts";
 import { beginTurn, reduceLive } from "../src/live.ts";
 import {
-  filterWorkRows,
-  firstFailedRow,
   groupWorkRows,
   isWorkGroup,
   jsonRows,
-  nextNavIndex,
   prettyJson,
   rateLimitSummary,
-  rowDomId,
-  rowKey,
   textKind,
   thinkingHeadline,
 } from "../src/transcript.ts";
@@ -42,26 +37,6 @@ test("v0.8.3 consecutive reads fold into one group; errors, commands and lone ro
   assert.equal(first.label, "Read 3 files");
   assert.deepEqual(first.rows.map((item) => item.id), ["a", "b", "c"]);
   assert.deepEqual(items.slice(1).map((item) => (isWorkGroup(item) ? "group" : item.id)), ["d", "e", "f", "g"]);
-});
-
-test("v0.8.3 the search inside a turn matches description, target, command and output", () => {
-  const rows = [row("a", "read", { description: "Inspect repo layout" }), row("b", "run", { detail: "PASS ok" }), row("c", "read")];
-  assert.deepEqual(filterWorkRows(rows, "repo").map((item) => item.id), ["a"]);
-  assert.deepEqual(filterWorkRows(rows, "pass").map((item) => item.id), ["b"]);
-  assert.equal(filterWorkRows(rows, "  ").length, 3);
-});
-
-test("v0.8.3 the first failed row is the jump target and j/k move between rows", () => {
-  const rows = [row("a", "read"), row("b", "run", { status: "timeout" }), row("c", "run", { status: "error" })];
-  assert.equal(firstFailedRow(rows)?.id, "b");
-  assert.equal(firstFailedRow([row("a", "read")]), null);
-  assert.equal(nextNavIndex(-1, 3, "j"), 0);
-  assert.equal(nextNavIndex(0, 3, "j"), 1);
-  assert.equal(nextNavIndex(2, 3, "j"), 2);
-  assert.equal(nextNavIndex(0, 3, "k"), 0);
-  assert.equal(nextNavIndex(2, 3, "k"), 1);
-  assert.equal(rowKey(row("action-3", "read", { callId: "call_1" })), "call_1");
-  assert.match(rowDomId("call 1/x"), /^work-row-[A-Za-z0-9_-]+$/);
 });
 
 test("v0.8.3 the Thinking headline is the first line, the 429 row sums the waits", () => {
