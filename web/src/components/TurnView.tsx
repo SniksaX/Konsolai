@@ -1,50 +1,39 @@
 import * as React from "react";
 import type { ApprovalPolicy } from "../types";
-import { cx, formatTokens } from "../format";
+import { cx } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
-import type { AnswerFooterFacts, TurnAnswerView, WorkRow } from "../answerView";
-import { formatDurationShort } from "../answerView";
-import { folderText } from "../diff";
-import { FILE_GROUP_THRESHOLD, groupSummaryFiles, openablePath } from "../workSummary";
-import type { SummaryCommand, SummaryFile } from "../workSummary";
+import { actionVerb } from "../answerView";
+import type { TurnAnswerView, WorkRow } from "../answerView";
+import { stepsLine, turnTime, workingLine } from "../workSummary";
 import { shouldRenderPlanCard } from "../approval";
 import { mentionSegments } from "../mention";
-import { agentChatRow } from "../agents";
 import type { LiveAgent } from "../agents";
-import { AgentChatLine } from "./AgentsSection";
+import type { TodoView } from "../todo";
+import { AgentStep } from "./AgentsSection";
+import { TodoPanel } from "./TodoPanel";
+import { EndLine } from "./EndLine";
 import { CodeBlock, CopyButton, MarkdownBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
 import { ToolResult } from "./ToolResult";
-import { filterWorkRows, firstFailedRow, groupWorkRows, isWorkGroup, nextNavIndex, rateLimitSummary, rowDomId, rowFailed, rowKey, thinkingHeadline } from "../transcript";
+import { isAgentItem, isWorkGroup, rateLimitSummary, stepCount, stepItems, thinkingHeadline } from "../transcript";
 import type { WorkRowGroup } from "../transcript";
-import { countOf } from "../review";
 import { Glyph } from "../glyphs";
+import type { GlyphName } from "../glyphs";
 import type { TurnEnd } from "../turnEnd";
 import { rateLimitSpanText } from "../trajectory";
 import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
-import {
-  IconChevron,
-  IconClock,
-  IconCopy,
-  IconFolder,
-  IconInfo,
-  IconRegenerate,
-  IconRoute,
-  IconSearch,
-  IconWarning,
-} from "../icons";
+import { IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
+import "../styles/steps.css";
 
 // Public re-exports kept for existing imports (ChatView re-exports too).
 export { answerHtmlFromMarkdown } from "../markdown";
 
-// WEB-33 group 3d step 1: the lead turn renderer, extracted verbatim from
-// ChatView. ChatView keeps building the turns, cards and notes; this component
-// only presents one turn. Moving the Work card, the Answer panel and the
-// footer here keeps TurnView free of a ChatView import (no cycle); ChatView
-// re-exports the public components the tests and AgentView already import.
+// One turn of the conversation: what the user asked, the steps, the answer and
+// what became of the files. ChatView builds the turns, cards and notes; this
+// component only presents one turn.
 
 function safeText(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -77,26 +66,18 @@ function AnswerPanel({
   workspaceRoot = "",
   onOpenFile,
   resolveFileLinks,
+  children,
 }: {
   readonly text: string;
   readonly html: string | null;
   readonly streaming: boolean;
-  readonly onCopy: (value: string) => void;
-  readonly onRegenerate: () => void;
-  /** R2: a regenerate request/dialog is in flight. */
-  readonly regenerating?: boolean;
-  /** R2: disabled while the session already has a running turn. */
-  readonly turnActive?: boolean;
-  /** F3: the server does not offer regenerate. */
-  readonly regenerateUnavailable?: boolean;
   readonly workspaceRoot?: string;
-  readonly onOpenFile?: (path: string, lineStart: number | null, lineEnd: number | null) => void;
+  readonly onOpenFile?: OpenFile;
   readonly resolveFileLinks?: FileLinkResolver;
-  readonly onOpenTrajectory: () => void;
+  /** The small buttons of the answer. */
+  readonly children?: React.ReactNode;
 }): React.ReactElement {
   const safeHtml = safeText(html);
-  const safeAnswerText = safeText(text);
-  // Every code block gets its own Copy button; the fallback is the whole answer.
   return (
     <section className={cx("answer", streaming && "answer--streaming")} aria-label="Answer">
       <div className="answer__body">
@@ -111,24 +92,48 @@ function AnswerPanel({
             {...(resolveFileLinks !== undefined ? { resolveFileLinks } : {})}
           />
         ) : (
-          renderLiveAnswer(safeAnswerText)
+          renderLiveAnswer(safeText(text))
         )}
       </div>
-      {streaming ? (
-        <p className="answer__streaming" role="status">
-          streaming…
-        </p>
-      ) : null}
+      {children}
     </section>
   );
 }
 
-
-
-
-
-function chipLabel(chip: TurnAnswerView["header"]["chip"]): string {
-  return chip === "ok" ? "done" : chip === "warnings" ? "done with warnings" : chip;
+/** AnswerFooter is Copy and Regenerate, shown when the answer is pointed at or in focus. */
+export function AnswerFooter({
+  text,
+  onCopy,
+  onRegenerate,
+  regenerating = false,
+  regenerateUnavailable = false,
+}: {
+  readonly text: string;
+  readonly onCopy: (value: string) => void;
+  /** Only the last answer can be made again. */
+  readonly onRegenerate?: (() => void) | undefined;
+  readonly regenerating?: boolean;
+  readonly regenerateUnavailable?: boolean;
+}): React.ReactElement {
+  return (
+    <div className={cx("answer-footer", regenerating && "answer-footer--busy")}>
+      <button type="button" className="button button--ghost button--small" aria-label="Copy answer" onClick={() => onCopy(text)}>
+        <IconCopy /> Copy
+      </button>
+      {onRegenerate !== undefined ? (
+        <button
+          type="button"
+          className="button button--ghost button--small"
+          onClick={onRegenerate}
+          disabled={regenerating || regenerateUnavailable}
+          aria-busy={regenerating}
+          title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
+        >
+          <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 type OpenFile = (path: string, lineStart: number | null, lineEnd: number | null) => void;
@@ -139,28 +144,27 @@ function clickOpens(event: React.MouseEvent<HTMLElement>): boolean {
   return target?.closest("button, a") === null && (window.getSelection()?.isCollapsed ?? true);
 }
 
+/** rowMark is the state of a step: the pixel mark and its word. */
+function rowMark(row: WorkRow): { readonly name: GlyphName; readonly label: string } {
+  if (row.running) {
+    return { name: "run", label: "running" };
+  }
+  return row.status === "ok" ? { name: "ok", label: "done" } : row.status === "waiting" ? { name: "warn", label: "waiting" } : { name: "bad", label: "failed" };
+}
+
 function WorkRowLine({
   row,
-  now,
+  noSandbox,
   onOpenFile,
-  onFocusRunning,
+  onOpened,
 }: {
   readonly row: WorkRow;
-  /** v0.8.3: the clock for a running row's live timer. */
-  readonly now?: number;
-  readonly onOpenFile?: OpenFile;
-  readonly onFocusRunning?: () => void;
+  readonly noSandbox: boolean;
+  readonly onOpenFile?: OpenFile | undefined;
+  /** The user opened the output of this step. */
+  readonly onOpened: () => void;
 }): React.ReactElement {
-  const failed = rowFailed(row);
-  // v0.8.3: an error opens itself, also when the row fails while shown.
-  const [expanded, setExpanded] = React.useState(failed);
-  const wasFailed = React.useRef(failed);
-  React.useEffect(() => {
-    if (failed && !wasFailed.current) {
-      setExpanded(true);
-    }
-    wasFailed.current = failed;
-  }, [failed]);
+  const [expanded, setExpanded] = React.useState(false);
   if (row.narration === true) {
     return (
       <li>
@@ -168,79 +172,47 @@ function WorkRowLine({
       </li>
     );
   }
+  const edit = row.kind === "edit" || row.kind === "create";
   const hasDiff = typeof row.diff === "string" && row.diff.length > 0;
-  const expandable = row.detail.length > 0 || hasDiff;
+  // A good edit opens its diff. The tool's own text says nothing more.
+  const detail = edit && row.status === "ok" ? "" : row.detail;
+  const expandable = detail.length > 0 || hasDiff;
   const toggle = (): void => {
-    if (expandable) {
-      setExpanded((value) => !value);
+    if (!expandable) {
+      return;
     }
+    if (!expanded) {
+      onOpened();
+    }
+    setExpanded(!expanded);
   };
   const command = row.kind === "run";
   const linked = row.filePath !== undefined && row.filePath.length > 0 && onOpenFile !== undefined;
-  const className = cx("work-row", `work-row--${row.kind}`, `work-row--${row.status}`, expandable && "work-row--opens");
-  // The diff of an edit says more than the tool's own line.
-  const detail = hasDiff && row.status === "ok" ? "" : row.detail;
   const target = linked ? (
     <button
       type="button"
       className="work-row__link"
       title={`Open ${row.filePath}`}
-      onClick={(event: { stopPropagation: () => void }) => {
-        event.stopPropagation();
+      onClick={() => {
         onOpenFile?.(row.filePath ?? "", row.lineStart ?? null, row.lineEnd ?? null);
       }}
     >
       {row.target}
     </button>
   ) : command ? (
-    <code className="work-row__command">
-      <span className="work-row__target">{row.target}</span>
-    </code>
+    <code className="work-row__target">{row.target}</code>
   ) : (
     <span className="work-row__target">{row.target}</span>
   );
-  const elapsed =
-    row.running && typeof row.startedAtMs === "number" && typeof now === "number" && Number.isFinite(now)
-      ? formatDurationShort(Math.max(0, now - row.startedAtMs))
-      : "";
-  const mark = row.running ? "run" : row.status === "ok" ? "ok" : row.status === "waiting" ? "warn" : "bad";
-  const facts = (
-    <span className={cx("work-row__side", `work-row__side--${row.status}`)}>
-      {row.place === "network" || row.place === "host" ? (
-        <span className={`work-row__place--${row.place}`}>{row.place === "network" ? "network" : "outside the sandbox"}</span>
-      ) : null}
-      {row.added !== undefined ? <span className="work-row__added">+{row.added}</span> : null}
-      {row.removed !== undefined ? <span>−{row.removed}</span> : null}
-      {(row.status === "blocked" || row.status === "denied" || (row.status === "error" && row.exitCode === undefined)) &&
-      row.reason !== undefined &&
-      row.reason.length > 0 ? (
-        <span className="work-row__reason">{row.reason}</span>
-      ) : null}
-      {elapsed.length > 0 ? <span className="work-row__timer">{elapsed}</span> : null}
-      {row.chip !== undefined ? (
-        <span className={cx("work-row__chip", `work-row__chip--${row.status}`)} title={row.reason}>
-          {row.chip}
-        </span>
-      ) : row.status !== "ok" && row.status !== "running" ? (
-        <span className={cx("work-row__chip", `work-row__chip--${row.status}`)}>{row.status}</span>
-      ) : null}
-      {row.meta !== undefined ? <span className="work-row__meta">{row.meta}</span> : null}
-    </span>
-  );
-  const glyph = <Glyph name={mark} label={mark === "run" ? "running" : mark === "ok" ? "done" : mark === "warn" ? "waiting" : "failed"} />;
+  const refused = row.status === "blocked" || row.status === "denied" || (row.status === "error" && row.exitCode === undefined);
+  // The mark says that a command went well.
+  const chip = row.chip !== undefined ? (row.status === "ok" && row.exitCode === 0 ? "" : row.chip) : row.status === "ok" || row.running ? "" : row.status;
+  const { name, label } = rowMark(row);
+  const glyph = <Glyph name={name} label={label} />;
   return (
     <li>
       <div
-        className={className}
-        id={rowDomId(rowKey(row))}
-        data-row-nav=""
-        tabIndex={0}
-        onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
-          if (event.key === "Enter" && event.target === event.currentTarget) {
-            event.preventDefault();
-            toggle();
-          }
-        }}
+        className={cx("work-row", expandable && "work-row--opens")}
         onClick={(event: React.MouseEvent<HTMLDivElement>) => {
           if (clickOpens(event)) {
             toggle();
@@ -252,7 +224,7 @@ function WorkRowLine({
             type="button"
             className="work-row__toggle"
             aria-expanded={expanded}
-            aria-label={expanded ? `Hide the output of ${row.target}` : `Show the output of ${row.target}`}
+            aria-label={`${expanded ? "Hide" : "Show"} the ${detail.length > 0 ? "output" : "diff"} of ${row.target}`}
             onClick={toggle}
           >
             {glyph}
@@ -260,28 +232,26 @@ function WorkRowLine({
         ) : (
           <span className="work-row__toggle work-row__toggle--empty">{glyph}</span>
         )}
+        <span className="work-row__verb" title={row.description !== undefined ? `${row.verb} ${row.target}` : undefined}>
+          {row.description ?? (row.running ? actionVerb(row.kind, true) : row.verb)}
+        </span>
+        {target}
         {command && row.cwd !== undefined && row.cwd.length > 0 ? (
           <span className="work-row__cwd" title={`Ran in ${row.cwd}`}>
             <IconFolder size={11} /> {row.cwd}
           </span>
         ) : null}
-        {row.description !== undefined ? (
-          // v0.8.3: the model's description reads first; the target stays as
-          // a muted hint (and the file link).
-          <span className="work-row__desc" title={`${row.verb} ${row.target}`}>
-            {row.description}
-          </span>
-        ) : row.running && onFocusRunning !== undefined ? (
-          <button type="button" className="work-row__verb work-row__verb--button" onClick={onFocusRunning} aria-label="Show the running action">
-            {row.verb}
-          </button>
-        ) : (
-          <span className="work-row__verb">{row.verb}</span>
-        )}
-        {target}
         <span className="work-row__space" />
         {command && row.command.length > 0 ? <CopyButton text={row.command} label="Copy command" /> : null}
-        {facts}
+        <span className={cx("work-row__side", `work-row__side--${row.status}`)}>
+          {row.place === "network" ? <span className="work-row__place">network</span> : null}
+          {row.place === "host" && !noSandbox ? <span className="work-row__place">your machine</span> : null}
+          {(row.added ?? 0) > 0 ? <span>+{row.added}</span> : null}
+          {(row.removed ?? 0) > 0 ? <span>−{row.removed}</span> : null}
+          {refused && row.reason !== undefined && row.reason.length > 0 ? <span className="work-row__reason">{row.reason}</span> : null}
+          {chip.length > 0 ? <span title={row.reason}>{chip}</span> : null}
+          {row.meta !== undefined ? <span>{row.meta}</span> : null}
+        </span>
       </div>
       {expanded && detail.length > 0 ? (
         row.mcp === true ? (
@@ -302,31 +272,26 @@ function WorkRowLine({
 /** WorkGroupLine is a run of same-kind rows ("Read 4 files"), opened to show each. */
 function WorkGroupLine({
   group,
-  now,
+  noSandbox,
   onOpenFile,
+  onOpened,
 }: {
   readonly group: WorkRowGroup;
-  readonly now?: number;
-  readonly onOpenFile?: OpenFile;
+  readonly noSandbox: boolean;
+  readonly onOpenFile?: OpenFile | undefined;
+  readonly onOpened: () => void;
 }): React.ReactElement {
   const [open, setOpen] = React.useState(false);
   const toggle = (): void => {
-    setOpen((value) => !value);
+    if (!open) {
+      onOpened();
+    }
+    setOpen(!open);
   };
-  const groupMark = group.rows.some((row) => row.running) ? "run" : group.rows.some((row) => rowFailed(row)) ? "bad" : "ok";
   return (
     <li>
       <div
-        className={cx("work-row", "work-row--opens", `work-row--${group.kind}`)}
-        id={rowDomId(group.id)}
-        data-row-nav=""
-        tabIndex={0}
-        onKeyDown={(event: React.KeyboardEvent<HTMLDivElement>) => {
-          if (event.key === "Enter" && event.target === event.currentTarget) {
-            event.preventDefault();
-            toggle();
-          }
-        }}
+        className="work-row work-row--opens"
         onClick={(event: React.MouseEvent<HTMLDivElement>) => {
           if (clickOpens(event)) {
             toggle();
@@ -334,15 +299,14 @@ function WorkGroupLine({
         }}
       >
         <button type="button" className="work-row__toggle" aria-expanded={open} aria-label={open ? `Hide: ${group.label}` : `Show: ${group.label}`} onClick={toggle}>
-          <Glyph name={groupMark} />
+          <Glyph name="ok" label="done" />
         </button>
-        <span className="work-row__verb work-group__label">{group.label}</span>
-        <span className="work-row__target work-group__names">{group.rows.map((row) => row.target).join(", ")}</span>
+        <span className="work-row__verb">{group.label}</span>
       </div>
       {open ? (
         <ul className="work-group__rows">
           {group.rows.map((row) => (
-            <WorkRowLine key={row.id} row={row} {...(now !== undefined ? { now } : {})} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
+            <WorkRowLine key={row.id} row={row} noSandbox={noSandbox} onOpenFile={onOpenFile} onOpened={onOpened} />
           ))}
         </ul>
       ) : null}
@@ -394,434 +358,131 @@ function RateLimitRow({ spans }: { readonly spans: TurnAnswerView["rateLimits"] 
   );
 }
 
-/** SummaryFiles is the files table: +N −M per file, grouped by folder above 8. */
-function SummaryFiles({
-  files,
-  folder,
-  onOpenFile,
-}: {
-  readonly files: readonly SummaryFile[];
-  readonly folder?: string;
-  readonly onOpenFile?: OpenFile;
-}): React.ReactElement | null {
-  const [showAll, setShowAll] = React.useState(false);
-  if (files.length === 0) {
-    return null;
-  }
-  const grouped = groupSummaryFiles(files);
-  let budget = showAll ? Number.POSITIVE_INFINITY : FILE_GROUP_THRESHOLD;
-  const groups = grouped.groups
-    .map((group) => {
-      const visible = group.files.slice(0, Math.max(0, budget));
-      budget -= visible.length;
-      return { ...group, files: visible };
-    })
-    .filter((group) => group.files.length > 0);
-  return (
-    <div className="work-summary__section">
-      <h3 className="work-summary__title">Files</h3>
-      <table className="work-files">
-        <tbody>
-          {groups.map((group) => (
-            <React.Fragment key={`group-${group.folder}`}>
-              {grouped.grouped ? (
-                <tr className="work-files__folder">
-                  <th colSpan={4} scope="rowgroup">
-                    {group.folder === "." ? "./" : `${group.folder}/`}
-                  </th>
-                </tr>
-              ) : null}
-              {group.files.map((file) => {
-                const target = file.isDeleted || file.fileCount > 0 ? null : openablePath(file.path, folder);
-                return (
-                <tr key={`file-${file.path}`} className="work-files__row">
-                  <td className="work-files__path">
-                    {onOpenFile !== undefined && target !== null ? (
-                      <button type="button" className="work-files__link" title={`Open ${file.path}`} onClick={() => onOpenFile(target, null, null)}>
-                        {file.name}
-                      </button>
-                    ) : (
-                      <span>{file.name}</span>
-                    )}
-                  </td>
-                  <td className="work-files__added">{file.fileCount === 0 ? <>+{file.added}</> : null}</td>
-                  <td className="work-files__removed">{file.fileCount === 0 ? <>−{file.removed}</> : null}</td>
-                  <td className="work-files__badge">
-                    {file.isNew ? (
-                      <span className="work-badge">{file.fileCount > 0 ? folderText(file.fileCount) : "new"}</span>
-                    ) : null}
-                    {file.isDeleted ? <span className="work-badge work-badge--deleted">deleted</span> : null}
-                  </td>
-                </tr>
-                );
-              })}
-            </React.Fragment>
-          ))}
-        </tbody>
-      </table>
-      {grouped.total > FILE_GROUP_THRESHOLD ? (
-        <button
-          type="button"
-          className="button button--ghost button--small"
-          onClick={() => {
-            setShowAll((value) => !value);
-          }}
-        >
-          {showAll ? "Show fewer" : `Show all ${grouped.total}`}
-        </button>
-      ) : null}
-    </div>
-  );
+function present(node: React.ReactNode): boolean {
+  return Array.isArray(node) ? node.some(present) : node !== null && node !== undefined && node !== false;
 }
 
-/** SummaryCommands lists each shell command with its duration and exit chip. */
-function SummaryCommands({ commands }: { readonly commands: readonly SummaryCommand[] }): React.ReactElement | null {
-  const [showAll, setShowAll] = React.useState(false);
-  if (commands.length === 0) {
-    return null;
-  }
-  const visible = showAll ? commands : commands.slice(0, FILE_GROUP_THRESHOLD);
-  return (
-    <div className="work-summary__section">
-      <h3 className="work-summary__title">Commands</h3>
-      <ul className="work-commands">
-        {visible.map((command) => (
-          <li key={command.id} className="work-commands__row">
-            <code className="work-commands__line">{command.command}</code>
-            {command.duration.length > 0 ? <span className="work-commands__duration">{command.duration}</span> : null}
-            {command.refused === true && command.reason.length > 0 ? <span className="work-row__reason">{command.reason}</span> : null}
-            {command.chip.length > 0 ? (
-              <span className={cx("work-commands__chip", `work-commands__chip--${command.tone}`)} title={command.reason || undefined}>
-                {command.chip}
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {commands.length > FILE_GROUP_THRESHOLD ? (
-        <button
-          type="button"
-          className="button button--ghost button--small"
-          onClick={() => {
-            setShowAll((value) => !value);
-          }}
-        >
-          {showAll ? "Show fewer" : `Show all ${commands.length}`}
-        </button>
-      ) : null}
-    </div>
-  );
+export interface WorkCardProps {
+  readonly view: TurnAnswerView;
+  /** The turn works now. Its steps are listed and cannot be folded. */
+  readonly live: boolean;
+  readonly tryFirst?: boolean | null | undefined;
+  readonly noSandbox?: boolean | undefined;
+  /** The text of the answer comes in, so nothing else runs. */
+  readonly answering?: boolean;
+  readonly notes?: readonly string[];
+  /** The agents of this turn, each one a step. */
+  readonly agents?: readonly LiveAgent[];
+  readonly turnRunning?: boolean;
+  /** The approved plan, while the turn works on it. */
+  readonly todo?: TodoView | null | undefined;
+  /** The decided plan and answered questions, over the steps. */
+  readonly leading?: React.ReactNode;
+  readonly onOpenFile?: OpenFile | undefined;
+  readonly onOpenAgent?: ((agentId: string) => void) | undefined;
+  readonly onStopAgent?: ((agentId: string) => void) | undefined;
+  readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
+  readonly defaultOpen?: boolean;
 }
 
 /**
- * WorkCard is a turn's one collapsible Work block: the header line (wall time,
- * actions, files, commands and the status chip; it ticks while running), the
- * rows, the turn's notes and cards, then the run summary (files table and
- * commands). Running work is expanded; the end collapses the rows unless the
- * turn failed, and a user toggle wins. The run summary of a finished turn
- * stays visible under the header either way.
+ * WorkCard is the steps of a turn. While it works they are listed under a line
+ * that says where; at the end they fold into one line, unless the user opened
+ * them. A click on that line opens them.
  */
 export function WorkCard({
   view,
-  files,
-  commands,
-  notes,
-  folder,
-  onOpenFile,
-  onFocusRunning,
-  onOpenChanges,
-  defaultOpen,
-  last = false,
+  live,
+  tryFirst,
+  noSandbox = false,
+  answering = false,
+  notes = [],
+  agents = [],
+  turnRunning = false,
+  todo = null,
   leading,
-  children,
-  now,
-}: {
-  readonly view: TurnAnswerView;
-  readonly files: readonly SummaryFile[];
-  readonly commands: readonly SummaryCommand[];
-  readonly notes: readonly string[];
-  /** The session's folder below the project root, "" at the root. */
-  readonly folder?: string;
-  readonly onOpenFile?: OpenFile;
-  readonly onFocusRunning?: () => void;
-  readonly onOpenChanges?: () => void;
-  /** Start expanded (a finished turn starts collapsed unless it failed). */
-  readonly defaultOpen?: boolean;
-  /** The last turn keeps its steps open at the end. */
-  readonly last?: boolean;
-  /** Cards that lead the rows: the decided plan and answered questions. */
-  readonly leading?: React.ReactNode;
-  /** Cards after the rows. */
-  readonly children?: React.ReactNode;
-  /** v0.8.3: the clock for running rows' live timers. */
-  readonly now?: number;
-}): React.ReactElement | null {
-  const [open, setOpen] = React.useState(defaultOpen ?? (view.header.running || last || view.header.chip === "failed"));
-  // v0.8.3: "/" opens a search inside the turn; null is closed.
-  const [query, setQuery] = React.useState<string | null>(null);
-  const sectionRef = React.useRef<HTMLElement | null>(null);
-  const searchRef = React.useRef<HTMLInputElement | null>(null);
-  const pendingJump = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (query !== null) {
-      searchRef.current?.focus();
-    }
-  }, [query !== null]);
-  React.useEffect(() => {
-    const id = pendingJump.current;
-    if (id === null || !open) {
-      return;
-    }
-    pendingJump.current = null;
-    const target = typeof document !== "undefined" ? document.getElementById(rowDomId(id)) : null;
-    target?.scrollIntoView({ block: "center" });
-    target?.focus();
-  });
-  const userToggled = React.useRef(false);
-  const wasRunning = React.useRef(view.header.running);
-  const wasLast = React.useRef(last);
-  React.useEffect(() => {
-    if (wasLast.current && !last && !userToggled.current) {
-      setOpen(view.header.chip === "failed" || view.header.chip === "cancelled");
-    }
-    wasLast.current = last;
-  }, [last]);
-  React.useEffect(() => {
-    if (wasRunning.current && !view.header.running) {
-      wasRunning.current = false;
-      if (!userToggled.current) {
-        setOpen(last || view.header.chip === "failed" || view.header.chip === "cancelled");
-      }
-      return;
-    }
-    if (!wasRunning.current && view.header.running && !userToggled.current) {
-      setOpen(true);
-    }
-    wasRunning.current = view.header.running;
-  }, [view.header.running, view.header.chip]);
-  const present = (node: React.ReactNode): boolean =>
-    Array.isArray(node)
-      ? node.some((child: unknown) => child !== null && child !== undefined && child !== false)
-      : node !== null && node !== undefined && node !== false;
-  const hasChildren = present(children) || present(leading);
-  if (view.rows.length === 0 && !view.header.running && !hasChildren && notes.length === 0 && files.length === 0) {
+  onOpenFile,
+  onOpenAgent,
+  onStopAgent,
+  onRenameAgent,
+  defaultOpen = false,
+}: WorkCardProps): React.ReactElement | null {
+  const [open, setOpen] = React.useState(defaultOpen);
+  const items = stepItems(view.rows, agents);
+  const steps = stepCount(items);
+  if (!live && items.length === 0 && notes.length === 0 && view.rateLimits.length === 0 && !present(leading)) {
     return null;
   }
-  const currentAction = view.rows.some((row) => row.target === view.header.currentAction) ? "" : view.header.currentAction;
-  const failedRow = firstFailedRow(view.rows);
-  const shownRows = filterWorkRows(view.rows, query ?? "");
-  const items = groupWorkRows(shownRows);
-  const jumpToError = (): void => {
-    if (failedRow === null) {
-      return;
-    }
-    userToggled.current = true;
-    pendingJump.current = rowKey(failedRow);
-    setQuery(null);
+  const line = live ? workingLine({ rows: view.rows, tryFirst, noSandbox }) : stepsLine({ steps, rows: view.rows, tryFirst, noSandbox });
+  const time = turnTime(view.header.durationMs);
+  const words = (
+    <>
+      <span className={cx("work__title", line.warn && "work__title--warn")}>{line.text}</span>
+      {time.length > 0 ? (
+        <span className="work__time" aria-live="off">
+          {time}
+        </span>
+      ) : null}
+    </>
+  );
+  const onOpened = (): void => {
     setOpen(true);
   };
-  const onBodyKey = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    const target = event.target as HTMLElement | null;
-    const typing = target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
-    if (typing || event.ctrlKey || event.metaKey || event.altKey) {
-      return;
-    }
-    if (event.key === "/") {
-      event.preventDefault();
-      setQuery((value) => value ?? "");
-      return;
-    }
-    if (event.key !== "j" && event.key !== "k") {
-      return;
-    }
-    const nav = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-row-nav]") ?? []);
-    if (nav.length === 0) {
-      return;
-    }
-    event.preventDefault();
-    const current = nav.findIndex((element) => element === document.activeElement || element.contains(document.activeElement));
-    nav[nextNavIndex(current, nav.length, event.key)]?.focus();
-  };
-  const hasSummary = (files.length > 0 || commands.length > 0) && !view.header.running;
-  const summary = hasSummary ? (
-    <details className="work-summary">
-      <summary>{[...(files.length > 0 ? [countOf(files.length, "file", "files")] : []), ...(commands.length > 0 ? [countOf(commands.length, "command", "commands")] : [])].join(" and ")}</summary>
-      <SummaryFiles files={files} {...(folder !== undefined ? { folder } : {})} {...(onOpenFile !== undefined ? { onOpenFile } : {})} />
-      <SummaryCommands commands={commands} />
-      {files.length > 0 && onOpenChanges !== undefined ? (
-        <div className="work__actions">
-          <button type="button" className="button button--ghost button--small" onClick={onOpenChanges}>
-            View changes
-          </button>
-        </div>
-      ) : null}
-    </details>
-  ) : null;
+  const runs = view.rows.some((row) => row.running) || agents.some((agent) => agent.status === "running");
+  const thinking = live && view.reasoning.trim().length > 0;
+  const doing = view.header.currentAction;
   return (
-    <section className={cx("work", `work--${view.header.chip}`)} aria-label="Work" ref={sectionRef}>
-      <div className="work__head">
-      <button
-        type="button"
-        className="work__header"
-        aria-expanded={open}
-        onClick={() => {
-          userToggled.current = true;
-          setOpen((value) => !value);
-        }}
-      >
-        <IconChevron className={cx("chevron", open && "chevron--open")} />
-        <span className="work__title">{view.header.title}</span>
-        <span className={cx("work-chip", `work-chip--${view.header.chip}`)}>{chipLabel(view.header.chip)}</span>
-        {currentAction.length > 0 ? <span className="work__current">{currentAction}</span> : null}
-      </button>
-      {failedRow !== null ? (
-        <button type="button" className="button button--ghost button--small work__jump" onClick={jumpToError}>
-          <IconWarning /> Jump to error
-        </button>
-      ) : null}
-      {view.rows.length > 1 ? (
+    <section className="work" aria-label="Steps">
+      {live ? (
+        <p className="work__header">{words}</p>
+      ) : steps > 0 ? (
         <button
           type="button"
-          className="button button--ghost button--small"
-          aria-label="Search this turn"
-          aria-pressed={query !== null}
-          title="Search this turn (/)"
+          className="work__header"
+          aria-expanded={open}
           onClick={() => {
-            if (!open) {
-              userToggled.current = true;
-              setOpen(true);
-            }
-            setQuery((value) => (value === null ? "" : null));
+            setOpen(!open);
           }}
         >
-          <IconSearch />
+          <IconChevron size={10} className={cx("chevron", open && "chevron--open")} />
+          {words}
         </button>
       ) : null}
-      </div>
-      {/* A pending question is never hidden by a collapsed card. */}
-      {open ? (
-        <div className="work__body" onKeyDown={onBodyKey}>
-          {query !== null ? (
-            <input
-              ref={searchRef}
-              type="search"
-              className="work__search"
-              placeholder="Search this turn"
-              aria-label="Search this turn"
-              value={query}
-              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-                setQuery(event.target.value);
-              }}
-              onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setQuery(null);
-                }
-              }}
-            />
-          ) : null}
-          <ThinkingBlock text={view.reasoning} />
-          <RateLimitRow spans={view.rateLimits} />
+      {live || open || steps === 0 ? (
+        <div className="work__body">
+          {todo !== null ? <TodoPanel view={todo} /> : null}
+          {leading}
           {notes.map((note) => (
             <p key={note} className="work__note">
               <IconInfo /> {note}
             </p>
           ))}
-          {leading}
-          {view.rows.length > 0 ? (
+          <RateLimitRow spans={view.rateLimits} />
+          {items.length > 0 ? (
             <ul className="work__row-list">
               {items.map((item) =>
-                isWorkGroup(item) ? (
-                  <WorkGroupLine
-                    key={item.id}
-                    group={item}
-                    {...(now !== undefined ? { now } : {})}
-                    {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-                  />
+                isAgentItem(item) ? (
+                  <AgentStep key={item.id} agent={item.agent} turnRunning={turnRunning} onOpen={onOpenAgent} onStop={onStopAgent} onRename={onRenameAgent} />
+                ) : isWorkGroup(item) ? (
+                  <WorkGroupLine key={item.id} group={item} noSandbox={noSandbox} onOpenFile={onOpenFile} onOpened={onOpened} />
                 ) : (
-                  <WorkRowLine
-                    key={item.id}
-                    row={item}
-                    {...(now !== undefined ? { now } : {})}
-                    {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-                    {...(onFocusRunning !== undefined ? { onFocusRunning } : {})}
-                  />
+                  <WorkRowLine key={item.id} row={item} noSandbox={noSandbox} onOpenFile={onOpenFile} onOpened={onOpened} />
                 ),
               )}
             </ul>
           ) : null}
-          {query !== null && query.trim().length > 0 && shownRows.length === 0 ? <p className="muted">No step matches “{query.trim()}”.</p> : null}
-          {children}
-          {summary}
-        </div>
-      ) : hasChildren || hasSummary ? (
-        <div className="work__body">
-          {leading}
-          {children}
-          {summary}
+          {thinking ? <ThinkingBlock text={view.reasoning} /> : null}
+          {live && !runs && !answering && !thinking && doing.length > 0 ? (
+            <p className="work-row">
+              <span className="work-row__toggle work-row__toggle--empty">
+                <Glyph name="run" />
+              </span>
+              <span className="work-row__verb">{doing.charAt(0).toUpperCase() + doing.slice(1)}</span>
+            </p>
+          ) : null}
         </div>
       ) : null}
     </section>
-  );
-}
-
-export function AnswerFooter({
-  facts,
-  last = false,
-  generated = false,
-  onCopy,
-  onRegenerate,
-  regenerating = false,
-  regenerateUnavailable = false,
-  onOpenTrajectory,
-}: {
-  readonly facts: AnswerFooterFacts;
-  readonly last?: boolean;
-  /** A generated fallback summary: never show a fake zero provider-stats line. */
-  readonly generated?: boolean;
-  readonly onCopy: (value: string) => void;
-  readonly onRegenerate: () => void;
-  readonly regenerating?: boolean;
-  readonly regenerateUnavailable?: boolean;
-  readonly onOpenTrajectory: () => void;
-}): React.ReactElement {
-  const noProviderCall =
-    (facts.promptTokens === null || facts.promptTokens === 0) &&
-    (facts.completionTokens === null || facts.completionTokens === 0) &&
-    (facts.durationLabel === "0ms" || facts.durationLabel === "");
-  const showProviderStats = !(generated && noProviderCall);
-  return (
-    <footer className="answer-footer" aria-label="Answer details">
-      <button type="button" className="button button--ghost button--small" onClick={() => onCopy(facts.markdownSource)}>
-        <IconCopy /> Copy answer
-      </button>
-      {last ? (
-        <button
-          type="button"
-          className="button button--ghost button--small"
-          onClick={onRegenerate}
-          disabled={regenerating || regenerateUnavailable}
-          aria-busy={regenerating}
-          title={regenerateUnavailable ? "Regenerate is not available on this server" : undefined}
-        >
-          <IconRegenerate className="regenerate-icon" /> {regenerating ? "Regenerating…" : "Regenerate"}
-        </button>
-      ) : null}
-      <button type="button" className="button button--ghost button--small" onClick={onOpenTrajectory}>
-        <IconRoute /> View trajectory
-      </button>
-      <span className="answer-footer__facts">
-        {facts.model.length > 0 ? <span className="answer-footer__model">{facts.model}</span> : null}
-        {showProviderStats ? (
-          <>
-            {facts.promptTokens !== null ? <span>{formatTokens(facts.promptTokens)} prompt</span> : null}
-            {facts.completionTokens !== null ? <span>{formatTokens(facts.completionTokens)} completion</span> : null}
-            <span>{facts.durationLabel}</span>
-          </>
-        ) : null}
-        {facts.time.length > 0 ? <span>{facts.time}</span> : null}
-      </span>
-    </footer>
   );
 }
 
@@ -875,27 +536,27 @@ export interface LinkProps {
 export interface TurnViewProps {
   readonly turn: LeadTurn;
   readonly index: number;
-  readonly clock: number;
   readonly agents: readonly LiveAgent[];
   readonly hasOlder: boolean;
   readonly approvalMode: ApprovalPolicy;
+  /** This machine has no sandbox, so every command runs on it. */
+  readonly noSandbox?: boolean | undefined;
   readonly regenerating: boolean;
   readonly regenerateUnavailable: boolean;
   readonly onRegenerate: () => void;
   readonly copyValue: (value: string) => void;
-  readonly onOpenTrajectory: () => void;
   readonly liveTurnCards: LiveTurnCards | null;
   readonly storedLeading: (plan: StoredPlan | null, clarify: StoredClarify | null) => React.ReactNode;
   readonly workNotes: readonly string[];
+  /** The approved plan, while the turn works on it. */
+  readonly todo?: TodoView | null | undefined;
   readonly linkProps: LinkProps;
   readonly onOpenAgent?: ((agentId: string) => void) | undefined;
+  readonly onStopAgent?: ((agentId: string) => void) | undefined;
+  readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
   readonly onOpenMention?: ((path: string) => void) | undefined;
   readonly onOpenFile?: OpenFile | undefined;
-  /** The session's folder below the project root, "" at the root. */
-  readonly folder?: string | undefined;
-  readonly onFocusRunning?: (() => void) | undefined;
-  readonly onOpenChanges?: (() => void) | undefined;
   /** What became of the turn's files, for the line under the answer. */
   readonly end?: TurnEnd | null | undefined;
   /** What an undo in this page did not take back. */
@@ -904,158 +565,82 @@ export interface TurnViewProps {
   readonly onUndo?: (() => void) | undefined;
 }
 
-/** TurnEndLine says what became of the files, with what can be done now. */
-function TurnEndLine({
-  end,
-  note = "",
-  onCommit,
-  onOpenChanges,
-  onUndo,
-}: {
-  readonly end: TurnEnd;
-  readonly note?: string;
-  readonly onCommit?: (() => void) | undefined;
-  readonly onOpenChanges?: (() => void) | undefined;
-  readonly onUndo?: (() => void) | undefined;
-}): React.ReactElement {
-  const inProject = end.kind === "kept" || end.kind === "changed";
-  const buttons = [
-    ...(end.commit && onCommit !== undefined ? [{ label: "Commit", className: "button", onClick: onCommit }] : []),
-    ...((inProject || end.undo) && onOpenChanges !== undefined ? [{ label: "Open changes", className: "button button--ghost", onClick: onOpenChanges }] : []),
-    ...(end.undo && onUndo !== undefined ? [{ label: "Undo all of it", className: "button button--ghost", onClick: onUndo }] : []),
-  ];
-  return (
-    <div className={cx("turn-end", `turn-end--${end.kind}`)}>
-      <p className="turn-end__text" role="status">
-        <Glyph name={end.kind === "kept" ? "ok" : end.kind === "changed" ? "dot" : "bad"} /> {end.text}
-      </p>
-      {note.length > 0 ? <p className="turn-end__note">{note}</p> : null}
-      {buttons.length > 0 ? (
-        <div className="turn-end__actions">
-          {buttons.map((button) => (
-            <button key={button.label} type="button" className={button.className} onClick={button.onClick}>
-              {button.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 /**
- * TurnView is one lead turn: the user bubble, the one Work card, the compact
- * agent row, the failure/warning/generated-note blocks, the Answer panel, a
- * waiting plan, what became of the files and the Answer footer, in that order. Purely presentational: every fact and
+ * TurnView is one lead turn: the user bubble, the steps, the
+ * failure/warning/generated-note blocks, the answer, a waiting plan and what
+ * became of the files, in that order. Purely presentational: every fact and
  * handler comes from ChatView.
  */
 export function TurnView(props: TurnViewProps): React.ReactElement {
-  const {
-    turn,
-    index,
-    clock,
-    agents,
-    hasOlder,
-    approvalMode,
-    regenerating,
-    regenerateUnavailable,
-    onRegenerate,
-    copyValue,
-    onOpenTrajectory,
-    liveTurnCards,
-    storedLeading,
-    workNotes,
-    linkProps,
-    onOpenAgent,
-    onRetry,
-    onOpenMention,
-    folder,
-    onOpenFile,
-    onFocusRunning,
-    onOpenChanges,
-    end = null,
-    undoNote,
-    onCommit,
-    onUndo,
-  } = props;
+  const { turn, index, agents, hasOlder, approvalMode, liveTurnCards, storedLeading, linkProps, onRetry, onOpenMention, end = null } = props;
+  const hasAnswer = turn.answerText.trim().length > 0 || turn.answerHtml !== null;
   return (
-          <section key={turn.key} className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
-            {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
-            {turn.tryFirst === true ? (
-              <p className="sealed-line">
-                {turn.running ? "Trying it in a sealed copy. Your project stays as it is until you say yes." : "Tried in a sealed copy."}
-              </p>
-            ) : null}
-            <WorkCard
-              view={turn.work}
-              last={turn.last}
-              now={clock}
-              files={turn.files}
-              commands={turn.commands}
-              notes={turn.live ? [...turn.notes, ...workNotes] : turn.notes}
-              {...(folder !== undefined ? { folder } : {})}
-              {...(onOpenFile !== undefined ? { onOpenFile } : {})}
-              {...(onFocusRunning !== undefined && turn.running ? { onFocusRunning } : {})}
-              {...(onOpenChanges !== undefined ? { onOpenChanges } : {})}
-              leading={
-                turn.live
-                  ? liveTurnCards?.leading ?? null
-                  : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null)
-              }
+    <section className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
+      {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
+      <WorkCard
+        view={turn.work}
+        live={turn.running && turn.reviewing !== true}
+        tryFirst={turn.tryFirst}
+        noSandbox={props.noSandbox}
+        answering={turn.streaming}
+        notes={turn.live ? [...turn.notes, ...props.workNotes] : turn.notes}
+        agents={agents.filter((agent) => (turn.live ? agent.turn === 0 : !hasOlder && agent.turn === index + 1))}
+        turnRunning={turn.running}
+        todo={props.todo}
+        leading={
+          turn.live
+            ? liveTurnCards?.leading ?? null
+            : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null)
+        }
+        onOpenFile={props.onOpenFile}
+        onOpenAgent={props.onOpenAgent}
+        onStopAgent={props.onStopAgent}
+        onRenameAgent={props.onRenameAgent}
+      />
+      {turn.failureReason !== null ? (
+        <div className="answer__failure" role="alert">
+          <strong>Turn failed</strong>
+          <span>{turn.failureReason}</span>
+          {turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
+            <button type="button" className="button button--ghost button--small" onClick={() => onRetry(turn.userText)}>
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {turn.failureReason === null && (turn.warningReason ?? null) !== null ? (
+        <div className="answer__failure answer__failure--warning" role="status">
+          <strong>Done with warnings</strong>
+          <span>{turn.warningReason}</span>
+        </div>
+      ) : null}
+      {turn.answerGenerated && turn.answerText.trim().length > 0 ? (
+        <p className="muted answer__generated">Summary generated from the recorded actions</p>
+      ) : null}
+      {hasAnswer ? (
+        <AnswerPanel
+          text={turn.answerHtml !== null ? plainText(turn.answerHtml) : turn.answerText}
+          html={turn.answerHtml !== null ? turn.answerHtml : turn.answerGenerated || !turn.streaming ? answerHtmlFromMarkdown(turn.answerText) : null}
+          streaming={turn.streaming}
+          {...linkProps}
+        >
+          {turn.running ? null : (
+            <AnswerFooter
+              text={turn.answerText}
+              onCopy={props.copyValue}
+              onRegenerate={turn.last && !turn.answerGenerated ? props.onRegenerate : undefined}
+              regenerating={props.regenerating}
+              regenerateUnavailable={props.regenerateUnavailable}
             />
-            {(() => {
-              // v0.9.0: the lead's compact row of the agents this turn spawned.
-              const row = agentChatRow(agents.filter((agent) => (turn.live ? agent.turn === 0 : !hasOlder && agent.turn === index + 1)));
-              return row !== null ? <AgentChatLine row={row} {...(onOpenAgent !== undefined ? { onOpen: onOpenAgent } : {})} /> : null;
-            })()}
-            {turn.failureReason !== null ? (
-              <div className="answer__failure" role="alert">
-                <strong>Turn failed</strong>
-                <span>{turn.failureReason}</span>
-                {turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
-                  <button type="button" className="button button--ghost button--small" onClick={() => onRetry(turn.userText)}>
-                    Retry
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {turn.failureReason === null && (turn.warningReason ?? null) !== null ? (
-              <div className="answer__failure answer__failure--warning" role="status">
-                <strong>Done with warnings</strong>
-                <span>{turn.warningReason}</span>
-              </div>
-            ) : null}
-            {turn.answerGenerated && turn.answerText.trim().length > 0 ? (
-              <p className="muted answer__generated">Summary generated from the recorded actions</p>
-            ) : null}
-            {turn.answerText.trim().length > 0 || turn.answerHtml !== null ? (
-              <AnswerPanel
-                regenerating={regenerating}
-                regenerateUnavailable={regenerateUnavailable}
-                turnActive={turn.running}
-                text={turn.answerHtml !== null ? plainText(turn.answerHtml) : turn.answerText}
-                html={turn.answerHtml !== null ? turn.answerHtml : turn.answerGenerated || !turn.streaming ? answerHtmlFromMarkdown(turn.answerText) : null}
-                streaming={turn.streaming}
-                onCopy={copyValue}
-                onRegenerate={onRegenerate}
-                onOpenTrajectory={onOpenTrajectory}
-                {...linkProps}
-              />
-            ) : null}
-            {turn.live && (liveTurnCards?.trailing.length ?? 0) > 0 ? liveTurnCards?.trailing : null}
-            {end !== null && !turn.running ? <TurnEndLine end={end} {...(undoNote !== undefined ? { note: undoNote } : {})} onCommit={onCommit} onOpenChanges={onOpenChanges} onUndo={onUndo} /> : null}
-            {turn.footer !== null ? (
-              <AnswerFooter
-                facts={turn.footer}
-                last={turn.last && !turn.answerGenerated}
-                generated={turn.answerGenerated}
-                onCopy={copyValue}
-                onRegenerate={onRegenerate}
-                regenerating={regenerating}
-                regenerateUnavailable={regenerateUnavailable}
-                onOpenTrajectory={onOpenTrajectory}
-              />
-            ) : null}
-          </section>
+          )}
+        </AnswerPanel>
+      ) : null}
+      {turn.live ? liveTurnCards?.trailing : null}
+      {turn.running ? null : end !== null ? (
+        <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} />
+      ) : turn.work.header.chip === "cancelled" ? (
+        <p className="work__note">Stopped before it was done.</p>
+      ) : null}
+    </section>
   );
 }
