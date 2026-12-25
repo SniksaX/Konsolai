@@ -17,12 +17,20 @@
 - "Keep these changes?" and the question about the network or the machine carry their facts as data (`review` and `access` on the question, also for the web page): files, packages, the check, commands and where they ran, what is left out and why. `tool_finished` has `place`: `sealed`, `network` or `host`.
 - "Run this plan?" says what its key `a` ("run it and ask less") still asks about: the network, commands outside the sandbox, files that run code later and the others that never answer themselves.
 - `/undo` shows the diffs first, then what happens to each file and folder. It says "of an earlier session" when the changes are not from this one, and "as it was" only when nothing was skipped.
+- A new look of the web page, on a phone too: one line for each step, the question in the place of the message box, and a side column with the stages of the turn, where its commands ran and the context in use. Home starts a session and switches between "Try first" and "Plan first". Changes shows what waits for your yes, what was installed, the last check and what stayed out. The page comes with its own fonts, Geist and Geist Mono; `font-src 'self'` was added to the Content-Security-Policy for them.
+- Undo in the web page: "Undo all of it" takes back the file changes of the last turn, with the same code as `/undo` (`POST /api/sessions/{id}/undo`). It asks first, names the files that changed since, and says what an undo does not cover.
 
 ### Changed
 - On Linux the sandbox is on by default. If bubblewrap is missing or blocked, every shell command asks and `--yes` refuses it: install `bubblewrap`, or set `safety.sandbox: off` for the old behaviour. With `--yes`, commands that need the network (`npm ci`, `git push`) are refused with exit code 6. macOS and the Docker image run commands as before.
 - Database migration 0022 (applied at start) keeps one copy of an indexed text per project instead of one per profile. **Older Konsolai versions must not be used on a database after this migration:** v0.9.0 and earlier can no longer store memory in it and turn their history off for the rest of the run. Upgrade every machine that shares the database, and restart any `konsolai web` that is still running. No stored chunk is changed or deleted.
+- The settings page no longer lists `ui.answer_panel` and `ui.json_max_lines`, which change nothing any more. They stay valid in the config file.
 
 ### Fixed
+- Web page: Tab works in dialogs. It stayed on the Close button, so no other button could be reached with the keyboard.
+- Web page: the question about a local service that does not answer has its three buttons again. It said that no choices were offered.
+- Web page: a remote model on a host such as `localhost.example.test` is no longer called a service on this machine. The question says what leaves the machine.
+- Web page: a question names hidden characters in a command, a file name or a plan, as `<U+202E>`, and never folds a long command away.
+- Web page: Escape closes the open sidebar on a narrow window instead of stopping the turn.
 - A notice of a background part, such as "memory ingest paused", no longer overwrites the input box. It stands above it, and the text you are typing stays.
 - The router notice "could not classify this message" comes once per start in the new look, not in every turn.
 - The choices of the last question are always visible. After a screen full of output the editor erased its own prompt on the last row, so only an empty box was there. This hit every question of the editor and its main prompt. The choices `[y] keep all, [c] change something, [n] keep nothing` are now also printed as text above the box.
