@@ -40,7 +40,7 @@ export function StatusBar({ view, effort }: { readonly view: StatusView; readonl
       {view.cacheHitRate !== null ? (
         <span className="status-bar__item" title="Prompt tokens served from the provider's cache">
           cache {percent(view.cacheHitRate)}
-          {view.turnCacheHitRate !== null ? <span className="status-bar__sub"> (this turn {percent(view.turnCacheHitRate)})</span> : null}
+          {view.turnCacheHitRate !== null ? <span> (this turn {percent(view.turnCacheHitRate)})</span> : null}
         </span>
       ) : null}
       {fill !== null ? (
