@@ -82,7 +82,7 @@ func readPicturePart(part *multipart.Part) (llm.Picture, error) {
 	if err != nil {
 		return llm.Picture{}, formError(err)
 	}
-	info, err := pictures.Check(part.FileName(), data)
+	info, data, err := pictures.New(part.FileName(), data)
 	return llm.Picture{Info: info, Data: data}, err
 }
 
