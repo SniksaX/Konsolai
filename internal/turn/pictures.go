@@ -23,6 +23,9 @@ import (
 // PictureMentions attaches each @file that is a picture and leaves its plain
 // name in the text. The paths pass the same checks as every other @file.
 func PictureMentions(cwd, text string) (string, []llm.Picture, error) {
+	if cwd == "" {
+		return text, nil, nil // a chat has no files
+	}
 	g, err := safety.NewAt(repo.Root(cwd), cwd)
 	if err != nil {
 		return text, nil, nil
