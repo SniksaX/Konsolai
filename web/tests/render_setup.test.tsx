@@ -113,3 +113,19 @@ test("saving locks the screen; a failed save and a failed detection are alerts",
   assert.match(down, /role="alert"[^>]*>Could not look for model servers: offline/);
   assert.equal(isDisabled(down, "Retry"), false);
 });
+
+test("the picked model and the answer of the model are marked", () => {
+  const passed = render({ detection: TWO, choice: CHOICE, test: { phase: "ok", latencyMs: 1234 } });
+  assert.equal((passed.match(/setup__model--picked/g) ?? []).length, 1);
+  assert.match(passed, /<p><svg class="glyph glyph--ok"[^>]*aria-hidden="true"[^>]*>.*?<\/svg>The model answered in 1\.2 s\.<\/p>/s);
+  const failed = render({ detection: TWO, choice: CHOICE, test: { phase: "failed", message: "HTTP 404" } });
+  assert.doesNotMatch(failed, /glyph--ok/);
+});
+
+test("one main button: Test model until the model answered, then Save and open chat", () => {
+  const main = (html: string): string[] =>
+    [...html.matchAll(/<button[^>]*button--primary[^>]*>(.*?)<\/button>/gs)].map((match) => (match[1] ?? "").replace(/<[^>]*>/g, "").trim());
+  assert.deepEqual(main(render({ detection: TWO, choice: CHOICE })), ["Test model"]);
+  assert.deepEqual(main(render({ detection: TWO, choice: CHOICE, test: { phase: "ok", latencyMs: 1 } })), ["Save and open chat"]);
+  assert.deepEqual(main(render({ detection: { phase: "failed", message: "offline" } })), ["Retry"]);
+});
