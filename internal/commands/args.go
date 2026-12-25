@@ -119,7 +119,7 @@ var friendlyPaths = map[string]string{
 	"ctx":           "ui.ctx_warn_pct",
 	"timeout":       "tools.shell.default_timeout_sec",
 	"mcp":           "mcp.max_inline_tools",
-	"agents":        "agents.enabled",
+	"agents":        "agents.mode",
 }
 
 func friendlyNames() []string {
@@ -903,10 +903,10 @@ func fileTree(*Env) []Choice {
 	}}
 }
 
-// agentsLevel is /set agents: on or off for agents.enabled, then one entry
+// agentsLevel is /set agents: auto, on or off for agents.mode, then one entry
 // per other agents.* key with its value field.
 func agentsLevel(env *Env) []Choice {
-	out := boolChoices(env, "agents.enabled", false)
+	out := enumChoices(env, "agents.mode")
 	for _, name := range config.AgentsSubNames {
 		path := "agents." + name
 		if name == "model" {
