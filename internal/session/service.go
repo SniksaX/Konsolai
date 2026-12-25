@@ -62,6 +62,8 @@ type Service interface {
 	SetCompact(ctx context.Context, id string, upto int, summary string) error
 	ListFacts(ctx context.Context, profile string, projectID *int64) (user, project []store.Fact, err error)
 	NumberedSessions(ctx context.Context, profile string, projectID *int64, cwd string, limit int, hereOnly bool) ([]store.ListedSession, error)
+	// SessionsOfKind is NumberedSessions for code sessions or chats alone.
+	SessionsOfKind(ctx context.Context, profile, kind, cwd string, limit int) ([]store.ListedSession, error)
 	ListFileChanges(ctx context.Context, sessionID string) ([]store.FileChangeRow, error)
 	DeleteFact(ctx context.Context, scope string, id int64) error
 	ListActions(ctx context.Context, sessionID string) ([]store.ActionRow, error)
@@ -102,6 +104,9 @@ type Service interface {
 	// returns the stored (redacted) title. A missing or foreign id returns
 	// ErrSessionNotFound.
 	RenameSession(ctx context.Context, profile, id, title string) (string, error)
+	// OpenInFolder makes a chat a code session in cwd and keeps all it has. A
+	// code session returns ErrNotChat, a missing or foreign id ErrSessionNotFound.
+	OpenInFolder(ctx context.Context, profile, id, cwd string, projectID *int64) error
 	// SetSessionApprovalMode stores one session's page approval mode ("ask" or
 	// "all_safe", migration 0013). No other column changes and a mode change
 	// never reorders the session list. An unknown mode returns
