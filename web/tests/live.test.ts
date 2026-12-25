@@ -39,12 +39,8 @@ import {
   setStopping,
   shouldRestartStream,
   toolCallLines,
-  toolNameByCallID,
   healPendingQuestion,
-  turnEndedNotice,
   visibleTrajectory,
-  turnOutcomeLabel,
-  liveTurnCounts,
   planPreviewAddsDetail,
 } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
@@ -217,7 +213,6 @@ test("reduceLive: a malformed turn_ended still ends the turn without throwing", 
   assert.equal(ended.turn, null);
   assert.notEqual(ended.outcome, null);
   assert.equal(ended.outcome?.status, "failed");
-  assert.equal(ended.notices.length, 1);
 });
 
 test("reduceLive: text deltas build one running answer event", () => {
@@ -257,6 +252,20 @@ test("reduceLive: tool frames group into one trajectory event with duration", ()
   assert.equal(toolEvents[0]?.duration_ms, 9);
   assert.equal(toolEvents[0]?.result, "ok");
   assert.equal(toolEvents[0]?.kind, "TOOL");
+});
+
+test("reduceLive: a finished call keeps its place and the lines of its own edit", () => {
+  const state = replay([
+    frame("turn_started", { session: "s1" }),
+    frame("tool_finished", { id: "w1", ok: true, duration_ns: 1, added: 12, removed: 0 }),
+    frame("tool_finished", { id: "w2", ok: true, duration_ns: 1, added: 3 }),
+    frame("tool_finished", { id: "s1", ok: true, duration_ns: 1, place: "host" }),
+    frame("tool_finished", { id: "s2", ok: true, duration_ns: 1, place: "moon", added: "7", removed: "1" }),
+  ]);
+  assert.deepEqual(
+    state.activity.map((item) => [item.id, item.place, item.added, item.removed]),
+    [["w1", undefined, 12, 0], ["w2", undefined, undefined, undefined], ["s1", "host", undefined, undefined], ["s2", undefined, undefined, undefined]],
+  );
 });
 
 test("reduceLive: a rejected tool is a compact rejected line", () => {
@@ -345,7 +354,7 @@ test("reduceLive: empty choices are valid and an unknown kind is kept", () => {
   assert.deepEqual(state.question?.choices, []);
 });
 
-test("reduceLive: turn_ended records the reason in the outcome, notice and end event", () => {
+test("reduceLive: turn_ended records the reason in the outcome and the end event, not in a notice", () => {
   const state = replay([
     frame("turn_started", { session: "s1", intent: "act", model: "main" }),
     frame("tool_started", { id: "c1", tool: "read_file", summary: "read_file a.go" }),
@@ -355,9 +364,7 @@ test("reduceLive: turn_ended records the reason in the outcome, notice and end e
   assert.equal(state.outcome?.status, "failed");
   assert.equal(state.outcome?.exitCode, 1);
   assert.equal(state.outcome?.reason, "model endpoint answered 500 after one retry");
-  const notice = state.notices.at(-1);
-  assert.match(notice?.text ?? "", /failed · exit 1/);
-  assert.match(notice?.text ?? "", /model endpoint answered 500/);
+  assert.deepEqual(state.notices, []);
   const endEvent = state.trajectory.find((event) => event.id === "live-turn-end");
   assert.match(endEvent?.result ?? "", /failed: model endpoint/);
   // The running tool is not left "running" after the turn ended.
@@ -463,7 +470,7 @@ test("sanitizeReason collapses control characters and caps the text", () => {
   assert.equal(long.length, 240);
 });
 
-test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
+test("readTurnEnd reads failed turns readably", () => {
   const end = readTurnEnd({ status: "failed", exit_code: 1, reason: "exit 1: no model reply" });
   assert.deepEqual(end, {
     status: "failed",
@@ -473,12 +480,6 @@ test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
     promptTokens: null,
     completionTokens: null,
   });
-  const notice = turnEndedNotice(end);
-  assert.equal(notice.level, "error");
-  // 0.7.1: no "—" in user-facing text; the reason follows a middle dot.
-  assert.match(notice.text, /failed · exit 1 · exit 1: no model reply/);
-  const label = turnOutcomeLabel({ status: "failed", exitCode: 1, reason: "exit 1: no model reply" });
-  assert.equal(label, "failed · exit 1 · exit 1: no model reply");
 
   // The shipped server reports exit 6 as status "refused" with no reason.
   const refused = readTurnEnd({ status: "refused", exit_code: 6 });
@@ -490,9 +491,6 @@ test("readTurnEnd and turnOutcomeLabel describe failed turns readably", () => {
     promptTokens: null,
     completionTokens: null,
   });
-  const refusedNotice = turnEndedNotice(refused);
-  assert.equal(refusedNotice.level, "warn");
-  assert.match(refusedNotice.text, /refused · exit 6/);
 });
 
 test("readPlan, readStats and readNotice normalize or reject malformed data", () => {
@@ -568,7 +566,7 @@ test("replayFrames: a recorded sequence is deterministic", () => {
   assert.deepEqual(once, twice);
   assert.equal(once.turn, null);
   assert.equal(once.outcome?.status, "finished");
-  assert.equal(once.notices.length, 1);
+  assert.deepEqual(once.notices, []);
 });
 
 test("toolCallLines: stored tool calls become compact lines", () => {
@@ -616,35 +614,6 @@ test("mergeTrajectoryEvents appends live events and skips duplicate ids", () => 
   );
 });
 
-// --- WEB-19 B3: the live counters the running session header/footer shows ----
-test("liveTurnCounts starts with the prompt and counts answer endings and tools", () => {
-  let state = beginTurn("s1", NOW);
-  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 0 });
-  state = reduceLive(state, frame("tool_started", { id: "t1", summary: "read a file", kind: "read" }), { now: NOW });
-  state = reduceLive(state, frame("tool_started", { id: "t2", summary: "write a file", kind: "write" }), { now: NOW });
-  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 2 });
-  state = reduceLive(state, frame("answer_ended", { kind: "stream", text: "done" }), { now: NOW });
-  assert.deepEqual(liveTurnCounts(state), { messages: 2, actions: 2 });
-  assert.equal(liveTurnCounts(createLiveState(NOW)), null);
-});
-
-test("liveTurnCounts survives a reattach and counts the replayed frames once", () => {
-  const active = {
-    turn_id: "t1",
-    session_id: "s1",
-    status: "running",
-    started_at: new Date(NOW).toISOString(),
-    intent: "build",
-    model: "qwen",
-    pending_question: null,
-    last_event_id: 7,
-  };
-  let state = attachActiveTurn(active, NOW);
-  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 0 });
-  state = reduceLive(state, frame("tool_started", { id: "t1", summary: "read a file", kind: "read" }), { now: NOW });
-  assert.deepEqual(liveTurnCounts(state), { messages: 1, actions: 1 });
-});
-
 // --- WEB-19 B4: the plan card shows its preview only when it adds something ---
 test("planPreviewAddsDetail hides a preview fully covered by the plan grid", () => {
   const plan = readPlan({
@@ -678,22 +647,6 @@ test("planPreviewAddsDetail keeps free text the grid does not show", () => {
 });
 
 // --- WEB-20 B6: finish is the turn summary, not a skipped tool -------------
-test("toolNameByCallID maps assistant tool calls so a finish reply becomes the summary", () => {
-  const names = toolNameByCallID([
-    { role: "user", tool_calls: null },
-    {
-      role: "assistant",
-      tool_calls: [
-        { id: "w1", function: { name: "write_file", arguments: '{"path":"main.go"}' } },
-        { id: "f1", function: { name: "finish", arguments: '{"summary":"wrote main.go"}' } },
-      ],
-    },
-    { role: "tool", tool_calls: null },
-  ]);
-  assert.equal(names.get("w1"), "write_file");
-  assert.equal(names.get("f1"), "finish");
-});
-
 test("toolCallLines shows the finish summary text", () => {
   const lines = toolCallLines([{ id: "f1", function: { name: "finish", arguments: '{"summary":"wrote main.go"}' } }]);
   assert.equal(lines.length, 1);
