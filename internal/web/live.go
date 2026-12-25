@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -1284,6 +1285,10 @@ func (s *Server) startTurn(w http.ResponseWriter, r *http.Request, req TurnReque
 	case "", turn.EffortLow, turn.EffortMedium, turn.EffortMax:
 	default:
 		writeError(w, http.StatusBadRequest, "bad_request", "unknown effort")
+		return
+	}
+	if _, ok := config.ParseAgentsMode(req.SubAgents); !ok && req.SubAgents != "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "sub_agents must be auto, on or off")
 		return
 	}
 	if refused := req.checkKind(); refused != "" {
