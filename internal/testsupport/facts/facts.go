@@ -19,6 +19,7 @@ var own = []string{
 	"Check, run again on exactly these files, and with the new packages in", "Check, run again on exactly these files:", ", which are not copied:",
 	"Check, not rechecked: ", "  result: ",
 	"Files:", "needs a yes of its own", "not shown (you approved it)", "you approved its diff", "you approved it", "test file", "runs or steers something later",
+	"Build output:", "folders of build output", "folder of build output", "made by",
 	"Installed by ", "which you approved", "packages were there before:", "package was there before:", "replaced", "deleted", "programs", "program", "packages", "package", "files", "file", " in ",
 	"Other parts of the installed packages, not shown (you approved them):", "Each of them:",
 	"Left by another command with network, without the diff:", "Not copied:",
