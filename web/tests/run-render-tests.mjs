@@ -37,7 +37,9 @@ const entries = [
   ["render_home.test.tsx", "tests/render_home.test.tsx", "render_home.test.mjs"],
   ["render_menu.test.tsx", "tests/render_menu.test.tsx", "render_menu.test.mjs"],
   ["render_composer.test.tsx", "tests/render_composer.test.tsx", "render_composer.test.mjs"],
+  ["render_pictures.test.tsx", "tests/render_pictures.test.tsx", "render_pictures.test.mjs"],
   ["render_usage.test.tsx", "tests/render_usage.test.tsx", "render_usage.test.mjs"],
+  ["render_auto.test.tsx", "tests/render_auto.test.tsx", "render_auto.test.mjs"],
   ["render_one_place.test.tsx", "tests/render_one_place.test.tsx", "render_one_place.test.mjs"],
 ];
 
