@@ -45,7 +45,7 @@ func TestUsageContract(t *testing.T) {
 			}
 
 			row := func(day, model string, turns, input, cached, output int) store.UsageRow {
-				return store.UsageRow{Day: day, SessionID: id, Title: "mine", CWD: "/work/app", SessionModel: "main-id",
+				return store.UsageRow{Day: day, SessionID: id, Title: "mine", Kind: store.KindCode, CWD: "/work/app", SessionModel: "main-id",
 					Model: model, Turns: turns, InputTokens: input, CachedTokens: cached, OutputTokens: output}
 			}
 			for zone, want := range map[string][]store.UsageRow{
