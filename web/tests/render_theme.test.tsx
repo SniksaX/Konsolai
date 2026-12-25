@@ -86,7 +86,9 @@ test("SSR: light appearance sets color-scheme: light", () => {
   assert.equal(light.get("color-scheme"), "light");
   assert.equal(dark.get("color-scheme"), "dark");
   assert.notEqual(light.get("--bg"), dark.get("--bg"), "light and dark use the same background");
-  assert.equal(light.get("--bg"), amber.light?.["background"]);
+  // The page is the darker of the two light surfaces, the panel leans to the lighter one.
+  assert.equal(light.get("--bg"), amber.light?.["panel"]);
+  assert.equal(light.get("--panel"), `color-mix(in srgb, ${amber.light?.["background"]} 62%, ${amber.light?.["panel"]})`);
 });
 
 test("SSR: every theme differs from amber (nothing stays amber)", () => {
