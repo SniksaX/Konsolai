@@ -93,7 +93,7 @@ func toolCallView(tool string, rawArgs []byte, workspace string) toolView {
 		return toolView{Target: glob}
 	case "web_fetch":
 		return toolView{Target: str("url")}
-	case "recall":
+	case "recall", "web_search":
 		return toolView{Target: str("query")}
 	case "remember":
 		return toolView{Target: truncateRunes(str("fact"), 120)}
