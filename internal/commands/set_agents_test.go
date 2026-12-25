@@ -133,3 +133,23 @@ func TestSetModelPrices(t *testing.T) {
 	set(2, "price_in", "nope", "1")
 	set(2, "price_in", "main")
 }
+
+func TestSetModelVision(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	for _, step := range []struct {
+		value string
+		code  int
+		want  string
+	}{{"on", 0, `vision: "true"`}, {"off", 0, `vision: "false"`}, {"maybe", 2, `vision: "false"`}, {"default", 0, ""}} {
+		if code := runSet(context.Background(), env, []string{"model", "vision", "main", step.value}); code != step.code {
+			t.Fatalf("%s: code %d, err %q", step.value, code, errs())
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(raw), step.want) || step.want == "" && strings.Contains(string(raw), "vision") {
+			t.Fatalf("%s: %v\n%s", step.value, err, raw)
+		}
+	}
+	if code := runSet(context.Background(), env, []string{"model", "vision", "nope", "on"}); code != 2 {
+		t.Fatalf("unknown model: code %d", code)
+	}
+}
