@@ -556,6 +556,9 @@ func filesBlock(r *interaction.Review) block {
 	for _, f := range r.Files {
 		list = append(list, fileRow(f))
 	}
+	for _, b := range r.Built {
+		list = append(list, frow{name: b.Folder, text: count(b.Files, "file", "files") + ", made by " + b.Command})
+	}
 	for _, in := range r.Installs {
 		var folders []frow
 		for _, f := range in.Folders {
