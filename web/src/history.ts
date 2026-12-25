@@ -295,7 +295,11 @@ export function optimisticSessionTitle(text: string): string {
   if (trimmed.length === 0) {
     return "New session";
   }
-  return Array.from(trimmed).slice(0, 80).join("");
+  // The same cut as on the server: after a whole word, with an ellipsis.
+  const letters = Array.from(trimmed);
+  const cut = letters.slice(0, 80).join("");
+  const word = cut.replace(/\s+\S*$/, "");
+  return letters.length <= 80 || word === cut ? cut : `${word}…`;
 }
 
 /**
