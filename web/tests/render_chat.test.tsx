@@ -265,6 +265,13 @@ test("keep: a passed check, every file with its diff, and Keep all as the main a
   hasNone(card, ["exit 0"]);
 });
 
+test("keep: the line of a check that passed says that it failed earlier in this turn, else nothing", () => {
+  const card = review({ check: { ...PASSED, failed_before: true } });
+  assert.match(card, /<span class="check__text"><code>npm test<\/code>[^<]*passed on exactly these files; it failed earlier in this turn<\/span>/);
+  hasNone(review({ check: PASSED }), ["failed earlier"]);
+  hasNone(review({ check: { ...FAILED, failed_before: true } }), ["failed earlier"]);
+});
+
 test("keep: a failed check is red, shows its last lines without color codes, and keeping is never the main answer", () => {
   const output = "\u001b[31mnot ok 1\u001b[0m - slug\n\u001b[1;32mexpected\u001b[39m <a-b>\n";
   const card = review({ check: { ...FAILED, output } }, {}, ["approve", "change", "continue", "reject"]);
