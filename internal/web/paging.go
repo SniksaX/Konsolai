@@ -147,7 +147,7 @@ func pageMessageRows(msgs []store.Message) []messageJSON {
 			calls = json.RawMessage("[]")
 		}
 		out = append(out, messageJSON{Seq: m.Seq, Role: m.Role, Content: content,
-			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD,
+			HTML: renderMarkdown(content), ToolCalls: calls, ToolCallID: m.ToolCallID, CWD: m.CWD, Attachments: m.Attachments,
 			ContentTruncated: truncated, ContentBytes: total})
 	}
 	return out
@@ -327,6 +327,8 @@ type turnFlowJSON struct {
 	Kept    *int   `json:"kept,omitempty"`
 	Check   string `json:"check,omitempty"`
 	Steps   int    `json:"steps"`
+	// Start is how the user can start the app of the turn.
+	Start *tools.StartCommand `json:"start,omitempty"`
 	// Undone says that files were kept and none of the changes is left.
 	Undone bool `json:"undone,omitempty"`
 }
@@ -368,6 +370,9 @@ func addTurnFlows(turns []turnStatsJSON, before int, acts []store.ActionRow, cha
 			}
 			left := slices.ContainsFunc(changes, func(c store.FileChangeRow) bool { return c.Seq > from && c.Seq < a.Seq })
 			flow.Undone = flow.Outcome == "kept" && flow.Kept != nil && *flow.Kept > 0 && !left && !cut
+			if flow.Undone {
+				flow.Start = nil
+			}
 			turns[i].Flow = &flow
 		}
 	}
@@ -400,10 +405,10 @@ func (s *Server) turnStatsForSession(ctx context.Context, id string, msgs []stor
 	return turnStatsList(msgs, firstOrdinal, calls, acts, changes)
 }
 
-// shellCwd is the working folder a run_shell call named, or "" for the
+// shellCwd is the working folder a run_shell or start_app call named, or "" for the
 // workspace root and every other tool.
 func shellCwd(tool string, args []byte) string {
-	if tool != "run_shell" {
+	if tool != "run_shell" && tool != "start_app" {
 		return ""
 	}
 	var a struct {
