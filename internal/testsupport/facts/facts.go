@@ -107,6 +107,11 @@ func Question(q interaction.Question) []string {
 		for _, f := range r.Files {
 			facts = append(facts, fmt.Sprintf("+%d -%d", f.Added, f.Removed))
 		}
+		for _, b := range r.Built {
+			if b.Ignored {
+				facts = append(facts, "git ignores it")
+			}
+		}
 		locks := slices.Clone(r.Locks)
 		for _, in := range r.Installs {
 			locks = append(locks, in.Lock...)
