@@ -651,3 +651,69 @@ test("the end: a turn that wrote at once, one that changed nothing, and one that
   assert.equal(ended(KEPT, { turnActive: true, ...live({ turn: { id: "t", sessionId: "s1", pending: false } }) }).buttons.includes("Undo"), false);
   assert.deepEqual(ended(KEPT, { onUndo: undefined }).buttons, [], "no undo without a server that can");
 });
+
+// ---- a stop by the user, and Bring it back ----------------------------------
+
+const STOPPED: Fields = {
+  by_user: true, added: 19, removed: 2, packages: 35,
+  check: { command: "npm run test", again: false, why: "you stopped it", result: "unclear", text: "", exit: 0 },
+  files: [
+    { path: "slug.js", kind: "changed", added: 1, removed: 1 }, { path: "slug.test.mjs", kind: "new", added: 14, removed: 0 },
+    { path: "package.json", kind: "changed", added: 4, removed: 1, runs_later: true },
+  ],
+  installs: [{ command: "npm install", packages: 35, files: 600, programs: 2, folders: [{ path: "node_modules", packages: 35, files: 600, programs: 2 }], lock: [{ path: "package-lock.json", text: "lists 35 packages, 1 with an install script" }] }],
+};
+
+test("stopped: the question about the work so far, as in the picture", () => {
+  const read = readQuestion(ask("keep_files", { title: "You stopped it. What about the work so far?", review: STOPPED }, ["continue", "approve", "change", "reject"]));
+  assert.ok(read !== null);
+  const html = chat({ question: read, ...live({ turn: { id: "t", sessionId: "s1", pending: false }, question: read, review: { question: read, decision: null } }) });
+  const card = cardOf(html);
+  assert.match(card, /<h2>You stopped it\. What about the work so far\?<\/h2>/);
+  assert.match(card, /card--warn/);
+  assert.match(card, /<div class="check check--warn">.*?<code>npm run test<\/code> did not run on this work yet<\/span><\/div><\/div>/s, "the check is one line");
+  hasAll(card, ["slug.js", "slug.test.mjs", "package.json", "node_modules", "35 packages, 1 runs code when it is installed"]);
+  assert.deepEqual(answers(card), ["Keep nothing", "Change something", "Keep anyway", "Go on*"]);
+  // The question has the place of the box, and the turn has no end yet.
+  assert.match(html, /<div class="composer-dock" hidden="">/);
+  assert.equal(html.includes("turn-end"), false);
+});
+
+test("after Go on the box is back with a Stop that works, and it says while it stops", () => {
+  const turn = live({ turn: { id: "t", sessionId: "s1", pending: false } });
+  assert.match(chat(turn), /<button[^>]*aria-label="Stop"(?![^>]*disabled)[^>]*>/);
+  assert.match(chat({ ...turn, stopping: true }), /<button[^>]*aria-label="Stopping…"[^>]*disabled=""/);
+});
+
+const DROPPED = { flow: "try_first", outcome: "dropped" };
+
+test("nothing kept: one line with Bring it back, as in the picture", () => {
+  const session = { ...SESSION, status: "finished", bring_back: true, messages: [...SESSION.messages, { seq: 9, role: "assistant", content: "Done.", html: null }], turns: [{ user_seq: 1, flow: DROPPED }] };
+  const now = ended(null, { session, onBringBack: nothing });
+  assert.equal(now.text, "Nothing was kept. The project is unchanged.");
+  assert.deepEqual(now.buttons, ["Bring it back"]);
+  assert.ok(now.html.indexOf("The project is unchanged.") < now.html.indexOf("Bring it back"));
+  assert.deepEqual(ended(null, { session: { ...session, bring_back: false }, onBringBack: nothing }).buttons, []);
+  assert.deepEqual(ended(null, { session }).buttons, [], "no button without a server that can");
+  // It could not come back: the reason of the server, and no button.
+  const failed = ended(null, { session: { ...session, bring_back: false }, onBringBack: nothing, bringError: "The work is gone." });
+  assert.deepEqual(failed.buttons, []);
+  assert.match(failed.html, /role="alert">The work is gone\.</);
+  // After a new message the old line has no button.
+  const sent = chat({ session, onBringBack: nothing, ...live({ turn: { id: "t", sessionId: "s1", pending: true }, optimisticUser: "continue" }) });
+  hasAll(sent, ["Nothing was kept. The project is unchanged.", "continue"]);
+  hasNone(sent, ["Bring it back"]);
+});
+
+test("brought back: the question is open again under the answer, without a line about the end", () => {
+  const read = readQuestion(ask("keep_files", { review: { ...STOPPED, by_user: false } }, ["approve", "change", "reject"]));
+  assert.ok(read !== null);
+  const html = chat({
+    session: { ...SESSION, messages: [...SESSION.messages, { seq: 9, role: "assistant", content: "The slug is fixed.", html: null }], turns: [{ user_seq: 1, flow: DROPPED }] },
+    question: read, onBringBack: nothing,
+    ...live({ turn: { id: "t", sessionId: "s1", pending: false }, broughtBack: true, question: read, review: { question: read, decision: null } }),
+  });
+  hasAll(html, ["fix the slug", "The slug is fixed.", "Keep these changes?"]);
+  hasNone(html, ["Nothing was kept", "Bring it back", "(empty message)"]);
+  assert.ok(html.indexOf("The slug is fixed.") < html.indexOf("Keep these changes?"));
+});
