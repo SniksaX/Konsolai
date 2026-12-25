@@ -28,7 +28,8 @@ test("the context is a whole percent, and nothing when it is not known", () => {
 });
 
 test("the placeholder says what the box can do now", () => {
-  assert.equal(placeholderFor({ home: true, active: false, disabled: false }), "Describe it");
+  assert.equal(placeholderFor({ home: true, active: false, disabled: false }), "Describe it, or paste a screenshot");
+  assert.equal(placeholderFor({ home: true, chat: true, active: false, disabled: false }), "Ask anything. No folder needed.");
   assert.equal(placeholderFor({ home: false, active: false, disabled: false }), "Ask a follow-up");
   assert.equal(placeholderFor({ home: false, active: true, disabled: false }), "Add something for the next step");
   // A turn runs and the box cannot send: it does not promise the next step.
