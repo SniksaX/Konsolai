@@ -216,6 +216,7 @@ const (
 	// showPlanTool shows a plan in an Auto turn.
 	showPlanTool = "show_plan"
 	startAppTool = "start_app"
+	agentTool    = "agent_spawn"
 )
 
 // newStep is the line of a call, before it has a result.
@@ -728,6 +729,9 @@ func (s *EventSink) trToolFinished(ev event.ToolFinished) {
 		mark = seg{"✗", asError}
 	}
 	title, where := st.cells(t.cols())
+	if ev.Name == agentTool && theme.DisplayWidth(title+ev.Meta)+timeWidth+7 > t.cols() {
+		ev.Meta, _, _ = strings.Cut(ev.Meta, " (") // no room to say why there are sub-agents
+	}
 	line := stepLine(t.cols(), mark, title, where, resultCells(st, ev), ev.Duration)
 	if foldable(st.kind) && ev.OK {
 		if t.fold != nil && t.fold.kind == st.kind {
