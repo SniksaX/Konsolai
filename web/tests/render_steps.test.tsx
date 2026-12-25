@@ -185,7 +185,8 @@ test("03 the question at the end: the steps are one line, and the time stands st
   assert.equal(props.turn.reviewing, true);
   const html = render(props);
   hasAll(html, ["3 steps in a sealed copy", "14 s", "Added vitest."]);
-  hasNone(html, ["Install vitest", "Working", "Kept", "Copy"]);
+  hasNone(html, ["Install vitest", "Working", "Kept"]);
+  assert.doesNotMatch(html, /Copy answer/);
   assert.match(html, /<button type="button" class="work__header" aria-expanded="false">/);
 });
 
@@ -265,7 +266,8 @@ test("06 kept: the end says it with Undo, and the answer has only Copy and Regen
   hasAll(html, ["6 steps in a sealed copy\n14 s", "Added vitest and wrote 3 tests.", "Kept in your project", "Undo"]);
   hasNone(html, ["Commit", "Open changes", "View trajectory", "Install vitest", "prompt", "Files"]);
   assert.match(html, /aria-label="Copy answer"/);
-  assert.equal(html.match(/<button/g)?.length, 4, "the steps, Copy, Regenerate and Undo");
+  assert.match(html, /aria-label="Copy message"/);
+  assert.equal(html.match(/<button/g)?.length, 6, "the steps, Undo, and Copy and Regenerate twice");
   const live = turnEnd({ kept: { size: ["2 files"], commit: true, undo: true }, changes: 2 });
   hasAll(render(turnProps(stored(), undefined, T0, { end: live })), ["Undo\nCommit"]);
 });
@@ -327,7 +329,7 @@ test("the agents of a call are one step, and a click opens their view", () => {
     ["agent_ended", { agent: "a2", status: "done" }],
   ], T0 + 2000);
   const html = render(turnProps(EMPTY, live, T0 + 5000, { onOpenAgent: nothing }));
-  hasAll(html, ["2 scouts read the code\nrepo-scan, deps\n1 of 2 done"]);
+  hasAll(html, ["2 sub-agents read the code\nrepo-scan, deps\n1 of 2 done"]);
   hasNone(html, ["2 tasks", "tokens"]);
   const ran: string[] = [];
   probe(AgentCallStep, { agents: live.agents, onOpen: () => ran.push("open") }, (elements) => {
