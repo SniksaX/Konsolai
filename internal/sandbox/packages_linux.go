@@ -51,12 +51,17 @@ func (l *layer) top(rel string) string {
 	return ""
 }
 
-// toolCache is safety.ToolCache for the folders of top, and safety.PythonCache
-// everywhere else. A cache of Python in which git tracks a file is like any other
-// folder of the project.
+// toolCache is safety.ToolCache for the folders of top. Everywhere else it is
+// safety.PythonCache, or a folder with a report about test coverage. One of these
+// in which git tracks a file is like any other folder of the project.
 func (l *layer) toolCache(rel string) string {
 	if l.top(rel) != "" {
 		return safety.ToolCache(rel)
+	}
+	for _, dir := range safety.BuildFolders(rel) {
+		if l.reports[dir] && !l.tracked[dir] {
+			return dir
+		}
 	}
 	if cache := safety.PythonCache(rel); !l.tracked[cache] {
 		return cache
@@ -64,14 +69,15 @@ func (l *layer) toolCache(rel string) string {
 	return ""
 }
 
-// askTracked asks git about the folders of packages and the caches of Python that
-// hold one of paths and are not known yet.
+// askTracked asks git about the folders of packages, the caches of Python and the
+// folders of build output that hold one of paths and are not known yet. One of
+// the last kind counts as tracked when a file tool wrote in it.
 func (l *layer) askTracked(ctx context.Context, paths []string) {
 	var ask []string
 	seen := map[string]bool{"": true}
 	for _, p := range paths {
 		p += "/x" // the folder itself can be gone
-		for _, dir := range []string{safety.DependencyFolder(p), safety.PythonCache(p)} {
+		for _, dir := range append(safety.BuildFolders(p), safety.DependencyFolder(p), safety.PythonCache(p)) {
 			if _, known := l.tracked[dir]; !known && !seen[dir] {
 				seen[dir] = true
 				ask = append(ask, dir)
@@ -79,10 +85,23 @@ func (l *layer) askTracked(ctx context.Context, paths []string) {
 		}
 	}
 	if l.tracked == nil {
-		l.tracked = map[string]bool{}
+		l.tracked, l.reports = map[string]bool{}, map[string]bool{}
 	}
-	for top, yes := range repo.Tracked(ctx, l.turn.Project, ask) {
-		l.tracked[top] = yes
+	tracked := repo.Tracked(ctx, l.turn.Project, ask)
+	for _, dir := range ask {
+		l.tracked[dir] = tracked[dir] // without a repository there is no answer
+	}
+	for rel := range l.named {
+		for _, dir := range safety.BuildFolders(rel) {
+			l.tracked[dir] = true
+		}
+	}
+	for _, p := range paths {
+		for _, dir := range safety.BuildFolders(p) {
+			if path.Base(dir) == "coverage" && safety.CoverageReport(p) {
+				l.reports[dir] = true
+			}
+		}
 	}
 }
 
