@@ -328,6 +328,8 @@ func reviewFrame(q interaction.Question) drawn {
 		f.tone, f.title = asError, "Your project changed too, so nothing can be copied. Change something, or drop the changes?"
 	case !canKeep:
 		f.tone, f.title = asWarn, "No file is left to keep. Change something, or drop the changes?"
+	case r.ByUser:
+		f.tone, f.title = asWarn, "You stopped it. What about the work so far?"
 	case r.Stopped != "":
 		f.tone, f.title, last = asError, "Stopped: "+r.Stopped+". Keep the changes so far?", true
 	case failed:
@@ -336,7 +338,7 @@ func reviewFrame(q interaction.Question) drawn {
 		f.tone = asWarn
 	}
 	keep := fkey{"y", "keep all", ""}
-	if last {
+	if last || r.ByUser {
 		keep.label = "keep anyway"
 	}
 	list := []struct {
@@ -348,7 +350,10 @@ func reviewFrame(q interaction.Question) drawn {
 		{interaction.ChoiceChange, fkey{"c", "change something", "change"}},
 		{interaction.ChoiceReject, fkey{"n", "keep nothing", "nothing"}},
 	}
-	if last {
+	switch {
+	case r.ByUser:
+		list[0], list[1] = list[1], list[0]
+	case last:
 		list = append(list[1:], list[0])
 	}
 	for _, k := range list {
@@ -364,9 +369,12 @@ func reviewFrame(q interaction.Question) drawn {
 	if r.Stopped != "" && (len(r.Conflicts) > 0 || !canKeep) {
 		f.blocks = append(f.blocks, say(asError, "Stopped: "+r.Stopped+"."))
 	}
+	if r.ByUser && (len(r.Conflicts) > 0 || !canKeep) {
+		f.blocks = append(f.blocks, say(asWarn, "You stopped it."))
+	}
 	switch {
 	case r.Check != nil:
-		f.blocks = append(f.blocks, checkBlock(r.Check))
+		f.blocks = append(f.blocks, checkBlock(r.Check, r.ByUser))
 	case r.NotTested != "":
 		f.blocks = append(f.blocks, func(width int) []string {
 			return hang("  ", []seg{{"!", asWarn}, plain(" ")}, strings.TrimSpace(r.NotTested), nil, width)
@@ -413,13 +421,15 @@ func reviewCounts(r *interaction.Review) (out []seg) {
 	return out
 }
 
-// checkBlock says how the check ended, and on what it ran.
-func checkBlock(c *interaction.ReviewCheck) block {
+// checkBlock says how the check ended, and on what it ran. After a stop by the
+// user it did not run on the work.
+func checkBlock(c *interaction.ReviewCheck, byUser bool) block {
 	mark, style := seg{"!", asWarn}, (func(string) string)(nil)
-	switch c.Result {
-	case interaction.CheckOK:
+	switch {
+	case byUser && !c.Again:
+	case c.Result == interaction.CheckOK:
 		mark = seg{"✓", asSuccess}
-	case interaction.CheckFailed:
+	case c.Result == interaction.CheckFailed:
 		mark, style = seg{"✗", asError}, asError
 	}
 	name := c.Command
@@ -434,6 +444,8 @@ func checkBlock(c *interaction.ReviewCheck) block {
 	how, _, _ := strings.Cut(c.Text, " in the sandbox")
 	head, result := "", ""
 	switch {
+	case !c.Again && byUser:
+		head, result = name+" did not run on this work yet", c.Text
 	case !c.Again:
 		head, result = name+" was not run again: "+c.Why, c.Text
 	case c.Result == interaction.CheckOK, how == "FAILED":
@@ -470,7 +482,12 @@ func checkBlock(c *interaction.ReviewCheck) block {
 			below(c.Command, asAccent)
 		}
 		if result != "" {
-			below("Result: "+result, nil)
+			if byUser {
+				result = "Its last result, on earlier work: " + result
+			} else {
+				result = "Result: " + result
+			}
+			below(result, nil)
 		}
 		if c.Output != "" {
 			for _, l := range strings.Split(strings.TrimRight(c.Output, "\n"), "\n") {
