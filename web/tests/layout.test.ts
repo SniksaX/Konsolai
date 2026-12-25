@@ -74,10 +74,10 @@ test("Q3 the shell div only has the documented direct children", () => {
   const source = readFileSync(appPath, "utf8");
   const start = source.indexOf("<div className={shellClass(");
   assert.notEqual(start, -1, "the shell div with shellClass is missing");
-  const end = source.indexOf("    </div>", start);
+  const end = source.indexOf("\n    </div>\n", start);
   assert.notEqual(end, -1, "could not find the shell div close");
   const region = source.slice(start, end);
-  const allowedTags = new Set(["a", "Sidebar", "button", "main", "RightPanel"]);
+  const allowedTags = new Set(["a", "Sidebar", "button", "main"]);
   const allowedConditionals = new Set([
     // 0.7.1 A13: the resize handles, positioned out of the grid.
     "sidebarOpen",
@@ -88,6 +88,8 @@ test("Q3 the shell div only has the documented direct children", () => {
     "deleteTarget",
     "clearOpen",
     "showShortcuts",
+    // The question before "Undo all of it": a Dialog, so a fixed .overlay.
+    "undoOpen",
   ]);
   const childLines = region.split("\n").filter((line) => /^      (<[A-Za-z]|\{)/.test(line));
   assert.equal(childLines.length >= 4, true, "no direct shell children found");
@@ -101,6 +103,12 @@ test("Q3 the shell div only has the documented direct children", () => {
     assert.notEqual(condition, null, `unparsed direct shell child: ${line.trim()}`);
     assert.equal(allowedConditionals.has(condition?.[1] as string), true, `undeclared conditional shell child ${condition?.[1]}`);
   }
+  // The side column stands inside main, beside the page.
+  const order = ['<main className="main"', 'cx("main__body", panelOpen && "main__body--side")', '<div className="main__page">', "<RightPanel", "</main>"];
+  const places = order.map((part) => region.indexOf(part));
+  assert.equal(places.includes(-1), false, `missing in the shell: ${order.filter((_, index) => places[index] === -1).join(", ")}`);
+  assert.deepEqual(places, [...places].sort((a, b) => a - b));
+  assert.equal(region.split("<RightPanel").length, 2, "there is one side column");
 });
 
 test("Q6 navigation closes the sidebar only in overlay layout", () => {
