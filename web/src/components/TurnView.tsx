@@ -13,6 +13,7 @@ import type { TodoView } from "../todo";
 import { AgentStep } from "./AgentsSection";
 import { TodoPanel } from "./TodoPanel";
 import { EndLine } from "./EndLine";
+import { ShownPlanLine, StoppedPlan } from "./ShownPlan";
 import { CodeBlock, CopyButton, MarkdownBlock } from "./CodeBlock";
 import { CollapsibleText } from "./CollapsibleText";
 import { DiffBlock } from "./DiffBlock";
@@ -25,6 +26,8 @@ import type { TurnEnd } from "../turnEnd";
 import { rateLimitSpanText } from "../trajectory";
 import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
+import type { ShownPicture } from "../pictures";
+import { PictureImage } from "./Pictures";
 import { IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
 import "../styles/steps.css";
 
@@ -248,7 +251,8 @@ function WorkRowLine({
         {command && row.command.length > 0 ? <CopyButton text={row.command} label="Copy command" /> : null}
         <span className={cx("work-row__side", `work-row__side--${row.status}`)}>
           {row.place === "network" ? <span className="work-row__place">network</span> : null}
-          {row.place === "host" && !noSandbox ? <span className="work-row__place">your machine</span> : null}
+          {row.app === true && row.place === "host" ? <span className="work-row__place">on your machine</span> : null}
+          {row.app !== true && row.place === "host" && !noSandbox ? <span className="work-row__place">your machine</span> : null}
           {(row.added ?? 0) > 0 ? <span>+{row.added}</span> : null}
           {(row.removed ?? 0) > 0 ? <span>−{row.removed}</span> : null}
           {refused && row.reason !== undefined && row.reason.length > 0 ? <span className="work-row__reason">{row.reason}</span> : null}
@@ -418,6 +422,8 @@ export function WorkCard({
   }
   const line = live ? workingLine({ rows: view.rows, tryFirst, noSandbox }) : stepsLine({ steps, rows: view.rows, tryFirst, noSandbox });
   const time = turnTime(view.header.durationMs);
+  // Only the start of an app: the line over it would say the same again.
+  const bare = !live && agents.length === 0 && view.rows.length > 0 && view.rows.every((row) => row.app === true);
   const words = (
     <>
       <span className={cx("work__title", line.warn && "work__title--warn")}>{line.text}</span>
@@ -438,7 +444,7 @@ export function WorkCard({
     <section className="work" aria-label="Steps">
       {live ? (
         <p className="work__header">{words}</p>
-      ) : steps > 0 ? (
+      ) : steps > 0 && !bare ? (
         <button
           type="button"
           className="work__header"
@@ -451,7 +457,7 @@ export function WorkCard({
           {words}
         </button>
       ) : null}
-      {live || open || steps === 0 ? (
+      {live || open || bare || steps === 0 ? (
         <div className="work__body">
           {todo !== null ? <TodoPanel view={todo} /> : null}
           {leading}
@@ -489,7 +495,17 @@ export function WorkCard({
   );
 }
 
-function UserBubble({ text, onOpenMention }: { readonly text: string; readonly onOpenMention?: (path: string) => void }): React.ReactElement {
+function UserBubble({
+  text,
+  pictures,
+  onOpenPicture,
+  onOpenMention,
+}: {
+  readonly text: string;
+  readonly pictures: readonly ShownPicture[];
+  readonly onOpenPicture: ((picture: ShownPicture) => void) | undefined;
+  readonly onOpenMention?: (path: string) => void;
+}): React.ReactElement {
   // A file picked with @ opens in the right panel; without a folder to open
   // from, the message stays plain text.
   const body =
@@ -516,6 +532,17 @@ function UserBubble({ text, onOpenMention }: { readonly text: string; readonly o
           );
   return (
     <article className="message message--user">
+      {pictures.length > 0 ? (
+        <ul className="message__pictures" aria-label="Pictures">
+          {pictures.map((picture, index) => (
+            <li key={index}>
+              <button type="button" className="message__picture" title={`Open ${picture.name}`} onClick={() => onOpenPicture?.(picture)}>
+                <PictureImage picture={picture} className="picture-thumb" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="message__body">
         <p>{body}</p>
       </div>
@@ -559,6 +586,8 @@ export interface TurnViewProps {
   readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
   readonly onOpenMention?: ((path: string) => void) | undefined;
+  /** Shows a picture of the user message large. */
+  readonly onOpenPicture?: ((picture: ShownPicture) => void) | undefined;
   readonly onOpenFile?: OpenFile | undefined;
   /** What became of the turn's files, for the line under the answer. */
   readonly end?: TurnEnd | null | undefined;
@@ -566,6 +595,7 @@ export interface TurnViewProps {
   readonly undoNote?: string | undefined;
   readonly onCommit?: (() => void) | undefined;
   readonly onUndo?: (() => void) | undefined;
+  readonly onStart?: (() => void) | undefined;
   readonly onBringBack?: (() => void) | undefined;
   /** Why the work of this turn could not come back. */
   readonly bringError?: string | undefined;
@@ -579,10 +609,18 @@ export interface TurnViewProps {
  */
 export function TurnView(props: TurnViewProps): React.ReactElement {
   const { turn, index, agents, hasOlder, approvalMode, liveTurnCards, storedLeading, linkProps, onRetry, onOpenMention, end = null } = props;
+  // The plan that the last turn stopped at stays open. The others are one line each.
+  const plans = turn.shownPlans ?? [];
+  const final = plans.at(-1);
+  const stopped = turn.last && !turn.running && final?.answer === "stopped" ? final : undefined;
+  const lines = plans.filter((shown) => shown !== stopped);
+  const own = turn.live
+    ? liveTurnCards?.leading ?? null
+    : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null);
   const hasAnswer = turn.answerText.trim().length > 0 || turn.answerHtml !== null;
   return (
     <section className={cx("turn", turn.live && "turn--live")} aria-label={`Turn ${index + 1}`}>
-      {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
+      {turn.userSeq !== null || turn.userText.length > 0 ? <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})} /> : null}
       <WorkCard
         view={turn.work}
         live={turn.running && turn.reviewing !== true}
@@ -594,9 +632,16 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         turnRunning={turn.running}
         todo={props.todo}
         leading={
-          turn.live
-            ? liveTurnCards?.leading ?? null
-            : storedLeading(turn.plan !== null && shouldRenderPlanCard(approvalMode) ? turn.plan : null, turn.clarify ?? null)
+          lines.length === 0 ? (
+            own
+          ) : (
+            <>
+              {own}
+              {lines.map((shown) => (
+                <ShownPlanLine key={shown.id} shown={shown} />
+              ))}
+            </>
+          )
         }
         onOpenFile={props.onOpenFile}
         onOpenAgent={props.onOpenAgent}
@@ -642,9 +687,10 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         </AnswerPanel>
       ) : null}
       {turn.live ? liveTurnCards?.trailing : null}
+      {stopped !== undefined ? <StoppedPlan plan={stopped.plan} /> : null}
       {turn.running ? null : end !== null ? (
-        <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} onBringBack={props.onBringBack} bringError={props.bringError} />
-      ) : turn.work.header.chip === "cancelled" ? (
+        <EndLine end={end} undoNote={props.undoNote} onUndo={props.onUndo} onCommit={props.onCommit} onStart={props.onStart} onBringBack={props.onBringBack} bringError={props.bringError} />
+      ) : turn.work.header.chip === "cancelled" && stopped === undefined ? (
         <p className="work__note">Stopped before it was done.</p>
       ) : null}
     </section>
