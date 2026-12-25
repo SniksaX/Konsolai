@@ -109,6 +109,13 @@ func (l *layer) Preview(ctx context.Context) (Preview, error) {
 		}
 	}
 	sort.Slice(p.Offers, func(i, j int) bool { return p.Offers[i].Path < p.Offers[j].Path })
+	var plain []string
+	for _, h := range p.Offers {
+		if h.Reason == "" && !h.Existed && h.Link == "" && !h.Install && !h.Other {
+			plain = append(plain, h.Path)
+		}
+	}
+	p.Built = l.builtFrom(plain)
 	sort.Slice(p.Refused, func(i, j int) bool { return p.Refused[i].Path < p.Refused[j].Path })
 	sort.Strings(p.Conflicts)
 	return p, nil
