@@ -120,6 +120,24 @@ test("usage page: no model has a price", () => {
   assert.deepEqual(table(html).slice(1).map((line) => [line[0], line[4]]), [["qwen3-coder-30b this machine", "$0.00"], ["deepseek-flash", "no price"]]);
 });
 
+test("usage page: no model has a price, by project, on one day and with the bars of the cost", () => {
+  const html = page({ usage: USAGE_WITHOUT_PRICES });
+  assert.match(html, />Tokens per day</);
+  assert.equal(html.split('class="usage__bar"').length - 1, bars(html).filter((bar) => !bar.endsWith(", 0 tokens")).length, "each day with tokens has a bar");
+  assert.equal(/NaN|Infinity|undefined|null/.test(html), false);
+  for (const line of table(html).slice(1)) {
+    assert.match(line[4]!, /^(no price|\$0\.00)$/, line[0]);
+  }
+  const day = page({ usage: USAGE_WITHOUT_PRICES, day: "2026-12-25", over: "2026-12-24", group: "session" });
+  assert.equal(part(day, "usage__total"), "3.6M tokens");
+  assert.equal(part(day, "usage__gap"), "Set prices in Settings to see the cost.");
+  // The user can still ask for the cost: there is no bar, and nothing breaks.
+  const cost = page({ usage: USAGE_WITHOUT_PRICES, measure: "cost" });
+  assert.deepEqual(steps(cost), ["$0.00"]);
+  assert.equal(cost.includes('class="usage__bar"'), false);
+  assert.equal(/NaN|Infinity/.test(cost), false);
+});
+
 test("usage page: one of the models has no price", () => {
   const json = usageJSON();
   const usage = readUsage({ ...json, rows: json.rows.map((row, index) => (index === 0 ? { ...row, model: "new-model", cost: null } : row)) });
