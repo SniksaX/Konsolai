@@ -293,16 +293,16 @@ function ruleValue(selector: string, property: "color" | "background"): string {
 const PAGE_PAIRS: ReadonlyArray<readonly [string, string, number, string, string]> = [
   ["--text", "--bg", 7, ".sidebar", ".sidebar"],
   ["--text-soft", "--bg", 4.5, ".work-row__detail", ".work-row__detail"],
-  ["--muted", "--bg", 4.5, ".sb-foot__clear", ".sidebar"],
-  ["--accent", "--bg", 4.5, ".sb-row__mark--active", ".sidebar"],
-  ["--ok", "--bg", 4.5, ".sb-row__text--kept", ".sidebar"],
-  ["--bad", "--bg", 4.5, ".sb-action--danger:hover", ".sidebar"],
+  ["--muted", "--bg", 4.5, ".sb-item__key", ".sidebar"],
+  ["--accent", "--bg", 4.5, ".sb-row__text", ".sidebar"],
+  ["--ok", "--bg", 4.5, ".file-view__tok--string", ".file-view__body > .file-view__code"],
+  ["--bad", "--bg", 4.5, ".sb-action--danger:hover:not(:disabled)", ".sidebar"],
   ["--warn", "--bg", 4.5, ".sb-row__text--waiting", ".sidebar"],
   ["--text", "--panel", 7, "body", ".main"],
-  ["--text-soft", "--panel", 4.5, ".stage__label", ".main"],
+  ["--text-soft", "--panel", 4.5, ".tab", ".main"],
   ["--muted", "--panel", 4.5, ".work-row__target", ".main"],
-  ["--accent", "--panel", 4.5, ".work-row__timer", ".main"],
-  ["--ok", "--panel", 4.5, ".work-files__added", ".main"],
+  ["--accent", "--panel", 4.5, ".glyph--run", ".main"],
+  ["--ok", "--panel", 4.5, ".glyph--ok", ".main"],
   ["--bad", "--panel", 4.5, ".work-row__side--error", ".main"],
   ["--warn", "--panel", 4.5, ".work-row__side--waiting", ".main"],
   ["--text", "--panel-2", 7, ".home-starter", ".home-starter"],
@@ -315,10 +315,10 @@ const PAGE_PAIRS: ReadonlyArray<readonly [string, string, number, string, string
   ["--text", "--panel-3", 7, ".tab--active", ".tab--active"],
   ["--text-soft", "--panel-3", 4.5, ".card__quiet", ".card"],
   ["--muted", "--panel-3", 4.5, ".composer__text::placeholder", ".composer"],
-  ["--accent", "--panel-3", 4.5, ".glyph--run", ".card"],
+  ["--accent", "--panel-3", 4.5, ".sb-row__text", ".sb-row--active"],
   ["--ok", "--panel-3", 4.5, ".lines__added", ".card"],
-  ["--bad", "--panel-3", 4.5, ".ran__side--bad", ".card"],
-  ["--warn", "--panel-3", 4.5, ".ran__side--warn", ".card"],
+  ["--bad", "--panel-3", 4.5, ".lines__removed", ".card"],
+  ["--warn", "--panel-3", 4.5, ".plan-list__note", ".card"],
   ["--accent-contrast", "--accent", 4.5, ".button--primary", ".button--primary"],
   ["--accent-contrast", "--accent", 4.5, ".composer__send", ".composer__send"],
 ];
@@ -356,19 +356,17 @@ test("contrast: the text colours of the new page on its four surfaces, six theme
 // WEB-32b: the readable-answer components meet the same WCAG bar in all themes.
 // ---------------------------------------------------------------------------
 
-test("WEB-32b readability: work rows, chips, answer, code header, file view and reason card contrast", () => {
+test("WEB-32b readability: work rows, answer, code header, file view and reason card contrast", () => {
   // [label, foreground variable, background variable, minimum ratio]
   const pairs: ReadonlyArray<readonly [string, string, string, number]> = [
-    // A verb has the text colour whatever the action is; a done chip is muted.
+    // A verb has the text colour whatever the action is.
     ["work verb", "--text", "--panel", 7],
     ["work verb under the pointer", "--text", "--panel-2", 7],
-    ["work done chip", "--muted", "--panel", 4.5],
-    ["work running chip", "--accent", "--panel", 4.5],
-    ["work failed chip", "--bad", "--panel", 4.5],
-    ["work cancelled chip", "--warn", "--panel", 4.5],
+    ["line over the steps", "--muted", "--panel", 4.5],
+    ["line over steps on the user's machine", "--warn", "--panel", 4.5],
     ["work narration", "--text", "--panel", 7],
     ["answer text", "--text", "--panel", 7],
-    ["answer footer meta", "--muted", "--panel", 4.5],
+    ["answer buttons", "--muted", "--panel", 4.5],
     ["code block header", "--muted", "--well", 4.5],
     ["code block text", "--text", "--well", 7],
     ["file view path", "--text", "--panel", 7],
@@ -400,11 +398,9 @@ test("WEB-32b readability: work rows, chips, answer, code header, file view and 
   for (const [selector, color] of [
     [".work-row__verb", ""],
     [".work-row--narration", ""],
-    [".work-chip", "var(--muted)"],
-    [".work-chip--running", "var(--accent)"],
-    [".work-chip--failed", "var(--bad)"],
-    [".work-chip--cancelled", "var(--warn)"],
-    [".answer-footer", "var(--muted)"],
+    [".work__header", "var(--muted)"],
+    [".work__title--warn", "var(--warn)"],
+    [".answer-footer .button", "var(--muted)"],
     [".answer__failure strong", "color-mix(in srgb, var(--bad) 86%, var(--text))"],
     [".code-block__bar", "var(--muted)"],
     [".file-view__path", "var(--text)"],
