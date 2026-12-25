@@ -8,17 +8,47 @@ import (
 	"github.com/SniksaX/Konsolai/internal/trace"
 )
 
-// Agents configures read-only scout agents (v0.8). Scouts are on by default.
-// With Enabled false no scout tool is offered and the endpoint limiter stays
-// off, so a turn behaves exactly as in v0.7.5.
+// Agents configures read-only scout agents (v0.8), which users know as
+// sub-agents. A turn without them has no scout tool and no endpoint limiter, so
+// it behaves exactly as in v0.7.5.
 type Agents struct {
-	Enabled     bool   `yaml:"enabled"`
+	Mode        string `yaml:"mode"`
+	modeSet     bool   // Mode is from agents.mode, not the default or agents.enabled
 	MaxPerTurn  int    `yaml:"max_per_turn"`
 	Depth       int    `yaml:"depth"`
 	Model       string `yaml:"model"`
 	TokenBudget int    `yaml:"token_budget"`
 	MaxParallel int    `yaml:"max_parallel"`
 }
+
+// The values of agents.mode. AgentsAuto offers scouts only in a project that is
+// too big for one model.
+const (
+	AgentsAuto = "auto"
+	AgentsOn   = "on"
+	AgentsOff  = "off"
+)
+
+// ParseAgentsMode reads a value of agents.mode.
+func ParseAgentsMode(s string) (string, bool) {
+	switch v := strings.ToLower(strings.TrimSpace(s)); v {
+	case AgentsAuto, AgentsOn, AgentsOff:
+		return v, true
+	}
+	return "", false
+}
+
+// oldAgentsEnabled is the key before agents.mode. A file may still set it, and
+// agents.mode wins when it is set too.
+var oldAgentsEnabled = kb("agents.enabled", "", true, func(c *Config, v bool) {
+	if c.Agents.modeSet {
+		return
+	}
+	c.Agents.Mode = AgentsOff
+	if v {
+		c.Agents.Mode = AgentsOn
+	}
+}, nil)
 
 // Scout defaults. They are proposals until measured on a real model server
 // (docs/performance.md).
@@ -88,8 +118,13 @@ func ParallelDefaultFor(endpoint string) int {
 	return DefaultParallelLocal
 }
 
-// AgentsOn reports whether scouts are enabled.
-func (c Config) AgentsOn() bool { return c.Agents.Enabled }
+// AgentsMode is agents.mode, auto when unset.
+func (c Config) AgentsMode() string {
+	if mode, ok := ParseAgentsMode(c.Agents.Mode); ok {
+		return mode
+	}
+	return AgentsAuto
+}
 
 // AgentsMaxPerTurn is how many scouts one turn may start.
 func (c Config) AgentsMaxPerTurn() int {
@@ -166,7 +201,7 @@ func (c Config) ScoutModelError(name string) error {
 	if ok && strings.EqualFold(URLHost(main.Endpoint), URLHost(m.Endpoint)) {
 		return nil
 	}
-	return fmt.Errorf("config: agents.model %q is on %s; a scout model must share the main model's host or be a loopback or private host", name, URLHost(m.Endpoint))
+	return fmt.Errorf("config: agents.model %q is on %s; a sub-agent model must share the main model's host or be a loopback or private host", name, URLHost(m.Endpoint))
 }
 
 // RemoteCallPolicyNoPrompt is the remote gate of a scout. A child never asks
@@ -198,7 +233,7 @@ func (c Config) remoteCallErrorNoPrompt(role, model string) error {
 		return newRemoteRefusal("config: privacy.session_token_cap reached (%d > %d remote tokens); remote calls are stopped", tokens, cap)
 	}
 	if !agreed {
-		return newRemoteRefusal("config: a scout never asks the remote question; model %q (%s) is refused until remote use of that host is confirmed for this process", model, host)
+		return newRemoteRefusal("config: a sub-agent never asks the remote question; model %q (%s) is refused until remote use of that host is confirmed for this process", model, host)
 	}
 	return nil
 }
