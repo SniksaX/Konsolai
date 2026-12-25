@@ -447,6 +447,15 @@ kbd.kbd {
   gap: 8px 12px;
 }
 
+/* "Open in a folder" looks like a button of the header, not like a choice. */
+.topbar__open .menu-button__button:not(:disabled) {
+  color: var(--text);
+}
+
+.topbar__open .menu-button__arrow {
+  display: none;
+}
+
 .tabs {
   display: inline-flex;
   align-items: center;
