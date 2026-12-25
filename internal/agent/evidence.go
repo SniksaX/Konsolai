@@ -140,10 +140,25 @@ func (cfg Config) noteRun(ctx context.Context, state *runState, action tools.Act
 			}
 		}
 	}
+	if r.IsError && exit > 0 && !r.Dropped {
+		state.noteFailed(run)
+	}
 	state.runs = append(state.runs, run)
 	if len(state.runs) > maxRuns {
 		state.runs = state.runs[len(state.runs)-maxRuns:]
 	}
+}
+
+// proofKey stands for the same command in the same folder.
+func proofKey(r commandRun) string { return r.run.Folder + "\x00" + strings.TrimSpace(r.cmd) }
+
+// noteFailed remembers for the whole turn that a command failed. A timeout or a
+// result that was thrown away is no failure of what it tests.
+func (s *runState) noteFailed(r commandRun) {
+	if s.failedRuns == nil {
+		s.failedRuns = map[string]bool{}
+	}
+	s.failedRuns[proofKey(r)] = true
 }
 
 // missedChanges reports a command of a try-first turn that ran without some of
