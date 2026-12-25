@@ -43,15 +43,6 @@
   text-wrap: balance;
 }
 
-/* The switch between a code session and a chat. */
-.home__kinds {
-  align-self: center;
-}
-
-.home__kinds .tab {
-  padding: 0 12px;
-}
-
 .home__box {
   min-width: 0;
 }
@@ -67,6 +58,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 8px;
+}
+
+.home__starters--hidden {
+  visibility: hidden;
 }
 
 .home-starter {
