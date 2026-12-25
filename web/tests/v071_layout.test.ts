@@ -89,15 +89,15 @@ test("v071 layout: the grids read the widths, and nothing resizes on a narrow wi
   assert.ok(side.includes(`.main__body--side {\n  grid-template-columns: minmax(0, 1fr) var(--layout-panel-w, ${panel});`), "the side column");
   assert.equal(app.includes("grid-template-columns: var(--layout-panel-w"), false);
   assert.doesNotMatch(app, /\.shell[^{]*\{[^}]*--layout-panel-w/, "the shell has no third column");
-  // Each handle sits on the edge of its column (the panel ends 8px before the window).
+  // Each handle sits on the edge of its column (the line of the panel is inside main).
   assert.ok(app.includes(`left: calc(var(--layout-sidebar-w, ${sidebar}) - 4px);`), "the sidebar handle");
-  assert.ok(app.includes(`right: calc(var(--layout-panel-w, ${panel}) + 4px);`), "the side column handle");
+  assert.ok(app.includes(`right: calc(var(--layout-panel-w, ${panel}) - 4px);`), "the side column handle");
   assert.match(app, /\.main \{[^}]*margin: 8px 8px 8px 0;/);
   // At 900px and below no handle shows; the column stands under the page, and
   // only an open file covers it.
   assert.match(app, /@media \(max-width: 900px\) \{[^@]*\.resize-handle \{\s*display: none;/);
   assert.match(side, /@media \(max-width: 900px\) \{\s*\.main__body--side \{\s*display: block;\s*overflow-y: auto;/);
-  assert.match(side, /\.right-panel--file \{\s*position: fixed;\s*inset: 0 0 0 auto;\s*z-index: 50;\s*width: min\(420px, 100vw\);/);
+  assert.match(side, /\.right-panel--file \{\s*position: absolute;\s*inset: 0 0 0 auto;\s*z-index: 15;\s*width: min\(420px, 100%\);/);
 });
 
 test("v071 layout: the chat column shrinks with the main column when the panels widen", async () => {
