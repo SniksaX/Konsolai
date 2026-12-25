@@ -243,20 +243,30 @@ test("every expected card renders from its recorded state", () => {
         assert.ok(index >= 0, `${fixture.scenario}: no plan state was replayed`);
         const plan = states[index]?.plan;
         const html = renderChat(states[index] as LiveState);
-        assert.ok(includesText(html, plan?.summary ?? ""), `${fixture.scenario}: the plan card is missing its summary`);
+        // The heading says "Plan", so the "plan: " in front of the summary is left out.
+        assert.ok(html.includes('<section class="plan"'), `${fixture.scenario}: no plan in the chat`);
+        const facts = [(plan?.summary ?? "").replace(/^plan:\s*/i, ""), ...(plan?.steps ?? []), ...(plan?.files ?? []), ...(plan?.commands ?? []), ...(plan?.mcp_tools ?? [])];
+        for (const fact of facts) {
+          assert.ok(includesText(html, fact), `${fixture.scenario}: the plan is missing ${fact}`);
+        }
       } else if (card.startsWith("question:")) {
         const kind = card.slice("question:".length);
         const index = states.findIndex((state) => state.question !== null && state.question.kind === kind);
         assert.ok(index >= 0, `${fixture.scenario}: no ${kind} question state was replayed`);
         const question = states[index]?.question;
         const html = renderChat(states[index] as LiveState);
+        // The plan stands above its question, so the card asks with its own words.
+        const asksPlan = kind === "plan_approval";
         assert.ok(
-          includesText(html, (question?.title ?? "").trim()),
+          includesText(html, asksPlan ? "Run this plan?" : (question?.title ?? "").trim()),
           `${fixture.scenario}: the ${kind} card is missing its title`,
         );
-        for (const choice of question?.choices ?? []) {
-          assert.ok(includesText(html, choice.label), `${fixture.scenario}: the ${kind} card misses choice ${choice.label}`);
-        }
+        const words: Partial<Record<string, string>> = asksPlan ? { approve: "Run plan", approve_all: "Run it and ask less", reject: "Reject", quit: "Stop" } : {};
+        const shown = /<div class="question-actions">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+        const labels = [...shown.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1] ?? "");
+        const offered = (question?.choices ?? []).map((choice) => words[choice.decision] ?? escapeHtml(choice.label));
+        assert.ok(offered.length > 0, `${fixture.scenario}: the ${kind} question offers nothing`);
+        assert.deepEqual([...labels].sort(), [...offered].sort(), `${fixture.scenario}: the ${kind} card has other choices`);
       } else if (card.startsWith("tool:")) {
         const name = card.slice("tool:".length);
         const index = states.findIndex((state) => state.activity.some((item) => item.tool === name));
