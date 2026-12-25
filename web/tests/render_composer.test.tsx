@@ -63,7 +63,7 @@ function folder(more: Partial<NonNullable<Props["folder"]>> = {}): NonNullable<P
 
 test("the box after a turn: flow, effort, context, model, Send, and no native select", () => {
   const html = render({ context: { used: 7_800, window: 128_000 } });
-  assert.deepEqual(row(html), ["Add a picture", "How it works: Try first", "Effort: Medium effort", "6 percent of the context is used", "Model: deepseek-flash", "Send"]);
+  assert.deepEqual(row(html), ["Add a picture", "How it works: Try first", "Effort: Medium effort", "6 percent of the context is used", "Model: deepseek-flash, remote", "Send"]);
   assert.match(html, /placeholder="Ask a follow-up"/);
   assert.match(html, />6%</);
   assert.doesNotMatch(html, /<select|composer-line|status-dot|style=/);
@@ -148,10 +148,32 @@ test("the effort menu and the model menu say what each choice means", () => {
 
 test("a model that is not up has a dot in the button, and its name says so", () => {
   const html = render({ chosen: "local" });
-  assert.match(html, /aria-label="Model: qwen3-coder-30b, offline"/);
+  assert.match(html, /aria-label="Model: qwen3-coder-30b, this machine, offline"/);
   assert.match(html, /status-dot status-dot--offline/);
   assert.doesNotMatch(render(), /status-dot/);
   assert.match(render({ models: [] }), /aria-label="Model: No model"[^>]*disabled=""/);
+});
+
+test("the box says next to the name where the model runs", () => {
+  assert.match(render(), /menu-button__text">deepseek-flash<\/span><span class="menu-button__tail">remote</);
+  assert.match(render({ chosen: "local" }), /menu-button__text">qwen3-coder-30b<\/span><span class="menu-button__tail">this machine</);
+});
+
+test("a chosen model that is gone stops the box; only the user takes another one", () => {
+  const models: ModelInfo[] = [{ name: "main", entry: "big", model: "deepseek-flash", remote: true, status: "up" }];
+  const picked: string[] = [];
+  const sent: string[] = [];
+  const more: Partial<Props> = { models, chosen: "entry:old", initialText: "hello", onChoose: (model) => picked.push(model), onSend: (_text, model) => sent.push(model) };
+  const html = render(more);
+  assert.match(html, /menu-button__button--warn[^>]*aria-label="Model: old, not in the settings"/);
+  assert.match(html, /old is not in the settings any more/);
+  assert.match(html, /<button[^>]*aria-label="Send"[^>]*disabled=""/);
+  probe(Composer, props(more), (all) => {
+    call(all.find((element) => element.type === "button" && element.props["children"] !== undefined && String(element.props["children"]).startsWith("Use ")), "onClick");
+  });
+  assert.deepEqual(picked, ["entry:big"]);
+  probe(Composer, props({ ...more, chosen: "entry:big" }), (all) => call(sendOf(all), "onClick"));
+  assert.deepEqual(sent, ["entry:big"], "the entry goes to the server, not the label");
 });
 
 test("the menus change the flow, the questions, the effort and the model", () => {
@@ -169,7 +191,7 @@ test("the menus change the flow, the questions, the effort and the model", () =>
     );
   pick("How it works", "plan_first");
   pick("Effort", "max");
-  assert.match(pick("Model", "local"), /aria-label="Model: qwen3-coder-30b, offline"/);
+  assert.match(pick("Model", "local"), /aria-label="Model: qwen3-coder-30b, this machine, offline"/);
   assert.deepEqual(asked, ["plan_first", "max", "local"]);
   pick("How it works", "plan_first", { flowSaving: true });
   assert.equal(asked.length, 3, "one save at a time");
@@ -262,7 +284,7 @@ test("Send gives the text and the model, and empties the box; an empty box sends
 
 test("the box of a chat: no folder, no flow, no questions, no files", () => {
   const html = render({ chat: true, placeholder: "Ask anything. No folder needed." });
-  assert.deepEqual(row(html), ["Add a picture", "Effort: Medium effort", "Model: deepseek-flash", "Send"]);
+  assert.deepEqual(row(html), ["Add a picture", "Effort: Medium effort", "Model: deepseek-flash, remote", "Send"]);
   assert.match(html, /placeholder="Ask anything\. No folder needed\."/);
   assert.doesNotMatch(html, /@ for files/);
   // Without the flow of an older server the box would ask about ordinary questions.
