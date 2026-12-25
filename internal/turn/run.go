@@ -102,6 +102,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.escalated = false
 	r.remoteYes = req.Yes
+	r.agentsActive = r.agentsMode(req) == config.AgentsOn // auto decides when the turn needs tools
 	r.lastReason, r.lastOutcome, r.lastStart = "", "", nil
 	if req.StartApp {
 		return r.runStartApp(ctx, req, cwd)
@@ -738,7 +739,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			return next, ok
 		}
 	}
-	offer := r.Profile.AgentsOn() && plan.agents && client.ContextWindow() >= minScoutWindow
+	why, offer := r.offerScouts(ctx, client, req, plan, sessionID, cwd, root)
 	for attempt := 0; attempt < 2; attempt++ {
 		var box *staging.Box
 		tryFirst, planWhy := r.tryFirst(req, dec, confirmer)
@@ -819,8 +820,8 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				reg = reg.Add(extra...)
 			}
 		}
-		// v0.8 scouts: one scout turn per request, offered only while
-		// agents.enabled is true. A scout gets the parent's guard, files, web
+		// v0.8 scouts: one scout turn per request, when the turn offers them
+		// (offerScouts). A scout gets the parent's guard, files, web
 		// cache and tool options, and only the MCP tools this turn already
 		// passed through the parent's gates.
 		if scouts == nil && offer {
@@ -830,7 +831,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
-			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			base.Budget, base.Effort, base.Why = plan.agentBudget, plan.preset, why
 			scouts = r.beginScouts(ctx, client, base, mem, sessionID)
 		}
 		// Group 4: the non-blocking task board runs alongside the legacy scout
@@ -843,7 +844,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 				MaxSteps: r.Profile.MaxStepsFor("lookup"), Temperature: r.Profile.TemperatureFor("lookup"),
 				ModelCall: modelCallEvent, CallTrace: r.agentCallTrace(ctx), Waiting: waiting,
 			}, r.servingModel(ctx, client, "main"))
-			base.Budget, base.Effort = plan.agentBudget, plan.preset
+			base.Budget, base.Effort, base.Why = plan.agentBudget, plan.preset, why
 			board = r.beginTaskBoard(ctx, base, mem, sessionID)
 		}
 		if board != nil {
