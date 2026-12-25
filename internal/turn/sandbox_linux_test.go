@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
+	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
@@ -142,6 +143,16 @@ type boxTurn struct {
 	res    Result
 }
 
+// setFlow sets the flow as the config file does.
+func setFlow(t *testing.T, c *config.Config, flow string) {
+	t.Helper()
+	k, ok := config.KeyByPath("agent.flow")
+	if !ok {
+		t.Fatal("no key agent.flow")
+	}
+	k.SetStr(c, flow)
+}
+
 func newBoxTurn(t *testing.T, e sandbox.Engine) *boxTurn {
 	t.Helper()
 	home := t.TempDir()
@@ -204,7 +215,9 @@ func (b *boxTurn) run(calls ...llm.Message) {
 	}
 	r.Mem = memory.NewGuardService(svc, nil)
 	r.Sandbox, r.Sink = b.engine, b.sink
-	r.Profile.Agent.Flow = b.flow
+	if b.flow != "" {
+		setFlow(b.t, &r.Profile, b.flow)
+	}
 	if b.setup != nil {
 		b.setup(r)
 	}
