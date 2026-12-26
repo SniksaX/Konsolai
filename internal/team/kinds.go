@@ -57,18 +57,17 @@ func reachOf(name string, settings map[string]Reach) Reach {
 	return Reach{Kind: Acts, Stranger: true}
 }
 
-// allThree reports tools with which one agent could send private data away because
-// a stranger's text told it to. No question can make that safe: the user would read
-// a text that the stranger helped to write.
-func allThree(names []string, settings map[string]Reach) bool {
-	var private, stranger, acts bool
+// bothSides reports tools that show private data and tools that read what strangers
+// write in one hand. A stranger's text could then ask for that data, and the address
+// of the next page is a way out. No question can make that safe.
+func bothSides(names []string, settings map[string]Reach) bool {
+	var private, stranger bool
 	for _, n := range names {
 		r := reachOf(n, settings)
 		private = private || r.Private
 		stranger = stranger || r.Stranger && r.Kind == Reads
-		acts = acts || r.Kind == Acts
 	}
-	return private && stranger && acts
+	return private && stranger
 }
 
 // fileTools take a "path" and could read or write outside the copy: read_file
@@ -129,6 +128,26 @@ func (t actTool) Prepare(raw string) (tools.Action, error) {
 		return nil, err
 	}
 	return act{Action: a, tool: t, raw: raw}, nil
+}
+
+// wayOut keeps the shell of a member that read a stranger's text in the sandbox: a
+// command with network, or outside the sandbox, is a way out like any other.
+type wayOut struct {
+	tools.Tool
+	mayNot func() string
+}
+
+func (w wayOut) Prepare(raw string) (tools.Action, error) {
+	a, err := w.Tool.Prepare(raw)
+	if err != nil {
+		return nil, err
+	}
+	if o, ok := a.(interface{ Access() interaction.Access }); ok && (o.Access().Network || o.Access().Host) {
+		if why := w.mayNot(); why != "" {
+			return nil, fmt.Errorf("run_shell: refused: %s. In the sandbox and without network it works", why)
+		}
+	}
+	return a, nil
 }
 
 // act is one such call. The agent loop asks about what leaves the sandbox through
