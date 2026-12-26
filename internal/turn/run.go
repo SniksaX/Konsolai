@@ -18,6 +18,7 @@ import (
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/intent"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/rag"
@@ -49,6 +50,7 @@ func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
 			r.Profile = snap
 		}
 	}
+	limits.Shared().SetMax(r.Profile.MemoryLimit())
 	if r.Sink != nil {
 		started := event.TurnStarted{}
 		if req.Model != "" {
@@ -251,6 +253,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		return Result{ExitCode: 1}
 	}
 	defer closeConf()
+	defer func() { r.asked.end(memory.NewRecorder(mem, cmp.Or(req.SessionID, req.ResumeSession), cwd)) }()
 
 	var cands []ResumeCandidate
 	root, inRepo := "", false
@@ -469,6 +472,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	stopHeartbeat := startSessionHeartbeat(context.WithoutCancel(ctx), mem, sessionID)
 	defer stopHeartbeat()
 	rec := memory.NewRecorder(mem, sessionID, cwd)
+	r.asked.to(rec)
 	trace := r.beginTrajectory(sessionID)
 	if trace != nil {
 		trace.window = r.LastWindow
@@ -800,6 +804,7 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 			Scratch:             scratch,
 			Box:                 box,
 			StartApps:           starts,
+			SessionID:           sessionID,
 		}
 		if reg == nil {
 			reg = tools.NewRegistry(sg, toolOut, lister, memory.NewWebCache(mem), memory.NewFactStore(mem, r.Profile.Name, projectID, sessionID), opts)
