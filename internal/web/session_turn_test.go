@@ -24,7 +24,7 @@ import (
 )
 
 // startSessionServer wires the real handler to a session service and a
-// scripted start function, then exchanges the token for the cookie.
+// scripted start function, then uses the link for a key.
 func startSessionServer(t *testing.T, svc session.Service, start web.StartTurn) *approvalServer {
 	t.Helper()
 	srv, err := web.New(web.Options{
