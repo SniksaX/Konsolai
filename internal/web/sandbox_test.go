@@ -22,9 +22,12 @@ import (
 // TestQuestionFrameAndReloadAgree: a page that reloads sees the same question
 // as the one that got the frame.
 func TestQuestionFrameAndReloadAgree(t *testing.T) {
+	groups := interaction.KeepFilesQuestion("keep?", "Makefile", []string{"(project root) (1 file)"})
+	groups.Matters, groups.Diff = []interaction.ReviewFile{{Path: "Makefile", Kind: "new", Matters: "can run code later"}}, "diff --git a/Makefile b/Makefile\n"
 	for _, q := range []interaction.Question{
 		interaction.HostCommandQuestion("this command gets the network", "curl example.test"),
 		interaction.KeepFilesQuestion("keep?", "dist/a.js", []string{"dist (1 file)", "docs (2 files)"}),
+		groups,
 		interaction.ReviewQuestion("keep?", "check", "diff --git a/a b/a\n", []interaction.Choice{interaction.ChoiceApprove, interaction.ChoiceChange, interaction.ChoiceReject}),
 	} {
 		lt := &liveTurn{id: "t", cancelC: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
@@ -60,6 +63,9 @@ func TestQuestionFrameAndReloadAgree(t *testing.T) {
 		}
 		if got, _ := reloaded["diff"].(string); got != q.Diff {
 			t.Errorf("%s: diff %q", q.Kind, got)
+		}
+		if got := fmt.Sprint(reloaded["matters"]); strings.Contains(got, "can run code later") != (len(q.Matters) > 0) {
+			t.Errorf("%s: matters %v", q.Kind, got)
 		}
 		close(lt.cancelC)
 		<-done
