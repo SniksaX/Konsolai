@@ -139,6 +139,7 @@
 - Web page: the view of a finished sub-agent no longer shows the open question of the chat with buttons that do nothing, and it shows the task without the notes about the machine.
 - Web page: the question about a remote model names the host under "What leaves this machine".
 - A command on the machine or an app could start a program before its memory priority was set, and that program then kept the normal one. The priority is now set before the command starts.
+- Without systemd, a program that took memory quickly could go far past the memory limit on a busy computer, because Konsolai looked through all programs each time. It now follows the ones that it started, and looks through all of them twice a second.
 - The model said that it had started your app while the app still waited for your yes to the changes, and that an app runs which had not answered yet. It is now told what is true, so that the answer can say it.
 - The model is told to give a command that may hang, such as an endless loop that it wants to reproduce, 20 seconds. The general limits are the same.
 - `eval/fetch-corpus.sh` works only on the corpus, also when Git's own variables, such as `GIT_DIR`, are set. Before, it could change another repository.
