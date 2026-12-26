@@ -559,11 +559,11 @@ func (l *layer) start(ctx context.Context, c Command) (Outcome, error) {
 	if l.probe {
 		err = cmd.Start()
 	} else {
-		job, err = l.e.limits.Start(cmd, limits.Sandboxed)
+		job, err = l.e.limits.Start(ctx, cmd, limits.Sandboxed)
 	}
 	var noRoom *limits.NoRoom
 	switch {
-	case errors.As(err, &noRoom):
+	case errors.As(err, &noRoom), errors.Is(err, context.Canceled):
 		return Outcome{}, err
 	case err != nil:
 		return Outcome{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
