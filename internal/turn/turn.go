@@ -264,6 +264,8 @@ type Request struct {
 	// StartDev is with StartApp the id of an app whose dev version is asked about
 	// instead.
 	StartDev string
+	// Team lets a team do the work instead of one agent, or is nil.
+	Team *TeamRun
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
