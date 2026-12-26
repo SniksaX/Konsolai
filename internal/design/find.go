@@ -3,7 +3,6 @@ package design
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -32,31 +31,19 @@ type Clue struct {
 	Column int    `json:"column,omitempty"`
 	File   string `json:"file,omitempty"`
 	Tag    *int   `json:"tag,omitempty"`
-	// How is react, script or html.
-	How string `json:"how"`
 	// Outer says that the clue is about an element around the picked one.
 	Outer bool `json:"outer,omitempty"`
 }
-
-// Place is a line in a file of the project.
-type Place struct {
-	File  string `json:"file"`
-	Line  int    `json:"line"`
-	Code  string `json:"code"`
-	How   string `json:"how"`
-	Outer bool   `json:"outer,omitempty"`
-}
-
-// ErrNoPlace says that no clue led to a file of the project.
-var ErrNoPlace = errors.New("the element does not say where it comes from")
 
 const (
 	mostClues  = 60
 	mostScript = 20 << 20
 )
 
-// Find follows the clues to the first place in the project.
-func (v *View) Find(ctx context.Context, p Pick) (Place, error) {
+// Find follows the clues to the first line in the project, and returns what the
+// user sees and what can go with a message. Without a line it has no File.
+func (v *View) Find(ctx context.Context, p Pick) Picked {
+	out := Picked{Element: p.Tag, Text: p.Text, Selector: p.Selector, Components: p.Components}
 	for _, c := range p.Clues[:min(len(p.Clues), mostClues)] {
 		var file string
 		line := c.Line
@@ -65,7 +52,7 @@ func (v *View) Find(ctx context.Context, p Pick) (Place, error) {
 		case c.Tag != nil:
 			file, line, ok = v.findTag(c)
 		case c.File != "":
-			file, ok = v.inProject(c.File)
+			file, ok = v.files.path(c.File)
 		default:
 			file, line, ok = v.findScript(ctx, c)
 		}
@@ -76,40 +63,11 @@ func (v *View) Find(ctx context.Context, p Pick) (Place, error) {
 		if !ok {
 			continue
 		}
-		short, _ := filepath.Rel(v.root, file)
-		return Place{File: filepath.ToSlash(short), Line: line, Code: code, How: c.How, Outer: c.Outer}, nil
+		short, _ := filepath.Rel(v.files.Root, file)
+		out.File, out.Line, out.Code, out.Around = filepath.ToSlash(short), line, code, c.Outer
+		break
 	}
-	return Place{}, ErrNoPlace
-}
-
-// inProject is the real path of a file below the project. Installed packages
-// are not the project's own.
-func (v *View) inProject(name string) (string, bool) {
-	real, err := filepath.EvalSymlinks(filepath.FromSlash(name))
-	if err != nil || !filepath.IsAbs(real) {
-		return "", false
-	}
-	short, err := filepath.Rel(v.root, real)
-	if err != nil || !filepath.IsLocal(short) {
-		return "", false
-	}
-	for _, part := range strings.Split(filepath.ToSlash(short), "/") {
-		if part == "node_modules" || strings.HasPrefix(part, ".") && part != "." {
-			return "", false
-		}
-	}
-	info, err := os.Stat(real)
-	return real, err == nil && info.Mode().IsRegular()
-}
-
-func lineOf(file string, line int) (string, bool) {
-	b, err := os.ReadFile(file)
-	lines := bytes.Split(b, []byte("\n"))
-	if err != nil || line < 1 || line > len(lines) {
-		return "", false
-	}
-	code := []rune(strings.TrimSpace(string(lines[line-1])))
-	return string(code[:min(len(code), 200)]), true
+	return out.clean()
 }
 
 // urlFiles are the files that the app can have served for a path.
@@ -140,7 +98,7 @@ func (v *View) findTag(c Clue) (file string, line int, ok bool) {
 	want := tags[*c.Tag]
 	// An app of one page serves its index for every path.
 	for _, name := range append(v.urlFiles(u.Path), filepath.Join(v.folder, "index.html")) {
-		file, ok := v.inProject(name)
+		file, ok := v.files.path(name)
 		if !ok {
 			continue
 		}
@@ -188,14 +146,14 @@ func (v *View) findScript(ctx context.Context, c Clue) (file string, line int, o
 			source = path.Join(path.Dir(u.Path), source)
 		}
 		for _, name := range append(v.urlFiles(source), source) {
-			if file, ok := v.inProject(name); ok {
+			if file, ok := v.files.path(name); ok {
 				return file, p.line, true
 			}
 		}
 		return "", 0, false
 	}
 	for _, name := range v.urlFiles(u.Path) {
-		if file, ok := v.inProject(name); ok {
+		if file, ok := v.files.path(name); ok {
 			if b, err := os.ReadFile(file); err == nil && bytes.Equal(b, script) {
 				return file, c.Line, true
 			}
