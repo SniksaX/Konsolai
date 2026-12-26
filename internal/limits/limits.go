@@ -33,8 +33,13 @@ const (
 const (
 	// defaultReserve stays free for the user's other programs.
 	defaultReserve = 2 << 30
-	// leastRoom is what a command must get, or it does not start.
+	// leastRoom is what is left for a command at least with the normal limit.
+	// With less the computer is low on memory: then commands run one at a time,
+	// each with smallRoom, and no app starts.
 	leastRoom = 256 << 20
+	smallRoom = 256 << 20
+	// leastFree is what must be free then, or nothing starts.
+	leastFree = 512 << 20
 	// LeastMax is the smallest limit that can be set.
 	LeastMax = 512 << 20
 )
@@ -47,6 +52,8 @@ type Options struct {
 	Reserve int64
 	// NoSystemd uses the way without systemd.
 	NoSystemd bool
+	// Free says how much memory is free. nil asks the kernel.
+	Free func() int64
 }
 
 // Shared is the group of this process. Everything that starts a command or an
@@ -69,6 +76,9 @@ type Stop struct {
 	After            time.Duration
 	// Scarce says that other programs left less than the usual limit.
 	Scarce bool
+	// Small says that the command had only smallRoom, because the computer is low
+	// on memory. That says little about its code.
+	Small bool
 }
 
 // shared says that others had a part of the memory that matters.
@@ -85,6 +95,9 @@ func (s *Stop) At() int64 {
 
 func (s *Stop) Error() string {
 	text := fmt.Sprintf("Stopped at %s of memory after %s", Size(s.At()), duration(s.After))
+	if s.Small {
+		return text + ". Your PC is low on memory, so a command gets no more now. " + closeSome
+	}
 	if s.shared() {
 		text += fmt.Sprintf(": together with the other commands and apps of Konsolai it reached the limit of %s", Size(s.Limit))
 	}
@@ -104,35 +117,56 @@ const NotStartedMeta = "not started: "
 
 func (s *Stop) Model() string {
 	const look = " Look for an endless loop or a list that keeps growing."
+	if s.Small {
+		return fmt.Sprintf("Stopped: this command used more than %s of memory. This PC is low on memory, so a command gets no more now. It can be normal for this command to need more, so do not change the code because of it. Tell the user that closing programs helps.", Size(s.Limit))
+	}
 	if s.shared() {
 		return fmt.Sprintf("Stopped: all commands and apps of Konsolai together used more than %s of memory, and this one used the most, %s. The same code can do it again.", Size(s.Limit), Size(s.Used)) + look
 	}
 	return fmt.Sprintf("Stopped: this command used more than %s of memory. The same code will do it again.", Size(s.Limit)) + look
 }
 
-// NoRoom says that too little memory is free to start a command.
+const closeSome = "Closing programs or browser tabs helps."
+
+// Waiting is what the user reads while a command waits for its turn.
+const Waiting = "waiting for another command: your PC is low on memory, so they run one at a time. " + closeSome
+
+// NoRoom says that too little memory is free to start a command or an app.
 type NoRoom struct {
-	// Room is what the command could have had.
-	Room int64
 	// Own says that Konsolai's own commands and apps use it. All is what they
 	// have, and Limit what they may have.
 	Own        bool
 	All, Limit int64
-	reserve    int64
+	// Free is what is free on a computer that is low on memory. App says that an
+	// app should start, and Busy that another command took the only place until
+	// the time was over.
+	Free      int64
+	App, Busy bool
 }
 
 func (n *NoRoom) Error() string {
-	if n.Own {
+	switch {
+	case n.Own:
 		return fmt.Sprintf("Not started: the running commands and apps of Konsolai already use %s of the %s of memory that they may have. Stop the app or wait for the other command, then try again.", Size(n.All), Size(n.Limit))
+	case n.App:
+		return "Not started: your PC is low on memory, and an app needs more than is left. " + closeSome + " Then start it again."
+	case n.Busy:
+		return "Not started: your PC is low on memory, so commands run one at a time, and another one still runs. " + closeSome
 	}
-	return fmt.Sprintf("Not started: too little memory is free. Konsolai keeps %s for your other programs, which leaves %s for this. Close some programs or browser tabs, then try again.", Size(n.reserve), Size(n.Room))
+	return fmt.Sprintf("Not started: your PC is low on memory, only %s are free. %s", Size(n.Free), closeSome)
 }
 
 func (n *NoRoom) Model() string {
-	if n.Own {
+	const tell = " Do not try again now. Tell the user that closing programs helps."
+	switch {
+	case n.Own:
 		return fmt.Sprintf("Not started: the running commands and apps of Konsolai already use %s of the %s of memory that they may have. Do not try again now. Tell the user to stop the running app, or wait until the other command ended.", Size(n.All), Size(n.Limit))
+	case n.App:
+		return "Not started: this PC is low on memory, so no app starts now. This says nothing about the app." + tell
+	case n.Busy:
+		return "Not started: this PC is low on memory, so commands run one at a time, and another one still runs. This says nothing about the command. Tell the user that closing programs helps."
 	}
-	return "Not started: too little memory is free on this computer. This says nothing about the command. Do not try again now. Tell the user to close some programs."
+	return "Not started: this PC is low on memory. This says nothing about the command." + tell
 }
 
 // Size is a size for a text.
