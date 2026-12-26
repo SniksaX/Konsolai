@@ -279,3 +279,6 @@ func stripTags(s string) string {
 func collapseSpace(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
+
+// PrivateHost reports a host in the user's own network, or one that nobody knows.
+func PrivateHost(host string) bool { return hostRestricted(host) }
