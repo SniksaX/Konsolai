@@ -37,6 +37,7 @@ import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
 import { PickCard } from "./PickCard";
+import type { PickLevels } from "./PickCard";
 import { PictureImage } from "./Pictures";
 import "../styles/composer.css";
 
@@ -173,6 +174,7 @@ export function Composer({
   takesPictures = true,
   initialPictures = [],
   picked = null,
+  pickLevels = null,
   onRemovePick,
 }: {
   readonly bootstrap: Bootstrap;
@@ -231,6 +233,8 @@ export function Composer({
   readonly initialPictures?: readonly Picture[];
   /** The element of the running app that goes with the next message. The page holds it. */
   readonly picked?: Picked | null;
+  /** What is around it, while the app is shown. */
+  readonly pickLevels?: PickLevels | null;
   readonly onRemovePick?: () => void;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
@@ -608,6 +612,7 @@ export function Composer({
         {picked !== null ? (
           <PickCard
             picked={picked}
+            levels={pickLevels}
             onRemove={() => {
               setPictureNote("");
               onRemovePick?.();
