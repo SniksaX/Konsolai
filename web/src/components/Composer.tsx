@@ -28,12 +28,15 @@ import type { AgentFlow } from "../home";
 import { IconClose, IconFile, IconFolder, IconPicture } from "../icons";
 import { applyMention, mentionAt, mentionFiles, readMentions } from "../mention";
 import type { MentionEntry, MentionList, MentionToken } from "../mention";
+import { PICK_TEXT_NEEDED } from "../pick";
+import type { Picked } from "../pick";
 import { MAX_PICTURES, PICTURE_TYPES, TEXT_NEEDED, TOO_MANY, pastesFiles, readPicture } from "../pictures";
 import type { Picture } from "../pictures";
 import type { ApprovalPolicy, Bootstrap, CommandInfo, ModelInfo } from "../types";
 import { SUB_AGENTS_MODES, subAgentsNote } from "../subAgents";
 import type { SubAgentsMode } from "../subAgents";
 import { MenuButton, MenuOptions, MenuSwitch } from "./Menu";
+import { PickCard } from "./PickCard";
 import { PictureImage } from "./Pictures";
 import "../styles/composer.css";
 
@@ -169,6 +172,8 @@ export function Composer({
   owner = "",
   takesPictures = true,
   initialPictures = [],
+  picked = null,
+  onRemovePick,
 }: {
   readonly bootstrap: Bootstrap;
   readonly models?: readonly ModelInfo[];
@@ -224,6 +229,9 @@ export function Composer({
   readonly takesPictures?: boolean;
   /** Testable initial pictures; the page always starts without any. */
   readonly initialPictures?: readonly Picture[];
+  /** The element of the running app that goes with the next message. The page holds it. */
+  readonly picked?: Picked | null;
+  readonly onRemovePick?: () => void;
 }): React.ReactElement {
   const listed = models ?? bootstrap.models;
   const displayModels = (Array.isArray(listed) ? listed : []).filter(
@@ -385,6 +393,14 @@ export function Composer({
         : mentionList.list.entries.filter((entry) => entry.path.startsWith(token.query));
   const mentionCapped = mentionEntries.length > 0 && mentionList !== null && mentionList.list.capped;
   const activeMention = mentionEntries.length > 0 ? Math.min(mentionIndex, mentionEntries.length - 1) : 0;
+  // The pick is there to write about, so the cursor goes to the text. Only Send
+  // sends it.
+  React.useEffect(() => {
+    if (picked !== null) {
+      setPictureNote("");
+      textareaRef.current?.focus();
+    }
+  }, [picked]);
   const pickMention = (entry: MentionEntry): void => {
     if (token === null) {
       return;
@@ -414,7 +430,7 @@ export function Composer({
       return;
     }
     if (trimmed.length === 0) {
-      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : "");
+      setPictureNote(shownPictures.length > 0 ? TEXT_NEEDED : picked !== null ? PICK_TEXT_NEEDED : "");
       textareaRef.current?.focus();
       return;
     }
@@ -588,6 +604,16 @@ export function Composer({
         ) : null}
         {mentionEntries.length > 0 ? (
           <MentionMenu entries={mentionEntries} active={activeMention} capped={mentionCapped} onPick={pickMention} />
+        ) : null}
+        {picked !== null ? (
+          <PickCard
+            picked={picked}
+            onRemove={() => {
+              setPictureNote("");
+              onRemovePick?.();
+              textareaRef.current?.focus();
+            }}
+          />
         ) : null}
         {shownPictures.length > 0 ? (
           <ul className="composer__pictures" aria-label="Pictures">
