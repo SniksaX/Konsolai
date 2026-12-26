@@ -204,18 +204,20 @@ test("the menus change the flow, the questions, the effort and the model", () =>
   assert.deepEqual(asked.slice(3), ["all_safe", "ask"]);
 });
 
-test("Sub-agents: one row below the flows, with Auto, On and Off", () => {
+test("Sub-agents: one row below the flows, with Auto, Offer always and Off", () => {
   const picked: string[] = [];
   const more = { subAgents: "auto", onSubAgentsChange: (mode: string) => picked.push(mode) } as Partial<Props>;
   const html = openMenu("How it works", more);
   assert.ok(html.indexOf("Plan first") < html.indexOf(">Sub-agents<") && html.indexOf(">Sub-agents<") < html.indexOf("Skip the ordinary questions"));
   assert.match(html, /role="group" aria-label="Sub-agents"/);
-  assert.match(html, /aria-checked="true"[^>]*>Auto<.*aria-checked="false"[^>]*>On<.*aria-checked="false"[^>]*>Off</);
+  assert.match(html, /aria-checked="true"[^>]*>Auto<.*aria-checked="false"[^>]*>Offer always<.*aria-checked="false"[^>]*>Off</);
   probe(Composer, props(more), (all) => {
     const row = (menuOf(all, "How it works")?.props["children"] as readonly AnyElement[])[0];
     call(row, "onPick", "off");
+    const choices = row?.props["choices"] as readonly { value: string; name: string }[];
+    call(row, "onPick", choices.find((choice) => choice.name === "Offer always")!.value);
   });
-  assert.deepEqual(picked, ["off"]);
+  assert.deepEqual(picked, ["off", "on"], "only the name changed, not the value");
   assert.match(openMenu("How it works", { ...more, effort: "low" }), /None with low effort\./);
   assert.doesNotMatch(openMenu("How it works"), /Sub-agents/, "an older server does not say the setting");
   assert.doesNotMatch(render({ ...more, chat: true }), /How it works|Sub-agents/);
