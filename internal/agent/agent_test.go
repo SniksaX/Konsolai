@@ -2567,8 +2567,8 @@ func TestExportDocUnknownContentRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rep.lastTool()
-	if !strings.Contains(got.Content, "invalid arguments for export_doc") {
-		t.Fatalf("want the model-facing invalid-arguments message, got %q", got.Content)
+	if !strings.Contains(got.Content, `export_doc has no argument "content"; it takes `) {
+		t.Fatalf("want the model-facing message about the argument, got %q", got.Content)
 	}
 }
 
