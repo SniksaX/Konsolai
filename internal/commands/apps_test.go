@@ -22,7 +22,7 @@ func TestAppsCommand(t *testing.T) {
 	if got, code := run(); code != 0 || !strings.Contains(got, "no app runs") {
 		t.Fatalf("without apps: %d %q", code, got)
 	}
-	if got, code := run("start"); code != 2 || !strings.Contains(got, "usage: /apps") {
+	if got, code := run("begin"); code != 2 || !strings.Contains(got, "usage: /apps") {
 		t.Fatalf("usage: %d %q", code, got)
 	}
 	env.Apps = apps.New()
@@ -40,8 +40,14 @@ func TestAppsCommand(t *testing.T) {
 		t.Fatalf("list: %d %q", code, got)
 	}
 	kids := reg.Lookup("apps").Tree(env)
-	if len(kids) != 1 || kids[0].Value != "stop" || len(kids[0].Next) != 2 {
+	if len(kids) != 2 || kids[0].Value != "stop" || len(kids[0].Next) != 2 || kids[1].Value != "start" || len(kids[1].Next) != 2 {
 		t.Errorf("completion %+v", kids)
+	}
+	if got, code := run("start"); code != 1 || !strings.Contains(got, "from the terminal") {
+		t.Fatalf("start without a terminal: %d %q", code, got)
+	}
+	if got, code := run("start", "nope"); code != 1 || !strings.Contains(got, "no app has this id") {
+		t.Fatalf("start a wrong id: %d %q", code, got)
 	}
 	if got, code := run("stop"); code != 0 || !strings.Contains(got, "echo up; exit 3") {
 		t.Fatalf("stop: %d %q", code, got)
