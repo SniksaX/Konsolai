@@ -172,6 +172,7 @@ func TestWithoutTheSecondNamespaceTheProbeRefuses(t *testing.T) {
 			root := filepath.Dir(e.home)
 			wrapper := filepath.Join(root, "bwrap-weak")
 			put(t, wrapper, `#!/bin/bash
+if [ "$1" = --args ]; then mapfile -d '' -u "$2" options; shift 2; set -- "${options[@]}" "$@"; fi
 args=()
 while [ $# -gt 0 ]; do case $1 in --unshare-user|--disable-userns) shift;; --cap-drop|--uid|--gid) shift 2;; --chdir) args+=(`+extra+` "$1"); shift;; *) args+=("$1"); shift;; esac; done
 exec `+e.tools.bwrap+` "${args[@]}"
