@@ -243,6 +243,10 @@ type Server struct {
 	// opened are the folders the user opened with POST /api/workspaces/open.
 	openedMu sync.Mutex
 	opened   openedWorkspaces
+
+	// useModels is what would have helped the failed last turn, by session.
+	useMu     sync.Mutex
+	useModels map[string]*turn.UseModel
 }
 
 // New builds a server. It never listens.
@@ -915,6 +919,9 @@ func (s *Server) sessionOne(w http.ResponseWriter, r *http.Request) {
 	}
 	if turn.HasHeld(sess.ID) {
 		detail["bring_back"] = true
+	}
+	if use := s.useModelOf(sess.ID); use != nil {
+		detail["use_model"] = use
 	}
 	if folder := sessionFolder(sess.CWD); folder != "" {
 		detail["folder"] = folder
