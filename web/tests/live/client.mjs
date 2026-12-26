@@ -10,7 +10,7 @@
 // and receive the pending plan question exactly once before finishing.
 //
 // The client source is real: web/src/api.ts is SSR-built by Vite here and this
-// script only shims window.location.origin/window.setTimeout/fetch(cookie).
+// script only shims window.location.origin/window.setTimeout/fetch(key).
 
 import { build } from "vite";
 import { pathToFileURL } from "node:url";
@@ -68,14 +68,16 @@ async function loadClient() {
   }
 }
 
-// exchangeToken performs the real first GET the page does: the token sets the
-// HttpOnly cookie every API/SSE request then carries.
+// exchangeToken swaps the token of the link for the key, as the page does. Every
+// API/SSE request then carries it.
 async function exchangeToken() {
-  const exchange = await fetch(`${base}/?token=${token}`, { redirect: "manual" });
-  const cookies = exchange.headers.getSetCookie();
-  check(exchange.status === 302, `token exchange status ${exchange.status}`);
-  check(cookies.length === 1, `token exchange returned ${cookies.length} cookies`);
-  return cookies[0].split(";")[0];
+  const exchange = await fetch(`${base}/api/key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(base).origin },
+    body: JSON.stringify({ token }),
+  });
+  check(exchange.status === 200 && exchange.headers.getSetCookie().length === 0, `sign in ${exchange.status}`);
+  return (await exchange.json()).key;
 }
 
 // activeTurnList reads the documented v0.8 multi-turn list:
@@ -162,7 +164,7 @@ function answerText(frames) {
 }
 
 async function main() {
-  const cookie = await exchangeToken();
+  const key = await exchangeToken();
   const { ApiClient } = await loadClient();
 
   // The page origin the browser would send on state-changing requests: the
@@ -174,7 +176,7 @@ async function main() {
     const url = typeof input === "string" ? new URL(input, base).toString() : input;
     const method = (init.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? {});
-    headers.set("Cookie", cookie);
+    headers.set("X-Konsolai-Key", key);
     if (method !== "GET" && method !== "HEAD") {
       headers.set("Origin", pageOrigin);
     }
