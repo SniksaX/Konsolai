@@ -27,6 +27,10 @@ func ModelErrorLine(endpoint string, err error, trace bool) string {
 		}
 		return line
 	}
+	var limit *llm.DayLimitError
+	if errors.As(err, &limit) {
+		return "konsolai: " + limit.Error() + ". Nothing was sent, and the work so far stays. Change it with /set model day_limit " + limit.Name + " <usd>|off."
+	}
 	if trace {
 		return "konsolai: " + err.Error()
 	}
@@ -40,7 +44,7 @@ func ModelErrorLine(endpoint string, err error, trace bool) string {
 		return "konsolai: the model's answer was cut off; try a narrower request."
 	}
 	if errors.Is(err, llm.ErrReasoningTruncated) {
-		return "konsolai: the model spent its whole output budget on reasoning before writing an answer; raise llm.thinking_max_tokens or set reasoning_effort to none."
+		return "konsolai: the model spent all its output on reasoning, also with more room and without thinking, and wrote no answer. The work so far stays. Send \"continue\" to go on, or raise llm.thinking_max_tokens."
 	}
 	var he *llm.HTTPError
 	if errors.As(err, &he) {
