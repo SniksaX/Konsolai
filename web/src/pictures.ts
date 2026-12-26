@@ -1,6 +1,7 @@
 // Pictures in messages: the limits, how a file becomes a picture that can be
 // sent, and the pictures of a stored message.
 
+import { apiFetch } from "./key.ts";
 import type { Attachment } from "./types.ts";
 
 export const MAX_PICTURES = 6;
@@ -147,11 +148,20 @@ export function storedPictures(sessionId: string, attachments: unknown): readonl
   });
 }
 
+/** pictureData is a stored picture as a data: URL. An <img> cannot send the key. */
+export async function pictureData(route: string): Promise<string> {
+  const response = await apiFetch(route);
+  if (!response.ok) {
+    throw new Error("The picture could not be read.");
+  }
+  return dataURL(await response.blob());
+}
+
 /** loadPictures reads stored pictures back, to send their message again. */
 export async function loadPictures(stored: readonly ShownPicture[]): Promise<readonly Picture[]> {
   return Promise.all(
     stored.map(async (picture) => {
-      const response = await fetch(picture.src, { credentials: "same-origin" });
+      const response = await apiFetch(picture.src);
       if (!response.ok) {
         throw new Error("The pictures of this message could not be read.");
       }
