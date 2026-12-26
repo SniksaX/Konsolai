@@ -1007,9 +1007,19 @@ kbd.kbd {
 
 .timeline__track {
   position: relative;
+  isolation: isolate;
   height: 24px;
   background: var(--panel-2);
   border-radius: 6px;
+}
+
+/* A mark can be 4 px wide: a click just beside it counts too. Behind the marks,
+   so it covers none of them. */
+.timeline__bar::after {
+  content: "";
+  position: absolute;
+  inset: -4px -6px;
+  z-index: -1;
 }
 
 .timeline__bar {
@@ -1038,6 +1048,11 @@ kbd.kbd {
 .timeline__bar--selected {
   z-index: 1;
   box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 4px var(--text);
+}
+
+/* It lies above the others, so its area would cover them. */
+.timeline__bar--selected::after {
+  content: none;
 }
 
 .event-list {
