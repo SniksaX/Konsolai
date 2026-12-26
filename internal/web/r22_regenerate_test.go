@@ -27,7 +27,7 @@ import (
 // The helpers r22Do/r22JSON/r22SeedSession are shared by the approval-mode and
 // active-turn files in this package.
 
-// r22Do sends one request through the real page browser (cookie jar; the
+// r22Do sends one request through the real page browser (its key; the
 // browser transport adds the loopback Origin to every non-GET request) and
 // returns the status, content type and body.
 func r22Do(t *testing.T, server *approvalServer, method, target string, body []byte) (int, string, []byte) {
