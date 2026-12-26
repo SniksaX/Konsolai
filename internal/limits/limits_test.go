@@ -36,6 +36,18 @@ func TestTexts(t *testing.T) {
 	}
 }
 
+// A look can find a little less than the limit. Every text names one size.
+func TestStopNamesOneSize(t *testing.T) {
+	alone := &Stop{Used: 79 << 20, All: 80 << 20, Limit: 80 << 20}
+	if at := Size(alone.At()); at != "80 MB" || !strings.HasPrefix(alone.Error(), "Stopped at "+at+" of memory") {
+		t.Errorf("at %s, but %q", at, alone.Error())
+	}
+	shared := &Stop{Used: 60 << 20, All: 100 << 20, Limit: 100 << 20}
+	if at := Size(shared.At()); at != "60 MB" || !strings.HasPrefix(shared.Error(), "Stopped at "+at+" of memory") {
+		t.Errorf("at %s, but %q", at, shared.Error())
+	}
+}
+
 func TestParseSize(t *testing.T) {
 	for text, want := range map[string]int64{"": 0, "auto": 0, "4GB": 4 << 30, " 4 gb ": 4 << 30, "4g": 4 << 30, "1.5GB": 3 << 29, "1500MB": 1500 << 20, "512MiB": 512 << 20} {
 		if got, err := ParseSize(text); err != nil || got != want {
