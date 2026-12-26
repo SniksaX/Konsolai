@@ -428,6 +428,10 @@ func classifyTurnError(captured string) string {
 	switch {
 	case strings.Contains(lower, "connection to the provider dropped"):
 		return reasonDropped
+	case strings.HasPrefix(lower, "konsolai: the daily limit of"):
+		return dayLimitReason(line)
+	case strings.Contains(lower, "all its output on reasoning"):
+		return "the model spent all its output on reasoning"
 	case strings.Contains(lower, "nothing was sent to"):
 		return reasonStayedHere
 	case strings.Contains(lower, "remote use declined"), strings.Contains(lower, "remote confirmation"),
@@ -455,6 +459,12 @@ func classifyTurnError(captured string) string {
 	case strings.Contains(lower, "session"), strings.Contains(lower, "sql"), strings.Contains(lower, "postgres"):
 		return "the session store failed"
 	}
+	return sanitizeReason(line)
+}
+
+// dayLimitReason keeps the first sentence, which has the numbers.
+func dayLimitReason(line string) string {
+	line, _, _ = strings.Cut(line, ". Nothing was sent")
 	return sanitizeReason(line)
 }
 
