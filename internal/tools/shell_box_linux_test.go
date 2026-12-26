@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/staging"
@@ -299,6 +300,29 @@ func TestCommandGivenToTheBox(t *testing.T) {
 }
 
 // A host check whose program is not a system program asks.
+func TestGitWithNetworkGetsTheSettingsAlone(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		real bool
+	}{
+		{"git fetch origin", true}, {"git push", true},
+		{"git fetch origin; cat .git/config", false}, {"git fetch https://example.org/x", false}, {"git fetch | cat", false}, {"make", false},
+	} {
+		l := &recordingLayer{}
+		box := staging.New(staging.Options{Open: func() (sandbox.Layer, error) { return l, nil }})
+		a, err := prepareIn(t, box, false, map[string]string{"cmd": tc.cmd, "needs": "network"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(l.ran) != 1 || (l.ran[0].Git != nil) != tc.real || strings.Contains(a.AccessQuestion(), interaction.RealGit) != tc.real {
+			t.Errorf("%s: %+v, question %q", tc.cmd, l.ran, a.AccessQuestion())
+		}
+	}
+}
+
 func TestHostCheckWithoutSystemProgramAsks(t *testing.T) {
 	defer func(f func(string) string) { systemTool = f }(systemTool)
 	systemTool = func(name string) string {
