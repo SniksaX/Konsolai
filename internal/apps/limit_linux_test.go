@@ -70,9 +70,9 @@ func TestAnAppEndsWithoutAReason(t *testing.T) {
 
 func TestNoRoomForAnApp(t *testing.T) {
 	m, root := newManager(t)
-	m.Limits = limits.New(limits.Options{NoSystemd: true, Reserve: 1 << 50})
+	m.Limits = limits.New(limits.Options{NoSystemd: true, Free: func() int64 { return 600 << 20 }})
 	var room *limits.NoRoom
-	if _, err := m.Start(context.Background(), spec(root, "sleep 60", 0)); !errors.As(err, &room) || len(m.List()) != 0 {
+	if _, err := m.Start(context.Background(), spec(root, "sleep 60", 0)); !errors.As(err, &room) || !room.App || len(m.List()) != 0 {
 		t.Errorf("%v, apps %+v", err, m.List())
 	}
 }
