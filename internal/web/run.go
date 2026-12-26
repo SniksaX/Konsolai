@@ -19,7 +19,8 @@ type RunOptions struct {
 }
 
 // Serve binds 127.0.0.1 on the requested port (0 picks a free one), prints the
-// token URL to out, opens the browser when possible and serves until ctx ends.
+// link to out, opens the browser when possible and serves until ctx ends. A link
+// works once: after that out gets the next one.
 func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", ro.Port))
 	if err != nil {
@@ -33,6 +34,12 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	ro.Options.Port = tcp.Port
 	// Nothing that the user started here outlives the server.
 	defer ro.Apps.Close(apps.StopGrace)
+	host := tcp.AddrPort().String()
+	if out != nil {
+		ro.Options.LinkUsed = func(token string) {
+			out("A browser is signed in. Another one needs this new link: " + link(host, token))
+		}
+	}
 	srv, err := New(ro.Options)
 	if err != nil {
 		return "", err
@@ -40,7 +47,7 @@ func Serve(ctx context.Context, ro RunOptions, out func(string)) (string, error)
 	// One startup cleanup for every entry point: close the sessions a dead
 	// process left active before the first request can read them.
 	srv.ReapDeadSessions(ctx)
-	url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", tcp.Port, srv.Token())
+	url := link(host, srv.Token())
 	if out != nil {
 		out(url)
 	}
