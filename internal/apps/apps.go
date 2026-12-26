@@ -13,10 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
@@ -55,10 +57,13 @@ type App struct {
 	Folder string `json:"folder"`
 	Port   int    `json:"port"`
 	// URL is set once the port answered.
-	URL       string    `json:"url"`
-	State     string    `json:"state"`
-	ExitCode  *int      `json:"exit_code"`
-	StartedAt time.Time `json:"started_at"`
+	URL      string `json:"url"`
+	State    string `json:"state"`
+	ExitCode *int   `json:"exit_code"`
+	// Reason says why Konsolai ended the app itself, at the memory limit.
+	Reason    string       `json:"reason,omitempty"`
+	Stop      *limits.Stop `json:"-"`
+	StartedAt time.Time    `json:"started_at"`
 }
 
 // Spec is one app to start.
@@ -76,9 +81,15 @@ type Spec struct {
 
 // Manager holds the apps of this process.
 type Manager struct {
+	// Limits keeps the memory of the apps in bounds. nil is the group of the
+	// process.
+	Limits *limits.Group
+
 	mu     sync.Mutex
 	apps   map[string]*process // by project
 	closed bool
+	// onLimit hears of an app that was stopped at the limit after its start.
+	onLimit func(App)
 	// startWait and latePoll are the constants; tests make them short.
 	startWait, latePoll time.Duration
 }
@@ -89,19 +100,33 @@ func New() *Manager {
 }
 
 type process struct {
+	spec Spec
 	cmd  *exec.Cmd
+	job  *limits.Job
 	out  ring
 	done chan struct{}
 
 	mu       sync.Mutex
 	info     App
 	stopping bool
+	// started says that the caller of Start knows the app, and onLimit is told
+	// when the limit stops it from then on.
+	started bool
+	onLimit func(App)
 }
 
 func (p *process) view() App {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.info
+}
+
+// StoppedText is what the user reads about an app that the limit stopped.
+func (a App) StoppedText() string {
+	if a.Reason == "" {
+		return ""
+	}
+	return "your app was " + strings.ToLower(a.Reason[:1]) + a.Reason[1:]
 }
 
 func (p *process) ended() bool {
@@ -128,7 +153,31 @@ func (m *Manager) Start(ctx context.Context, s Spec) (App, error) {
 		_ = m.Stop(p.view().ID)
 		return App{}, err
 	}
-	return p.view(), nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.started = true
+	return p.info, nil
+}
+
+// OnLimit sets who hears of an app that the memory limit stopped after its
+// start. It counts for the apps that start from now on.
+func (m *Manager) OnLimit(f func(App)) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onLimit = f
+}
+
+// Again returns what starts an app that ended once more. The caller asks the
+// user again.
+func (m *Manager) Again(id string) (Spec, bool) {
+	p := m.find(id)
+	if p == nil || !p.ended() {
+		return Spec{}, false
+	}
+	return p.spec, true
 }
 
 func (m *Manager) run(ctx context.Context, s Spec) (*process, error) {
@@ -155,7 +204,7 @@ func (m *Manager) run(ctx context.Context, s Spec) (*process, error) {
 		if s.Port > 0 && answers(s.Port) {
 			return nil, fmt.Errorf("port %d is already used by another program", s.Port)
 		}
-		p, err := start(s)
+		p, err := m.start(s)
 		if err != nil {
 			return nil, err
 		}
@@ -164,10 +213,10 @@ func (m *Manager) run(ctx context.Context, s Spec) (*process, error) {
 	}
 }
 
-func start(s Spec) (*process, error) {
+func (m *Manager) start(s Spec) (*process, error) {
 	var id [8]byte
 	_, _ = rand.Read(id[:])
-	p := &process{done: make(chan struct{}), info: App{
+	p := &process{spec: s, onLimit: m.onLimit, done: make(chan struct{}), info: App{
 		ID: hex.EncodeToString(id[:]), SessionID: s.SessionID, Project: s.Project, Name: filepath.Base(s.Project),
 		Command: redact.String(sandbox.Visible(s.Command)), Folder: s.Folder, Port: s.Port, State: Starting, StartedAt: time.Now().UTC().Truncate(time.Second),
 	}}
@@ -181,9 +230,15 @@ func start(s Spec) (*process, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = time.Second // for a child that keeps the output open
 	p.cmd = cmd
-	if err := cmd.Start(); err != nil {
+	group := m.Limits
+	if group == nil {
+		group = limits.Shared()
+	}
+	job, err := group.Start(cmd, limits.App)
+	if err != nil {
 		return nil, err
 	}
+	p.job = job
 	go p.watch()
 	return p, nil
 }
@@ -206,10 +261,18 @@ func (p *process) watch() {
 	if ws, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		code = 128 + int(ws.Signal()) // as a shell says it
 	}
+	stop := p.job.End()
 	p.mu.Lock()
 	p.info.State, p.info.ExitCode, p.info.URL = Ended, &code, ""
+	if stop != nil && !p.stopping {
+		p.info.Stop, p.info.Reason = stop, stop.Error()
+	}
+	info, tell := p.info, p.started && p.info.Reason != ""
 	p.mu.Unlock()
 	close(p.done)
+	if tell && p.onLimit != nil {
+		p.onLimit(info)
+	}
 }
 
 func (p *process) signal(s syscall.Signal) { _ = syscall.Kill(-p.cmd.Process.Pid, s) }
