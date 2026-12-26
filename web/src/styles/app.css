@@ -290,7 +290,8 @@ button:disabled {
   left: calc(var(--layout-sidebar-w, 264px) - 4px);
 }
 
-.resize-handle--panel {
+.resize-handle--panel,
+.resize-handle--app {
   right: calc(var(--layout-panel-w, 288px) - 4px);
 }
 
