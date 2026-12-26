@@ -18,16 +18,22 @@ type ProviderPreset struct {
 	Note            string
 	// ToolChoiceMode is the provider's forced-tool mode; empty keeps named.
 	ToolChoiceMode string
+	// ThinkingOff is how a request says that the model must not think:
+	// "thinking" is thinking.type disabled, "reasoning" is reasoning.enabled
+	// false, "effort" is reasoning_effort none. Empty: there is no known way.
+	ThinkingOff string
+	// Thinks marks a provider whose models think unless told not to.
+	Thinks bool
 }
 
 var providerPresets = []ProviderPreset{
-	{Name: "openai", Endpoint: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Context: 128000, MaxTokensField: "max_completion_tokens", SendTemperature: false},
-	{Name: "openrouter", Endpoint: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: true},
-	{Name: "groq", Endpoint: "https://api.groq.com/openai/v1", APIKeyEnv: "GROQ_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
-	{Name: "together", Endpoint: "https://api.together.xyz/v1", APIKeyEnv: "TOGETHER_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
-	{Name: "mistral", Endpoint: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: true},
-	{Name: "deepseek", Endpoint: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: false, Note: "the reasoner may reject temperature", ToolChoiceMode: "auto"},
-	{Name: "gemini", Endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY", Context: 1048576, MaxTokensField: "max_tokens", SendTemperature: true},
+	{Name: "openai", ThinkingOff: "effort", Endpoint: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Context: 128000, MaxTokensField: "max_completion_tokens", SendTemperature: false},
+	{Name: "openrouter", ThinkingOff: "reasoning", Endpoint: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: true},
+	{Name: "groq", ThinkingOff: "effort", Endpoint: "https://api.groq.com/openai/v1", APIKeyEnv: "GROQ_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
+	{Name: "together", ThinkingOff: "reasoning", Endpoint: "https://api.together.xyz/v1", APIKeyEnv: "TOGETHER_API_KEY", Context: 131072, MaxTokensField: "max_tokens", SendTemperature: true},
+	{Name: "mistral", ThinkingOff: "effort", Endpoint: "https://api.mistral.ai/v1", APIKeyEnv: "MISTRAL_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: true},
+	{Name: "deepseek", Endpoint: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Context: 128000, MaxTokensField: "max_tokens", SendTemperature: false, Note: "the reasoner may reject temperature", ToolChoiceMode: "auto", ThinkingOff: "thinking", Thinks: true},
+	{Name: "gemini", ThinkingOff: "effort", Endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY", Context: 1048576, MaxTokensField: "max_tokens", SendTemperature: true},
 	{Name: "anthropic", Endpoint: "https://api.anthropic.com/v1", APIKeyEnv: "ANTHROPIC_API_KEY", Context: 200000, MaxTokensField: "max_tokens", SendTemperature: true, Note: "OpenAI-compatible endpoint; auth header not verified"},
 }
 
