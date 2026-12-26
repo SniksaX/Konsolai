@@ -631,6 +631,8 @@ func applyModelOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetProviderWindow(m.ProviderWindow())
 	c.SetMaxTokensField(m.TokensField())
 	c.SetSendTemperature(m.SendsTemperature())
+	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetThinkingOff(m.ThinkingOff())
 	c.SetThinkingMode(m.ChatThinking())
 	c.SetReasoningEffort(m.ChatReasoningEffort())
 }
