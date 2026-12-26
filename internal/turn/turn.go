@@ -101,6 +101,11 @@ type Runner struct {
 	// confirmation prompt. privacy.allow_remote, the role rules, the token cap
 	// and an earlier explicit answer still win, and a TTY still asks.
 	AllowRemote bool
+	// AlsoAsks is an interactor beside the confirmer whose questions belong to a
+	// turn too, or nil.
+	AlsoAsks interaction.Watched
+	// asked stores the questions of the running turn.
+	asked *questionLog
 	// Runtime is the core state this runner shares with its clients and the
 	// MCP runtime. The entry creates one per process and passes it down; nil
 	// keeps the historical package-level behaviour for tests that do not wire it.
@@ -250,6 +255,9 @@ type Request struct {
 	// StartApp asks about the start command of the session's last turn and starts
 	// the app. The request has no text, and the model is not called for it.
 	StartApp bool
+	// StartAgain is with StartApp the id of an app that ended: that one is asked
+	// about instead.
+	StartAgain string
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
@@ -421,7 +429,8 @@ func (r *Runner) confirm(ctx context.Context, yes bool) (agent.Confirmer, func()
 		case <-stop:
 		}
 	}()
-	return conf, func() { close(stop); closeConf() }, nil
+	unwatch := r.watchQuestions(ctx, conf)
+	return conf, func() { close(stop); unwatch(); closeConf() }, nil
 }
 
 var thinkPrefixes = []string{"think hard", "réfléchis bien"}
