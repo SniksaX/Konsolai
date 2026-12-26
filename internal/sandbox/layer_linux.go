@@ -79,6 +79,11 @@ type layer struct {
 
 	// git is set in a layer that runs only git.
 	git *gitBox
+	// gitTops are the git folders of the project, see cleanGit. cleaned are the
+	// versions of their files that it has looked at.
+	gitTops  []string
+	gitFound bool
+	cleaned  map[string]cleanFile
 
 	mu   ctxLock
 	gone bool
@@ -149,7 +154,7 @@ func (e *engine) open(ctx context.Context, t Turn, method, state string, network
 		return fail(err)
 	}
 	l.locks = append(l.locks, lock)
-	for _, d := range append([]string{"tmp", "home", "etc"}, overlayParts...) {
+	for _, d := range append([]string{"tmp", "home", "etc", "clean"}, overlayParts...) {
 		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
 			return fail(err)
 		}
@@ -324,6 +329,9 @@ func (l *layer) Run(ctx context.Context, c Command) (Outcome, error) {
 		}
 		l.index = index
 	}
+	if err := l.cleanGit(); err != nil {
+		return Outcome{}, fmt.Errorf("sandbox: the settings of git could not be cleaned: %w", err)
+	}
 	type result struct {
 		out Outcome
 		err error
@@ -426,7 +434,7 @@ func (l *layer) options(c Command, overlays []overlay) []string {
 }
 
 func (l *layer) projectOverlay() overlay {
-	return overlay{lower: []string{l.turn.Project}, dir: l.dir, at: l.turn.Project}
+	return overlay{lower: l.withClean("", l.turn.Project), dir: l.dir, at: l.turn.Project}
 }
 
 type hiddenPath struct {
