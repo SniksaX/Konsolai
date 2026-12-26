@@ -412,7 +412,8 @@ func b7AssertFileChanges(t *testing.T, server *approvalServer, sessionID, projec
 	if err := json.Unmarshal(raw, &changes); err != nil {
 		t.Fatalf("decode stored file changes: %v", err)
 	}
-	seen := map[string]bool{"main.go": false, "main_test.go": false}
+	// go.mod comes from a command that ran outside a sandbox.
+	seen := map[string]bool{"go.mod": false, "main.go": false, "main_test.go": false}
 	for _, change := range changes {
 		if _, ok := seen[change.Path]; !ok {
 			t.Fatalf("unexpected stored file change %q; changes: %+v", change.Path, changes)
