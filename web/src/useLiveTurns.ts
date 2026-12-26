@@ -13,6 +13,7 @@ import {
   tickLive,
 } from "./live";
 import type { LiveState } from "./live";
+import { afterPress } from "./pointerHold";
 import {
   DRAFT_SESSION_KEY,
   isTerminalTurn,
@@ -358,62 +359,83 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
       }
       const cursor = turnCursorsRef.current.get(turnId) ?? "";
       setStreamStates((previous) => ({ ...previous, [turnId]: "connecting" }));
+      // While a mouse button is down the page stays as it is. A stream that was
+      // closed meanwhile says nothing more.
+      const inTurn = (update: () => void): void => {
+        afterPress((waited) => {
+          if (!waited || streamsRef.current.get(turnId)?.close === close) {
+            update();
+          }
+        });
+      };
       const close = client.openEvents(
         { turn: turnId, ...(cursor.length > 0 ? { lastEventId: cursor } : {}) },
         {
           onEvent: (frame) => {
-            if (frame.id !== null) {
-              turnCursorsRef.current.set(turnId, frame.id);
-            }
-            handleTurnFrame(turnId, frame);
+            inTurn(() => {
+              if (frame.id !== null) {
+                turnCursorsRef.current.set(turnId, frame.id);
+              }
+              handleTurnFrame(turnId, frame);
+            });
           },
           onOpen: () => {
-            setStreamStates((previous) => ({ ...previous, [turnId]: "live" }));
-            setLiveBySession((previous) =>
-              withState(
-                previous,
-                key,
-                (state) =>
-                  state.reconnecting
-                    ? {
-                        ...state,
-                        reconnecting: false,
-                        notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
-                      }
-                    : state,
-                () => createLiveState(),
-              ),
-            );
+            inTurn(() => {
+              setStreamStates((previous) => ({ ...previous, [turnId]: "live" }));
+              setLiveBySession((previous) =>
+                withState(
+                  previous,
+                  key,
+                  (state) =>
+                    state.reconnecting
+                      ? {
+                          ...state,
+                          reconnecting: false,
+                          notices: state.notices.filter((notice) => !notice.text.includes("event stream dropped")),
+                        }
+                      : state,
+                  () => createLiveState(),
+                ),
+              );
+            });
           },
           onIdle: () => {
-            setStreamStates((previous) => ({ ...previous, [turnId]: "idle" }));
-            settleTurn(turnId, key);
+            inTurn(() => {
+              setStreamStates((previous) => ({ ...previous, [turnId]: "idle" }));
+              settleTurn(turnId, key);
+            });
           },
           onReconnect: () => {
-            setStreamStates((previous) => ({ ...previous, [turnId]: "reconnecting" }));
-            setLiveBySession((previous) => withState(previous, key, (state) => setReconnecting(state, true), () => createLiveState()));
+            inTurn(() => {
+              setStreamStates((previous) => ({ ...previous, [turnId]: "reconnecting" }));
+              setLiveBySession((previous) => withState(previous, key, (state) => setReconnecting(state, true), () => createLiveState()));
+            });
           },
           onClosed: (reason: StreamCloseReason) => {
-            setStreamStates((previous) => ({ ...previous, [turnId]: reason === "gave-up" ? "offline" : "idle" }));
-            streamsRef.current.delete(turnId);
-            if (reason === "terminal") {
-              return;
-            }
-            if (reason === "idle") {
-              settleTurn(turnId, key);
-              return;
-            }
-            // gave-up: keep the local turn, the poll will retry via the epoch.
-            setStreamEpoch((epoch) => epoch + 1);
+            inTurn(() => {
+              setStreamStates((previous) => ({ ...previous, [turnId]: reason === "gave-up" ? "offline" : "idle" }));
+              streamsRef.current.delete(turnId);
+              if (reason === "terminal") {
+                return;
+              }
+              if (reason === "idle") {
+                settleTurn(turnId, key);
+                return;
+              }
+              // gave-up: keep the local turn, the poll will retry via the epoch.
+              setStreamEpoch((epoch) => epoch + 1);
+            });
           },
           onError: (error: Error) => {
-            setStreamStates((previous) => ({
-              ...previous,
-              [turnId]: error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting",
-            }));
-            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-              handlersRef.current.onTokenLost();
-            }
+            inTurn(() => {
+              setStreamStates((previous) => ({
+                ...previous,
+                [turnId]: error instanceof ApiError && (error.status === 401 || error.status === 403) ? "offline" : "reconnecting",
+              }));
+              if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+                handlersRef.current.onTokenLost();
+              }
+            });
           },
           probeActive: async (): Promise<"active" | "idle" | "unknown"> => {
             const turns = await probeTurns(client);
@@ -431,7 +453,7 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
     if (totalRunning === 0) {
       return;
     }
-    const timer = window.setInterval(() => {
+    const tick = (): void => {
       setClock(Date.now());
       setLiveBySession((previous) => {
         let changed = false;
@@ -444,7 +466,8 @@ export function useLiveTurns(client: WebClient | null, handlers: LiveTurnHandler
         }
         return changed ? next : previous;
       });
-    }, 1000);
+    };
+    const timer = window.setInterval(() => afterPress(tick), 1000);
     return () => {
       window.clearInterval(timer);
     };
