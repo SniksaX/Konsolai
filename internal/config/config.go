@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 var (
@@ -298,6 +300,14 @@ type Safety struct {
 	ExtraCommandDeny    []string `yaml:"extra_command_deny"`
 	ExtraSensitivePaths []string `yaml:"extra_sensitive_paths"`
 	Sandbox             string   `yaml:"sandbox"`
+	MemoryLimit         string   `yaml:"memory_limit"`
+}
+
+// MemoryLimit is the most memory for all commands and apps together, in bytes.
+// 0 is automatic.
+func (c Config) MemoryLimit() int64 {
+	n, _ := limits.ParseSize(c.Safety.MemoryLimit)
+	return n
 }
 
 // SandboxOff reports whether the user turned the shell sandbox off. Anything
