@@ -74,6 +74,28 @@ func TestTurnKeepsOnlyTheChosenGroup(t *testing.T) {
 	}
 }
 
+// The question at the end of a turn with a plan shows files that can run code
+// later with their diff, so they do not ask again. A git hook still does, and a
+// file of the plan asks right after its command.
+func TestTurnAsksOnceAboutCodeOutsideThePlan(t *testing.T) {
+	b := newBoxTurn(t, boxEngine(t))
+	b.run(planCall([]string{"a.txt", "Makefile"}, "make"), sh("s1", "echo two > a.txt; echo all: > Makefile"),
+		sh("s2", "mkdir scripts; echo 'echo hi' > scripts/x.sh; echo x > lefthook.yml; echo x > extra.txt"))
+	if got := b.user.kinds(); got != "sensitive_write keep_files sensitive_write" {
+		t.Fatalf("asked %s\n%s", got, b.titles())
+	}
+	q := b.user.of(interaction.KeepFiles)[0]
+	if len(q.Matters) != 1 || q.Matters[0].Path != "scripts/x.sh" || q.Matters[0].Matters != "can run code later" {
+		t.Errorf("rows %+v", q.Matters)
+	}
+	has(t, "the diff", q.Diff, "scripts/x.sh", "+echo hi")
+	has(t, "the options", strings.Join(q.Options, "\n"), "scripts/ · 1 file, 1 can run code later", "(project root) · 2 files, 1 runs code and asks again")
+	single := b.user.of(interaction.SensitiveWrite)
+	has(t, "the questions about one file", single[0].Title+"\n"+single[1].Title, "keep Makefile: ", "keep lefthook.yml: ")
+	b.want("scripts/x.sh", "echo hi\n")
+	b.want("extra.txt", "x\n")
+}
+
 // What the user reads is what runs: nothing is masked, moved or hidden.
 func TestTurnShowsTextAsItIs(t *testing.T) {
 	b := newBoxTurn(t, boxEngine(t))
