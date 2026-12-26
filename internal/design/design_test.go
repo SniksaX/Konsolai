@@ -2,6 +2,7 @@ package design
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -50,7 +51,7 @@ func TestSourceMap(t *testing.T) {
 	m := []byte(`{"version":3,"sources":["a.ts"],"mappings":";AAEA,IAAQ"}`)
 	for _, c := range []struct{ column, want int }{{1, 1}, {4, 1}, {5, 9}, {99, 9}} {
 		p, err := original(m, 2, c.column)
-		if err != nil || p != (position{"a.ts", 3, c.want}) {
+		if err != nil || p != (position{source: "a.ts", line: 3, column: c.want}) {
 			t.Errorf("column %d: %+v, %v", c.column, p, err)
 		}
 	}
@@ -318,5 +319,59 @@ func TestFind(t *testing.T) {
 		if _, err := v.files.Check(p); err != nil {
 			t.Errorf("%s cannot be sent: %v", name, err)
 		}
+	}
+}
+
+// The dev server of a project can serve a folder of it, such as web/. Its
+// addresses then start there.
+func TestFindBelow(t *testing.T) {
+	scriptOf := func(source, text string) string {
+		m, _ := json.Marshal(map[string]any{"version": 3, "sources": []string{source}, "sourcesContent": []string{text}, "mappings": "AACA"})
+		return "x\n//# sourceMappingURL=data:application/json;base64," + base64.StdEncoding.EncodeToString(m)
+	}
+	v, root := project(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/src/Card.tsx":
+			_, _ = w.Write([]byte(scriptOf("Card.tsx", "")))
+		case "/src/two.ts":
+			_, _ = w.Write([]byte(scriptOf("two.ts", "")))
+		case "/src/said.ts":
+			_, _ = w.Write([]byte(scriptOf("said.ts", "a\nthis one")))
+		case "/src/a.ts":
+			_, _ = w.Write([]byte(scriptOf("a.ts", "")))
+		case "/src/dep.ts":
+			_, _ = w.Write([]byte(scriptOf("dep.ts", "")))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	for name, text := range map[string]string{
+		"web/src/Card.tsx": "import\n<h2>Total</h2>", "web/src/a.ts": "no\nnot this",
+		"web/src/two.ts": "1\n2", "admin/src/two.ts": "3\n4",
+		"web/src/said.ts": "a\nother", "admin/src/said.ts": "a\nthis one",
+		"node_modules/lib/src/dep.ts": "x\ny", ".cache/src/dep.ts": "x\ny",
+	} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{
+		"Card.tsx": "web/src/Card.tsx:2 <h2>Total</h2>",
+		"a.ts":     "src/a.ts:2 b", // where the address says
+		"two.ts":   ":0 ",          // nothing says which one
+		"said.ts":  "admin/src/said.ts:2 this one",
+		"dep.ts":   ":0 ", // not a file of the project
+	} {
+		p := v.Find(t.Context(), Pick{Tag: "p", Name: "  Card\u202e\n", Clues: []Clue{{URL: v.at("127.0.0.1") + "/src/" + name, Line: 1, Column: 1}}})
+		if got := p.File + ":" + strconv.Itoa(p.Line) + " " + p.Code; got != want || p.Name != "Card" {
+			t.Errorf("%s: %s, named %q", name, got, p.Name)
+		}
+	}
+	if p := (Picked{Name: strings.Repeat("n", 99)}).clean(); len(p.Name) != mostLabel {
+		t.Errorf("a name of %d", len(p.Name))
 	}
 }
