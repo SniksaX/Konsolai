@@ -127,6 +127,11 @@ func TestConfigModelsAddEditDelete(t *testing.T) {
 	if cfg.Roles.Fast != "work" {
 		t.Fatalf("role cleared by edit: %+v", cfg.Roles)
 	}
+	for _, body := range []string{`{"context":100}`, `{"context":-1}`} {
+		if resp, raw = ss.do(t, http.MethodPatch, "/api/config/models/work", body); resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "the context window is a number of tokens from 4096") {
+			t.Fatalf("%s: %d %s", body, resp.StatusCode, raw)
+		}
+	}
 	// Delete the fast model: the role is unassigned in the same request.
 	resp, raw = ss.do(t, http.MethodDelete, "/api/config/models/work", "")
 	if resp.StatusCode != http.StatusNoContent {
@@ -213,6 +218,42 @@ func TestConfigModelsValidation(t *testing.T) {
 	resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/default", `{"roles":[]}`)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("unassign main: %d %s", resp.StatusCode, raw)
+	}
+}
+
+// The page can say how large the window is while it is not set: the provider's
+// size comes with the row, the server's with the test of the model.
+func TestConfigModelWindow(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	add := func(body string) {
+		t.Helper()
+		if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", body); resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+			t.Fatalf("add: %d %s", resp.StatusCode, raw)
+		}
+	}
+	add(`{"name":"ds","endpoint":"https://api.deepseek.com/v1","model":"deepseek-flash"}`)
+	add(`{"name":"own","endpoint":"http://localhost:9/v1","model":"m"}`)
+	_, raw := ss.do(t, http.MethodGet, "/api/config/models", "")
+	var list struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range list.Models {
+		n, known := m["provider_context"].(float64)
+		if known != (m["name"] == "ds") || known && n < 100000 || m["context"] != 0.0 {
+			t.Errorf("%s: context %v, provider_context %v", m["name"], m["context"], m["provider_context"])
+		}
+	}
+	for want, res := range map[string]llm.ProbeResult{
+		`"context":64000`: {Kind: llm.ProbeOK, Context: 64000}, `"context":0`: {Kind: llm.ProbeOK}, "": {Kind: llm.ProbeUnreachable},
+	} {
+		ConfigureConfig(ConfigWiring{Service: ss.svc, Probe: func(context.Context, string, config.Model) llm.ProbeResult { return res }})
+		_, raw := ss.do(t, http.MethodPost, "/api/config/models/own/probe", "")
+		if !strings.Contains(string(raw), want) || want == "" && strings.Contains(string(raw), "context") {
+			t.Errorf("probe %s, want %q", raw, want)
+		}
 	}
 }
 
