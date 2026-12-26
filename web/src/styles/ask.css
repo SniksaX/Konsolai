@@ -281,6 +281,13 @@ summary.fact__row:hover {
   font-size: 13px;
 }
 
+/* Why to look at this file first. */
+.fact__matters {
+  padding-left: 12px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
 .fact__file[open] {
   padding-bottom: 8px;
 }
