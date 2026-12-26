@@ -30,14 +30,7 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 	}
 	root := guard.Root()
 	t := sandbox.Turn{Project: root, ExtraSensitive: r.Profile.Safety.ExtraSensitivePaths, Throwaway: throwaway}
-	t.Hide = config.ProtectedPaths()
-	if r.Config != nil {
-		file := r.Config.Path()
-		t.Hide = append(t.Hide, file)
-		if copies, err := filepath.Glob(file + ".bak-*"); err == nil {
-			t.Hide = append(t.Hide, copies...)
-		}
-	}
+	t.Hide = r.hidden()
 	gitHost := ""
 	if !throwaway {
 		gitHost = readGitSettings(ctx, root, &t)
@@ -54,6 +47,19 @@ func (r *Runner) openBox(ctx context.Context, guard *safety.Guard, throwaway, tr
 		GitHost:  gitHost,
 		TryFirst: tryFirst,
 	})
+}
+
+// hidden are the settings files that no sandbox shows.
+func (r *Runner) hidden() []string {
+	out := config.ProtectedPaths()
+	if r.Config != nil {
+		file := r.Config.Path()
+		out = append(out, file)
+		if copies, err := filepath.Glob(file + ".bak-*"); err == nil {
+			out = append(out, copies...)
+		}
+	}
+	return out
 }
 
 // openScoutBox is the box of one scout: it keeps nothing and never asks.
