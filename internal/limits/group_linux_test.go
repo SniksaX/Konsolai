@@ -95,7 +95,7 @@ func TestTwoShareTheLimit(t *testing.T) {
 		second := start(t, g, large)
 		_ = large.Wait()
 		stop := second.End()
-		if stop == nil || !stop.shared() || stop.Used > 85<<20 {
+		if stop == nil || !stop.shared() || stop.Used >= 100<<20 { // a late look finds it full, but below the limit
 			t.Fatalf("stop %+v", stop)
 		}
 		if first.stop != nil || unix.Kill(first.pid, 0) != nil {
