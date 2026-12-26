@@ -344,6 +344,7 @@ func (r *Runner) client() *llm.Client {
 		}
 		c.SetRetry(r.Profile.LLM.Retries, time.Duration(r.Profile.LLM.RetryWaitMS)*time.Millisecond)
 		r.setRateLimitNotice(c)
+		r.limitSpending(c, r.Profile.Roles.Main)
 		r.Client = c
 	}
 	r.Client.SetRuntime(r.Runtime)
@@ -381,6 +382,7 @@ func (r *Runner) fastClient() *llm.Client {
 	}
 	c.SetRetry(r.Profile.LLM.Retries, time.Duration(r.Profile.LLM.RetryWaitMS)*time.Millisecond)
 	r.setRateLimitNotice(c)
+	r.limitSpending(c, r.Profile.Roles.Fast)
 	r.FastClient = c
 	c.SetRuntime(r.Runtime)
 	r.applyRemote(c, "fast", r.Profile.Roles.Fast)
@@ -392,6 +394,7 @@ func (r *Runner) fastClient() *llm.Client {
 // between turns.
 func setLiveOptions(c *llm.Client, prof config.Profile, name string) {
 	c.SetReasoningHeadroom(prof.ThinkingMaxTokens(), prof.ReasoningHeadroomFor(name) > 0)
+	c.SetThinkingOff(prof.Models[name].ThinkingOff())
 	c.SetVision(prof.ReadsPictures(name))
 }
 
