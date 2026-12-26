@@ -571,6 +571,14 @@ func (s *EventSink) transcriptEmit(e event.Event) bool {
 		s.trCommitAgents()
 		_, _ = s.answerText().Write([]byte(ev.Text))
 		s.print = true
+	case event.ModelRetry:
+		if ev.Agent != "" {
+			return true
+		}
+		line := retryLine(ev, s.print)
+		s.endText()
+		s.trBefore("notice")
+		s.wrapped(line, asWarn)
 	case event.AnswerEnded:
 		s.trCommitPlan()
 		s.trCommitAgents()
