@@ -11,7 +11,7 @@ import (
 )
 
 // Covers is the sentence that says what an undo does not take back.
-const Covers = "undo covers files changed by tools and files kept from sandboxed commands; not .git, commits or commands run outside the sandbox"
+const Covers = "undo covers the project files that tools and commands changed; not .git, commits or anything else a command did"
 
 const changedSince = "changed since"
 
