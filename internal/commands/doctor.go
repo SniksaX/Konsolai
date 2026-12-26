@@ -83,7 +83,7 @@ func doctorChecks(ctx context.Context, env *Env) []doctorCheck {
 		checkTerminal(),
 	)
 	if env.Sandbox != nil {
-		out = append(out, env.Sandbox.check(ctx))
+		out = append(out, env.Sandbox.check(ctx), memoryLimitCheck(env))
 	}
 	return out
 }
