@@ -30,6 +30,9 @@ const (
 	// The bounds of the time between two looks.
 	lookSoon = 10 * time.Millisecond
 	lookLate = 500 * time.Millisecond
+	// scanEvery is the time between two looks through all programs of the
+	// computer, without systemd. The looks between them follow the known ones.
+	scanEvery = 500 * time.Millisecond
 	// waitTurn is the time between two tries to start while another command has
 	// the only place.
 	waitTurn = 100 * time.Millisecond
@@ -52,6 +55,8 @@ type Group struct {
 	jobs       map[*Job]bool
 	watching   bool
 	wake       chan struct{}
+	// scanned is when all programs were looked through.
+	scanned time.Time
 }
 
 // New returns a group of its own, for tests. See Shared.
@@ -384,6 +389,9 @@ func (g *Group) look() time.Duration {
 	from := time.Now()
 	all, each := g.measure()
 	took := time.Since(from)
+	if g.scanned.After(from) && listsChildren() {
+		took = 0 // the next looks are quick ones
+	}
 	stopping, left := false, g.limit-all
 	for j := range g.jobs {
 		if j.stop == nil && j.max > 0 {
@@ -436,7 +444,12 @@ func (g *Group) measure() (all int64, each func(*Job) int64) {
 	}
 	counted := map[*Job]int64{}
 	if len(loose) > 0 {
-		counted = countProcesses(loose, g.limit)
+		if time.Since(g.scanned) >= scanEvery || !listsChildren() {
+			counted = countProcesses(findProcesses(loose), g.limit)
+			g.scanned = time.Now()
+		} else {
+			counted = countProcesses(followProcesses(loose), g.limit)
+		}
 	}
 	for _, n := range counted {
 		all += n
