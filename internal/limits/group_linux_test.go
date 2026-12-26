@@ -2,6 +2,7 @@ package limits
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -45,7 +48,7 @@ func self(t *testing.T) string { return "'" + grow.Program(t) + "'" }
 
 func start(t *testing.T, g *Group, cmd *exec.Cmd) *Job {
 	t.Helper()
-	j, err := g.Start(cmd, Host)
+	j, err := g.Start(context.Background(), cmd, Host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +144,7 @@ func TestCommandsBehaveAsBefore(t *testing.T) {
 		if got, _ := run("cat /proc/$$/oom_score_adj /proc/self/oom_score_adj; ps -o pgid= $$; echo $$", nil); !strings.HasSuffix(got, strconv.Itoa(oomScore)+"\n"+field(got, 2)+"\n"+field(got, 3)+"\n") || field(got, 2) != field(got, 3) {
 			t.Errorf("score or process group: %q", got)
 		}
-		if _, err := g.Start(exec.Command("/nosuchprogram"), Host); !errors.Is(err, os.ErrNotExist) {
+		if _, err := g.Start(context.Background(), exec.Command("/nosuchprogram"), Host); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a program that is not there: %v", err)
 		}
 		g.mu.Lock()
@@ -190,7 +193,7 @@ func TestForkLoop(t *testing.T) {
 	}
 	t.Cleanup(g.cg.close)
 	cmd := command("while true; do sleep 30 & done")
-	j, err := g.Start(cmd, Sandboxed)
+	j, err := g.Start(context.Background(), cmd, Sandboxed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,11 +212,7 @@ func TestForkLoop(t *testing.T) {
 
 func TestNoRoom(t *testing.T) {
 	var none *NoRoom
-	g := New(Options{NoSystemd: true, Reserve: 1 << 50})
-	if _, err := g.Start(command("true"), Host); !errors.As(err, &none) || none.Own {
-		t.Errorf("without free memory: %v", err)
-	}
-	g = New(Options{NoSystemd: true, Max: 60 << 20})
+	g := New(Options{NoSystemd: true, Max: 60 << 20})
 	small := command("exec "+self(t), "GROW_MB=40", "GROW_HOLD=1")
 	out, err := small.StdoutPipe()
 	if err != nil {
@@ -223,18 +222,162 @@ func TestNoRoom(t *testing.T) {
 	if _, err := io.ReadFull(out, make([]byte, len(grow.Full))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Start(command("true"), Host); !errors.As(err, &none) || !none.Own {
+	if _, err := g.Start(context.Background(), command("true"), Host); !errors.As(err, &none) || !none.Own {
 		t.Errorf("when Konsolai uses it itself: %v", err)
 	}
 	_ = small.Process.Kill()
 	_ = small.Wait()
 	j.End()
 	cmd := command("true")
-	if j, err = g.Start(cmd, Host); err != nil {
+	if j, err = g.Start(context.Background(), cmd, Host); err != nil {
 		t.Fatalf("after it ended: %v", err)
 	}
 	_ = cmd.Wait()
 	j.End()
+}
+
+// free is a settable amount of free memory.
+func free(mb int64) (*atomic.Int64, func() int64) {
+	n := &atomic.Int64{}
+	n.Store(mb << 20)
+	return n, n.Load
+}
+
+// With little free memory commands still run, each with a small limit of its
+// own. No app starts, and below the last border nothing does.
+func TestLowMemory(t *testing.T) {
+	now, get := free(511)
+	g := New(Options{NoSystemd: true, Max: 8 << 30, Free: get})
+	var none *NoRoom
+	for _, kind := range []Kind{Host, Sandboxed, App} {
+		if _, err := g.Start(context.Background(), command("true"), kind); !errors.As(err, &none) || none.App || none.Busy || none.Own || none.Free != 511<<20 {
+			t.Errorf("with 511 MB: %v", err)
+		}
+	}
+	for _, mb := range []int64{512, 2048 + 255} {
+		now.Store(mb << 20)
+		if _, err := g.Start(context.Background(), command("true"), App); !errors.As(err, &none) || !none.App {
+			t.Errorf("an app with %d MB: %v", mb, err)
+		}
+		for _, kind := range []Kind{Host, Sandboxed} {
+			cmd := command("exit 3")
+			j, err := g.Start(context.Background(), cmd, kind)
+			if err != nil {
+				t.Fatalf("with %d MB: %v", mb, err)
+			}
+			if _ = cmd.Wait(); j.max != 256<<20 || j.End() != nil || cmd.ProcessState.ExitCode() != 3 {
+				t.Errorf("with %d MB: limit %d, exit %d", mb, j.max, cmd.ProcessState.ExitCode())
+			}
+		}
+		if d := g.Describe(); !strings.Contains(d, "low on memory now") {
+			t.Error(d)
+		}
+	}
+	now.Store((2048 + 256) << 20)
+	cmd := command("true")
+	if j := start(t, g, cmd); j.max != 0 || g.limit != 256<<20 {
+		t.Errorf("with just enough: own limit %d, all %d", j.max, g.limit)
+	}
+	_ = cmd.Wait()
+	if d := g.Describe(); strings.Contains(d, "low on memory") {
+		t.Error(d)
+	}
+}
+
+// The small limit stops the command and not an app that runs beside it.
+func TestLowMemoryStopsTheCommand(t *testing.T) {
+	for _, systemd := range []bool{true, false} {
+		t.Run(map[bool]string{true: "systemd", false: "processes"}[systemd], func(t *testing.T) {
+			now, get := free(100 << 10)
+			g := New(Options{NoSystemd: !systemd, Max: 80 << 20, Free: get}) // so the small limit is 80 MB
+			if g.Systemd() != systemd {
+				t.Skip("no systemd for the user here: " + g.why)
+			}
+			if g.cg != nil {
+				t.Cleanup(g.cg.close)
+			}
+			app := command("exec "+self(t), "GROW_MB=20", "GROW_HOLD=1")
+			out, err := app.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			running, err := g.Start(context.Background(), app, App)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = unix.Kill(-running.pid, unix.SIGKILL); _ = app.Wait(); running.End() })
+			if _, err := io.ReadFull(out, make([]byte, len(grow.Full))); err != nil {
+				t.Fatal(err)
+			}
+			now.Store(600 << 20)
+			cmd := command("exec "+self(t), "GROW_MB=200")
+			j := start(t, g, cmd)
+			_ = cmd.Wait()
+			stop := j.End()
+			if stop == nil || !stop.Small || stop.Limit != 80<<20 || !strings.HasPrefix(stop.Error(), "Stopped at 80 MB of memory after ") || !strings.Contains(stop.Error(), "low on memory") {
+				t.Errorf("stop %+v", stop)
+			}
+			if running.stop != nil || unix.Kill(running.pid, 0) != nil {
+				t.Error("the app was stopped too")
+			}
+			if j.dir != "" && cgroupNumber(g.cg.run+"/memory.events", "oom_kill") > 0 {
+				t.Error("the kernel was faster")
+			}
+		})
+	}
+}
+
+// Commands run one at a time then. The next one waits, also for a command that
+// started before, but not for an app.
+func TestLowMemoryOneAtATime(t *testing.T) {
+	now, get := free(100 << 10)
+	g := New(Options{NoSystemd: true, Free: get})
+	first := command("sleep 0.6")
+	j := start(t, g, first)
+	now.Store(600 << 20)
+
+	short, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	var none *NoRoom
+	if _, err := g.Start(short, command("true"), Host); !errors.As(err, &none) || !none.Busy {
+		t.Errorf("no turn in time: %v", err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := g.Start(gone, command("true"), Host); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped while it waits: %v", err)
+	}
+	go func() { _ = first.Wait(); j.End() }()
+	said, from := 0, time.Now()
+	if err := g.Turn(context.Background(), func() { said++ }); err != nil || said != 1 || time.Since(from) < 100*time.Millisecond {
+		t.Errorf("%v, said %d times, after %v", err, said, time.Since(from))
+	}
+	var mu sync.Mutex
+	var most, runs int
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			cmd := command("sleep 0.05")
+			j, err := g.Start(context.Background(), cmd, Sandboxed)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			runs++
+			most = max(most, runs)
+			mu.Unlock()
+			_ = cmd.Wait()
+			mu.Lock()
+			runs--
+			mu.Unlock()
+			j.End()
+		})
+	}
+	all.Wait()
+	if most != 1 {
+		t.Errorf("%d commands at a time", most)
+	}
 }
 
 // The scope goes away with Konsolai, also after a crash: then the pipe closes.
@@ -276,7 +419,7 @@ func BenchmarkStart(b *testing.B) {
 					_ = cmd.Run()
 					continue
 				}
-				j, err := g.Start(cmd, Host)
+				j, err := g.Start(context.Background(), cmd, Host)
 				if err != nil {
 					b.Fatal(err)
 				}
