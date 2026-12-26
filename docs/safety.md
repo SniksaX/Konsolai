@@ -202,6 +202,32 @@ This holds for every git folder in the project: its own, those of submodules and
 
 A chat without a folder has three tools: `web_search`, `web_fetch` and `recall`. No setting, `--yes` or answer of the model adds another one. The folder that the server runs in is never sent. Recall in a chat finds your own facts and other chats, never a project or a session with a folder, and those never find a chat.
 
+## Teams
+
+Teams are off (`agent.team`), and `/team` is the only way to one. See
+[Teams](design/teams.md) for how they work. What holds for them:
+
+- A team works only in the sandbox and only where somebody can answer. Every member has
+  a sealed copy of its own, `.git` is read-only in it, and its
+  [settings are cleaned](#settings-of-git). Nothing reaches your project before the one
+  question at the end.
+- The shell of a worker has no network, and no worker can ask for it. The lead can ask,
+  as in every turn, until it has read text from the web.
+- A worker either sees the project or reads the web, never both. A web worker knows only
+  its task and the agreement. Both are written by the lead, so what the lead puts there
+  can reach the web: you are asked about each new host with
+  the whole address, and `web_search` has its usual question.
+- Notes of a web worker are text from strangers for everyone who gets them, also through
+  a report, a joined file or a task. Such a member has no network and cannot act outside.
+- You say yes to each provider of the card before the first call, for this team only.
+  `privacy.allow_remote`, the roles and the token cap hold too. A team can use other
+  hosts than that of your main model; a sub-agent still cannot.
+- Each call is held to the money limit of the card, and a remote model without a price
+  is refused.
+- Cards count only from your own folder, not from the project.
+- The files of a run, with the talks of its members, lie in Konsolai's state folder with
+  access for you alone. They are removed when the run is over, or with `/team drop`.
+
 ## Shell process groups
 
 A `run_shell` call runs in its own process group. When the call returns (a normal exit, a nonzero exit or `timeout_sec`) and when the turn ends, is cancelled or is stopped, the whole group is terminated: SIGTERM first, then SIGKILL for anything still alive after a short bounded grace. A child started with `&` (a dev server, a watcher, a background job that redirected its output) therefore does not survive the call that started it. A child that detaches itself into a new session or process group with `setsid`/`daemon()` is outside the group and is not covered. The tool runs `bash`, so this is the Unix behaviour; on a platform without Unix process groups the fallback terminates only the direct process and background children may survive.
