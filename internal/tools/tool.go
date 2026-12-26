@@ -162,6 +162,8 @@ type Options struct {
 	// StartApps offers start_app, and the start command in finish. The caller sets
 	// it only where a user can answer and the process stays.
 	StartApps bool
+	// SessionID names the session, for what is remembered during it.
+	SessionID string
 }
 
 const DocsSourceReject = "docs tasks may not create or modify source files; write Markdown and use export_doc for PDF/HTML"
@@ -199,6 +201,7 @@ func NewRegistry(g *safety.Guard, out io.Writer, files FileLister, cache WebCach
 	shell.quiet = o.Quiet
 	shell.scratch = o.Scratch
 	shell.box = o.Box
+	shell.session = o.SessionID
 	export := newExportDoc(g).withExtraSensitive(o.ExtraSensitive)
 	export.busy = o.Busy
 	list := []Tool{
