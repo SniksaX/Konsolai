@@ -86,6 +86,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | reasoning | default \| none \| minimal \| low \| medium \| high | llm.reasoning_effort |
 | sticky_slots | auto \| on \| off | llm.sticky_slots |
 | sandbox | auto \| off | safety.sandbox |
+| memory_limit | \<size\> \| auto | safety.memory_limit |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
@@ -232,6 +233,8 @@ A value other than these two is refused, also in the file, so a typo cannot chan
 
 `/doctor` and `/status` show the state, and `/doctor` prints the fix. A project folder that is, or contains, your home folder cannot be sandboxed: start Konsolai in a folder of its own. While there is no sandbox, the welcome, the footer and a line on stderr before a one-shot run say so. In a container the text is `container, no inner sandbox`: the container is then the only wall. What the sandbox does and does not protect is in [safety.md](safety.md).
 
+`safety.memory_limit` is the most memory that all commands of the model and the started apps may use together, such as `4GB` or `1500MB`, at least `512MB`. Empty or `auto`, the default, is half of the RAM. In both cases 2 GB of what is free when a command starts stay for your other programs, so the limit can be lower at that moment. It cannot be turned off. `/set memory_limit 4GB` is the short form, and it applies from the next turn. `/doctor` and `/status` show the limit and how it is kept, see [safety.md](safety.md#memory-limit).
+
 ## Work first or plan first
 
 `agent.flow` decides when you are asked. The default is `auto`; `/set flow try_first` never stops for a plan, and `/set flow plan_first` goes back to a plan before every change.
@@ -251,6 +254,13 @@ Every act and build turn, and a lookup that asked you something, stores one row 
 ```sql
 SELECT args->>'flow' AS flow, count(*), avg((args->>'questions')::int) AS questions, avg((args->>'work_ms')::bigint) AS work_ms
 FROM actions WHERE tool = 'turn_flow' AND args ? 'flow' GROUP BY 1;
+```
+
+Each question that you saw in a turn is a row named `question`. `args` has its `kind`, its `text` (title and sentences, masked, at most 4 KB, without diffs and file contents), your `answer` and, when you typed something, `answer_text`. `started_at` and `duration_ms` are the time of the question and how long you took. In the terminal, the question about a local service that does not answer is not stored.
+
+```sql
+SELECT started_at, args->>'kind' AS kind, args->>'answer' AS answer, args->>'text' AS text
+FROM actions WHERE tool = 'question' ORDER BY started_at DESC LIMIT 20;
 ```
 
 ## Sub-agents
