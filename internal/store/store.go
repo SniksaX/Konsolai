@@ -767,7 +767,8 @@ func (s *Store) LoadMessagesPage(ctx context.Context, sessionID string, limit, b
 }
 
 // ListActionsPage loads the newest bounded page of a session's actions,
-// oldest→newest inside the page.
+// oldest→newest inside the page. The rows of questions and of the user's
+// choice are not among them, so they take no place on the page.
 func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int) ([]ActionRow, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("store: list actions page: limit must be positive")
@@ -777,7 +778,7 @@ func (s *Store) ListActionsPage(ctx context.Context, sessionID string, limit int
 	rows, err := s.pool.Query(ctx, `
 		SELECT seq, tool, args, kind, COALESCE(decision, 'auto'), COALESCE(reject_reason, ''), is_error,
 		       output, meta, duration_ms, started_at, COALESCE(tool_call_id, ''), exit_code
-		FROM actions WHERE session_id = $1::uuid
+		FROM actions WHERE session_id = $1::uuid AND tool NOT IN ('`+QuestionTool+`', '`+ChoiceTool+`')
 		ORDER BY seq DESC
 		LIMIT $2 + 1`, sessionID, limit)
 	if err != nil {
