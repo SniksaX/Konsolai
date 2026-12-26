@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { BootError, LoadingApp } from "../src/components/StateViews";
+import { BootError, LoadingApp, SignedOut } from "../src/components/StateViews";
 
 const MARK = 'data-mark="konsolai-k"';
 
@@ -78,4 +78,13 @@ test("Q15: both boot screens carry the same K mark identifier", () => {
   assert.match(failed, /data-mark="konsolai-k"/);
   assert.match(loading, /id="konsolai-k"/);
   assert.match(failed, /id="konsolai-k"/);
+});
+
+test("a page without a key says where the way in is, and offers nothing that cannot work", () => {
+  const html = renderToString(React.createElement(SignedOut));
+  assertSingleRoot(html, "SignedOut");
+  assert.match(html, /role="alert"/);
+  assert.match(html, /<h1>Open the link from your terminal<\/h1>/);
+  assert.match(html, /Konsolai was started again/);
+  assert.doesNotMatch(html, /<button|<a /);
 });
