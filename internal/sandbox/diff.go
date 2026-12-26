@@ -29,6 +29,10 @@ func hashOf(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Describe fills in the hash and the diff of a change that a command made outside
+// the sandbox, in the form that undo reads.
+func Describe(c *Change, oldMode, newMode os.FileMode) { _ = c.describe(oldMode, newMode) }
+
 // describe fills in the hash, the diff and the approval of c. It returns a
 // reason when the diff cannot show what changed: such a file must not be
 // copied unseen.
