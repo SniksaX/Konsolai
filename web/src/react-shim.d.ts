@@ -42,6 +42,7 @@ declare module "react" {
   export function useState<S>(initial: S | (() => S)): [S, (next: S | ((prev: S) => S)) => void];
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
   export function useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  export function memo<P>(component: (props: P) => ReactElement): (props: P) => ReactElement;
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
   export function useRef<T>(initial: T): { current: T };
   export function useRef<T>(initial: T | null): { current: T | null };
