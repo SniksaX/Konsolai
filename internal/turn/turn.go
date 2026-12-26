@@ -60,7 +60,9 @@ type Runner struct {
 	lastOutcome string
 	// lastStart is Result.Start of the running turn.
 	lastStart *tools.StartCommand
-	Profile   config.Profile
+	// useModel is Result.UseModel of the running turn.
+	useModel *UseModel
+	Profile  config.Profile
 	// Config is the process config service. When set, every turn starts from
 	// its immutable Snapshot(), so a file change during a turn cannot alter the
 	// profile that turn is using.
@@ -276,7 +278,10 @@ type Result struct {
 	// dropped, stopped or no changes.
 	Outcome string
 	// Start is how the user can start the app of this turn, or nil.
-	Start        *tools.StartCommand
+	Start *tools.StartCommand
+	// UseModel is set when the turn failed because the saved model id is not on
+	// the server and one other is.
+	UseModel     *UseModel
 	Answer       string
 	PromptTokens int
 	Window       int
