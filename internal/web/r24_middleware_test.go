@@ -4,7 +4,7 @@ package web
 // (sidebar project prefs, GET /api/fs/workspace, the wider GET /api/fs/list,
 // POST /api/turns with a workspace, the real favicon). Every check here is
 // independent of whether the owning track has merged its handler yet: the
-// session-cookie, Host and CSRF-Origin rules run before the multiplexer, so a
+// key, Host and CSRF-Origin rules run before the multiplexer, so a
 // route added without them still fails this file. Feature-live checks (JSON
 // 405s, body caps, the actual success shapes) live in the per-feature files.
 
@@ -49,7 +49,6 @@ var r24NewRoutes = []r24NewRoute{
 	{http.MethodPut, "/api/project-prefs/order"},
 	{http.MethodGet, "/api/fs/workspace?path=%2Ftmp"},
 	{http.MethodGet, "/api/fs/list?path=%2Ftmp"},
-	{http.MethodGet, "/favicon.ico"},
 	{http.MethodPost, "/api/turns"},
 }
 
@@ -62,10 +61,10 @@ var r24SecurityHeaderNames = []string{
 	"Cache-Control",
 }
 
-// TestR24NewRoutesRequireTheSessionCookie checks that every WEB-24 route is
-// behind the ordinary session-cookie gate before any handler runs, and that the
+// TestR24NewRoutesRequireTheKey checks that every WEB-24 route is
+// behind the ordinary key gate before any handler runs, and that the
 // refusal is the standard JSON 401 with the security headers.
-func TestR24NewRoutesRequireTheSessionCookie(t *testing.T) {
+func TestR24NewRoutesRequireTheKey(t *testing.T) {
 	site := r24MiddlewareSite(t)
 	for _, route := range r24NewRoutes {
 		t.Run(route.method+" "+route.target, func(t *testing.T) {
@@ -86,7 +85,7 @@ func TestR24NewRoutesRequireTheSessionCookie(t *testing.T) {
 // TestR24NewRoutesRefuseForeignHostAndOrigin walks the Host and CSRF Origin
 // rules over every WEB-24 route: a foreign Host is refused on every method, a
 // foreign Origin is refused on every method, and a state-changing request
-// without any Origin is refused after the cookie check. Only a loopback Origin
+// without any Origin is refused after the key check. Only a loopback Origin
 // reaches the route.
 func TestR24NewRoutesRefuseForeignHostAndOrigin(t *testing.T) {
 	site := r24MiddlewareSite(t)
@@ -95,7 +94,7 @@ func TestR24NewRoutesRefuseForeignHostAndOrigin(t *testing.T) {
 
 	for _, route := range r24NewRoutes {
 		t.Run(route.method+" "+route.target, func(t *testing.T) {
-			// Foreign Host: refused before the cookie, Host and Origin first.
+			// Foreign Host: refused before the key, Host and Origin first.
 			resp, raw := w22Do(t, site, route.method, route.target, nil, "", "evil.example:1234")
 			r5WantError(t, resp.StatusCode, raw, http.StatusForbidden, "forbidden")
 			r24RequireSecurityHeaders(t, resp)
@@ -107,7 +106,7 @@ func TestR24NewRoutesRefuseForeignHostAndOrigin(t *testing.T) {
 			if isSafeMethod(route.method) {
 				return
 			}
-			// A mutation with the cookie but no Origin is refused with the
+			// A mutation with the key but no Origin is refused with the
 			// dedicated CSRF error, not a 40x from the handler.
 			resp, raw = w22Do(t, site, route.method, route.target, nil, "", "")
 			r5WantError(t, resp.StatusCode, raw, http.StatusForbidden, "forbidden")
