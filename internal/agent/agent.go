@@ -733,7 +733,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 		if cfg.ThinkingPolicy == ThinkPlanStep && state.planRejected && !state.planApproved {
 			think = true
 		}
-		opts := llm.ChatOptions{Thinking: think, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace}
+		// Only a policy that never thinks says so to the provider. In the others
+		// a step without extra thinking keeps the model's own way.
+		opts := llm.ChatOptions{Thinking: think, ModelDecides: cfg.ThinkingPolicy != ThinkOff, Temperature: temp, TopP: cfg.TopP, Trace: cfg.CallTrace}
 		state.shellFail = false
 		forcingPlan := state.toolsGone && cfg.RequirePlan && !state.planApproved
 		if forcingPlan && cfg.ThinkingPolicy == ThinkPlanStep {

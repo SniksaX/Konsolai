@@ -157,6 +157,9 @@ func retryLine(ev event.ModelRetry, shown bool) string {
 	if shown {
 		line += ", so the answer above does not count"
 	}
+	if ev.WaitMS == 0 {
+		return fmt.Sprintf("%s; trying again (%d of %d)", line, ev.Attempt, ev.Of)
+	}
 	return fmt.Sprintf("%s; trying again in %s (%d of %d)", line, (time.Duration(ev.WaitMS) * time.Millisecond).Round(time.Second), ev.Attempt, ev.Of)
 }
 

@@ -23,9 +23,7 @@ func TestCompleteParsesToolCallsAndSendsTools(t *testing.T) {
 		}
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{
+			Choices: []completeChoice{{Message: Message{
 				Role: RoleAssistant,
 				ToolCalls: []ToolCall{{
 					ID:   "call-1",
@@ -81,9 +79,7 @@ func TestNamedToolChoice(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -122,9 +118,7 @@ func TestCompleteOmitsToolsWhenEmpty(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -268,9 +262,7 @@ func TestResponseSchemaShape(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: `{"intent":"answer"}`}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: `{"intent":"answer"}`}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -312,10 +304,8 @@ func TestResponseSchemaShape(t *testing.T) {
 func TestCompleteUsage(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
-			Usage: &usageJSON{PromptTokens: 1200, CompletionTokens: 80},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Usage:   &usageJSON{PromptTokens: 1200, CompletionTokens: 80},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -669,10 +659,8 @@ func TestTokensPerCharCalibration(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
-			Usage: &usageJSON{PromptTokens: 60, CompletionTokens: 4},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Usage:   &usageJSON{PromptTokens: 60, CompletionTokens: 4},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -710,9 +698,7 @@ func TestThinkKwargsOffByDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -752,9 +738,7 @@ func TestFastClientOmitsThinkKwargs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotBody, _ = io.ReadAll(r.Body)
 		_ = json.NewEncoder(w).Encode(completeResponse{
-			Choices: []struct {
-				Message Message `json:"message"`
-			}{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
+			Choices: []completeChoice{{Message: Message{Role: RoleAssistant, Content: "ok"}}},
 		})
 	}))
 	t.Cleanup(srv.Close)

@@ -44,7 +44,9 @@ func TestStartupAppliesReasoningOptions(t *testing.T) {
 		"      thinking_mode: enabled\n" +
 		"      reasoning_effort: high\n" +
 		"  roles:\n" +
-		"    main: thinker\n"
+		"    main: thinker\n" +
+		"  agent:\n" +
+		"    think_mode: \"on\"\n" // a call that must not think carries neither
 	if err := os.WriteFile(cfgPath, append(cfg, models...), 0o600); err != nil {
 		t.Fatal(err)
 	}

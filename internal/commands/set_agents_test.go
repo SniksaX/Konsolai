@@ -134,6 +134,42 @@ func TestSetModelPrices(t *testing.T) {
 	set(2, "price_in", "main")
 }
 
+func TestSetModelDayLimit(t *testing.T) {
+	env, path, errs := agentsEnv(t)
+	m := env.Profile.Models["main"]
+	m.Endpoint, m.PriceIn, m.PriceOut = "https://203.0.113.9/v1", 0, 0
+	env.Profile.Models["main"] = m
+	for _, step := range []struct {
+		key, value string
+		code       int
+		want       float64
+	}{
+		{"day_limit", "2", 2, 0}, // no price yet
+		{"price_out", "6", 0, 0}, {"day_limit", "2.5", 0, 2.5}, {"day_limit", "-1", 2, 2.5}, {"day_limit", "much", 2, 2.5},
+		{"price_out", "0", 2, 2.5}, // the limit counts with it
+		{"day_limit", "off", 0, 0}, {"price_out", "0", 0, 0},
+	} {
+		if code := runSet(context.Background(), env, []string{"model", step.key, "main", step.value}); code != step.code {
+			t.Fatalf("%s %s: code %d, err %q", step.key, step.value, code, errs())
+		}
+		if got := env.Profile.Models["main"].DayLimit; got != step.want {
+			t.Errorf("%s %s: limit %v, want %v", step.key, step.value, got, step.want)
+		}
+	}
+	runSet(context.Background(), env, []string{"model", "price_in", "main", "1"})
+	runSet(context.Background(), env, []string{"model", "day_limit", "main", "2.5"})
+	f, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := f.Resolve(""); err != nil || c.Models["main"].DayLimit != 2.5 {
+		t.Errorf("saved %+v %v", c.Models["main"], err)
+	}
+	if code := runSet(context.Background(), env, []string{"model", "day_limit", "main"}); code != 2 {
+		t.Errorf("without a value: code %d", code)
+	}
+}
+
 func TestSetModelVision(t *testing.T) {
 	env, path, errs := agentsEnv(t)
 	for _, step := range []struct {

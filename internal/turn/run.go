@@ -152,6 +152,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	setLiveOptions(r.Client, r.Profile, r.Profile.Roles.Main)
 	setLiveOptions(r.FastClient, r.Profile, r.Profile.Roles.Fast)
+	r.limitSpending(r.Client, r.Profile.Roles.Main)
+	r.limitSpending(r.FastClient, r.Profile.Roles.Fast)
 	if r.MCPRuntime != nil {
 		r.MCPRuntime.SetRuntime(r.Runtime)
 	}

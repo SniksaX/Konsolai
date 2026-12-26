@@ -69,6 +69,9 @@
 - Web page: Copy and Regenerate stand below the message or the answer, not on it. They show when you point at it or reach them with Tab, and always on a touch screen. Your own messages have them too.
 - A turn may start 4 sub-agents (`agents.max_per_turn`, it was 3), and a sub-agent may spend 100000 tokens (`agents.token_budget`, it was 20000, which was gone after about three steps).
 - Web page: the sub-agents of one call are one step, "2 sub-agents read the code". A click opens their own view, where you stop and rename them.
+- A daily limit in USD for one model: `day_limit`, `/set model day_limit <name> <usd>|off` and the model settings of the page. It counts what is stored for Consumption. A call that could pass it is not sent: the turn stops, the work stays and the reason is shown. Two entries with the same model id at the same address count together. Details in docs/configuration.md.
+- A call that must not think now says so to the provider, for that call only. DeepSeek thinks unless it is told not to, so reading a request spent its 160 tokens on reasoning and failed most of the time. The field for each provider is in docs/configuration.md.
+- A model that thinks gets room for it on top of the answer, also when `reasoning_effort` is not set. When the reasoning still leaves no room, Konsolai tries once with much more, then once without thinking, where it had one small retry before.
 - A model call whose connection drops gets three extra tries, with waits of about 2, 5 and 15 seconds, where it had one before. The default of `llm.retries` is 3, a value in your config stays, and `0` means no extra try.
 
 ### Removed

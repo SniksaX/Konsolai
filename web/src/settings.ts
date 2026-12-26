@@ -448,6 +448,8 @@ export interface ModelFieldDraft {
   readonly price_in: string;
   readonly price_cached: string;
   readonly price_out: string;
+  /** USD in a day, "" when there is no limit. */
+  readonly day_limit: string;
   /** undefined: not set. */
   readonly vision: boolean | undefined;
   /** The context window in tokens, "" when it is not set. */
@@ -463,6 +465,7 @@ export function modelFieldDraft(model: Partial<ConfigModel> | null | undefined):
     price_in: price(model?.price_in),
     price_cached: price(model?.price_cached),
     price_out: price(model?.price_out),
+    day_limit: price(model?.day_limit === 0 ? undefined : model?.day_limit),
     vision: model?.vision,
     context: model?.context === undefined || model.context === 0 ? "" : String(model.context),
   };
@@ -512,6 +515,16 @@ export function priceProblem(text: string): string | null {
   return text.trim().length === 0 || (value !== null && value >= 0) ? null : "A price is a number, 0 or more";
 }
 
+/** dayLimitProblem checks the daily limit. It counts money, so it needs a price. */
+export function dayLimitProblem(draft: ModelFieldDraft): string | null {
+  const limit = parseNumberDraft(draft.day_limit);
+  if (draft.day_limit.trim().length > 0 && (limit === null || limit < 0)) {
+    return "The daily limit is a number of USD, 0 or more";
+  }
+  const priced = [draft.price_in, draft.price_out].some((text) => (parseNumberDraft(text) ?? 0) > 0);
+  return limit !== null && limit > 0 && !priced ? "A daily limit needs the prices of the model" : null;
+}
+
 /**
  * modelFromDraft puts the fields of a card into its model. An empty price_in or
  * price_out is 0, no price. An empty price_cached is not set, and 0 is a price.
@@ -526,6 +539,7 @@ export function modelFromDraft(model: ConfigModel, draft: ModelFieldDraft): Conf
     price_in: price(draft.price_in, model.price_in, model.price_in === undefined ? undefined : 0),
     price_cached: price(draft.price_cached, model.price_cached, undefined),
     price_out: price(draft.price_out, model.price_out, model.price_out === undefined ? undefined : 0),
+    day_limit: dayLimitProblem(draft) !== null ? model.day_limit : (parseNumberDraft(draft.day_limit) ?? (model.day_limit === undefined ? undefined : 0)),
     vision: draft.vision,
     context: model.context === undefined && draft.context.trim().length === 0 ? undefined : (contextOf(draft.context) ?? model.context),
   };

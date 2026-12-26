@@ -317,6 +317,35 @@ func TestConfigModelProbe(t *testing.T) {
 	}
 }
 
+// A daily limit is saved with the prices it needs, and taken away with 0.
+func TestConfigModelsDayLimit(t *testing.T) {
+	ss := newSettingsServer(t, "")
+	add := `{"name":"work","endpoint":"https://203.0.113.9/v1","model":"m"}`
+	if resp, raw := ss.do(t, http.MethodPost, "/api/config/models", add); resp.StatusCode != http.StatusOK {
+		t.Fatalf("add: %d %s", resp.StatusCode, raw)
+	}
+	for _, step := range []struct {
+		body string
+		code int
+		want float64
+	}{
+		{`{"day_limit":2}`, http.StatusBadRequest, 0},
+		{`{"day_limit":2,"price_in":1}`, http.StatusOK, 2},
+		{`{"price_out":3}`, http.StatusOK, 2},
+		{`{"price_in":0,"price_out":0}`, http.StatusBadRequest, 2},
+		{`{"day_limit":-1}`, http.StatusBadRequest, 2},
+		{`{"day_limit":0}`, http.StatusOK, 0},
+	} {
+		resp, raw := ss.do(t, http.MethodPatch, "/api/config/models/work", step.body)
+		if resp.StatusCode != step.code {
+			t.Fatalf("%s: %d %s", step.body, resp.StatusCode, raw)
+		}
+		if cfg, err := ss.svc.Load(); err != nil || cfg.Models["work"].DayLimit != step.want {
+			t.Fatalf("%s: saved %+v %v", step.body, cfg.Models["work"], err)
+		}
+	}
+}
+
 // TestConfigModelsPriceCached: a body without the price keeps it, null unsets it.
 func TestConfigModelsPriceCached(t *testing.T) {
 	ss := newSettingsServer(t, "")

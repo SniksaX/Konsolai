@@ -175,6 +175,18 @@ func (m Model) ChatThinking() string {
 
 // ChatToolChoiceFor resolves the forced-tool mode for one model name: the
 // model entry first, then the built-in llm.tool_choice_mode, then named.
+// ThinkingOff is how a request to this model says that it must not think, as in
+// ProviderPreset. An unknown server with a thinking_mode takes that field.
+func (m Model) ThinkingOff() string {
+	if p, ok := ProviderAt(m.Endpoint); ok {
+		return p.ThinkingOff
+	}
+	if m.ChatThinking() != "" {
+		return "thinking"
+	}
+	return ""
+}
+
 // ChatReasoningEffort is the model's reasoning_effort value, or "" when the
 // field must be omitted.
 func (m Model) ChatReasoningEffort() string {
@@ -197,11 +209,14 @@ func (c Config) ChatReasoningEffortFor(name string) string {
 	return Model{ReasoningEffort: c.LLM.ReasoningEffort}.ChatReasoningEffort()
 }
 
-// ReasoningHeadroom is the extra output budget a reasoning model gets so the
-// reasoning tokens do not eat the whole max_completion_tokens budget.
+// ReasoningHeadroomFor is the extra output budget a model that is known to think
+// gets, so that its reasoning does not take the room of its answer. It is 0 for
+// the others: the client learns from their replies.
 func (c Config) ReasoningHeadroomFor(name string) int {
-	effort := c.ChatReasoningEffortFor(name)
-	if effort == "" || effort == "none" {
+	m := c.Models[name]
+	p, _ := ProviderAt(m.Endpoint)
+	effort, mode := c.ChatReasoningEffortFor(name), m.ChatThinking()
+	if mode == "disabled" || effort == "none" || (effort == "" && mode == "" && !p.Thinks) {
 		return 0
 	}
 	return nonzero(c.LLM.ThinkingMaxTokens, 4096)

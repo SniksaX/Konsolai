@@ -1407,6 +1407,8 @@ export interface ConfigModel {
   readonly price_out?: number;
   /** Missing when it is not set: cached tokens then cost price_in. 0 is a price. */
   readonly price_cached?: number;
+  /** The most USD the model may cost in a day. 0 and missing: no limit. */
+  readonly day_limit?: number;
   /** It reads pictures. Missing when it is not set: the server decides by the model. */
   readonly vision?: boolean;
   readonly thinking_kwargs?: boolean;

@@ -250,6 +250,10 @@ func (cfg Config) limitReason(err error) (reason string, goOn bool) {
 		return "the connection to the provider dropped and did not come back", true
 	case errors.Is(err, llm.ErrIdleTimeout):
 		return "the model server stopped responding", true
+	case errors.As(err, new(*llm.DayLimitError)):
+		return err.Error(), false
+	case errors.Is(err, llm.ErrReasoningTruncated):
+		return "the model spent all its output on reasoning, also with more room and without thinking", true
 	case errors.Is(err, ErrMaxSteps):
 		return fmt.Sprintf("the step limit was reached (%d steps)", cfg.MaxSteps), true
 	case errors.Is(err, ErrWorkTime):

@@ -204,9 +204,11 @@ func TestEventSinkModelRetry(t *testing.T) {
 	if want := "half an ans\nwhole\n"; out.String() != want {
 		t.Errorf("stdout %q want %q", out.String(), want)
 	}
+	sink.Emit(event.ModelRetry{Reason: "no room", Attempt: 1, Of: 2})
 	pal := ui.Current()
 	want := pal.Warn("the connection to the provider dropped; trying again in 2s (1 of 3)") + "\n" +
-		pal.Warn("the connection to the provider dropped, so the answer above does not count; trying again in 5s (2 of 3)") + "\n"
+		pal.Warn("the connection to the provider dropped, so the answer above does not count; trying again in 5s (2 of 3)") + "\n" +
+		pal.Warn("no room; trying again (1 of 2)") + "\n"
 	if errw.String() != want {
 		t.Errorf("stderr %q want %q", errw.String(), want)
 	}

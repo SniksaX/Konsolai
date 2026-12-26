@@ -87,6 +87,7 @@ Consumption in the sidebar shows what the models used in the last 7 or 30 days: 
 - All numbers are added up from the same rows (`GET /api/usage`), so the table gives the total. They come from the stored model calls of the active profile, so without a database there are none.
 - Costs use the prices of today's config: `price_in`, `price_out` and `price_cached` in USD for a million tokens ([configuration.md](configuration.md)). A model on this machine costs $0.00. A model without a price shows "no price", and the total says how many models it leaves out.
 - When no model has a price the page starts with the tokens.
+- A model can have a daily limit in USD (Settings, Models). It counts the same rows; see [configuration.md](configuration.md).
 
 ## Sidebar project layout (F4)
 

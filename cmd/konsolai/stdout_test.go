@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 		close(drained)
 	}()
 	code := m.Run()
+	_ = os.RemoveAll(e2eBinDir)
 	// The e2e tests build one konsolai binary into a temp dir: remove it so
 	// every run does not leave a copy in the temp folder.
 	if e2eBinErr == nil && e2eBin != "" {
