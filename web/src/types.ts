@@ -482,6 +482,8 @@ export interface ReviewFile {
   readonly test?: boolean;
   readonly approved?: boolean;
   readonly runs_later?: boolean;
+  /** Why to look at it first, such as "can run code later, 808 lines". */
+  readonly matters?: string;
   readonly why?: string;
   readonly scripts?: string;
   readonly hidden?: string;
@@ -641,6 +643,8 @@ export interface Question {
   readonly plain?: boolean;
   /** A keep_files question of a try-first turn has review, a host_command question access. */
   readonly review?: Review;
+  /** The files of a keep_files question with groups to look at first. */
+  readonly matters?: readonly ReviewFile[];
   readonly access?: Access;
   readonly plan?: ShowPlan;
   readonly app?: StartApp;
