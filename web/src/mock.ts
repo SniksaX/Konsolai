@@ -420,6 +420,7 @@ export function createMockClient(): WebClient {
     url: "http://localhost:3000",
     state: "running",
     exit_code: null,
+    reason: "",
   };
 
   return {
