@@ -11,6 +11,7 @@ import { readFileChanges } from "./diff";
 import { lastTurnSeq, ofLastTurn } from "./undo";
 import { ApiClient, ApiError, describeApiError, isApprovalWriteUnsupported, isExpiredQuestionError, isUnsupportedEndpoint } from "./api";
 import type { WebClient } from "./api";
+import { apiFetch } from "./key";
 import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
 import type { ComposerDraft } from "./components/Composer";
@@ -551,7 +552,7 @@ export function App(): React.ReactElement {
         .catch(() => undefined);
     },
     onTokenLost: () => {
-      setBanner({ message: "The page lost its session token; reload to reconnect.", actions: [] });
+      setBanner({ message: "Konsolai refused this page. Open the link from your terminal again.", actions: [] });
     },
     onStopFailed: (error) => {
       setBanner({ message: `Could not stop the turn: ${describeError(error)}`, actions: [] });
@@ -2664,7 +2665,7 @@ export function App(): React.ReactElement {
     let cancelled = false;
     const load = async (): Promise<void> => {
       try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
+        const response = await apiFetch(`/api/sessions/${encodeURIComponent(session.id)}/files/resolve`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ paths: inputs }),
