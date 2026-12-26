@@ -931,7 +931,7 @@ func (c *Client) ResolveModel(ctx context.Context) (string, error) {
 			}
 		}
 		if !found {
-			return "", fmt.Errorf("llm: model %q is not served at %s; server serves: %s", want, c.baseURL, servedIDList(served))
+			return "", &NotServedError{Entry: c.modelName, Model: want, Endpoint: c.baseURL, Served: served}
 		}
 	}
 	win := chosen.MaxModelLen
