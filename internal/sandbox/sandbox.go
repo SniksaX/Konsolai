@@ -114,6 +114,12 @@ type Turn struct {
 	// SealGit mounts .git of the project read-only: no command can even change a
 	// copy of it.
 	SealGit bool
+	// Packages is a folder that SharePackages of another layer filled, or "". Its
+	// packages and downloads are there read-only, below what this layer writes.
+	Packages string
+	// Downloads lets a Throwaway layer read what commands with network of earlier
+	// turns downloaded.
+	Downloads bool
 	// Since is when the turn began, or zero for the time of Open. A setting of the
 	// project that changed later is not the one the user started with.
 	Since time.Time
@@ -214,6 +220,11 @@ type Layer interface {
 	// Fill puts files that another layer staged into this one, as if a file tool
 	// had written them. A later version replaces an earlier one.
 	Fill(ctx context.Context, files map[string]Put) error
+	// SharePackages copies the installed packages that wait in this layer, and the
+	// modules it downloaded, into the empty or missing folder dir, for
+	// Turn.Packages of other layers. mark changes with them, and "" means that
+	// there are none. With last as the mark nothing is copied.
+	SharePackages(ctx context.Context, dir, last string) (mark string, err error)
 	// Restore puts a copy into this fresh layer. A file that changed in the
 	// project since is a conflict, as before.
 	Restore(ctx context.Context, s Saved) error
@@ -248,8 +259,11 @@ type File struct {
 	Dir    bool
 	Data   []byte
 	Mode   os.FileMode
-	// Path is where the staged file lies until the next command runs.
-	Path string
+	// Path is where the staged file lies until the next command runs. For a folder
+	// it is the one in Turn.Packages, if there is one, and Alone says that the
+	// project's folder is not seen below it.
+	Path  string
+	Alone bool
 }
 
 // Put is one file for Fill.
