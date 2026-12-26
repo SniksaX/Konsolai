@@ -15,6 +15,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/safety"
@@ -39,6 +40,10 @@ type shellTool struct {
 	scratch        *Scratch
 	// box is the turn's sandbox. nil runs commands on the host.
 	box *staging.Box
+	// session is where stops at the memory limit are counted. limits is nil for
+	// the limit of the process.
+	session string
+	limits  *limits.Group
 }
 
 func (t *shellTool) setConfig(p configPort) {
@@ -89,6 +94,7 @@ func (t *shellTool) Spec() llm.ToolSpec {
 			boxed = tryFirstDescription
 		}
 		if !t.box.BoxOnly {
+			boxed += processRules
 			needs = boxNeeds
 		}
 	}
@@ -153,6 +159,8 @@ type shellAction struct {
 	// replaced are files in the sandbox that this command did not see and
 	// wrote again.
 	replaced []string
+	session  string
+	limits   *limits.Group
 }
 
 var reCD = regexp.MustCompile(`(^|[;&|(]\s*)cd(\s|$)`)
@@ -402,7 +410,11 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 	if sec < 1 || sec > maxSec {
 		return nil, fmt.Errorf("tools: run_shell: timeout_sec must be between 1 and %d", maxSec)
 	}
-	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint()}
+	a := &shellAction{guard: t.guard, cmd: cmd, cwd: resolved, createCwd: createCwd, timeout: time.Duration(sec) * time.Second, waitDelay: t.waitDelay, out: t.out, kind: kind, displayLines: t.displayLines, quiet: t.quiet, sensitive: sensitive, scratchHint: t.scratchHint(), session: t.session, limits: t.memory()}
+	a.box = t.box
+	if err := a.refuseThird(); err != nil {
+		return nil, err
+	}
 	if t.box != nil && t.guard != nil {
 		if err := t.place(a, args.Needs, args.Files); err != nil {
 			return nil, err
@@ -509,6 +521,12 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	code, runErr := a.start(ctx, mw)
 	lim.Flush()
 	hidden := lim.Hidden()
+	if ctx.Err() == nil {
+		if r, ok := a.limited(runErr, io.MultiWriter(liveOutputWriters(ctx, []io.Writer{a.out})...), cap.String(), hidden); ok {
+			return r, nil
+		}
+	}
+	a.noteWrite()
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			sec := int(a.timeout.Seconds())
@@ -556,6 +574,9 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	note := ""
 	if code != 0 && a.Offline() {
 		note = a.offlineNote(cap.String())
+	}
+	if a.Boxed() {
+		note += a.processNote()
 	}
 	if len(a.replaced) > 0 {
 		note += "\nnote: this command replaced files in the sandbox that it did not see: " + draftNames(a.replaced)
