@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 )
 
@@ -124,6 +125,17 @@ func (s *SandboxInfo) check(ctx context.Context) doctorCheck {
 		c.detail = st.Label()
 	default:
 		c.detail, c.fix = st.Label()+": "+st.Reason, st.Fix
+	}
+	return c
+}
+
+// memoryLimitCheck is the /doctor row of the limit for all commands and apps.
+func memoryLimitCheck(env *Env) doctorCheck {
+	g := limits.Shared()
+	g.SetMax(env.Profile.MemoryLimit())
+	c := doctorCheck{mark: "!", name: "memory limit", detail: g.Describe()}
+	if g.Systemd() {
+		c.mark = "✓"
 	}
 	return c
 }
