@@ -290,3 +290,25 @@ func TestFindGitFolders(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestSealedGitShowsNoToken: SealGit mounts the real .git above everything, and
+// the cleaned files must still be what a command sees.
+func TestSealedGitShowsNoToken(t *testing.T) {
+	onEachParallel(t, func(t *testing.T, e *engine) {
+		b := newGitBox(t, e)
+		add(t, b.path(".git/config"), tokenConfig())
+		put(t, b.path(".git/config.bak"), tokenConfig())
+		put(t, b.path(".git/config.worktree"), tokenConfig())
+		_ = b.l.Close()
+		b.reopen(Turn{SealGit: true})
+		out, _ := b.run(spill + "; echo x > .git/config || echo no; git status --short && git log --oneline")
+		noToken(t, "the sealed folder", out)
+		if !strings.Contains(out, "no\n") || strings.Contains(out, "fatal") {
+			t.Errorf("got %q", out)
+		}
+		// The user adds one while the layer is open.
+		add(t, b.path(".git/logs/HEAD"), strings.Repeat("0", 40)+" "+strings.Repeat("0", 40)+" t <t@example.com> 1700000000 +0000\tpull https://"+madeUpToken+"@example.com/x.git\n")
+		out, _ = b.run(spill)
+		noToken(t, "the next command", out)
+	})
+}
