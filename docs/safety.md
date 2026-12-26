@@ -76,7 +76,7 @@ Host checks (`ps`, `ss`, `systemctl status` and similar) run outside without a q
 
 **Sub-agents** each get their own sandbox. It keeps nothing, has no network and never asks. Without a sandbox a sub-agent has no shell.
 
-**When there is no sandbox** Konsolai says so and never hides it. If bubblewrap is missing, or the system blocks user namespaces (some Ubuntu versions), `/doctor` names the reason and the fix, the footer shows `no sandbox`, and every command asks. macOS has no sandbox: commands run as before, and `no sandbox` is shown. Inside a container bubblewrap usually cannot start; the text is then `container, no inner sandbox`, commands run as before, also with `--yes`, and the container is the only wall. A project folder that is, or contains, your home folder cannot be sandboxed. `safety.sandbox: off` turns the sandbox off.
+**When there is no sandbox** Konsolai says so and never hides it. If bubblewrap is missing, or AppArmor blocks it (Ubuntu 24.04, for example), `/doctor`, the start screen and the line above the message box of the page name the reason and the fix, the footer shows `no sandbox`, and every command asks. The fix for AppArmor is one command: a rule that lets only Konsolai, and what it starts, make a sandbox. It stays after a reboot. Other programs of yours stay blocked. macOS has no sandbox: commands run as before, and `no sandbox` is shown. Inside a container bubblewrap usually cannot start; the text is then `container, no inner sandbox`, commands run as before, also with `--yes`, and the container is the only wall. A project folder that is, or contains, your home folder cannot be sandboxed. `safety.sandbox: off` turns the sandbox off.
 
 **Limits**
 
