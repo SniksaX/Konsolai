@@ -137,8 +137,10 @@ type News struct {
 // and the talks it is enough to go on after a restart. It is one file here; what of
 // it belongs into the database is in docs/design/teams.md.
 type State struct {
-	Project   string             `json:"project"`
-	Card      Card               `json:"card"`
+	Project string `json:"project"`
+	Card    Card   `json:"card"`
+	// File is the card as the user wrote it, see Follow.
+	File      Card               `json:"file"`
 	Approved  []string           `json:"approved_providers,omitempty"`
 	Agreement Agreement          `json:"agreement"`
 	Tasks     []*Task            `json:"tasks,omitempty"`
@@ -286,3 +288,43 @@ func readTalk(dir, member string) []llm.Message {
 }
 
 func dollars(v float64) string { return fmt.Sprintf("$%.2f", v) }
+
+// Left is a run on disk that is not over.
+type Left struct {
+	Dir   string
+	State *State
+	// Open says that a Konsolai works on it now.
+	Open bool
+}
+
+// Runs lists the runs in the folders below dir that are not over.
+func Runs(dir string) []Left {
+	list, _ := os.ReadDir(dir)
+	var out []Left
+	for _, d := range list {
+		run := filepath.Join(dir, d.Name())
+		s, err := readState(run)
+		if err != nil || s.Closed {
+			continue
+		}
+		lock, err := lockRun(run)
+		if err == nil {
+			lock.Close()
+		}
+		out = append(out, Left{Dir: run, State: s, Open: errors.Is(err, ErrInUse)})
+	}
+	return out
+}
+
+// Drop throws a run away, unless a Konsolai works on it.
+func Drop(dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		return err
+	}
+	lock, err := lockRun(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return removeAll(dir)
+}
