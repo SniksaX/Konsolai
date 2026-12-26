@@ -633,6 +633,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	}
 	var chosen []int
 	var asked error
+	var late []sandbox.Held
 	why := "outside the plan"
 	switch {
 	case end == Stopped:
@@ -646,7 +647,8 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	case a.Ask == nil:
 		why += ", and " + a.silent(nil)
 	default:
-		q := question(offered, b.planned, b.caches, b.stays, packages.Built)
+		late = b.late(ctx, offered)
+		q := question(offered, b.planned, b.caches, b.stays, packages.Built, late)
 		b.caches = ""
 		var answer interaction.Answer
 		answer, asked = a.Ask(q)
@@ -665,10 +667,16 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 	// The files are named one by one: a folder's name would also stand for the
 	// groups below it, such as web/ for web/node_modules/.
 	var names, without []string
+	shown := map[string]string{}
 	for _, i := range chosen {
 		keep[i] = true
 		for _, e := range offered[i].Entries {
 			names = append(names, e.Path)
+		}
+		for _, h := range late {
+			if inGroup(offered[i], h.Path) {
+				shown[h.Path] = h.Approval
+			}
 		}
 	}
 	if len(offered) > 1 && offered[0].Label != "" && offered[1].Label != "" && keep[0] != keep[1] {
@@ -688,7 +696,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 		return kept, asked
 	}
 	rep, err := b.withHeld(a, func(yes map[string]string) (sandbox.Report, error) {
-		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Without: without, Packages: answered})
+		return b.layer.KeepLeftovers(ctx, names, sandbox.KeepRequest{Record: a.Record, Approved: yes, Shown: shown, Without: without, Packages: answered})
 	})
 	b.note(rep, a.silent(err))
 	b.locks = map[string]bool{}
@@ -700,7 +708,7 @@ func (b *Box) Settle(ctx context.Context, a Asker, end End) ([]sandbox.Change, e
 
 // question builds the one question of the turn. The files of a folder of build
 // output are one line, and no changed files.
-func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay, built []sandbox.Built) interaction.Question {
+func question(groups []sandbox.Group, planned bool, caches string, stays []sandbox.Stay, built []sandbox.Built, late []sandbox.Held) interaction.Question {
 	title := "Commands changed files outside the plan. Keep them?"
 	if !planned {
 		title = "Commands changed these files. Keep them?"
@@ -725,7 +733,16 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 		entries := append([]sandbox.Entry(nil), g.Entries...)
 		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Kind != sandbox.Added && entries[j].Kind == sandbox.Added })
 		files, asks := g.Files, 0
-		var lines, made []string
+		var lines, made, first []string
+		// line is one file of the group. Those that matter come first.
+		line := func(kind sandbox.Kind, rel string) {
+			text := fmt.Sprintf("%-8s %s", kind, sandbox.VisibleName(rel))
+			if i := slices.IndexFunc(late, func(h sandbox.Held) bool { return h.Path == rel }); i >= 0 {
+				first = append(first, text+"  ("+late[i].Matters()+")")
+				return
+			}
+			lines = append(lines, text)
+		}
 		if len(entries) == 1 && entries[0].Built != nil {
 			// git ignores the folder, so it is an entry of its own.
 			f := entries[0].Built
@@ -735,7 +752,7 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 				if h.Link != "" {
 					kind = sandbox.Linked
 				}
-				lines = append(lines, fmt.Sprintf("%-8s %s", kind, sandbox.VisibleName(h.Path)))
+				line(kind, h.Path)
 				if h.Reason != "" {
 					asks++
 				}
@@ -747,7 +764,7 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 		for _, e := range entries {
 			f, ok := builtBy[e.Path]
 			if !ok {
-				lines = append(lines, fmt.Sprintf("%-8s %s", e.Kind, sandbox.VisibleName(e.Path)))
+				line(e.Kind, e.Path)
 				continue
 			}
 			files--
@@ -759,6 +776,13 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 		if files > 0 {
 			label += " · " + count(files)
 		}
+		runs := g.RunsCode - len(first)
+		if g.Whole {
+			asks -= len(first)
+		}
+		if n := len(first); n > 0 {
+			label += fmt.Sprintf(", %d can run code later", n)
+		}
 		switch {
 		case asks == 1:
 			label += ", 1 asks again"
@@ -767,21 +791,21 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 		case len(made) > 0 && g.Whole:
 		case g.Whole:
 			label += ", new and ignored by git"
-		case g.RunsCode == 1:
+		case runs == 1:
 			label += ", 1 runs code and asks again"
-		case g.RunsCode > 1:
-			label += fmt.Sprintf(", %d run code and ask again", g.RunsCode)
+		case runs > 1:
+			label += fmt.Sprintf(", %d run code and ask again", runs)
 		}
 		if g.Links > 0 {
 			label += ", " + sandbox.LinksTo(g.Links)
 			links += g.Links
 		}
 		labels = append(labels, strings.Join(append([]string{label}, made...), " · "))
-		if g.Whole && len(lines)+len(made) == 0 {
+		if g.Whole && len(first)+len(lines)+len(made) == 0 {
 			continue
 		}
 		fmt.Fprintf(&detail, "%d. %s\n", i+1, groupPath(g))
-		for _, line := range append(lines, made...) {
+		for _, line := range slices.Concat(first, lines, made) {
 			detail.WriteString("   " + line + "\n")
 		}
 	}
@@ -803,7 +827,9 @@ func question(groups []sandbox.Group, planned bool, caches string, stays []sandb
 	if caches != "" {
 		detail.WriteString(caches + "\n")
 	}
-	return interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
+	q := interaction.KeepFilesQuestion(title, strings.TrimSuffix(detail.String(), "\n"), labels)
+	q.Matters, q.Diff = matters(late)
+	return q
 }
 
 func groupPath(g sandbox.Group) string {
