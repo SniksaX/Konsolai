@@ -37,12 +37,18 @@ import (
 // RunTurn runs one turn and emits the turn lifecycle events on the sink. The
 // body keeps its historical control flow; the terminal sink is silent for these
 // two events, so the bytes are unchanged.
-func (r *Runner) RunTurn(ctx context.Context, req Request) Result {
+func (r *Runner) RunTurn(ctx context.Context, req Request) (ended Result) {
 	// Turns on one runner are serialized: the turn-scoped fields (Profile,
 	// the last* memory, LastWindow, the escalation flags) are written and read
 	// by the running turn only; agents run with their own state.
 	r.runMu.Lock()
 	defer r.runMu.Unlock()
+	r.useModel = nil
+	defer func() {
+		if ended.ExitCode != 0 {
+			ended.UseModel = r.useModel
+		}
+	}()
 	// One immutable profile per turn: the service snapshot is copied and the
 	// turn never re-reads the file, so a live change applies from the next turn.
 	if r.Config != nil && !r.ProfileSet {
@@ -217,7 +223,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// host. Local mains keep the early check.
 	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack {
 		if _, err := client.ResolveModel(ctx); err != nil {
-			fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, req.Trace))
+			r.modelFailed(r.Profile.MainEndpoint(), err, req.Trace)
 			code := 1
 			if config.IsRemoteRefusal(err) {
 				code = 6
@@ -1135,7 +1141,7 @@ func (r *Runner) afterRun(ctx context.Context, cfg agent.Config, err error, mem 
 		fmt.Fprintln(r.errw(), err.Error())
 		return 1, "", tok, true
 	}
-	fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), err, trace))
+	r.modelFailed(r.Profile.MainEndpoint(), err, trace)
 	if config.IsRemoteRefusal(err) {
 		return 6, "", tok, true
 	}
@@ -1290,7 +1296,7 @@ func (r *Runner) runAnswerWithStored(ctx context.Context, main, client *llm.Clie
 			fmt.Fprintln(r.errw(), streamErr.Error())
 			return 1, out, ptok, usedMain, ""
 		}
-		fmt.Fprintln(r.errw(), ModelErrorLine(r.Profile.MainEndpoint(), streamErr, req.Trace))
+		r.modelFailed(r.Profile.MainEndpoint(), streamErr, req.Trace)
 		if config.IsRemoteRefusal(streamErr) {
 			return 6, out, ptok, usedMain, ""
 		}
