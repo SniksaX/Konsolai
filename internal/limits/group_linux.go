@@ -159,14 +159,23 @@ func (g *Group) Start(ctx context.Context, cmd *exec.Cmd, kind Kind) (*Job, erro
 		}
 	}
 	j.began = time.Now()
-	if err := cmd.Start(); err != nil {
+	// The sandbox waits for Inside before the command in it starts.
+	early := false
+	if kind == Sandboxed {
+		err = cmd.Start()
+	} else {
+		early, err = startWithPriority(cmd)
+	}
+	if err != nil {
 		if j.dir != "" {
 			_ = os.Remove(j.dir)
 		}
 		return nil, err
 	}
 	j.pid = cmd.Process.Pid
-	setOOMScore(j.pid)
+	if !early {
+		setOOMScore(j.pid)
+	}
 	if j.dir == "" {
 		j.known = map[int]uint64{}
 		if p, ok := readProcess(j.pid); ok {
