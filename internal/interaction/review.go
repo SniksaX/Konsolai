@@ -208,6 +208,10 @@ type ReviewCommand struct {
 // not see.
 const NoEnvFiles = "It cannot read "
 
+// RealGit is the note of a git command with network that needs the remotes of
+// the project.
+const RealGit = "Git uses the project's own settings for it, with any password for the remote. The model does not see them."
+
 // InstallWaits is the note of an install whose result is one line of the last
 // question.
 const InstallWaits = "The last question of this turn covers what it installs, in one line."
