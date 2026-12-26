@@ -180,7 +180,7 @@ func (t *Team) ChangeCard(ctx context.Context, text []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := errors.Join(next.check(t.o.Reach), t.checkTools(next)); err != nil {
+	if err := errors.Join(next.check(t.o.Reach), t.checkMembers(next)); err != nil {
 		return "", err
 	}
 	t.mu.Lock()
