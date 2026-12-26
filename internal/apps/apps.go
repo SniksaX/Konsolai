@@ -234,7 +234,7 @@ func (m *Manager) start(s Spec) (*process, error) {
 	if group == nil {
 		group = limits.Shared()
 	}
-	job, err := group.Start(cmd, limits.App)
+	job, err := group.Start(context.Background(), cmd, limits.App)
 	if err != nil {
 		return nil, err
 	}
