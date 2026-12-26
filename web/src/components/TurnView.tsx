@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { ApprovalPolicy } from "../types";
+import type { ApprovalPolicy, UseModel } from "../types";
 import { cx } from "../format";
 import { answerHtmlFromMarkdown, plainText } from "../markdown";
 import type { FileLinkResolver } from "../markdown";
@@ -597,6 +597,9 @@ export interface TurnViewProps {
   readonly onStopAgent?: ((agentId: string) => void) | undefined;
   readonly onRenameAgent?: ((agentId: string, name: string) => void) | undefined;
   readonly onRetry?: ((text: string) => void) | undefined;
+  /** The model that would have served the failed turn, and what saves it and sends the message again. */
+  readonly useModel?: UseModel | null | undefined;
+  readonly onUseModel?: ((use: UseModel, text: string) => void) | undefined;
   readonly onOpenMention?: ((path: string) => void) | undefined;
   /** Shows a picture of the user message large. */
   readonly onOpenPicture?: ((picture: ShownPicture) => void) | undefined;
@@ -621,6 +624,7 @@ export interface TurnViewProps {
  */
 export function TurnView(props: TurnViewProps): React.ReactElement {
   const { turn, index, agents, hasOlder, approvalMode, liveTurnCards, storedLeading, linkProps, onRetry, onOpenMention, end = null } = props;
+  const use = turn.last && turn.failureReason !== null && turn.userText.length > 0 ? (props.useModel ?? null) : null;
   // The plan that the last turn stopped at stays open. The others are one line each.
   const plans = turn.shownPlans ?? [];
   const final = plans.at(-1);
@@ -677,7 +681,15 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
       {turn.failureReason !== null ? (
         <div className="answer__failure" role="alert">
           <strong>Turn failed</strong>
-          <span>{turn.failureReason}</span>
+          <span>
+            {turn.failureReason}
+            {use !== null ? <code className="answer__model">{use.model}</code> : null}
+          </span>
+          {use !== null && props.onUseModel !== undefined ? (
+            <button type="button" className="button button--primary button--small" onClick={() => props.onUseModel?.(use, turn.userText)}>
+              Use this model
+            </button>
+          ) : null}
           {turn.last && onRetry !== undefined && turn.userText.length > 0 ? (
             <button type="button" className="button button--ghost button--small" onClick={() => onRetry(turn.userText)}>
               Retry
