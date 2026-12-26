@@ -89,6 +89,7 @@ The `name` column is accepted by `/set` in place of a full key path. The `values
 | memory_limit | \<size\> \| auto | safety.memory_limit |
 | approve | ask \| in_plan \| all_safe | agent.approve |
 | flow | auto \| try_first \| plan_first | agent.flow |
+| team | on \| off | agent.team |
 | plan | act_low\|act_high\|build on\|off | agent.plan.act_low, agent.plan.act_high, agent.plan.build |
 | trace | on \| off | ui.trace |
 | stats | on \| off | ui.stats |
@@ -291,6 +292,10 @@ konsolai /set model concurrency local 4
 ```
 
 Sub-agents read the project as it is on disk. In a turn that works in the sandbox first they do not see the changes that wait; the tool result says so.
+
+## Teams
+
+`agent.team` (`/set team on|off`) is off by default. On, it offers `/team` in the terminal, where a lead and workers share one job. Team cards are YAML files in `~/.config/konsolai/teams/`, or below `XDG_CONFIG_HOME`. See [Teams](design/teams.md).
 
 ## Web search
 
