@@ -211,6 +211,6 @@ func TestSessionsGroupProjectsPostgres(t *testing.T) {
 		t.Fatalf("Postgres groups %+v", projects)
 	}
 	if _, err := http.Get(httpSrv.URL + "/api/sessions"); err == nil {
-		t.Log("sanity: the plain path is refused by the cookie check in other tests")
+		t.Log("sanity: the plain path is refused by the key check in other tests")
 	}
 }
