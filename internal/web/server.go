@@ -203,6 +203,9 @@ type Options struct {
 	// sandbox, such as "no sandbox", and "" otherwise. It must not block: every
 	// bootstrap and status request calls it.
 	Sandbox func() string
+	// SandboxWhy returns why there is none and what the user can do, as /doctor
+	// says it. It is called only while Sandbox has a text.
+	SandboxWhy func() (why, fix string)
 	// SandboxOn says that they run in the sandbox. While both have nothing to
 	// say, the check is not done yet. It must not block either.
 	SandboxOn func() bool
@@ -572,6 +575,14 @@ func (s *Server) sandboxLabel() string {
 func (s *Server) addSandbox(body map[string]any) {
 	if label := s.sandboxLabel(); label != "" {
 		body["sandbox"] = label
+		if s.opts.SandboxWhy != nil {
+			why, fix := s.opts.SandboxWhy()
+			for key, text := range map[string]string{"sandbox_why": why, "sandbox_fix": fix} {
+				if text != "" {
+					body[key] = text
+				}
+			}
+		}
 	} else if s.opts.SandboxOn != nil && s.opts.SandboxOn() {
 		body["sandbox_on"] = true
 	}
