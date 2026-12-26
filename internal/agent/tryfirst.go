@@ -224,7 +224,7 @@ func Run(ctx context.Context, cfg Config, systemContext, task string) error {
 	if errors.Is(err, errPlanStopped) {
 		return err // nothing waits, so there is nothing to ask about
 	}
-	for cfg.TryFirst && c.state != nil {
+	for cfg.TryFirst && !cfg.Part && c.state != nil {
 		live, again, reviewed := cfg.review(ctx, c, err)
 		if !again {
 			return cfg.startKept(live, c, reviewed)
