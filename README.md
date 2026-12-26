@@ -75,7 +75,7 @@ The page opens in your browser. If it does not, open the link from the terminal;
 
 ## macOS
 
-There is no sandbox on macOS. Nothing is tried in a copy, and nothing enforces the plan from outside. The model shows a plan first, and what you approve runs on your Mac with your rights and with network. There is no memory limit either. The tests of a release run on Linux only, and the program is not signed. [Install on macOS](docs/install.md#macos)
+There is no sandbox on macOS. Nothing is tried in a copy, and nothing enforces the plan from outside. The model shows a plan first, and what you approve runs on your Mac with your rights and with network. There is no memory limit either. The full tests run on Linux only; macOS gets a short check. The program is not signed. [Install on macOS](docs/install.md#macos)
 
 ## Limits you should know
 
