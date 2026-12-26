@@ -97,6 +97,9 @@ func (t *exportDocTool) Prepare(rawArgs string) (Action, error) {
 	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: export_doc: %s: %s", args.Path, config.ProtectedRefusal)
 	}
+	if src := markdownSource(resolved); src != "" && privateGit(src) {
+		return nil, fmt.Errorf("tools: export_doc: %s: %w", args.Path, errGitFile)
+	}
 	srcDisplay := strings.TrimSuffix(args.Path, filepath.Ext(args.Path)) + ".md"
 	srcResolved := markdownSource(resolved)
 	if srcResolved == "" {
