@@ -13,6 +13,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/sandbox"
 	"github.com/SniksaX/Konsolai/internal/store"
+	_ "github.com/SniksaX/Konsolai/internal/testsupport/gitenv" // git stays in the folders of the tests
 	"github.com/SniksaX/Konsolai/internal/undo"
 )
 
