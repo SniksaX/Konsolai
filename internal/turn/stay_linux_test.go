@@ -41,8 +41,8 @@ func TestTurnInstallWithoutIgnore(t *testing.T) {
 			}
 			was := tree(t, b.dir)
 			b.run(append(slugSteps(b), sh("c", "npm run test"), finishWith("f", "npm run test"))...)
-			if got := b.user.kinds(); got != "host_command sensitive_write keep_files" {
-				t.Fatalf("%d questions, want 3\n%s", len(b.user.asked), b.titles())
+			if got := b.user.kinds(); got != "host_command keep_files" {
+				t.Fatalf("%d questions, want 2\n%s", len(b.user.asked), b.titles())
 			}
 			q := b.question(0)
 			has(t, "the last question", q, "Keep these changes? 3 files (+", ") and 35 packages\n", "npm run test: passed in the sandbox", "  35 packages, ", " files, 5 programs in node_modules\n")
