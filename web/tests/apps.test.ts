@@ -11,7 +11,7 @@ import { beginStartApp, createLiveState, reduceLive } from "../src/live.ts";
 import type { LiveState } from "../src/live.ts";
 import type { SessionDetail } from "../src/types.ts";
 
-const app = (more: Partial<AppInfo> = {}): AppInfo => ({ id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "", state: "running", exitCode: null, ...more });
+const app = (more: Partial<AppInfo> = {}): AppInfo => ({ id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "", state: "running", exitCode: null, reason: "", ...more });
 
 test("the apps are read, and an unknown state is left out", () => {
   const row = { id: "a1", session_id: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exit_code: null };
@@ -47,6 +47,9 @@ test("the words of each state", () => {
   assert.equal(appWords(app()), "Your app runs, but its address is not known");
   assert.equal(appWords(app({ state: "ended", exitCode: 1 })), "Your app ended with exit code 1");
   assert.equal(appWords(app({ state: "ended" })), "Your app ended");
+  const reason = "Stopped at 7.0 GB of memory after 48 s. Your computer was protected.";
+  assert.equal(readApps({ apps: [{ id: "a1", state: "ended", exit_code: 137, reason }] })[0]?.reason, reason);
+  assert.equal(appWords(app({ state: "ended", exitCode: 137, reason })), "Your app was stopped at 7.0 GB of memory after 48 s. Your computer was protected.");
 });
 
 const BUILT = {
