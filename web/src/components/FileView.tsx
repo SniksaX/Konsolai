@@ -18,6 +18,7 @@
 import * as React from "react";
 import { cx } from "../format";
 import { IconClose, IconCopy, IconFile, IconRefresh } from "../icons";
+import { apiFetch } from "../key";
 import { workspaceFileURL } from "../mention";
 
 
@@ -615,9 +616,9 @@ export function FileViewBody(props: FileViewBodyProps): React.ReactElement {
 
 /** defaultFetchFile reads one file through the same-origin session API. */
 async function defaultFetchFile(sessionId: string, path: string): Promise<FilePayload> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`,
-    { credentials: "same-origin", headers: { Accept: "application/json" } },
+    { headers: { Accept: "application/json" } },
   );
   if (!response.ok) {
     throw new Error(fileErrorMessage(response.status));
@@ -633,8 +634,7 @@ async function defaultFetchFile(sessionId: string, path: string): Promise<FilePa
  */
 export function workspaceFetchFile(project: string): FetchFile {
   return async (_sessionId: string, path: string): Promise<FilePayload> => {
-    const response = await fetch(workspaceFileURL(project, path), {
-      credentials: "same-origin",
+    const response = await apiFetch(workspaceFileURL(project, path), {
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
