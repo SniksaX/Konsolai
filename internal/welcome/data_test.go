@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SniksaX/Konsolai/internal/store"
+	_ "github.com/SniksaX/Konsolai/internal/testsupport/gitenv" // git stays in the folders of the tests
 )
 
 func TestGatherListsOnlyConfiguredEndpoints(t *testing.T) {
