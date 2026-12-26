@@ -542,6 +542,24 @@
     },
     {
       "id": "32",
+      "event": "file_changed",
+      "data": {
+        "data": {
+          "diff": "new empty file\n",
+          "is_deleted": false,
+          "is_new": true,
+          "lines_added": 0,
+          "lines_removed": 0,
+          "original_bytes": 15,
+          "path": "marker.txt",
+          "truncated": false
+        },
+        "type": "file_changed",
+        "version": 1
+      }
+    },
+    {
+      "id": "33",
       "event": "busy",
       "data": {
         "data": {
@@ -554,7 +572,7 @@
       }
     },
     {
-      "id": "33",
+      "id": "34",
       "event": "model_status",
       "data": {
         "data": {
@@ -567,7 +585,7 @@
       }
     },
     {
-      "id": "34",
+      "id": "35",
       "event": "busy",
       "data": {
         "data": {
@@ -580,7 +598,7 @@
       }
     },
     {
-      "id": "35",
+      "id": "36",
       "event": "model_call",
       "data": {
         "data": {
@@ -607,7 +625,7 @@
       }
     },
     {
-      "id": "36",
+      "id": "37",
       "event": "busy",
       "data": {
         "data": {
@@ -619,7 +637,7 @@
       }
     },
     {
-      "id": "37",
+      "id": "38",
       "event": "answer_ended",
       "data": {
         "data": {
@@ -631,7 +649,7 @@
       }
     },
     {
-      "id": "38",
+      "id": "39",
       "event": "turn_ended",
       "data": {
         "data": {
@@ -645,7 +663,7 @@
       }
     },
     {
-      "id": "39",
+      "id": "40",
       "event": "stream_closed",
       "data": {
         "exit_code": 0,
