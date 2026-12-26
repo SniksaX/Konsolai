@@ -10,6 +10,8 @@ import (
 
 const nothingToStart = "There is nothing to start: the last turn named no app, or its changes are gone."
 
+const noDevVersion = "This app has no dev version, or Konsolai does not know the app any more."
+
 const nothingToStartAgain = "This app cannot be started again: it still runs, or Konsolai does not know it any more."
 
 func init() {
@@ -49,18 +51,25 @@ func (s *Server) appOutput(w http.ResponseWriter, r *http.Request) {
 // startApp asks about the start command of the session's last turn, and starts
 // the app after a yes. Like bringBack it goes through the start path of every
 // turn. The command is the stored one: the request has none. "?again=ID" asks
-// about an app that ended instead, with the command it had.
+// about an app that ended instead, with the command it had, and "?dev=ID" about
+// the dev version of an app, with the command of its project.
 func (s *Server) startApp(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if s.opts.Sessions == nil || s.opts.StartTurn == nil || id == "" || strings.Contains(id, "/") {
 		writeError(w, http.StatusNotFound, "not_found", "session not found")
 		return
 	}
-	again := r.URL.Query().Get("again")
+	again, dev := r.URL.Query().Get("again"), r.URL.Query().Get("dev")
 	s.startTurn(w, r, TurnRequest{
-		SessionID: id, StartApp: true, StartAgain: again,
+		SessionID: id, StartApp: true, StartAgain: again, StartDev: dev,
 		ReuseUserMessage: true, // the user wrote nothing
 		BeforeStart: func(ctx context.Context) (int, string, string) {
+			if dev != "" {
+				if _, ok := s.opts.Apps.Dev(dev); !ok {
+					return http.StatusConflict, "conflict", noDevVersion
+				}
+				return 0, "", ""
+			}
 			if again != "" {
 				if _, ok := s.opts.Apps.Again(again); !ok {
 					return http.StatusConflict, "conflict", nothingToStartAgain
