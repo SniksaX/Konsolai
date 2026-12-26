@@ -135,3 +135,17 @@ func TestStartAppWithoutTheModel(t *testing.T) {
 		}
 	}
 }
+
+// Only an app that answers on a port "runs".
+func TestAppRunsOnlyWhenItAnswers(t *testing.T) {
+	for _, a := range []apps.App{{State: apps.Running}, {State: apps.Starting}} {
+		meta, text, said := appResult(a)
+		if meta != "no answer yet" || !strings.Contains(text, "no port has answered yet") || strings.Contains(said, "runs") || !strings.Contains(said, "no port has answered yet") {
+			t.Errorf("%q %q %q", meta, text, said)
+		}
+	}
+	meta, text, said := appResult(apps.App{State: apps.Running, URL: "http://localhost:1234"})
+	if meta != "running" || !strings.HasPrefix(text, "The app runs at http://localhost:1234") || !strings.Contains(said, "runs at http://localhost:1234") {
+		t.Errorf("%q %q %q", meta, text, said)
+	}
+}
