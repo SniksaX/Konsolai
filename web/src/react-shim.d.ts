@@ -50,6 +50,10 @@ declare module "react" {
     readonly target: T;
     readonly currentTarget: T;
     readonly button: number;
+    readonly clientX: number;
+    readonly clientY: number;
+    /** A user did it, and no script. */
+    readonly isTrusted: boolean;
     readonly metaKey: boolean;
     readonly ctrlKey: boolean;
     readonly shiftKey: boolean;
@@ -58,7 +62,6 @@ declare module "react" {
   }
   export interface PointerEvent<T = Element> extends MouseEvent<T> {
     readonly pointerId: number;
-    readonly clientX: number;
   }
   export interface KeyboardEvent<T = Element> {
     readonly target: T;
