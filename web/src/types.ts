@@ -320,6 +320,16 @@ export interface SessionDetail {
   readonly last_reason?: string;
   /** The work of the last "Keep nothing" is still there and can come back. */
   readonly bring_back?: boolean;
+  /** The last turn failed, and this model would have served it. */
+  readonly use_model?: UseModel;
+}
+
+/** The one model that a server offers when it does not have the saved one. */
+export interface UseModel {
+  /** Its name in the settings. */
+  readonly entry: string;
+  /** The full id that the server names. */
+  readonly model: string;
 }
 
 /** WEB-25 G3: request timing for one model call / tool call. */
@@ -847,6 +857,7 @@ export interface TurnOutcome {
   readonly promptTokens?: number;
   readonly completionTokens?: number;
   readonly start?: AppStart;
+  readonly useModel?: UseModel;
 }
 
 /**
