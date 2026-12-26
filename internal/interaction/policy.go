@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 )
 
 // Transport renders one question and reads one raw answer. It never
@@ -34,6 +35,8 @@ type Policy struct {
 	// allSafe is the current page approval mode of a pageMode policy: true means
 	// all_safe (auto-answer ordinary questions), false means ask.
 	allSafe bool
+	// asked gets each question after its answer, see OnAsked.
+	asked func(Asked)
 }
 
 // NewPolicy wraps transport with an optional per-question auto-approve
@@ -101,7 +104,9 @@ func (p *Policy) Ask(ctx context.Context, q Question) (Answer, error) {
 		}
 		return Answer{Choice: ChoiceReject}, nil
 	}
+	start := time.Now()
 	ans, err := p.transport.Ask(ctx, q)
+	p.Note(q, start, ans, err)
 	if err != nil {
 		if cancelled(err) {
 			return Answer{Cancelled: true}, nil
