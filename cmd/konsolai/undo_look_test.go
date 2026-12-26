@@ -33,7 +33,7 @@ func TestUndoFrame(t *testing.T) {
 			"│  node_modules        2 files are removed                                                     │",
 			"╰─ y undo · n leave it ────────────────────────────────────────────────────────────────────────╯",
 			" ✓ Undone. Your project is as it was before this session.",
-			"     1  - old", "     1  + new", "not .git, commits or anything else"}},
+			"     1  - old", "     1  + new", "not .git, commits or anything"}},
 		{name: "an earlier one", keys: "y", want: []string{"─ Undo the changes of an earlier session? ─", " ✓ Undone. The files are as they were before that session."}},
 		{name: "changed since", open: true, touch: "slug.js", keys: "yn", want: []string{
 			"goes back to the version before, but it changed since, so it asks again",
