@@ -105,6 +105,7 @@ func (t *shellTool) Spec() llm.ToolSpec {
 			Description: "Run a bash command in a fresh process. Non-interactive only. " +
 				"Each call is a new process; do not use cd; set the cwd argument instead (relative to the current directory). " +
 				"Never start servers or watchers. " +
+				"When a command may hang, such as an endless loop that you want to reproduce, set timeout_sec to 20. " +
 				"For throwaway files (smoke tests, temporary venvs, downloads) use cwd \"scratch\": a per-turn temporary directory outside the project, for run_shell only, removed when the turn ends. " +
 				"Avoid recursive listings (ls -R, find without -maxdepth, tree) over dependency dirs like node_modules, .git, dist, vendor." + boxed,
 			Parameters: WithDescription(fmt.Sprintf(`{"type":"object","properties":{"cmd":{"type":"string","description":"Bash command to execute."},"cwd":{"type":"string","description":"Working directory relative to the current directory, or \"scratch\" for the per-turn temporary directory. Defaults to the current directory."},%s"timeout_sec":{"type":"integer","description":"Timeout in seconds. Default %d, maximum %d."}},"required":["cmd"]}`, needs, int(t.defaultTimeout/time.Second), int(t.maxTimeout/time.Second))),
