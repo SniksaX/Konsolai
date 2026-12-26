@@ -101,6 +101,9 @@ func (t *writeFileTool) Prepare(rawArgs string) (Action, error) {
 	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: write_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
+	if privateGit(resolved) {
+		return nil, fmt.Errorf("tools: write_file: %s: %w", args.Path, errGitFile)
+	}
 	at, statErr := t.view.at(resolved)
 	if statErr == nil {
 		_, statErr = os.Lstat(at)
@@ -302,6 +305,7 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{Output: err.Error(), IsError: true}, nil
 	}
+	allBytes, cleaned := safety.ModelView(a.path, allBytes)
 	if !utf8.Valid(allBytes) {
 		return Result{Output: "error: binary content (not UTF-8)", IsError: true}, nil
 	}
@@ -327,6 +331,8 @@ func (a *readFileAction) Run(ctx context.Context) (Result, error) {
 	meta := formatSize(int64(len(allBytes)))
 	if masked > 0 {
 		meta = fmt.Sprintf("masked %d values", masked)
+	} else if cleaned {
+		meta = "without git's private settings"
 	}
 	return Result{Output: out, Meta: meta, ReadStart: shownStart, ReadEnd: shownEnd, Bytes: len(allBytes), Lines: len(lines)}, nil
 }
