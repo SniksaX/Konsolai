@@ -641,6 +641,12 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 			return 2
 		}
 		return setModelPrice(env, args[0], args[1], args[2], session)
+	case "context":
+		if len(args) != 3 {
+			fmt.Fprintln(env.errw(), "usage: /set model context <name> <tokens>|default")
+			return 2
+		}
+		return setModelContext(env, args[1], args[2], session)
 	case "vision":
 		if len(args) != 3 {
 			fmt.Fprintln(env.errw(), "usage: /set model vision <name> on|off|default")
@@ -648,7 +654,7 @@ func setModel(ctx context.Context, env *Env, args []string, session bool) int {
 		}
 		return setModelVision(env, args[1], args[2], session)
 	default:
-		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|vision|discover]")
+		fmt.Fprintln(env.errw(), "usage: /set model [main|fast|add|remove|endpoint|id|reasoning|concurrency|price_in|price_out|price_cached|context|vision|discover]")
 		return 2
 	}
 }
@@ -880,6 +886,41 @@ func setModelPrice(env *Env, key, name, value string, session bool) int {
 	env.Profile = c
 	if env.Runner != nil {
 		env.Runner.Profile = c
+	}
+	if !session {
+		if err := writeModel(env, name, m, false); err != nil {
+			fmt.Fprintln(env.errw(), err)
+			return 1
+		}
+	}
+	fmt.Fprintln(env.out(), "from the next turn")
+	return 0
+}
+
+// setModelContext stores the size of one model's context window in tokens.
+// "default" unsets it: the server or the provider says it then.
+func setModelContext(env *Env, name, value string, session bool) int {
+	c := env.Profile
+	m, ok := c.Models[name]
+	if !ok {
+		fmt.Fprintf(env.errw(), "no model %q; add it with /set model add %s <url>\n", name, name)
+		return 2
+	}
+	n := 0
+	if value != "default" {
+		var err error
+		n, err = strconv.Atoi(strings.ReplaceAll(value, ",", ""))
+		if err != nil || !config.ValidContext(n) {
+			fmt.Fprintf(env.errw(), "context must be a number of tokens from %d, or default, got %q\n", config.MinContext, value)
+			return 2
+		}
+	}
+	m.Context = n
+	c.Models[name] = m
+	env.Profile = c
+	if env.Runner != nil {
+		env.Runner.Profile = c
+		env.Runner.RebindNext = true
 	}
 	if !session {
 		if err := writeModel(env, name, m, false); err != nil {
@@ -1183,7 +1224,7 @@ func modelTableResult(ctx context.Context, env *Env) result.Result {
 		}
 		status, body := probeModelRow(ctx, c, name, m.Endpoint, timeout, slow)
 		env.noteServer(m.Endpoint, body)
-		id, idServer, nctx, ctxServer := modelIdentity(env, m)
+		id, idServer, nctx, ctxFrom := modelIdentity(env, m)
 		host := turn.EndpointHost(m.Endpoint)
 		if m.Remote() {
 			host += "  remote"
@@ -1199,8 +1240,13 @@ func modelTableResult(ctx context.Context, env *Env) result.Result {
 			idStyle = result.StyleMuted
 		}
 		ctxText, ctxStyle := fmt.Sprintf("ctx %d", nctx), result.StyleNone
-		if ctxServer {
-			ctxText = fmt.Sprintf("ctx %d (server)", nctx)
+		switch ctxFrom {
+		case llm.WindowFromSettings:
+		case llm.WindowGuessed:
+			ctxText = fmt.Sprintf("ctx %d (not known, a guess)", nctx)
+			ctxStyle = result.StyleWarn
+		default:
+			ctxText = fmt.Sprintf("ctx %d (%s)", nctx, ctxFrom)
 			ctxStyle = result.StyleMuted
 		}
 		cells := []result.Cell{
@@ -1244,22 +1290,27 @@ func paintServer(text string, fromServer bool) string {
 	return text
 }
 
-func modelIdentity(env *Env, m config.Model) (id string, idServer bool, nctx int, ctxServer bool) {
+func modelIdentity(env *Env, m config.Model) (id string, idServer bool, nctx int, from llm.WindowSource) {
 	id = strings.TrimSpace(m.Model)
-	nctx = m.Context
+	nctx, from = m.Context, llm.WindowFromSettings
 	rep, ok := env.serverModel(m.Endpoint)
 	if id == "" && ok && rep.ID != "" {
 		id = rep.ID
 		idServer = true
 	}
-	if nctx == 0 && ok && rep.Context > 0 {
-		nctx = rep.Context
-		ctxServer = true
+	if nctx == 0 && ok {
+		nctx, from = rep.Context, llm.WindowFromServer
+	}
+	if nctx == 0 {
+		nctx, from = m.ProviderWindow(), llm.WindowFromProvider
+	}
+	if nctx == 0 {
+		nctx, from = llm.DefaultContextWindow, llm.WindowGuessed
 	}
 	if id == "" {
 		id = "-"
 	}
-	return id, idServer, nctx, ctxServer
+	return id, idServer, nctx, from
 }
 
 type serverSeen struct {
