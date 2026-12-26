@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/SniksaX/Konsolai/internal/diff"
 	"github.com/SniksaX/Konsolai/internal/event"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/tools"
 	"net/http"
@@ -248,7 +249,7 @@ func actionOutcome(a store.ActionRow) (blocked, denied, waiting, timeout bool, r
 	if strings.HasPrefix(strings.TrimSpace(a.Meta), "timed out ") {
 		return false, false, false, true, strings.TrimSpace(a.Meta)
 	}
-	if a.Meta == store.StoppedMeta && a.IsError {
+	if (a.Meta == store.StoppedMeta || strings.HasPrefix(a.Meta, limits.StoppedMeta) || strings.HasPrefix(a.Meta, limits.NotStartedMeta)) && a.IsError {
 		return false, false, false, false, a.Meta
 	}
 	return false, false, false, false, ""
