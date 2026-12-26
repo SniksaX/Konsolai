@@ -23,8 +23,8 @@ func TestStartAppAtTheMemoryLimit(t *testing.T) {
 	}{
 		"stopped": {limits.Options{NoSystemd: true, Max: 80 << 20}, "stopped at 80 MB",
 			"Stopped: this command used more than 80 MB of memory.", "your app was stopped at 80 MB of memory after "},
-		"no room": {limits.Options{NoSystemd: true, Reserve: 1 << 50}, "not started: too little free memory",
-			"The app was not started. Not started: too little memory is free", "Not started: too little memory is free."},
+		"no room": {limits.Options{NoSystemd: true, Free: func() int64 { return 600 << 20 }}, "not started: too little free memory",
+			"The app was not started. Not started: this PC is low on memory, so no app starts now.", "Not started: your PC is low on memory, and an app needs more than is left."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, rec, root := appConfig(t)
