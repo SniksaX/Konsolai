@@ -2,7 +2,11 @@
 
 `konsolai web [--port N] [--no-open] [--max-turns N]` serves a local web UI over the same core the terminal uses. The server binds `127.0.0.1` only: `--port` picks the port, otherwise the OS assigns a free one; `--no-open` only skips the browser launch; `--max-turns` caps how many turns may be active in the process at once (default 4). It prints one URL carrying a random 256-bit token.
 
-Opening the token URL exchanges it for an `HttpOnly`, `SameSite=Strict` cookie and redirects to the clean `/` URL. The API contract is [docs/web-api.md](web-api.md).
+The link has a token behind `#`. The page takes it out of the address at once and swaps it for a key, which it sends with every request in a header. No cookie gives access. The API contract is [docs/web-api.md](web-api.md).
+
+- A reload and a second tab of the same browser need nothing: the key is kept in the storage of the page, which belongs to this host name and port.
+- A link works once, so one that is left in the history of the browser opens nothing. After each use the terminal shows a new link, for another browser.
+- When `konsolai web` is started again, an open page says "Open the link from your terminal". Open the new link; on the same port the other tabs go on by themselves.
 
 ## First run
 
@@ -143,9 +147,10 @@ A `run_shell` command runs in its own process group. When the call ends (normal 
 
 ## Security model
 
-- The server binds `127.0.0.1` only and rejects a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`; every `Origin`, when present, must be `http://` on one of those hosts, and every non-GET/HEAD request must also send that loopback `Origin` (the browser does). A state-changing request without it is refused with `403` before any handler runs, so a cross-site form post cannot rename, delete, clear, configure or start a turn through the cookie. The cookie is checked first, so a request with neither cookie nor `Origin` gets `401`. No CORS headers are sent. Only this process's turns are visible and controllable; another web process's turn is `404` here and its stream is not served.
-- The first and only token exchange compares the random token in constant time, sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to `/`; API, SSE and asset requests without the cookie get `401`.
-- Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, same-origin scripts, styles and fonts, same-origin or data images, `frame-ancestors 'none'`) plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, including error responses and the favicon.
+- The server binds `127.0.0.1` only and rejects a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`; every `Origin`, when present, must be `http://` on one of those hosts, and every non-GET/HEAD request must also send that loopback `Origin` (the browser does). A state-changing request without it is refused with `403` before any handler runs, so a cross-site form post cannot rename, delete, clear, configure or start a turn. The key is checked first, so a request with neither key nor `Origin` gets `401`. No CORS headers are sent. Only this process's turns are visible and controllable; another web process's turn is `404` here and its stream is not served.
+- The page proves who it is with a key in the header `X-Konsolai-Key`; everything except the page's own files answers `401` without it. There is no cookie: a browser sends a cookie to every program on the same host name, whatever its port, so a started app or any other local server would get it. Up to v0.9.0 that was the case.
+- The key is in the storage of the page (`localStorage`), so a script that runs inside the page could read it. The policy below allows only the scripts that are part of Konsolai, no inline ones, and requests only to this server.
+- Every response carries a strict `Content-Security-Policy` (`default-src 'none'`, same-origin scripts, styles and fonts, same-origin or data images, `frame-ancestors 'none'`) plus `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, including error responses and the favicon.
 - Markdown is rendered on the server with raw HTML omitted and unsafe link schemes stripped, so model-controlled HTML never reaches the browser; the page only adds Copy buttons and highlighting.
 - Request bodies are capped at 1 MiB, a message with pictures at 8 MiB for each of 6 pictures, asset paths stay under the embedded build, file-browser paths are confined to `$HOME` or `/tmp`, and configuration writes go through the same validation and atomic write as `/set`.
 - The API returns no secrets: no environment values, secrets content, raw configuration, MCP command lines, endpoint keys or SQL and file contents in errors.
