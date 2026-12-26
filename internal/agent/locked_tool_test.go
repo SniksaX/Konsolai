@@ -62,7 +62,7 @@ func TestOfferedToolInvalidArgumentsAreWordedForTheModel(t *testing.T) {
 	var rejected string
 	for _, req := range rep.reqs {
 		for _, msg := range req {
-			if msg.Role == llm.RoleTool && strings.Contains(msg.Content, "invalid arguments") {
+			if msg.Role == llm.RoleTool && strings.Contains(msg.Content, `read_file has no argument "wrong_field"; it takes `) {
 				rejected = msg.Content
 			}
 			if msg.Role == llm.RoleTool && (strings.Contains(msg.Content, "json:") || strings.Contains(msg.Content, "tools: decode")) {
