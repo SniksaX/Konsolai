@@ -110,12 +110,17 @@ type Task struct {
 	// cannot be joined.
 	Report string   `json:"report,omitempty"`
 	Files  []string `json:"files,omitempty"`
-	Left   []string `json:"left,omitempty"`
+	// Notes says that its worker reads the web. Its report is all it makes, and
+	// nothing is joined.
+	Notes bool     `json:"notes,omitempty"`
+	Left  []string `json:"left,omitempty"`
 	// Base is the commit of what was joined when the worker's copy was made.
 	// Started says that there is a copy; Base can still be "", when nothing was
 	// joined then.
 	Base    string `json:"base,omitempty"`
 	Started bool   `json:"started,omitempty"`
+	// Told says that the worker got the notes that it needs.
+	Told bool `json:"told,omitempty"`
 	// Next is what the worker is told when its next round starts.
 	Next string `json:"next,omitempty"`
 	// Conflicts are files that came back with two versions in them.
@@ -143,6 +148,8 @@ type State struct {
 	// or a file of another member. StrangeFiles says so of the joined files.
 	Strangers    map[string]bool `json:"strangers,omitempty"`
 	StrangeFiles bool            `json:"strange_files,omitempty"`
+	// Packages names the copy of the packages that the lead installed, or is "".
+	Packages string `json:"packages,omitempty"`
 	// Seen is the version of the agreement that a worker was last given.
 	Seen map[string]int `json:"seen,omitempty"`
 	// Outside are the calls that the user allowed to act outside. Each is written
