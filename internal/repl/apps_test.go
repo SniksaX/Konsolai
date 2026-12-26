@@ -10,6 +10,13 @@ import (
 	"github.com/SniksaX/Konsolai/internal/tools"
 )
 
+func TestLimitNote(t *testing.T) {
+	got := limitNote(apps.App{Reason: "Stopped at 7.0 GB of memory after 48 s. Your computer was protected."})
+	if want := `your app was stopped at 7.0 GB of memory after 48 s. Your computer was protected. "/apps start" starts it again`; got != want {
+		t.Errorf("%q", got)
+	}
+}
+
 // The hint names the command until that app runs.
 func TestStartHint(t *testing.T) {
 	if got := startHint(nil, nil); got != "" {
