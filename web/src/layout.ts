@@ -137,7 +137,7 @@ export function escAction(state: EscState): EscAction {
 
 // ---- 0.7.1 A13: resizable sidebar and Details panel ------------------------
 
-export type PanelSide = "sidebar" | "panel";
+export type PanelSide = "sidebar" | "panel" | "app";
 
 export interface PanelLimit {
   readonly min: number;
@@ -149,6 +149,8 @@ export interface PanelLimit {
 export const PANEL_LIMITS: Readonly<Record<PanelSide, PanelLimit>> = {
   sidebar: { min: 220, max: 440, initial: 264 },
   panel: { min: 260, max: 640, initial: 288 },
+  /** The running app takes the place of the panel, and needs more room. */
+  app: { min: 320, max: 1600, initial: 640 },
 };
 
 /** The conversation column never gets narrower than this while resizing. */
@@ -159,6 +161,7 @@ export const PANEL_WIDTHS_KEY = "konsolai.web.panelWidths";
 export interface PanelWidths {
   readonly sidebar: number;
   readonly panel: number;
+  readonly app: number;
 }
 
 const KEY_STEP = 16;
@@ -213,7 +216,7 @@ export function panelWidthForKey(side: PanelSide, width: number, key: string, sh
 
 /** readPanelWidths returns the remembered widths, clamped; the defaults when storage fails. */
 export function readPanelWidths(storage: Pick<Storage, "getItem"> | null | undefined): PanelWidths {
-  const fallback = { sidebar: PANEL_LIMITS.sidebar.initial, panel: PANEL_LIMITS.panel.initial };
+  const fallback = { sidebar: PANEL_LIMITS.sidebar.initial, panel: PANEL_LIMITS.panel.initial, app: PANEL_LIMITS.app.initial };
   try {
     const raw = storage?.getItem(PANEL_WIDTHS_KEY) ?? null;
     if (raw === null) {
@@ -227,6 +230,7 @@ export function readPanelWidths(storage: Pick<Storage, "getItem"> | null | undef
     return {
       sidebar: clampPanelWidth("sidebar", typeof record["sidebar"] === "number" ? record["sidebar"] : Number.NaN),
       panel: clampPanelWidth("panel", typeof record["panel"] === "number" ? record["panel"] : Number.NaN),
+      app: clampPanelWidth("app", typeof record["app"] === "number" ? record["app"] : Number.NaN),
     };
   } catch {
     return fallback;
@@ -236,7 +240,7 @@ export function readPanelWidths(storage: Pick<Storage, "getItem"> | null | undef
 /** writePanelWidths remembers the widths; a storage error is ignored. */
 export function writePanelWidths(storage: Pick<Storage, "setItem"> | null | undefined, widths: PanelWidths): void {
   try {
-    storage?.setItem(PANEL_WIDTHS_KEY, JSON.stringify({ sidebar: widths.sidebar, panel: widths.panel }));
+    storage?.setItem(PANEL_WIDTHS_KEY, JSON.stringify({ sidebar: widths.sidebar, panel: widths.panel, app: widths.app }));
   } catch {
     // A private window or a full quota: the width still applies this visit.
   }
