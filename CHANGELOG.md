@@ -71,6 +71,7 @@
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
+- `konsolai web` no longer uses a cookie. In v0.9.0 and before, another local server that you opened in the same browser could get that cookie and control Konsolai with it. Update, and open the new link from the terminal.
 - The model in the message box is the model that gets the request. After a change of the main model in Settings, a running `konsolai web` showed the new model and still sent every request to the old one, until it was restarted. The page also went back to the main model after a reload.
 - A turn without sub-agents no longer switches off the limit on parallel model requests of another session.
 - Web page: the choice for sub-agents is saved with the session. It was lost on a reload.
