@@ -22,6 +22,10 @@ type sink struct {
 	answer string
 }
 
+// Sink is the stream of a child agent with its own loop, such as a worker of a team:
+// parent gets its tool, model and reasoning frames, with the id of the agent.
+func Sink(parent event.Sink, id string) event.Sink { return newSink(parent, id) }
+
 func newSink(parent event.Sink, id string) *sink {
 	return &sink{parent: parent, id: id, forward: event.WantsLiveEvents(parent)}
 }
