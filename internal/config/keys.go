@@ -260,6 +260,8 @@ var keyTable = []Key{
 	ks("agent.flow", "show a plan for bigger work and ask at the end: auto | try_first | plan_first", "", "auto",
 		func(c *Config, v string) { c.Agent.Flow, c.Agent.flowSet = v, true }, func(c Config) string { return c.Agent.Flow }).
 		chk(CheckEnum).allowed("auto", "try_first", "plan_first").named("flow").when(ApplyNext),
+	kb("agent.team", "offer /team in the terminal: a lead and workers share one job", false,
+		func(c *Config, v bool) { c.Agent.Team = v }, func(c Config) bool { return c.Agent.Team }).named("team").when(ApplyNext),
 	kb("agent.plan.act_low", "require a plan for a low-effort act turn", false,
 		func(c *Config, v bool) { c.Agent.Plan.ActLow = v }, func(c Config) bool { return c.Agent.Plan.ActLow }).named("plan").when(ApplyNext),
 	kb("agent.plan.act_high", "require a plan for a high-effort act turn", true,
