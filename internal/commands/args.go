@@ -102,6 +102,7 @@ var friendlyPaths = map[string]string{
 	"reasoning":     "llm.reasoning_effort",
 	"sticky_slots":  "llm.sticky_slots",
 	"sandbox":       "safety.sandbox",
+	"memory_limit":  "safety.memory_limit",
 	"approve":       "agent.approve",
 	"flow":          "agent.flow",
 	"plan":          "agent.plan.act_low",
