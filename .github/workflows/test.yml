@@ -155,6 +155,49 @@ jobs:
             --volume "$(go env GOROOT):/usr/local/go:ro" --volume "$RUNNER_TEMP/sandbox.test:/sandbox.test:ro" \
             --tmpfs /tmp:exec,mode=1777 sandbox-test /sandbox.test -test.v
 
+  release-files:
+    # Runs the files that a release publishes where the other jobs do not run.
+    # Go builds the same bytes on every system, so each runner builds its own.
+    name: release-files (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            file: konsolai-darwin-arm64
+            sandbox: "no"
+          - runner: ubuntu-24.04-arm
+            file: konsolai-linux-arm64
+            sandbox: "yes"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up the shell sandbox
+        if: matrix.sandbox == 'yes'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          # Ubuntu blocks unprivileged user namespaces through AppArmor.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Build the release files
+        run: scripts/release-files.sh v0.0.0-check
+
+      - name: Run the file
+        run: python3 scripts/smoke.py "dist/${{ matrix.file }}" v0.0.0-check "${{ matrix.sandbox }}"
+
   eval:
     # K4 retrieval gate: deterministic ci mode over the frozen corpus, in a
     # throwaway schema of the pgvector test database. The committed baseline is
