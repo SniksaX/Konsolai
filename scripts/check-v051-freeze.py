@@ -51,6 +51,24 @@ SEARCH_LINES = [
     "    search: exa   # who searches the web: exa | searxng | off",
     '    searxng_url: ""   # address of a SearXNG server for searxng',
 ]
+# A dropped connection gets three extra tries: one default and two comments
+# changed. The old and the new lines are pinned.
+RETRY_OLD = [
+    "  retries: 1   # extra attempts after a retriable model error",
+    "  retry_wait_ms: 2000   # pause before a model retry",
+]
+RETRY_NEW = [
+    "  retries: 3   # extra tries after a dropped connection or an unavailable model server",
+    "  retry_wait_ms: 2000   # pause before the first extra try; later ones wait longer",
+]
+REPLACED = {
+    "config.example.yaml": (["  " + line for line in RETRY_OLD], ["  " + line for line in RETRY_NEW]),
+    "internal/commands/testdata/config_show.golden": (RETRY_OLD, RETRY_NEW),
+    "internal/commands/testdata/set_menu.golden": (
+        ["  llm.retries                  1"],
+        ["  llm.retries                  3"],
+    ),
+}
 ADDED_ONLY = {
     "config.example.yaml": [
         PRICE_CACHED_LINE,
@@ -147,6 +165,17 @@ MCP_RECORDED_NEW = [
     "\t\"set.mcp.add.http\":     {Out: \"added docs (http, trust ask)\\nrestart required: docs connects the next time Konsolai starts\\n\", Err: \"\", Code: 0},",
 ]
 
+# The model table says where the size of a context window comes from, pinned the
+# same way.
+MODELS_RECORDED_OLD = [
+    "\t\"models.default\":       {Out: \"now: /set model\\n› default  main  127.0.0.1:9  m  ctx 0  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+    "\t\"models.roles\":         {Out: \"now: /set model\\n› alt  fast  127.0.0.1:9  alt  ctx 0  down\\n› default  main  127.0.0.1:9  m  ctx 0  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+]
+MODELS_RECORDED_NEW = [
+    "\t\"models.default\":       {Out: \"now: /set model\\n› default  main  127.0.0.1:9  m  ctx 32768 (not known, a guess)  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+    "\t\"models.roles\":         {Out: \"now: /set model\\n› alt  fast  127.0.0.1:9  alt  ctx 32768 (not known, a guess)  down\\n› default  main  127.0.0.1:9  m  ctx 32768 (not known, a guess)  down\\n  embed  not configured\\n  rerank  not configured\\n\", Err: \"\", Code: 0},",
+]
+
 
 # v0.8.3 group 5 (REPL transcript): the files re-recorded under the group's
 # approved unfreeze, each with its reason. No other testdata or recording file
@@ -201,7 +230,9 @@ def main() -> int:
 
     for path, allowed in ADDED_ONLY.items():
         removed, got = diff_lines(path)
-        if removed:
+        old_lines, new_lines = REPLACED.get(path, ([], []))
+        allowed = allowed + new_lines
+        if removed != old_lines:
             errors.append(f"{path}: unexpected removed lines {removed}")
         if sorted(got) != sorted(allowed):
             errors.append(f"{path}: added lines {got} are not exactly {allowed}")
@@ -222,16 +253,16 @@ def main() -> int:
             errors.append(f"{path}: unexpected setup additions {extras}")
             continue
         if path == "internal/commands/step0_recordings_test.go":
-            for line in MCP_RECORDED_NEW:
+            for line in MCP_RECORDED_NEW + MODELS_RECORDED_NEW:
                 if line in got:
                     got.remove(line)
                 else:
-                    errors.append(f"{path}: pinned MCP recorded line is missing: {line[:60]}")
-            for line in MCP_RECORDED_OLD:
+                    errors.append(f"{path}: pinned recorded line is missing: {line[:60]}")
+            for line in MCP_RECORDED_OLD + MODELS_RECORDED_OLD:
                 if line in removed:
                     removed.remove(line)
                 else:
-                    errors.append(f"{path}: pinned MCP base line is not the one removed: {line[:60]}")
+                    errors.append(f"{path}: pinned base line is not the one removed: {line[:60]}")
         if len(removed) != count or len(got) != count:
             errors.append(f"{path}: expected {count} changed lines, got {len(removed)}/{len(got)}")
             continue
@@ -247,6 +278,8 @@ def main() -> int:
             stripped = VISION_INSERT.sub("", stripped, count=1)
             stripped = SEARCH_INSERT.sub("", stripped, count=1)
             stripped = MEMORY_INSERT.sub("", stripped, count=1)
+            for before, after in zip(RETRY_OLD, RETRY_NEW):
+                stripped = stripped.replace(after + "\\n", before + "\\n", 1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
