@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
 	"github.com/SniksaX/Konsolai/internal/interaction"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/memory"
 	"github.com/SniksaX/Konsolai/internal/session"
+	"github.com/SniksaX/Konsolai/internal/store"
 )
 
 // remoteSessionRig runs turns of stored sessions. "near" is a model on this
@@ -23,6 +25,7 @@ type remoteSessionRig struct {
 	svc       session.Service
 	asked     []interaction.Question
 	answers   []bool // for the questions in their order; none left means yes
+	conf      agent.Confirmer
 	errB      bytes.Buffer
 }
 
@@ -35,7 +38,7 @@ func newRemoteSessionRig(t *testing.T) *remoteSessionRig {
 		config.SetRemotePrompt(nil)
 		config.SetRemoteInteractive(nil)
 	})
-	g := &remoteSessionRig{t: t, svc: session.NewMemory(session.MemoryOptions{})}
+	g := &remoteSessionRig{t: t, svc: session.NewMemory(session.MemoryOptions{}), conf: autoConfirm{}}
 	g.nearURL = countingServerOf(t, &g.near, "near-id", 65536).URL + "/v1"
 	g.farURL = countingServerOf(t, &g.far, "far-id", 65536).URL + "/v1"
 	// The question of the process is answered: what is asked here is the
@@ -54,18 +57,15 @@ func (g *remoteSessionRig) turn(id, main, fast string) (string, int) {
 	c.Privacy.AllowRemote = true
 	c.RAG.Enabled = false
 	url := map[string]string{"near": g.nearURL, "far": g.farURL}
-	r := testRunner(g.t, llm.New(url[main], main+"-id"), autoConfirm{})
+	r := testRunner(g.t, llm.New(url[main], main+"-id"), g.conf)
 	r.Profile, r.Mem, r.Err = c, memory.NewGuardService(g.svc, nil), &g.errB
 	if fast != "" {
 		r.FastClient = llm.NewFast(url[fast], fast+"-id")
 		r.applyRemote(r.FastClient, "fast", fast)
 	}
-	r.AskRemote = func(_ context.Context, q interaction.Question) (interaction.Answer, error) {
-		g.asked = append(g.asked, q)
-		if n := len(g.asked); n <= len(g.answers) && !g.answers[n-1] {
-			return interaction.Answer{Choice: interaction.ChoiceNo}, nil
-		}
-		return interaction.Answer{Choice: interaction.ChoiceYes}, nil
+	r.AskRemote = g.ask
+	if p, ok := g.conf.(watchedConfirm); ok {
+		r.AskRemote = p.policy.Ask
 	}
 	g.errB.Reset()
 	req := Request{Text: "explain this error in the log", Cwd: g.t.TempDir(), SessionID: id, New: id == ""}
@@ -78,6 +78,27 @@ func (g *remoteSessionRig) turn(id, main, fast string) (string, int) {
 	}
 	return id, res.ExitCode
 }
+
+func (g *remoteSessionRig) ask(_ context.Context, q interaction.Question) (interaction.Answer, error) {
+	g.asked = append(g.asked, q)
+	if n := len(g.asked); n <= len(g.answers) && !g.answers[n-1] {
+		return interaction.Answer{Choice: interaction.ChoiceNo}, nil
+	}
+	return interaction.Answer{Choice: interaction.ChoiceYes}, nil
+}
+
+// Ask implements interaction.Transport.
+func (g *remoteSessionRig) Ask(ctx context.Context, q interaction.Question) (interaction.Answer, error) {
+	return g.ask(ctx, q)
+}
+
+// watchedConfirm asks through a policy, like the page and the terminal.
+type watchedConfirm struct {
+	autoConfirm
+	policy *interaction.Policy
+}
+
+func (c watchedConfirm) OnAsked(fn func(interaction.Asked)) { c.policy.OnAsked(fn) }
 
 func TestLocalSessionAsksBeforeARemoteModel(t *testing.T) {
 	g := newRemoteSessionRig(t)
@@ -166,5 +187,31 @@ func TestRemoteSessionQuestionNeedsSomeoneToAsk(t *testing.T) {
 	config.SetRemoteInteractive(func() bool { return false })
 	if g.turn(id, "far", ""); len(g.asked) != 0 {
 		t.Fatalf("questions %+v", g.asked)
+	}
+}
+
+// The question of the session is stored like every other one, with its answer.
+func TestRemoteSessionQuestionIsStored(t *testing.T) {
+	g := newRemoteSessionRig(t)
+	g.conf = watchedConfirm{policy: interaction.NewPolicy(nil, g)}
+	g.answers = []bool{false, true}
+	id, _ := g.turn("", "near", "")
+	g.turn(id, "far", "")
+	g.turn(id, "far", "")
+	rows, err := g.svc.ListActions(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range rows {
+		if a.Tool == store.QuestionTool {
+			got = append(got, a.Decision)
+			if !strings.Contains(string(a.Args), "203.0.113.9") {
+				t.Errorf("the text of the question is missing: %s", a.Args)
+			}
+		}
+	}
+	if len(g.asked) != 2 || strings.Join(got, " ") != "rejected approved" {
+		t.Errorf("asked %d times, stored %q", len(g.asked), got)
 	}
 }
