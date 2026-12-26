@@ -1740,10 +1740,10 @@ export function App(): React.ReactElement {
   }, [client, followOwnTurn]);
 
   // "Start it" asks to start the app that the last turn built.
-  const startApp = React.useCallback((): void => {
+  const startApp = React.useCallback((again?: string): void => {
     if (client?.startApp !== undefined) {
       setTab("chat");
-      followOwnTurn((id) => client.startApp!(id), (id, before) => beginStartApp(id, before), false);
+      followOwnTurn((id) => client.startApp!(id, again), (id, before) => beginStartApp(id, before), false);
     }
   }, [client, followOwnTurn]);
 
@@ -2865,13 +2865,15 @@ export function App(): React.ReactElement {
   const lead = agentScope ? null : session;
   const hasTurn = turnCount > 0 || live.turn !== null;
   const lastFlow = storedFlow(lead?.turns?.at(-1));
+  const againStart = app !== null && app.reason.length > 0 ? app.command : null; // the bar has the button
   const canStart = client?.startApp !== undefined && !agentScope && !isAlive(app);
+  const lastStart = live.outcome?.start ?? lastFlow?.start;
   const end =
     lead === null || turnActive
       ? null
       : turnEnd({
           flow: lastFlow,
-          start: canStart ? (live.outcome?.start ?? lastFlow?.start) : undefined,
+          start: canStart && lastStart?.command !== againStart ? lastStart : undefined,
           kept: live.kept,
           decision: live.review?.decision ?? null,
           pageUndo: pageUndo?.undo ?? null,
@@ -3090,7 +3092,7 @@ export function App(): React.ReactElement {
                   pageUndo={agentScope ? null : (pageUndo?.undo ?? null)}
                   {...(pageUndo !== undefined && !agentScope ? { undoNote: pageUndo.note } : {})}
                   {...(askUndo !== undefined && !agentScope ? { onUndo: askUndo } : {})}
-                  {...(canStart ? { onStart: startApp } : {})}
+                  {...(canStart ? { onStart: () => startApp() } : {})}
                   {...(app !== null && !agentScope
                     ? {
                         appBar: (
@@ -3098,6 +3100,7 @@ export function App(): React.ReactElement {
                             key={app.id}
                             app={app}
                             onOutput={() => setOutputOf({ id: app.id, command: app.command })}
+                            {...(canStart && !turnActive ? { onAgain: () => startApp(app.id) } : {})}
                             onStop={() => stopApp(app.id).catch((error: unknown) => setBanner({ message: `Could not stop the app: ${describeError(error)}`, actions: [] }))}
                           />
                         ),
