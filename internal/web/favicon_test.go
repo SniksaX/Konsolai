@@ -13,10 +13,9 @@ import (
 )
 
 // TestFavicon covers the browser's automatic icon request: the real same-origin
-// SVG brand icon, behind the same token, cookie, Host and Origin checks and CSP
-// headers as every other route. The page only loads after the token exchange,
-// so the real request carries the cookie; a cookie-less request stays the same
-// 401 as every other route (conservative choice, documented in favicon.go).
+// SVG brand icon, behind the same Host and Origin checks and CSP headers as every
+// other route. It needs no key, like the page itself: a browser cannot send one
+// with the icon of a tab.
 func TestFavicon(t *testing.T) {
 	server := startApprovalServer(t)
 
@@ -30,7 +29,7 @@ func TestFavicon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("favicon with cookie: status %d, want 200", resp.StatusCode)
+		t.Fatalf("favicon: status %d, want 200", resp.StatusCode)
 	}
 	if contentType := resp.Header.Get("Content-Type"); contentType != "image/svg+xml" {
 		t.Fatalf("favicon content type %q, want image/svg+xml", contentType)
@@ -96,15 +95,14 @@ func TestFavicon(t *testing.T) {
 		}
 	}
 
-	// No cookie: the same 401 contract as every API path.
-	noCookie := &http.Client{}
-	resp, err = noCookie.Get(server.base + "/favicon.ico")
+	// No key: the same icon.
+	resp, err = http.Get(server.base + "/favicon.ico")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("favicon without cookie: status %d, want 401", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("favicon without a key: status %d, want 200", resp.StatusCode)
 	}
 
 	// A bad Origin or Host is refused before the asset answer.
