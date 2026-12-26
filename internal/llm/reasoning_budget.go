@@ -29,27 +29,32 @@ func (c *Client) reasoningBudget() (tokens int, reasons bool) {
 	if tokens <= 0 {
 		tokens = defaultReasoningHeadroom
 	}
-	return tokens, reasons || c.llmPolicy().Reasons(toolChoiceKey(c.baseURL, c.ModelID()))
+	return tokens, reasons || c.llmPolicy().Reasons(c.policyKey())
 }
 
 // outputTokens is the one place that computes the output cap sent for a call:
 // the caller's cap, plus one reasoning budget when the call thinks or the model
-// reasons, kept inside the context window. retry is the single second attempt
-// after a reply that was all reasoning.
-func (c *Client) outputTokens(msgs []Message, tools []ToolSpec, opts ChatOptions, retry bool) int {
+// reasons and is not told to leave it, kept inside the context window. The try
+// after a reply that was cut off during its reasoning gets much more of it.
+func (c *Client) outputTokens(msgs []Message, tools []ToolSpec, opts ChatOptions) int {
 	headroom, reasons := c.reasoningBudget()
 	extra := 0
 	if opts.Thinking && opts.ThinkingBudget > 0 && !c.sendThinkKwargs {
 		extra = opts.ThinkingBudget
 	}
-	if opts.MaxTokens > 0 && (reasons || retry) {
-		extra = max(extra, headroom)
+	if opts.MaxTokens > 0 {
+		if reasons && c.switchesOff(opts) == "" {
+			extra = max(extra, headroom)
+		}
+		if opts.moreRoom {
+			extra = max(8*extra, 8*headroom, muchMoreRoom)
+		}
 	}
 	if extra == 0 {
 		return opts.MaxTokens
 	}
 	total := opts.MaxTokens + extra
-	if retry {
+	if opts.moreRoom {
 		total = max(total, opts.ReasoningRetryTokens)
 	}
 	room := c.ContextWindow() - c.EstimatePromptTokens(msgs, tools) - windowReserve
