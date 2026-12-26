@@ -1430,7 +1430,7 @@ func whyNoCheck(err error) string {
 	var room *limits.NoRoom
 	switch {
 	case errors.As(err, &stop):
-		return "it was stopped at " + limits.Size(min(stop.Limit, stop.Used)) + " of memory"
+		return "it was stopped at " + limits.Size(stop.At()) + " of memory"
 	case errors.As(err, &room):
 		return "too little memory is free"
 	}
