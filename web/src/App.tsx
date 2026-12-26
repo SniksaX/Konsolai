@@ -16,6 +16,7 @@ import { changedFileCount } from "./changeCount";
 import { ChatView } from "./components/ChatView";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
+import { AppView } from "./components/AppView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
@@ -57,6 +58,7 @@ import { copyText } from "./clipboard";
 import {
   escAction,
   initialSidebarOpen,
+  clampPanelWidth,
   isOverlayLayout,
   readPanelWidths,
   readSidebarPreference,
@@ -171,6 +173,8 @@ import { noticesOncePerSession } from "./notices";
 import type { NoticeMemory } from "./notices";
 import { loadPictures, storedPictures } from "./pictures";
 import type { Picture } from "./pictures";
+import { fromProject, readPicked } from "./pick";
+import type { Picked } from "./pick";
 import { retryRoute } from "./retry";
 import { saveUseModel } from "./useModel";
 import { readSetupSkipped, writeSetupSkipped } from "./setup";
@@ -400,6 +404,10 @@ export function App(): React.ReactElement {
   const [pageUndos, setPageUndos] = React.useState<Readonly<Record<string, { readonly turns: number; readonly undo: PageUndo; readonly note: string }>>>({});
   // The app whose output is open.
   const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
+  // The app that is shown beside the chat. Hidden, it stays loaded.
+  const [appShown, setAppShown] = React.useState<{ readonly id: string; readonly hidden: boolean } | null>(null);
+  // The element picked in it. It waits above the message box of its session.
+  const [pick, setPick] = React.useState<{ readonly session: string; readonly picked: Picked } | null>(null);
   // Why the work of a "Keep nothing" could not come back, or its app not start, for the turn that was the last one then.
   const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
@@ -413,7 +421,7 @@ export function App(): React.ReactElement {
   const [composerDraft, setComposerDraft] = React.useState<(ComposerDraft & { readonly session: string }) | undefined>(undefined);
   // The model of the box, as modelKey names it: every way to send uses it.
   const boxModelRef = React.useRef<string>("");
-  const sendTurnRef = React.useRef<(text: string, model: string, pictures?: readonly Picture[]) => void>(() => undefined);
+  const sendTurnRef = React.useRef<(text: string, model: string, pictures?: readonly Picture[], pick?: Picked | null) => void>(() => undefined);
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   // WEB-18 P1: slash commands and their rendered result cards.
   const [commands, setCommands] = React.useState<readonly CommandInfo[]>([]);
@@ -1543,13 +1551,17 @@ export function App(): React.ReactElement {
   // Send one turn in the selected session. Other sessions may keep running:
   // one turn per session is the server rule, not a page-wide lock.
   const sendTurn = React.useCallback(
-    (text: string, model: string, pictures: readonly Picture[] = []): void => {
+    (text: string, model: string, pictures: readonly Picture[] = [], sentPick: Picked | null = null): void => {
       if (client === null || session === null) {
         return;
       }
       const currentKey = sessionKey(selectedIdRef.current);
-      const putBack = (): void =>
+      const putBack = (): void => {
         setComposerDraft((previous) => ({ text, pictures, session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
+        if (sentPick !== null) {
+          setPick((previous) => previous ?? { session: currentKey, picked: sentPick });
+        }
+      };
       const currentLive = liveBySessionRef.current[currentKey];
       const serverTurns = activeTurnsRef.current;
       if ((currentLive?.turn ?? null) !== null || turnForSession(serverTurns, selectedIdRef.current) !== null) {
@@ -1593,7 +1605,7 @@ export function App(): React.ReactElement {
         withState(
           previous,
           currentKey,
-          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text, pictures),
+          () => setOptimisticUser(beginTurn(continueSession ?? "", Date.now()), text, pictures, sentPick),
           () => createLiveState(),
         ),
       );
@@ -1605,6 +1617,7 @@ export function App(): React.ReactElement {
           effort,
           ...(!chatting && subAgentChoices[currentKey] !== undefined ? { sub_agents: subAgentChoices[currentKey] } : {}),
           ...(continueSession !== null ? { session_id: continueSession } : chatting ? { kind: "chat" as const } : workspace.length > 0 ? { workspace } : {}),
+          ...(sentPick !== null ? { pick: sentPick } : {}),
         }, pictures)
         .then((created) => {
           setComposerDraft((previous) => (previous?.session === currentKey ? undefined : previous));
@@ -1672,7 +1685,8 @@ export function App(): React.ReactElement {
                 onClick: () => {
                   setBanner(null);
                   setComposerDraft((previous) => ({ text: "", session: currentKey, nonce: (previous?.nonce ?? 0) + 1 }));
-                  sendTurnRef.current(text, boxModelRef.current, pictures);
+                  setPick((previous) => (previous?.picked === sentPick ? null : previous));
+                  sendTurnRef.current(text, boxModelRef.current, pictures, sentPick);
                 },
               },
             ],
@@ -1681,24 +1695,27 @@ export function App(): React.ReactElement {
     },
     [client, session, approvalMode, effort, boot, homeSide, subAgentChoices],
   );
-  sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[]): void => {
-    sendTurn(text, model, pictures);
+  sendTurnRef.current = (text: string, model: string, pictures?: readonly Picture[], sentPick?: Picked | null): void => {
+    sendTurn(text, model, pictures, sentPick);
   };
-  // Retry of a message as a new turn: its pictures go along, from this page or
+  // Retry of a message as a new turn: its pictures and its pick go along, from this page or
   // from the stored message.
   const sendAgain = (text: string): void => {
     const id = selectedIdRef.current;
     const sent = liveBySessionRef.current[sessionKey(id)]?.optimisticPictures ?? [];
     const last = session !== null && session.id === id ? session.messages.filter((message) => message.role === "user").at(-1) : undefined;
-    const stored = sent.length === 0 && id !== null && last?.content.trim() === text.trim() ? storedPictures(id, last.attachments) : [];
+    const same = id !== null && last?.content.trim() === text.trim();
+    const stored = sent.length === 0 && same ? storedPictures(id, last.attachments) : [];
+    const before = same ? readPicked(last.picked) : null;
+    const again = liveBySessionRef.current[sessionKey(id)]?.optimisticPick ?? (before === null ? null : fromProject(before, session?.folder ?? ""));
     if (stored.length === 0) {
-      sendTurnRef.current(text, boxModelRef.current, sent);
+      sendTurnRef.current(text, boxModelRef.current, sent, again);
       return;
     }
     void loadPictures(stored)
       .then((pictures) => {
         if (selectedIdRef.current === id) {
-          sendTurnRef.current(text, boxModelRef.current, pictures);
+          sendTurnRef.current(text, boxModelRef.current, pictures, again);
         }
       })
       .catch((error: unknown) => setBanner({ message: describeError(error), actions: [] }));
@@ -2786,12 +2803,6 @@ export function App(): React.ReactElement {
   );
   const normalizedSearch = search.trim().toLowerCase();
   const safeProjects = sidebarProjects.filter((project) => project !== null && typeof project === "object");
-  // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
-  // the strict CSP needs no inline style exception).
-  const shellStyle: Readonly<Record<string, string>> = {
-    "--layout-sidebar-w": `${panelWidths.sidebar}px`,
-    "--layout-panel-w": `${panelWidths.panel}px`,
-  };
   // What waits on the hidden side, also while a search narrows the list.
   const waiting = waitingBySide(nowRows({ projects: safeProjects, views: runningViews }));
   const hiddenSide: SessionKind = side === "chat" ? "code" : "chat";
@@ -2896,6 +2907,15 @@ export function App(): React.ReactElement {
 
   const shownFile = !usageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
   const fileOpen = shownFile !== null;
+  // The app beside the page. A file covers it, and it stays loaded behind that.
+  const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running";
+  const appOpen = canShowApp && appShown !== null && appShown.id === app.id;
+  const appVisible = appOpen && !appShown.hidden && !usageOpen && !fileOpen;
+  const sideOpen = fileOpen || appVisible;
+  const narrow = isOverlayLayout(windowWidth);
+  const sideKind = appVisible ? ("app" as const) : ("panel" as const);
+  const sideRoom = { windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 };
+  const sideWidth = appVisible ? clampPanelWidth("app", panelWidths.app, sideRoom) : panelWidths.panel;
   const folderPath = selectedId !== null ? linkWorkspaceRoot : "";
   const waitingReview = live.question?.kind === "keep_files" ? live.question.review : undefined;
   const changeCount = agentScope ? 0 : changedFileCount(session, waitingReview, turnActive ? live.liveFileChanges : []);
@@ -2921,8 +2941,10 @@ export function App(): React.ReactElement {
   const shownTab: ViewTab = isChat && tab === "changes" ? "chat" : tab;
   const noSessions = safeProjects.every((project) => !Array.isArray(project.sessions) || project.sessions.length === 0);
 
+  // 0.7.1 A13: the resize widths reach the grid as CSS variables (CSSOM, so
+  // the strict CSP needs no inline style exception).
   return (
-    <div className={shellClass(sidebarOpen, fileOpen, sideMoves)} style={shellStyle}>
+    <div className={shellClass(sidebarOpen, sideOpen, sideMoves)} style={{ "--layout-sidebar-w": `${panelWidths.sidebar}px`, "--layout-panel-w": `${sideWidth}px` }}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -2930,7 +2952,7 @@ export function App(): React.ReactElement {
         <ResizeHandle
           side="sidebar"
           width={panelWidths.sidebar}
-          room={{ windowWidth, other: fileOpen ? panelWidths.panel : 0 }}
+          room={{ windowWidth, other: sideOpen ? sideWidth : 0 }}
           onResize={(width) => resizePanel("sidebar", width)}
           onCommit={(width) => commitPanel("sidebar", width)}
         />
@@ -2994,8 +3016,9 @@ export function App(): React.ReactElement {
             waiting={hiddenWaiting}
             onTab={(next) => {
               if (isOverlayLayout(windowWidth)) {
-                // On a narrow window the file covers the page of the tab.
+                // On a narrow window the file or the app covers the page of the tab.
                 closeFile();
+                setAppShown((previous) => (previous === null ? null : { ...previous, hidden: true }));
               }
               setFocusPath(null);
               setTab(next);
@@ -3044,7 +3067,7 @@ export function App(): React.ReactElement {
             </span>
           </div>
         ) : null}
-        <div className={cx("main__body", fileOpen && "main__body--side")}>
+        <div className={cx("main__body", sideOpen && "main__body--side")}>
           <div className="main__page">
           <ErrorBoundary
             key={usageOpen ? "usage" : shownTab}
@@ -3137,12 +3160,27 @@ export function App(): React.ReactElement {
                             key={app.id}
                             app={app}
                             onOutput={() => setOutputOf({ id: app.id, command: app.command })}
+                            shown={appVisible}
+                            {...(canShowApp
+                              ? {
+                                  onShow: () => {
+                                    if (appVisible) {
+                                      setAppShown(null);
+                                    } else {
+                                      closeFile();
+                                      setAppShown({ id: app.id, hidden: false });
+                                    }
+                                  },
+                                }
+                              : {})}
                             {...(canStart && !turnActive ? { onAgain: () => startApp(app.id) } : {})}
                             onStop={() => stopApp(app.id).catch((error: unknown) => setBanner({ message: `Could not stop the app: ${describeError(error)}`, actions: [] }))}
                           />
                         ),
                       }
                     : {})}
+                  picked={pick !== null && pick.session === selectedKey && !agentScope ? pick.picked : null}
+                  onRemovePick={() => setPick(null)}
                   {...(client?.bringBack !== undefined && !agentScope ? { onBringBack: bringBack } : {})}
                   {...(bringError !== undefined && !agentScope ? { bringError } : {})}
                   answering={agentScope ? false : answering}
@@ -3161,7 +3199,11 @@ export function App(): React.ReactElement {
                       scopeData.composer.send(text);
                       return;
                     }
-                    sendTurnRef.current(text, model, pictures);
+                    const sent = pick !== null && pick.session === selectedKey ? pick.picked : null;
+                    if (sent !== null) {
+                      setPick(null);
+                    }
+                    sendTurnRef.current(text, model, pictures, sent);
                   }}
                   now={clock}
                   {...(composerDraft !== undefined && composerDraft.session === selectedKey ? { draft: composerDraft } : {})}
@@ -3255,13 +3297,33 @@ export function App(): React.ReactElement {
             )}
           </ErrorBoundary>
           </div>
-          {fileOpen && !isOverlayLayout(windowWidth) ? (
+          {sideOpen && !narrow ? (
             <ResizeHandle
-              side="panel"
-              width={panelWidths.panel}
-              room={{ windowWidth, other: sidebarOpen ? panelWidths.sidebar : 0 }}
-              onResize={(width) => resizePanel("panel", width)}
-              onCommit={(width) => commitPanel("panel", width)}
+              key={sideKind}
+              side={sideKind}
+              width={sideWidth}
+              room={sideRoom}
+              onResize={(width) => resizePanel(sideKind, width)}
+              onCommit={(width) => commitPanel(sideKind, width)}
+            />
+          ) : null}
+          {appOpen && client?.showApp !== undefined && client.pickElement !== undefined ? (
+            <AppView
+              key={app.id}
+              app={app}
+              hidden={!appVisible}
+              alone={narrow}
+              show={client.showApp.bind(client)}
+              find={client.pickElement.bind(client)}
+              onPicked={(picked) => {
+                setPick({ session: selectedKey, picked });
+                setScope({ kind: "lead" });
+                setTab("chat");
+                if (narrow) {
+                  setAppShown({ id: app.id, hidden: true });
+                }
+              }}
+              onClose={() => setAppShown(narrow ? { id: app.id, hidden: true } : null)}
             />
           ) : null}
           {shownFile !== null ? (
