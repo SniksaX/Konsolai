@@ -1,0 +1,450 @@
+package team
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/SniksaX/Konsolai/internal/redact"
+	"github.com/SniksaX/Konsolai/internal/sandbox"
+)
+
+// Join takes the files of one finished task into the joined ones: it merges them,
+// runs the check in a fresh copy, and only then moves the line of what is joined. A
+// conflict or a red check goes back to the worker with the reason. The text is for
+// the lead.
+func (t *Team) Join(ctx context.Context, id string) (string, error) {
+	t.joining.Lock()
+	defer t.joining.Unlock()
+	t.mu.Lock()
+	p := t.st.task(id)
+	if p == nil {
+		t.mu.Unlock()
+		return "", fmt.Errorf("there is no task %s", id)
+	}
+	k, agreed, checked, green, strange := *p, t.st.Agreement, t.st.Checked, t.st.Green, t.st.Strangers[p.Worker]
+	t.mu.Unlock()
+	if k.Status != Done {
+		return "", fmt.Errorf("%s is %s. Only a task that is done can be joined", id, k.Status)
+	}
+	if t.leadKeep != nil {
+		// The lead's own changes come first, so they are part of what is merged.
+		if _, _, err := t.leadKeep.save(ctx); err != nil {
+			return "", err
+		}
+	}
+	head, theirHead := t.repo.head(ctx, joinedLine), t.repo.head(ctx, workerLine(k.Worker))
+	var side [3]files
+	for i, c := range []string{k.Base, head, theirHead} {
+		var err error
+		if side[i], err = t.repo.files(ctx, c); err != nil {
+			return "", err
+		}
+	}
+	start := t.starts()
+	for rel, f := range side[1] {
+		data, err := t.repo.read(ctx, f)
+		if err != nil {
+			return "", err
+		}
+		if hasMarks(data[f.Hash]) {
+			return "", fmt.Errorf("%s in your copy has an open conflict. Solve it first", rel)
+		}
+	}
+	if agreed.Check != "" && !checked {
+		// What was red before the team began is nobody's fault.
+		ok, _, err := t.check(ctx, side[1], agreed.Check)
+		if err != nil {
+			return "", err
+		}
+		green = ok
+		if err := t.change(func(s *State) { s.Checked, s.Green = true, ok }); err != nil {
+			return "", err
+		}
+	}
+	m, err := t.repo.merge(ctx, side[0], side[1], side[2], start, k.Worker)
+	if err != nil {
+		return "", err
+	}
+	parents := slices.DeleteFunc([]string{head, theirHead}, func(c string) bool { return c == "" })
+	if len(m.conflicts) > 0 {
+		why := "somebody else changed the same lines, and that is joined already: " + strings.Join(m.conflicts, ", ")
+		next := "The lead could not join your work: " + why + "\nYour new copy has both versions in these files, between the marks <<<<<<< joined and >>>>>>> " + k.Worker +
+			". The part after ||||||| is how it was before. Make one version that does what both wanted, remove the marks, and finish."
+		return t.back(ctx, k, m, parents, head, why, next)
+	}
+	// Merged text is new: commit it with the check still open.
+	line := "try/" + k.ID
+	if _, err := t.repo.commit(ctx, line, "try "+k.ID, parents, m.files, m.data); err != nil {
+		return "", err
+	}
+	note := ""
+	if agreed.Check != "" {
+		ok, out, err := t.check(ctx, m.files, agreed.Check)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case !ok && green:
+			why := "it joins without a conflict, but then the check fails: " + agreed.Check
+			return t.back(ctx, k, m, parents, head, why, "The lead could not join your work: "+why+"\nThe check ran on your files together with everything that is joined. Your new copy is exactly that. Its output ends with:\n"+out+"\nFind the cause, fix it in your copy, run the check yourself, and finish.")
+		case !ok:
+			note = "\nThe check " + agreed.Check + " fails, as it did before the team began or since another task. It must pass once all is joined. Its output ends with:\n" + fence("check", out)
+		default:
+			note = "\nThe check passes: " + agreed.Check
+			green = true
+		}
+	}
+	if _, err := t.repo.commit(ctx, joinedLine, "join "+k.ID+" of "+k.Worker, parents, m.files, nil); err != nil {
+		return "", err
+	}
+	if t.lead != nil {
+		if err := t.fill(ctx, t.lead, m.files, append([]string{}, m.changed...)); err != nil {
+			return "", err
+		}
+	}
+	for _, rel := range m.changed {
+		if who := agreed.owner(rel); who != "" && who != k.Worker {
+			note += fmt.Sprintf("\nNote: %s belongs to %s, and %s changed it.", rel, who, k.Worker)
+		}
+	}
+	err = t.change(func(s *State) {
+		o := s.task(id)
+		o.Status, o.Why = Joined, ""
+		s.Green = green
+		if strange {
+			s.StrangeFiles, s.Strangers[leadName] = true, true
+		}
+	})
+	return fmt.Sprintf("%s is joined: %s.%s", id, cmp.Or(strings.Join(m.changed, ", "), "no file changed"), note), err
+}
+
+// back gives a task to its worker again, on a new copy that has what is joined now.
+func (t *Team) back(ctx context.Context, k Task, m merged, parents []string, base, why, next string) (string, error) {
+	if _, err := t.repo.commit(ctx, workerLine(k.Worker), k.ID+" comes back", parents, m.files, m.data); err != nil {
+		return "", err
+	}
+	out := ""
+	err := t.change(func(s *State) {
+		o := s.task(k.ID)
+		o.Base, o.Conflicts, o.Next = base, m.conflicts, next
+		out = t.again(o, why)
+	})
+	return out, err
+}
+
+// SendBack gives a finished task back for a reason that the lead found itself.
+func (t *Team) SendBack(id, why string) (string, error) {
+	out, wrong := "", error(nil)
+	err := t.change(func(s *State) {
+		k := s.task(id)
+		if k == nil || k.Status != Done {
+			wrong = fmt.Errorf("only a task that is done and not joined can go back; for %s give a new task", id)
+			return
+		}
+		k.Next = "The lead gives your work back: " + why
+		out = t.again(k, why)
+	})
+	return out, errors.Join(wrong, err)
+}
+
+// again runs with mu held.
+func (t *Team) again(k *Task, why string) string {
+	k.Tries++
+	if limit := t.st.Card.Limits.Tries; k.Tries >= limit {
+		t.end(k, Failed, fmt.Sprintf("it came back or failed %d times, the last time: %s", k.Tries, why))
+		return fmt.Sprintf("%s is not joined: %s. That was try %d of %d, so the task failed.", k.ID, why, k.Tries, limit)
+	}
+	k.Status, k.Why = Paused, why
+	return fmt.Sprintf("%s is not joined: %s. It went back to %s with the reason. Wait for it.", k.ID, why, k.Worker)
+}
+
+// check runs the project's check on these files in a copy of its own, without
+// network. An error says that it did not run or did not end; that is no red check.
+func (t *Team) check(ctx context.Context, fs files, line string) (ok bool, out string, err error) {
+	layer, err := t.o.Engine.Open(ctx, sandbox.Turn{Project: t.o.Project, Hide: append(slices.Clone(t.o.Hide), t.o.Dir), Throwaway: true, SealGit: true})
+	if err != nil {
+		return false, "", err
+	}
+	defer layer.Close()
+	puts, err := t.puts(ctx, fs, nil)
+	if err == nil && len(puts) > 0 {
+		err = layer.Fill(ctx, puts)
+	}
+	if err != nil {
+		return false, "", err
+	}
+	limited, stop := context.WithTimeout(ctx, cmp.Or(t.o.CheckLimit, 10*time.Minute))
+	defer stop()
+	var b tail
+	res, err := layer.Run(limited, sandbox.Command{Line: line, Out: &b})
+	switch {
+	case ctx.Err() != nil:
+		return false, "", ctx.Err()
+	case errors.Is(err, context.DeadlineExceeded):
+		return false, b.text() + "\n[the check did not end in time]", nil
+	case err != nil:
+		return false, "", fmt.Errorf("the check could not run: %w", err)
+	}
+	return res.ExitCode == 0, b.text(), nil
+}
+
+// tail keeps the end of an output.
+type tail struct{ b []byte }
+
+const tailSize = 4000
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > 4*tailSize {
+		t.b = append([]byte(nil), t.b[len(t.b)-tailSize:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tail) text() string {
+	b := t.b
+	if len(b) > tailSize {
+		b = b[len(b)-tailSize:]
+	}
+	return redact.String(strings.TrimSpace(string(bytes.ToValidUTF8(b, nil))))
+}
+
+// plainCheck reports one command or a chain with &&, so that its exit code says
+// whether it passed.
+func plainCheck(line string) bool {
+	return !strings.ContainsAny(strings.ReplaceAll(line, "&&", ""), "&|;\n`") && !strings.Contains(line, "$(")
+}
+
+// Agree stores a new version of the agreement. Workers that it touches are told:
+// those at work with their next step, the others when they start.
+func (t *Team) Agree(next Agreement) (string, error) {
+	if next.Check = strings.TrimSpace(next.Check); !plainCheck(next.Check) {
+		return "", errors.New("check must be one plain command or a chain with &&, so that its exit code shows whether it passed")
+	}
+	if len(next.Sections) == 0 {
+		return "", errors.New("write at least one section")
+	}
+	out, wrong := "", error(nil)
+	err := t.change(func(s *State) {
+		old := s.Agreement
+		for _, w := range slices.Concat(slices.Collect(maps.Values(next.Owners)), slices.Concat(names(next.Sections)...)) {
+			if _, ok := s.Card.member(w); !ok {
+				wrong = fmt.Errorf("there is no worker %s", w)
+				return
+			}
+		}
+		next.Version = old.Version + 1
+		s.Agreement = next
+		if next.Check != old.Check {
+			s.Checked, s.Green = false, false
+		}
+		var told, done []string
+		for _, w := range s.Card.Workers {
+			if old.Version == 0 {
+				continue
+			}
+			if old.text(w.Name) == next.text(w.Name) {
+				if s.Seen[w.Name] == old.Version {
+					s.Seen[w.Name] = next.Version // nothing new for it
+				}
+				continue
+			}
+			told = append(told, w.Name)
+			for _, k := range s.Tasks {
+				if k.Worker != w.Name {
+					continue
+				}
+				if r := t.live[k.ID]; r != nil {
+					r.inbox = append(r.inbox, fmt.Sprintf("The agreement of the team changed. This is version %d. Check your work against it and go on:\n%s", next.Version, next.text(w.Name)))
+				}
+				if k.Status == Done || k.Status == Joined {
+					done = append(done, k.ID)
+				}
+			}
+		}
+		out = fmt.Sprintf("The agreement is version %d.", next.Version)
+		if len(told) > 0 {
+			out += " It changed for " + strings.Join(told, ", ") + ", and they are told."
+		}
+		if len(done) > 0 {
+			out += " These tasks were finished with the old one: " + strings.Join(done, ", ") + ". Send back what does not fit, or give a new task for what is joined."
+		}
+	})
+	return out, errors.Join(wrong, err)
+}
+
+func names(list []Section) (out [][]string) {
+	for _, s := range list {
+		out = append(out, s.For)
+	}
+	return out
+}
+
+// Order is one task as the lead gives it. Instead names a task that ended without
+// being joined: what needed that one needs this one from now on.
+type Order struct {
+	ID      string   `json:"id"`
+	Worker  string   `json:"worker"`
+	Goal    string   `json:"goal"`
+	Needs   []string `json:"needs"`
+	Instead string   `json:"instead"`
+}
+
+// maxTasks bounds one run.
+const maxTasks = 50
+
+// Give adds tasks, all or none.
+func (t *Team) Give(orders []Order) (string, error) {
+	var wrong error
+	err := t.change(func(s *State) {
+		if wrong = t.give(s, orders); wrong != nil {
+			return
+		}
+	})
+	if err := errors.Join(wrong, err); err != nil {
+		return "", err
+	}
+	return "Given.\n" + t.table(), nil
+}
+
+func (t *Team) give(s *State, orders []Order) error {
+	if s.Agreement.Version == 0 {
+		return errors.New("write the agreement first, with team_agree")
+	}
+	if len(orders) == 0 || len(s.Tasks)+len(orders) > maxTasks {
+		return fmt.Errorf("give 1 task or more, and at most %d in one run", maxTasks)
+	}
+	// Work on copies, so that a refusal changes nothing.
+	var tasks []*Task
+	for _, k := range s.Tasks {
+		c := *k
+		c.Needs = slices.Clone(k.Needs)
+		tasks = append(tasks, &c)
+	}
+	find := func(id string) *Task {
+		for _, k := range tasks {
+			if k.ID == id {
+				return k
+			}
+		}
+		return nil
+	}
+	for _, o := range orders {
+		m, ok := s.Card.member(o.Worker)
+		switch {
+		case !simpleName.MatchString(o.ID):
+			return fmt.Errorf("the id %q must be small letters, digits and -", o.ID)
+		case find(o.ID) != nil:
+			return fmt.Errorf("there is a task %s already", o.ID)
+		case !ok || m.Name == leadName:
+			return fmt.Errorf("there is no worker %s", o.Worker)
+		case strings.TrimSpace(o.Goal) == "":
+			return fmt.Errorf("%s has no goal", o.ID)
+		}
+		tasks = append(tasks, &Task{ID: o.ID, Worker: o.Worker, Goal: o.Goal, Needs: slices.Compact(slices.Sorted(slices.Values(o.Needs))), Status: Waiting})
+	}
+	for _, o := range orders {
+		if o.Instead == "" {
+			continue
+		}
+		old := find(o.Instead)
+		if old == nil || !old.Status.ended() {
+			return fmt.Errorf("instead: %s is no task that ended without being joined", o.Instead)
+		}
+		for _, k := range tasks {
+			if i := slices.Index(k.Needs, o.Instead); i >= 0 && k.Status == Blocked {
+				k.Needs[i] = o.ID
+				k.Status, k.Why = Waiting, "" // settle looks at the rest again
+			}
+		}
+	}
+	for _, k := range tasks {
+		for _, n := range k.Needs {
+			if find(n) == nil {
+				return fmt.Errorf("%s needs %s, which does not exist", k.ID, n)
+			}
+		}
+	}
+	if c := circle(tasks); c != nil {
+		return fmt.Errorf("these tasks wait for each other: %s", strings.Join(c, " needs "))
+	}
+	s.Tasks = tasks
+	return nil
+}
+
+// Wait returns when there is news, when nothing runs, or with ctx. It cannot wait
+// for something that will never come: a task that sleeps is woken by a join, and only
+// the lead can join.
+func (t *Team) Wait(ctx context.Context) (string, error) {
+	for {
+		t.mu.Lock()
+		news, live, changed := t.st.News, len(t.live), t.news
+		if len(news) > 0 || live == 0 {
+			t.st.News = nil
+			for _, n := range news {
+				if k := t.st.task(n.Task); k != nil && t.st.Strangers[k.Worker] {
+					t.st.Strangers[leadName] = true // it reads their words now
+				}
+			}
+			var b strings.Builder
+			for _, n := range news {
+				fmt.Fprintf(&b, "%s: %s\n", n.Task, n.Text)
+				if k := t.st.task(n.Task); k != nil && k.Status == Done {
+					fmt.Fprintf(&b, "files: %s\n", cmp.Or(strings.Join(k.Files, ", "), "none"))
+					if len(k.Left) > 0 {
+						fmt.Fprintf(&b, "not shared: %s\n", strings.Join(k.Left, ", "))
+					}
+					b.WriteString(fence(k.Worker, k.Report) + "\n")
+				}
+			}
+			err := writeState(t.o.Dir, t.st)
+			t.mu.Unlock()
+			if len(news) == 0 {
+				b.WriteString("Nobody is at work, so there is nothing to wait for.\n")
+			}
+			return b.String() + t.table(), err
+		}
+		t.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
+// table is the state of all tasks in a few lines.
+func (t *Team) table() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var b strings.Builder
+	sum := 0.0
+	for _, v := range t.st.Spent {
+		sum += v
+	}
+	fmt.Fprintf(&b, "Used %s of %s.\n", dollars(sum), dollars(t.st.Card.Limits.Money))
+	for _, k := range t.st.Tasks {
+		fmt.Fprintf(&b, "- %s (%s): %s", k.ID, k.Worker, k.Status)
+		if k.Status == Waiting && len(k.Needs) > 0 {
+			b.WriteString(", needs " + strings.Join(k.Needs, ", "))
+		}
+		if k.Why != "" {
+			b.WriteString(", " + strings.ReplaceAll(short(k.Why, 300), "\n", " "))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// fence marks text that is not Konsolai's own. It cannot close its own fence.
+func fence(from, text string) string {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "<team_report", "&lt;team_report"), "</team_report", "&lt;/team_report")
+	return fmt.Sprintf("<team_report from=%q>\n%s\n</team_report>", from, text)
+}
