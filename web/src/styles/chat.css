@@ -260,6 +260,12 @@
   overflow-wrap: anywhere;
 }
 
+.answer__model {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+}
+
 .answer__failure strong {
   color: color-mix(in srgb, var(--bad) 86%, var(--text));
   font-weight: 600;
