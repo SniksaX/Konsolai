@@ -53,7 +53,7 @@ On a terminal with colors, Konsolai draws a session and a one-shot run in the sa
 
 A command that ended with 0 in the sandbox and has nothing to remark is only counted in "Keep these changes?": its own line stands above. Commands that failed, have a remark or ran elsewhere are listed, at most 12 of each kind.
 
-**Your app.** When a turn made something that you can start, the terminal prints the command after the question. Ask for it ("start it") and the model asks to run it on your machine. The app keeps running while you go on; `/apps` lists the apps with their addresses, and `/apps stop` ends the one of this project. All of them end when Konsolai ends. A one-shot run cannot start an app.
+**Your app.** When a turn made something that you can start, the terminal prints the command after the question. Ask for it ("start it") and the model asks to run it on your machine. The app keeps running while you go on; `/apps` lists the apps with their addresses, `/apps stop` ends the one of this project, and `/apps start` starts one that ended again, after the usual question. All of them end when Konsolai ends. A one-shot run cannot start an app.
 
 The answer has no panel any more. The keys `ui.answer_panel` and `ui.json_max_lines` are still read, so that an old config file stays valid, but they change nothing.
 
@@ -115,7 +115,7 @@ Memory is off when `database.url` is empty. A store error that no retry can fix 
 - `/history delete <n>` deletes session n of that numbered list: its messages, actions, file changes and turn stats go with it, the project row stays, and facts are never deleted. It asks one typed confirmation before deleting; saying no is a cancelled action (exit 3), not a side effect.
 - `/history clear --project|--all [--facts]` clears a whole history after the same typed confirmation. `--project` clears the sessions of the current project (or of the current directory when it is not inside a project); `--all` clears every session of this profile. Facts are kept by default; `--facts` also deletes the current project's facts (`--project`) or this profile's user facts plus the facts of the cleared projects (`--all`).
 - Delete and clear are human actions only: no model tool and no GET route can reach them, and they never touch another profile's sessions.
-- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote and what was kept from sandboxed commands, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or what commands outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in. In the web page, "Undo all of it" does the same for the last turn of a session.
+- `/undo` restores the files changed in the most recent session of this project: what the file tools wrote, what was kept from sandboxed commands and what commands outside the sandbox changed in the project, also deleted files, links and execute bits. A new folder that was kept as a whole, such as `node_modules`, is removed as a whole. A file or folder that changed since is shown and asked about first; with `--yes` it is skipped. It does not restore `.git`, commits, files whose old content was not stored (over 1 MB, or with secrets), or anything else a command outside the sandbox did. On a terminal with colors the question shows the diffs first and then what happens to each file and folder. It says "of an earlier session" when the changes are not from the session you are in. In the web page, "Undo all of it" does the same for the last turn of a session.
 - `/remember "<fact>"` stores a user fact. `/remember --project "<fact>"` stores a project fact. `/facts` lists them. `/forget user|project <id>` deletes one.
 - `/recall "<query>"` searches the index and does not call the model. `/index` builds that index. `/index status` and `/index clear` report or drop it.
 
@@ -162,7 +162,7 @@ In the REPL on a terminal with colors `/status` also shows the counts that the s
 
 `/status` adds a count line and per-server `mcp` rows after `rerank`: the count reads `N configured` until the first server connects and `U/T up` afterwards (or `mcp not configured` with no server), and the rows carry state, transport, trust, tool count, private marker, unresolved env names and one short error, plus `server: tool` lines. `/doctor` adds one `mcp <name>` line per server after the remote-model lines: `✓` connected, disabled or not yet connected, `!` down or an unresolved env variable, with the fix. The welcome shows `mcp N configured` until a server connects and then `U/T up` over the configured servers, and a `--trace` stats line adds `mcp=N` when the turn called an MCP tool.
 
-`/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one.
+`/status` and `/doctor` add a `sandbox` row: `active` with the method, or `no sandbox` with the reason. `/doctor` adds the fix. The footer shows `no sandbox` as long as the model's commands run without one. A `memory limit` row says how much all commands and apps may use, and whether systemd keeps it or the weaker way.
 
 ## Slash commands
 
@@ -202,7 +202,7 @@ The `name` cell is `Command.DisplayNames`. The `args` cell lists `Arg.Name`; opt
 | /facts | | List remembered facts |
 | /effort | [preset] | Set the effort of the next turn |
 | /agents | | List the sub-agents of the last turn |
-| /apps | [action] [id] | List the apps that Konsolai started, or stop one |
+| /apps | [action] [id] | List the apps that Konsolai started, stop one, or start one again |
 | /forget | scope id | Delete a fact |
 | /prune | | Prune old sessions now |
 | /stats | [window] | Show calls, tokens, and latency |
