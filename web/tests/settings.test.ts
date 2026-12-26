@@ -29,6 +29,7 @@ import {
   matchCount,
   contextNote,
   contextProblem,
+  dayLimitProblem,
   modelFieldDraft,
   modelFromDraft,
   modelRolesSummary,
@@ -358,10 +359,11 @@ test("settings probe chips and model drafts are tolerant", () => {
     price_in: "0.15",
     price_cached: "",
     price_out: "0",
+    day_limit: "",
     vision: undefined,
     context: "",
   });
-  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "", vision: undefined, context: "" });
+  assert.deepEqual(modelFieldDraft(null), { model: "", endpoint: "", price_in: "", price_cached: "", price_out: "", day_limit: "", vision: undefined, context: "" });
   assert.equal(readModelProbe(null)["x"], undefined);
   assert.deepEqual(readModelProbe({ a: "online", b: "" }), { a: "online" });
 });
@@ -388,10 +390,25 @@ test("the settings say which window counts while none is set", () => {
   assert.deepEqual([reportedContext({ context: 0 }), reportedContext({ context: 9 }), reportedContext({}), reportedContext(null)], [0, 9, null, null]);
 });
 
+test("the daily limit of a model: USD, or none, and it needs a price", () => {
+  const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], price_in: 1, price_out: 0, day_limit: 0 };
+  const draft = modelFieldDraft(model);
+  assert.equal(draft.day_limit, "");
+  assert.equal(modelFieldDraft({ ...model, day_limit: 2.5 }).day_limit, "2.5");
+  assert.equal(modelFromDraft(model, { ...draft, day_limit: "2.5" }).day_limit, 2.5);
+  assert.equal(modelFromDraft({ ...model, day_limit: 2 }, draft).day_limit, 0);
+  for (const bad of ["-1", "much"]) {
+    assert.match(dayLimitProblem({ ...draft, day_limit: bad }) ?? "", /number of USD/);
+    assert.equal(modelFromDraft({ ...model, day_limit: 2 }, { ...draft, day_limit: bad }).day_limit, 2);
+  }
+  assert.match(dayLimitProblem({ ...draft, price_in: "", day_limit: "2" }) ?? "", /needs the prices/);
+  assert.equal(dayLimitProblem({ ...draft, price_in: "" }), null);
+});
+
 test("settings model prices: an empty cached price is not set, and 0 is a price", () => {
   const model = { name: "a", model: "m", endpoint: "http://x", remote: true, key_set: true, roles: ["main"], price_in: 0.15, price_out: 0.6 };
   const draft = modelFieldDraft(model);
-  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined, vision: undefined, context: undefined });
+  assert.deepEqual(modelFromDraft(model, draft), { ...model, price_cached: undefined, day_limit: undefined, vision: undefined, context: undefined });
   assert.equal(modelFromDraft(model, { ...draft, price_cached: "0" }).price_cached, 0);
   assert.equal(modelFromDraft(model, { ...draft, price_cached: " 0.003 " }).price_cached, 0.003);
   assert.equal(modelFromDraft({ ...model, price_cached: 0 }, { ...draft, price_cached: "" }).price_cached, undefined);
