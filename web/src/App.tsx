@@ -17,6 +17,7 @@ import { ChatView } from "./components/ChatView";
 import type { ComposerDraft } from "./components/Composer";
 import { AppBar, AppOutputDialog } from "./components/AppBar";
 import { AppView } from "./components/AppView";
+import type { Level } from "./components/AppView";
 import { ChangesView } from "./components/ChangesView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ClearHistoryDialog, DeleteSessionDialog } from "./components/HistoryDialogs";
@@ -405,9 +406,16 @@ export function App(): React.ReactElement {
   // The app whose output is open.
   const [outputOf, setOutputOf] = React.useState<{ readonly id: string; readonly command: string } | null>(null);
   // The app that is shown beside the chat. Hidden, it stays loaded.
-  const [appShown, setAppShown] = React.useState<{ readonly id: string; readonly hidden: boolean } | null>(null);
+  // It is the app of a project: its dev version comes in the same place.
+  const [appShown, setAppShown] = React.useState<{ readonly project: string; readonly hidden: boolean } | null>(null);
   // The element picked in it. It waits above the message box of its session.
-  const [pick, setPick] = React.useState<{ readonly session: string; readonly picked: Picked } | null>(null);
+  const [pick, setPick] = React.useState<{
+    readonly session: string;
+    readonly picked: Picked;
+    /** The app that still has the element, with the names of what is around it. */
+    readonly from?: { readonly app: string; readonly names: readonly string[]; readonly up: number };
+  } | null>(null);
+  const [pickLevel, setPickLevel] = React.useState<(Level & { readonly app: string }) | null>(null);
   // Why the work of a "Keep nothing" could not come back, or its app not start, for the turn that was the last one then.
   const [bringErrors, setBringErrors] = React.useState<Readonly<Record<string, { readonly turns: number; readonly text: string }>>>({});
   const [statusFailed, setStatusFailed] = React.useState(false);
@@ -1794,10 +1802,10 @@ export function App(): React.ReactElement {
   }, [client, followOwnTurn]);
 
   // "Start it" asks to start the app that the last turn built.
-  const startApp = React.useCallback((again?: string): void => {
+  const startApp = React.useCallback((other?: { readonly again?: string; readonly dev?: string }): void => {
     if (client?.startApp !== undefined) {
       setTab("chat");
-      followOwnTurn((id) => client.startApp!(id, again), (id, before) => beginStartApp(id, before), false);
+      followOwnTurn((id) => client.startApp!(id, other), (id, before) => beginStartApp(id, before), false);
     }
   }, [client, followOwnTurn]);
 
@@ -2900,16 +2908,14 @@ export function App(): React.ReactElement {
     },
     trajectory: trajectoryForView,
     agentNames,
-    copy: (value: string) => {
-      void copyText(value);
-    },
+    copy: copyText,
   });
 
   const shownFile = !usageOpen && openFile !== null && (session !== null || openFile.project !== null) ? openFile : null;
   const fileOpen = shownFile !== null;
   // The app beside the page. A file covers it, and it stays loaded behind that.
-  const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running";
-  const appOpen = canShowApp && appShown !== null && appShown.id === app.id;
+  const canShowApp = client?.showApp !== undefined && client.pickElement !== undefined && app !== null && app.state === "running" && app.url.length > 0;
+  const appOpen = canShowApp && appShown !== null && appShown.project === app.project;
   const appVisible = appOpen && !appShown.hidden && !usageOpen && !fileOpen;
   const sideOpen = fileOpen || appVisible;
   const narrow = isOverlayLayout(windowWidth);
@@ -3168,19 +3174,29 @@ export function App(): React.ReactElement {
                                       setAppShown(null);
                                     } else {
                                       closeFile();
-                                      setAppShown({ id: app.id, hidden: false });
+                                      setAppShown({ project: app.project, hidden: false });
                                     }
                                   },
                                 }
                               : {})}
-                            {...(canStart && !turnActive ? { onAgain: () => startApp(app.id) } : {})}
+                            {...(canStart && !turnActive ? { onAgain: () => startApp({ again: app.id }) } : {})}
                             onStop={() => stopApp(app.id).catch((error: unknown) => setBanner({ message: `Could not stop the app: ${describeError(error)}`, actions: [] }))}
                           />
                         ),
                       }
                     : {})}
                   picked={pick !== null && pick.session === selectedKey && !agentScope ? pick.picked : null}
+                  {...(pick?.from !== undefined && appVisible && pick.from.app === app.id
+                    ? {
+                        pickLevels: {
+                          names: pick.from.names,
+                          up: pick.from.up,
+                          onChoose: (up: number) => setPickLevel((previous) => ({ app: app.id, up, number: (previous?.number ?? 0) + 1 })),
+                        },
+                      }
+                    : {})}
                   onRemovePick={() => setPick(null)}
+                  app={agentScope ? null : app}
                   {...(client?.bringBack !== undefined && !agentScope ? { onBringBack: bringBack } : {})}
                   {...(bringError !== undefined && !agentScope ? { bringError } : {})}
                   answering={agentScope ? false : answering}
@@ -3285,7 +3301,7 @@ export function App(): React.ReactElement {
                       },
                       ...(askUndo !== undefined ? { onUndo: askUndo } : {}),
                       ...(pageUndo !== undefined ? { undoNote: pageUndo.note } : {}),
-                      ...(canStart ? { onStart: startApp } : {}),
+                      ...(canStart ? { onStart: () => startApp() } : {}),
                       ...(client?.bringBack !== undefined ? { onBringBack: bringBack } : {}),
                       ...(bringError !== undefined ? { bringError } : {}),
                       onCommit: () => {
@@ -3315,15 +3331,26 @@ export function App(): React.ReactElement {
               alone={narrow}
               show={client.showApp.bind(client)}
               find={client.pickElement.bind(client)}
-              onPicked={(picked) => {
-                setPick({ session: selectedKey, picked });
+              level={pickLevel !== null && pickLevel.app === app.id ? pickLevel : null}
+              {...(client.startApp !== undefined && !agentScope && !turnActive
+                ? {
+                    onStartDev: () => {
+                      if (narrow) {
+                        setAppShown({ project: app.project, hidden: true });
+                      }
+                      startApp({ dev: app.id });
+                    },
+                  }
+                : {})}
+              onPicked={(picked, names, up) => {
+                setPick({ session: selectedKey, picked, from: { app: app.id, names, up } });
                 setScope({ kind: "lead" });
                 setTab("chat");
                 if (narrow) {
-                  setAppShown({ id: app.id, hidden: true });
+                  setAppShown({ project: app.project, hidden: true });
                 }
               }}
-              onClose={() => setAppShown(narrow ? { id: app.id, hidden: true } : null)}
+              onClose={() => setAppShown(narrow ? { project: app.project, hidden: true } : null)}
             />
           ) : null}
           {shownFile !== null ? (
