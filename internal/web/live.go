@@ -705,6 +705,9 @@ func questionFields(p *pendingQuestion) map[string]any {
 			fields["diff"] = diff
 		}
 	}
+	if len(p.q.Matters) > 0 {
+		fields["matters"] = p.q.Matters
+	}
 	if p.q.Access != nil {
 		fields["access"] = p.q.Access
 	}
