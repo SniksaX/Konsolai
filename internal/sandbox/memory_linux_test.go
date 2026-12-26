@@ -58,10 +58,15 @@ func TestLittleFreeMemory(t *testing.T) {
 	b := newBox(t, e, nil)
 	b.run("echo kept > a")
 	usual := e.limits
-	e.limits = limits.New(limits.Options{NoSystemd: true, Reserve: 1 << 50})
+	e.limits = limits.New(limits.Options{NoSystemd: true, Free: func() int64 { return 400 << 20 }})
 	var none *limits.NoRoom
 	if _, err := b.l.Run(context.Background(), Command{Line: "true"}); !errors.As(err, &none) {
 		t.Fatal(err)
+	}
+	low := func() int64 { return 600 << 20 }
+	e.limits = limits.New(limits.Options{NoSystemd: true, Free: low})
+	if got, code := b.run("cat a; exit 3"); got != "kept\n" || code != 3 {
+		t.Errorf("on a computer that is low on memory: %q, exit %d", got, code)
 	}
 	// The probe of the sandbox does not depend on it.
 	again := newEngine(Options{Dir: tempDir(t), Home: e.home, Limits: e.limits})
