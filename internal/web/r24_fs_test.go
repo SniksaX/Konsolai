@@ -37,7 +37,7 @@ type r24WorkspaceBody struct {
 	Allowed bool   `json:"allowed"`
 }
 
-// r24Workspace performs one workspace check with the browser cookie.
+// r24Workspace performs one workspace check with the key.
 func (r *r5Site) r24Workspace(target string) (*http.Response, []byte) {
 	r.t.Helper()
 	path := "/api/fs/workspace"
@@ -288,14 +288,14 @@ func TestR24WorkspaceRoute(t *testing.T) {
 	r5WantError(t, resp.StatusCode, raw, http.StatusBadRequest, "bad_request")
 }
 
-// TestR24WorkspaceRouteSecurity: cookie required, no state change on GET, JSON
+// TestR24WorkspaceRouteSecurity: key required, no state change on GET, JSON
 // 405 for other methods and no path in any refusal.
 func TestR24WorkspaceRouteSecurity(t *testing.T) {
 	home := r5Home(t)
 	work := r5MustMkdir(t, filepath.Join(home, "work"))
 	site := r5Start(t, Options{})
 
-	// No cookie: the middleware refuses before the handler.
+	// No key: the middleware refuses before the handler.
 	resp, raw := r5DoAnonymous(t, site.base, http.MethodGet, "/api/fs/workspace?path="+pathQuery(work), nil)
 	r5WantError(t, resp.StatusCode, raw, http.StatusUnauthorized, "unauthorized")
 	// A foreign Origin is refused for the read too.
