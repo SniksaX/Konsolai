@@ -3,7 +3,7 @@ package web
 // WEB-24 Track T: the sidebar project-prefs contract and its safety (F4, Track
 // E). GET/PUT /api/project-prefs and PUT /api/project-prefs/order carry the
 // label/hidden/position/parent overlay for the sidebar; the folder on disk is
-// never renamed, the rows are per-profile, the mutations are cookie+Origin only
+// never renamed, the rows are per-profile, the mutations are key+Origin only
 // and the bodies are validated with the documented plain errors. The whole file
 // skips with a clear reason until Track E merges the routes.
 
@@ -206,7 +206,7 @@ func TestR24ProjectPrefsContract(t *testing.T) {
 		t.Fatalf("malformed order: status %d body %s, want 400", status, raw)
 	}
 
-	// Mutations are cookie+Origin only.
+	// Mutations are key+Origin only.
 	noOrigin, noOriginRaw := w22Do(t, alpha, http.MethodPut, "/api/project-prefs",
 		[]byte(fmt.Sprintf(`{"path":%q}`, projA)), "", "")
 	r5WantError(t, noOrigin.StatusCode, noOriginRaw, http.StatusForbidden, "forbidden")
