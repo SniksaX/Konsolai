@@ -1,4 +1,4 @@
-## Unreleased
+## v1.0.0
 
 ### Added
 - First-run setup in the web page. While no config file exists, `konsolai web` finds local Ollama, llama.cpp and vLLM servers, tests the model you pick, writes the config file on Save and opens the chat on that model without a restart. Skip keeps the built-in defaults.
@@ -73,6 +73,8 @@
 - A call that must not think now says so to the provider, for that call only. DeepSeek thinks unless it is told not to, so reading a request spent its 160 tokens on reasoning and failed most of the time. The field for each provider is in docs/configuration.md.
 - A model that thinks gets room for it on top of the answer, also when `reasoning_effort` is not set. When the reasoning still leaves no room, Konsolai tries once with much more, then once without thinking, where it had one small retry before.
 - A model call whose connection drops gets three extra tries, with waits of about 2, 5 and 15 seconds, where it had one before. The default of `llm.retries` is 3, a value in your config stays, and `0` means no extra try.
+
+- Web page: the choice "On" for sub-agents is called "Offer always". The value in the config stays `on`.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
@@ -157,6 +159,9 @@
 - `eval/fetch-corpus.sh` works only on the corpus, also when Git's own variables, such as `GIT_DIR`, are set. Before, it could change another repository.
 - A model without `context`, on a server that does not report one, worked with 32,768 tokens and nothing said so. Konsolai now takes the size of the provider's preset, found by the address. For an unknown provider it keeps 32,768 and says it once in the session, in `/doctor` and in the model settings.
 - An answer that broke off in the middle ended the turn with `unexpected EOF`. The half answer is now thrown away and the call is made again; half a tool call never runs. A stream that closes without its end is no longer taken for a whole answer.
+- Where AppArmor blocks bubblewrap, as on Ubuntu 24.04, `/doctor` names it and gives one command that allows the sandbox for Konsolai only and stays after a reboot. The old one opened the whole system and was gone after a reboot.
+- Web page: the line "No sandbox" says why and how to fix it.
+- `/set database` takes an address with a user name and a port. It read the port as a password and refused it.
 
 ## v0.9.0
 
