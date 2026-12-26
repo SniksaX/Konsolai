@@ -152,6 +152,7 @@ func attachBody(ctx context.Context, g *safety.Guard, cwd, abs string, extra []s
 	if err != nil {
 		return err.Error(), 0
 	}
+	b, _ = safety.ModelView(abs, b)
 	n := len(b)
 	text := string(b)
 	if n > attachCap {
