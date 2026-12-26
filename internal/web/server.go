@@ -96,6 +96,8 @@ type TurnRequest struct {
 	StartApp bool `json:"-"`
 	// StartAgain is turn.Request.StartAgain.
 	StartAgain string `json:"-"`
+	// StartDev is turn.Request.StartDev.
+	StartDev string `json:"-"`
 	// Pictures belong to the message. The regenerate route names them without
 	// their bytes.
 	Pictures []llm.Picture `json:"-"`
