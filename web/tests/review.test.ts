@@ -16,6 +16,7 @@ import {
   partLines,
   partlyFacts,
   readAccess,
+  readMatters,
   readPlace,
   readReview,
   reviewFacts,
@@ -47,7 +48,7 @@ test("readReview: every fact of the server gets through", () => {
   const full = {
     stopped: "time", problem: "disk", not_tested: "Not tested.", added: 3, removed: 1, packages: 2, links: "1 link", size: ["1 file"], conflicts: ["a.js: changed"],
     check: { command: "npm test", folder: "web/", again: false, why: "network", result: "failed", text: "FAILED", exit: 2, millis: 5, output: "no", notes: ["n"] },
-    files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, why: "w", scripts: "s", hidden: "h" }],
+    files: [{ path: "a.js", kind: "new", added: 3, removed: 1, files: 4, deleted: 5, test: true, approved: true, runs_later: true, matters: "can run code later, 808 lines", why: "w", scripts: "s", hidden: "h" }],
     built: [{ folder: "dist", files: 1, command: "npm run build", names: ["dist/a.js"] }],
     installs: [{ command: "npm i", packages: 2, files: 3, programs: 1, replaced: 4, deleted: 5, folders: [{ path: "node_modules/", packages: 2, files: 3, programs: 1, old: 1, replaced: 4, deleted: 5 }], lock: [{ path: "lock", text: "t", added: 1, removed: 2, approved: true }] }],
     parts: [{ why: "w", what: "1 file", names: ["x"] }], locks: [{ path: "yarn.lock" }], stays: [{ path: "v", why: "w", text: "t", command: "c" }],
@@ -100,6 +101,8 @@ test("the words of a file", () => {
     [{ approved: true, why: "make runs it" }, "changed, make runs it, you approved it"],
     [{ why: "make runs it", runs_later: true }, "changed, make runs it, it needs a yes of its own"],
     [{ runs_later: true }, "changed, runs or steers something later"],
+    [{ runs_later: true, matters: "can run code later, 808 lines" }, "changed"],
+    [{ runs_later: true, matters: "808 lines" }, "changed, runs or steers something later"],
     [{ kind: "new", files: 9, approved: true, runs_later: true }, "new folder, not shown, you approved it"],
     [{ kind: "packages", files: 9, deleted: 2, hidden: "h" }, "packages, not shown: h, 2 deleted"],
   ];
@@ -189,9 +192,18 @@ test("many files: one row for each top folder, and what runs code stays alone", 
   const twelve = fileRows({ review: { ...EMPTY, files: files.slice(0, 12) } });
   assert.equal(groupFiles(twelve).length, 12);
   // A file that waits for a yes of its own or whose diff is missing stays alone too.
-  for (const more of [{ why: "make runs it" }, { hidden: "it is long" }, { files: 3 }]) {
+  for (const more of [{ why: "make runs it" }, { matters: "808 lines" }, { hidden: "it is long" }, { files: 3 }]) {
     assert.ok(groupFiles(fileRows({ review: { ...EMPTY, files: [...files.slice(0, 13), file({ path: "client/src/x", ...more })] } })).some((row) => row.name === "client/src/x"));
   }
+});
+
+test("what matters: the reason of a file, in the order of the server", () => {
+  const files = [file({ path: "Makefile", runs_later: true, matters: "can run code later" }), file({ path: "a.css", matters: "808 lines" }), file()];
+  for (const from of [{ review: { ...EMPTY, files } }, { matters: files }]) {
+    assert.deepEqual(fileRows(from).map((row) => [row.name, row.matters, row.text]), [["Makefile", "can run code later", "changed"], ["a.css", "808 lines", "changed"], ["a.js", "", "changed"]]);
+  }
+  assert.deepEqual(readMatters([{ path: "Makefile", kind: "new", added: 3, matters: "can run code later" }, { kind: "new" }, 4]), [{ path: "Makefile", kind: "new", added: 3, removed: 0, matters: "can run code later" }]);
+  assert.deepEqual(readMatters("x"), []);
 });
 
 test("a diff that no fact names gets a row", () => {
