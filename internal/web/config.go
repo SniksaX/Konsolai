@@ -590,6 +590,9 @@ type modelRow struct {
 	ThinkingKwargs bool     `json:"thinking_kwargs"`
 	Context        int      `json:"context"`
 	Vision         *bool    `json:"vision,omitempty"` // missing: not set
+	// ProviderContext is the window of the provider's models, for a server that
+	// does not say it. Missing: the provider is not known.
+	ProviderContext int `json:"provider_context,omitempty"`
 }
 
 // modelRowFor builds the page row for one model.
@@ -615,6 +618,8 @@ func modelRowFor(cfg config.Config, name string) modelRow {
 		ThinkingKwargs: m.ThinkingKwargs,
 		Context:        m.Context,
 		Vision:         m.Vision,
+
+		ProviderContext: m.ProviderWindow(),
 	}
 }
 
@@ -850,6 +855,10 @@ func (s *Server) postConfigModel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !config.ValidContext(m.Context) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the context window is a number of tokens from %d", config.MinContext))
+		return
+	}
 	if err := config.Validate(next); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid model")
 		return
@@ -902,6 +911,10 @@ func (s *Server) patchConfigModel(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+	}
+	if m.Context != old.Context && !config.ValidContext(m.Context) {
+		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("the context window is a number of tokens from %d", config.MinContext))
+		return
 	}
 	if err := config.Validate(next); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid model")
@@ -988,10 +1001,14 @@ func (s *Server) probeConfigModel(w http.ResponseWriter, r *http.Request) {
 	if latency > 0 {
 		latencyJSON = latency
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"status":     statusLabel(res),
 		"latency_ms": latencyJSON,
-	})
+	}
+	if res.Kind == llm.ProbeOK {
+		out["context"] = res.Context // 0: the server does not say it
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // getConfigProfiles serves the profile list and the active profile.
