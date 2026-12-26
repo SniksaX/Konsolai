@@ -1,18 +1,52 @@
-# Teams (planned for v1.2)
+# Teams
 
-This is a proof, not a feature. The code is in `internal/team`, and nothing in
-Konsolai imports it. It has no command, no page, no setting and no table.
+Teams are an experiment behind a setting that is off: `/set team on` (`agent.team`)
+offers the command `/team` in the terminal, on Linux with the sandbox. Without the
+setting nothing changes, and one agent does every turn. The page has no team. Whether
+teams stay is decided after they were compared with one agent, see [Steps](#steps).
 
 A team is a lead and workers. The lead agrees the direction with the user, splits
 the job, gives the tasks out, joins the results and reports. Code is only one use: a
 team can do any work that its tools allow.
+
+## Using it
+
+1. Write a [team card](#the-team-card) to `~/.config/konsolai/teams/<name>.yaml`
+   (or below `XDG_CONFIG_HOME`). The models are names of `models` in the config.
+2. `/set team on`.
+3. `/team <name> <job>`. You say yes to each provider once, the workers show like
+   sub-agents, and there is one question about the files at the end.
+
+`/team` lists the cards and the open runs of this project. A run that did not come to
+its end (Stop, the money limit, nothing kept, Konsolai closed) stays on disk:
+`/team <name> <job>` goes on with it, and `/team drop <name>` throws it away. It
+keeps the members it has, but the limits are those of your card now, so you can raise
+the money and go on. There is one run of a card in a project at a time. When a run is
+over, its files are removed.
+
+The code is in `internal/team`; `internal/turn/team.go` gives a team the settings of a
+turn, and `internal/commands/team.go` is the command.
 
 ## How it works
 
 **Copies.** Each worker runs the agent loop of today in a sealed copy of its own, on
 top of the same project. The copy is a sandbox layer, so it holds only what differs
 from the project. The shell of a worker has no network. The lead has a copy too, with
-everything that is joined so far.
+everything that is joined so far. All of them see the
+[cleaned git settings](../safety.md#settings-of-git), and `.git` is read-only.
+
+**Packages.** The lead installs packages in its copy, after the usual question. The
+workers and the checks get them read-only, as a real copy: a later change of the lead
+cannot reach a command that runs. A worker gets new packages with its next round. What
+was installed is lost when Konsolai ends, and the lead is told to install it again.
+
+**Web workers.** A worker either sees the project, or it has `web_fetch` and
+`web_search`, never both. A web worker has no copy, no shell and no file tool. It is
+told only its task and the agreement, not the goal of the card and nothing about the
+project. It asks before it opens a host that is not known yet, and each time for one in
+your own network. Its report is its notes. They count as text of strangers for everyone
+who reads them, so the lead and the workers with these notes have no network any more
+and cannot act outside. A task gets the notes of the tasks in its `needs`.
 
 **The private repository.** The members share files through a bare git repository in
 the folder of the run, below Konsolai's state folder. Konsolai writes commits from
@@ -81,10 +115,11 @@ Every tool is one of three kinds.
 An unknown tool acts outside, and its answer counts as text of a stranger. MCP tools
 are unknown until the user's settings say what they are.
 
-A member that can see private data and has read text of a stranger cannot act outside,
-and is not even asked. This is checked twice: a card with all three in one hand is
-refused, and at work a mark goes along with reports, joined files, tasks and the
-agreement. So a stranger's text cannot reach a way out through a second member.
+A member that has read text of a stranger cannot act outside, and is not even asked;
+its shell stays without network too. This is checked twice: a card that gives one member
+the project and the web is refused, and at work a mark goes along with reports, notes,
+joined files, tasks and the agreement. So a stranger's text cannot reach a way out
+through a second member.
 
 Before such a call runs, it is written down. After a crash the worker is told that it
 may have happened, and doing it again asks again.
@@ -105,8 +140,11 @@ The lead may change roles, models and efforts of approved providers, and workers
 the limit. More money, more tries, more workers than the limit, a new provider, or a
 tool that a member did not have asks the user.
 
-Cards must lie in Konsolai's own folder and never in the project: a project from
-somebody else could bring its own access.
+`effort` is low (no thinking), medium or max (thinking, and twice the steps). `tools`
+names the tools of a worker; without it a worker has those for files and the shell.
+
+Cards lie in your own folder and never in the project: a project from somebody else
+could bring its own access. A link there that leads into the project is refused.
 
 **Money.** The client asks before each call. A member's last call says what the next
 one costs about, and the running calls of the others count too. A call that costs more
@@ -114,11 +152,17 @@ than the one before can pass the limit by the difference. A remote model without
 price is refused, because no limit could hold.
 
 **Providers.** The user says yes to each provider for this team, before the first call.
-The client checks it again before every call.
+The client checks it again before every call. `privacy.allow_remote`,
+`privacy.remote_roles` (role `main`) and `privacy.session_token_cap` hold as for the main
+model, and a host that you declined in this process stays refused. The rule that a
+sub-agent stays on the host of the main model does not hold for a team: its question
+names each host and who uses it.
 
 ## What was tested
 
-All with a scripted model and the real sandbox, in `internal/team/*_linux_test.go`.
+All with scripted models and the real sandbox, with both ways to mount the copies. No
+real model has worked in a team yet. The tests are in `internal/team/*_linux_test.go` and
+`internal/commands/team_linux_test.go`; the second file types `/team` as a user does.
 
 | Point | Result |
 | --- | --- |
@@ -127,8 +171,12 @@ All with a scripted model and the real sandbox, in `internal/team/*_linux_test.g
 | a join without a conflict that breaks the app | the check finds it, the task goes back, then it is green |
 | one fails, one is stopped, one passes its money limit | each ends with its reason, what needs them is blocked, the rest is joined |
 | Konsolai is killed (SIGKILL) at work and during a check, and started again | goes on, nothing is lost but the running step |
-| two providers in one team | works after a yes for each; without a yes no call is made |
-| 36 tries to leave a copy, or to reach another copy, the private repository or `.git` | 35 fail; the last one reads `.git/config`, which every turn can do today; nothing could be changed |
+| two providers and a model on this computer in one team | works after a yes for each provider; without it no request is made |
+| the lead reaches its money limit | the run waits; with more money on the card it goes on, and no finished worker is called again |
+| Ctrl+C, then `/team` again | the question about the work so far, then the run goes on without a new question about the providers |
+| tries to leave a copy, to reach another copy, the private repository, `.git` or a token in the settings of git | all fail |
+| a web worker with a page that gives orders | it has no project to tell about; who reads its notes has no way out |
+| packages of the lead | the workers and the check see them and cannot change them |
 | notes instead of code, and a made-up tool that acts outside | works; the tool waits for the yes and shows the whole call |
 
 ## What a copy costs
@@ -150,11 +198,12 @@ test needs comes on top; that is the real limit for the number of workers. All c
 share the one memory limit of Konsolai: with a low limit one command fits and three
 together do not, and only a command is stopped, not the team.
 
-## Limits of the proof
+## Limits
 
-- A worker cannot install packages, and does not see packages that wait in the lead's
-  copy. A new dependency has to be kept in the project first. The feature needs the
-  lead's packages as one more read-only layer.
+- A worker cannot install packages. It says what is missing, and the lead installs it.
+- MCP tools are not offered to a team yet, and neither are facts and project memory.
+- The lead cannot install anything after it read notes from the web.
+- `/team` drops the quotation marks of a request, as every command does.
 - Each check starts with empty build caches.
 - A renamed file is a deleted one and a new one. Links are not joined, and the lead is
   told.
@@ -162,11 +211,13 @@ together do not, and only a command is stopped, not the team.
 - A new `.gitignore` counts only when it is in the project.
 - A question of one worker holds the questions of the others back until it is answered.
 - When the user stops the lead before anything waits in its copy, the turn ends without
-  a question, and the next message goes on with the team.
+  a question. `/team <name> <job>` goes on.
+- `continue` as a message starts one agent, not the team.
 
 ## What must be stored for good
 
-One migration, for four tables. The files of a run stay on disk.
+Today the state is a file in the folder of the run, below Konsolai's state folder. This
+comes only if teams stay. One migration, for four tables. The files of a run stay on disk.
 
 | Table | Holds |
 | --- | --- |
@@ -193,14 +244,21 @@ without the user. Its card must have been approved before, with its limits.
 
 ## Steps
 
-1. The sandbox parts: `Fill`, `SealGit`, and packages of the lead as a read-only layer.
-2. The migration, and the state in the database instead of the file.
-3. The tool kinds for MCP servers in the settings, and the question that shows the call.
-4. Workers and joins behind a setting that is off, with one worker, in the terminal.
-5. More workers, the money limit, mixed providers.
+Done, behind the setting:
+
+1. The sandbox parts: `Fill`, `SealGit`, and the packages of the lead.
+2. Workers and joins in the terminal, first with one worker.
+3. More workers, the money limit, mixed providers.
+
+Next: real models on a few jobs that can be split, compared with one agent on the same
+models.
+
+Only if teams are better there:
+
+4. The migration, and the state in the database instead of the file.
+5. The tool kinds for MCP servers in the settings, and the question that shows the call.
 6. The team card: reading, editing, the lead's changes.
 7. The web page, then stop, reload and "Go on" there.
-8. Real models on a few jobs, with and without code, compared with one agent.
 
 The page needs six things: the card with its editor; a board of the tasks with who waits
 for what; the talk of one worker, with Stop; the agreement and its changes; the joins
