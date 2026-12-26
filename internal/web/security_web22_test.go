@@ -26,14 +26,14 @@ import (
 // routes, and the never-auto question rules the page must never widen.
 //
 // The routed/authenticated requests reuse the r5Site helpers from the R5 route
-// tests (token exchange, cookie jar, loopback Origin) instead of duplicating
+// tests (token exchange, key jar, loopback Origin) instead of duplicating
 // them. $HOME and $KONSOLAI_CONFIG are throwaway test paths.
 
 // w22DocumentedPaths is every API path the v0.8 contract documents (including
 // the routes the server tracks were still merging when this file landed). An
 // anonymous request to any of them must be refused by the middleware with the
 // ordinary JSON 401 before any multiplexer handler runs, so a route added
-// without the session cookie gate fails this guard.
+// without the key gate fails this guard.
 var w22DocumentedPaths = []string{
 	"/api/bootstrap",
 	"/api/status",
@@ -78,7 +78,7 @@ var w22SecurityHeaders = []string{
 }
 
 // w22Do sends one authenticated request with an optional Origin and Host
-// override, through the same cookie that r5Start exchanged.
+// override, through the same key that r5Start exchanged.
 func w22Do(t *testing.T, site *r5Site, method, target string, body []byte, origin, host string) (*http.Response, []byte) {
 	t.Helper()
 	var reader io.Reader
@@ -134,7 +134,7 @@ func w22WantCode(t *testing.T, resp *http.Response, raw []byte, wantStatus int, 
 // TestW22AnonymousRequestsAreRefusedBeforeTheMux is the "no route outside the
 // middleware" guard: every documented API path, including the ones the server
 // tracks were still merging, answers the standard JSON 401 when the request has
-// no session cookie, and every refusal carries the security headers.
+// no key, and every refusal carries the security headers.
 func TestW22AnonymousRequestsAreRefusedBeforeTheMux(t *testing.T) {
 	r5Home(t)
 	site := r5Start(t, Options{})
@@ -155,11 +155,11 @@ func TestW22AnonymousRequestsAreRefusedBeforeTheMux(t *testing.T) {
 	}
 }
 
-// TestW22NewRoutesStayBehindCookieOriginAndHost pins the v0.8 routes that need
+// TestW22NewRoutesStayBehindKeyOriginAndHost pins the v0.8 routes that need
 // the middleware specifically: the file browser and the workspace list. It also
 // proves a state-changing request without the loopback Origin is refused before
 // the handler runs, so no directory can be created by a cross-site form post.
-func TestW22NewRoutesStayBehindCookieOriginAndHost(t *testing.T) {
+func TestW22NewRoutesStayBehindKeyOriginAndHost(t *testing.T) {
 	home := r5Home(t)
 	parent := r5MustMkdir(t, filepath.Join(home, "work"))
 	site := r5Start(t, Options{})
@@ -192,7 +192,7 @@ func TestW22NewRoutesStayBehindCookieOriginAndHost(t *testing.T) {
 		}
 	})
 
-	t.Run("foreign host is refused even with the cookie", func(t *testing.T) {
+	t.Run("foreign host is refused even with the key", func(t *testing.T) {
 		resp, raw := w22Do(t, site, http.MethodGet, "/api/fs/list", nil, "", "evil.example:8080")
 		w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
 	})
@@ -511,29 +511,29 @@ func TestW22ConfigProbeUsesTheInjectedSeam(t *testing.T) {
 	}
 }
 
-// TestW22ActiveTurnRoutesStayBehindTheCookieAndOrigin pins the multi-turn
+// TestW22ActiveTurnRoutesStayBehindTheKeyAndOrigin pins the multi-turn
 // routes' gate independently of the S1 payload shape: GET /api/turns/active
 // answers 200 (list) or the historical 204 once idle, while it and both cancel
-// routes stay behind the cookie, the present-Origin rule and the strict
+// routes stay behind the key, the present-Origin rule and the strict
 // non-GET Origin requirement. The S1 list/409/429 shapes get their own test
 // once that contract merges.
-func TestW22ActiveTurnRoutesStayBehindTheCookieAndOrigin(t *testing.T) {
+func TestW22ActiveTurnRoutesStayBehindTheKeyAndOrigin(t *testing.T) {
 	r5Home(t)
 	site := r5Start(t, Options{})
 	loopback := w22LoopbackOrigin(site)
 
-	// The list route is a safe GET: the cookie is enough, an Origin when present
+	// The list route is a safe GET: the key is enough, an Origin when present
 	// must be loopback, and a foreign Host is always refused.
 	resp, raw := w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "", "")
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("GET /api/turns/active with the cookie: %d %s", resp.StatusCode, raw)
+		t.Fatalf("GET /api/turns/active with the key: %d %s", resp.StatusCode, raw)
 	}
 	resp, raw = w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "http://evil.example", "")
 	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
 	resp, raw = w22Do(t, site, http.MethodGet, "/api/turns/active", nil, "", "evil.example:8080")
 	w22WantCode(t, resp, raw, http.StatusForbidden, "forbidden")
 
-	// Process-wide Stop: no cookie is 401 (cookie checked first), a cookie
+	// Process-wide Stop: no key is 401 (key checked first), a key
 	// without the loopback Origin is the strict CSRF 403, a foreign Origin is
 	// 403, and the real page request stops whatever runs (idle: 204).
 	resp, raw = r5DoAnonymous(t, site.base, http.MethodPost, "/api/turns/active/cancel", nil)
