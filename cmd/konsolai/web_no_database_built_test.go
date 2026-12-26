@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -27,6 +26,7 @@ type builtWeb struct {
 	ctx    context.Context
 	client *http.Client
 	base   string
+	key    string
 }
 
 func startBuiltWeb(t *testing.T, xdg, project string) *builtWeb {
@@ -56,16 +56,15 @@ func startBuiltWeb(t *testing.T, xdg, project string) *builtWeb {
 	if err != nil || page.Host == "" {
 		t.Fatal("the server printed no valid address")
 	}
-	jar, _ := cookiejar.New(nil)
-	w := &builtWeb{t: t, ctx: ctx, client: &http.Client{Jar: jar}, base: "http://" + page.Host}
-	resp, err := w.client.Get(page.String())
-	if err != nil {
-		t.Fatal("token exchange failed")
+	w := &builtWeb{t: t, ctx: ctx, client: &http.Client{}, base: "http://" + page.Host}
+	code, body := w.call(http.MethodPost, "/api/key", `{"token":"`+strings.TrimPrefix(page.Fragment, "token=")+`"}`)
+	var got struct {
+		Key string `json:"key"`
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("token exchange: %d", resp.StatusCode)
+	if json.Unmarshal([]byte(body), &got) != nil || got.Key == "" {
+		t.Fatalf("sign in: %d", code)
 	}
+	w.key = got.Key
 	return w
 }
 
@@ -76,6 +75,7 @@ func (w *builtWeb) call(method, path, body string) (int, string) {
 		w.t.Fatal("bad request")
 	}
 	req.Header.Set("Origin", w.base)
+	req.Header.Set("X-Konsolai-Key", w.key)
 	resp, err := w.client.Do(req)
 	if err != nil {
 		w.t.Fatalf("%s %s failed", method, path)
