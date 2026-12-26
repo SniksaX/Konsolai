@@ -177,6 +177,10 @@ type Question struct {
 	// Diff holds the diffs of a ReviewQuestion, or of the files that a
 	// HostCommand gets, one file after the other.
 	Diff string `json:",omitempty"`
+	// Matters are the files of a KeepFiles question with groups that the user
+	// should look at first, with the reason in their Matters. Their diffs are in
+	// Diff. A question with a Review has them there.
+	Matters []ReviewFile `json:",omitempty"`
 	// Plain says that Detail is a diff or Konsolai's own text and not the content
 	// of a file, so that it gets no line numbers.
 	Plain bool `json:",omitempty"`
