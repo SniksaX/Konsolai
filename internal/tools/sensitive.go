@@ -1,13 +1,19 @@
 package tools
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/SniksaX/Konsolai/internal/safety"
 )
+
+var errGitFile = errors.New("this is git metadata; the user changes it themselves")
+
+// privateGit reports a file of a git folder that the model sees only without its
+// private settings, see safety.ModelView. An edit of that view would lose them.
+func privateGit(resolved string) bool { return safety.GitFileAt(resolved) != safety.GitPlain }
 
 // sensitiveWrite classifies one resolved write target. It returns "" for a
 // normal write, a reason for a write that must be confirmed separately, or an
@@ -28,7 +34,7 @@ func sensitiveWrite(guard *safety.Guard, extra []string, resolved, display, oldT
 	}
 	switch class {
 	case safety.WriteNever:
-		return "", fmt.Errorf("this is git metadata; the user changes it themselves")
+		return "", errGitFile
 	case safety.WriteConfirm:
 		return reason, nil
 	}

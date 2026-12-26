@@ -138,6 +138,10 @@ func (t *shellTool) place(a *shellAction, needs string, files []string) error {
 		if text := a.lending.newLocks(); text != "" {
 			more(text)
 		}
+		if git, ok := safety.PlainGit(a.cmd); ok && a.cwd != boxScratch && safety.RemoteGit(git) {
+			a.git = git
+			more(interaction.RealGit)
+		}
 		if a.install = t.plainInstall(a); a.install != nil {
 			more(t.coversInstall(a))
 		}
@@ -396,7 +400,11 @@ func (a *shellAction) AccessKey() string {
 func (a *shellAction) start(ctx context.Context, out io.Writer) (int, error) {
 	switch a.place {
 	case inBox, withNetwork:
-		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Shown: a.cmd, Dir: a.guard.Base(), Network: a.place == withNetwork, Lend: a.lent, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
+		dir := a.guard.Base()
+		if a.git != nil {
+			dir = a.cwd // no shell changes to it
+		}
+		o, err := a.box.Run(ctx, sandbox.Command{Line: a.boxLine(), Shown: a.cmd, Dir: dir, Network: a.place == withNetwork, Lend: a.lent, Git: a.git, Install: a.install, NoEnvFiles: a.noEnv, ReadOnly: a.kind == ReadOnly, Out: out})
 		a.replaced = o.Replaced
 		return o.ExitCode, err
 	case asGit:
@@ -502,6 +510,18 @@ func (a *shellAction) processNote() string {
 	note := "\nnote: " + name + " saw only this command's sandbox, not the user's machine or a started app. Do not say that it found or stopped anything there."
 	if _, looks := safety.HostCheck(name); looks && !a.box.BoxOnly {
 		note += " To look at the machine, run " + name + " as a command of its own."
+	}
+	return note
+}
+
+// settingsNote says why a command did not find the remotes of the project.
+func (a *shellAction) settingsNote() string {
+	if a.git != nil || !safety.AsksForRemotes(a.cmd) {
+		return ""
+	}
+	note := "\nnote: the sandbox leaves out the remotes and most settings of the project's git, because they can hold passwords. Do not say that the project has none."
+	if !a.box.BoxOnly {
+		note += " git fetch, pull, push and ls-remote find the remotes when each is a command of its own with \"needs\": \"network\"."
 	}
 	return note
 }

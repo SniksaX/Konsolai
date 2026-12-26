@@ -18,6 +18,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/redact"
 	"github.com/SniksaX/Konsolai/internal/repo"
+	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/store"
 )
 
@@ -117,6 +118,7 @@ func IndexTune(ctx context.Context, st IndexBackend, emb Embedder, profile strin
 	asked := false
 	maxBytes, _, _, _, _, _ := tune.index()
 	limitMin := pickInt(tune.Index.ConfirmOverMinutes, 5)
+	var git safety.GitFinder
 	for i, rel := range todo {
 		if hooks.Progress != nil {
 			eta := time.Duration(0)
@@ -145,6 +147,7 @@ func IndexTune(ctx context.Context, st IndexBackend, emb Embedder, profile strin
 		if bytes.IndexByte(body, 0) >= 0 {
 			continue
 		}
+		body, _ = safety.CleanGitFile(git.FileAt(abs), body)
 		sum := sha256.Sum256(body)
 		sha := hex.EncodeToString(sum[:])
 		old, ok, err := st.MemoryFileSHA(ctx, projectID, rel)

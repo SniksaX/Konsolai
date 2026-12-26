@@ -341,6 +341,9 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 	}
 	defer sub.Close()
 	sub.recheck, sub.extraRO = l, l.extraRO
+	if err := sub.cleanGit(); err != nil {
+		return out, nil, err
+	}
 	for _, rel := range c.Files {
 		if err := sub.take(l, rel); err != nil {
 			return out, nil, fmt.Errorf("sandbox: %s: %w", VisibleName(rel), err)
@@ -365,7 +368,7 @@ func (l *layer) Recheck(ctx context.Context, c Check) (out Outcome, moved []stri
 		// The project's folder lies below what the turn changed in it.
 		o := overlay{lower: []string{filepath.Join(l.dir, "up", dir)}, dir: filepath.Join(sub.dir, fmt.Sprintf("stays%d", i)), at: filepath.Join(l.turn.Project, dir)}
 		if !opaque(o.lower[0]) {
-			o.lower = append(o.lower, o.at)
+			o.lower = append(o.lower, sub.withClean(dir, o.at)...)
 		}
 		if err := makeOverlay(o.dir); err != nil {
 			return out, nil, err

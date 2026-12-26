@@ -9,14 +9,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/SniksaX/Konsolai/internal/safety"
 )
 
 // gitBox marks a layer in which only git runs.
 type gitBox struct {
 	// ignore is the user's global ignore file, or "".
 	ignore string
+	// online says that git talks to a remote of the project. anywhere says that
+	// a file of the project, .gitmodules, can name the server.
+	online, anywhere bool
 }
 
 // env turns off every setting that lets git start a program. The user's own
@@ -28,6 +34,11 @@ func (g *gitBox) env() []string {
 	}
 	if g.ignore != "" {
 		set = append(set, [2]string{"core.excludesFile", boxIgnore})
+	}
+	if g.online {
+		// The model can have written a folder that git would take for a
+		// repository with settings of its own.
+		set = append(set, [2]string{"safe.bareRepository", "explicit"})
 	}
 	env := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_EDITOR=true", fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(set))}
 	for i, kv := range set {
@@ -46,10 +57,10 @@ func needsHost(format string, args ...any) error {
 
 // gitLine builds the command line. Every word is quoted, so the shell starts
 // git and nothing else.
-func gitLine(git string, commands [][]string) (string, error) {
+func gitLine(git string, commands [][]string, verbs ...string) (string, error) {
 	var lines []string
 	for _, args := range commands {
-		if len(args) == 0 || !hasString(gitVerbs, args[0]) {
+		if len(args) == 0 || !hasString(gitVerbs, args[0]) && !hasString(verbs, args[0]) {
 			return "", needsHost("git %s does not run in the sandbox", strings.Join(args[:min(1, len(args))], ""))
 		}
 		words := []string{quote(git)}
@@ -188,7 +199,7 @@ func (l *layer) preflight(ctx context.Context) (index string, err error) {
 		return "", err
 	}
 	if out.ExitCode != 0 {
-		return "", needsHost("git cannot read this repository in the sandbox: %s", firstLine([]byte(msg.text()), nil))
+		return "", needsHost("git cannot read this repository in the sandbox: %s", safety.CleanAddresses(firstLine([]byte(msg.text()), nil)))
 	}
 	var got [3][]byte
 	for i, name := range []string{"config", "index", "filter"} {
@@ -196,8 +207,22 @@ func (l *layer) preflight(ctx context.Context) (index string, err error) {
 			return "", err
 		}
 	}
-	if n := badSetting(strings.Split(string(got[0]), "\x00")); n != "" {
-		return "", needsHost("the repository sets %s", n)
+	names := strings.Split(string(got[0]), "\x00")
+	if l.git.online {
+		// A credential helper is how git finds the password for the remote.
+		names = slices.DeleteFunc(names, func(n string) bool {
+			n = strings.ToLower(n)
+			return strings.HasPrefix(n, "credential.") && !(l.git.anywhere && n == "credential.helper")
+		})
+		if l.git.anywhere && slices.ContainsFunc(names, func(n string) bool {
+			return strings.EqualFold(n, "http.extraheader") || strings.EqualFold(n, "http.cookiefile")
+		}) {
+			return "", needsHost("the repository sends a header to every server")
+		}
+	}
+	if n := badSetting(names); n != "" {
+		// The name of a setting can hold an address with a password.
+		return "", needsHost("the repository sets %s", safety.CleanAddresses(n))
 	}
 	if f := filtered(got[2]); f != "" {
 		return "", needsHost("%q goes through a git filter", f)

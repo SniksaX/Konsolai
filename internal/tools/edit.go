@@ -98,6 +98,10 @@ func (t *editFileTool) Prepare(rawArgs string) (Action, error) {
 	if t.config.writeProtected(resolved) {
 		return nil, fmt.Errorf("tools: edit_file: %s: %s", args.Path, config.ProtectedRefusal)
 	}
+	if privateGit(resolved) {
+		// Whether old_str is found would already say what is in the file.
+		return nil, fmt.Errorf("tools: edit_file: %s: %w", args.Path, errGitFile)
+	}
 	at, err := t.view.at(resolved)
 	var b []byte
 	if err == nil {

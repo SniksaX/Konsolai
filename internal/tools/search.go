@@ -128,6 +128,7 @@ func (a *searchAction) Run(ctx context.Context) (Result, error) {
 	var hits []string
 	total := 0
 	masked := 0
+	var git safety.GitFinder
 	searchOne := func(resolved, display, rel string) {
 		// The active config and its backups are masked; the secrets file is
 		// skipped, so no raw config bytes can reach the model through search.
@@ -143,6 +144,9 @@ func (a *searchAction) Run(ctx context.Context) (Result, error) {
 		}
 		if safety.SensitiveRead(resolved) {
 			return
+		}
+		if mask == nil {
+			mask = git.Mask(resolved)
 		}
 		at, err := a.view.at(resolved)
 		if err != nil {

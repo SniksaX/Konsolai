@@ -130,6 +130,10 @@ type Command struct {
 	// gets, by path, with the Approval of the Loan that the user saw. Another
 	// version stops the command before it starts, with ErrMoved.
 	Lend map[string]string
+	// Git holds the words of a command with network that safety.RemoteGit
+	// accepts. git then sees the project's own settings, with the addresses and
+	// passwords of its remotes, and its output is cleaned of them.
+	Git [][]string
 	// Install is set for a command with network that is one plain install.
 	Install *PlainInstall
 	// NoEnvFiles puts an empty file that cannot be changed over every

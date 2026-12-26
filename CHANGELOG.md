@@ -72,6 +72,7 @@
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
 
 ### Fixed
+- A token in the settings of git no longer reaches the model. Commands in the sandbox, the file tools, `@` mentions and the project memory see a cleaned copy of `.git/config` with only what git needs to read the project, also for `config.worktree`, submodules, linked worktrees and repositories inside the project. The history (`.git/logs`), where git writes the address of a `git pull https://...`, and similar files keep only the host of an address. `git fetch`, `pull`, `push` and `ls-remote` still use the real settings when each runs as a command of its own, and passwords are taken out of what they print. Limits are in docs/safety.md, "Settings of git".
 - Web page: a click works the first time while an answer streams. Parts of the page moved between press and release; updates now wait until the button is up, and Trajectory and the sidebar stay as they are while the mouse moves over them. Trajectory opens faster in a long session.
 - Web page: Copy under a message says "Copied". It copied before too, but nothing showed it.
 - Web page: when an app starts after the answer was written, a line under the answer says that it started and where it runs. The answer could say "did not start yet" while the app ran.

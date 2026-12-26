@@ -421,6 +421,11 @@ func (t *shellTool) Prepare(rawArgs string) (Action, error) {
 			return nil, err
 		}
 	}
+	if a.place == onHost {
+		if name := safety.NamesGitSettings(cmd, a.cwd); name != "" {
+			return nil, fmt.Errorf("tools: run_shell: refused: %s can hold passwords of the user. Read it with read_file, which leaves them out", name)
+		}
+	}
 	return a, nil
 }
 
@@ -592,7 +597,7 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		note = a.offlineNote(cap.String())
 	}
 	if a.Boxed() {
-		note += a.processNote()
+		note += a.processNote() + a.settingsNote()
 	}
 	if len(a.replaced) > 0 {
 		note += "\nnote: this command replaced files in the sandbox that it did not see: " + draftNames(a.replaced)
