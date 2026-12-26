@@ -1177,7 +1177,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				} else if decodeErr && !offered {
 					cause = call.Function.Name + " is not available in this step"
 				} else if decodeErr {
-					cause = "invalid arguments for " + call.Function.Name + "; check the tool schema"
+					cause = argumentError(tool.Spec(), call.Function.Arguments, err)
 				}
 				emit(cfg, event.ToolRejected{ID: call.ID, Tool: call.Function.Name, Reason: cause, Args: shortArgSummary(call.Function.Arguments)})
 				st.Rejects++
@@ -1678,10 +1678,11 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 				decision = cmp.Or(answer, decision)
 				state.searchOff = state.searchOff || answer == "rejected"
 			}
+			var kept []sandbox.Change
 			if !codeRunning {
 				cfg.markBefore(ctx, state, action)
 				liveCtx, flushLive := cfg.toolLiveOutput(tools.WithCallID(ctx, call.ID), call)
-				result, err = action.Run(liveCtx)
+				result, kept, err = cfg.runAction(liveCtx, rec, state, action)
 				if errors.Is(err, tools.ErrNeedsAccess) {
 					// Only git shows that late that the sandbox cannot do it.
 					d, reason, aerr := cfg.askAccess(ctx, state, action, accessQuestion(action))
@@ -1692,7 +1693,7 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 						return ErrAborted
 					case d == interaction.Approve:
 						decision = "approved"
-						result, err = action.Run(liveCtx)
+						result, kept, err = cfg.runAction(liveCtx, rec, state, action)
 					default:
 						decision = "rejected"
 						if reason == "" {
@@ -1706,12 +1707,13 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 					flushLive()
 				}
 			}
-			var kept []sandbox.Change
 			if err == nil {
 				note := planNote
 				var kerr error
 				if kind != tools.Plan {
-					kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
+					var copied []sandbox.Change
+					copied, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
+					kept = append(kept, copied...)
 				}
 				if note != "" {
 					result.Output = strings.TrimRight(result.Output, "\n") + "\n" + note
@@ -1741,6 +1743,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 			if err != nil {
 				if ctx.Err() != nil {
 					cfg.recordCancelled(ctx, rec, call, args, kind, decision, action, start)
+					for _, c := range kept {
+						cfg.emitFileChanged(changeOf(c))
+					}
 					return err
 				}
 				result = tools.Result{Output: err.Error(), IsError: true, Meta: err.Error()}
@@ -1929,9 +1934,12 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							action = again
 							liveCtx, flushLive := cfg.toolLiveOutput(ctx, call)
 							cfg.markBefore(ctx, state, action)
-							retried, retryErr := action.Run(liveCtx)
+							retried, kept, retryErr := cfg.runAction(liveCtx, rec, state, action)
 							if flushLive != nil {
 								flushLive()
+							}
+							for _, c := range kept {
+								cfg.emitFileChanged(changeOf(c))
 							}
 							if retryErr != nil && ctx.Err() != nil {
 								return retryErr
@@ -1944,7 +1952,9 @@ func (cfg Config) steps(ctx context.Context, systemContext string, c *carry) err
 							if result.ExitCode != nil {
 								st.noteCheck(cmd, kind, result, cfg.missedChanges(action))
 							}
-							kept, note, kerr := cfg.keepFromBox(ctx, rec, state, action)
+							var note string
+							var kerr error
+							kept, note, kerr = cfg.keepFromBox(ctx, rec, state, action)
 							if kerr != nil {
 								cfg.recordStopped(ctx, rec, call, args, kind, decision, result, action, start, kept)
 								return kerr
