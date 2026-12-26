@@ -36,6 +36,7 @@
 - The model is saved with the session: `PATCH /api/sessions/{id}` takes `model` and `sub_agents`, and the session detail has both.
 - A memory limit for everything the model starts: commands in the sandbox and on the machine, installs, the last check and started apps share half of the RAM, and always leave 2 GB of the free memory to your other programs. At the limit Konsolai stops the one that uses the most, before the system runs out of memory: "Stopped at 7.0 GB of memory after 48 s. Your computer was protected." The model is told why, and the same script does not run a third time until a file changed. With systemd the kernel helps, and the number of processes is limited too; without it a weaker way is used, and `/status` and `/doctor` say so. An app that was stopped shows the reason, with Start again on the page and `/apps start` in the terminal. When the PC is low on memory, commands still run, one at a time with 256 MB each, but no app starts; with less than 512 MB of free memory nothing does. Details in docs/safety.md.
 - `safety.memory_limit`, such as `4GB` (default empty: half of the RAM), also `/set memory_limit` and the settings page.
+- When the saved model id is not on the server and the server offers exactly one model, the error on the web page has the button "Use this model": it saves the full id and sends the message again. The terminal shows the matching command, `/set model id <name> <id>`.
 
 ### Changed
 - Web page: the message box says "remote" or "this machine" next to the model, its menu has every model of the settings, and every answer comes from the model in the box. When that model fails or was removed from the settings, the turn stops and says so; no other model takes over. A new main model in Settings counts for new sessions; a session keeps its own.
@@ -137,6 +138,10 @@
 - The main model gets the whole report of a sub-agent that it started with `agent_spawn`, not the first 500 bytes.
 - Web page: the view of a finished sub-agent no longer shows the open question of the chat with buttons that do nothing, and it shows the task without the notes about the machine.
 - Web page: the question about a remote model names the host under "What leaves this machine".
+- A command on the machine or an app could start a program before its memory priority was set, and that program then kept the normal one. The priority is now set before the command starts.
+- The model said that it had started your app while the app still waited for your yes to the changes, and that an app runs which had not answered yet. It is now told what is true, so that the answer can say it.
+- The model is told to give a command that may hang, such as an endless loop that it wants to reproduce, 20 seconds. The general limits are the same.
+- `eval/fetch-corpus.sh` works only on the corpus, also when Git's own variables, such as `GIT_DIR`, are set. Before, it could change another repository.
 
 ## v0.9.0
 
