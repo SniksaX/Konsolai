@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SniksaX/Konsolai/internal/agent"
 	"github.com/SniksaX/Konsolai/internal/config"
@@ -67,7 +68,11 @@ type boxUser struct {
 	answer func(q interaction.Question) interaction.Answer
 	// watch answers the card of the last check, or is nil.
 	watch func(ctx context.Context, command string) bool
+	// note gets each question, as from a real interactor.
+	note func(interaction.Asked)
 }
+
+func (u *boxUser) OnAsked(fn func(interaction.Asked)) { u.note = fn }
 
 func (u *boxUser) WatchCheck(ctx context.Context, command string) bool {
 	if u.watch == nil {
@@ -84,10 +89,14 @@ func (u *boxUser) ask(q interaction.Question) (interaction.Answer, error) {
 			u.t.Errorf("the facts of the question do not say %q\n%s\n%s", missing, q.Title, q.Detail)
 		}
 	}
-	if u.answer == nil {
-		return interaction.Answer{Choice: interaction.ChoiceApprove}, nil
+	start, a := time.Now(), interaction.Answer{Choice: interaction.ChoiceApprove}
+	if u.answer != nil {
+		a = u.answer(q)
 	}
-	return u.answer(q), nil
+	if u.note != nil {
+		u.note(interaction.Asked{Question: q, Answer: a, Start: start, Took: time.Since(start)})
+	}
+	return a, nil
 }
 
 func (u *boxUser) decide(q interaction.Question) (interaction.Decision, string, error) {
