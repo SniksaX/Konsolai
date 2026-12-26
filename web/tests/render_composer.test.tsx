@@ -95,6 +95,10 @@ test("without a sandbox one line stands above the box, and the flow is Plan firs
   assert.equal(html.split(line).length, 2, "once");
   assert.ok(html.indexOf(line) < html.indexOf("<textarea"));
   assert.match(html, /<p class="composer-line" role="status">/);
+  assert.doesNotMatch(html, /To fix it/);
+  const why = render({ noSandbox: "no sandbox", sandboxWhy: "bubblewrap is not installed", sandboxFix: "install it" });
+  assert.match(why, /No sandbox: bubblewrap is not installed\. [\s\S]*To fix it: (<!-- -->)?install it</);
+  assert.doesNotMatch(render({ noSandbox: "", sandboxWhy: "x", sandboxFix: "y" }), /To fix it/);
   assert.equal(row(html)[1], "How it works: Plan first");
   assert.match(render({ noSandbox: "container, no inner sandbox" }), /composer-line[\s\S]*inside this container/);
 });
