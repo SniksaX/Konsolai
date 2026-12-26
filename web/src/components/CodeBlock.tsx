@@ -9,7 +9,8 @@ import { IconCheck, IconCopy } from "../icons";
  * CopyButton writes text to the clipboard and shows Copied/Copy failed for a
  * moment. The state change is client-only; SSR renders the idle button.
  */
-export function CopyButton({ text, label }: { readonly text: string; readonly label: string }): React.ReactElement {
+/** useCopied copies and says for a moment how it went: a click without an answer looks lost. */
+export function useCopied(copy: () => Promise<boolean> | void): readonly ["idle" | "copied" | "failed", () => void] {
   const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
   const timer = React.useRef<number | null>(null);
   React.useEffect(() => {
@@ -20,8 +21,8 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
     };
   }, []);
   const onCopy = (): void => {
-    void copyText(text).then((ok) => {
-      setState(ok ? "copied" : "failed");
+    void Promise.resolve(copy()).then((ok) => {
+      setState(ok !== false ? "copied" : "failed");
       if (timer.current !== null) {
         window.clearTimeout(timer.current);
       }
@@ -31,6 +32,11 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
       }, 1500);
     });
   };
+  return [state, onCopy];
+}
+
+export function CopyButton({ text, label }: { readonly text: string; readonly label: string }): React.ReactElement {
+  const [state, onCopy] = useCopied(() => copyText(text));
   const status = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy";
   return (
     <button
