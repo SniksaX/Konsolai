@@ -246,6 +246,10 @@ func (cfg Config) limitReason(err error) (reason string, goOn bool) {
 		return strings.TrimPrefix(err.Error(), "agent: "), false
 	case errors.Is(err, ErrContextOverflow):
 		return "the conversation no longer fits the model", false
+	case llm.IsDropped(err):
+		return "the connection to the provider dropped and did not come back", true
+	case errors.Is(err, llm.ErrIdleTimeout):
+		return "the model server stopped responding", true
 	case errors.Is(err, ErrMaxSteps):
 		return fmt.Sprintf("the step limit was reached (%d steps)", cfg.MaxSteps), true
 	case errors.Is(err, ErrWorkTime):
