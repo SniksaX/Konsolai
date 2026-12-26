@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -45,63 +44,24 @@ type e2eBootstrap struct {
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
-// e2eExchange walks the token exchange for a fresh browser client: the wrong or
-// missing token is refused, the real one redirects with the cookie, and every
-// later request carries it.
+// e2eExchange signs in a fresh browser: without a key only the page itself is
+// served, and with the key of a used link every later request is accepted.
 func e2eExchange(t *testing.T, a *approvalServer) *http.Client {
 	t.Helper()
-	verify := func(status int, what string) {
-		t.Helper()
-		if status == http.StatusNotImplemented {
-			t.Fatalf("%s: placeholder 501", what)
-		}
-	}
-
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	withLoopbackOrigin(browser, a.base)
-	for _, target := range []string{"/", "/api/bootstrap", "/assets/app.js", "/events"} {
-		resp, err := browser.Get(a.base + target)
+	for target, want := range map[string]int{
+		"/": http.StatusOK, "/assets/app.js": http.StatusOK,
+		"/api/bootstrap": http.StatusUnauthorized, "/events": http.StatusUnauthorized,
+	} {
+		resp, err := http.Get(a.base + target)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		verify(resp.StatusCode, "unauthenticated GET "+target)
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated GET %s: status %d", target, resp.StatusCode)
+		if resp.StatusCode != want || len(resp.Cookies()) != 0 {
+			t.Fatalf("GET %s without a key: status %d, cookies %v", target, resp.StatusCode, resp.Cookies())
 		}
 	}
-	resp, err := browser.Get(a.base + "/?token=" + a.srv.Token())
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	verify(resp.StatusCode, "token exchange")
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange: status %d", resp.StatusCode)
-	}
-	if loc := resp.Header.Get("Location"); loc != "/" {
-		t.Fatalf("token exchange redirect %q", loc)
-	}
-	cookies := resp.Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("token exchange cookies %+v", cookies)
-	}
-	c := cookies[0]
-	if c.Name != "konsolai_web" || !c.HttpOnly || c.Path != "/" || c.SameSite != http.SameSiteStrictMode || len(c.Value) < 32 {
-		t.Fatalf("token exchange cookie %+v", c)
-	}
-	u, err := url.Parse(a.base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jar.SetCookies(u, cookies)
-	return browser
+	return approvalExchange(t, a.srv, a.base)
 }
 
 // e2eGet performs one authenticated GET and returns the response together with
@@ -265,8 +225,8 @@ func e2eUniqueName(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
 
-// TestE2ESecureAssetsAndBootstrap is the page load contract: the token exchange
-// sets an HttpOnly SameSite=Strict cookie, the embedded build serves the page
+// TestE2ESecureAssetsAndBootstrap is the page load contract: the link gives
+// a key and no cookie, the embedded build serves the page
 // and its assets with the documented content types, the API answers JSON, and
 // every response carries the security headers (including the CSP).
 func TestE2ESecureAssetsAndBootstrap(t *testing.T) {
