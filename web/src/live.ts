@@ -135,6 +135,8 @@ export interface LiveState {
   readonly reasoning: string;
   /** v0.8.3: the next reasoning piece starts a new paragraph (a tool ran). */
   readonly reasoningBreak: boolean;
+  /** How long reasoning was before the call that runs now. */
+  readonly reasoningBefore: number;
   /** v0.8.3: the reported steps of the approved plan, for the to-do panel. */
   readonly planProgress: readonly PlanStepProgress[];
   /** v0.8.3: the turn that owns planProgress ended (unreported steps say so). */
@@ -251,6 +253,7 @@ export const KNOWN_FRAME_TYPES: readonly StreamEventType[] = [
   "agent_spawn",
   "agent_wait",
   "reasoning_delta",
+  "model_retry",
   "plan_progress",
   "question",
   "question_ended",
@@ -305,6 +308,7 @@ export function createLiveState(now = Date.now()): LiveState {
     streamText: "",
     reasoning: "",
     reasoningBreak: false,
+    reasoningBefore: 0,
     planProgress: [],
     planEnded: false,
     contextWindow: null,
@@ -948,6 +952,7 @@ export interface TurnEnd {
   readonly completionTokens: number | null;
   readonly start: AppStart | null;
   readonly useModel: UseModel | null;
+  readonly goOn: boolean;
 }
 
 export function readTurnEnd(value: unknown): TurnEnd {
@@ -980,6 +985,7 @@ export function readTurnEnd(value: unknown): TurnEnd {
     completionTokens: completionTokens === null ? null : Math.max(0, Math.trunc(completionTokens)),
     start: data !== null ? readAppStart(data["start"]) : null,
     useModel: data !== null ? readUseModel(data["use_model"]) : null,
+    goOn: data !== null && data["go_on"] === true,
   };
 }
 
@@ -1412,6 +1418,11 @@ function narrated(state: LiveState): Pick<LiveState, "streamText" | "narration">
   return { streamText: "", narration: text.length === 0 ? state.narration : [...state.narration, { text: text.slice(0, 400), beforeRow }] };
 }
 
+/** withoutRetry takes the line about an extra try away: the call went through, or the turn ended. */
+function withoutRetry(state: LiveState): LiveState {
+  return state.notices.some((notice) => notice.retry === true) ? { ...state, notices: state.notices.filter((notice) => notice.retry !== true) } : state;
+}
+
 function markWaiting(state: LiveState): LiveState {
   let target = -1;
   for (let index = state.activity.length - 1; index >= 0; index--) {
@@ -1689,6 +1700,7 @@ function applyFrame(
         shownPlans: state.shownPlans.filter((shown) => shown.id === state.question?.question_id),
         reasoning: "",
         reasoningBreak: false,
+        reasoningBefore: 0,
         planProgress: [],
         planEnded: false,
         trajectory: upsertTrajectory(state.trajectory, startEvent),
@@ -1715,13 +1727,38 @@ function applyFrame(
         return state;
       }
       const joined = state.reasoning.length > 0 && state.reasoningBreak ? `${state.reasoning}\n\n${chunk.replace(/^\s+/, "")}` : state.reasoning + chunk;
-      return { ...state, reasoning: joined.slice(0, REASONING_LIMIT), reasoningBreak: false };
+      return {
+        ...state,
+        reasoning: joined.slice(0, REASONING_LIMIT),
+        reasoningBreak: false,
+        ...(state.reasoningBreak ? { reasoningBefore: state.reasoning.length } : {}),
+      };
+    }
+    case "model_retry": {
+      // A sub-agent tries again by itself; its row stays as it is.
+      const reason = data !== null && str(data["agent"]).trim().length === 0 ? str(data["reason"]).trim() : "";
+      if (data === null || reason.length === 0) {
+        return state;
+      }
+      const before = state.reasoningBreak ? state.reasoning.length : state.reasoningBefore;
+      const text = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Trying again (${num(data["attempt"]) ?? 1} of ${num(data["of"]) ?? 1}).`;
+      return withNotice(
+        {
+          ...withoutRetry(state),
+          streamText: "",
+          reasoning: state.reasoning.slice(0, before),
+          reasoningBreak: before > 0,
+          trajectory: state.trajectory.filter((event) => event.id !== "live-answer"),
+        },
+        { level: "warn", text, retry: true },
+      );
     }
     case "text_delta": {
       const chunk = data !== null ? str(data["text"]) : "";
       if (chunk.length === 0) {
         return state;
       }
+      state = withoutRetry(state);
       const text = state.streamText + chunk;
       const existing = state.trajectory.find((event) => event.id === "live-answer");
       const start = existing !== undefined ? startTimeMs(existing) : null;
@@ -2013,6 +2050,7 @@ function applyFrame(
       if (data === null) {
         return state;
       }
+      state = withoutRetry(state);
       const model = str(data["model"]).trim() || "model";
       const startedAt = str(data["started_at"]).trim();
       const duration = num(data["duration_ms"]);
@@ -2123,6 +2161,7 @@ function applyFrame(
       return notice.kept !== undefined ? { ...state, kept: notice.kept } : withNotice(state, notice);
     }
     case "turn_ended": {
+      state = withoutRetry(state);
       const end = readTurnEnd(data);
       const outcome: TurnOutcome = {
         status: end.status,
@@ -2133,13 +2172,16 @@ function applyFrame(
         ...(end.completionTokens !== null ? { completionTokens: end.completionTokens } : {}),
         ...(end.start !== null ? { start: end.start } : {}),
         ...(end.useModel !== null ? { useModel: end.useModel } : {}),
+        ...(end.goOn ? { goOn: true } : {}),
       };
       const activity = state.activity.map((item) =>
         item.status === "running"
           ? { ...item, status: "error" as const, reason: item.reason ?? "the turn ended" }
           : item,
       );
-      const finishedTrajectory = finishRunning(state.trajectory, now, "interrupted");
+      // Without its connection the last answer is a half one, and that is none.
+      const shown = end.goOn ? state.trajectory.filter((event) => event.id !== "live-answer") : state.trajectory;
+      const finishedTrajectory = finishRunning(shown, now, "interrupted");
       const startEvent = finishedTrajectory.find((event) => event.id === "live-turn-start");
       const start = startEvent !== undefined ? startTimeMs(startEvent) : null;
       const endEvent: TrajectoryEvent = {
@@ -2157,6 +2199,7 @@ function applyFrame(
       // The turn itself says how it ended, so there is no notice for it.
       return {
         ...state,
+        ...(end.goOn ? { streamText: "" } : {}),
         turn: null,
         stopping: false,
         reconnecting: false,
