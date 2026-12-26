@@ -111,6 +111,34 @@ test("the keep question has a checkbox per group and nothing chosen", () => {
   assert.match(html, /Show more/);
 });
 
+test("files that matter come first in the question, with the reason in words and in the warn color", () => {
+  const diff = "diff --git a/Makefile b/Makefile\n--- a/Makefile\n+++ b/Makefile\n@@ -1 +1 @@\n-old\n+all: later\n";
+  const makefile = { path: "Makefile", kind: "changed", added: 1, removed: 1, runs_later: true, matters: "can run code later" } as const;
+  const row = /<code>Makefile<\/code><span class="fact__matters">can run code later<\/span>/;
+  const one = chat({
+    approvalMode: "all_safe",
+    question: {
+      question_id: "q", kind: "keep_files", title: "Keep these changes?", detail: "", diff, choices: [{ label: "Yes", decision: "approve" }, { label: "No", decision: "reject" }],
+      review: { added: 1, removed: 1, packages: 0, files: [makefile, { path: "a.go", kind: "changed", added: 0, removed: 0 }] },
+    },
+  });
+  assert.match(one, row);
+  // Its diff is on the Changes page, as for each file of this question.
+  assert.equal((one.match(/fact__matters/g) ?? []).length, 1);
+  assert.ok(one.indexOf("Makefile") < one.indexOf("a.go"));
+  const groups = chat({
+    approvalMode: "all_safe",
+    question: {
+      question_id: "q", kind: "keep_files", title: "Keep 1 group?", detail: "Makefile", diff, options: ["the project folder (1 file, 1 can run code later)"], matters: [makefile],
+      choices: [{ label: "Yes", decision: "approve" }, { label: "Keep some", decision: "keep_some" }, { label: "No", decision: "reject" }],
+    },
+  });
+  assert.match(groups, /Look at these first/);
+  assert.match(groups, row);
+  assert.match(groups, /all: later/);
+  assert.equal((groups.match(/type="checkbox"/g) ?? []).length, 1);
+});
+
 test("the question of a turn that worked first shows the check, every diff and its answers", () => {
   const question = {
     question_id: "q", kind: "keep_files", title: "Stopped: the time limit was reached. Keep the changes so far?",
