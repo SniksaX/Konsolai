@@ -2,7 +2,10 @@
 
 package limits
 
-import "os/exec"
+import (
+	"context"
+	"os/exec"
+)
 
 // Group starts commands without a limit: there is none on this system.
 type Group struct{}
@@ -15,10 +18,13 @@ func (g *Group) Systemd() bool { return false }
 
 func (g *Group) Describe() string { return "none on this system" }
 
+// Turn never waits.
+func (g *Group) Turn(context.Context, func()) error { return nil }
+
 // Job is one started command or app.
 type Job struct{}
 
-func (g *Group) Start(cmd *exec.Cmd, _ Kind) (*Job, error) {
+func (g *Group) Start(_ context.Context, cmd *exec.Cmd, _ Kind) (*Job, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
