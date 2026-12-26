@@ -97,6 +97,9 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// as a folder that the user named, reads the words of the user.
 	req.Text, req.pick, req.picked = design.Split(req.Text)
 	req.Kind = r.kindOf(ctx, req)
+	if req.Team != nil {
+		req.Intent = string(intent.Build) // no model has to find that out
+	}
 	cwd := req.Cwd
 	if req.isChat() {
 		// Not the folder of the process either.
@@ -225,7 +228,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	// A remote main is resolved by its first real call, after the gate, so a
 	// turn served by local models never probes (or prompts for) the remote
 	// host. Local mains keep the early check.
-	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack {
+	if !r.Profile.ModelRemote(r.Profile.Roles.Main) && !req.BringBack && req.Team == nil {
 		if _, err := client.ResolveModel(ctx); err != nil {
 			r.modelFailed(r.Profile.MainEndpoint(), err, req.Trace)
 			code := 1
@@ -291,13 +294,15 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	r.RouterSource = "main"
 	routeClient := client
-	if !req.isChat() {
+	if !req.isChat() && req.Team == nil {
 		routeClient = r.routerClient(ctx)
 	}
 	dec, continued := intent.Decision{}, false
 	switch {
 	case req.isChat():
 		dec, continued = chatDecision(), true
+	case req.Team != nil:
+		// It never goes on with the turn before.
 	case req.held != nil:
 		dec, continued = req.held.dec, true
 		dec.Reason = "held"
@@ -379,7 +384,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 		}
 	}
 	r.RouterModel = routeClient.ModelID()
-	if r.RouterModel == "" && !req.BringBack {
+	if r.RouterModel == "" && !req.BringBack && req.Team == nil {
 		if id, err := routeClient.ResolveModel(ctx); err == nil {
 			r.RouterModel = id
 		}
@@ -425,7 +430,7 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	}
 	win := client.ContextWindow()
 	r.LastWindow = win
-	if req.held == nil && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
+	if req.held == nil && req.Team == nil && ShouldCompactRatio(r.LastPromptTokens, win, r.Profile.CompactThreshold()) && len(history) > compactKeep {
 		before := client.EstimatePromptTokens(history, nil)
 		sum, upto, cerr := CompactMessages(ctx, client, history)
 		if cerr != nil && ctx.Err() == nil && r.Sink != nil {
@@ -458,8 +463,8 @@ func (r *Runner) runTurn(ctx context.Context, req Request) Result {
 	if intent.LooksLikeMemory(req.Text) {
 		dec.NeedsMemory = true
 	}
-	if req.held != nil {
-		// Its messages have what was recalled then.
+	if req.held != nil || req.Team != nil {
+		// Its messages have what was recalled then, and a team has its own.
 	} else if hits := r.sessionMemoryHits(ctx, mem, projectID, req.Text, dec.NeedsMemory, req.isChat()); len(hits) > 0 {
 		history = AppendRecallBackground(history, hits)
 		if r.Sink != nil {
@@ -723,6 +728,9 @@ func (r *Runner) runProfile(ctx context.Context, client *llm.Client, snap sysctx
 	}
 	lister := func(ctx context.Context) ([]string, error) {
 		return repo.Files(ctx, root)
+	}
+	if req.Team != nil {
+		return r.runTeam(ctx, req, teamTurn{guard: sg, files: lister, rec: rec, mem: mem, sessionID: sessionID, cwd: cwd, asker: confirmer, dec: *dec, lang: lang, stored: storedText})
 	}
 	toolOut := r.toolOutput()
 	onWeb := func(url, title, text string) {
