@@ -280,6 +280,9 @@ func runWebCommand(args []string) int {
 			},
 			Sandbox:   sandboxInfo.Label,
 			SandboxOn: sandboxInfo.On,
+			SandboxWhy: func() (string, string) {
+				return sandboxInfo.Why(context.Background())
+			},
 			StoreWarning: func() string {
 				storeWarningMu.Lock()
 				defer storeWarningMu.Unlock()
