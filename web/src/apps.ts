@@ -125,6 +125,42 @@ export function appWords(app: AppInfo): string {
   return app.exitCode === null ? "Your app ended" : `Your app ended with exit code ${app.exitCode}`;
 }
 
+export interface Started {
+  readonly text: string;
+  readonly url: string;
+  readonly ok: boolean;
+}
+
+/** startedWords: status is the one of the step, and app the one that it started, when it is known now. */
+export function startedWords(status: string, app: AppInfo | null): Started {
+  if (status !== "ok") {
+    return { text: status === "error" ? "Your app did not start." : "Your app was not started.", url: "", ok: false };
+  }
+  if (app === null || app.state === "ended") {
+    return { text: app === null ? "Your app was started." : "Your app started, and it has ended since.", url: "", ok: true };
+  }
+  return app.url.length > 0 ? { text: "Your app started. It runs at", url: app.url, ok: true } : { text: "Your app is starting. No port has answered yet.", url: "", ok: true };
+}
+
+interface StartingTurn {
+  readonly running: boolean;
+  readonly work: { readonly rows: readonly { readonly app?: boolean; readonly running: boolean; readonly status: string }[] };
+}
+
+/**
+ * startedOf says under an answer how the start went that its turn asked for: the
+ * answer was written before it. Only the last start can be the app of now.
+ */
+export function startedOf(turns: readonly StartingTurn[], index: number, app: AppInfo | null, sessionId: string): Started | null {
+  const stepOf = (turn: StartingTurn | undefined) => (turn === undefined || turn.running ? undefined : turn.work.rows.filter((row) => row.app === true && !row.running).at(-1));
+  const step = stepOf(turns[index]);
+  if (step === undefined) {
+    return null;
+  }
+  const later = turns.slice(index + 1).some((turn) => stepOf(turn)?.status === "ok");
+  return startedWords(step.status, !later && app?.sessionId === sessionId ? app : null);
+}
+
 /** readAppOutput reads GET /api/apps/{id}/output. */
 export function readAppOutput(value: unknown): { readonly text: string; readonly truncated: boolean } | null {
   return isRecord(value) ? { text: readText(value["output"]), truncated: value["truncated"] === true } : null;
