@@ -207,6 +207,17 @@ test("vision of a model: yes, no, or not set", async () => {
   assert.deepEqual(client.state.updates.map(({ patch }) => patch["vision"]), [true, false, null]);
 });
 
+test("the context window is read and saved, and one that is not known is left alone", async () => {
+  const row = readConfigModels({ models: [{ name: "a", context: 0, provider_context: 128000 }] })?.models[0];
+  assert.deepEqual([row?.context, row?.provider_context], [0, 128000]);
+  const client = fakeModelClient();
+  const model = { name: "B", model: "b-model", endpoint: "", remote: true, key_set: true, roles: [] };
+  for (const part of [{}, { context: 0 }, { context: 128000 }]) {
+    await saveModelAndReload(client, { ...model, ...part });
+  }
+  assert.deepEqual(client.state.updates.map(({ patch }) => patch["context"]), [undefined, 0, 128000]);
+});
+
 test("Q18 deleting a model reloads instead of patching the stale local row", async () => {
   const client = fakeModelClient();
   const fresh = await reloadModels(client);
