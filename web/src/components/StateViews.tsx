@@ -38,6 +38,22 @@ export function LoadingApp(): React.ReactElement {
   );
 }
 
+/** The server does not know this page: no link was used, or it was started again. */
+export function SignedOut(): React.ReactElement {
+  return (
+    <div className="boot boot--error" role="alert">
+      <div className="boot__panel">
+        <BootBrandMark />
+        <h1>Open the link from your terminal</h1>
+        <p>This page is not signed in. That is normal when Konsolai was started again.</p>
+        <p className="muted">
+          `konsolai web` prints a link in the terminal. Each link works once, and the terminal shows a new one after that.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function BootError({
   message,
   onRetry,
