@@ -202,9 +202,30 @@ A model also accepts `max_tokens_field` (`max_tokens` or `max_completion_tokens`
 
 `price_cached` is the price of the input tokens that the provider served from its cache, also in USD per million. While it is not set (absent or `null`), these tokens cost `price_in`; `0` means they are free. `/set model price_in|price_out|price_cached <name> <usd>` stores a price, and `/set model price_cached <name> off` unsets it.
 
+`day_limit` is the most USD that a remote model may cost in a day, from midnight in the time zone of this machine. `/set model day_limit <name> <usd>` stores it, and `off` or `0` takes it away; the model settings of the page have the same field. It needs `price_in` or `price_out`. Before each call Konsolai adds up what is stored for Consumption today, the calls that are running, and the most that this call can cost: the whole prompt at `price_in` and the whole output cap at `price_out`. If that is over the limit, the call is not sent, the turn stops, the work stays and the reason is shown. So a turn can stop a little under the limit, but one call does not pass it. What it does not know:
+
+- The stored calls have the model id and the address, not the name of the entry. Two entries with the same id at the same address, such as two keys of one provider, count together.
+- Consumption has the calls whose reply was kept. Reading the request, compacting a conversation, and tries that were cut off are not in it, so the provider can count a little more.
+- When the history cannot be read, a model with a limit is not called. Without a database only the calls of the running process count.
+
 An empty model id resolves only when the endpoint advertises exactly one model. A configured id must appear in the served list. Otherwise Konsolai stops before the chat call with an error that lists the served ids, and `/status` shows `(server serves: ...)` or `(not served; server serves: ...)` instead of making up an id. When the server offers exactly one model, the error names the command that saves its full id, `/set model id <name> <id>`, and the web page has the button "Use this model".
 
 The `deepseek` preset sends no temperature (`send_temperature` false) because the reasoner may reject it, and prints that note. DeepSeek's `reasoning_content` (or `reasoning`) is trace-only: it never enters the answer, and its length counts in the `think` tokens of the trace and stats lines when the server does not report `reasoning_tokens`.
+
+### Thinking
+
+Many remote models think before they answer, and that text counts as output. DeepSeek thinks unless a request says not to. Where thinking is not wanted, Konsolai says so for that request only: reading a request, compacting, a plain answer without high effort, sub-agents, and every step at low effort. The steps of other work leave it to the model.
+
+| Provider | The word not to think |
+| --- | --- |
+| DeepSeek | `thinking: {"type": "disabled"}` |
+| OpenRouter, Together | `reasoning: {"enabled": false}` |
+| OpenAI, Groq, Mistral, Gemini | `reasoning_effort: "none"` |
+| Anthropic | none documented |
+
+It is sent only to a model that is known to think: at DeepSeek always, otherwise when `reasoning_effort` is set or after the first reply with reasoning. An unknown server gets the DeepSeek field when `thinking_mode` is set. A model that refuses the word, or thinks all the same, is remembered until Konsolai ends and is not told again.
+
+A model that thinks gets `llm.thinking_max_tokens` (4096) of room on top of its answer. When the reasoning still leaves no room, Konsolai tries once with much more (at least 32,768 tokens, inside the context window), then once without thinking. A model that cannot be told not to think is asked to answer now. Each try is shown, and what the cut reply had written does not count. If all of it fails the turn says so, the work stays, and `continue` goes on.
 
 ```sh
 konsolai /set model add gpt --provider openai
