@@ -501,6 +501,20 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 		}
 	}
 
+	live := func(ctx context.Context) io.Writer {
+		return io.MultiWriter(liveOutputWriters(ctx, []io.Writer{a.out})...)
+	}
+	if a.limits != nil {
+		wait, stop := context.WithTimeout(ctx, a.timeout)
+		err := a.limits.Turn(wait, func() { fmt.Fprintln(live(ctx), limits.Waiting) })
+		stop()
+		if r, ok := a.limited(err, live(ctx), "", 0); ok {
+			return r, nil
+		}
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 
@@ -521,8 +535,9 @@ func (a *shellAction) Run(ctx context.Context) (Result, error) {
 	code, runErr := a.start(ctx, mw)
 	lim.Flush()
 	hidden := lim.Hidden()
-	if ctx.Err() == nil {
-		if r, ok := a.limited(runErr, io.MultiWriter(liveOutputWriters(ctx, []io.Writer{a.out})...), cap.String(), hidden); ok {
+	var none *limits.NoRoom
+	if ctx.Err() == nil || errors.As(runErr, &none) {
+		if r, ok := a.limited(runErr, live(ctx), cap.String(), hidden); ok {
 			return r, nil
 		}
 	}
