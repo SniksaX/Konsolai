@@ -587,6 +587,7 @@ type modelRow struct {
 	PriceIn        float64  `json:"price_in"`
 	PriceOut       float64  `json:"price_out"`
 	PriceCached    *float64 `json:"price_cached"` // null: not set
+	DayLimit       float64  `json:"day_limit"`    // USD, 0: none
 	ThinkingKwargs bool     `json:"thinking_kwargs"`
 	Context        int      `json:"context"`
 	Vision         *bool    `json:"vision,omitempty"` // missing: not set
@@ -615,6 +616,7 @@ func modelRowFor(cfg config.Config, name string) modelRow {
 		PriceIn:        m.PriceIn,
 		PriceOut:       m.PriceOut,
 		PriceCached:    m.PriceCached,
+		DayLimit:       m.DayLimit,
 		ThinkingKwargs: m.ThinkingKwargs,
 		Context:        m.Context,
 		Vision:         m.Vision,
@@ -680,6 +682,7 @@ type modelWriteBody struct {
 	PriceIn         *float64     `json:"price_in"`
 	PriceOut        *float64     `json:"price_out"`
 	PriceCached     opt[float64] `json:"price_cached"`
+	DayLimit        *float64     `json:"day_limit"`
 	Vision          opt[bool]    `json:"vision"`
 	ThinkingKwargs  *bool        `json:"thinking_kwargs"`
 	Context         *int         `json:"context"`
@@ -731,6 +734,9 @@ func applyModelBody(m *config.Model, b modelWriteBody) {
 	}
 	if b.PriceCached.sent {
 		m.PriceCached = b.PriceCached.value
+	}
+	if b.DayLimit != nil {
+		m.DayLimit = *b.DayLimit
 	}
 	if b.Vision.sent {
 		m.Vision = b.Vision.value
