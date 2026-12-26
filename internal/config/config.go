@@ -74,10 +74,12 @@ type Model struct {
 	PriceOut        float64 `yaml:"price_out"`
 	// PriceCached is nil when it is not set: cached input tokens then cost
 	// PriceIn. 0 means they are free.
-	PriceCached    *float64 `yaml:"price_cached"`
-	ThinkingKwargs bool     `yaml:"thinking_kwargs"`
-	Context        int      `yaml:"context"`
-	Notes          string   `yaml:"notes"`
+	PriceCached *float64 `yaml:"price_cached"`
+	// DayLimit is the most USD that this model may cost in a day. 0 is no limit.
+	DayLimit       float64 `yaml:"day_limit"`
+	ThinkingKwargs bool    `yaml:"thinking_kwargs"`
+	Context        int     `yaml:"context"`
+	Notes          string  `yaml:"notes"`
 	// MaxConcurrent caps concurrent requests to this endpoint while agents
 	// are enabled; 0 uses the host default (3 local, 20 public).
 	MaxConcurrent int `yaml:"max_concurrent"`
