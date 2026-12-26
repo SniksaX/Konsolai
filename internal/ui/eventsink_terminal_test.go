@@ -188,6 +188,30 @@ func TestEventSinkPlainAnswer(t *testing.T) {
 	}
 }
 
+// TestEventSinkModelRetry: what is printed cannot be taken back, so a line on
+// stderr says that it does not count, and the new answer starts on its own line.
+func TestEventSinkModelRetry(t *testing.T) {
+	var out, errw bytes.Buffer
+	sink := newSink(&out, &errw, ui.EventSinkOptions{Plain: true})
+	retry := event.ModelRetry{Reason: "the connection to the provider dropped", Attempt: 1, Of: 3, WaitMS: 2000}
+	sink.Emit(retry)
+	sink.Emit(event.ModelRetry{Reason: "other", Agent: "a1", Attempt: 1, Of: 3})
+	sink.Emit(event.TextDelta{Text: "half an ans"})
+	retry.Attempt, retry.WaitMS = 2, 5000
+	sink.Emit(retry)
+	sink.Emit(event.TextDelta{Text: "whole"})
+	sink.Emit(event.AnswerEnded{Text: "whole", Kind: event.AnswerStream})
+	if want := "half an ans\nwhole\n"; out.String() != want {
+		t.Errorf("stdout %q want %q", out.String(), want)
+	}
+	pal := ui.Current()
+	want := pal.Warn("the connection to the provider dropped; trying again in 2s (1 of 3)") + "\n" +
+		pal.Warn("the connection to the provider dropped, so the answer above does not count; trying again in 5s (2 of 3)") + "\n"
+	if errw.String() != want {
+		t.Errorf("stderr %q want %q", errw.String(), want)
+	}
+}
+
 // ttyBuffer captures writes but reports a real TTY file for width/height
 // decisions, so the answer panel path can be exercised without a second PTY.
 type ttyBuffer struct {
