@@ -17,6 +17,7 @@ import (
 
 	"github.com/SniksaX/Konsolai/internal/event"
 	"github.com/SniksaX/Konsolai/internal/interaction"
+	"github.com/SniksaX/Konsolai/internal/limits"
 	"github.com/SniksaX/Konsolai/internal/llm"
 	"github.com/SniksaX/Konsolai/internal/safety"
 	"github.com/SniksaX/Konsolai/internal/sandbox"
@@ -29,13 +30,8 @@ type CheckWatcher interface {
 	WatchCheck(ctx context.Context, command string) (skipped bool)
 }
 
-const (
-	// maxFileDiff and maxAllDiffs bound what one yes covers. A diff above them
-	// gets its own question.
-	maxFileDiff  = 400
-	maxAllDiffs  = 1000
-	maxDiffBytes = 256 << 10
-)
+// maxDiffBytes bounds the diffs of build output in one question.
+const maxDiffBytes = 256 << 10
 
 // proposal is what one question offers.
 type proposal struct {
@@ -473,9 +469,9 @@ func (cfg Config) resume(ctx context.Context, c *carry, task string) {
 	cfg.goOn(ctx, rec, c, nil, "")
 }
 
-// askSingly asks about each file that the last question cannot cover: one that
-// runs code later, one whose diff is too long, and a new folder that git
-// ignores, unless it is build output that offline commands of this turn made. What a plain install brought needs no answer, and everything else in
+// askSingly asks about each file that the last question cannot cover: one with
+// something hidden, a program, a git hook, a link that runs code later, and a
+// new folder that git ignores, unless it is build output that offline commands of this turn made. What a plain install brought needs no answer, and everything else in
 // folders of installed packages is one question. The npm lock file of another
 // command with network belongs to it, and alone it needs none. Build output has
 // one line in the last question, however long its files are. An answer counts
@@ -533,6 +529,9 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 	pr.installs = p.Installs
 	for _, h := range p.Offers {
 		switch {
+		case h.Late:
+			h.Install, h.Other = false, false // it gets a line of its own
+			short = append(short, h)
 		case h.Reason != "":
 			if err := single(h, h.Reason); err != nil {
 				return pr, err
@@ -548,7 +547,7 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 			continue
 		}
 		for _, h := range f.Built.Odd {
-			if h.Reason == "" {
+			if h.Reason == "" || h.Late {
 				short = append(short, h)
 			} else if err := single(h, h.Reason); err != nil {
 				return pr, err
@@ -587,17 +586,20 @@ func (cfg Config) askSingly(ctx context.Context, rec Recorder, c *carry, p sandb
 		}
 	}
 	// The short diffs go first, so that one long file does not push others out.
-	sort.SliceStable(short, func(i, j int) bool { return lineCount(short[i].Diff) < lineCount(short[j].Diff) })
-	lines, size := 0, 0
+	sort.SliceStable(short, func(i, j int) bool { return len(short[i].Diff) < len(short[j].Diff) })
+	size := 0
 	for _, h := range short {
-		n := lineCount(h.Diff)
-		if n > maxFileDiff || lines+n > maxAllDiffs || size+len(h.Diff) > maxDiffBytes {
-			if err := single(h, "its diff is too long for the question about all changes"); err != nil {
+		if size+len(h.Diff) > sandbox.MaxAllDiffs {
+			why := "its diff is too long for the question about all changes"
+			if h.Late {
+				why = h.Reason + "; " + why
+			}
+			if err := single(h, why); err != nil {
 				return pr, err
 			}
 			continue
 		}
-		lines, size = lines+n, size+len(h.Diff)
+		size += len(h.Diff)
 		pr.take(h)
 		pr.shown = append(pr.shown, h)
 	}
@@ -723,8 +725,6 @@ func refusals(list []sandbox.Refusal, most int) []string {
 	}
 	return out
 }
-
-func lineCount(s string) int { return strings.Count(s, "\n") }
 
 func files(n int) string {
 	if n == 1 {
@@ -939,7 +939,7 @@ func (cfg Config) checkAgain(ctx context.Context, c *carry, pr proposal) (checke
 	case err != nil && timedOut:
 		return earlier("it ran longer than " + minutes(cfg.CheckLimit)), nil
 	case err != nil:
-		return earlier(strings.TrimPrefix(err.Error(), "sandbox: ")), nil
+		return earlier(whyNoCheck(err)), nil
 	}
 	read := safety.ReadCheck(run.cmd)
 	cut := tests.Cut(read.Tail)
@@ -1063,28 +1063,38 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 	shown := map[string]bool{}
 	for _, h := range pr.shown {
 		shown[h.Path] = true
-		diffs.WriteString(withHeader(h))
+		diffs.WriteString(h.Headed())
 	}
 	type shownFile struct {
 		text string
 		fact interaction.ReviewFile
 	}
-	var tests, steers, plain []shownFile
+	var first, tests, steers, plain []shownFile
+	conflict := len(pr.p.Conflicts) > 0 // then nothing was asked and no diff is shown
 	for _, h := range pr.files() {
-		f := interaction.ReviewFile{Path: sandbox.ShownName(h.Path), Kind: changeKind(h.Change), Test: safety.IsTestFile(h.Path), Why: sandbox.VisibleName(h.Reason)}
-		f.Added, f.Removed = diffCount(h.Diff)
+		f := interaction.ReviewFile{Path: sandbox.ShownName(h.Path), Kind: changeKind(h.Change), Test: safety.IsTestFile(h.Path)}
+		if shown[h.Path] || conflict && (h.Reason == "" || h.Late) {
+			f.Matters = h.Matters()
+		}
+		own := h.Reason != "" && f.Matters == ""
+		if own {
+			f.Why = sandbox.VisibleName(h.Reason)
+		}
+		f.Added, f.Removed = sandbox.DiffCount(h.Diff)
 		facts.Added, facts.Removed = facts.Added+f.Added, facts.Removed+f.Removed
 		text := fmt.Sprintf("%-8s %s  +%d -%d", f.Kind, f.Path, f.Added, f.Removed)
 		switch {
-		case h.Reason != "" && c.yes[h.Path] == seenAs(h):
+		case f.Matters != "":
+			text += "  (" + f.Matters + ")"
+		case own && c.yes[h.Path] == seenAs(h):
 			f.Approved = true
 			text += "  (you approved it)"
-		case h.Reason != "":
+		case own:
 			text += "  (" + h.Reason + "; it needs a yes of its own)"
 		case pr.later[h.Path]:
 			f.Why = "its diff is long and not shown here"
 			text += "  (" + f.Why + "; it needs a yes of its own)"
-		case !shown[h.Path] && len(pr.p.Conflicts) == 0:
+		case !shown[h.Path] && !conflict:
 			f.Approved, f.Hidden = true, "you approved its diff"
 			text += "  (you approved its diff)"
 		}
@@ -1096,6 +1106,8 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 			text += "  (runs or steers something later)"
 		}
 		switch {
+		case f.Matters != "":
+			first = append(first, shownFile{text, f})
 		case f.RunsLater:
 			steers = append(steers, shownFile{text, f})
 		case f.Test:
@@ -1124,7 +1136,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 		others.Others = nil
 	}
 	var fileLines []string
-	for _, f := range slices.Concat(plain, tests, steers) {
+	for _, f := range slices.Concat(first, plain, tests, steers) {
 		fileLines, facts.Files = append(fileLines, f.text), append(facts.Files, f.fact)
 	}
 	part("Files:", fileLines)
@@ -1142,7 +1154,7 @@ func (cfg Config) lastQuestion(c *carry, pr proposal, check checked, reason, pro
 			if f.Ignored {
 				continue
 			}
-			if diff := withHeader(offered[rel]); builtDiffs.Len()+len(diff) <= maxDiffBytes {
+			if diff := offered[rel].Headed(); builtDiffs.Len()+len(diff) <= maxDiffBytes {
 				builtDiffs.WriteString(diff)
 			}
 		}
@@ -1300,7 +1312,7 @@ func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held, later 
 		}
 		text := fact.Path
 		if strings.Contains(h.Diff, "@@") {
-			fact.Added, fact.Removed = diffCount(h.Diff)
+			fact.Added, fact.Removed = sandbox.DiffCount(h.Diff)
 			text += fmt.Sprintf("  +%d -%d", fact.Added, fact.Removed)
 		}
 		if fact.Text != "" {
@@ -1312,33 +1324,6 @@ func lockLines(locks []sandbox.LockFile, offered map[string]sandbox.Held, later 
 		out, facts = append(out, text), append(facts, fact)
 	}
 	return out, facts
-}
-
-// withHeader names the file above a diff that does not do it itself, such as
-// that of a link or an empty file.
-func withHeader(h sandbox.Held) string {
-	diff := h.Diff
-	if diff != "" && !strings.HasSuffix(diff, "\n") {
-		diff += "\n"
-	}
-	name := sandbox.VisibleName(h.Path)
-	return "diff --git a/" + name + " b/" + name + "\n" + diff
-}
-
-func diffCount(diff string) (plus, minus int) {
-	inHunk := false
-	for _, l := range strings.Split(diff, "\n") {
-		switch {
-		case strings.HasPrefix(l, "@@"):
-			inHunk = true
-		case !inHunk:
-		case strings.HasPrefix(l, "+"):
-			plus++
-		case strings.HasPrefix(l, "-"):
-			minus++
-		}
-	}
-	return plus, minus
 }
 
 func changeKind(c sandbox.Change) string {
@@ -1437,6 +1422,19 @@ func (cfg Config) sayNever(p sandbox.Preview) {
 		out = append(out[:most], fmt.Sprintf("  and %d more", len(p.Refused)-most))
 	}
 	sinkWarnLine(cfg, "not kept from the sandbox:\n"+strings.Join(out, "\n"))
+}
+
+// whyNoCheck says why the last check gave no result.
+func whyNoCheck(err error) string {
+	var stop *limits.Stop
+	var room *limits.NoRoom
+	switch {
+	case errors.As(err, &stop):
+		return "it was stopped at " + limits.Size(min(stop.Limit, stop.Used)) + " of memory"
+	case errors.As(err, &room):
+		return "too little memory is free"
+	}
+	return strings.TrimPrefix(err.Error(), "sandbox: ")
 }
 
 func (cfg Config) say(text string) {
