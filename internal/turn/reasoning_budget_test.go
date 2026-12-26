@@ -22,6 +22,7 @@ type reasoningCall struct {
 	max    int
 	tools  int
 	chars  int
+	off    bool
 }
 
 // reasoningServer is a model that always reasons for need tokens before it
@@ -45,12 +46,13 @@ func newReasoningServer(t *testing.T, need, window int) *reasoningServer {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		var b struct {
-			MaxTokens int             `json:"max_tokens"`
-			Format    json.RawMessage `json:"response_format"`
-			Tools     []any           `json:"tools"`
+			MaxTokens int                   `json:"max_tokens"`
+			Format    json.RawMessage       `json:"response_format"`
+			Tools     []any                 `json:"tools"`
+			Thinking  struct{ Type string } `json:"thinking"`
 		}
 		_ = json.Unmarshal(raw, &b)
-		call := reasoningCall{router: len(b.Format) > 0, max: b.MaxTokens, tools: len(b.Tools), chars: len(raw)}
+		call := reasoningCall{router: len(b.Format) > 0, max: b.MaxTokens, tools: len(b.Tools), chars: len(raw), off: b.Thinking.Type == "disabled"}
 		s.mu.Lock()
 		s.calls = append(s.calls, call)
 		need := s.need
@@ -60,7 +62,11 @@ func newReasoningServer(t *testing.T, need, window int) *reasoningServer {
 			p, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": delta, "finish_reason": finish}}})
 			fmt.Fprintf(w, "data: %s\n\n", p)
 		}
-		send(map[string]any{"reasoning_content": "hmm"}, nil)
+		if call.off {
+			need = 0
+		} else {
+			send(map[string]any{"reasoning_content": "hmm"}, nil)
+		}
 		text := "42\n"
 		if call.router {
 			text = `{"intent":"answer","language":"fr","reason":"question","reasoning":false,"effort":"low","task":"other","continues_session":0,"needs_memory":false}`
@@ -159,18 +165,65 @@ func TestContinueAfterReasoningFailure(t *testing.T) {
 	s := newReasoningServer(t, 1<<30, 131072)
 	r, errb, _, dir := reasoningRunner(t, s, "")
 	res := r.RunTurn(context.Background(), Request{Text: "apres impot ?", Plain: true, Cwd: dir})
-	if res.ExitCode != 1 || !strings.Contains(errb.String(), "llm.thinking_max_tokens") {
+	if res.ExitCode != 1 || !strings.Contains(errb.String(), "Send \"continue\" to go on") {
 		t.Fatalf("exit %d: %s", res.ExitCode, errb)
 	}
 	got := answerCalls(s.take())
-	if len(got) != 2 || got[1].max != 4096+4096 {
-		t.Fatalf("answer calls %+v, want exactly one retry with 8192", got)
+	if len(got) != 3 || got[1].max != 600+32768 {
+		t.Fatalf("answer calls %+v, want one with much more room and one that asks to answer now", got)
 	}
 	s.setNeed(1500)
 	res = r.RunTurn(context.Background(), Request{Text: "continue", Plain: true, Cwd: dir})
 	got = answerCalls(s.take())
 	if res.ExitCode != 0 || res.Intent != "answer" || len(got) != 1 || got[0].tools > 1 {
 		t.Fatalf("continue exit %d intent %s calls %+v", res.ExitCode, res.Intent, got)
+	}
+}
+
+// thinkingOffRunner talks to a model that thinks far too long, but takes the
+// word not to.
+func thinkingOffRunner(t *testing.T, s *reasoningServer) (*Runner, *bytes.Buffer, string) {
+	t.Helper()
+	r, errb, _, dir := reasoningRunner(t, s, "")
+	name := r.Profile.Roles.Main
+	m := r.Profile.Models[name]
+	m.ThinkingMode = "enabled"
+	r.Profile.Models = map[string]config.Model{name: m}
+	applyModelOptions(r.Client, r.Profile, name)
+	return r, errb, dir
+}
+
+func TestLowEffortAndSmallCallsDoNotThink(t *testing.T) {
+	for _, text := range []string{"apres impot ?", "say hi"} {
+		s := newReasoningServer(t, 1<<30, 131072)
+		r, errb, dir := thinkingOffRunner(t, s)
+		req := Request{Text: text, Plain: true, Cwd: dir}
+		r.ThinkMode = ThinkNever
+		if text == "say hi" {
+			req.Intent = "act"
+		}
+		r.RunTurn(context.Background(), req)
+		calls := s.take()
+		if len(calls) == 0 {
+			t.Fatalf("no call: %s", errb)
+		}
+		for _, c := range calls {
+			if !c.off || c.router && c.max != 160 {
+				t.Errorf("%s: %+v, want a call that says not to think", text, c)
+			}
+		}
+	}
+}
+
+// A step of a piece of work keeps the model's own way, until its reasoning
+// leaves no room for the third time.
+func TestWorkStepThinksUntilItLeavesNoRoom(t *testing.T) {
+	s := newReasoningServer(t, 1<<30, 131072)
+	r, errb, dir := thinkingOffRunner(t, s)
+	r.RunTurn(context.Background(), Request{Text: "say hi", Intent: "act", Plain: true, Cwd: dir})
+	calls := answerCalls(s.take())
+	if len(calls) < 3 || calls[0].off || calls[1].off || !calls[2].off || calls[1].max <= calls[0].max {
+		t.Fatalf("calls %+v: %s", calls, errb)
 	}
 }
 
