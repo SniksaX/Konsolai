@@ -24,7 +24,7 @@ import (
 // every time, and only the entries that end the apps with the process offer it.
 
 const (
-	appLater  = "The app starts after the user kept the changes, because it needs them. Go on with the work, and call finish when it is done. Do not say that the app runs."
+	appLater  = "The app has not started yet: it needs the changes, so it starts after the user kept them. Go on with the work, and call finish when it is done. Say there that it starts after the changes are kept, not that you started it or that it runs."
 	appNo     = "The user does not want the app to be started. Do not ask again in this turn."
 	appNobody = "The app was not started: nobody can answer here."
 )
@@ -192,7 +192,7 @@ func appResult(a apps.App) (meta, text, said string) {
 	case a.URL != "":
 		return "running", "The app runs at " + a.URL + " until the user stops it or Konsolai ends.", "your app runs at " + a.URL + `; "/apps stop" ends it`
 	}
-	return "running", "The app runs, but no port answered yet. It runs until the user stops it or Konsolai ends.", `your app runs, but no port answered yet; "/apps stop" ends it`
+	return "no answer yet", "The app was started, but no port has answered yet. Say exactly that, not that it runs. It goes on until the user stops it or Konsolai ends.", `your app was started, but no port has answered yet; "/apps stop" ends it`
 }
 
 // startNow starts an app without a call of the model. A system message tells the
