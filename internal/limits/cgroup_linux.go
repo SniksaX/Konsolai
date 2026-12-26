@@ -204,16 +204,19 @@ func (c *cgroups) add(j *Job) (*os.File, error) {
 	j.tasks = write(dir, "pids.max", strconv.Itoa(tasks)) == nil
 	_ = write(dir, "cpu.weight", weight)
 	_ = write(dir, "memory.oom.group", "1")
+	if j.max > 0 {
+		c.setLimit(dir, j.max)
+	}
 	return folder, nil
 }
 
 // setLimit puts the kernel's limits a little above Konsolai's own: first it only
 // slows a program down, which gives Konsolai the time to stop it, and the last
 // one is a wall.
-func (c *cgroups) setLimit(n int64) {
+func (c *cgroups) setLimit(dir string, n int64) {
 	gap := max(n/20, leastGap)
-	_ = write(c.run, "memory.high", strconv.FormatInt(n+gap/2, 10))
-	_ = write(c.run, "memory.max", strconv.FormatInt(n+gap, 10))
+	_ = write(dir, "memory.high", strconv.FormatInt(n+gap/2, 10))
+	_ = write(dir, "memory.max", strconv.FormatInt(n+gap, 10))
 }
 
 func (c *cgroups) setWeight(app bool) {
