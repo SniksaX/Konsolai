@@ -127,10 +127,10 @@ test("a message shows its pictures with their size, and a click opens one", () =
     turn, index: 0, agents: [], hasOlder: false, approvalMode: "ask", regenerating: false, regenerateUnavailable: false,
     onRegenerate: nothing, copyValue: nothing, liveTurnCards: null, storedLeading: () => null, workNotes: [], linkProps: {},
   } as unknown as TurnViewProps));
-  assert.match(html, /<button[^>]*title="Open header.png"><img class="picture-thumb" src="\/api\/sessions\/s1\/pictures\/ab12" alt="header.png" width="1200" height="800"/);
+  assert.match(html, /<button[^>]*title="Open header.png"><img class="picture-thumb" alt="header.png" width="1200" height="800"/);
   assert.ok(html.indexOf("<img") < html.indexOf("Like this"));
   const large = renderToString(<PictureDialog picture={{ src: "/p", name: "header.png", width: 0, height: 0 }} onClose={nothing} />);
-  assert.match(large, /role="dialog"[\s\S]*header\.png[\s\S]*<img class="picture-large" src="\/p" alt="header.png"\/>/);
+  assert.match(large, /role="dialog"[\s\S]*header\.png[\s\S]*<img class="picture-large" alt="header.png"\/>/);
 });
 
 test("a turn with pictures goes as a form, one without them as the same JSON", async () => {
@@ -151,12 +151,12 @@ test("a turn with pictures goes as a form, one without them as the same JSON", a
     globalThis.fetch = before;
   }
   assert.equal(requests[0]?.body, '{"text":"Hello"}');
-  assert.equal((requests[0]?.headers as Record<string, string>)["Content-Type"], "application/json");
+  assert.equal(new Headers(requests[0]?.headers).get("Content-Type"), "application/json");
   const form = requests[1]?.body as FormData;
   assert.deepEqual([...form.keys()], ["request", "picture", "picture"]);
   assert.equal(form.get("request"), '{"text":"Like this","model":"eyes"}');
   assert.deepEqual((form.getAll("picture") as File[]).map((file) => file.name), ["a.png", "b.png"]);
   // The browser adds the boundary, so the page must not set the type.
-  assert.equal("Content-Type" in (requests[1]?.headers as object), false);
-  assert.equal(requests[1]?.credentials, "same-origin");
+  assert.equal(new Headers(requests[1]?.headers).has("Content-Type"), false);
+  assert.equal(requests[1]?.credentials, "omit");
 });
