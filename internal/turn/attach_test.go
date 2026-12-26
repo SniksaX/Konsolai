@@ -42,6 +42,22 @@ func TestExpandMentionsFileAndEscape(t *testing.T) {
 	}
 }
 
+func TestMentionOfGitSettingsHasNoToken(t *testing.T) {
+	cwd := t.TempDir()
+	const token = "tok3nMadeUp0123456789"
+	if err := os.MkdirAll(filepath.Join(cwd, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://" + token + "@example.com/x\n"
+	if err := os.WriteFile(filepath.Join(cwd, ".git/config"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, atts := ExpandMentions(context.Background(), cwd, "see @.git/config")
+	if len(atts) != 1 || !strings.Contains(got, "bare = false") || strings.Contains(got, token) {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestExpandMentionsDirOutline(t *testing.T) {
 	cwd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cwd, "a.go"), []byte("package p\nfunc Hi() {}\n"), 0644); err != nil {
