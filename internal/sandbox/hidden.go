@@ -93,6 +93,17 @@ const (
 	hiddenLines = "it has code behind many empty lines"
 )
 
+// endsComment reports that nothing but the end of a comment follows a long run
+// of spaces: "*/", "-->", or the closing "#" or "|" of a box or a table. Then no
+// code is hidden there. The diff still says how many spaces there are.
+func endsComment(rest string) bool {
+	switch strings.TrimRight(rest, " \t") {
+	case "*/", "-->", "#", "|":
+		return true
+	}
+	return false
+}
+
 // markLine writes the invisible characters of a line as <U+202E> and a long
 // run of spaces as <400 spaces>. It returns what was hidden, or "".
 func markLine(line string) (marked, hidden string) {
@@ -115,7 +126,7 @@ func markLine(line string) (marked, hidden string) {
 		}
 		if width > maxGap && end < len(runes) {
 			fmt.Fprintf(&b, "<%d spaces>", end-i)
-			if hidden == "" {
+			if hidden == "" && !endsComment(string(runes[end:])) {
 				hidden = hiddenGap
 			}
 			i = end
