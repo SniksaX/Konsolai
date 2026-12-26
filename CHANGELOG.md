@@ -75,6 +75,7 @@
 - A model call whose connection drops gets three extra tries, with waits of about 2, 5 and 15 seconds, where it had one before. The default of `llm.retries` is 3, a value in your config stays, and `0` means no extra try.
 
 - Web page: the choice "On" for sub-agents is called "Offer always". The value in the config stays `on`.
+- `compose.yaml` publishes the database and the embedding server on `127.0.0.1` only. Before, they were open on every network of the machine, the database with the default password. `docker compose up -d` applies it and keeps the data.
 
 ### Removed
 - Web page: the button Changes in the head of an open file. The tab above it does the same.
@@ -162,6 +163,9 @@
 - Where AppArmor blocks bubblewrap, as on Ubuntu 24.04, `/doctor` names it and gives one command that allows the sandbox for Konsolai only and stays after a reboot. The old one opened the whole system and was gone after a reboot.
 - Web page: the line "No sandbox" says why and how to fix it.
 - `/set database` takes an address with a user name and a port. It read the port as a password and refused it.
+- `/set database "host=... password=..."` no longer writes the password into the config file. It is refused like the address form, also with `sslpassword`.
+- `scripts/test-db.sh` opened the test database on every network, with a password from this repository. It listens on `127.0.0.1` now and replaces a container of the old script.
+- The way back to an older version in `docs/install.md` works: it copies the config too, and swaps the two databases instead of using `/set database`, which v0.9.0 refuses for an address with a port.
 
 ## v0.9.0
 
