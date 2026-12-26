@@ -274,7 +274,12 @@ func (l *layer) runNetwork(ctx context.Context, c Command) (Outcome, error) {
 	if err := errors.Join(makeOverlay(l.netCache.dir), makeOverlay(l.netGomod.dir)); err != nil {
 		return Outcome{}, err
 	}
-	out, err := sub.Run(ctx, c)
+	sub.gitTops, sub.gitFound = l.gitFolders(), true
+	run := sub.Run
+	if len(c.Git) > 0 {
+		run = sub.runRemoteGit
+	}
+	out, err := run(ctx, c)
 	var stop *limits.Stop // like a timeout: what it wrote stays
 	switch {
 	case errors.Is(err, context.Canceled):
