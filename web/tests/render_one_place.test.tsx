@@ -318,7 +318,7 @@ test("the running app is one line above the message box, and Start it is in the 
   const before = parts({ session: built });
   assert.equal(seen(before.all, "Start it"), 1);
   assert.equal(seen(before.all, "Your app"), 0);
-  const app: AppInfo = { id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exitCode: null };
+  const app: AppInfo = { id: "a1", sessionId: "s1", project: "/w/shop", command: "npm run dev", url: "http://localhost:3000", state: "running", exitCode: null, reason: "" };
   const after = parts({ session: built, app });
   assert.equal(seen(after.all, "Start it"), 0);
   assert.equal(seen(after.all, "Your app runs at"), 1);
