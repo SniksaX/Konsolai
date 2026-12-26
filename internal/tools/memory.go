@@ -43,7 +43,7 @@ func (a *shellAction) limited(err error, live io.Writer, output string, hidden i
 		return r, true
 	}
 	code := stoppedCode
-	r.ExitCode, r.Meta = &code, limits.StoppedMeta+limits.Size(min(stop.Limit, max(stop.Used, 0)))
+	r.ExitCode, r.Meta = &code, limits.StoppedMeta+limits.Size(stop.At())
 	if errors.Is(err, sandbox.ErrDrafts) {
 		r.Dropped = true
 		r.Output += " It would also have overwritten files that wait in the sandbox, so nothing it wrote was taken."
