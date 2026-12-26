@@ -71,7 +71,7 @@ func newStatusSource(probe StatusProbe, window time.Duration) *statusSource {
 }
 
 // serveHTTP answers GET /api/status. The security middleware runs first, so
-// the token, cookie, Host and Origin checks have already passed. Any method
+// the key, Host and Origin checks have already passed. Any method
 // other than GET is 405.
 func (src *statusSource) serveHTTP(w http.ResponseWriter, r *http.Request, models []Model, add func(body map[string]any)) {
 	if r.Method != http.MethodGet {
