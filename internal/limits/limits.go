@@ -74,11 +74,21 @@ type Stop struct {
 // shared says that others had a part of the memory that matters.
 func (s *Stop) shared() bool { return s.All-s.Used >= s.Limit/8 }
 
-func (s *Stop) Error() string {
-	text := fmt.Sprintf("Stopped at %s of memory after %s.", Size(s.Limit), duration(s.After))
+// At is the size that every text names: what it had when others had a part, and
+// else the limit, which a measurement misses by a little.
+func (s *Stop) At() int64 {
 	if s.shared() {
-		text = fmt.Sprintf("Stopped at %s of memory after %s: together with the other commands and apps of Konsolai it reached the limit of %s.", Size(s.Used), duration(s.After), Size(s.Limit))
+		return s.Used
 	}
+	return s.Limit
+}
+
+func (s *Stop) Error() string {
+	text := fmt.Sprintf("Stopped at %s of memory after %s", Size(s.At()), duration(s.After))
+	if s.shared() {
+		text += fmt.Sprintf(": together with the other commands and apps of Konsolai it reached the limit of %s", Size(s.Limit))
+	}
+	text += "."
 	text += " Your computer was protected."
 	if s.Scarce {
 		text += " Other programs left no more memory; close some to give it more."
