@@ -261,6 +261,9 @@ type Request struct {
 	// StartAgain is with StartApp the id of an app that ended: that one is asked
 	// about instead.
 	StartAgain string
+	// StartDev is with StartApp the id of an app whose dev version is asked about
+	// instead.
+	StartDev string
 	// Pictures belong to the message. With ReuseUserMessage they may come
 	// without their bytes.
 	Pictures []llm.Picture
