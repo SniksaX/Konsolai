@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // process is what /proc says about one process. start is when it began, which
@@ -76,20 +77,74 @@ func findProcesses(jobs []*Job) map[*Job][]process {
 			}
 		}
 	}
+	remember(found, jobs)
+	return found
+}
+
+func remember(found map[*Job][]process, jobs []*Job) {
 	for _, j := range jobs {
 		j.known = map[int]uint64{}
 		for _, p := range found[j] {
 			j.known[p.pid] = p.start
 		}
 	}
+}
+
+// followProcesses finds the known processes of each job and what they started.
+// It does not look through all programs of the computer, so it is fast enough
+// for a look right before the limit. A process that lost its parent before it
+// was seen is only found by findProcesses.
+func followProcesses(jobs []*Job) map[*Job][]process {
+	found := map[*Job][]process{}
+	for _, j := range jobs {
+		seen := map[int]bool{}
+		var next []int
+		for pid := range j.known {
+			next = append(next, pid)
+		}
+		for len(next) > 0 {
+			pid := next[0]
+			next = next[1:]
+			if seen[pid] {
+				continue
+			}
+			seen[pid] = true
+			p, ok := readProcess(pid)
+			if start, known := j.known[pid]; !ok || known && start != p.start {
+				continue
+			}
+			found[j] = append(found[j], p)
+			next = append(next, childrenOf(pid)...)
+		}
+	}
+	remember(found, jobs)
 	return found
+}
+
+// listsChildren reports whether this kernel names the children of a process.
+var listsChildren = sync.OnceValue(func() bool {
+	_, err := os.Stat(fmt.Sprintf("/proc/self/task/%d/children", os.Getpid()))
+	return err == nil
+})
+
+// childrenOf needs listsChildren.
+func childrenOf(pid int) (list []int) {
+	threads, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	for _, t := range threads {
+		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/children", pid, t.Name()))
+		for _, f := range strings.Fields(string(b)) {
+			if child, err := strconv.Atoi(f); err == nil {
+				list = append(list, child)
+			}
+		}
+	}
+	return list
 }
 
 // countProcesses adds up the memory of the jobs. Pages that several processes
 // share count more than once in the quick sum. When that reaches the limit, the
 // kernel is asked for the fair one, which takes longer.
-func countProcesses(jobs []*Job, limit int64) map[*Job]int64 {
-	found := findProcesses(jobs)
+func countProcesses(found map[*Job][]process, limit int64) map[*Job]int64 {
 	sum := func(one func(pid int) int64) (map[*Job]int64, int64) {
 		each, all := map[*Job]int64{}, int64(0)
 		for j, list := range found {
