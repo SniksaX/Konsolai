@@ -30,7 +30,7 @@ const (
 // historyRoutes registers the history management routes. They are method
 // specific so the existing GET /api/sessions/{id} detail route keeps answering
 // GET; DELETE and PATCH only ever reach the handlers below. The phase-2 glue
-// calls this from Server.routes, so every route stays behind the token/cookie,
+// calls this from Server.routes, so every route stays behind the key,
 // Host/Origin and CSP middleware.
 func (s *Server) historyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
