@@ -235,6 +235,7 @@ func FriendlyTable() string {
 		{"reasoning", "default | none | minimal | low | medium | high", "llm.reasoning_effort"},
 		{"sticky_slots", "auto | on | off", "llm.sticky_slots"},
 		{"sandbox", "auto | off", "safety.sandbox"},
+		{"memory_limit", "<size> | auto", "safety.memory_limit"},
 		{"approve", "ask | in_plan | all_safe", "agent.approve"},
 		{"flow", "auto | try_first | plan_first", "agent.flow"},
 		{"plan", "act_low|act_high|build on|off", "agent.plan.act_low, agent.plan.act_high, agent.plan.build"},
