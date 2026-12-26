@@ -25,10 +25,21 @@ func TestTexts(t *testing.T) {
 	if !strings.Contains(shared.Error(), "close some") {
 		t.Error(shared.Error())
 	}
-	for _, n := range []*NoRoom{{Room: 100 << 20, reserve: 2 * gb}, {Own: true, All: 6 * gb, Limit: 7 * gb}} {
+	for _, n := range []*NoRoom{{Own: true, All: 6 * gb, Limit: 7 * gb}, {Free: 400 << 20}, {App: true}, {Busy: true}} {
 		if !strings.HasPrefix(n.Error(), "Not started: ") || !strings.HasPrefix(n.Model(), "Not started: ") {
 			t.Errorf("%s / %s", n.Error(), n.Model())
 		}
+		if low := !n.Own; low != (strings.Contains(n.Error(), "PC is low on memory") && strings.Contains(n.Error(), "Closing programs or browser tabs helps.")) ||
+			low != (strings.Contains(n.Model(), "PC is low on memory") && strings.Contains(n.Model(), "closing programs helps")) {
+			t.Errorf("%s / %s", n.Error(), n.Model())
+		}
+	}
+	small := &Stop{Used: 256 << 20, All: 256 << 20, Limit: 256 << 20, After: 2 * time.Second, Scarce: true, Small: true}
+	if got := small.Error(); got != "Stopped at 256 MB of memory after 2.0 s. Your PC is low on memory, so a command gets no more now. Closing programs or browser tabs helps." {
+		t.Error(got)
+	}
+	if got := small.Model(); strings.Contains(got, "endless") || !strings.Contains(got, "do not change the code") || !strings.Contains(got, "low on memory") {
+		t.Error(got)
 	}
 	var l Limited
 	if !errors.As(error(alone), &l) || !errors.As(error(&NoRoom{}), &l) {
