@@ -48,6 +48,14 @@ The page is one panel beside the sidebar, and each fact and each button has one 
 - Code has a Copy button. Long output starts folded behind Show more; a command or a diff that waits for your answer never does.
 - The page works with the keyboard alone: a skip link, arrow keys on tabs and menus, and dialogs that keep Tab inside, close on Escape and give the focus back. Escape first closes what is open and only then stops a turn. With "reduce motion" set in the system, nothing moves. A fault in the page shows an error card with Reload instead of a blank page.
 
+### Changes
+
+![Changes: the waiting files with their diffs, and the question below them](assets/screens/changes.png)
+
+### The app beside the chat
+
+![A click on a name in the app: its file and its line stand above the message](assets/screens/app.png)
+
 The fonts, Geist and Geist Mono, come with the program. Their license is served at `/assets/OFL.txt`.
 
 The Go server does the work: the agent loop, plan gate, safety rules, memory and MCP are the same code the terminal runs. The browser renders the typed event stream and returns answers.
@@ -80,6 +88,8 @@ A question survives a reload of the page. A restart of the server loses the turn
 "Undo" in the line under the last answer takes back the file changes of the last turn, with the same code as `/undo`. It asks first. When a file changed after the turn, nothing is written: the page names those files, and only the ones you check are overwritten. The result lists what went back to the version before, what was removed and what was skipped, and always what an undo does not cover. It says that everything is as it was before only when nothing was skipped.
 
 ## Consumption
+
+![Consumption of 30 days: the cost of each day, and one row for each project](assets/screens/consumption.png)
 
 Consumption in the sidebar shows what the models used in the last 7 or 30 days: the total, one bar for each day, and one table by project, model or session, the most expensive first. A click on a day, or Enter on it, shows only that day in the total and in the table; a second click or Show all days goes back. Pointing at a bar or reaching it with Tab shows its date, cost and tokens.
 
