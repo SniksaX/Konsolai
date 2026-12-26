@@ -245,7 +245,7 @@ func TestEventsTurnFilter(t *testing.T) {
 	}
 }
 
-// TestActiveTurnSecurity pins the same token/cookie/Host/Origin/method checks
+// TestActiveTurnSecurity pins the same key/Host/Origin/method checks
 // every other API route has on the discovery route.
 func TestActiveTurnSecurity(t *testing.T) {
 	server, ctrl := startControlledServer(t)
@@ -264,7 +264,7 @@ func TestActiveTurnSecurity(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("no-cookie active turn: status %d, want 401", resp.StatusCode)
+		t.Fatalf("no key active turn: status %d, want 401", resp.StatusCode)
 	}
 
 	badOrigin, err := http.NewRequest(http.MethodGet, server.base+"/api/turns/active", nil)
