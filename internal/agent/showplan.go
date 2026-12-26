@@ -101,8 +101,8 @@ type showPlanArgs struct {
 // planCard reads the arguments of a call.
 func planCard(args json.RawMessage) (card interaction.PlanCard, err error) {
 	var a showPlanArgs
-	if json.Unmarshal(args, &a) != nil {
-		return card, errors.New("invalid arguments for show_plan; check the tool schema")
+	if err := json.Unmarshal(args, &a); err != nil {
+		return card, errors.New(argumentError(showPlanSpec(), string(args), err))
 	}
 	clean := func(s string) string { return sandbox.VisibleName(strings.Join(strings.Fields(s), " ")) }
 	card = interaction.PlanCard{Title: clean(a.Title), Why: clean(a.Why), NeedsNetwork: a.NeedsNetwork}
