@@ -46,6 +46,7 @@ import {
   modelsFromResponse,
   normalizeDrafts,
   numberDraftProblem,
+  dayLimitProblem,
   priceProblem,
   probeChip,
   readErrorMessage,
@@ -581,12 +582,14 @@ function ModelCard({
   const chip = probeChip(probe);
   const next = modelFromDraft(model, draft);
   const problem = PRICES.map(({ field }) => priceProblem(draft[field])).find((text) => text !== null) ?? null;
+  const badLimit = model.remote ? dayLimitProblem(draft) : null;
   const badContext = next.context === model.context && draft.context === String(model.context) ? null : contextProblem(draft.context);
   const windowNote = contextNote(model, reported ?? null);
   const changed =
     problem === null &&
+    badLimit === null &&
     badContext === null &&
-    (["model", "endpoint", "price_in", "price_cached", "price_out", "vision", "context"] as const).some((field) => next[field] !== model[field]);
+    (["model", "endpoint", "price_in", "price_cached", "price_out", "day_limit", "vision", "context"] as const).some((field) => next[field] !== model[field]);
   return (
     <li className="sx-model-card" data-model={name}>
       <div className="sx-model-card__head">
@@ -684,6 +687,29 @@ function ModelCard({
           ) : (
             <p className="sx-note sx-note--muted">USD per million tokens. While the cached price is empty, cached tokens cost the input price.</p>
           )}
+          <label className="sx-field">
+            <span>Daily limit</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="sx-input"
+              value={draft.day_limit}
+              placeholder="USD, no limit"
+              aria-label={`Daily limit of ${name}`}
+              aria-invalid={badLimit !== null}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                const value = event.target.value;
+                setDraft((previous) => ({ ...previous, day_limit: value }));
+              }}
+            />
+          </label>
+          {badLimit !== null ? (
+            <p className="sx-row-error">{badLimit}</p>
+          ) : draft.day_limit.trim().length > 0 ? (
+            <p className="sx-note sx-note--muted">
+              USD in a day. Konsolai stops before a call that could pass it, and keeps the work. It counts what the Consumption page shows for this model id at this address.
+            </p>
+          ) : null}
         </div>
       ) : null}
       <div className="sx-model-card__role" role="group" aria-label={`Reads pictures of ${name}`}>
@@ -732,7 +758,7 @@ function ModelCard({
         <button
           type="button"
           className={cx("button", changed && "button--primary")}
-          disabled={busy || problem !== null || badContext !== null}
+          disabled={busy || problem !== null || badLimit !== null || badContext !== null}
           onClick={() => {
             onSave(next);
           }}
