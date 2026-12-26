@@ -5,7 +5,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"testing"
@@ -124,7 +123,7 @@ func TestWebServeReapsAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	urlCh := make(chan string, 1)
+	urlCh := make(chan string, 2)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -144,19 +143,8 @@ func TestWebServeReapsAtStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	browser := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := browser.Get(rawURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("token exchange %d", resp.StatusCode)
-	}
+	browser := &http.Client{Transport: sameOriginTransport{base: http.DefaultTransport,
+		key: useLink(t, "http://"+pageURL.Host, strings.TrimPrefix(pageURL.Fragment, "token="))}}
 	detailResp, err := browser.Get("http://" + pageURL.Host + "/api/sessions/" + dead)
 	if err != nil {
 		t.Fatal(err)
