@@ -37,6 +37,8 @@ AGENTS_LINES = [
 STICKY_LINE = "  sticky_slots: auto   # give each agent its own server slot: auto (when /slots answers), on or off"
 # The shell sandbox adds one safety key, safety.sandbox, pinned the same way.
 SANDBOX_LINE = "  sandbox: auto   # run the model's shell commands in a sandbox: auto | off"
+# The memory limit adds safety.memory_limit, pinned the same way.
+MEMORY_LINE = '  memory_limit: ""   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM'
 # The try-first flow adds one agent key, agent.flow, pinned the same way.
 FLOW_LINE = "  flow: auto   # show a plan for bigger work and ask at the end: auto | try_first | plan_first"
 # The price of cached tokens adds one optional model key. Only a written config
@@ -56,12 +58,14 @@ ADDED_ONLY = {
         "    extra_sensitive_paths: []   # extra write globs that need confirmation",
         "  " + STICKY_LINE,
         "  " + SANDBOX_LINE,
+        "  " + MEMORY_LINE,
         "  " + FLOW_LINE,
     ] + ["  " + line for line in SEARCH_LINES] + ["  " + line for line in AGENTS_LINES],
     "internal/commands/testdata/config_show.golden": [
         "  extra_sensitive_paths: []   # extra write globs that need confirmation",
         STICKY_LINE,
         SANDBOX_LINE,
+        MEMORY_LINE,
         FLOW_LINE,
     ] + SEARCH_LINES + AGENTS_LINES,
     "internal/commands/testdata/set_menu.golden": [
@@ -75,6 +79,7 @@ ADDED_ONLY = {
         "  agents.max_parallel          0",
         "  llm.sticky_slots             auto",
         "  safety.sandbox               auto",
+        '  safety.memory_limit          ""',
         "  agent.flow                   auto",
         "  tools.web.search             exa",
         '  tools.web.searxng_url        ""',
@@ -98,6 +103,9 @@ AGENTS_INSERT = re.compile(
     r'\1  model: \\"\\"   # model name sub-agents use; empty uses the main model\\n'
     r"\1  token_budget: 100000   # tokens one sub-agent may spend before it must summarize\\n"
     r"\1  max_parallel: 0   # concurrent model requests per endpoint; 0 uses the server slots or the host default\\n"
+)
+MEMORY_INSERT = re.compile(
+    r' *memory_limit: \\"\\"   # most memory for all commands and apps together, such as 4GB; empty is half of the RAM\\n'
 )
 SANDBOX_INSERT = re.compile(r" *sandbox: auto   # run the model's shell commands in a sandbox: auto \| off\\n")
 FLOW_INSERT = re.compile(
@@ -238,6 +246,7 @@ def main() -> int:
             stripped = PRICE_CACHED_INSERT.sub("", stripped, count=1)
             stripped = VISION_INSERT.sub("", stripped, count=1)
             stripped = SEARCH_INSERT.sub("", stripped, count=1)
+            stripped = MEMORY_INSERT.sub("", stripped, count=1)
             if stripped != old:
                 errors.append(f"{path}: change is not only the inserted safety and agents lines")
 
