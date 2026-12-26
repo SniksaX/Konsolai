@@ -326,6 +326,8 @@ export interface SessionDetail {
   readonly bring_back?: boolean;
   /** The last turn failed, and this model would have served it. */
   readonly use_model?: UseModel;
+  /** The last turn failed only because of the connection to the model. */
+  readonly go_on?: boolean;
 }
 
 /** The one model that a server offers when it does not have the saved one. */
@@ -825,6 +827,8 @@ export interface NoticeData {
   readonly level: NoticeLevel;
   readonly text: string;
   readonly kept?: KeptData;
+  /** The line about an extra try, which goes when the call went through. */
+  readonly retry?: boolean;
 }
 
 /** Says whether the turn works in a sealed copy and asks at the end. */
@@ -864,6 +868,8 @@ export interface TurnOutcome {
   readonly completionTokens?: number;
   readonly start?: AppStart;
   readonly useModel?: UseModel;
+  /** Only the connection to the model failed, so the same work can go on. */
+  readonly goOn?: boolean;
 }
 
 /**
@@ -968,6 +974,7 @@ export type WireEventType =
   | "agent_spawn"
   | "agent_wait"
   | "reasoning_delta"
+  | "model_retry"
   | "plan_progress";
 
 export type StreamEventType = WireEventType | "turn_flow" | "question" | "question_ended" | "context_reset" | "stream_closed";
@@ -996,11 +1003,21 @@ export interface StreamEventMap {
   readonly agent_spawn: AgentSpawnData;
   readonly agent_wait: AgentWaitData;
   readonly reasoning_delta: ReasoningDeltaData;
+  readonly model_retry: ModelRetryData;
   readonly plan_progress: PlanProgressData;
   readonly question: QuestionData;
   readonly question_ended: { readonly question_id: string };
   readonly context_reset: ContextResetData;
   readonly stream_closed: StreamClosedData;
+}
+
+/** A model call failed on its way and is made again. What came of it is void. */
+export interface ModelRetryData {
+  readonly reason: string;
+  readonly attempt: number;
+  readonly of: number;
+  readonly wait_ms: number;
+  readonly agent?: string;
 }
 
 /** v0.8.3: a plan step's status; step is its 1-based index in plan.steps. */
@@ -1393,7 +1410,10 @@ export interface ConfigModel {
   /** It reads pictures. Missing when it is not set: the server decides by the model. */
   readonly vision?: boolean;
   readonly thinking_kwargs?: boolean;
+  /** The context window in tokens. 0 and missing: not set. */
   readonly context?: number;
+  /** What the models of its provider have. Missing when the provider is not known. */
+  readonly provider_context?: number;
 }
 
 export interface ConfigModelsResponse {
