@@ -111,6 +111,9 @@ type Turn struct {
 	// Throwaway gives the layer its own empty caches. Scouts and git commands
 	// use it: nothing an earlier command left behind can reach them.
 	Throwaway bool
+	// SealGit mounts .git of the project read-only: no command can even change a
+	// copy of it.
+	SealGit bool
 	// Since is when the turn began, or zero for the time of Open. A setting of the
 	// project that changed later is not the one the user started with.
 	Since time.Time
@@ -208,6 +211,9 @@ type Layer interface {
 	// Save copies what waits into memory, for a layer that gets lost. last is
 	// the copy before, or nil; it saves reading files again.
 	Save(ctx context.Context, last Saved) (Saved, error)
+	// Fill puts files that another layer staged into this one, as if a file tool
+	// had written them. A later version replaces an earlier one.
+	Fill(ctx context.Context, files map[string]Put) error
 	// Restore puts a copy into this fresh layer. A file that changed in the
 	// project since is a conflict, as before.
 	Restore(ctx context.Context, s Saved) error
@@ -244,6 +250,18 @@ type File struct {
 	Mode   os.FileMode
 	// Path is where the staged file lies until the next command runs.
 	Path string
+}
+
+// Put is one file for Fill.
+type Put struct {
+	// Gone deletes the file.
+	Gone bool
+	Data []byte
+	Mode os.FileMode
+	// Was is the SHA-256 in hex of the project's version that this one was made
+	// from, or "" when the project had none. When the project has another one now,
+	// the file is a conflict, as after an edit of the user during a turn.
+	Was string
 }
 
 // Loan is a waiting file that a command with network can get.
