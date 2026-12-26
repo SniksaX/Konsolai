@@ -26,7 +26,9 @@ import type { TurnEnd } from "../turnEnd";
 import { rateLimitSpanText } from "../trajectory";
 import type { StoredClarify, StoredPlan } from "../conversation";
 import type { TurnView as LeadTurn } from "../conversation";
+import type { Picked } from "../pick";
 import type { ShownPicture } from "../pictures";
+import { PickCard } from "./PickCard";
 import { PictureImage } from "./Pictures";
 import { IconChevron, IconClock, IconCopy, IconFolder, IconInfo, IconRegenerate } from "../icons";
 import "../styles/steps.css";
@@ -502,12 +504,16 @@ export function WorkCard({
 function UserBubble({
   text,
   pictures,
+  picked,
+  onOpenFile,
   onOpenPicture,
   onOpenMention,
   children,
 }: {
   readonly text: string;
   readonly pictures: readonly ShownPicture[];
+  readonly picked: Picked | null;
+  readonly onOpenFile: ((path: string, lineStart: number | null, lineEnd: number | null) => void) | undefined;
   readonly onOpenPicture: ((picture: ShownPicture) => void) | undefined;
   readonly onOpenMention?: (path: string) => void;
   /** Its buttons, below it. */
@@ -540,6 +546,12 @@ function UserBubble({
   return (
     <div className="message-block">
       <article className="message message--user">
+        {picked !== null ? (
+          <PickCard
+            picked={picked}
+            {...(onOpenFile !== undefined && picked.file?.startsWith("../") === false ? { onOpen: (file: string, line: number) => onOpenFile(file, line, line) } : {})}
+          />
+        ) : null}
         {pictures.length > 0 ? (
           <ul className="message__pictures" aria-label="Pictures">
             {pictures.map((picture, index) => (
@@ -650,7 +662,7 @@ export function TurnView(props: TurnViewProps): React.ReactElement {
         </ul>
       ) : null}
       {turn.userSeq !== null || turn.userText.length > 0 ? (
-        <UserBubble text={turn.userText} pictures={turn.pictures ?? []} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
+        <UserBubble text={turn.userText} pictures={turn.pictures ?? []} picked={turn.picked ?? null} onOpenFile={turn.live ? undefined : props.onOpenFile} onOpenPicture={props.onOpenPicture} {...(onOpenMention !== undefined ? { onOpenMention } : {})}>
           <MessageActions of="message" text={turn.userText} {...actions} />
         </UserBubble>
       ) : null}
