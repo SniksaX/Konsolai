@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/SniksaX/Konsolai/internal/limits"
 )
 
 // Kind is the value stored for one leaf key.
@@ -50,6 +52,8 @@ const (
 	CheckNonNeg
 	// CheckEnum refuses a value outside Allowed, also in the file.
 	CheckEnum
+	// CheckSize is a memory limit such as 4GB. Empty and auto are automatic.
+	CheckSize
 )
 
 // Key is one leaf of the config. The table in this file is the only declaration.
@@ -421,6 +425,9 @@ var keyTable = []Key{
 	ks("safety.sandbox", "run the model's shell commands in a sandbox: auto | off", "", "auto",
 		func(c *Config, v string) { c.Safety.Sandbox = v }, func(c Config) string { return c.Safety.Sandbox }).
 		chk(CheckEnum).allowed("auto", "off").named("sandbox").when(ApplyNext),
+	ks("safety.memory_limit", "most memory for all commands and apps together, such as 4GB; empty is half of the RAM", "", "",
+		func(c *Config, v string) { c.Safety.MemoryLimit = v }, func(c Config) string { return c.Safety.MemoryLimit }).
+		chk(CheckSize).named("memory_limit").when(ApplyNext),
 
 	kli("router.action_verbs", "verbs that suggest an act or build turn", nil,
 		func(c *Config, v []string) { c.Router.ActionVerbs = copyList(v) }, func(c Config) []string { return c.Router.ActionVerbs }),
@@ -838,6 +845,10 @@ func (k Key) validate(c Config) error {
 		return nil
 	case CheckEnum:
 		// Only the check of the allowed values below.
+	case CheckSize:
+		if _, err := limits.ParseSize(k.GetStr(c)); err != nil {
+			return fmt.Errorf("config: %s %w, got %q", k.Path, err, k.GetStr(c))
+		}
 	case CheckPositive:
 		n := k.GetInt(c)
 		if n <= 0 {
