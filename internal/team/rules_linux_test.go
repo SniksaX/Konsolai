@@ -34,23 +34,22 @@ limits: {money: 5, workers: 3, tries: 2}
 		t.Fatalf("%+v %v", c, err)
 	}
 	for change, want := range map[string]string{
-		"money: 5>mony: 5":           "mony",
-		"money: 5>money: 0":          "limits.money",
-		"money: 5>money: .nan":       "limits.money",
-		"money: 1}>money: .nan}":     "money of api",
-		"workers: 3>workers: 1":      "2 workers",
-		"workers: 3>workers: 99":     "limits.workers",
-		"name: look>name: api":       "is taken",
-		"name: look>name: lead":      "is taken",
-		"name: look>name: ../up":     "small letters",
-		"{model: big}>{}":            "lead has no model",
-		"list_dir]>send, web_fetch]": "all three", // an unknown tool acts outside
+		"money: 5>mony: 5":                               "mony",
+		"money: 5>money: 0":                              "limits.money",
+		"money: 5>money: .nan":                           "limits.money",
+		"money: 1}>money: .nan}":                         "money of api",
+		"workers: 3>workers: 1":                          "2 workers",
+		"workers: 3>workers: 99":                         "limits.workers",
+		"name: look>name: api":                           "is taken",
+		"name: look>name: lead":                          "is taken",
+		"name: look>name: ../up":                         "small letters",
+		"{model: big}>{}":                                "lead has no model",
+		"list_dir]>web_fetch]":                           "can see the project and reads what strangers write",
+		"[read_file, list_dir]>[web_fetch, send]":        "it can have only tools for that", // an unknown tool acts outside
+		"{model: big}>{model: big, tools: [web_search]}": "lead can see the project",
 	} {
 		from, to, _ := strings.Cut(change, ">")
 		_, err := ParseCard([]byte(strings.Replace(good, from, to, 1)))
-		if want == "all three" {
-			want = "can see private data, reads what strangers write"
-		}
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", change, err)
 		}
@@ -68,6 +67,7 @@ limits: {money: 5, workers: 3, tries: 2}
 		"list_dir]>list_dir, run_shell]":                                "more access for look: run_shell",
 		"limits:>  - {name: new, model: small}\nlimits:":                "",
 		"limits:>  - {name: new, model: small, tools: [send]}\nlimits:": "more access for the new worker new",
+		"[read_file, list_dir]>[web_fetch]":                             "more access for look: web_fetch",
 	} {
 		from, to, _ := strings.Cut(change, ">")
 		next, err := ParseCard([]byte(strings.Replace(good, from, to, 1)))
@@ -210,7 +210,7 @@ func TestUnknownTool(t *testing.T) {
 	var list []string
 	b := newBench(t, sample, map[string][]step{
 		leadName: {agree("", nil), do("what_is_it", obj{"text": "one"}), do("what_is_it", obj{"text": "two"}), done("Done.")}})
-	b.opts.Tools = []tools.Tool{sent{&list}.tool("what_is_it")}
+	b.opts.MoreTools = []tools.Tool{sent{&list}.tool("what_is_it")}
 	c := card("a")
 	c.Lead.Tools = []string{"what_is_it"}
 	team := b.run(c)
