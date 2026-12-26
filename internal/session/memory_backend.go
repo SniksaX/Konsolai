@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -623,6 +624,7 @@ func (m *Memory) ListActionsPage(ctx context.Context, sessionID string, limit in
 	if err != nil {
 		return nil, false, err
 	}
+	rows = slices.DeleteFunc(rows, func(a store.ActionRow) bool { return a.Tool == store.QuestionTool || a.Tool == store.ChoiceTool })
 	return newest(rows, limit), len(rows) > limit, nil
 }
 
