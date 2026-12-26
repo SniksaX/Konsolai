@@ -72,6 +72,30 @@ func TestCodeBehindSpaces(t *testing.T) {
 	}
 }
 
+// TestEndOfCommentBehindSpaces: the frame of a comment hides nothing, but
+// anything else behind the spaces does.
+func TestEndOfCommentBehindSpaces(t *testing.T) {
+	gap := strings.Repeat(" ", 70)
+	for line, want := range map[string]bool{
+		"/* Header" + gap + "*/": false, "<!-- Header" + gap + "-->": false, "# Header" + gap + "#": false, "| a" + gap + "|": false,
+		gap + "*/": false, "/* a" + gap + "*/  \t": false, "/* a" + strings.Repeat("\t", 20) + "*/": false, "/* a" + gap + "*/\r": false,
+
+		"/* a" + gap + "*/ evil()": true, "/* a" + gap + "*/;": true, "/* a" + gap + "x*/": true, "/* a" + gap + "**/": true,
+		"<!-- a" + gap + "--><script>": true, "<!-- a" + gap + "->": true, "# a" + gap + "# evil": true, "# a" + gap + "##": true,
+		"| a" + gap + "| sh": true, "| a" + gap + "||": true, "a" + gap + "//": true, "a" + gap + "\\": true, "a" + gap + ";": true,
+		"/* a" + gap + "evil()" + gap + "*/": true, "/* a" + gap + "*/" + gap + "evil()": true,
+		"/* a" + gap + "*/\u200b": true, "/* a" + gap + "*/\u2003": true, "/* a\u200b" + gap + "*/": true,
+	} {
+		c, hidden := describeText("", "a\n"+line+"\nb\n")
+		if (hidden != "") != want {
+			t.Errorf("%q: held for %q", line, hidden)
+		}
+		if !strings.Contains(c.Diff, " spaces>") {
+			t.Errorf("%q: the diff does not name the spaces: %q", line, c.Diff)
+		}
+	}
+}
+
 // TestCodeBehindEmptyLines is the same trick from top to bottom.
 func TestCodeBehindEmptyLines(t *testing.T) {
 	c, hidden := describeText("", "ok()\n"+strings.Repeat("\n", 200)+"evil()\n")
